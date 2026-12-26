@@ -36,9 +36,14 @@ CONSTANTS Plies, MaxCalls, MaxDowns, MaxUps, MaxCancels, MaxRefusals,
           KeepGone,    \* B remembers whose a link was after it has gone, until another Hello comes on it
           AllRuns,     \* a send goes to every run of the id that has a link
           NameLink,    \* Data names the link it was sent on, and B checks it
+          (* Ways to hold off a late Hello of a dead run. The design has none of them (#4544). *)
+          RefuseGone,  \* a run that another has replaced on a link may not come back on it
+          Challenge,   \* a link changes hands only once the new run has said a name made after its first Hello
+          OnlyNamed,   \* Start and Data name the link they were sent on, and any other link's are ignored
           (* What a ply promises. FALSE lets it do worse. *)
           ReadsFirst,  \* B learns that a link has gone only after reading what it brought
           SeenSwap,    \* at least one end sees that a link was replaced
+          LateHellos,  \* without SwapInOrder: only a Hello can be that late
           SwapInOrder  \* what an old link delivered is read before the new link's frames
 
 VARIABLES a, b, net, used, ghost
@@ -46,6 +51,7 @@ vars == <<a, b, net, used, ghost>>
 
 Runs == 1..(IF MaxARuns > MaxBRuns THEN MaxARuns ELSE MaxBRuns)
 None == 0
+NoClaim == [run |-> None, name |-> None]
 Max(x, y) == IF x > y THEN x ELSE y
 Prefixes(s) == {SubSeq(s, 1, k) : k \in 0..Len(s)}
 
@@ -66,6 +72,8 @@ FreshA(run) == [run |-> run,
                 usable |-> [p \in Plies |-> FALSE],
                 peer |-> [p \in Plies |-> None],     \* the run and the name in B's last Hello
                 peerName |-> [p \in Plies |-> None],
+                claim |-> [p \in Plies |-> NoClaim], \* a run that has said Hello and not yet proved itself
+                gone |-> [p \in Plies |-> {}],       \* the runs that another has replaced on the link
                 counts |-> [r \in Runs |-> FALSE],   \* the runs of B it keeps a count for
                 last |-> [r \in Runs |-> 0],         \* the last number used for each run of B
                 first |-> [r \in Runs |-> 0],        \* the number its count began with, or 0
@@ -78,6 +86,8 @@ FreshB(run) == [run |-> run,
                 name |-> [p \in Plies |-> None],
                 peer |-> [p \in Plies |-> None],
                 peerName |-> [p \in Plies |-> None],
+                claim |-> [p \in Plies |-> NoClaim],
+                gone |-> [p \in Plies |-> {}],
                 started |-> [p \in Plies |-> FALSE],
                 passed |-> [p \in Plies |-> 0],      \* how far this link has got
                 last |-> [r \in Runs |-> 0],         \* the last number delivered, or given up
@@ -89,7 +99,7 @@ Init ==
     /\ b = FreshB(1)
     /\ net = [aUp |-> [p \in Plies |-> FALSE], bUp |-> [p \in Plies |-> FALSE],
               ab |-> [p \in Plies |-> <<>>], ba |-> [p \in Plies |-> <<>>],
-              old |-> [p \in Plies |-> <<>>]]
+              old |-> [p \in Plies |-> <<>>], oldBa |-> [p \in Plies |-> <<>>]]
     /\ used = [calls |-> 0, downs |-> 0, ups |-> 0, cancels |-> 0, refusals |-> 0,
              others |-> 0, forgets |-> 0, asks |-> 0, losses |-> 0,
                aNames |-> 0, bNames |-> 0]
@@ -121,6 +131,7 @@ BDown(p) ==
     /\ used' = IF net.aUp[p] THEN [used EXCEPT !.downs = @ + 1] ELSE used
     /\ UNCHANGED <<a, b, ghost>>
 
+Late(s) == IF LateHellos THEN SelectSeq(s, LAMBDA i : i.t = "Hello") ELSE s
 (* A new link, or one that takes over from an old link one end still believes in. *)
 Up(p) ==
     /\ ~Joined(net, p)
@@ -131,7 +142,9 @@ Up(p) ==
     /\ \E toB \in Prefixes(net.ab[p]) :
         net' = [net EXCEPT !.aUp[p] = TRUE, !.bUp[p] = TRUE,
                            !.ab[p] = IF SwapInOrder THEN toB ELSE <<>>,
-                           !.old[p] = IF SwapInOrder THEN @ ELSE @ \o toB]
+                           !.old[p] = IF SwapInOrder THEN @ ELSE @ \o Late(toB),
+                           !.ba[p] = IF SwapInOrder THEN @ ELSE <<>>,
+                           !.oldBa[p] = IF SwapInOrder THEN @ ELSE @ \o net.ba[p]]
     /\ used' = [used EXCEPT !.ups = @ + 1]
     /\ UNCHANGED <<a, b>>
 
@@ -169,7 +182,7 @@ ASee(p) ==
             /\ a' = [a EXCEPT !.sees[p] = TRUE, !.name[p] = name, !.usable[p] = FALSE]
             /\ used' = [used EXCEPT !.aNames = @ + 1]
             /\ net' = PutA(net, p, <<Hello(a.run, name, a.peerName[p])>>)
-        ELSE /\ a' = [a EXCEPT !.sees[p] = FALSE, !.usable[p] = FALSE]
+        ELSE /\ a' = [a EXCEPT !.sees[p] = FALSE, !.usable[p] = FALSE, !.claim[p] = NoClaim]
              /\ UNCHANGED <<used, net>>
     /\ UNCHANGED <<b, ghost>>
 
@@ -177,21 +190,43 @@ ASee(p) ==
 Tidy(s) == LET kept == [r \in Runs |-> s.counts[r] /\ \E p \in Plies : s.peer[p] = r]
            IN [s EXCEPT !.counts = kept, !.forgot = @ \cup {r \in Runs : s.counts[r] /\ ~kept[r]}]
 
+(* Both ends take in a Hello by the same rule. s is the end that hears it. *)
+OtherRun(s, p, h) == s.peer[p] # None /\ s.peer[p] # h.run
+Refused(s, p, h) == RefuseGone /\ h.run \in s.gone[p]
+(* While a run claims a link, only a Hello that says our newest name settles whose it is. *)
+Unproved(s, p, h) == /\ Challenge
+                     /\ IF s.claim[p] = NoClaim THEN OtherRun(s, p, h)
+                        ELSE h.echo # s.name[p] \/ h.run \notin {s.claim[p].run, s.peer[p]}
+NewClaim(s, p, h) == h.run \notin {s.claim[p].run, s.peer[p]}
+Claim(s, p, h) == IF h.run = s.peer[p] THEN s.claim[p] ELSE [run |-> h.run, name |-> h.name]
+Replaced(s, p, h) == IF RefuseGone /\ OtherRun(s, p, h) THEN s.gone[p] \cup {s.peer[p]} ELSE s.gone[p]
+
+(* The claim is answered under a new name, which nobody has heard before. *)
+AClaim(p, h, read) ==
+    LET name == IF NewClaim(a, p, h) THEN used.aNames + 1 ELSE a.name[p] IN
+    /\ a' = [a EXCEPT !.claim[p] = Claim(a, p, h), !.name[p] = name, !.usable[p] = FALSE]
+    /\ used' = [used EXCEPT !.aNames = Max(@, name)]
+    /\ net' = PutA(read, p, <<Hello(a.run, name, h.name)>>)
+
 ARead(p) ==
-    /\ net.ba[p] # <<>>
-    /\ LET h == Head(net.ba[p])
-           read == [net EXCEPT !.ba[p] = Tail(@)]
+  \E late \in BOOLEAN :
+    LET from == IF late THEN net.oldBa[p] ELSE net.ba[p] IN
+    /\ from # <<>>
+    /\ LET h == Head(from)
+           read == IF late THEN [net EXCEPT !.oldBa[p] = Tail(@)] ELSE [net EXCEPT !.ba[p] = Tail(@)]
            asked == AskKeeps /\ h.echo = None /\ h.name = a.peerName[p] /\ a.usable[p]
            ok == h.echo = a.name[p] \/ asked \/ ~Echo
-           answer == h.name # a.peerName[p] \/ h.echo # a.name[p]
+           answer == h.name # a.peerName[p] \/ h.echo # a.name[p] \/ a.claim[p] # NoClaim
            begins == ok /\ (~a.usable[p] \/ a.peer[p] # h.run \/ (StartAgain /\ h.name # a.peerName[p]))
            goesOn == a.counts[h.run]
            last == IF goesOn THEN a.last[h.run] ELSE IF HighWater THEN a.high ELSE 0
            first == IF goesOn THEN a.first[h.run]
                     ELSE IF SayFirst /\ ~(OwnUp /\ h.run \in a.forgot) THEN last + 1 ELSE 0
-       IN IF ~a.sees[p]
-            THEN a' = a /\ net' = read
-            ELSE /\ a' = Tidy([a EXCEPT !.peer[p] = h.run, !.peerName[p] = h.name, !.usable[p] = ok,
+       IN IF ~a.sees[p] \/ Refused(a, p, h)
+            THEN a' = a /\ net' = read /\ used' = used
+            ELSE IF Unproved(a, p, h) THEN AClaim(p, h, read)
+            ELSE /\ used' = used
+                 /\ a' = Tidy([a EXCEPT !.claim[p] = NoClaim, !.gone[p] = Replaced(a, p, h), !.peer[p] = h.run, !.peerName[p] = h.name, !.usable[p] = ok,
                                    !.counts[h.run] = @ \/ begins,
                                    !.last[h.run] = IF begins THEN last ELSE @,
                                    !.first[h.run] = IF begins THEN first ELSE @,
@@ -199,7 +234,7 @@ ARead(p) ==
                  /\ net' = PutA(read, p,
                         (IF answer THEN <<Hello(a.run, a.name[p], h.name)>> ELSE <<>>)
                         \o (IF begins /\ SendStart THEN <<Start(a.name[p], last + 1, h.run, first)>> ELSE <<>>))
-    /\ UNCHANGED <<b, used, ghost>>
+    /\ UNCHANGED <<b, ghost>>
 
 (* The entry of a link that has gone makes room for others. *)
 AForget(p) ==
@@ -273,7 +308,8 @@ ARestart ==
     /\ a' = FreshA(a.run + 1)
     /\ \E toB \in [Plies -> UNION {Prefixes(net.ab[p]) : p \in Plies}] :
         /\ \A p \in Plies : toB[p] \in Prefixes(net.ab[p])
-        /\ net' = [net EXCEPT !.aUp = [p \in Plies |-> FALSE], !.ab = toB, !.ba = [p \in Plies |-> <<>>]]
+        /\ net' = [net EXCEPT !.aUp = [p \in Plies |-> FALSE], !.ab = toB, !.ba = [p \in Plies |-> <<>>],
+                              !.oldBa = [p \in Plies |-> <<>>]]
     /\ UNCHANGED <<b, used, ghost>>
 
 ----------------------------------------------------------------------------
@@ -290,13 +326,16 @@ BAsk(p) ==
 (* The links that could still bring something from run r: those the ply still lists, on which r
    has said Hello. *)
 Waiting(s, r) == {p \in Plies : (s.sees[p] \/ (LiveList /\ net.bUp[p])) /\ s.peer[p] = r /\ (CountHello \/ s.started[p])}
+(* A claim holds up its run as a Hello does. Nothing of it has come yet. *)
+Claimed(s, r) == {p \in Plies : (s.sees[p] \/ (LiveList /\ net.bUp[p])) /\ s.claim[p].run = r}
 
 (* Deliver what is next, or what no link can now bring anything ahead of. *)
 RECURSIVE Drain(_, _)
 Drain(s, r) ==
     IF s.held[r] = {} THEN s
     ELSE LET f == CHOOSE m \in s.held[r] : \A o \in s.held[r] : m.n <= o.n IN
-        IF f.n = s.last[r] + 1 \/ \A p \in Waiting(s, r) : s.passed[p] + 1 >= f.n
+        IF f.n = s.last[r] + 1 \/ (/\ \A p \in Waiting(s, r) : s.passed[p] + 1 >= f.n
+                                    /\ Claimed(s, r) = {})
         THEN Drain([s EXCEPT !.held[r] = @ \ {f}, !.last[r] = f.n,
                              !.heard = Append(@, [r |-> r, c |-> f.c])], r)
         ELSE s
@@ -317,38 +356,48 @@ BSee(p) ==
             /\ used' = [used EXCEPT !.bNames = @ + 1]
             /\ net' = PutB(net, p, <<Hello(b.run, name, b.peerName[p])>>)
         ELSE /\ ReadsFirst => net.ab[p] = <<>>
-             /\ b' = Settle([b EXCEPT !.sees[p] = FALSE])
+             /\ b' = Settle([b EXCEPT !.sees[p] = FALSE, !.claim[p] = NoClaim])
              /\ UNCHANGED <<used, net>>
     /\ UNCHANGED <<a, ghost>>
 
 BHello(p, h, read) ==
-    IF ~b.sees[p] THEN b' = b /\ net' = read /\ ghost' = ghost
+    IF ~b.sees[p] \/ Refused(b, p, h) THEN b' = b /\ net' = read /\ ghost' = ghost /\ used' = used
+    ELSE IF Unproved(b, p, h)
+        THEN LET name == IF NewClaim(b, p, h) THEN used.bNames + 1 ELSE b.name[p] IN
+             /\ b' = Settle([b EXCEPT !.claim[p] = Claim(b, p, h), !.name[p] = name])
+             /\ used' = [used EXCEPT !.bNames = Max(@, name)]
+             /\ net' = PutB(read, p, <<Hello(b.run, name, h.name)>>) /\ ghost' = ghost
     ELSE LET new == h.name # b.peerName[p]
              others == IF RunsOverlap \/ ~new THEN b.peer
                        ELSE [q \in Plies |-> IF b.peer[q] = h.run THEN b.peer[q] ELSE None]
-         IN /\ b' = IF new THEN Settle([b EXCEPT !.peer = [others EXCEPT ![p] = h.run],
+         IN /\ used' = used
+            /\ b' = IF new THEN Settle([b EXCEPT !.claim[p] = NoClaim, !.gone[p] = Replaced(b, p, h),
+                                                 !.peer = [others EXCEPT ![p] = h.run],
                                                  !.peerName[p] = h.name, !.started[p] = FALSE,
                                                  !.passed[p] = 0])
-                    ELSE b
-            /\ net' = IF new \/ h.echo # b.name[p]
+                    ELSE Settle([b EXCEPT !.claim[p] = NoClaim])
+            /\ net' = IF new \/ b.claim[p] # NoClaim \/ h.echo # b.name[p]
                         THEN PutB(read, p, <<Hello(b.run, b.name[p], h.name)>>) ELSE read
             /\ ghost' = ghost
 
 Known(p) == b.peer[p] # None
 
 BStart(p, s, read) ==
-    /\ net' = read /\ ghost' = ghost
-    /\ b' = IF Known(p) /\ (s.name = b.peerName[p] \/ ~NameLink) /\ (s.to = b.run \/ ~NameRun \/ ~RunInData)
+    /\ net' = read /\ ghost' = ghost /\ used' = used
+    /\ b' = IF Known(p) /\ b.claim[p] = NoClaim /\ (s.name = b.peerName[p] \/ ~OnlyNamed) /\ (s.name = b.peerName[p] \/ ~NameLink) /\ (s.to = b.run \/ ~NameRun \/ ~RunInData)
             THEN Settle([b EXCEPT !.passed[p] = Max(@, s.from - 1), !.started[p] = TRUE,
                                   !.last[b.peer[p]] = Max(@, IF s.first = 0 \/ (NameRun /\ s.to # b.run) THEN 0 ELSE s.first - 1)]) ELSE b
 
 BData(p, f, read) ==
-    /\ net' = read
+    /\ net' = read /\ used' = used
     /\ LET r == b.peer[p]
            had == \/ \E i \in 1..Len(b.heard) : b.heard[i].c = f.c
                   \/ \E g \in UNION {b.held[q] : q \in Runs} : g.c = f.c
            passed == IF f.name = b.peerName[p] \/ ~NameLink THEN [b.passed EXCEPT ![p] = Max(@, f.n)] ELSE b.passed
        IN IF RunInData /\ f.to # b.run THEN b' = b /\ ghost' = ghost
+          ELSE IF b.claim[p] # NoClaim \/ (OnlyNamed /\ f.name # b.peerName[p])
+            THEN /\ b' = b
+                 /\ ghost' = [ghost EXCEPT !.bad = IF had \/ f.to # b.run THEN @ ELSE @ \cup {"dropped"}]
           ELSE IF ~Known(p)
             THEN /\ b' = b
                  /\ ghost' = [ghost EXCEPT !.bad = IF f.to = b.run THEN @ \cup {"dropped"} ELSE @]
@@ -369,7 +418,7 @@ BRead(p) ==
           /\ BTake(p, Head(net.ab[p]), [net EXCEPT !.ab[p] = Tail(@)])
        \/ /\ net.old[p] # <<>>
           /\ BTake(p, Head(net.old[p]), [net EXCEPT !.old[p] = Tail(@)])
-    /\ UNCHANGED <<a, used>>
+    /\ UNCHANGED a
 
 (* Without KeepGone, B forgets a link that has gone, once it has read what the link brought. *)
 BForget(p) ==
@@ -398,7 +447,7 @@ Symmetry == Permutations(Plies)
 ----------------------------------------------------------------------------
 (* What must hold *)
 
-Quiet == \A p \in Plies : /\ net.ab[p] = <<>> /\ net.ba[p] = <<>> /\ net.old[p] = <<>>
+Quiet == \A p \in Plies : /\ net.ab[p] = <<>> /\ net.ba[p] = <<>> /\ net.old[p] = <<>> /\ net.oldBa[p] = <<>>
                           /\ net.aUp[p] = net.bUp[p]
                           /\ a.sees[p] = net.aUp[p] /\ b.sees[p] = net.bUp[p]
 AtRest == Quiet /\ a.todo = {} /\ ~ghost.swapped /\ ghost.owesA = {} /\ ghost.owesB = {}
