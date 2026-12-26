@@ -67,6 +67,17 @@ public interface Connection {
     public val maxFrameBytes: Int? get() = null
 
     /**
+     * The largest frame this end agrees to take in, or `null` when nothing here says.
+     *
+     * Not the same as [maxFrameBytes], which is what this end may send. A host can bound what it reads without the
+     * far end knowing, as Ktor's `maxFrameSize` does. A mesh sends a frame in pieces and joins them again, so the
+     * transport sees only the pieces, and the mesh is what has to keep this bound. A larger frame ends the link.
+     *
+     * A decorator forwards it.
+     */
+    public val maxReceivedFrameBytes: Int? get() = null
+
+    /**
      * Wait, up to [timeout], until a [close] of this link goes out behind every frame whose [send] returned
      * before this call, so it cannot be what throws one away on this device.
      *
