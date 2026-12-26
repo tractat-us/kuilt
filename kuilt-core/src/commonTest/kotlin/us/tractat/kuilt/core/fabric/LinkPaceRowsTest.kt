@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.HoldableConnection
@@ -262,14 +263,17 @@ private fun TestScope.advanceTimeBy(time: Duration) {
     runCurrent()
 }
 
-/** A network in the middle that carries [bytesPerSecond] each way, one frame of the link below after another. */
+/**
+ * A network in the middle that carries [bytesPerSecond] each way, one frame of the link below after another. Its
+ * buffers hold a whole window, so a report can wait behind that much.
+ */
 private fun TestScope.slowLink(bytesPerSecond: Int): Pair<Connection, Connection> {
-    val (left, nearLeft) = steppedConnectionPair(roomBytes = 64 * KIB)
-    val (nearRight, right) = steppedConnectionPair(roomBytes = 64 * KIB)
+    val (left, nearLeft) = steppedConnectionPair(roomBytes = 256 * KIB)
+    val (nearRight, right) = steppedConnectionPair(roomBytes = 256 * KIB)
     fun carry(from: Connection, to: Connection) = backgroundScope.launch {
         from.incoming.collect {
             delay(1.seconds * (it.size.toDouble() / bytesPerSecond))
-            to.send(it)
+            if (runCatchingCancellable { to.send(it) }.isFailure) from.abort()
         }
     }
     carry(nearLeft, nearRight)
@@ -353,7 +357,12 @@ private class End(private val test: TestScope, private val link: Connection) {
 
     private suspend fun hand(frame: ByteArray) {
         tickerWake.send(Unit)
-        link.send(frame)
+        val failure = runCatchingCancellable { link.send(frame) }.exceptionOrNull()
+        if (failure != null) {
+            // The far end cut the link. This end is done too, and [cutAt] stays null: it was not the one.
+            job.cancel()
+            awaitCancellation()
+        }
         pace.handedOver(now)
     }
 
