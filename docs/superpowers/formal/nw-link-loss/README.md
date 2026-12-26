@@ -98,6 +98,36 @@ It cannot say how likely each round is.
   link and says goodbye on it. A refused link that ends with no goodbye means the far end is not on the link we
   kept. It costs a frame unread on the kept link if the far end was only slow (`lost:suspect`).
 
+### A restart, and the echo (2026-12-26)
+
+The `restart…` variants let `b` start again: it forgets every link, its counts and what it had read. `a` keeps
+`b`'s old link and never learns that it died. The restart is the only failure in these rows (`MaxFail = 0`), so
+that a second dead link does not hide what the restart does. Two checks count the damage: `NoRound` says `a`
+never keeps a link of the dead run over an open link of the living one, and `OneRound` says it does so at most
+once.
+
+| Rule | Variant | `Rejoin` | `NoRound` | `OneRound` |
+|---|---|---|---|---|
+| The counts alone | `restartCountOne` | holds | reached, 7 steps | **fails**, 13 steps |
+| A run number ranked first, the new run higher | `restartRisesOne` | holds | holds | holds |
+| A run number ranked first, the new run lower | `restartFellOne` | **fails** | reached | **fails** |
+| The counts and the echo | `restartEchoOne` | holds | reached | holds |
+| The echo, and `a` may echo a wrong number | `restartEchoLieOne` | no verdict | reached | **fails** |
+
+- **The counts alone lose once for each earlier drop.** `b`'s old hello had a count of up to two, the most the
+  model keeps apart, and `b` now says zero. `a` keeps the dead link until `b` has dropped `a` that often again.
+- **A run number that fell never settles.** The dead link outranks every new one, whatever the counts and the
+  nonces. Only finding the old link dead would end it, and here nothing does. A wall clock that went back
+  between two runs gives this row. It is worse than the merged code, where a new nonce can still win.
+- **The echo: each hello also says the highest count its writer has read from its reader** (`Echo`). `b` reads
+  an echo above its own count and sets its count one past it. The hello on that link was written before, so
+  `a` may keep the dead link once. `b`'s next hello outranks it. No clock is read.
+- **A hello of the dead run that `a` reads late** only raises what `a` echoes. `OneRound` still holds.
+- **Without a restart the echo changes nothing** (`silentEchoOne`: the same 25 187 states as `silentCountOne`).
+- **A lying echo** (`Lie`: zero, the truth, or one more than any count) can bring back the rounds of the
+  counts alone, by echoing too low. The ends still never choose differently (`NoSplit`). Whether the
+  pair always settles under a lie got no verdict in 600 s, with or without the restart (`silentEchoLieOne`).
+
 ## What it found on the way (2026-12-24, TLC 2.19 from tla2tools v1.7.4)
 
 "As first reviewed" is the code before the review's findings were fixed. The variants are `reviewed`, `reviewedTwo` and
@@ -228,6 +258,8 @@ A frame above a gap is held while some link might still bring the gap.
 | `NoDeadKept` | invariant | no end retires the link the other lives on, to keep a dead link both once lived on |
 | `NoDeadFirst` | invariant | the same, where the dead link is one that only this end ever read a hello on |
 | `NoSplit` | invariant | the ends never choose differently between the same two open links |
+| `NoRound` | invariant | after a restart, `a` never keeps a link of the dead run over an open link of the living one |
+| `OneRound` | invariant | it does so at most once |
 
 The excuses are the losses `docs/architecture/nw-send.md` admits, one tag each:
 
@@ -314,6 +346,9 @@ reach the same number of states as before them.
 | `WaitBye` | a link's writer waits for the far end's goodbye on each link it replaced |
 | `Stalls` | a dead live link may be found by the stall timer, with its back-off |
 | `Silent`, `Redial`, `Prompt` | #4372: see *A link that only one end knows is dead* |
+| `Restarts` | `b` may start again once, and forget everything. `a` never learns that `b`'s old links died |
+| `Run` | a run number ranked before the counts. `rises`: the new run has the higher one. `fell`: the lower |
+| `Echo`, `Lie` | each hello says the highest count read from its reader; `Lie`: `a` may say another number |
 | `Dedup` | which link the duplicate-dial rule keeps. `asHold`: the nonce, or the counts under `genWire`. `count`: the counts, whatever the hold. `links`: counts of every link let go. `quiet`, `cutBoth`: the two rules with no wire change |
 
 ## What it leaves out
@@ -337,7 +372,8 @@ reach the same number of states as before them.
   frames. The 600 s fence did not allow them. A redial draws a nonce it has had before.
 - **Counts far apart.** With redials the counts would grow for ever, so a count more than two behind is
   treated as two behind.
-- **A restart.** A seam that starts again counts from zero. The run id that would cover it is not modelled.
+- **In the `restart…` variants:** a restart of `a`, so two ends that both restart; a second failure; two
+  frames; and a count at its top value. Only `b` acts on an echo.
 - **A dead link that both ends hold and neither writes on.** `Rejoin` passes it: nobody is missing anybody.
   Only a write finds it.
 - **How likely a round is.** The model tries every draw of nonces and has no odds.

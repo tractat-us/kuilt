@@ -36,6 +36,11 @@ CONSTANTS
                 \* | "links": as "count", but each end counts every link to the peer that it has let go
                 \* | "quiet": the nonce, but the newer link if the older one is silent | "cutBoth": the nonce, and
                 \*   an end whose refused link ends with no goodbye from the far end lets the link it kept go too
+  Restarts,     \* TRUE: b may start again once, as a new process. Its links die and a hears nothing of it
+  Run,          \* a run number in b's hello, ranked before the counts. "none" | "rises": the new run's is the
+                \* higher | "fell": the new run's is the lower, as when its clock went backwards
+  Echo,         \* TRUE: a's hello says the highest count it has read from b, and b moves its count past that
+  Lie,          \* TRUE: a may put any number in that echo
   Watch         \* a loss tag, for NeverLostAs
 Peers == {"a", "b"}
 Msgs == 1..M
@@ -51,10 +56,14 @@ VARIABLES
   excuse,                               \* ghost: why a frame may be lost
   kept, suspect,                        \* the links each end refused in favour of an older one; cutBoth's verdict
   shared,                               \* ghost, with Redial: the links that both ends have had as their live one
+  runb, lrun,                           \* which run of b this is, and which run wrote b's hello on a link
+  hi, mecho,                            \* Echo: the highest count a has read from b, and a's echo of it on a link
+  rounds,                               \* ghost: how often a has kept a link of b's dead run over one of its live run
   fgt, mfgt                             \* "links": how many links each end has let go, and that count in its hello on a link
 \* What forgetting a link changes.
 rv == <<conns, win, drn, gen, awaiting, held, got, seen, partial, wire, queue, started, out, follows, follower, ended, excuse>>
-nr == <<kept, suspect, mfgt, shared>>
+rs == <<runb, lrun, hi, mecho, rounds>>
+nr == <<kept, suspect, mfgt, shared, rs>>
 nv == <<nr, fgt>>
 ov == <<opened, fails, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, nr>>
 vars == <<rv, ov, alive, cutBy, fgt>>
@@ -73,10 +82,12 @@ Init ==
   /\ partial = [l \in Links |-> 0] /\ seen = [l \in Links |-> 0] /\ awaiting = {} /\ held = <<>> /\ got = <<>>
   /\ excuse = [m \in Msgs |-> {}]
   /\ kept = [p \in Peers |-> {}] /\ suspect = [p \in Peers |-> 0]
+  /\ runb = 0 /\ lrun = [l \in Links |-> 0] /\ hi = 0 /\ mecho = [l \in Links |-> 0] /\ rounds = 0
   /\ shared = {} /\ fgt = [p \in Peers |-> 0] /\ mfgt = [p \in Peers |-> [l \in Links |-> 0]]
 
 \* The two counts in a link's hellos, added: evictions of the peer, or under "links" every link to it let go.
 G(x) == IF Dedup = "links" THEN mfgt["a"][x] + mfgt["b"][x] ELSE mgen["a"][x] + mgen["b"][x]
+RunNum(x) == IF Run = "rises" THEN lrun[x] ELSE IF Run = "fell" THEN 1 - lrun[x] ELSE 0
 \* ---- the order of links. Earlier(p, d, l): p believes the far end wrote on d before it wrote on l.
 Earlier(p, d, l) ==
   CASE Hold \in {"nonce", "numbered"} -> d > l
@@ -87,7 +98,8 @@ Earlier(p, d, l) ==
 \* The dedup: does l replace the live link w? Under genLocal both are of p's current count, so it is the nonce.
 Beats(p, l, w) ==
   CASE Dedup = "asHold" -> IF Hold = "genWire" THEN Earlier(p, w, l) ELSE l < w
-    [] Dedup \in {"count", "links"} -> G(w) < G(l) \/ (G(w) = G(l) /\ l < w)
+    [] Dedup \in {"count", "links"} -> \/ RunNum(l) > RunNum(w)
+                                       \/ RunNum(l) = RunNum(w) /\ (G(w) < G(l) \/ (G(w) = G(l) /\ l < w))
     [] OTHER -> l < w
 \* "quiet": may p judge that nothing has come on its live link w for a while? A dead link is silent. So is a healthy
 \* one that is idle, since nothing on the wire keeps a link talking: then p may judge either way.
@@ -150,7 +162,7 @@ Tidy(p, l, hb, bta) ==  \* hb and bta: heardBye and byeToA as the step leaves th
   /\ res' = [q \in Peers |-> Drop(p, l, res[q])] /\ saidBye' = [q \in Peers |-> Drop(p, l, saidBye[q])]
   /\ heardBye' = [q \in Peers |-> Drop(p, l, hb[q])] /\ byeToA' = Drop(p, l, bta)
   /\ kept' = [q \in Peers |-> Drop(p, l, kept[q])]
-ovr == <<opened, fails, mgen, lgen, refusing, next, suspect, mfgt, shared>>  \* ov, less what Tidy sets
+ovr == <<opened, fails, mgen, lgen, refusing, next, suspect, mfgt, shared, rs>>  \* ov, less what Tidy sets
 Disconnect(p, l, cause) ==
   /\ alive' = alive \ {l}
   /\ cutBy' = [cutBy EXCEPT ![l] = IF Last(p, l) THEN "none" ELSE IF l \in alive THEN cause ELSE @]
@@ -171,6 +183,7 @@ Least(S) == CHOOSE n \in S : \A k \in S : n <= k
 Base(p, l) == Most(Off(gen[p], Spread), Least({gen[p]} \cup {mgen[p][x] : x \in Rel(p, l)}
                                                 \cup {lgen[p][x] : x \in Rel(p, l) \cap res[p] \cap conns[p]}))
 BaseF(p, l) == Most(Off(fgt[p], Spread), Least({fgt[p]} \cup {mfgt[p][x] : x \in Rel(p, l)}))
+Says(n) == IF ~Echo THEN {0} ELSE IF Lie THEN {0, n, Spread + 1} ELSE {n}  \* what a's hello may say it has read
 Open(l) ==  \* NwLoom dials while the peer is not settled
   /\ \E p \in Peers : win[p] = 0 /\ ~refusing[p]
   /\ l \notin opened \/ (Redial /\ Free(l))
@@ -179,7 +192,8 @@ Open(l) ==  \* NwLoom dials while the peer is not settled
   /\ conns' = [p \in Peers |-> conns[p] \cup {l}]
   /\ IF ~Redial
      THEN /\ mgen' = [p \in Peers |-> [mgen[p] EXCEPT ![l] = gen[p]]]
-          /\ mfgt' = [p \in Peers |-> [mfgt[p] EXCEPT ![l] = fgt[p]]] /\ UNCHANGED <<gen, lgen, fgt>>
+          /\ mfgt' = [p \in Peers |-> [mfgt[p] EXCEPT ![l] = fgt[p]]] /\ UNCHANGED <<gen, lgen, fgt, hi>>
+          /\ \E e \in Says(hi) : mecho' = [mecho EXCEPT ![l] = e]
      ELSE /\ gen' = [p \in Peers |-> gen[p] - Base(p, l)] /\ fgt' = [p \in Peers |-> fgt[p] - BaseF(p, l)]
           /\ mgen' = [p \in Peers |-> [x \in Links |-> IF x = l THEN gen[p] - Base(p, l)
                                                       ELSE IF x \in Rel(p, l) THEN Off(mgen[p][x], Base(p, l)) ELSE 0]]
@@ -187,10 +201,14 @@ Open(l) ==  \* NwLoom dials while the peer is not settled
                                                       ELSE IF x \in Rel(p, l) THEN Off(mfgt[p][x], BaseF(p, l)) ELSE 0]]
           /\ lgen' = [p \in Peers |-> [x \in Links |-> IF x \in Rel(p, l) \cap res[p] \cap conns[p]
                                                       THEN Off(lgen[p][x], Base(p, l)) ELSE 0]]
+          /\ hi' = Off(hi, Base("b", l))
+          /\ \E e \in Says(Off(hi, Base("b", l))) :
+               mecho' = [x \in Links |-> IF x = l THEN e
+                                         ELSE IF x \in Rel("b", l) THEN Off(mecho[x], Base("b", l)) ELSE 0]
   \* the rest only matters for a link that opens again: nothing is left of its earlier life
   /\ res' = [p \in Peers |-> res[p] \ {l}]
   /\ saidBye' = [p \in Peers |-> saidBye[p] \ {l}] /\ heardBye' = [p \in Peers |-> heardBye[p] \ {l}]
-  /\ shared' = shared \ {l}
+  /\ shared' = shared \ {l} /\ lrun' = [lrun EXCEPT ![l] = runb] /\ UNCHANGED <<runb, rounds>>
   /\ kept' = [p \in Peers |-> kept[p] \ {l}] /\ suspect' = [p \in Peers |-> IF suspect[p] = l THEN 0 ELSE suspect[p]]
   /\ byeToA' = byeToA \ {l} /\ wire' = [wire EXCEPT ![l] = <<>>]
   /\ queue' = [queue EXCEPT ![l] = <<>>] /\ started' = [started EXCEPT ![l] = 0] /\ out' = [out EXCEPT ![l] = 0]
@@ -198,6 +216,26 @@ Open(l) ==  \* NwLoom dials while the peer is not settled
   /\ follower' = [x \in Links |-> IF x = l \/ follower[x] = l THEN 0 ELSE follower[x]]
   /\ ended' = ended \ {l} /\ partial' = [partial EXCEPT ![l] = 0] /\ seen' = [seen EXCEPT ![l] = 0]
   /\ UNCHANGED <<fails, win, drn, refusing, next, awaiting, held, got, excuse>>
+\* b starts again as a new process. It knows nothing, its links are dead, and a is told nothing. The counts in the
+\* model are relative, so "b counts from zero" is: b's old hellos say k more than they did, for any k.
+Restart ==
+  /\ Restarts /\ runb = 0 /\ win["b"] # 0 /\ runb' = 1
+  /\ \E k \in 0..Spread :
+       /\ mgen' = [mgen EXCEPT !["b"] = [x \in Links |-> IF x \in conns["a"] THEN mgen["b"][x] + k ELSE 0]]
+       /\ hi' = IF Echo THEN hi + k ELSE hi
+  /\ alive' = alive \ conns["b"]
+  /\ cutBy' = [x \in Links |-> IF x \in conns["b"] \cap alive THEN "linkDied" ELSE cutBy[x]]
+  /\ conns' = [conns EXCEPT !["b"] = {}] /\ win' = [win EXCEPT !["b"] = 0] /\ drn' = [drn EXCEPT !["b"] = {}]
+  /\ gen' = [gen EXCEPT !["b"] = 0] /\ lgen' = [lgen EXCEPT !["b"] = [x \in Links |-> 0]]
+  /\ refusing' = [refusing EXCEPT !["b"] = FALSE] /\ res' = [res EXCEPT !["b"] = {}]
+  /\ saidBye' = [saidBye EXCEPT !["b"] = {}] /\ heardBye' = [heardBye EXCEPT !["b"] = {}]
+  /\ kept' = [kept EXCEPT !["b"] = {}] /\ suspect' = [suspect EXCEPT !["b"] = 0]
+  /\ awaiting' = {} /\ held' = <<>> /\ partial' = [x \in Links |-> 0] /\ seen' = [x \in Links |-> 0]
+  /\ wire' = [x \in Links |-> IF x \in conns["b"] THEN <<>> ELSE wire[x]]
+  /\ excuse' = [m \in Msgs |-> excuse[m] \cup
+                  (IF \/ \E x \in conns["b"] : \E i \in DOMAIN wire[x] : wire[x][i] = <<m, 2>>
+                      \/ \E i \in DOMAIN held : held[i][2] = m THEN {"restart"} ELSE {})]
+  /\ UNCHANGED <<opened, fails, byeToA, outbox, next, got, fgt, mfgt, shared, lrun, mecho, rounds>>
 LinkDie(l) ==
   /\ l \in alive /\ fails < MaxFail
   /\ alive' = alive \ {l} /\ cutBy' = [cutBy EXCEPT ![l] = "linkDied"] /\ fails' = fails + 1
@@ -208,7 +246,7 @@ Notice(p, l, stalled) ==
   /\ refusing' = [refusing EXCEPT ![p] = @ \/ stalled]
   /\ Remove(p, l, cutBy[l]) /\ Tidy(p, l, heardBye, byeToA)
   /\ cutBy' = IF Last(p, l) THEN [cutBy EXCEPT ![l] = "none"] ELSE cutBy
-  /\ UNCHANGED <<alive, opened, fails, mgen, lgen, next, suspect, mfgt, shared>>
+  /\ UNCHANGED <<alive, opened, fails, mgen, lgen, next, suspect, mfgt, shared, rs>>
 \* Silent: which deaths an end is sure to learn of. A link the far end cut says so. One that died by itself says
 \* nothing, so only the end that still has something to write on it finds out, from its stall timer.
 Hears(p, l) == ~Silent \/ cutBy[l] # "linkDied" \/ (p = "a" /\ (started[l] # 0 \/ queue[l] # <<>>))
@@ -233,7 +271,14 @@ ResolveOk(p, l) ==
   /\ l \in conns[p] \ res[p] /\ ~refusing[p] /\ ~Stale(p, l)
   /\ EvictCuts => (win[p] # 0 \/ drn[p] = {})
   /\ OneSided \/ gen["a"] = gen["b"]
-  /\ res' = [res EXCEPT ![p] = @ \cup {l}] /\ lgen' = [lgen EXCEPT ![p][l] = gen[p]]
+  /\ res' = [res EXCEPT ![p] = @ \cup {l}]
+  \* Echo: a's hello says it has read a count from b that b has never written. So b has started again, and counts on from there.
+  /\ gen' = IF Echo /\ p = "b" /\ mecho[l] > gen["b"] THEN [gen EXCEPT !["b"] = mecho[l] + 1] ELSE gen
+  /\ lgen' = [lgen EXCEPT ![p][l] = gen'[p]]
+  /\ hi' = IF Echo /\ p = "a" THEN Most(hi, mgen["b"][l]) ELSE hi
+  /\ rounds' = IF Restarts /\ p = "a" /\ win[p] # 0 /\ l \in alive /\ lrun[l] = 1 /\ lrun[win[p]] = 0
+                   /\ ~\E q \in QuietSays(p, win[p]) : Beats(p, l, win[p]) \/ q
+                THEN (IF rounds < 2 THEN rounds + 1 ELSE 2) ELSE rounds
   /\ \E q \in QuietSays(p, win[p]) : LET w == win[p] IN
      /\ kept' = IF Dedup = "cutBoth" /\ w # 0 /\ ~(Beats(p, l, w) \/ q) THEN [kept EXCEPT ![p] = @ \cup {l}] ELSE kept
      /\ IF w = 0
@@ -250,8 +295,8 @@ ResolveOk(p, l) ==
         ELSE /\ drn' = [drn EXCEPT ![p] = @ \cup {l}]
              /\ awaiting' = IF p = "b" THEN awaiting \cup {l} ELSE awaiting
              /\ UNCHANGED <<win, queue, follows, follower, wire>>
-  /\ UNCHANGED <<alive, cutBy, opened, fails, mgen, conns, gen, refusing, saidBye, heardBye, byeToA,
-                 started, out, ended, next, partial, held, got, seen, excuse, suspect, fgt, mfgt>>
+  /\ UNCHANGED <<alive, cutBy, opened, fails, mgen, conns, refusing, saidBye, heardBye, byeToA,
+                 started, out, ended, next, partial, held, got, seen, excuse, suspect, fgt, mfgt, runb, lrun, mecho>>
   /\ shared' = IF Redial /\ win'["a"] = l /\ win'["b"] = l THEN shared \cup {l} ELSE shared
 CutOrphan(p, l) ==
   /\ EvictCuts /\ win[p] = 0 /\ l \in drn[p]
@@ -359,18 +404,18 @@ DrainExpire(p, l) ==
   /\ Prompt => \A q \in Peers : conns[q] \subseteq res[q]
   /\ suspect' = [suspect EXCEPT ![p] = IF odd THEN win[p] ELSE @]
   /\ Disconnect(p, l, "drainBound") /\ Tidy(p, l, heardBye, byeToA)
-  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared>>
+  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared, rs>>
 LetGoSuspect(p) ==  \* cutBoth: the link p kept is let go, so that the next dial finds p with no link at all
   /\ suspect[p] # 0 /\ suspect[p] = win[p]
   /\ suspect' = [suspect EXCEPT ![p] = 0]
   /\ Disconnect(p, win[p], "suspect") /\ Tidy(p, win[p], heardBye, byeToA)
-  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared>>
+  /\ UNCHANGED <<opened, fails, mgen, lgen, refusing, next, mfgt, shared, rs>>
 
 PerLink(l) == Open(l) \/ LinkDie(l) \/ Take(l) \/ Piece(l) \/ Finish(l) \/ CapCut(l) \/ ByeA(l) \/ ByeB(l)
                 \/ ReadByeA(l) \/ ReadData(l) \/ ReadBye(l)
 PerEnd(p, l) == ResolveRefuse(p, l) \/ ResolveOk(p, l) \/ CutOrphan(p, l) \/ DrainExpire(p, l)
                   \/ \E s \in BOOLEAN : Notice(p, l, s)
-Next == Offer \/ Unhold \/ (\E p \in Peers : BackOffOver(p) \/ LetGoSuspect(p)) \/ (\E l \in Links : PerLink(l) \/ \E p \in Peers : PerEnd(p, l))
+Next == Offer \/ Unhold \/ Restart \/ (\E p \in Peers : BackOffOver(p) \/ LetGoSuspect(p)) \/ (\E l \in Links : PerLink(l) \/ \E p \in Peers : PerEnd(p, l))
 \* Fairness: everything but a link's failure happens if it stays possible. So a dead link is noticed, by each end.
 \* With Silent, only where Hears says so: an end may hold a dead link for ever.
 FairLink(l) == /\ WF_vars(Open(l)) /\ WF_vars(Take(l)) /\ WF_vars(Piece(l)) /\ WF_vars(Finish(l)) /\ WF_vars(CapCut(l))
@@ -411,5 +456,8 @@ NoSplit == ~(/\ win["a"] # 0 /\ win["b"] # 0 /\ win["a"] # win["b"] /\ {win["a"]
 DeadKept(p, l) == /\ l \in alive /\ win[Other(p)] = l
                   /\ win[p] # 0 /\ win[p] \notin alive /\ win[p] \notin conns[Other(p)]
 NoDeadKept == ~\E p \in Peers : \E l \in drn[p] : DeadKept(p, l) /\ win[p] \in shared
+\* After b has started again, a never keeps a link of b's dead run over one of its live run. OneRound: at most once.
+NoRound == rounds = 0
+OneRound == rounds <= 1
 NoDeadFirst == ~\E p \in Peers : \E l \in drn[p] : DeadKept(p, l)
 =============================================================================

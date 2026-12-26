@@ -251,3 +251,31 @@ silentCutBothTwo NoReorder VIOLATED
 silentCutBothTwo NoDup holds
 silentCutBothTwo NothingLost holds
 silentCutBothTwo lost:suspect VIOLATED
+
+# A restart: b starts again and forgets everything, a holds b's old link and never learns it died. MaxFail = 0.
+# NoRound: a never keeps a dead-run link over a living one. OneRound: at most once.
+# The counts alone: b lost its count, so the dead link wins once for each earlier drop.
+restartCountOne Rejoin holds
+restartCountOne NoRound VIOLATED
+restartCountOne OneRound VIOLATED
+# A run number ranked before the counts. Risen: no round. Fallen, as a clock that went back: never settles.
+restartRisesOne Rejoin holds
+restartRisesOne NoRound holds
+restartRisesOne OneRound holds
+restartFellOne Rejoin VIOLATED
+restartFellOne NoRound VIOLATED
+restartFellOne OneRound VIOLATED
+# The echo: each hello says the highest count read from its reader. One round, then settled. No clock.
+restartEchoOne Rejoin holds
+restartEchoOne NoRound VIOLATED
+restartEchoOne OneRound holds
+# Without a restart the echo changes nothing.
+silentEchoOne Rejoin holds
+silentEchoOne NoDeadKept holds
+silentEchoOne NoSplit holds
+silentEchoOne NoReorder holds
+# a may echo zero, the truth, or one more than any count. Too low is the counts alone. Rejoin: no verdict in 600 s.
+restartEchoLieOne NoRound VIOLATED
+restartEchoLieOne OneRound VIOLATED
+restartEchoLieOne NoSplit holds
+silentEchoLieOne NoSplit holds

@@ -59,15 +59,33 @@ keep the smaller nonce, as today.
 - **A link opened before we last dropped the peer is still refused**, as it is today. Our hello on it has
   the old count. Without the refusal the rule fails: the model has the case.
 
-**A run id beside it.** The count starts at zero when an app restarts. A restarted phone would then lose
-to the dead link that the other end still holds, once for each time the phone had dropped that peer in its
-earlier life. So the hello also says which run of the seam wrote it, and a link from a newer run wins
-before the counts are looked at. "Newer" needs an order, so the run id is the time the seam was made. #4481
-wants a run id in the hello as well, to know when a sender's frame numbers start again.
+**An echo beside it, for a restart.** The count starts at zero when an app starts again. The far end may
+still hold a link from the earlier run, and may never find it dead. The restarted phone would then lose to
+that link once for each time it had dropped the peer in its earlier life. So each hello carries a second
+number, the *echo*: the highest count the writer has read from the peer it is writing to.
+
+- **A seam that reads an echo above its own count has forgotten something.** It sets its count for that peer
+  to one more than the echo. Its next hello then outranks every link of its earlier life.
+- **That costs one round, about 2 s.** The hello on the first link after the restart is already written, with
+  the old count. The far end may keep the dead link once. The next dial carries the new count and wins.
+- **No clock is read, and no run is compared.** The far end is the memory: it says what it last heard.
+- **It also covers a peer forgotten without a restart.** The seam remembers counts for the last 1024 peers
+  it dropped (`NwLossRecord`). One that falls out of that list is told its count by the peer's echo.
+
+**What a peer that lies can do.** An echo that is too low teaches nothing, so the pair behaves as if there
+were no echo. An echo that is too high raises the count this seam keeps for that one peer. The count is 64
+bits and stops at its top value, where the nonce decides again, as it does today. Both hurt only links to
+the peer that lied. It could already close those. The model has the two ends still choosing alike under a
+lie. Whether they always settle got no verdict.
+
+**Two ends that both restart** hold no link to each other, so neither has a dead one to prefer. Both counts
+start at zero and the first link stands. A hello of a dead run cannot arrive on a link of a new run: it
+arrives on its own link, which the restarted end no longer has. If the far end reads it late, it only raises
+the echo, and the restarted end moves its count past it.
 
 **What it costs.**
 
-- **A wire change.** The hello grows by a run id and a count, about 12 bytes, and `NW_WIRE_VERSION` goes
+- **A wire change.** The hello grows by the count and the echo, 16 bytes, and `NW_WIRE_VERSION` goes
   from 1 to 2. No round trip is added, and no timer.
 - **A flag day between builds.** A build reads only the hello version it knows, and closes a link that says
   another. So an old and a new build cannot form a room over `:kuilt-nw`. That is true of any change to the
@@ -75,8 +93,9 @@ wants a run id in the hello as well, to know when a sender's frame numbers start
 - **One more link change in a rare order.** If a dial made during a short gap arrives after both ends have
   settled on an older link, it outranks that link and both ends move to it. Nothing is lost by that: the
   queue moves with it, as for any replaced link.
-- **The seam must remember a count for each peer it has dropped.** It already remembers the last 1024
-  (`NwLossRecord`). A peer forgotten there starts again at zero, with the cost of a restart with no run id.
+- **The seam must remember two numbers for each peer:** its count, and the highest count it has read. It
+  already remembers the last 1024 peers it dropped (`NwLossRecord`).
+- **One round after a restart,** when the far end still holds a link of the earlier run.
 
 **What it loses, and what it no longer loses.**
 
@@ -113,8 +132,51 @@ link, and neither changes it again. Two peers, two links, one link that dies by 
 | No wire change: prefer the newer link if the older is silent | **no** | **no** | reached | the order fails |
 | No wire change: let the kept link go too | yes | yes | reached once, then settles | the order fails, as before |
 
-Not checked: three links with redials, a restart, frames from the woken phone, and how long anything takes.
-The model's README has the list.
+**A restart.** The model also lets the woken phone start again and forget everything, while the far end
+holds its old link and never finds it dead. Each row asks whether the pair settles, and how many times the
+far end keeps the dead link over a living one.
+
+| Rule after a restart | Settles | Times the dead link is kept |
+|---|---|---|
+| The count alone | yes | once for each earlier drop of that peer: two in the model, which caps counts there |
+| A run compared first, and the newer run has the higher number | yes | never |
+| A run compared first, and the clock fell between the runs | **no** | every time, for ever |
+| **The count and the echo** | **yes** | once |
+| The count and the echo, and the far end lies in its echo | no verdict in 600 s; the ends still agree | as the count alone, at worst |
+
+Not checked: three links with redials, two ends that both restart, a count at its top value, frames from
+the woken phone, and how long anything takes. The model's README has the list.
+
+### The one hello, for #4372, #4481 and #4546
+
+Three proposals change `NwHello`. Together it would read, in this order:
+
+| Field | Bytes | From | Meaning |
+|---|---|---|---|
+| version | 1 | today | the layout of what follows |
+| id length, id | 4, then the id | today | who wrote the hello |
+| nonce | 16 | today | settles two links of equal rank |
+| count | 8 | #4372 | times the writer has dropped the reader |
+| echo | 8 | #4372 | highest count the writer has read from the reader |
+| window | 4 | #4546 | bytes the writer will take before it reports, as [`link-stall.md`](link-stall.md) proposes |
+| run id | 16 | #4481 | random, fixed for the life of the seam; says only "same run or not" |
+
+- **The run id is not used to choose a link.** #4481 needs one that never changes while a seam lives, so
+  that frame numbers mean something. The count is the number that moves, and it has no such need. They are
+  two fields, so the two do not clash.
+- **Beside the hello:** #4546 adds a `Report` frame, type `0x04`. #4481 adds a number to each data frame and
+  a frame that marks a link going live.
+
+**Built as separate changes,** each one is its own step of `NW_WIRE_VERSION`, and its own flag day. The
+fields are in the order above so that each step only adds to the end.
+
+1. **#4372 first:** the count and the echo. It touches the hello alone, and it ends a fault seen on phones.
+2. **#4546 next:** the window and `Report`. Its report counts bytes.
+3. **#4481 last,** if it is built: it changes every data frame, and it waits on its own ruling. The report
+   then names the highest frame number taken, as `link-stall.md` says, so that step changes `Report` too.
+
+Landing all three in one step is one flag day in place of three. It is worth waiting for only if all three
+are ruled in close together.
 
 ### The conformance test (#4543)
 
@@ -155,6 +217,16 @@ Nothing yet. The options below are rejected in this proposal, and move here when
 - **Count every link let go, not only a dropped peer.** It also settles. But retiring the loser of a double
   dial raises the count too, so each later dial outranks a healthy link. The eviction count moves only
   when a peer was really lost.
+- **A run id that is compared before the counts.** An earlier draft of this page had it: the time the seam
+  was made, with the newer run winning. If the phone's clock went back between two runs, the living run looks
+  older than the dead one. Then the dead link wins every time. Today a new link can still draw a smaller
+  nonce and end it. Here nothing would, until the far end found the old link dead. That is worse than
+  today, and the model has it never settling.
+- **A hello that also names the reader's newest run,** so that a living seam can move its run past a dead
+  one. It works without a trusted clock. The echo does the same with one number in place of two, and leaves
+  the run id still for #4481.
+- **Correcting a link's rank in place from the echo,** to save the one round after a restart. Not checked. A
+  hello read late could then outrank a newer link.
 - **#4481's numbers alone.** They put frames in order whatever link they came on. They do not choose the
   link, so the phone still comes and goes.
 
@@ -162,12 +234,11 @@ Nothing yet. The options below are rejected in this proposal, and move here when
 
 1. **The rule: the count in the hello?** Recommended. The fallback with no wire change is "let the kept link
    go too", at one round each time.
-2. **One wire change for #4372 and #4481?** Recommended: one new hello, with the run id and the count, built
-   and shipped with #4481's frame numbers if #4481 is to be built. Both change the same hello, and each is a
-   flag day by itself. If #4481 is not built, this hello ships alone.
-3. **Is the run id a clock reading?** Recommended: the time the seam was made, in milliseconds, with random
-   bits after it. #4481 needs only "same run or not". This rule needs "which is newer". A phone whose clock
-   went backwards between runs falls back to today's behaviour until its old link is found dead.
+2. **The echo, for a restart?** Recommended. It replaces the run id that an earlier draft compared first.
+   Without it a restarted phone loses once for each earlier drop of that peer.
+3. **One wire change for #4372, #4481 and #4546, or one each?** Recommended: one each, in the order of
+   [§ The one hello](#the-one-hello-for-4372-4481-and-4546), with #4372 first. One combined step only if all
+   three are ruled in together.
 4. **Which protocol number.** The hello has its own version, `NW_WIRE_VERSION`. Whether this also takes a
    `ProtocolVersion`, as every wire change has so far, and which one, since 21 is taken.
 5. **Build the fallback first?** "Let the kept link go too" could ship now, with no flag day, and be
