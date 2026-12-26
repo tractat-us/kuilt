@@ -320,35 +320,103 @@ app has turned pings on, and after 30 s by default. Network.framework reports th
 the bytes. A WebRTC data channel reports its own queue. None of them says that the far app is taking
 frames. What is said here of WebRTC and Nearby was read, not run.
 
-**A link is paced from its `Open`, and a peer is in `peers` from its `Open`**. The hello goes
-as it does today, in the clear. Then:
+**A link is paced from its `Open`, and it is used once both `Open`s are through.** The hello goes as it
+does today, in the clear. Then, on every link, at construction or later:
 
-- **`Open` says "this end now reads this link, and counts what comes".** An end sends it when it has let
-  the link in, has kept it if there were two to the same peer, and has started to read it.
-- **An end sends no data before it has read the far end's `Open`, and does not list the peer before
-  then.** So nothing waits on a peer that has not opened: no broadcast, and no clock.
-- **Waiting for the far `Open` is part of forming the link,** as waiting for the hello is today. The same
-  caller bounds both: the one who called `meshSeam` or `handshaking`, or the accept pump's own timeout.
+1. **An end sends `Open` when it has let the link in and reads it.** Reading means the link's own loop,
+   into the link's own room. It does not wait for anything else: not for the far `Open`, and not for a
+   choice between two links.
+2. **An end takes a link into the seam only once it has read the far end's `Open`.** Until then the link
+   is not listed, is not sent to, and does not take part when two links join the same two peers. This is
+   the step that `MeshSeam.admitOrReject` does today straight after the hello.
+3. **Waiting for the far `Open` belongs to forming the link,** before the seam owns it. The caller who
+   is forming the link bounds the wait and closes the link if it gives up: the accept pump's
+   `handshakeTimeout`, or whoever called `meshSeam`.
 
-A peer that says hello and then freezes is therefore never in `peers`, and holds up nobody. An earlier
-draft of this page listed the peer at its hello and made a send wait for the `Open` with no clock. A peer
-that froze in between then held every broadcast for ever (`piecesOpenWaits openNever`).
+So nothing is ever sent to, or waits on, a link whose far end has not opened.
 
-**Why not a clock on that wait.** It would end the wait, and the model agrees (`piecesOpenClock
-openNever`). But a host may take a while to decide on a joiner: `LinkAdmission.admit` can suspend. With a
-clock, a host that took longer than `stallBound` would lose every joiner that had something to send
-(`piecesOpenClock openLate`). With the rule above the joiner is outside until it is let in, however long
-that takes, and nobody is cut (`pieces openLate`).
+- **A peer that says hello and then freezes is never in `peers`,** and holds up nobody. An earlier draft
+  listed the peer at its hello and made a send wait for the `Open` with no clock, and a peer that froze
+  in between held every broadcast for ever (`piecesOpenWaits openNever`).
+- **A second link to a peer that is already listed changes nothing until it has opened.** Today a second
+  link that wins the choice replaces the first at once, under the lock, and every broadcast goes to it
+  from then on. If it did that before its far `Open`, a far end that froze there would hold every
+  broadcast for ever, with the peer still listed through the old link and nothing to take it out. With
+  step 2 the old link stays the live one until the new one has both `Open`s. A link that loses the choice
+  has both as well, so its goodbye can always be sent.
+- **The choice stays what it is:** a function of the two nonces, which both ends work out alike. An
+  earlier draft tied the `Open` to that choice, which is what opened the gap above.
 
-**What an app sees differently.** Today a joiner's `join` returns at the hello, and the host may still
-turn it away after that. Now it returns when the host has let it in. `LinkAdmission.admit`'s KDoc has to
-say that the joiner waits outside while it runs. This is the one question for @keddie, under *Open*.
+**The two ends take the new link at different moments,** each when it reads the other's `Open`. That is
+so today too, with the hello. Read in `MeshSeam`, and not run:
 
-**`buildMesh` decides on its links one after another.** So its `Open`s go out together, when every link
-is decided and the seam reads. One slow decision delays them all. That delays the far ends' joins, and
-holds up no broadcast, since none of them lists this end yet. Sending each `Open` as its link is decided
-would be worse: the far end would list this end and send to it while this end was still deciding on
-others and read nothing.
+- *Order.* Say Ann takes the new link first. She sends new frames on it, and on the old link what she had
+  begun and then her goodbye. Bob has not taken the new link yet, so its frames wait in the link's room,
+  uncounted. When Bob reads Ann's `Open` he takes the link, arms the hold on the old one
+  (`armOrderingHold`), and only then starts to read the new one. So the new link's frames go into the
+  hold, behind the old link's last frames. The other way round is the same. Data may sit right behind
+  the far `Open`: it is in the room until the reader starts, and the reader starts after the hold.
+- *A goodbye that comes before our own choice.* Bob may read Ann's goodbye on the old link before he has
+  taken the new one. Today he ignores it, and his drain later ends when Ann closes the link. That stays
+  right. It would be cleaner to remember it, so that the drain ends as "goodbye" and not as "link lost".
+- *Who owns the link.* `addLink` keeps "no caller suspension after adoption". The wait for the far `Open`
+  is before adoption, so a caller that is cancelled there, or an accept pump that times out, closes the
+  link.
+- *A link that dies between the two `Open`s.* The end that had not taken it closes it and keeps the old
+  one. The end that had taken it is by then draining the old one, and loses the peer when the new link
+  fails. Both then join again. That is what a second link that wins and then dies costs today, and this
+  design does not make it cheaper.
+
+**A mesh built from several links takes each one as it opens.** `buildMesh` decides on its links one
+after another, and today builds the seam when all are decided. Now it builds the seam first, with no
+links, and takes each link by the steps above. `meshSeam` returns when every link has been taken or has
+failed. If it waited for every far `Open` before reading any link, one far end that was slow to open
+would cost another its place: that other would have listed this end, sent to it, and had nothing counted.
+
+**No new cycle can form.** An end's `Open` on a link depends on three things: the far hello on that link,
+this end's hellos on the links it was built from, and its own decisions. It never depends on a far
+`Open`. Every end sends its hello before it reads anything. So `Open` waits on what the hello already
+waits on, and a set of callers that could wait on each other for `Open`s would wait on each other for
+hellos today. The callers in this repository, found by search:
+
+| Caller | Shape | Cycle? |
+|---|---|---|
+| `MuxServerLoom`, `VoterMeshAssembly`, `HostedOverlay`, the test `MeshHarness` | a hub that starts empty, with an accept pump for each connection | No. Nothing waits for anything else to be built. |
+| `KtorHubLinkLoom`, `InMemoryRoomFabric`, the test `StarHarness` | `peerMesh` over one link | No |
+| the test `PartialMeshHarness` | several `peerMesh` calls at once, each over several links | No. Each sends every hello and decides for itself. |
+
+A mesh whose accepts waited for its own dials to finish would deadlock on the hello today. None was found.
+
+**A host that takes long to decide.** Through a hub, the accept pump gives a host's whole `addLink`,
+`LinkAdmission.admit` included, `handshakeTimeout`: 10 s by default. After that it closes the link. So a
+host that takes longer loses the joiner today, and still does. What changes is smaller: today the
+joiner's `join` returns at the hello, and the host may still turn it away after that. Now `join` returns
+when the host has let it in. `LinkAdmission.admit`'s KDoc has to say that the joiner waits outside while
+it runs. This is the one question for @keddie, under *Open*.
+
+**Why not a clock on the wait for `Open`.** It would also end the wait (`piecesOpenClock openNever`).
+But it would be a second limit beside `handshakeTimeout`, and it runs only when a send is waiting, so it
+would need the peer listed before it had opened. The model shows what that costs when the two limits
+differ: a far end that is alive and slow to open is cut (`piecesOpenClock openLate`). With the steps above
+there is one limit, the one that exists (`pieces openLate`).
+
+**`:kuilt-nw` has no such state.** Its window rides in `NwHello`, so its hello is its `Open`. It knows a
+link's peer only from the far hello, and chooses between two links only then. It reads every link from
+the start, in one loop. So no link there is listed or chosen before the far end has said its window. This
+was read from `NwSeam`'s KDoc and not traced.
+
+**None of this has a model.** The model has one link. [`nw-link-loss`](../superpowers/formal/nw-link-loss/README.md)
+has two, but for `:kuilt-nw`, which lacks this state. So step 2 writes these tests, on virtual time:
+
+- a second link that wins the choice and never opens: broadcasts go on over the first link, the peer
+  stays listed, and the second link is closed at the limit. Taking a link at its hello must turn it red;
+- the two ends take a new link at different moments, with frames sent across it in both directions and a
+  frame right behind the `Open`: each arrives once, in order;
+- a caller cancelled while it waits for the far `Open`: the link is closed, and nothing is listed;
+- a link that dies between the two `Open`s: the end that had not taken it keeps its old link;
+- a goodbye read before our own choice: the drain still ends;
+- a mesh built from three links, one of whose far ends opens late: the other two are read meanwhile,
+  and neither is let go.
 
 This also settles two smaller things. `handshaking` reads the Hello with `first()`, which ends the
 collection: the Hello is not paced, so nothing has to be counted there. And the Hello of
@@ -407,7 +475,7 @@ worker building from this page puts each one where this table says.
 | `pipe`, `open`, `Cap`, `Step`: the transport | both kernels' buffers and the network | `Connection.send` suspends while the model says the pipe has no room |
 | `clock`, `credit` | `LinkPace`, moved by one ticker for each link on the seam's scope, with the seam's own time source | each slice; a report; data arriving |
 | `bye` | `NwLinkOrder` on `:kuilt-nw`; the `Drain` of a losing link in `MeshSeam` | a link is retired; a goodbye is written or read |
-| `opened` | the link's place in `peers` | the far end's `Open` is read |
+| `opened` | whether the seam has taken the link (`links` in `MeshSeam`) | the far end's `Open` is read |
 | `cutBy` | the callback from the clock to the seam, then `Connection.abort` | the clock runs out |
 | `mode`, `slept`, `lazy` | the far app and the operating system | not the seam's |
 | `held`, `stale`, `stuck` | nothing: they only measure | |
@@ -549,7 +617,7 @@ Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and
 | Step | What | Wire |
 |---|---|---|
 | 1 | `LinkPace` in `:kuilt-core`, with tests on virtual time that follow the model's rows. A test `Connection` whose room comes back in steps, in `:kuilt-test`. | none |
-| 2 | `PacedConnection`, and every mesh link through it: `Open` after the hello, a peer listed from its `Open`, and a drain that closes on both goodbyes. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
+| 2 | `PacedConnection`, and every mesh link through it: `Open` after the hello, a link taken once both `Open`s are through, a mesh that takes each link as it opens, and a drain that closes on both goodbyes. The tests listed under *None of this has a model*. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
 | 3 | `handshaking` paces a link when both Hellos carry the flag, and gets `helloBound`. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. `ProtocolVersion` goes up by one. |
 | 4 | `WebSocketSeam` through `handshaking` (#4565): the Hello, the id rules above, the handler's time limit. The old wire test is replaced. | The Hello and the paced frames on a WebSocket link between two peers. `ProtocolVersion` goes up by one. |
 | 5 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3. `ProtocolVersion` goes up by one. |
@@ -637,8 +705,9 @@ get their ids; that only those two build a `WebSocketSeam`; that `handshaking` w
 limit of its own. Splitting the server's handshake between its handler and its weave is a design from
 that reading. Nothing was tried on any engine.
 
-Not read: every path through `MeshSeam.admitOrReject`. "`Open` only on a link that was kept" is stated
-for the two arms its KDoc describes, and the worker on step 2 has to check it there.
+Read for the second link to one peer, and not run: `addLink`, `admitOrReject`, `startDrain`, the read
+loop's goodbye arm, and the accept pump's limit. The order argument under *The two ends take the new link
+at different moments* is from that reading. It has no model and no test yet.
 
 No Kotlin was written or run for this page.
 
@@ -700,16 +769,17 @@ Rejected:
 
 **One decision for @keddie.** The page above assumes the first answer.
 
-- **While a host decides on a joiner, where is the joiner?** Outside, until it is let in, is
-  recommended. Its `join` returns when the host has decided, and not at the hello as today. For somebody
-  using an app, joining shows as "connecting" for as long as the host takes, and nobody is dropped. The
-  other way keeps `join` as it is and puts a clock on the wait: then a host that takes more than 10 s
-  drops any joiner that has something to send.
+- **When does a joiner's `join` return?** When the host has let it in, is recommended. Today it returns
+  at the hello, and the host may still turn the joiner away after that. For somebody using an app, joining
+  shows as "connecting" until the host has decided, and a refusal shows as a failed join, not as being
+  dropped a moment later. A host has 10 s to decide either way: the accept pump's limit, as today. The
+  other way keeps `join` as it is, lists a peer before it has opened, and needs a clock on that wait.
 
 **Changed after the rulings, with no choice to make.** These came from a review of the page against the
 code, and wait only to be accepted with the rest.
 
-- **A peer is listed from its `Open`,** if the decision above goes that way.
+- **A link is used once both `Open`s are through,** if the decision above goes that way. That holds for
+  a second link to a listed peer, and a mesh built from several links takes each as it opens.
 - **A window is at least 64 KiB, and a full piece carries 65,472 bytes.**
 - **A replaced link** has reports after a goodbye, and closes on both goodbyes, in a mesh too.
 - **Time is bought by the byte.** Part 4 as first worded kept less than it said.
