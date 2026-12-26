@@ -282,7 +282,7 @@ internal class PlyLinkTable(
             }
             is PlyFrame.Data -> {
                 entry.passed = maxOf(entry.passed, frame.number)
-                if (frame.number > from.lastHeard && frame.number !in from.held) from.held[frame.number] = frame.payload
+                from.held[frame.number] = frame.payload
             }
         }
         settle(from)
@@ -296,6 +296,7 @@ internal class PlyLinkTable(
             val due = next <= from.lastHeard + 1 || from.held.size >= MAX_HELD || all().none { mayBringBefore(next, it, from) }
             if (!due) return
             val payload = from.held.remove(next) ?: return
+            // A second copy, or one that comes too late.
             if (next <= from.lastHeard) continue
             from.lastHeard = next
             released += Released(from.id, payload)
