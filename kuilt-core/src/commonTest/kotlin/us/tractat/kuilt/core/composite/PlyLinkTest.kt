@@ -69,6 +69,28 @@ class PlyLinkTest {
         )
     }
 
+    // What should have it tried again can come while the ply is still refusing it (#4557).
+    @Test
+    fun aRetryDuringARefusedSendIsNotLost() = triedAgain { retry(it) }
+
+    @Test
+    fun aHelloDuringARefusedSendHasItTriedAgain() = triedAgain { greet(it) }
+
+    @Test
+    fun aFrameDuringARefusedSendHasItTriedAgain() = triedAgain { queued(number = 1) }
+
+    private fun triedAgain(meanwhile: PlyLink.(Wakeups) -> Unit) {
+        val link = link()
+        link.greet(Wakeups())
+        val tries = List(3) { round ->
+            link.next(Wakeups()).also {
+                if (round == 0) link.meanwhile(Wakeups())
+                link.finished(takenByPly = false, Wakeups())
+            }
+        }
+        assertEquals(listOf(true, true, false), tries.map { it != null }, "once more, and not for ever")
+    }
+
     private val calls = mutableMapOf<PlyLink.Copy, SendCall>()
 
     /** Whether the call that made this copy may return. */

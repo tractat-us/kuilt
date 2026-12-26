@@ -34,7 +34,7 @@ if [ "${1:-}" = "--matrix" ]; then
 fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
-echo=TRUE fresh=TRUE retry=TRUE countHello=TRUE start=TRUE high=TRUE lock=TRUE every=TRUE
+echo=TRUE fresh=TRUE retry=TRUE retryKept=TRUE countHello=TRUE start=TRUE high=TRUE lock=TRUE every=TRUE
 overlap=TRUE keep=TRUE live=TRUE again=TRUE mark=TRUE allRuns=TRUE nameLink=FALSE first=TRUE ownUp=TRUE nameRun=TRUE runInData=TRUE askAgain=TRUE askKeeps=TRUE readsFirst=TRUE seen=TRUE order=TRUE
 refuseGone=FALSE challenge=FALSE onlyNamed=FALSE lateHellos=FALSE
 case $1 in
@@ -42,6 +42,7 @@ case $1 in
     noEcho) echo=FALSE ;;
     nameIsPly) fresh=FALSE ;;
     noRetry) retry=FALSE ;;
+    retryLost) retryKept=FALSE ;;
     waitFromStart) countHello=FALSE ;;
     noStart) start=FALSE ;;
     noHighWater) high=FALSE ;;
@@ -75,7 +76,7 @@ case $1 in
     swapOutOfOrderBoth) order=FALSE challenge=TRUE onlyNamed=TRUE ;;
     *) echo "variant: $1" >&2; exit 2 ;;
 esac
-calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1 others=0 forgets=0 asks=0 losses=0
+calls=2 downs=1 ups=3 cancels=1 refusals=1 aRuns=1 bRuns=1 others=0 forgets=0 asks=0 losses=0 slow=0
 case $2 in
     small) downs=0 ups=2 ;;
     redial) ;;
@@ -95,6 +96,9 @@ case $2 in
     othersBRestart) downs=0 bRuns=2 cancels=0 others=1 ;;
     restartsForgets) downs=0 bRuns=2 cancels=0 others=1 forgets=1 ;;
     lostHello) downs=0 ups=2 cancels=0 asks=2 losses=1 ;;
+    refusedSlowly) downs=0 ups=2 slow=1 ;;
+    refusedRedial) cancels=0 slow=1 ;;
+    refusedAsks) downs=0 ups=2 cancels=0 asks=2 slow=2 ;;
     twoLosses) downs=2 cancels=0 ;;
     lossARestart) aRuns=2 cancels=0 ;;
     lossBRestart) bRuns=2 cancels=0 ;;
@@ -123,9 +127,11 @@ CONSTANTS
     MaxForgets = $forgets
     MaxAsks = $asks
     MaxLosses = $losses
+    MaxSlowRefusals = $slow
     Echo = $echo
     FreshNames = $fresh
     Retry = $retry
+    RetryKept = $retryKept
     CountHello = $countHello
     LiveList = $live
     StartAgain = $again
