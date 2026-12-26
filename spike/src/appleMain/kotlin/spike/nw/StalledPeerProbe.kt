@@ -64,7 +64,12 @@ public class StalledPeerProbe {
                     launch { seam.state.collect { say("state=$it") } },
                     launch { listen(seam, say) },
                 )
-                if (role == SEND) send(seam, frameBytes, gapMs, seconds, say) else delay(seconds.seconds)
+                when {
+                    role == SEND -> send(seam, frameBytes, gapMs, seconds, say)
+                    // A reader that talks, as one does under a session's heartbeat. `gap` is then its beat.
+                    role == READ && frameBytes > 0 -> beat(seam, frameBytes, gapMs, seconds)
+                    else -> delay(seconds.seconds)
+                }
                 watchers.forEach { it.cancel() }
             }
         } finally {
@@ -94,13 +99,21 @@ public class StalledPeerProbe {
         say("SENT $number longest=${longest}ms")
     }
 
+    private suspend fun beat(seam: Seam, frameBytes: Int, gapMs: Int, seconds: Int) {
+        val began = TimeSource.Monotonic.markNow()
+        while (began.elapsedNow() < seconds.seconds) {
+            seam.broadcast(BEAT.padEnd(maxOf(frameBytes, HEADER), ' ').encodeToByteArray())
+            delay(gapMs.milliseconds)
+        }
+    }
+
     private suspend fun listen(seam: Seam, say: (String) -> Unit) {
         var last: Int? = null
         var heard = 0
         var longest = 0L
         var at = TimeSource.Monotonic.markNow()
         seam.incoming.collect { swatch ->
-            val number = swatch.toByteArray().decodeToString(0, HEADER).trim().toInt()
+            val number = swatch.toByteArray().decodeToString(0, HEADER).trim().toIntOrNull() ?: return@collect
             val silence = at.elapsedNow().inWholeMilliseconds
             at = TimeSource.Monotonic.markNow()
             val before = last
@@ -119,6 +132,8 @@ public class StalledPeerProbe {
 
     private companion object {
         const val SEND = "send"
+        const val READ = "read"
+        const val BEAT = "beat"
         const val SERVICE = "_ksuite8._tcp"
         const val ROOM_KEY = "kuilt-stalled-reader"
         const val ROOM_SIZE = 3

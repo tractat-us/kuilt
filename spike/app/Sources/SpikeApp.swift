@@ -309,7 +309,7 @@ struct ContentView: View {
             if let stall = args.first(where: { $0 == "stall-send" || $0 == "stall-read" }) {
                 model.startStalled(
                     role: String(stall.dropFirst("stall-".count)),
-                    frame: number("frame", 65_536), gap: number("gap", 100), seconds: number("seconds", 120)
+                    frame: number("frame", stall == "stall-send" ? 65_536 : 0), gap: number("gap", 100), seconds: number("seconds", 120)
                 )
             }
             else if args.contains("storm-cost") { model.startStormCost() }
