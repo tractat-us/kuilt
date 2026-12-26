@@ -27,13 +27,14 @@ class NwHelloWireCodecTest : WireCodecConformanceSuite() {
     override fun exactWidthDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     override fun exactWidthFields(): List<ExactWidthField> = listOf(
-        ExactWidthField("nonce", NONCE_BYTES) { width -> helloBodyWithNonceWidth(width) },
+        ExactWidthField("nonce", NONCE_BYTES) { width -> helloBodyWithTail(width + DROP_COUNT_BYTES) },
+        ExactWidthField("drops", DROP_COUNT_BYTES) { width -> helloBodyWithTail(NONCE_BYTES + width) },
     )
 
     /** See `MeshHelloWireCodecTest` — the two bodies have the same shape and the same reason. */
     override fun fixedWidthHeaderDeclaration(): ObligationDeclaration =
         ObligationDeclaration.NotApplicable.NotConstructible(
-            "an NwHello body is [version][idLen_be32][id][nonce] — every field after the version " +
+            "an NwHello body is [version][idLen_be32][id][nonce][drops] — every field after the version " +
                 "byte is mandatory, so there is no header-then-arbitrary-payload region here. The " +
                 "frame type byte one layer out belongs to NwWire",
         )
@@ -41,11 +42,11 @@ class NwHelloWireCodecTest : WireCodecConformanceSuite() {
     override fun fixedWidthHeaders(): List<FixedWidthHeader> = emptyList()
 
     /**
-     * `[version][idLen_be32][id][nonce×width]`, hand-assembled because [NwHello.encode] refuses
+     * `[version][idLen_be32][id]` and [width] bytes of nonce and count, hand-assembled because [NwHello.encode] refuses
      * every width but the declared one — which is the invariant under test. Sound as byte surgery
-     * because the nonce runs to the end of a self-describing body; see `MeshHelloWireCodecTest`.
+     * because the two run to the end of a self-describing body; see `MeshHelloWireCodecTest`.
      */
-    private fun helloBodyWithNonceWidth(width: Int): ByteArray {
+    private fun helloBodyWithTail(width: Int): ByteArray {
         val id = PeerId("peer-1").value.encodeToByteArray()
         val body = ByteArray(VERSION_BYTES + Int.SIZE_BYTES + id.size + width)
         body[0] = NW_WIRE_VERSION.toByte()

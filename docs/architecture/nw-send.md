@@ -11,7 +11,8 @@ without it, and after ten seconds the room sees that it is gone. This page says 
 
 ## Invariants
 
-1. **Everything a seam writes on one link goes out as hello, then data, then goodbye** (#4369). Enforcer:
+1. **Everything a seam writes on one link goes out as hello, then data, then goodbye** (#4369). An
+   echo of a forgotten count goes anywhere between the hello and the goodbye (#4372). Enforcer:
    a type, `NwLinkOrder`, through which every write passes, and `NwLinkOrderLincheckTest`.
 2. **`NwApi.send` throws for a connection it knows to be closed** (#2455). Enforcer: tests,
    `NwSendFailurePathTest` on Apple and `SocketNwApiTest` on the JVM.
@@ -100,11 +101,11 @@ it: an end that has retired a link begins no frame on it, so they say that the f
 has not heard. Closing the link is what tells it.
 
 **The receiver puts links in the order the sender used them.** Frames on the live link wait for the tail of every
-link that is draining, whatever its nonce. After an eviction the next link may have any nonce, so the nonce would
-not do here. Among the draining links it does: dedup keeps the smaller nonce, so a peer moves only to a link with a
-smaller one, and frames wait for the tail of every link with a larger one. A live link that is replaced goes on
+link that is draining, whatever its rank. Among the draining links the rank says which came first: dedup keeps the
+link with the greater rank ([`nw-rejoin.md`](nw-rejoin.md)), so a peer moves only to a link that has one, and frames
+wait for the tail of every link with a lower one. A live link that is replaced goes on
 waiting for the links it was waiting for. A live link that is lost keeps its place too: it, and every link before
-it, comes ahead of the links after it. Two orders are still wrong (see *What it does not promise*).
+it, comes ahead of the links after it. One order is still wrong (see *What it does not promise*).
 
 **A link opened before we last evicted the peer is refused.** The far end may have retired it before that, and may
 still hold older frames until its tail comes. Anything new we sent on it would be delivered ahead of them. That
@@ -154,13 +155,12 @@ suspends under it, and no coroutine is woken under it.
 - **Order across two links has a limit.** The receiver holds 256 frames for the older link's tail. Past that
   it delivers them out of order, with a warning. The winner waits for the older link's last hand-over, so
   this takes an older link whose transport is 256 frames behind.
-- **An eviction that only the sender has made can reorder.** The sender loses link 1 and goes on over link 2. The
-  receiver has not noticed, still lives on link 1, and holds what is left of it until link 2 has drained. So the
-  newer frames come first. Nothing the receiver sees tells this from a sender that used link 2 first.
 - **A hello that arrives after another link's frames reorders, with no failure at all.** If the sender starts on
   link 2 and moves to link 1, and the receiver reads link 1 first, nothing has told it that link 2 exists.
 
-  Both of these were so before the queues. #4481 would end them, with a number on every data frame.
+  This was so before the queues. #4481 would end it, with a number on every data frame. An eviction that only the
+  sender has made used to reorder too. It no longer does: the sender's hello on the next link says that it has
+  dropped a peer, so the receiver moves there and holds the new frames for the old link's tail (#4372).
 - **A silent pause can cut a retired link.** If nothing at all moves for `drainBound`, and the last thing heard
   ended a whole frame, a small frame still on its way is lost.
 - **A peer that reads slowly but steadily can be let go.** It happens when the sender outruns the reader for long
@@ -203,7 +203,7 @@ phones swapped places between runs. `spike/stalled-reader.sh` runs it again.
 
 The Mac missed no frame in any run. A phone that woke was back in the sender's `peers` within 5 s. In three of the six frozen runs it
 then left and came back every 2 to 4 s for a while, losing frames each time: it still held its old link as live, and the
-duplicate-link rule kept that one (#4372).
+duplicate-link rule kept that one. That rule has changed since ([`nw-rejoin.md`](nw-rejoin.md), #4372). The phones have not been run again.
 
 No run was made over AWDL, or with a phone carried out of range.
 

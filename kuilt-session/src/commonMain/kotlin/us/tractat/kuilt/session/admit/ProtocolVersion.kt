@@ -351,6 +351,16 @@ package us.tractat.kuilt.session.admit
  * comes over a single plain path is refused with [RejectCode.ProtocolMismatch], and a room's devices
  * upgrade together.
  *
+ * ## Version 22 — how two nearby devices choose between two links (#4372)
+ *
+ * Nothing in the handshake above changes here either. What changes is the first frame on a link of `:kuilt-nw`, the
+ * Apple Network.framework fabric: it also says how many peers the device has dropped. A phone that wakes holding a
+ * dead link then moves to the new one at once. The rules are `docs/architecture/nw-rejoin.md`.
+ *
+ * Over that fabric, a v21 and a v22 build close each other's links at that first frame, so neither lists the other
+ * and the join times out. [MIN_SUPPORTED] moves up all the same, so that a v21 joiner that comes over another fabric is
+ * refused with [RejectCode.ProtocolMismatch], and a room's devices upgrade together.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -362,13 +372,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 21
+    public const val CURRENT: Int = 22
 
     /** Oldest declared version this build will admit. */
-    public const val MIN_SUPPORTED: Int = 21
+    public const val MIN_SUPPORTED: Int = 22
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 21
+    public const val MAX_SUPPORTED: Int = 22
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

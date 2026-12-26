@@ -206,8 +206,8 @@ frames. What is said here of WebRTC and Nearby was read, not run.
 build's first frame begins.
 
 **On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window,
-`Report` is frame type `0x04` with the same count, and `NW_WIRE_VERSION` goes up by one, to 3 after
-#4372. A data frame is no longer.
+`Report` is frame type `0x04` with the same count, and `NW_WIRE_VERSION` goes up by one, to 3: #4372
+took 2. A data frame is no longer.
 
 **Old and new builds do not mix.** An older mesh refuses a newer peer's first frame as an unknown type,
 and a newer one refuses an older peer's as "not paced". Neither lists the other in `peers`, so a join

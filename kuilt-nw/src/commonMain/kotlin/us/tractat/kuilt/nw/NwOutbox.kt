@@ -42,6 +42,9 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
             val reached = CompletableDeferred<Boolean>()
         }
 
+        /** The [echo], which is about this link alone. It holds nothing up, so it is not followed by [finished]. */
+        class Echo(val drops: NwDropCount) : Work
+
         /** Every frame is out and the link is retired: the goodbye is due. */
         data object Goodbye : Work
 
@@ -67,6 +70,7 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
     /** The last piece of [started] has been handed over, so all of it may reach the far end. */
     private var lastPieceOut = false
     private var goodbyeDue = false
+    private var echoDue: Work.Echo? = null
     private var ended = false
 
     /** Another link has taken over from this one ([moveTo]). */
@@ -130,6 +134,7 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
     fun next(): Work? {
         val work = when {
             ended -> Work.End
+            echoDue != null -> echoDue.also { echoDue = null }
             follows != null -> null
             queue.isNotEmpty() -> queue.removeFirst()
             goodbyeDue -> Work.Goodbye
@@ -181,6 +186,15 @@ internal class NwOutbox(private val maxQueuedBytes: Int) {
             next.queuedBytes += resend.size
         }
         next.signal(wakes)
+    }
+
+    /**
+     * Send [drops] back to the far end ([NwFrameType.Echo]) as the next thing on this link, ahead of the queue and of
+     * the goodbye. It stays with this link if another replaces it, and does not wait for the one this link replaced.
+     */
+    fun echo(drops: NwDropCount, wakes: Wakeups) {
+        echoDue = Work.Echo(drops)
+        signal(wakes)
     }
 
     fun oweGoodbye(wakes: Wakeups) {

@@ -6,6 +6,9 @@ import kotlinx.coroutines.CompletableDeferred
 /**
  * The order of everything a seam writes on one link: its hello, then data, then its goodbye (#4369).
  *
+ * An [NwFrameType.Echo] (#4372) goes out between the hello and the goodbye, wherever the writer is. It is not data, so it
+ * is not counted here: the writer that takes it is the one that writes the goodbye, and it writes the echo first.
+ *
  * Three coroutines take part: the loop that hears the link open, the loop that reads it, and the link's one writer,
  * which writes everything on it (#4368). The far end drops a link whose first frame is not a hello, and closes one after
  * its goodbye, so a frame written out of turn is lost. So each asks this class for its turn:
