@@ -8,7 +8,7 @@ a link tells the two apart (#4546).
 > **Status: accepted 2026-12-26, not built.** Only what *Current design* describes is in the code.
 > *Future* is the design to build from. It was accepted, then checked against the code, which found three
 > places where it did not hold, and the answers to those were ruled the same day. All of it is under
-> *Settled*. One question is under *Open*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
+> *Settled*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
 > next.
 
 ## What a person sees today
@@ -392,7 +392,7 @@ A mesh whose accepts waited for its own dials to finish would deadlock on the he
 host that takes longer loses the joiner today, and still does. What changes is smaller: today the
 joiner's `join` returns at the hello, and the host may still turn it away after that. Now `join` returns
 when the host has let it in. `LinkAdmission.admit`'s KDoc has to say that the joiner waits outside while
-it runs. This is the one question for @keddie, under *Open*.
+it runs. That was ruled by @keddie, under *Settled*.
 
 **Why not a clock on the wait for `Open`.** It would also end the wait (`piecesOpenClock openNever`).
 But it would be a second limit beside `handshakeTimeout`, and it runs only when a send is waiting, so it
@@ -731,6 +731,22 @@ Ruled by @keddie later the same day, after the check against the code. The rulin
 - **WebSocket between two peers is in this build,** as its own step straight after TCP's (#4565). It
   opens with the same `Hello` and is paced by the same flag. It breaks older kuilt builds and clients that
   are not kuilt, on purpose. This replaced a ruling of the same day that left the link alone.
+- **A joiner's `join` returns when the host has let it in,** and not at the hello as before. For somebody
+  using an app, joining shows as "connecting" until the host has decided, and a refusal shows as a failed
+  join, not as being dropped a moment later. The host has 10 s to decide, as today: the accept pump's
+  limit.
+
+Changed after those rulings, with no choice to make. These came from a review of the page against the
+code.
+
+- **A link is used once both `Open`s are through,** and not from its hello. That holds for
+  a second link to a listed peer, and a mesh built from several links takes each as it opens.
+- **A window is at least 64 KiB, and a full piece carries 65,472 bytes.**
+- **A replaced link** has reports after a goodbye, and closes on both goodbyes, in a mesh too.
+- **Time is bought by the byte.** Part 4 as first worded kept less than it said.
+- **On `:kuilt-nw`:** the clock on every hand-over, room for each link and turns between links.
+- **The clock tells the seam directly.**
+- **Invariant 5** says which links, and invariant 6 is new.
 
 Rejected:
 
@@ -761,33 +777,13 @@ Rejected:
 - **A large frame sent whole, with its size said first.** It keeps the allowance, so a peer that freezes
   during a large frame holds everybody for all of it, and a slow network still fails a large frame.
 - **TCP wire version 2.** It would turn away every program written against `docs/tcp-wire.md`.
+- **Keeping `join` as it is.** A peer would be listed before it had opened, and that wait would need a
+  clock of its own.
 - **Leaving the two-peer WebSocket link unpaced,** and **a WebSocket subprotocol** to keep older clients
   working. No such client is known.
 - **`ChunkCodec` lifted into `:kuilt-core`.** See *Why a code and not a header*.
 
 ## Open
-
-**One decision for @keddie.** The page above assumes the first answer.
-
-- **When does a joiner's `join` return?** When the host has let it in, is recommended. Today it returns
-  at the hello, and the host may still turn the joiner away after that. For somebody using an app, joining
-  shows as "connecting" until the host has decided, and a refusal shows as a failed join, not as being
-  dropped a moment later. A host has 10 s to decide either way: the accept pump's limit, as today. The
-  other way keeps `join` as it is, lists a peer before it has opened, and needs a clock on that wait.
-
-**Changed after the rulings, with no choice to make.** These came from a review of the page against the
-code, and wait only to be accepted with the rest.
-
-- **A link is used once both `Open`s are through,** if the decision above goes that way. That holds for
-  a second link to a listed peer, and a mesh built from several links takes each as it opens.
-- **A window is at least 64 KiB, and a full piece carries 65,472 bytes.**
-- **A replaced link** has reports after a goodbye, and closes on both goodbyes, in a mesh too.
-- **Time is bought by the byte.** Part 4 as first worded kept less than it said.
-- **On `:kuilt-nw`:** the clock on every hand-over, room for each link and turns between links.
-- **The clock tells the seam directly.**
-- **Invariant 5** says which links, and invariant 6 is new.
-
-**Still open from before.**
 
 - **WebRTC and Nearby:** take `LinkPace` as they are, or move onto `Connection` first (#4526)?
 - **Counting bytes as they arrive on `:kuilt-nw`.** It can, since it sees them. With pieces it has no
