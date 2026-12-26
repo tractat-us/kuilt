@@ -115,7 +115,7 @@ docs/superpowers/formal/composite-order/run-tlc.sh noEcho redial NothingDropped
 docs/superpowers/formal/composite-order/run-tlc.sh --matrix
 ```
 
-The matrix takes about three minutes with four runs at once (`JOBS=4 LIMIT=2400`). Neither Gradle nor CI runs it. A
+The matrix takes about six minutes with four runs at once (`JOBS=4 LIMIT=2400`). Neither Gradle nor CI runs it. A
 `VIOLATED` run leaves its trace in the log under `OUT`.
 
 ## What it leaves out
