@@ -83,7 +83,8 @@ code, and parts 1 and 4 changed in detail because of it.
    it again. When it reaches `stallBound`, 10 s, the link is let go, as today: cut first, then the peer
    leaves `peers`.
 4. **Data that arrives counts too, up to a window.** What arrives from the far end buys time on the
-   clock: 64 KiB buys one `stallBound`, and less buys its share. The clock is never set back past zero.
+   clock: 64 KiB buys one `stallBound`, and less buys its share. A piece
+   counts here as it does in the window, with its 64 bytes. The clock is never set back past zero.
    Once a window's worth has arrived and no report with it, only a report does.
 5. **Pieces**. A frame goes over the link in pieces. A full piece carries 65,472 bytes, so with
    its 64 bytes it counts for exactly 64 KiB, and a window of 256 KiB holds four. A frame of that size or
@@ -253,13 +254,14 @@ wrote the report itself, two ends with full windows would each wait for the othe
 
 - It starts when a link goes from nothing unreported to something. A piece sent just now has its full
   10 s, however long the link was idle before.
-- It also runs while the transport has not taken something that is not data: a report, and on `:kuilt-nw`
-  a hello, a goodbye or an echo. No report covers those. When the transport takes it and
-  nothing is unreported, the clock stops.
+- It also runs while the transport has not taken what it was given: a report, a hello, a goodbye, an echo,
+  or a piece of data that the far end has already reported. When the transport takes it and nothing is
+  unreported, the clock stops.
 - **It counts in ten slices.** A slice that took far longer than it should counts as one slice. So a
   device that was suspended wakes with one slice more on its clocks, reads the reports that came
   meanwhile, and cuts nobody for its own sleep. A clock read off the wall would cut every link at
-  once (the model's `windowWall`).
+  once (the model's `windowWall`). If that one slice would be the last, the device gets one more, once, to
+  read those reports in.
 - A device that sleeps for more than `stallBound` has stopped, as far as its peers can tell. They let it
   go, and it joins again.
 - On `:kuilt-nw` the clock still stands while the path is out, as in `nw-send.md`.
@@ -278,7 +280,9 @@ kept does not pull on it, because of part 4. Without part 4 it would: the window
 the slowest network carries in one bound, 64 KiB, which is about 640 KB a second at 100 ms. 256 KiB is a
 starting value for traffic made of messages. An app that moves large files over a long path sets it higher.
 
-**A far end that lies.** A report that names more than was sent ends the link. A far end that reports
+**A far end that lies.** A report that names more than was sent ends the link. The piece
+that is being handed over counts as sent, because the far end can take it, and say so, before
+`Connection.send` returns here. A far end that sends past its window ends the link too. A far end that reports
 what it has not read gains only what a slow reader has by right: the sender waits for it. It can stretch
 that to one `stallBound` for each piece the window and the transport hold, and no further, because it
 cannot report what was never sent. An honest peer that takes one frame every nine seconds slows a mesh
@@ -467,7 +471,7 @@ worker building from this page puts each one where this table says.
 | In the model | In the code | When it changes |
 |---|---|---|
 | `pending`, `left`: a frame in hand, and its pieces still to go | local to `PacedConnection.send`, under the link's one-writer lock (`link.sending` in a mesh, the writer's current work on `:kuilt-nw`) | `send` is called; a piece is handed over |
-| `sent`: pieces the transport has taken | `LinkPace` | the raw `Connection.send`, or `handOver`, returns. The clock has run since before that call. |
+| `sent`: pieces given to the transport | `LinkPace` | just before the raw `Connection.send`, or `handOver`, is called. The clock runs from then. The model hands over in one step, so it cannot show the difference. |
 | `reported`: the far end's last count | `LinkPace` | the reading loop reads a `Report` |
 | `took`: pieces this end has counted | `LinkPace` | the reading loop joins a piece; or `Spool.deliver` returns for a frame (a mesh's `stageInbound`, the stage on `:kuilt-nw`) |
 | `told`: the count last sent | `LinkPace` | the writer's hand-over of a `Report` returns |
