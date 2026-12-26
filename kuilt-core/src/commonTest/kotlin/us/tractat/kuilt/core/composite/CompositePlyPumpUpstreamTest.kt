@@ -85,6 +85,8 @@ class CompositePlyPumpUpstreamTest {
             { assertIs<SeamState.Woven>(composite.state.value) },
         )
 
+        ply.delegate.greet(PeerId("remote"), PeerId("remote-composite"))
+        runCurrent()
         composite.broadcast(byteArrayOf(1))
         val sent = ply.delegate.directed.map { (_, frame) -> PlyFrame.decode(frame) }
         assertTrue(sent.any { it is PlyFrame.Data }, "a dead peers pump must not deafen the ply's sends")

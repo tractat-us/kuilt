@@ -53,7 +53,7 @@ import kotlin.test.assertTrue
  * not have. It is not silent either — a silent drop would make `peers` stall short of the expected set
  * with no observable saying why, and `CompositeSeam.peersStrandOrNull`'s diagnosis "`idMap` lacks the
  * entry ⇒ the announce was never processed" would have become plainly wrong. The refusal is recorded on
- * [PeersStrand.refusedAnnounces] instead, which is also the only observable that separates "the identical
+ * [PeersStrand.refusedHellos] instead, which is also the only observable that separates "the identical
  * re-announce was applied" from "it was refused" — see [anIdenticalReAnnounceFromAPinnedSlotIsAccepted].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -64,9 +64,9 @@ class CompositeAnnounceIdentityTest {
         val ply = FakeSeam(selfId = PLY_SELF, initialPeers = setOf(PLY_SELF, TRANSPORT_A))
         val composite = weaveOverPlies(UnconfinedTestDispatcher(testScheduler), PLY to ply)
 
-        ply.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(FIRST)))
+        ply.greet(TRANSPORT_A, FIRST)
         runCurrent()
-        ply.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(IMPOSTOR)))
+        ply.greet(TRANSPORT_A, IMPOSTOR)
         runCurrent()
 
         val strand = composite.strand()
@@ -88,14 +88,14 @@ class CompositeAnnounceIdentityTest {
             {
                 assertEquals(
                     listOf(PLY to TRANSPORT_A to IMPOSTOR),
-                    strand.refusedAnnounces.map { it.plyId to it.transportId to it.claimed },
+                    strand.refusedHellos.map { it.plyId to it.transportId to it.claimed },
                     "the refusal must be recorded, naming the ply, the sender's transport id and the claim",
                 )
             },
             {
                 assertEquals(
-                    listOf(RefusedAnnounce.Reason.REBIND),
-                    strand.refusedAnnounces.map { it.reason },
+                    listOf(RefusedHello.Reason.REBIND),
+                    strand.refusedHellos.map { it.reason },
                     "…and it must say WHY, or a reader cannot tell a rebind from a degenerate value",
                 )
             },
@@ -121,7 +121,7 @@ class CompositeAnnounceIdentityTest {
         val composite = weaveOverPlies(UnconfinedTestDispatcher(testScheduler), PLY to ply)
 
         repeat(3) {
-            ply.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(FIRST)))
+            ply.greet(TRANSPORT_A, FIRST)
             runCurrent()
         }
 
@@ -130,11 +130,11 @@ class CompositeAnnounceIdentityTest {
             {
                 assertEquals(
                     emptyList(),
-                    strand.refusedAnnounces,
+                    strand.refusedHellos,
                     "an idempotent re-announce is a normal hot path and must not be refused",
                 )
             },
-            { assertEquals(0L, strand.refusedAnnounceCount, "…so nothing was counted either") },
+            { assertEquals(0L, strand.refusedHelloCount, "…so nothing was counted either") },
             {
                 assertEquals(
                     setOf(composite.selfId, FIRST),
@@ -152,11 +152,11 @@ class CompositeAnnounceIdentityTest {
         val ply = FakeSeam(selfId = PLY_SELF, initialPeers = setOf(PLY_SELF, TRANSPORT_A, TRANSPORT_B))
         val composite = weaveOverPlies(UnconfinedTestDispatcher(testScheduler), PLY to ply)
 
-        ply.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(PeerId(""))))
+        ply.greet(TRANSPORT_A, PeerId(""))
         runCurrent()
         // A legitimate Announce AFTER it, on the same ply and therefore the same sequential inbound pump:
         // observing this one proves the empty-id frame was processed and not merely still in flight.
-        ply.deliver(TRANSPORT_B, PlyFrame.encode(PlyFrame.Announce(FIRST)))
+        ply.greet(TRANSPORT_B, FIRST)
         runCurrent()
 
         val strand = composite.strand()
@@ -176,8 +176,8 @@ class CompositeAnnounceIdentityTest {
             },
             {
                 assertEquals(
-                    listOf(RefusedAnnounce.Reason.EMPTY),
-                    strand.refusedAnnounces.map { it.reason },
+                    listOf(RefusedHello.Reason.EMPTY),
+                    strand.refusedHellos.map { it.reason },
                     "the drop must be recorded, not silent",
                 )
             },
@@ -197,9 +197,9 @@ class CompositeAnnounceIdentityTest {
         val ply = FakeSeam(selfId = PLY_SELF, initialPeers = setOf(PLY_SELF, TRANSPORT_A, TRANSPORT_B))
         val composite = weaveOverPlies(UnconfinedTestDispatcher(testScheduler), PLY to ply)
 
-        ply.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(composite.selfId)))
+        ply.greet(TRANSPORT_A, composite.selfId)
         runCurrent()
-        ply.deliver(TRANSPORT_B, PlyFrame.encode(PlyFrame.Announce(FIRST)))
+        ply.greet(TRANSPORT_B, FIRST)
         runCurrent()
 
         val strand = composite.strand()
@@ -213,8 +213,8 @@ class CompositeAnnounceIdentityTest {
             },
             {
                 assertEquals(
-                    listOf(RefusedAnnounce.Reason.SELF),
-                    strand.refusedAnnounces.map { it.reason },
+                    listOf(RefusedHello.Reason.SELF),
+                    strand.refusedHellos.map { it.reason },
                     "the drop must be recorded, not silent",
                 )
             },
@@ -240,9 +240,9 @@ class CompositeAnnounceIdentityTest {
         val slow = FakeSeam(selfId = PeerId("slow-self"), initialPeers = setOf(PeerId("slow-self"), TRANSPORT_B))
         val composite = weaveOverPlies(UnconfinedTestDispatcher(testScheduler), PLY to fast, OTHER_PLY to slow)
 
-        fast.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(FIRST)))
+        fast.greet(TRANSPORT_A, FIRST)
         runCurrent()
-        slow.deliver(TRANSPORT_B, PlyFrame.encode(PlyFrame.Announce(FIRST)))
+        slow.greet(TRANSPORT_B, FIRST)
         runCurrent()
 
         val strand = composite.strand()
@@ -261,7 +261,7 @@ class CompositeAnnounceIdentityTest {
                     "both slots must be learned — each (plyId, transportId) is its own pin",
                 )
             },
-            { assertTrue(strand.refusedAnnounces.isEmpty(), "bonding must refuse nothing") },
+            { assertTrue(strand.refusedHellos.isEmpty(), "bonding must refuse nothing") },
         )
 
         composite.close(CloseReason.Normal)
@@ -283,7 +283,7 @@ class CompositeAnnounceIdentityTest {
             dispatcher = UnconfinedTestDispatcher(testScheduler),
         ).host(Pattern("host")) as CompositeSeam
 
-        before.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(FIRST)))
+        before.greet(TRANSPORT_A, FIRST)
         runCurrent()
         val learnedFirst = composite.peers.value
 
@@ -294,7 +294,7 @@ class CompositeAnnounceIdentityTest {
         desired.value = listOf(PLY to OneSeamLoom(after) as Loom)
         runCurrent()
 
-        after.deliver(TRANSPORT_A, PlyFrame.encode(PlyFrame.Announce(SECOND)))
+        after.greet(TRANSPORT_A, SECOND)
         runCurrent()
 
         val strand = composite.strand()
@@ -314,7 +314,7 @@ class CompositeAnnounceIdentityTest {
             },
             {
                 assertTrue(
-                    strand.refusedAnnounces.isEmpty(),
+                    strand.refusedHellos.isEmpty(),
                     "a pin outliving its ply would refuse the reconnecting peer's announce",
                 )
             },

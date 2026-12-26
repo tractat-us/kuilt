@@ -4,17 +4,28 @@ import us.tractat.kuilt.core.PeerId
 
 /** A frame on the composite wire. Opaque-payload bytes from each ply's perspective. */
 internal sealed interface PlyFrame {
-    /** Control: the sender's composite id, used to reconcile per-ply transport ids. */
-    data class Announce(val compositeId: PeerId) : PlyFrame
+    /**
+     * Control: who is at this end of a link. [run] is one life of the composite called [id], [name] is what it calls this
+     * link, and [echo] is what it has heard the far end call it, or [NO_NAME].
+     */
+    data class Hello(val id: PeerId, val run: Long, val name: Long, val echo: Long) : PlyFrame
 
     /** Application: origin-stamped payload for dedup + per-origin ordering. */
     data class Data(val originId: PeerId, val originSeq: Long, val payload: ByteArray) : PlyFrame
 
     companion object {
-        private const val TAG_ANNOUNCE: Byte = 1
+        /** In [Hello.echo]: the far end has not been heard yet, or is asked to answer. */
+        const val NO_NAME: Long = 0
+
+        /** How long a composite's id may be, in UTF-8. */
+        const val MAX_ID_BYTES: Int = 256
+
+        // 1 was the announcement of protocol 20 and before, and is not used again.
+        private const val TAG_HELLO: Byte = 3
+        private const val HELLO_FIXED_BYTES = 1 + 3 * Long.SIZE_BYTES
         private const val TAG_DATA: Byte = 2
 
-        /** Fixed prefix both frame kinds share: 1 tag byte + a 4-byte big-endian id length. */
+        /** Fixed prefix of a [Data] frame: 1 tag byte + a 4-byte big-endian id length. */
         private const val HEADER_BYTES = 1 + Int.SIZE_BYTES
 
         /**
@@ -30,16 +41,18 @@ internal sealed interface PlyFrame {
 
         fun encode(frame: PlyFrame): ByteArray =
             when (frame) {
-                is Announce -> encodeAnnounce(frame)
+                is Hello -> encodeHello(frame)
                 is Data -> encodeData(frame)
             }
 
-        private fun encodeAnnounce(frame: Announce): ByteArray {
-            val id = frame.compositeId.value.encodeToByteArray()
-            val out = ByteArray(1 + 4 + id.size)
-            out[0] = TAG_ANNOUNCE
-            writeInt(out, 1, id.size)
-            id.copyInto(out, 5)
+        private fun encodeHello(frame: Hello): ByteArray {
+            val id = frame.id.value.encodeToByteArray()
+            val out = ByteArray(HELLO_FIXED_BYTES + id.size)
+            out[0] = TAG_HELLO
+            writeLong(out, 1, frame.run)
+            writeLong(out, 9, frame.name)
+            writeLong(out, 17, frame.echo)
+            id.copyInto(out, HELLO_FIXED_BYTES)
             return out
         }
 
@@ -95,15 +108,20 @@ internal sealed interface PlyFrame {
         fun decode(bytes: ByteArray): PlyFrame {
             require(bytes.isNotEmpty()) { "empty ply frame" }
             return when (bytes[0]) {
-                TAG_ANNOUNCE -> decodeAnnounce(bytes)
+                TAG_HELLO -> decodeHello(bytes)
                 TAG_DATA -> decodeData(bytes)
                 else -> throw IllegalArgumentException("unknown ply frame tag: ${bytes[0]}")
             }
         }
 
-        private fun decodeAnnounce(bytes: ByteArray): Announce {
-            val len = idLength(bytes, trailing = 0, kind = "announce")
-            return Announce(PeerId(bytes.decodeToString(HEADER_BYTES, HEADER_BYTES + len)))
+        private fun decodeHello(bytes: ByteArray): Hello {
+            require(bytes.size >= HELLO_FIXED_BYTES) { "truncated hello frame: ${bytes.size} bytes" }
+            require(bytes.size - HELLO_FIXED_BYTES <= MAX_ID_BYTES) {
+                "a hello's id is at most $MAX_ID_BYTES bytes, and this one has ${bytes.size - HELLO_FIXED_BYTES}"
+            }
+            val name = readLong(bytes, 9)
+            require(name != NO_NAME) { "a hello must name its link" }
+            return Hello(PeerId(bytes.decodeToString(HELLO_FIXED_BYTES)), readLong(bytes, 1), name, readLong(bytes, 17))
         }
 
         private fun decodeData(bytes: ByteArray): Data {
@@ -116,7 +134,7 @@ internal sealed interface PlyFrame {
 
         /**
          * The **validated** declared id length of [bytes], for a frame carrying [trailing] fixed bytes
-         * after the id (a [Data] frame's 8-byte sequence; nothing for an [Announce]).
+         * after the id (a [Data] frame's 8-byte sequence).
          *
          * Rejects all three peer-supplied malformed shapes — see [decode]. Once this returns,
          * `HEADER_BYTES + len (+ trailing)` is guaranteed to be a valid index into [bytes], so every read

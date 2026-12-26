@@ -30,6 +30,7 @@ CONSTANTS Plies, MaxCalls, MaxDowns, MaxUps, MaxCancels, MaxRefusals,
           OneLock,     \* a call takes its number and its place on every link in one step
           EveryPly,    \* a sendTo goes on every ply
           RunsOverlap, \* a run lasts until its last link ends, whoever else appears
+          AskKeeps,    \* a question from B does not take a link out of use
           KeepGone,    \* B remembers whose a link was after it has gone, until another Hello comes on it
           AllRuns,     \* a send goes to every run of the id that has a link
           NameLink,    \* Data names the link it was sent on, and B checks it
@@ -165,7 +166,8 @@ ARead(p) ==
     /\ net.ba[p] # <<>>
     /\ LET h == Head(net.ba[p])
            read == [net EXCEPT !.ba[p] = Tail(@)]
-           ok == h.echo = a.name[p] \/ ~Echo
+           asked == AskKeeps /\ h.echo = None /\ h.name = a.peerName[p] /\ a.usable[p]
+           ok == h.echo = a.name[p] \/ asked \/ ~Echo
            answer == h.name # a.peerName[p] \/ h.echo # a.name[p]
            begins == ok /\ (~a.usable[p] \/ a.peer[p] # h.run \/ (StartAgain /\ h.name # a.peerName[p]))
            goesOn == a.counts[h.run]
@@ -259,6 +261,13 @@ ARestart ==
 
 ----------------------------------------------------------------------------
 (* The receiver *)
+
+(* B asks as A does. It is a sender too, though this model follows one direction. *)
+BAsk(p) ==
+    /\ used.asks < MaxAsks /\ b.sees[p]
+    /\ net' = PutB(net, p, <<Hello(b.run, b.name[p], None)>>)
+    /\ used' = [used EXCEPT !.asks = @ + 1]
+    /\ UNCHANGED <<a, b, ghost>>
 
 (* The links that could still bring something from run r: those the ply still lists, on which r
    has said Hello. *)
@@ -362,7 +371,7 @@ BRestart ==
 Next ==
     \/ \E p \in Plies : \/ ADown(p) \/ BDown(p) \/ Up(p) \/ Refuse(p)
                         \/ ASee(p) \/ ARead(p) \/ BSee(p) \/ BRead(p) \/ BForget(p)
-                        \/ AForget(p) \/ Ask(p)
+                        \/ AForget(p) \/ Ask(p) \/ BAsk(p)
     \/ Call \/ Others \/ Place \/ Cancel \/ ARestart \/ BRestart
 Spec == Init /\ [][Next]_vars
 Symmetry == Permutations(Plies)

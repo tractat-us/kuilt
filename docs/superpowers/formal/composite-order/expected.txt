@@ -23,6 +23,7 @@ noMark twoCancels NothingStuck VIOLATED
 noHighWater forgets NothingDropped VIOLATED
 noFirst others NoWaitForTheSlow VIOLATED
 alwaysFirst forgets NothingDropped VIOLATED
+askDrops asks LinksComeUp VIOLATED
 firstForAnyone receiverRestarts NothingDropped VIOLATED
 noLock small NothingDropped VIOLATED
 onePly small NothingStuck VIOLATED
