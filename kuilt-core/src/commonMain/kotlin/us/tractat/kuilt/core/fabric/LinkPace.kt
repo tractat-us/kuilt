@@ -85,7 +85,7 @@ internal class LinkPace(
     /** What the writer is giving the transport now. */
     private sealed interface HandOver {
         data object Piece : HandOver
-        data class Report(val count: Long, val weight: Long) : HandOver
+        data class Report(val weight: Long) : HandOver
         data object Other : HandOver
     }
 
@@ -102,7 +102,7 @@ internal class LinkPace(
     private val uncounted = ArrayDeque<Long>()
     private var uncountedWeight = 0L
     private var took = 0L
-    private var told = 0L
+    /** Counted here, and not in any report that the transport has taken. */
     private var untoldWeight = 0L
     private var owedSince: Duration? = null
     private var countedSinceReport: Duration? = null
@@ -135,7 +135,7 @@ internal class LinkPace(
 
     /** Start to hand over a report. Returns the count to put in it. */
     fun offerReport(now: Duration): Long = lock.withLock {
-        begin(HandOver.Report(took, untoldWeight), now)
+        begin(HandOver.Report(untoldWeight), now)
         countedSinceReport = null
         took
     }
@@ -146,7 +146,6 @@ internal class LinkPace(
         val done = checkNotNull(handOver) { "nothing was offered" }
         handOver = null
         if (done is HandOver.Report) {
-            told = done.count
             untoldWeight -= done.weight
             owedSince = countedSinceReport
         }

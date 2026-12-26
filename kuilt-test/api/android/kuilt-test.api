@@ -408,3 +408,19 @@ public abstract interface class us/tractat/kuilt/test/fabric/SendHold {
 	public abstract fun releaseOne ()V
 }
 
+public final class us/tractat/kuilt/test/fabric/SteppedConnection : us/tractat/kuilt/core/fabric/Connection {
+	public fun abort (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
+	public fun getMaxFrameBytes ()Ljava/lang/Integer;
+	public final fun getUnreadBytes ()I
+	public final fun isSendWaiting ()Z
+	public fun send ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/test/fabric/SteppedConnectionKt {
+	public static final fun steppedConnectionPair (IILjava/lang/Integer;)Lkotlin/Pair;
+	public static synthetic fun steppedConnectionPair$default (IILjava/lang/Integer;ILjava/lang/Object;)Lkotlin/Pair;
+}
+

@@ -675,6 +675,10 @@ Hold it to the contract with a `FlushFixture` arm in your `SeamConformanceSuite`
 harness. `HoldableConnection` wraps any `Connection` and stops a send where the
 transport would, which is what lets the suite prove a flush waits.
 
+`steppedConnectionPair` joins two ends whose room comes back half at a time, as a TCP
+socket's does. Use it to test a peer that reads slowly: `connectionPair` frees room for one
+frame at a time, so a slow reader there always looks alive.
+
 ### Cutting a link whose peer has stopped reading
 
 A mesh gives each link 10 seconds to take a frame, and longer for a large one. After that it
