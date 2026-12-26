@@ -282,6 +282,21 @@ class PlyLinkTableCountTest {
         assertAll({ assertEquals(true, first) }, { assertEquals(listOf(1, 2, 4, 8, 16, 32, 64, 128, 192), sends) })
     }
 
+    /** A link that was in use and is not any more is a new one, however long the first answer took. */
+    @Test
+    fun aLinkThatGoesOutOfUseIsAskedAtOnce() {
+        list(A)
+        fun hellos() = generateSequence { link(A, FAR).next(Wakeups())?.also { link(A, FAR).finished(takenByPly = true, Wakeups()) } }
+            .count { PlyFrame.decode(it) is PlyFrame.Hello }
+        hellos()
+        repeat(9) { send() }
+        use(A, FAR)
+        greet(A, name = 50)
+        hellos()
+        send()
+        assertEquals(1, hellos())
+    }
+
     /** `noMark` */
     @Test
     fun aFrameThatIsWithdrawnLeavesAMark() {
