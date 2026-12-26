@@ -203,7 +203,8 @@ phones swapped places between runs. `spike/stalled-reader.sh` runs it again.
 
 The Mac missed no frame in any run. A phone that woke was back in the sender's `peers` within 5 s. In three of the six frozen runs it
 then left and came back every 2 to 4 s for a while, losing frames each time: it still held its old link as live, and the
-duplicate-link rule kept that one. That rule has changed since ([`nw-rejoin.md`](nw-rejoin.md), #4372). The phones have not been run again.
+duplicate-link rule kept that one. That rule has changed since, and the phones have been run again: see
+[`nw-rejoin.md`](nw-rejoin.md#on-real-iphones-measured) (#4372).
 
 No run was made over AWDL, or with a phone carried out of range.
 
