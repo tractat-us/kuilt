@@ -231,6 +231,21 @@ final class us.tractat.kuilt.test.fabric/InMemoryRoomFabric { // us.tractat.kuil
     final suspend fun clientSeam(us.tractat.kuilt.core/PeerId, kotlin.random/Random, us.tractat.kuilt.core/Principal? = ...): us.tractat.kuilt.core/Seam // us.tractat.kuilt.test.fabric/InMemoryRoomFabric.clientSeam|clientSeam(us.tractat.kuilt.core.PeerId;kotlin.random.Random;us.tractat.kuilt.core.Principal?){}[0]
 }
 
+final class us.tractat.kuilt.test.fabric/SteppedConnection : us.tractat.kuilt.core.fabric/Connection { // us.tractat.kuilt.test.fabric/SteppedConnection|null[0]
+    final val incoming // us.tractat.kuilt.test.fabric/SteppedConnection.incoming|{}incoming[0]
+        final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.test.fabric/SteppedConnection.incoming.<get-incoming>|<get-incoming>(){}[0]
+    final val isSendWaiting // us.tractat.kuilt.test.fabric/SteppedConnection.isSendWaiting|{}isSendWaiting[0]
+        final fun <get-isSendWaiting>(): kotlin/Boolean // us.tractat.kuilt.test.fabric/SteppedConnection.isSendWaiting.<get-isSendWaiting>|<get-isSendWaiting>(){}[0]
+    final val maxFrameBytes // us.tractat.kuilt.test.fabric/SteppedConnection.maxFrameBytes|{}maxFrameBytes[0]
+        final fun <get-maxFrameBytes>(): kotlin/Int? // us.tractat.kuilt.test.fabric/SteppedConnection.maxFrameBytes.<get-maxFrameBytes>|<get-maxFrameBytes>(){}[0]
+    final val unreadBytes // us.tractat.kuilt.test.fabric/SteppedConnection.unreadBytes|{}unreadBytes[0]
+        final fun <get-unreadBytes>(): kotlin/Int // us.tractat.kuilt.test.fabric/SteppedConnection.unreadBytes.<get-unreadBytes>|<get-unreadBytes>(){}[0]
+
+    final suspend fun abort() // us.tractat.kuilt.test.fabric/SteppedConnection.abort|abort(){}[0]
+    final suspend fun close() // us.tractat.kuilt.test.fabric/SteppedConnection.close|close(){}[0]
+    final suspend fun send(kotlin/ByteArray) // us.tractat.kuilt.test.fabric/SteppedConnection.send|send(kotlin.ByteArray){}[0]
+}
+
 final class us.tractat.kuilt.test/ControllableLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.test/ControllableLoom|null[0]
     constructor <init>(us.tractat.kuilt.core/DeliveryPolicy = ...) // us.tractat.kuilt.test/ControllableLoom.<init>|<init>(us.tractat.kuilt.core.DeliveryPolicy){}[0]
 
@@ -430,6 +445,7 @@ final fun us.tractat.kuilt.test.fabric/handshakingLoomPair(): kotlin/Pair<us.tra
 final fun us.tractat.kuilt.test.fabric/handshakingLoomPair(kotlin/Pair<us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core.fabric/Connection>): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.test.fabric/handshakingLoomPair|handshakingLoomPair(kotlin.Pair<us.tractat.kuilt.core.fabric.Connection,us.tractat.kuilt.core.fabric.Connection>){}[0]
 final fun us.tractat.kuilt.test.fabric/identifiedLoomPair(): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.test.fabric/identifiedLoomPair|identifiedLoomPair(){}[0]
 final fun us.tractat.kuilt.test.fabric/identifiedLoomPair(kotlin/Pair<us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core.fabric/Connection>): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.test.fabric/identifiedLoomPair|identifiedLoomPair(kotlin.Pair<us.tractat.kuilt.core.fabric.Connection,us.tractat.kuilt.core.fabric.Connection>){}[0]
+final fun us.tractat.kuilt.test.fabric/steppedConnectionPair(kotlin/Int, kotlin/Int = ..., kotlin/Int? = ...): kotlin/Pair<us.tractat.kuilt.test.fabric/SteppedConnection, us.tractat.kuilt.test.fabric/SteppedConnection> // us.tractat.kuilt.test.fabric/steppedConnectionPair|steppedConnectionPair(kotlin.Int;kotlin.Int;kotlin.Int?){}[0]
 final fun us.tractat.kuilt.test/assertAll(kotlin/Array<out kotlin/Function0<kotlin/Unit>>...) // us.tractat.kuilt.test/assertAll|assertAll(kotlin.Array<out|kotlin.Function0<kotlin.Unit>>...){}[0]
 final fun us.tractat.kuilt.test/assertRealTimeCheckMessage(kotlin/IllegalStateException, kotlin/String, kotlin.collections/List<kotlin/String>, kotlin.collections/List<kotlin/String>) // us.tractat.kuilt.test/assertRealTimeCheckMessage|assertRealTimeCheckMessage(kotlin.IllegalStateException;kotlin.String;kotlin.collections.List<kotlin.String>;kotlin.collections.List<kotlin.String>){}[0]
 final fun us.tractat.kuilt.test/escapeError(kotlin.collections/List<kotlin/Throwable>): kotlin/AssertionError? // us.tractat.kuilt.test/escapeError|escapeError(kotlin.collections.List<kotlin.Throwable>){}[0]

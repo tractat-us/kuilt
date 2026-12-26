@@ -1,0 +1,248 @@
+package us.tractat.kuilt.core.fabric
+
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.ZERO
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+private const val FULL = MAX_PIECE_BYTES
+
+/** One end's counts, window and clock, with time given by hand. */
+class LinkPaceTest {
+    private val pace = LinkPace(LinkWindow.DEFAULT, LinkWindow.DEFAULT, stallBound = 10.seconds)
+    private var now = 5.hours
+
+    @Test
+    fun aWindowIsFourFullPiecesAndNeverLessThanOne() {
+        assertAll(
+            { assertEquals(262_144, LinkWindow.DEFAULT.bytes) },
+            { assertEquals(65_536, LinkWindow(65_536).bytes) },
+            { assertFailsWith<IllegalArgumentException> { LinkWindow(65_535) } },
+        )
+    }
+
+    @Test
+    fun aFullWindowTakesNothingUntilAReportMakesRoom() {
+        val first = List(5) { send(FULL) }
+        val fault = pace.reportArrived(1, now)
+        val then = List(2) { send(FULL) }
+        assertAll(
+            { assertEquals(listOf(true, true, true, true, false), first) },
+            { assertNull(fault) },
+            { assertEquals(listOf(true, false), then) },
+        )
+    }
+
+    /** 65 bytes each: 4,032 of them are 262,080, and one more would pass the window. */
+    @Test
+    fun aTinyFrameCountsForSixtyFourBytesMore() {
+        assertEquals(4_032, generateSequence { send(1) }.takeWhile { it }.count())
+    }
+
+    @Test
+    fun aPieceSentJustNowHasItsFullBoundHoweverLongTheLinkWasIdle() {
+        val idle = pace.clock(now)
+        now += 1.hours + 370.milliseconds
+        send(1)
+        assertAll({ assertEquals(StallClock.Still, idle) }, { assertEquals(10.seconds, timeToRunOut()) })
+    }
+
+    @Test
+    fun onlyAHigherCountStartsTheClockAgain() {
+        repeat(3) { send(1) }
+        pass(6.seconds)
+        pace.reportArrived(1, now)
+        pass(6.seconds)
+        pace.reportArrived(1, now)
+        pace.reportArrived(0, now)
+        assertEquals(4.seconds, timeToRunOut())
+    }
+
+    @Test
+    fun theClockStopsWhenEverythingIsReported() {
+        send(1)
+        pass(9.seconds)
+        pace.reportArrived(1, now)
+        assertEquals(StallClock.Still, pace.clock(now))
+    }
+
+    /** The far end can take a piece and say so before the transport's send returns here. That is no lie. */
+    @Test
+    fun aReportMayNameThePieceStillBeingHandedOver() {
+        assertTrue(pace.offer(1, now))
+        val early = pace.reportArrived(1, now)
+        // But a report is no proof that the transport took it, so the clock goes on.
+        val out = timeToRunOut()
+        assertAll({ assertNull(early) }, { assertEquals(10.seconds, out) })
+    }
+
+    @Test
+    fun aReportOfMoreThanWasSentEndsTheLink() {
+        send(1)
+        assertEquals(PaceFault.ReportsTooMany(2, 1), pace.reportArrived(2, now))
+    }
+
+    @Test
+    fun aFarEndThatSendsPastTheWindowEndsTheLink() {
+        val within = List(4) { pace.pieceArrived(FULL, now) }
+        assertAll(
+            { assertEquals(List(4) { null }, within) },
+            { assertEquals(PaceFault.OverWindow(262_209, 262_144), pace.pieceArrived(1, now)) },
+        )
+    }
+
+    @Test
+    fun aReportIsOwedAHundredMillisecondsAfterTheFirstPiece() {
+        val idle = pace.reportDueIn(now)
+        take(1)
+        now += 60.milliseconds
+        take(1)
+        val later = pace.reportDueIn(now)
+        now += 40.milliseconds
+        val due = pace.reportDueIn(now)
+        val count = report()
+        assertAll(
+            { assertNull(idle) },
+            { assertEquals(40.milliseconds, later) },
+            { assertEquals(ZERO, due) },
+            { assertEquals(2, count) },
+            { assertNull(pace.reportDueIn(now)) },
+        )
+    }
+
+    @Test
+    fun aReportIsOwedAtOnceForAQuarterWindow() {
+        take(FULL - 65)
+        val under = pace.reportDueIn(now)
+        take(1)
+        assertAll({ assertEquals(100.milliseconds, under) }, { assertEquals(ZERO, pace.reportDueIn(now)) })
+    }
+
+    @Test
+    fun aPieceCountedWhileAReportGoesOutIsOwedAReportOfItsOwn() {
+        take(FULL)
+        val first = pace.offerReport(now)
+        now += 30.milliseconds
+        take(1)
+        val meanwhile = pace.reportDueIn(now)
+        now += 30.milliseconds
+        pace.handedOver(now)
+        assertAll(
+            { assertEquals(1, first) },
+            { assertNull(meanwhile) },
+            { assertEquals(70.milliseconds, pace.reportDueIn(now)) },
+        )
+    }
+
+    @Test
+    fun whatArrivesBuysTimeByItsWeight() {
+        send(1)
+        pass(8.seconds)
+        pace.pieceArrived(32_768 - 64, now)
+        assertEquals(7.seconds, timeToRunOut())
+    }
+
+    @Test
+    fun timeIsNeverBoughtAhead() {
+        send(1)
+        pass(1.seconds)
+        pace.pieceArrived(FULL, now)
+        assertEquals(10.seconds, timeToRunOut())
+    }
+
+    @Test
+    fun noMoreThanAWindowBuysTimeBetweenTwoReports() {
+        repeat(2) { send(1) }
+        repeat(4) { pass(5.seconds); take(FULL) }
+        pass(5.seconds)
+        take(FULL)
+        val spent = timeToRunOut()
+        assertEquals(5.seconds, spent)
+    }
+
+    @Test
+    fun aReportMakesTheWholeWindowBuyTimeAgain() {
+        repeat(2) { send(1) }
+        repeat(4) { pass(5.seconds); take(FULL) }
+        pace.reportArrived(1, now)
+        pass(5.seconds)
+        take(FULL)
+        assertEquals(10.seconds, timeToRunOut())
+    }
+
+    @Test
+    fun aSuspensionCountsAsOneSlice() {
+        send(1)
+        pass(3.seconds)
+        now += 8.hours
+        assertEquals(6.seconds, timeToRunOut())
+    }
+
+    /** The reports that came meanwhile are unread when the clock is first asked. */
+    @Test
+    fun aDeviceThatWakesWithItsClockNearlyOutHasASliceToReadIn() {
+        send(1)
+        pass(9.seconds + 500.milliseconds)
+        now += 8.hours
+        assertEquals(1.seconds, timeToRunOut())
+    }
+
+    @Test
+    fun aDeviceThatIsAlwaysLateStillLetsAStoppedPeerGo() {
+        send(1)
+        var asked = 0
+        while (pace.clock(now) != StallClock.RanOut && asked < 100) {
+            now += 3.seconds
+            asked++
+        }
+        assertEquals(11, asked)
+    }
+
+    @Test
+    fun oneHandOverAtATime() {
+        assertTrue(pace.offer(1, now))
+        assertAll(
+            { assertFailsWith<IllegalStateException> { pace.offer(1, now) } },
+            { assertFailsWith<IllegalStateException> { pace.offerOther(now) } },
+        )
+    }
+
+    private fun send(bytes: Int): Boolean = pace.offer(bytes, now).also { if (it) pace.handedOver(now) }
+
+    private fun take(bytes: Int) {
+        assertNull(pace.pieceArrived(bytes, now), "rig: the piece was within the window")
+        pace.pieceCounted(now)
+    }
+
+    private fun report(): Long = pace.offerReport(now).also { pace.handedOver(now) }
+
+    /** Let time go by as a ticker sees it: it looks whenever the clock says. */
+    private fun pass(time: Duration) {
+        val end = now + time
+        while (now < end) {
+            val clock = pace.clock(now)
+            assertFalse(clock == StallClock.RanOut, "rig: the clock ran out early")
+            now = if (clock is StallClock.Running) minOf(end, now + clock.after) else end
+        }
+        pace.clock(now)
+    }
+
+    private fun timeToRunOut(): Duration {
+        val start = now
+        while (true) {
+            when (val clock = pace.clock(now)) {
+                StallClock.RanOut -> return now - start
+                StallClock.Still -> error("the clock does not run")
+                is StallClock.Running -> now += clock.after
+            }
+        }
+    }
+}
