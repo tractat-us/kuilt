@@ -133,6 +133,21 @@ class PlyLinkTableTest {
         )
     }
 
+    /** The peer takes nothing from us, and says hello as somebody new each time. */
+    @Test
+    fun oneNewNameAfterAnotherDoesNotFillTheQueueOfAStalledLink() {
+        connect()
+        repeat(100) { n ->
+            bob.hears(ann, listOf(PlyFrame.Hello(ann.id, run = 100L + n, name = 100L + n, echo = bob.nameFor(ann))))
+        }
+        val waiting = bob.gives(ann)
+        assertAll(
+            { assertEquals(listOf(199L), waiting.filterIsInstance<PlyFrame.Start>().map { it.to }) },
+            { assertEquals(listOf(199L), waiting.filterIsInstance<PlyFrame.Hello>().map { it.echo }) },
+            { assertEquals(1, bob.table.knownRuns, "and the runs that it has left are forgotten") },
+        )
+    }
+
     @Test
     fun aPeerThatNeverSaidWhoItIsLeavesNothingBehind() {
         ann.lists(bob)
@@ -188,13 +203,15 @@ class PlyLinkTableTest {
         fun asks(other: End) = link(other).ask(Wakeups())
 
         /** What the ply is given for [other], and takes or refuses. */
-        fun says(other: End, taken: Boolean = true): List<PlyFrame.Hello> = buildList {
+        fun gives(other: End, taken: Boolean = true): List<PlyFrame> = buildList {
             while (true) {
                 val bytes = link(other).next(Wakeups()) ?: break
                 link(other).finished(taken, Wakeups())
-                (PlyFrame.decode(bytes) as? PlyFrame.Hello)?.let(::add)
+                add(PlyFrame.decode(bytes))
             }
         }
+
+        fun says(other: End, taken: Boolean = true) = gives(other, taken).filterIsInstance<PlyFrame.Hello>()
 
         fun hears(from: End, hellos: List<PlyFrame.Hello>) = hellos.map { table.hear(PLY, from.transportId, it, Wakeups()) }
     }

@@ -39,11 +39,11 @@ What the composite does underneath:
 
 - mints **one stable `selfId`** that survives plies attaching and detaching, so a
   path change is not an identity change;
-- says a `PlyFrame.Announce` to each peer on each ply so the far side **collapses a
-  remote multi-homed peer to one entry** in `peers`;
-- **sends every frame on every live ply that reaches the peer** and **dedupes + reorders**
-  inbound frames by `(originId, originSeq)`, dropping the redundant copy from the
-  second path.
+- says **hello** to each peer on each ply, and lists the peer once it has answered. A
+  friend on two paths is **one entry** in `peers`;
+- **sends every frame on every live ply that reaches the peer**, with a number that
+  counts what was sent to *that peer*. The far side drops the second copy and puts the
+  frames **in order**.
 
 ## A slow path does not hold up the others
 
@@ -62,10 +62,27 @@ then fails.
 once every path has refused the frame. So a message to one friend on two paths is sent
 twice, and heard once.
 
+## A friend appears once they have answered
+
+A path may be up before anybody listens at its far end. So a peer joins `peers` one round
+trip after its path does, once it has answered the hello. A `broadcast` reaches the peers that
+are listed at that moment, so one sent straight after `join()` reaches nobody. Wait for the
+peer first:
+
+```kotlin
+seam.peers.first { it.size > 1 }
+seam.broadcast(hello)
+```
+
+A friend whose app restarts under the same name is heard at once. Until the old
+connection ends, `sendTo` goes to both lives of that name.
+
+All devices in a room must run versions that speak the same protocol. Two that do not never see each
+other, and each hears why through `onPlyFailure`.
+
 ## Exactly-once delivery across plies
 
-A frame goes out over every ply, so it arrives over both. The
-inbound gate delivers it exactly once:
+A frame goes out over every ply, so it arrives over both. The app hears it once:
 
 ```kotlin
 ```

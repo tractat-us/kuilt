@@ -167,8 +167,19 @@ internal class PlyLink(
         if (waiting) retry(wakes) else offer(Greeting(asking), wakes)
     }
 
-    /** Say which number comes next on this link. See [PlyFrame.Start]. */
-    fun start(from: Long, first: Long, far: Long, wakes: Wakeups) = offer(Start(from, first, far), wakes)
+    /**
+     * Say which number comes next on this link. See [PlyFrame.Start]. It takes the place of any that stand last in line, since
+     * the far end needs only the latest. So a peer that gives itself one new name after another, on a link
+     * that has stalled, cannot fill the queue with them.
+     */
+    fun start(from: Long, first: Long, far: Long, wakes: Wakeups) {
+        val line = if (withoutRoom.isEmpty()) queue else withoutRoom
+        while (line.lastOrNull() is Start) line.removeLast()
+        queuedBytes = sizeOfQueue()
+        offer(Start(from, first, far), wakes)
+    }
+
+    private fun sizeOfQueue(): Long = queue.sumOf { it.size.toLong() } + (started?.size ?: 0)
 
     /** Give the ply another chance to take what it refused. */
     fun retry(wakes: Wakeups) {
@@ -185,7 +196,7 @@ internal class PlyLink(
             return
         }
         if (!takeOut(entry, queue)) takeOut(entry, withoutRoom)
-        queuedBytes = queue.sumOf { it.size.toLong() } + (started?.size ?: 0)
+        queuedBytes = sizeOfQueue()
         admit(wakes)
     }
 
@@ -301,7 +312,7 @@ internal class PlyLink(
             }
             joinStarts(queue, queue.lastIndex - 1)
         }
-        queuedBytes = queue.sumOf { it.size.toLong() }
+        queuedBytes = sizeOfQueue()
         blocked = true
     }
 

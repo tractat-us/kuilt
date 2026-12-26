@@ -1,8 +1,9 @@
 # Ply roadmap
 
 The multi-transport ("Ply") composite fabric shipped its MVP in epic #49
-(`CompositeLoom`, the `Announce`/`Data` envelope, `PlyInboundGate` dedup +
-per-origin reorder, broadcast-over-all-plies send, identity reconciliation).
+(`CompositeLoom`, an envelope with dedup and per-origin reorder,
+broadcast-over-all-plies send, identity reconciliation). #4518 has since replaced the
+envelope: see [`composite-order.md`](architecture/composite-order.md).
 That MVP's design — `docs/superpowers/specs/2026-05-30-multi-transport-ply-fabric-design.md`
 — deliberately deferred a handful of capabilities under "Explicitly out of
 scope." This file is the living record of what remains, in what order, and the
@@ -32,12 +33,10 @@ features**:
 | # | Capability | Trigger that unblocks it | Depends on | Wire impact |
 |---|------------|--------------------------|------------|-------------|
 | 1 | **Dynamic ply attach/detach** — ✅ **shipped** (#98, #99, #100) | A consumer with overlays that come and go (radio peers entering/leaving proximity; multi-homing a relay mid-session) | — | none (control-plane only) |
-| 2 | **App-layer single-hop gateway forwarding** | Data-less peers on an internet-less *radio* link needing the relay through one bridge peer | benefits from #1 (the bridge is a ply that attaches) | none — `originId` already reserved in every `Data` frame |
+| 2 | **App-layer single-hop gateway forwarding** | Data-less peers on an internet-less *radio* link needing the relay through one bridge peer | benefits from #1 (the bridge is a ply that attaches) | a new frame. A `Data` frame no longer names its origin (#4518) |
 | 3 | **Primary-ply-per-peer send** | Measured bandwidth/latency pain from broadcast-over-all-plies redundancy | benefits from #1 (per-ply bookkeeping is simpler once attach/detach is modeled) | none |
 
-Every item is **additive** and **wire-compatible** — the MVP's explicit
-`(originId, originSeq)` envelope and the `plies` map were chosen precisely so
-these can land without a break.
+Every item is **additive**. Item 2 adds a frame to the wire, which means a new protocol number.
 
 ### 1. Dynamic ply attach/detach — ✅ shipped
 
@@ -60,11 +59,10 @@ single-emission case.
 
 ### 2. App-layer single-hop gateway forwarding
 
-One peer bridges data-less, radio-only peers to the relay. The MVP reserved the
-wire for this by carrying `originId` explicitly in every `Data` frame (so a
-forwarded frame's origin survives even though the per-link `sender` becomes the
-gateway). Adding it means: cross-bridge membership propagation, and a forwarder
-loop guard (the dedup gate already doubles as one for single hop). Narrower
+One peer bridges data-less, radio-only peers to the relay. A frame on a link comes
+from the peer at its far end, and a `Data` frame says nothing else of its origin
+(#4518). Adding this means: a frame that names its origin, cross-bridge membership
+propagation, and a forwarder loop guard. Narrower
 real-world trigger than item 1, because the common piggyback case is already met
 at the network layer (see above).
 
