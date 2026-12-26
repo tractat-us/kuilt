@@ -146,12 +146,16 @@ until another `Hello` comes on the same ply from the same transport id, or the p
   a slow radio, and Wi-Fi comes up. Wi-Fi starts at the 31st. After 16 more, the receiver skips the 30, and throws them away as the
   radio brings them. It was so before #4518 too.
 
-Two more cases wait, and lose nothing. What they lost holds later frames back until the next frame or `Hello` from that run:
+Two more cases make later frames wait, until the next frame or `Hello` from that run:
 
-- a link that was replaced with neither end seeing it;
-- a peer that left a ply, came back and left again before the composite heard of any of it. If it has restarted
-  since, under other transport ids, there is no next frame from that run, and what waits is not heard. Nothing of the new run
-  waits for it: each run has a count of its own. What it sent in between counts as the last frames of a peer that leaves.
+- **A link that was replaced with neither end seeing it.** Nothing else is lost.
+- **A peer that left a ply, came back and left again before the composite heard of any of it.** What it sent in between is lost,
+  like the last frames of a peer that leaves. If it has restarted since, under other transport ids, no next frame comes from
+  that run. What waits is then heard when the run's last link ends, so it can come after frames of the new run. Nothing of
+  the new run waits for it: each run has a count of its own. The model has no scope for this case yet (#4545).
+
+**One thing can be heard twice.** It takes a device that restarted, and a ply that delivers an old link's `Hello` after the new
+link's. Each call is then heard on both paths until the sender has read the next `Hello` (#4544). No fabric is known to do that.
 
 ### Old and new builds
 
@@ -234,7 +238,7 @@ it. It is the first two rows that need the two kinds ordered together. **So the 
 links lost and redialled, frames withdrawn, either device restarted, and either end late to see any of it. It has 19 scopes, up to
 4,074,653 states, and the design holds in each. Each rule above has a variant without it that fails in at least one.
 
-The model leaves out the limits and a hostile sender. `PlyLinkTableScheduleTest` drives the real tables through the same
+The model leaves out the limits, a hostile sender, and two lost links in one run (#4545). `PlyLinkTableScheduleTest` drives the real tables through the same
 moves at random, and checks the same properties.
 
 ## Settled — don't reopen

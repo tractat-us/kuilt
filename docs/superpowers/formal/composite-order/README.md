@@ -108,6 +108,8 @@ The matrix takes about three minutes with four runs at once (`JOBS=4 LIMIT=2400`
 
 ## What it leaves out
 
+- **Two lost links in one run.** No scope has them. `NothingDropped` and `NothingStuck` fail there, and the other checks hold (#4545).
+- **A ply that delivers an old link's frames late, with a restart.** `Once`, `InOrder` and `NothingStuck` fail there (#4544).
 - **The limit of 16 held frames,** and the limits on links and lengths.
 - **A hostile peer.**
 - **Other peers,** but for their traffic.

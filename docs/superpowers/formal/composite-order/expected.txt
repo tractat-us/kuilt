@@ -44,7 +44,7 @@ newRunEndsOld senderRestarts NothingDropped VIOLATED
 latestRunOnly receiverRestarts LiveRunAddressed VIOLATED
 forgetGone redial NothingDropped VIOLATED
 ownListOnly redial NothingDropped VIOLATED
-# A ply that does worse than it should. One frame may be lost, or wait for the next. Nothing else goes wrong.
+# A ply that does worse than it should. With no restart, one frame may be lost, or wait for the next, and nothing else goes wrong. With a restart: #4544.
 lateReads redial NothingDropped VIOLATED
 lateReads redial Once holds
 lateReads redial InOrder holds
