@@ -143,6 +143,49 @@ class PlyLinkTableCountTest {
         assertEquals(listOf(1, 101, 2), heard())
     }
 
+    /**
+     * The peer left [B], came back and left again, and this end was told of neither. So nobody says that B will bring nothing
+     * more, and a frame waits for it. The next one from that run ends the wait.
+     */
+    @Test
+    fun whatWaitsForALinkThatCameAndWentUnseenIsHeardWithTheNextFrame() {
+        waitForALinkThatCameAndWentUnseen()
+        val before = heard()
+        bring(A, data(3))
+        assertAll({ assertEquals(emptyList(), before) }, { assertEquals(listOf(2, 3), heard()) })
+    }
+
+    /**
+     * From a run that has ended there is no next frame. If the device is back under other transport ids, what the old run sent
+     * waits for good. Nothing of the new run waits with it.
+     */
+    @Test
+    fun whatWaitsFromARunThatEndedHoldsUpNothingOfTheNextRun() {
+        waitForALinkThatCameAndWentUnseen(aEndsFirst = true)
+        list(A, OTHER)
+        table.hear(A, OTHER, PlyFrame.Hello(ID, THEM + 1, name = 1, PlyFrame.NO_NAME), Wakeups())
+        val each = (1..3).map { n ->
+            if (n == 1) table.take(A, OTHER, start(1, first = 1))
+            table.take(A, OTHER, data(n, payload = 100 + n))
+            heard()
+        }
+        val waiting = table.heldFrom(THEM)
+        greet(B, run = THEM + 1, name = 50)
+        assertAll(
+            { assertEquals(listOf(listOf(101), listOf(102), listOf(103)), each) },
+            { assertEquals(1, waiting) },
+            { assertEquals(listOf(2), heard(), "a hello on the old link ends the wait") },
+        )
+    }
+
+    private fun waitForALinkThatCameAndWentUnseen(aEndsFirst: Boolean = false) {
+        connect()
+        bring(A, data(2))
+        if (aEndsFirst) lose(A)
+        table.update(B, emptySet(), Wakeups()) {}
+        listed -= B to FAR
+    }
+
     /** `startOnce`: only the far end saw the link replaced, and it has a new count of what the link will bring. */
     @Test
     fun aNewNameForALinkBeginsItAgain() {

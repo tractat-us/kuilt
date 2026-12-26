@@ -149,8 +149,9 @@ until another `Hello` comes on the same ply from the same transport id, or the p
 Two more cases wait, and lose nothing. What they lost holds later frames back until the next frame or `Hello` from that run:
 
 - a link that was replaced with neither end seeing it;
-- a peer that left a ply, came back and left again before the composite heard of any of it. If it has restarted since, there
-  is no next frame from that run, and what waits is not heard. What it sent in between counts as the last frames of a peer that leaves.
+- a peer that left a ply, came back and left again before the composite heard of any of it. If it has restarted
+  since, under other transport ids, there is no next frame from that run, and what waits is not heard. Nothing of the new run
+  waits for it: each run has a count of its own. What it sent in between counts as the last frames of a peer that leaves.
 
 ### Old and new builds
 

@@ -198,6 +198,11 @@ internal class PlyLink(
         offer(Start(from, first, far), wakes)
     }
 
+    /** For [PlyLinkTable.describe]. */
+    fun describe(): String =
+        "link $name in use for run ${far?.run?.run}, queue ${queue.size} ($queuedBytes bytes), without room ${withoutRoom.size}, " +
+            "with the ply: ${started != null}, blocked $blocked, introduced $introduced"
+
     private fun sizeOfQueue(): Long = queue.sumOf { it.size.toLong() } + (started?.size ?: 0)
 
     /** Give the ply another chance to take what it refused. */

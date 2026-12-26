@@ -111,12 +111,18 @@ class PlyLinkTableScheduleTest {
             settle()
             for (side in unseenReturn.filter { it.end.table.heldCount > 0 }) {
                 seen.unseenReturns++
+                if (listOf(A, B).none(::joined)) {
+                    up(A)
+                    settle()
+                }
                 send(other(side), last = true)
                 settle()
             }
-            // From a life that has ended there is no next frame, nor from a peer that is gone for good.
-            val excused = unseenReturn.filter { other(it).lives > 1 || listOf(A, B).none(::joined) }
-            val stuck = (listOf(left, right) - excused).filter { it.end.table.heldCount > 0 }.map { it.name }
+            // Only what a life that has ended sent may still wait: it has no next frame.
+            val stuck = listOf(left, right).filter { side ->
+                val table = side.end.table
+                table.heldFrom(other(side).end.run) > 0 || (side !in unseenReturn && table.heldCount > 0)
+            }.map { it.name }
             val idle = listOf(left, right).flatMap { side -> listOf(A, B).filter { joined(it) && side.end.link(it, other(side).transportId)?.far == null } }
             assertAll(
                 { assertEquals(emptyList(), stuck, "seed $seed: held for ever") },
@@ -267,7 +273,8 @@ class PlyLinkTableScheduleTest {
             val heard = side.end.heard
             seen.heard += heard.size
             seen.givenUp += (0..(heard.maxOrNull() ?: 0)).count { it !in heard }
-            val missing = side.end.owed - heard.toSet() - late.getValue(side)
+            // What one life sent and still waits holds up nothing of another's.
+            val missing = (side.end.owed - heard.toSet() - late.getValue(side)).filter { side.end.table.heldFrom(other(side).madeBy[it]) == 0 }
             assertAll(
                 { assertEquals(heard.distinct(), heard, "seed $seed: ${side.name} heard a frame twice") },
                 {
@@ -275,7 +282,7 @@ class PlyLinkTableScheduleTest {
                         assertEquals(calls.sorted(), calls, "seed $seed: ${side.name} heard run $run out of order")
                     }
                 },
-                { if (side.end.table.heldCount == 0) assertEquals(emptySet(), missing, "seed $seed: ${side.name} read these and dropped them") },
+                { assertEquals(emptyList(), missing, "seed $seed: ${side.name} read these and dropped them") },
             )
         }
     }

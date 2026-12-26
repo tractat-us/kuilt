@@ -67,14 +67,14 @@ class CompositeHandshakeConcurrencyTest {
                         from.broadcast(number(LAST))
                     }
                 }
-                stage.at("iter=$iter hear")
+                stage.at("iter=$iter hear") { "heard $counts\n" + linksOf("host" to host, "phone" to phone) }
                 val everything = (0 until FRAMES).toList() + LAST
                 val (atHost, atPhone) = heard.map { it.await() }
                 redials.cancel()
                 assertAll({ assertEquals(everything, atHost, "iter=$iter host") }, { assertEquals(everything, atPhone, "iter=$iter phone") })
             }
             phonePlies.value = fabrics
-            stage.at("iter=$iter both links come up again")
+            stage.at("iter=$iter both links come up again") { linksOf("host" to host, "phone" to phone) }
             awaitLinks(host, 2)
             awaitLinks(phone, 2)
             host.close()
@@ -110,10 +110,10 @@ class CompositeHandshakeConcurrencyTest {
                     }
                 }
                 val lives = List(4) { life ->
-                    stage.at("iter=$iter life $life")
                     val phone = CompositeLoom(fabrics, Dispatchers.Default).weave(Rendezvous.Existing(InMemoryTag("phone"), PHONE))
                     val heard = ConcurrentLinkedQueue<Int>()
                     val reading = launch(Dispatchers.Default) { phone.incoming.collect { heard += number(it.toByteArray()) } }
+                    stage.at("iter=$iter life $life") { "the phone heard $heard\n" + linksOf("host" to host, "phone" to phone, "Ann" to ann) }
                     phone.peers.first { host.selfId in it }
                     while (heard.size < 5) yield()
                     if (life < 3) phone.close()
@@ -124,7 +124,7 @@ class CompositeHandshakeConcurrencyTest {
                 sending.cancel()
                 sending.join()
                 val (phone, heard, reading) = lives.last()
-                stage.at("iter=$iter last")
+                stage.at("iter=$iter last") { "the phone heard $heard\n" + linksOf("host" to host, "phone" to phone, "Ann" to ann) }
                 awaitLinks(host, 4)
                 host.sendTo(PHONE, number(LAST))
                 host.sendTo(ann.selfId, number(LAST))

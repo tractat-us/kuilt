@@ -29,6 +29,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,20 +48,25 @@ class CompositeRestartConcurrencyTest {
                 stage.at("iter=$iter meet")
                 val host = CompositeLoom(wires.map { it.id to it.loom(HOST) } + (ROOM to room), Dispatchers.Default).host(Pattern("host"))
                 val ann = CompositeLoom(listOf(ROOM to room), Dispatchers.Default).join(InMemoryTag("ann"))
+                val sent = AtomicInteger()
+                val heardByAnn = AtomicInteger()
+                // Unread, her inbox fills after 256 frames. Then a call to her waits for good, and nothing more is sent to anyone.
+                val annReads = launch(Dispatchers.Default) { ann.incoming.collect { heardByAnn.incrementAndGet() } }
                 val sending = launch(Dispatchers.Default) {
-                    var n = 0
                     while (isActive) {
-                        host.broadcast(number(++n))
-                        host.trySendTo(ann.selfId, number(++n))
+                        host.broadcast(number(sent.incrementAndGet()))
+                        host.trySendTo(ann.selfId, number(sent.incrementAndGet()))
                         repeat(Random.nextInt(4)) { yield() }
                     }
                 }
                 val lives = List(LIVES) { life ->
-                    stage.at("iter=$iter life $life")
                     val phone = CompositeLoom(wires.map { it.id to it.loom(PHONE) }, Dispatchers.Default)
                         .weave(Rendezvous.Existing(InMemoryTag("phone"), PeerId("phone")))
                     val heard = ConcurrentLinkedQueue<Int>()
                     val reading = launch(Dispatchers.Default) { phone.incoming.collect { heard += number(it.toByteArray()) } }
+                    stage.at("iter=$iter life $life") {
+                        "sent $sent, Ann heard $heardByAnn, the phone heard $heard\n" + linksOf("host" to host, "phone" to phone, "Ann" to ann)
+                    }
                     val enough = if (life == LIVES - 1) 5 else Random.nextInt(3)
                     while (heard.size < enough) yield()
                     phone.close()
@@ -70,6 +76,7 @@ class CompositeRestartConcurrencyTest {
                 sending.cancelAndJoin()
                 host.close()
                 ann.close()
+                annReads.join()
                 wires.forEach { it.cut() }
                 assertAll(
                     { assertEquals(lives.map { it.distinct() }, lives, "iter=$iter heard twice") },
@@ -133,6 +140,8 @@ class CompositeRestartConcurrencyTest {
             override suspend fun close(reason: CloseReason) {
                 state.value = SeamState.Torn(reason)
                 inbox.close()
+                // That alone would leave a sender who waits for room there waiting for good.
+                while (inbox.tryReceive().isSuccess) Unit
             }
         }
     }

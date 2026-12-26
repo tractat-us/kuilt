@@ -118,6 +118,7 @@ internal class RefusedHello(
  * @property refusedHellos the last [RefusedHello] on each live link. **Not** a fold input. It is here because a refusal is
  *   otherwise indistinguishable from a hello that never came (#1815).
  * @property refusedHelloCount every refusal since this seam was woven.
+ * @property links every link and every count, in words. See [PlyLinkTable.describe].
  */
 internal class PeersStrand(
     val idMap: Map<Pair<PlyId, PeerId>, PeerId>,
@@ -125,6 +126,7 @@ internal class PeersStrand(
     val wouldPublish: Set<PeerId>,
     val refusedHellos: List<RefusedHello>,
     val refusedHelloCount: Long,
+    val links: String,
 )
 
 /**
@@ -1258,6 +1260,7 @@ internal class CompositeSeam(
                 wouldPublish = reachablePeersLocked(),
                 refusedHellos = links.refused,
                 refusedHelloCount = links.refusedCount,
+                links = links.describe(),
             )
         } finally {
             lock.unlock()

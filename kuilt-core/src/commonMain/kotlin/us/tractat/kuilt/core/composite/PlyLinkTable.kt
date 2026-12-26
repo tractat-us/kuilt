@@ -117,6 +117,22 @@ internal class PlyLinkTable(
     /** How many frames wait for an earlier one. */
     val heldCount: Int get() = runs.values.sumOf { it.held.size }
 
+    /** How many of [heldCount] are from the run [run]. */
+    fun heldFrom(run: Long): Int = runs.values.filter { it.run == run }.sumOf { it.held.size }
+
+    /** All that decides whether a frame is sent or let go of, for the report of a test that hangs. */
+    fun describe(): String = buildString {
+        appendLine("run $run, read out: ${readOut.map { it.value }}")
+        for (entry in all()) {
+            val far = entry.far?.let { "${it.id.value} run ${it.run.run}, name ${it.name}" }
+            val link = entry.link?.describe() ?: "gone, and the ply lists it: ${lists(entry.ply, entry.transportId)}"
+            appendLine("  ${entry.ply.value}/${entry.transportId.value}: far end [$far], passed ${entry.passed}, $link")
+        }
+        for (far in runs.values) {
+            appendLine("  ${far.id.value} run ${far.run}: sent ${far.firstSent}..${far.lastSent}, heard ${far.lastHeard}, holds ${far.held.keys}")
+        }
+    }
+
     fun knows(ply: PlyId, transportId: PeerId): Boolean = entries[ply]?.contains(transportId) == true
 
     // ── links ─────────────────────────────────────────────────────────────────
