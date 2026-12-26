@@ -28,7 +28,7 @@ if [ "${1:-}" = "--matrix" ]; then
 fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <rule> <scope> <property> | --matrix" >&2; exit 2; }
-pieces='"none"' afterbye=FALSE handclock=FALSE
+pieces='"none"' afterbye=FALSE handclock=FALSE openrule='"handshake"' closeonbye=FALSE
 case $1 in
     today|report|inline|standstill|window|windowWaits|windowCredit|windowAnyData) rule=$1 slices=TRUE ;;
     # The rule, with its clock read off the wall.
@@ -41,9 +41,13 @@ case $1 in
     piecesAtInbox) rule=windowCredit slices=TRUE pieces='"inbox"' afterbye=TRUE handclock=TRUE ;;
     piecesByeEnds) rule=windowCredit slices=TRUE pieces='"join"' afterbye=FALSE handclock=TRUE ;;
     piecesNoHandClock) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=FALSE ;;
+    piecesCloseOnBye) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE closeonbye=TRUE ;;
+    # pieces, with a peer that is listed at its hello, before it has said that its end is open.
+    piecesOpenWaits) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE openrule='"waits"' ;;
+    piecesOpenClock) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE openrule='"clock"' ;;
     *) echo "rule: $1" >&2; exit 2 ;;
 esac
-step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5 sizea=1 sizeb=1 retire=FALSE
+step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5 sizea=1 sizeb=1 retire=FALSE late=FALSE
 case $2 in
     oneWay) ;;                                # a sends, b only reads
     fineSteps) step=1 ;;                      # the same, and room is reported one frame at a time
@@ -73,6 +77,9 @@ case $2 in
     bigGoodbye) a=1 b=1 sizea=2 sizeb=6 retire=TRUE net=1 bound=8 cap=6 step=1 window=4 ;;
     # b sends and then freezes, so a's reports and its goodbye fill the transport. a sends no data.
     refused) a=0 b=6 retire=TRUE far='{"stopped"}' ;;
+    # b says that its end is open when it likes. In openNever it may also freeze, before or after.
+    openLate) a=3 b=2 late=TRUE ;;
+    openNever) a=3 b=2 late=TRUE far='{"stopped"}' ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
@@ -102,6 +109,9 @@ CONSTANTS
     MayRetire = $retire
     AfterBye = $afterbye
     HandClock = $handclock
+    LateOpen = $late
+    OpenRule = $openrule
+    CloseOnBye = $closeonbye
 INVARIANT $3
 CHECK_DEADLOCK FALSE
 CFG

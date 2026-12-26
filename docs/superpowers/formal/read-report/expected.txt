@@ -108,3 +108,14 @@ pieces slowNet SlowIsKept holds
 pieces slowBothWays SlowIsKept holds
 pieces slowStops HeldForWindow holds
 pieces slowDeaf HeldForWindow holds
+# The review of the third pass. A far end that says late, or never, that its end is open.
+pieces openLate SlowIsKept holds
+pieces openLate NeverAllHeard VIOLATED
+pieces openNever HeldForBound holds
+piecesOpenWaits openNever HeldForBound VIOLATED
+piecesOpenClock openNever HeldForBound holds
+piecesOpenClock openLate SlowIsKept VIOLATED
+# A link that closes on the first goodbye it reads.
+piecesCloseOnBye goodbye ClosedClean VIOLATED
+pieces goodbye ClosedClean holds
+pieces bigGoodbye ClosedClean holds

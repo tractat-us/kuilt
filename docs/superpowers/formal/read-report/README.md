@@ -32,6 +32,8 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 - **The near end may retire the link** (`goodbye`, `bigGoodbye`). A goodbye says that an end writes no
   more data. The end that reads one finishes the frame it has in hand and says its own. The link ends
   when both are read.
+- **The far end may say late, or never, that its end is open** (`openLate`, `openNever`). Until it has,
+  the near end sends nothing on the link. In `openNever` the far end may also freeze, before or after.
 - **The transport may refuse what is not data** (`refused`). The far end sends, then freezes. The near
   end sends no data, so its reports and its goodbye fill the queue and nothing of its own is unreported.
 
@@ -50,6 +52,11 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 | `piecesAtInbox` | the same | the same, and no unit is counted before the app has the frame |
 | `piecesByeEnds` | the same | `pieces`, and an end reports nothing after its goodbye |
 | `piecesNoHandClock` | anything is unreported | `pieces`, without the clock on what is refused |
+| `piecesCloseOnBye` | as `pieces` | `pieces`, and an end closes the link on the first goodbye it reads |
+| `piecesOpenWaits` | as `pieces`, and not before the far end is open | `pieces`, but the app may send to a peer that is not open yet, and the send waits |
+| `piecesOpenClock` | as `pieces`, and while a send waits for the far end to open | the same, with the clock on that wait |
+
+Under `pieces` itself the app has no peer to send to until the far end is open.
 
 `windowCredit` is the design as accepted, and `pieces` is the design as revised. Every rule above `pieces`
 sends a frame whole. A rule with `Wall` on its name reads its clock off the wall, so a suspension counts
@@ -65,6 +72,7 @@ in full.
 | `NoticedInBound` | a frozen end with something unreported is let go within 7 ticks, whether or not anybody waits | safety, on a counted clock |
 | `NoticedSoon` | the same, and one tick more for each report that was on its way when it froze | safety, on a counted clock |
 | `HandoverInBound` | a report or a goodbye that the transport refuses waits 7 ticks, and no longer | safety, on a counted clock |
+| `ClosedClean` | a link that both goodbyes closed left no frame of either end unsent | safety |
 | `ReaderIsFree` | with a window, no frame waits on the link for want of room | safety |
 
 **"In bounded time" is a safety property here, and needs fairness outside the model.** The model counts
@@ -76,8 +84,8 @@ So what bounds the sender's wait bounds theirs.
 
 ## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
-`expected.txt` has every verdict, 95 rows: the 57 of the earlier passes, run again on the model with sizes,
-and 38 new ones. All ran to the end inside the limit of 600 s, and all matched.
+`expected.txt` has every verdict, 104 rows: the 57 of the earlier passes, run again on the model with
+sizes, and 47 new ones. All ran to the end inside the limit of 600 s, and all matched.
 
 | Rule | A slow reader, one way | Both ends flood | A slow network | The far end freezes | Its app goes deaf | It lies |
 |---|---|---|---|---|---|---|
@@ -128,6 +136,9 @@ What each failure is:
 | `bigDeaf`: the far app sends and never reads | – | held for a window of bounds |
 | `goodbye`, `bigGoodbye` | – | kept; **cut** if reports end with the goodbye |
 | `refused` | – | let go in a bound; **never** without the clock on it |
+| `goodbye`, `bigGoodbye`, against `ClosedClean` | – | nothing unsent; **a frame lost** if the first goodbye closes the link |
+| `openLate`: the far end opens late | – | kept; **cut** with a clock on the wait |
+| `openNever`: it may freeze first | – | held for a bound; **for ever** if a send may wait with no clock |
 
 - **`windowCredit bigBothWays`.** One end is writing a large frame. It takes a small frame from the far
   end, and its report waits behind the rest of the large one. Nothing of the large frame has arrived
@@ -141,6 +152,12 @@ What each failure is:
   still arrive, one a tick, and each starts the clock again. `NoticedSoon` allows for them and holds.
 - **`piecesByeEnds goodbye`.** The near end says goodbye and reports no more. The far end has a frame in
   hand and a full window, waits for a report that never comes, and cuts a link that was working.
+- **`piecesCloseOnBye goodbye`.** One end reads the other's goodbye while a frame of its own still waits
+  for the window, and closes. That frame is lost.
+- **`piecesOpenWaits openNever`.** The far end freezes before it has opened. A send waits for it, nothing
+  is unreported, and no clock runs.
+- **`piecesOpenClock openLate`.** The far end is alive and slow to open, as a host deciding on a joiner
+  is. The clock on the wait runs out, and a working link is cut.
 - **`piecesNoHandClock refused`.** The near end has only reports and a goodbye to send, the queue is full
   of them, and nothing of its own is unreported. No clock runs, and it waits for ever.
 
@@ -167,6 +184,8 @@ it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 - **Sizes smaller than a piece, and mixed sizes.** All the frames of one end have one size, in whole
   units. So time bought by the byte, and the floor of 6.5 KB a second, are derived and not shown here. A
   whole frame takes one place in the queue, whatever its size.
+- **The smallest window, and the exact size of a piece.** A window here is 2 or 4 pieces.
+- **Two links to one peer.** The goodbye is modelled on one link, with nothing to move the frames to.
 - **The hello, the echo, and the agreement on a link.** The clock on what is refused is shown for a
   report and a goodbye. A hello is the same case with nothing sent before it.
 - **A network whose pace changes.** It is fast or slow for a whole run.
@@ -188,5 +207,5 @@ it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 None of this is built, so no test pins a trace yet. Each failure above is a test to write with the code:
 the two `today` rows are the conformance test in `link-stall.md`, and `inline`, `report bothWays`,
 `window slowNet`, `windowAnyData deaf` and the two `Wall` rows are mutants that the new type must turn red.
-So are `piecesAtInbox`, `piecesByeEnds` and `piecesNoHandClock`. `link-stall.md` has a table of each value
+So are `piecesAtInbox`, `piecesByeEnds`, `piecesNoHandClock`, `piecesCloseOnBye` and `piecesOpenWaits`. `link-stall.md` has a table of each value
 and event of the model, and where the code has it.

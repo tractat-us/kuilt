@@ -84,7 +84,8 @@ detail because of it.
 4. **Data that arrives counts too, up to a window.** What arrives from the far end buys time on the
    clock: 64 KiB buys one `stallBound`, and less buys its share. The clock is never set back past zero.
    Once a window's worth has arrived and no report with it, only a report does.
-5. **Pieces** (revised). A frame goes over the link in pieces of at most 64 KiB. A frame of that size or
+5. **Pieces** (revised). A frame goes over the link in pieces. A full piece carries 65,472 bytes, so with
+   its 64 bytes it counts for exactly 64 KiB, and a window of 256 KiB holds four. A frame of that size or
    less is one piece, and looks as it did. Reports go between pieces, in both directions.
 
 **Why pieces.** The accepted design sent a frame whole and gave its clock more time for a large one: a
@@ -102,6 +103,20 @@ second for each 32 KiB over 64 KiB. That fails in three ways, and the model now 
 With pieces, a report comes back for each one, and each piece that arrives buys time. A frame of any size
 is then judged like any other traffic: 64 KiB in each bound. The allowance goes, and so does "a frame that
 fits no window goes alone" (`pieces bigFrame`, `bigBoth`, `bigBothWays`, `bigSlow`, `bigStops`).
+
+**Why 65,472 and not 65,536.** Each piece counts for its payload and 64 bytes, so a piece of 64 KiB
+would count for 65,600, and a window of 256 KiB would hold three of them, not four. The figures on this
+page come from four: a report each quarter window, 256 KiB for each round trip, and the 50 s. So the
+piece gives up 64 bytes and the ruled window stays. Where the page says "64 KiB" of a piece, it means
+what a full piece counts for.
+
+**The smallest window is one full piece, 64 KiB.** With less, a full piece would never fit, nothing would
+be unreported, and no clock would run: a wait with no end, chosen by the far end. So:
+
+- an `Open`, or an `NwHello`, that names a window under 65,536 ends the link, as a bad hello does;
+- our own setting cannot be made that small. The window is a type whose constructor refuses it.
+
+A sender does not cut pieces smaller to fit a small window. That would be a second rule for the same case.
 
 **Where a frame shows before it is whole, today.** The fault above needs a frame that shows nothing
 until its last byte is in. That is true of some fabrics and not of others.
@@ -130,13 +145,16 @@ large that frame will be. There is no field for a peer to lie in. The limits tha
 each piece is joined:
 
 - the frame so far, with this piece, is within `maxFrameBytes`, or the link ends;
-- a piece is at most 64 KiB, and one with more to follow is not empty, or the link ends;
+- a piece carries at most 65,472 bytes, and one with more to follow is not empty, or the link ends;
+- a link that ends after a piece with more to follow, and before the piece that ends the frame, has
+  failed. It is a cut-off stream and not a clean close, though it ends between two frames of the link
+  below. `framed()` cannot know that, so the joining type says it. The same holds on `:kuilt-nw`;
 - a bad piece ends the link with a reason. It never throws into the reading loop, which is how #1819
   made a seam deaf.
 
 **One shared type does the joining:** a small one in `:kuilt-core` beside `LinkPace`, with no IO, used by
-`PacedConnection` and by `NwSeam`. A sender cuts to 64 KiB, or to what the link below carries if that is
-less. Nearby keeps `ChunkCodec` and its wire for now. If it moves onto `Connection` (#4526) it gets these
+`PacedConnection` and by `NwSeam`. A sender cuts to 65,472 bytes, or to what the link below carries if
+that is less. Nearby keeps `ChunkCodec` and its wire for now. If it moves onto `Connection` (#4526) it gets these
 pieces with the rest, at the 32 KiB that Nearby carries, and `ChunkCodec` can go. Lifting `ChunkCodec`
 itself into `:kuilt-core` was rejected: it solves mixing, which a paced link does not have, at the price
 of the header.
@@ -301,15 +319,58 @@ app has turned pings on, and after 30 s by default. Network.framework reports th
 the bytes. A WebRTC data channel reports its own queue. None of them says that the far app is taking
 frames. What is said here of WebRTC and Nearby was read, not run.
 
-**A link is paced from its `Open`, and `Open` comes after the hello** (revised). The hello goes as it
-does today, in the clear. An end sends `Open` once it has let the link in, and sends no data before it
-has read the far end's. This settles three things at once.
+**A link is paced from its `Open`, and a peer is in `peers` from its `Open`** (revised). The hello goes
+as it does today, in the clear. Then:
 
-- A hub may take time to decide on a joiner (`LinkAdmission.admit` can suspend). Until it has, it sends
-  no `Open`, so the joiner sends no data and its clock does not run. The joiner waits, as it does today.
-- `handshaking` reads the Hello with `first()`, which ends the collection. Since the Hello is not paced,
-  nothing has to be counted there.
-- The Hello of `docs/tcp-wire.md` stays exactly `9 + idLen` bytes, and the window travels in `Open`.
+- **`Open` says "this end now reads this link, and counts what comes".** An end sends it when it has let
+  the link in, has kept it if there were two to the same peer, and has started to read it.
+- **An end sends no data before it has read the far end's `Open`, and does not list the peer before
+  then.** So nothing waits on a peer that has not opened: no broadcast, and no clock.
+- **Waiting for the far `Open` is part of forming the link,** as waiting for the hello is today. The same
+  caller bounds both: the one who called `meshSeam` or `handshaking`, or the accept pump's own timeout.
+
+A peer that says hello and then freezes is therefore never in `peers`, and holds up nobody. An earlier
+draft of this page listed the peer at its hello and made a send wait for the `Open` with no clock. A peer
+that froze in between then held every broadcast for ever (`piecesOpenWaits openNever`).
+
+**Why not a clock on that wait.** It would end the wait, and the model agrees (`piecesOpenClock
+openNever`). But a host may take a while to decide on a joiner: `LinkAdmission.admit` can suspend. With a
+clock, a host that took longer than `stallBound` would lose every joiner that had something to send
+(`piecesOpenClock openLate`). With the rule above the joiner is outside until it is let in, however long
+that takes, and nobody is cut (`pieces openLate`).
+
+**What an app sees differently.** Today a joiner's `join` returns at the hello, and the host may still
+turn it away after that. Now it returns when the host has let it in. `LinkAdmission.admit`'s KDoc has to
+say that the joiner waits outside while it runs. This is a question for @keddie, under *Open*.
+
+**`buildMesh` decides on its links one after another.** So its `Open`s go out together, when every link
+is decided and the seam reads. One slow decision delays them all. That delays the far ends' joins, and
+holds up no broadcast, since none of them lists this end yet. Sending each `Open` as its link is decided
+would be worse: the far end would list this end and send to it while this end was still deciding on
+others and read nothing.
+
+This also settles two smaller things. `handshaking` reads the Hello with `first()`, which ends the
+collection: the Hello is not paced, so nothing has to be counted there. And the Hello of
+`docs/tcp-wire.md` stays exactly `9 + idLen` bytes, since the window travels in `Open`.
+
+**A link that is replaced, in a mesh and on `:kuilt-nw`** (revised). When two links join the same two
+peers, one is kept and the other is drained: each end writes what it had begun, then a goodbye, and the
+link closes. Pacing changes two things about that.
+
+- **Reports follow a goodbye.** Today a link's writer ends with its goodbye. But the far end may be
+  part-way through a frame, and it needs reports to finish. Without them it waits for a window that never
+  opens, and lets a healthy link go (`piecesByeEnds goodbye`, `bigGoodbye`). So a goodbye means "no more
+  data from this end", and after it an end still reads, counts and reports until the link closes.
+- **A link closes when both goodbyes are through, not on the first one read.** `MeshSeam.endDrain` closes
+  the losing link as soon as it reads the far end's goodbye. Its KDoc records what that can lose: bytes of
+  our own that a transport took and had not sent. Today that is little, since our last frames are usually
+  with the transport already. With a window they may still be waiting for it, with our goodbye behind
+  them, so the same close would lose whole frames (`piecesCloseOnBye goodbye`). So on reading the far
+  goodbye, `endDrain` first waits until our own goodbye has gone to the transport. `drainBound`, which
+  already runs, limits that wait. What is left to lose is what it was before. `:kuilt-nw` closes this way
+  already.
+
+An earlier draft of this page said that a mesh link has no goodbye. It has: `MeshFrameType.Goodbye`.
 
 **What `:kuilt-nw` needs besides** (revised). Three things, each found by reading `NwSeam`.
 
@@ -319,12 +380,9 @@ has read the far end's. This settles three things at once.
   while any hand-over is out. It is one clock and one rule. It is safe now because of the window: a
   sender never has more than a window on its way, so a hand-over that the transport has not taken in
   10 s is no longer a slow reader (`pieces refused`; every other `pieces` row has this clock on).
-- **A goodbye means "no more data from this end", and reports follow it.** Today a link's writer ends
-  with its goodbye. But the far end may be part-way through a frame, and it needs reports to finish.
-  Without them it waits for a window that never opens, and lets a healthy link go
-  (`piecesByeEnds goodbye`, `bigGoodbye`). So the writer stays until the drain ends, and after its goodbye
-  it writes reports and nothing else. Invariant 1 of [`nw-send.md`](nw-send.md) becomes: hello, then data
-  and reports, then goodbye, then reports only. That page changes with the code, not before.
+- **A goodbye means "no more data from this end", and reports follow it.** This is the rule for a
+  replaced link below, as `:kuilt-nw` needs it. Invariant 1 of [`nw-send.md`](nw-send.md) becomes: hello,
+  then data and reports, then goodbye, then reports only. That page changes with the code, not before.
 - **Room for each link, and turns between them.** `NwSeam` has one loop and one stage of 256 frames for
   all its links, in the order frames arrived. Each link needs room of its own, one window, so that the
   loop never waits for the app. And the step that feeds the inbox must take one frame from each link in
@@ -347,7 +405,8 @@ worker building from this page puts each one where this table says.
 | `stage`, `stageQ`: pieces read and not counted | the room in `PacedConnection`, one window in bytes; one for each link on `:kuilt-nw` | the reading loop reads the link; a piece is counted |
 | `pipe`, `open`, `Cap`, `Step`: the transport | both kernels' buffers and the network | `Connection.send` suspends while the model says the pipe has no room |
 | `clock`, `credit` | `LinkPace`, moved by one ticker for each link on the seam's scope, with the seam's own time source | each slice; a report; data arriving |
-| `bye` | `NwLinkOrder` on `:kuilt-nw`. A mesh link has none: its goodbye is a frame like any other. | a link is retired; a goodbye is written or read |
+| `bye` | `NwLinkOrder` on `:kuilt-nw`; the `Drain` of a losing link in `MeshSeam` | a link is retired; a goodbye is written or read |
+| `opened` | the link's place in `peers` | the far end's `Open` is read |
 | `cutBy` | the callback from the clock to the seam, then `Connection.abort` | the clock runs out |
 | `mode`, `slept`, `lazy` | the far app and the operating system | not the seam's |
 | `held`, `stale`, `stuck` | nothing: they only measure | |
@@ -361,10 +420,10 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 
 | Frame | Bytes | Sent |
 |---|---|---|
-| `Open` | `0x11`, a version (1), the window in bytes (4 bytes) | first after the hello, each way, once the link is let in |
-| `Data` | `0x12`, then up to 64 KiB of payload | a whole frame, or the last piece of one |
+| `Open` | `0x11`, a version (1), the window in bytes (4 bytes, at least 65,536) | first after the hello, each way, when this end starts to read the link |
+| `Data` | `0x12`, then up to 65,472 bytes of payload | a whole frame, or the last piece of one |
 | `Report` | `0x13`, then the count of pieces (8 bytes) | as above |
-| `More` | `0x14`, then up to 64 KiB of payload | a piece with more of the same frame to follow (revised) |
+| `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow (revised) |
 
 The pieces of one frame follow each other on a link, with nothing between them but reports.
 `Connection.maxFrameBytes` does not change for a caller: a frame is rebuilt before anybody sees it. On
@@ -386,6 +445,21 @@ something optional: a flag bit in the Hello, on only when both Hellos carry it. 
 - Version 1's vectors do not change. The paced frames get a section of their own in that page, with
   vectors of their own.
 
+Three places in `docs/tcp-wire.md` need care, and step 3 edits them.
+
+- **Section 3 lets a peer send data straight after its own Hello.** An end that sets the flag must not.
+  It reads the far Hello first. If that has the flag, it sends `Open` and waits for the far one. If it
+  has not, it sends data as before.
+- **Section 2 says that a v1 sender MUST send `0000`,** and the `hello` and `handshake` vectors pin those
+  bytes. They stay, and stay true of an end that asks for nothing: `Hello.encode` with no flag writes
+  them, and `TcpWireVectorsTest` goes on checking exactly that. The sentence becomes "a sender that asks
+  for no capability sends `0000`". Section 7 already says that additions come as flag bits and not as a
+  new version. New vectors beside the old ones cover the flagged Hello, the paced handshake, each paced
+  frame, and a stream cut off between two pieces. A kuilt that asks for pacing then writes the new
+  Hello's bytes and not the old one's, which is what a flag is.
+- **Section 5 calls an end of stream between two frames a clean close.** On a paced link, one that falls
+  after a `More` and before its `Data` is a cut-off stream, as above.
+
 The accepted page said that an older end would take `Open` for a peer id. It would not: it would refuse
 it as a bad Hello. With the flag, no older end is ever sent one.
 
@@ -395,7 +469,8 @@ that clients which are not kuilt keep working. See *Open*.
 
 **On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window. `Report` is frame
 type `0x04`, which #4372 left free for it, with the same count. `More` is frame type `0x06`, and a data
-frame carries at most 64 KiB. `NW_WIRE_VERSION` goes from 2 to 3.
+frame carries at most 65,472 bytes. A window under 65,536 in an `NwHello` ends the link.
+`NW_WIRE_VERSION` goes from 2 to 3.
 
 **#4481 is put off.** If it ever numbers every data frame, the report should name the highest number
 taken in place of a count for the link. A sender then knows which frames a dead link never delivered, at
@@ -413,13 +488,15 @@ Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and
 | Step | What | Wire |
 |---|---|---|
 | 1 | `LinkPace` in `:kuilt-core`, with tests on virtual time that follow the model's rows. A test `Connection` whose room comes back in steps, in `:kuilt-test`. | none |
-| 2 | `PacedConnection`, and every mesh link through it. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
-| 3 | `handshaking` paces a link when both Hellos carry the flag. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. No `ProtocolVersion` step: an end that lacks the flag is served as before. |
-| 4 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3, `ProtocolVersion` 24. |
+| 2 | `PacedConnection`, and every mesh link through it: `Open` after the hello, a peer listed from its `Open`, and a drain that closes on both goodbyes. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
+| 3 | `handshaking` paces a link when both Hellos carry the flag. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. `ProtocolVersion` goes up by one. |
+| 4 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3. `ProtocolVersion` goes up by one. |
 | 5 | `docs/usage.md` says what a slow peer and a stopped one now see. | none |
 
-Steps 3 and 4 do not depend on each other. A WebSocket link between two peers, WebRTC and Nearby are not
-in this list.
+Steps 3 and 4 do not depend on each other. Each PR that changes what a peer sends takes one step of
+`ProtocolVersion`, so step 2 is 23, and steps 3 and 4 are 24 and 25 in the order they land. The flag
+keeps a TCP link open to an older end. Whether a session then runs over it is still `ProtocolVersion`'s
+to say. A WebSocket link between two peers, WebRTC and Nearby are not in this list.
 
 ### What it does for the open issues
 
@@ -481,12 +558,20 @@ that *Why pieces* lists. With pieces it does not, in either direction, with a fr
 app that sends and never reads. The model also has a goodbye that closes one direction, and a transport
 that refuses a report or a goodbye. The README has every row and its verdict.
 
-Not modelled: more than one link, so the turns between links; pieces of different sizes, so the 6.5 KB a
-second; the hello; and the agreement on a TCP link.
+It has a far end that says late, or never, that its end is open, and a link that closes on the first
+goodbye it reads.
+
+Not modelled: more than one link, so the turns between links, `buildMesh`'s order, and two links to one
+peer; pieces of different sizes, so the 6.5 KB a second and the smallest window; the hello; and the
+agreement on a TCP link.
 
 Read in the code for this revision, and not run: that a Hello's flags are ignored by a version 1 end;
-that `WebSocketSeam` calls `identified`; that a mesh lets a link in after its hello; that `:kuilt-nw`
-left frame type `0x04` free.
+that `WebSocketSeam` calls `identified`; that a mesh lets a link in after its hello, waits for that hello
+with no limit of its own, and decides on `buildMesh`'s links in turn; that `endDrain` closes on the far
+goodbye; that `:kuilt-nw` left frame type `0x04` free.
+
+Not read: every path through `MeshSeam.admitOrReject`. "`Open` only on a link that was kept" is stated
+for the two arms its KDoc describes, and the worker on step 2 has to check it there.
 
 No Kotlin was written or run for this page.
 
@@ -533,7 +618,7 @@ Rejected:
 
 ## Open
 
-**Three decisions for @keddie.** Each is what the page above already assumes.
+**Four decisions for @keddie.** Each is what the page above already assumes.
 
 1. **Large frames: pieces, or an announced size?** Pieces of at most 64 KiB, as above, are recommended.
    The other way is to send a large frame whole and say its size first, so that the far end can allow for
@@ -555,13 +640,19 @@ Rejected:
    uses no subprotocol today, and whether each engine it runs on reports the accepted one was not
    checked. That is a later change, once somebody needs it.
 
+4. **While a host decides on a joiner, where is the joiner?** Outside, until it is let in, is
+   recommended. Its `join` returns when the host has decided, and not at the hello as today. For somebody
+   using an app, joining shows as "connecting" for as long as the host takes, and nobody is dropped. The
+   other way keeps `join` as it is and puts a clock on the wait: then a host that takes more than 10 s
+   drops any joiner that has something to send.
+
 **Revised without a choice to make.** These follow from the code, and wait only to be accepted with the
 rest.
 
 - **Time is bought by the byte.** Part 4 as worded kept less than it said.
-- **`Open` follows the hello.** It was the first frame.
-- **On `:kuilt-nw`:** the clock on every hand-over, reports after a goodbye, room for each link and turns
-  between links.
+- **`Open` follows the hello,** and a window has a smallest value. A piece carries 65,472 bytes.
+- **On `:kuilt-nw`:** the clock on every hand-over, room for each link and turns between links.
+- **A replaced link,** in a mesh and on `:kuilt-nw`: reports after a goodbye, and a close on both.
 - **The clock tells the seam directly.**
 - **Invariant 5** now says which links, and invariant 6 is new.
 
