@@ -3,14 +3,14 @@
 A phone goes quiet for half a minute and then wakes. The others dropped it while it was away, and they
 dial it again at once. The woken phone still believes in its old connection, so it turns the new one
 away. It comes back and drops out again every few seconds, and messages are lost each time. This page
-says why, and proposes a rule that lets it back in at the first try (#4372).
+says why, and gives the rule that will let it back in at the first try (#4372).
 
-> **Status: proposed, 2026-12-26.** Nothing here is built. The decisions are under [§ Open](#open). How a seam
+> **Status: accepted 2026-12-26, not built.** What was ruled is under [§ Settled](#settled--dont-reopen). How a seam
 > sends, and what it does about a peer that stops reading, is in [`nw-send.md`](nw-send.md).
 
 ## Invariants
 
-Proposed. None has an enforcer yet: each names the one in [§ Future](#future).
+Accepted, for the rule below. None has an enforcer yet: each names the one in [§ Future](#future).
 
 1. **Two peers that can reach each other end on one link, and stay on it.** Once either end has let a dead
    link go, both ends have each other in `peers` again in bounded time, and neither `peers` changes after
@@ -158,7 +158,7 @@ Three proposals change `NwHello`. Together it would read, in this order:
 | nonce | 16 | today | settles two links of equal rank |
 | count | 8 | #4372 | times the writer has dropped the reader |
 | echo | 8 | #4372 | highest count the writer has read from the reader |
-| window | 4 | #4546 | bytes the writer will take before it reports, as [`link-stall.md`](link-stall.md) proposes |
+| window | 4 | #4546 | bytes the writer will take before it reports, as `link-stall.md` says |
 | run id | 16 | #4481 | random, fixed for the life of the seam; says only "same run or not" |
 
 - **The run id is not used to choose a link.** #4481 needs one that never changes while a seam lives, so
@@ -167,16 +167,13 @@ Three proposals change `NwHello`. Together it would read, in this order:
 - **Beside the hello:** #4546 adds a `Report` frame, type `0x04`. #4481 adds a number to each data frame and
   a frame that marks a link going live.
 
-**Built as separate changes,** each one is its own step of `NW_WIRE_VERSION`, and its own flag day. The
-fields are in the order above so that each step only adds to the end.
+**Built as separate changes.** Each one is its own step of `NW_WIRE_VERSION` and of `ProtocolVersion`, and
+its own flag day. The fields are in the order above so that each step only adds to the end.
 
-1. **#4372 first:** the count and the echo. It touches the hello alone, and it ends a fault seen on phones.
-2. **#4546 next:** the window and `Report`. Its report counts bytes.
-3. **#4481 last,** if it is built: it changes every data frame, and it waits on its own ruling. The report
+1. **#4372 first,** as protocol 22: the count and the echo. It touches the hello alone, and it ends a fault seen on phones.
+2. **#4546 next,** as protocol 23: the window and `Report`. Its report counts bytes.
+3. **#4481 later,** if it is built: it changes every data frame, and it is put off until it has its own ruling. The report
    then names the highest frame number taken, as `link-stall.md` says, so that step changes `Report` too.
-
-Landing all three in one step is one flag day in place of three. It is worth waiting for only if all three
-are ruled in close together.
 
 ### The conformance test (#4543)
 
@@ -200,7 +197,15 @@ Two of its wordings should change:
 
 ## Settled — don't reopen
 
-Nothing yet. The options below are rejected in this proposal, and move here when it is ruled on.
+Ruled by @keddie on 2026-12-26:
+
+- **The count in the hello chooses the link,** and the nonce decides only between equal ranks.
+- **The echo covers a restart.** No clock is read.
+- **One wire change each** for #4372 and #4546, in that order, each with a `ProtocolVersion` step. #4481 waits.
+- **No stopgap.** "Let the kept link go too" is not built first: it would be a second rule to keep right for
+  a short time.
+
+Rejected:
 
 - **Prefer the newer link when the older one has been silent.** No wire change. Nothing on the wire keeps
   an idle link talking, so a healthy link is silent too. One end can judge the old link silent while the other
@@ -212,8 +217,7 @@ Nothing yet. The options below are rejected in this proposal, and move here when
   change, and it works with an old build at the other end. In a true double dial the far end retires the same
   link and says goodbye on it. If it never does, it is not on the link we kept. The model has this settling,
   in one round. Rejected as the fix because it always costs that round, about 2 s out of `peers`. It also
-  drops what the woken phone had queued, and takes a far end that is merely slow for one that has gone. It
-  remains the fallback if no wire change is wanted: see [§ Open](#open).
+  drops what the woken phone had queued, and takes a far end that is merely slow for one that has gone.
 - **Count every link let go, not only a dropped peer.** It also settles. But retiring the loser of a double
   dial raises the count too, so each later dial outranks a healthy link. The eviction count moves only
   when a peer was really lost.
@@ -232,15 +236,6 @@ Nothing yet. The options below are rejected in this proposal, and move here when
 
 ## Open
 
-1. **The rule: the count in the hello?** Recommended. The fallback with no wire change is "let the kept link
-   go too", at one round each time.
-2. **The echo, for a restart?** Recommended. It replaces the run id that an earlier draft compared first.
-   Without it a restarted phone loses once for each earlier drop of that peer.
-3. **One wire change for #4372, #4481 and #4546, or one each?** Recommended: one each, in the order of
-   [§ The one hello](#the-one-hello-for-4372-4481-and-4546), with #4372 first. One combined step only if all
-   three are ruled in together.
-4. **Which protocol number.** The hello has its own version, `NW_WIRE_VERSION`. Whether this also takes a
-   `ProtocolVersion`, as every wire change has so far, and which one, since 21 is taken.
-5. **Build the fallback first?** "Let the kept link go too" could ship now, with no flag day, and be
-   removed when the count lands. Not recommended: it is a second rule to keep right for a short time, and a
-   phone in the count's one remaining case is already bounded.
+- Whether a pair always settles when a peer lies in its echo. The model gave no verdict in 600 s. Both ends
+  still choose alike there, and only links to the peer that lied are touched.
+- Two ends that both restart are argued above, not modelled.
