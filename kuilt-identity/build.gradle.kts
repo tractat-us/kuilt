@@ -258,15 +258,9 @@ dependencies {
 if (runWebkitTests) {
     tasks.named<KotlinJsTest>("wasmJsBrowserWebkitTest") {
         dependsOn(assembleKarmaWebkitConfig)
-        // The build-wide browser-test mutex the convention plugin gives wasmJsBrowserTest. Beyond
-        // load, both tasks write the same karma.conf.js into the module's npm package directory,
-        // so run side by side one reads the other's: measured, ChromeHeadless's task ran in WebKit.
-        usesService(gradle.sharedServices.registrations.getByName("browserTestSerializer").service)
-        useKarma {
-            // A placeholder Karma insists on; karma-webkit.d/webkit.js replaces the browser list.
-            useChromeHeadless()
-            useConfigDirectory(layout.buildDirectory.dir("karma-webkit.d").get().asFile)
-        }
+        // A placeholder Karma insists on; karma-webkit.d/webkit.js replaces the browser list. The
+        // convention plugin points the run at build/karma-webkit.d and makes it an input.
+        useKarma { useChromeHeadless() }
         filter.apply {
             // These arms ask the PROVIDER to import a compressed point directly, to record which
             // engines can. WebKit cannot (#3232): that is the finding the module was rebuilt around,
@@ -290,15 +284,9 @@ if (runWebAuthnTests) {
     tasks.named<KotlinJsTest>("wasmJsBrowserPasskeyTest") {
         description = "Runs BrowserPasskeys against Chrome with a CDP virtual authenticator (#3958)."
         dependsOn(assembleKarmaPasskeyConfig)
-        // The launcher is what adds the authenticator, so an edit to it must rerun the test.
-        inputs.files(assembleKarmaPasskeyConfig).withPropertyName("karmaPasskeyConfig")
-        // The build-wide browser-test mutex, as for the WebKit run: each task writes the same karma.conf.js.
-        usesService(gradle.sharedServices.registrations.getByName("browserTestSerializer").service)
-        useKarma {
-            // A placeholder Karma insists on; karma-passkey.d/passkey.js replaces the browser list.
-            useChromeHeadless()
-            useConfigDirectory(layout.buildDirectory.dir("karma-passkey.d").get().asFile)
-        }
+        // A placeholder Karma insists on; karma-passkey.d/passkey.js replaces the browser list. The
+        // convention plugin points the run at build/karma-passkey.d and makes it an input.
+        useKarma { useChromeHeadless() }
         filter.includeTestsMatching(virtualAuthenticatorSuite)
     }
 }

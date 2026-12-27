@@ -331,12 +331,23 @@ tasks.matching { it.name == "wasmJsBrowserTest" }.configureEach {
 
 afterEvaluate {
     // The default browser run reads the three generated files from karma-config.d. A module's
-    // extra Karma run (:kuilt-identity's WebKit run) points at a config directory of its own, and
+    // extra Karma run (:kuilt-identity's WebKit run) fills a config directory of its own, and
     // copies the generated files into it.
-    (tasks.findByName("wasmJsBrowserTest") as? KotlinJsTest)?.let { wasmBrowserTest ->
-        val karma = wasmBrowserTest.testFramework as? KotlinKarma ?: return@let
-        karma.useConfigDirectory(layout.buildDirectory.dir("karma-config.d").get().asFile)
-        wasmBrowserTest.dependsOn(generateKarmaTimeouts, generateKarmaOrphanGuard, generateKarmaLineReporter)
+    (tasks.findByName("wasmJsBrowserTest") as? KotlinJsTest)?.takeIf { it.testFramework is KotlinKarma }
+        ?.dependsOn(generateKarmaTimeouts, generateKarmaOrphanGuard, generateKarmaLineReporter)
+    // The config directory, for EVERY Karma task: `build/karma-config.d` for wasmJsBrowserTest, and
+    // `build/karma-<run>.d` for an extra test run's wasmJsBrowser<Run>Test. KGP does not make it an
+    // input, so an edited fragment left the test task UP-TO-DATE and was never exercised (#3608).
+    // KotlinKarma keeps the directory private, so a declared input can only be trusted to name the
+    // one Karma reads if both are set here, from one value. A run that never fills its directory
+    // fails on the missing input. Relative paths, so two checkouts still share a build cache entry.
+    // `.github/scripts/karma-config-input-control.sh` is the positive control.
+    tasks.withType<KotlinJsTest>().configureEach {
+        val karma = testFramework as? KotlinKarma ?: return@configureEach
+        val run = name.removePrefix("wasmJsBrowser").removeSuffix("Test").lowercase().ifEmpty { "config" }
+        val configDirectory = layout.buildDirectory.dir("karma-$run.d")
+        karma.useConfigDirectory(configDirectory.get().asFile)
+        inputs.dir(configDirectory).withPropertyName("karmaConfigDirectory").withPathSensitivity(PathSensitivity.RELATIVE)
     }
     // The result count, for EVERY Karma task rather than one by name: a run whose reporter is
     // wrapped but whose count nobody checks is the silent drop #3605 exists to end. A Karma task
@@ -344,8 +355,9 @@ afterEvaluate {
     tasks.withType<KotlinJsTest>().configureEach {
         val karma = testFramework as? KotlinKarma ?: return@configureEach
         // Two Karma tasks of one module share its npm project directory, the Karma working
-        // directory, so they share this count file. The build-wide mutex is held for a task's whole
-        // execution, reset and verify included, so neither can read the other's count.
+        // directory, so they share karma.conf.js and this count file. The build-wide mutex is held
+        // for a task's whole execution, reset and verify included, so neither can read the other's:
+        // measured without it, :kuilt-identity's ChromeHeadless task ran in WebKit.
         usesService(browserTestSerializer)
         val countFile = karma.workingDir.get().asFile.resolve(GenerateKarmaLineReporter.COUNT_FILE_NAME)
         doFirst(ResetKarmaResultCount(countFile))
