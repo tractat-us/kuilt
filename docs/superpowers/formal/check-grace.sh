@@ -19,7 +19,8 @@ mkdir -p "$out"
 cp "$here/grace.tla" "$here"/grace*.cfg "$out/"
 report="$out/check-grace.report"
 : > "$report"
-[ $# -gt 0 ] || set -- $(cd "$here" && ls grace*.cfg)
+# Every config on disk and every row, so neither can be missing the other unnoticed.
+[ $# -gt 0 ] || set -- $( (cd "$here" && ls grace*.cfg && awk '/^[^#]/ { print $1 }' grace.expected) | sort -u)
 for cfg in "$@"; do
   expected=$(awk -v cfg="$cfg" '$1 == cfg { print $2 }' "$here/grace.expected")
   log="$out/${cfg%.cfg}.log"
