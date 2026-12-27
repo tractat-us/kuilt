@@ -631,6 +631,31 @@ public fun tableChannelsSample(mux: NamedMux): Loom =
 - **Host first, then tell the lobby.** A mux drops a frame for a channel nobody has opened, and a joiner says its `Hello` once. So the host hosts the room, which opens `table/<id>`, before it tells the lobby the table exists, and a seat joins only on the host's own word. The channel is then open before any seat can know to send to it. A seat that joins on anyone else's word, such as the device that pressed Start, can send before the host's room opens, lose its `Hello`, and time out.
 - **One room per channel.** Two rooms on one open channel read one stream, and each frame reaches only one of them. Host or join a name once per device until that room leaves.
 
+## Testing a room host
+
+**Intent:** you are writing your own `RoomHost`, or wrapping a shipped one, and want to know it hands rooms to `onRoom` and takes them back the way the shipped hosts do. Don't hand-roll a test per host for "the room is left when the scope is cancelled".
+**Primitive:** subclass `PerConnectionRoomHostConformanceSuite` (`:kuilt-conformance`) for a host that opens one room per accepted connection, or `SingleRoomHostConformanceSuite` for a host that opens one room and hands it out once. Both are the only arms of `RoomHostConformanceSuite`, so you pick the arm your host is and get only the cases that apply to it.
+
+What it pins, for both arms: cancelling the scope that runs `start()` ends every handler still running and leaves every room. A per-connection host leaves a room once its handler returns or fails, and goes on accepting. A single-room host's room stays live after its handler returns, and a handler failure fails `start()`. What a tear does to a handler that is still running is not pinned by these cases.
+
+A room counts as left when its channel views read `Torn`. Your `connect` has to keep the client connected for the whole case and must never redial; `SeamRoomFactory.adopt(seam, AdoptRole.Joiner)` builds a client that stays connected and never redials.
+
+<!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/LoomRoomHostConformanceTest.kt#LoomRoomHostConformanceTest -->
+```kotlin
+class LoomRoomHostConformanceTest : SingleRoomHostConformanceSuite() {
+    override fun newHarness(scope: CoroutineScope): HostHarness {
+        val loom = InMemoryLoom()
+        val clock: () -> Instant = { Instant.fromEpochMilliseconds(0) }
+        val admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
+        val clients = SeamRoomFactory(loom, scope, clock, fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "client" })
+        return HostHarness(
+            host = LoomRoomHost(loom, Pattern("room-host"), fakeKeyStore(0), actAs = { ActAs.Device }, admission, clock),
+            connect = { clients.adopt(loom.join(InMemoryTag("room-host")), AdoptRole.Joiner) },
+        )
+    }
+}
+```
+
 ## Device identity & return
 
 **Intent:** recognise a device when it comes back — a phone that dropped off the Wi-Fi, an app that was closed and reopened — and you are reaching for a device id the device tells you, a token you mint and hand out, or a hand-rolled public-key fingerprint.
