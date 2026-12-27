@@ -251,7 +251,8 @@ internal suspend fun samplePassesPerPersona(store: DeviceKeyStore, persona: Pers
     check(store.grants().size == 3)
 
     // The persona is retired, which voids its passes. PersonaStore.merge drops them for you when it
-    // takes in the retirement, naming every key the persona has had; this is the call it makes.
+    // takes in the retirement, naming the persona's keys but none this device uses for another
+    // persona, whose passes stay; this is the call it makes.
     store.forgetGrants(persona, keys = setOf(personasKey))
     check(store.grants() == listOf(devicesPass))
 }
