@@ -8037,6 +8037,7 @@ internal class PerPeerSeam(
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
 
     override val incoming: Flow<Swatch>
         get() = rawIncoming.filter { it.sender == targetPeerId }

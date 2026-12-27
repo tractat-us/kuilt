@@ -33,6 +33,7 @@ public class MeteredSeam(private val delegate: Seam) : Seam {
 
     override val selfId: PeerId get() = delegate.selfId
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val plies: StateFlow<Map<PlyId, SeamState>> get() = delegate.plies

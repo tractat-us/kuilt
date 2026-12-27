@@ -109,6 +109,8 @@ public class FlakyLifecycleSeam(
 
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
 
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
+
     override val peers: StateFlow<Set<PeerId>> get() = _peers.asStateFlow()
 
     override val state: StateFlow<SeamState> = stateGate.state

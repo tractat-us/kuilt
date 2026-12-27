@@ -567,6 +567,21 @@ Key points:
   `withTimeoutOrNull` and keep it **out of** the return value: it is a synchronisation
   barrier, not the verdict, so a fabric that stops tearing still reds the obligation.
 
+### A seam that wraps another
+
+A `Seam` that some class puts around another by itself comes from no `Loom`, so it takes `SingleSeamConformanceSuite`.
+Its one required member, `wrap`, puts your wrapper over a seam that the suite brings:
+
+```text
+class MyViewSingleSeamConformanceTest : SingleSeamConformanceSuite() {
+    override val framingBytes = 1
+    override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam = MyView(under, scope.backgroundScope)
+}
+```
+
+If your wrapper answers something differently on purpose, such as a view whose `close` ends nothing, override the
+declaration for it. The suite then checks that it does differ.
+
 ### If you wrote a `Connection`: `ConnectionSendConformanceSuite`
 
 A transport often reports its own closure as a cancellation, because that is what a

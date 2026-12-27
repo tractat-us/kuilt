@@ -43,6 +43,8 @@ API and a `@Test` that reads a gate and returns early reports **passed**, not `s
   `jvmAndAndroidMain` intermediate (Ktor server is JVM/Android-only) disables the
   plugin's default auto-wiring, so `iosMain`/`macosMain` intermediates are also
   declared explicitly. Edit those `build.gradle.kts` source-set blocks carefully.
+- **A `Seam` that wraps another and comes from no `Loom` subclasses `SingleSeamConformanceSuite`**, and passes a
+  refusal for size on with `PayloadTooLarge.lessFraming`.
 - **Test a new fabric by subclassing `SeamConformanceSuite`** and implementing
   `newLoomPair()`. Every fabric must pass the same suite (see
   `InMemoryLoomConformanceTest`). In-process radio fabrics return the same instance

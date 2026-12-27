@@ -52,6 +52,18 @@ tasks.withType<Test>().configureEach {
     }
 }
 
+// kuilt-conformance ships kotlin-test-junit in commonMain; resolve the
+// kotlin-test-framework-impl capability conflict to the JUnit4 variant so
+// kuilt-conformance and the default kotlin-test wiring don't clash.
+configurations.configureEach {
+    resolutionStrategy.capabilitiesResolution.withCapability(
+        "org.jetbrains.kotlin:kotlin-test-framework-impl",
+    ) {
+        candidates.firstOrNull { (it.id as? ModuleComponentIdentifier)?.module == "kotlin-test-junit" }
+            ?.let { select(it) }
+    }
+}
+
 kotlin {
     sourceSets {
         commonMain.dependencies {
@@ -91,6 +103,8 @@ kotlin {
         androidMain.get().dependsOn(jvmAndAndroidMain)
 
         commonTest.dependencies {
+            // SingleSeamConformanceSuite, for ManagedSeam.
+            implementation(project(":kuilt-conformance"))
             implementation(project(":kuilt-raft-test"))
             implementation(project(":kuilt-test"))
             // Fake device keys for the rooms these tests build: no WebCrypto wait on wasmJs.
