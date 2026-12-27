@@ -37,11 +37,11 @@ class JointTransitionExplorationTest {
     @Test
     fun voterChangesNeverDivergeAndAlwaysFinish() = raftRunTest {
         val total = Tally()
-        repeat(SEEDS) { seed -> total += explore(seed) }
+        for (seed in SEEDS) total += explore(seed)
         assertAll(
             { assertEquals(emptySet<String>(), total.violations, "nodes agree on every committed entry: $total") },
-            { assertTrue(total.jointsCommitted > SEEDS, "rig: voter changes ran: $total") },
-            { assertTrue(total.leaderTerms > SEEDS * 2, "rig: leadership changed hands: $total") },
+            { assertTrue(total.jointsCommitted > SEEDS.count(), "rig: voter changes ran: $total") },
+            { assertTrue(total.leaderTerms > SEEDS.count() * 2, "rig: leadership changed hands: $total") },
             { assertTrue(total.followersAheadOfTheSimple > 0, "rig: followers committed a Joint before holding its Simple: $total") },
         )
     }
@@ -173,7 +173,11 @@ class JointTransitionExplorationTest {
     }
 
     private companion object {
-        const val SEEDS = 10
+        /**
+         * Ten seeds that find both faults this test is for: a follower that appends for itself, and a new
+         * leader that leaves a committed Joint unfinished. The ten before them find only the first.
+         */
+        val SEEDS = 10..19
         const val STEPS = 40
         const val BUDGET = 420
         const val COMMAND_BYTES = 90
