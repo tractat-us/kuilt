@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -44,11 +45,15 @@ class LinkSeamConcurrencyTest {
 
     /** A [Connection] whose `incoming` EOFs exactly when [eof] is invoked. `send` is a no-op sink. */
     private class ControllableConnection : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         private val frames = Channel<ByteArray>(Channel.UNLIMITED)
         override val incoming: Flow<ByteArray> = frames.receiveAsFlow()
         override suspend fun send(frame: ByteArray) { /* discard — wire output is irrelevant here */ }
         override suspend fun close() { frames.close() }
         fun eof() { frames.close() }
+
+        override suspend fun abort(): Unit = close()
     }
 
     /**

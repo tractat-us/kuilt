@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -58,6 +59,8 @@ class LinkSeamParkedSendTest {
 
     /** Its first write waits for [writing]. Closing it does not end that write. */
     private class StuckConnection : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         val writing = CompletableDeferred<Unit>()
         val ended = CompletableDeferred<Unit>()
         override suspend fun send(frame: ByteArray) = writing.await()
@@ -65,5 +68,7 @@ class LinkSeamParkedSendTest {
         override suspend fun close() {
             ended.complete(Unit)
         }
+
+        override suspend fun abort(): Unit = close()
     }
 }

@@ -15,6 +15,7 @@ import kotlinx.io.RawSink
 import kotlinx.io.buffered
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.flush
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -74,8 +75,8 @@ class FramedTest {
     fun publishesItsFrameCeilingSoTheLayersAboveCanBudget() = runTest {
         val wire = Buffer()
         assertAll(
-            { assertEquals(16, framed(source = wire, sink = wire, maxFrameSize = 16).maxFrameBytes) },
-            { assertEquals(DEFAULT_MAX_FRAME_SIZE, framed(source = wire, sink = wire).maxFrameBytes) },
+            { assertEquals(16, framed(source = wire, sink = wire, maxFrameSize = 16).traits.sends.bytesOrNull) },
+            { assertEquals(DEFAULT_MAX_FRAME_SIZE, framed(source = wire, sink = wire).traits.sends.bytesOrNull) },
         )
     }
 

@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import us.tractat.kuilt.test.runConcurrencyStress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,6 +49,8 @@ import kotlin.time.Duration
 class LinkSeamFlushConcurrencyTest {
     /** Records whether each frame arrived before or after the close. Drops it silently after. */
     private class RecordingConnection : Connection {
+        override val traits: LinkTraits = testLinkTraits(flush = Flush.Confirms { FlushOutcome.Drained })
+
         val handed: MutableSet<String> = ConcurrentHashMap.newKeySet()
         private val closed = AtomicBoolean(false)
         private val inbound = Channel<ByteArray>(Channel.UNLIMITED)
@@ -59,8 +62,6 @@ class LinkSeamFlushConcurrencyTest {
             if (!closed.get()) handed.add(frame.decodeToString())
         }
 
-        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Drained
-
         override suspend fun close() {
             closed.set(true)
             inbound.close()
@@ -69,6 +70,8 @@ class LinkSeamFlushConcurrencyTest {
         fun remoteEnds() {
             inbound.close()
         }
+
+        override suspend fun abort(): Unit = close()
     }
 
     private class Tally {

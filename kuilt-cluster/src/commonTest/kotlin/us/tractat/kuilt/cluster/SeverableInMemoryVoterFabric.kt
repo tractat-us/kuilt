@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -159,6 +160,8 @@ internal class SeverableInMemoryVoterFabric(
         private val raw: Connection,
         private val edge: VoterEdge,
     ) : Connection {
+        override val traits: LinkTraits get() = raw.traits
+
         override suspend fun send(frame: ByteArray) {
             // AMENDMENT 3a: a severed (or reaped) send must NEVER throw. While severed we discard here
             // (the proxy read-and-discard of a half-open link). After a reap the underlying Spool is
@@ -172,5 +175,7 @@ internal class SeverableInMemoryVoterFabric(
         override suspend fun close() {
             raw.close()
         }
+
+        override suspend fun abort(): Unit = close()
     }
 }

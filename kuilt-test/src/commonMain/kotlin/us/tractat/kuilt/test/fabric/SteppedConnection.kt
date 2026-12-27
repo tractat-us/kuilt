@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
 
 /**
  * Two [Connection]s joined in memory, whose room for unread bytes comes back in steps, as a TCP socket's does.
@@ -25,7 +26,7 @@ import us.tractat.kuilt.core.fabric.Connection
  * What it does not show: loss, delay, and what one frame's header costs. An empty frame takes one byte of room.
  *
  * @param stepBytes by default half the room.
- * @param maxFrameBytes what each end reports as [Connection.maxFrameBytes]. Reported, not enforced.
+ * @param maxFrameBytes what each end reports as the most its link [sends][LinkTraits.sends]. Reported, not enforced.
  */
 public fun steppedConnectionPair(
     roomBytes: Int,
@@ -48,8 +49,10 @@ public fun steppedConnectionPair(
 public class SteppedConnection internal constructor(
     private val out: SteppedPipe,
     private val inn: SteppedPipe,
-    override val maxFrameBytes: Int?,
+    maxFrameBytes: Int?,
 ) : Connection {
+    override val traits: LinkTraits = testLinkTraits(sends = frameLimit(maxFrameBytes))
+
     /** Bytes this end has sent that the far end has not read. */
     public val unreadBytes: Int get() = out.state.value.unread
 

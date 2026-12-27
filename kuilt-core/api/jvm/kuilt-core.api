@@ -785,25 +785,92 @@ public final class us/tractat/kuilt/core/fabric/AcceptPumpKt {
 	public static synthetic fun acceptPump-1Y68eR8$default (Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/core/fabric/ConnectionSource;JLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lkotlinx/coroutines/Job;
 }
 
+public abstract interface class us/tractat/kuilt/core/fabric/Claim {
+}
+
+public final class us/tractat/kuilt/core/fabric/Claim$No : us/tractat/kuilt/core/fabric/Claim {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/core/fabric/Claim$No;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/Claim$No;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/Claim$No;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/Claim$Yes : us/tractat/kuilt/core/fabric/Claim {
+	public static final field INSTANCE Lus/tractat/kuilt/core/fabric/Claim$Yes;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/core/fabric/Connection {
-	public fun abort (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun abort (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
-	public fun getMaxFrameBytes ()Ljava/lang/Integer;
-	public fun getMaxReceivedFrameBytes ()Ljava/lang/Integer;
+	public abstract fun getTraits ()Lus/tractat/kuilt/core/fabric/LinkTraits;
 	public abstract fun send ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
-public final class us/tractat/kuilt/core/fabric/Connection$DefaultImpls {
-	public static fun abort (Lus/tractat/kuilt/core/fabric/Connection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static fun flush-VtjQ1oo (Lus/tractat/kuilt/core/fabric/Connection;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static fun getMaxFrameBytes (Lus/tractat/kuilt/core/fabric/Connection;)Ljava/lang/Integer;
-	public static fun getMaxReceivedFrameBytes (Lus/tractat/kuilt/core/fabric/Connection;)Ljava/lang/Integer;
+public final class us/tractat/kuilt/core/fabric/ConnectionKt {
+	public static final fun flush-8Mi8wO0 (Lus/tractat/kuilt/core/fabric/Connection;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract interface class us/tractat/kuilt/core/fabric/ConnectionSource {
 	public abstract fun accept (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/core/fabric/Flush {
+}
+
+public final class us/tractat/kuilt/core/fabric/Flush$Confirms : us/tractat/kuilt/core/fabric/Flush {
+	public fun <init> (Lkotlin/jvm/functions/Function2;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/Flush$No : us/tractat/kuilt/core/fabric/Flush {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/core/fabric/Flush$No;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/Flush$No;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/Flush$No;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/core/fabric/FrameLimit {
+	public fun getBytesOrNull ()Ljava/lang/Integer;
+}
+
+public final class us/tractat/kuilt/core/fabric/FrameLimit$AtMost : us/tractat/kuilt/core/fabric/FrameLimit {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lus/tractat/kuilt/core/fabric/FrameLimit$AtMost;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/FrameLimit$AtMost;IILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/FrameLimit$AtMost;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytes ()I
+	public fun getBytesOrNull ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/FrameLimit$DefaultImpls {
+	public static fun getBytesOrNull (Lus/tractat/kuilt/core/fabric/FrameLimit;)Ljava/lang/Integer;
+}
+
+public final class us/tractat/kuilt/core/fabric/FrameLimit$Unknown : us/tractat/kuilt/core/fabric/FrameLimit {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/core/fabric/FrameLimit$Unknown;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/FrameLimit$Unknown;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/FrameLimit$Unknown;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getBytesOrNull ()Ljava/lang/Integer;
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/core/fabric/HandshakeTimeoutException : java/lang/Exception {
@@ -889,6 +956,18 @@ public final class us/tractat/kuilt/core/fabric/LinkSeamKt {
 	public static synthetic fun identified-GbOwjKw$default (Lus/tractat/kuilt/core/fabric/Connection;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Lus/tractat/kuilt/core/DeliveryPolicy;ILjava/lang/Object;)Lus/tractat/kuilt/core/Seam;
 }
 
+public final class us/tractat/kuilt/core/fabric/LinkTraits {
+	public fun <init> (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;)V
+	public final fun copy (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;)Lus/tractat/kuilt/core/fabric/LinkTraits;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/LinkTraits;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/LinkTraits;
+	public final fun getEncrypted ()Lus/tractat/kuilt/core/fabric/Claim;
+	public final fun getFlush ()Lus/tractat/kuilt/core/fabric/Flush;
+	public final fun getPath ()Lus/tractat/kuilt/core/fabric/Path;
+	public final fun getReceives ()Lus/tractat/kuilt/core/fabric/FrameLimit;
+	public final fun getSends ()Lus/tractat/kuilt/core/fabric/FrameLimit;
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/core/fabric/Mesh : us/tractat/kuilt/core/PrincipalRoster, us/tractat/kuilt/core/Seam {
 	public abstract fun addLink (Lus/tractat/kuilt/core/fabric/Connection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -968,6 +1047,26 @@ public final class us/tractat/kuilt/core/fabric/MeshSeamKt {
 	public static synthetic fun peerMesh-5THJiFI$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public static final fun peerMesh-zzEHLBw (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun peerMesh-zzEHLBw$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public abstract interface class us/tractat/kuilt/core/fabric/Path {
+}
+
+public final class us/tractat/kuilt/core/fabric/Path$No : us/tractat/kuilt/core/fabric/Path {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/core/fabric/Path$No;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/Path$No;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/Path$No;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/Path$Watched : us/tractat/kuilt/core/fabric/Path {
+	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;)V
+	public final fun getUsable ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/core/util/ExponentialBackoff {

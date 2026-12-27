@@ -147,14 +147,14 @@ private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
     handshaking(rpcConnection(socket), selfId, Dispatchers.IO)
 ```
 
-If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. If its `close` flushes or waits for the peer, override `abort()` too: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
+If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. `abort()` must not flush or wait for the peer, whatever `close()` does: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
 
 **The size ceiling is symmetric, and publishing it matters as much as enforcing it.**
 `maxFrameSize` (default `DEFAULT_MAX_FRAME_SIZE`, 16 MiB) is checked in both directions: an oversize
 `send` throws `FrameTooLargeException` before writing a byte, and a hostile length prefix on the wire
 throws *before anything is allocated for it*. The same number then travels upward as
-`Connection.maxFrameBytes` and surfaces as `Seam.maxPayloadBytes` — the budget
-[Payload limits](#payload-limits) tells callers to chunk to. A fabric that leaves it unset leaves
+`LinkTraits.sends` and surfaces as `Seam.maxPayloadBytes` — the budget
+[Payload limits](#payload-limits) tells callers to chunk to. A fabric that says `Unknown` leaves
 that whole mechanism inert, which is why TCP is the in-tree fabric held to the number rather than
 declaring the gap away.
 

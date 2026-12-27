@@ -60,11 +60,11 @@ internal class PacedLinkException(message: String, cause: Throwable? = null) : I
  * offered to the transport, nobody can know whether that piece went. So the link finishes the frame, and the caller
  * leaves at once.
  *
- * **How large a frame may be.** [maxFrameBytes] is the transport's own limit, or [DEFAULT_PACED_FRAME_BYTES] when it
+ * **How large a frame may be.** [LinkTraits.sends] is the transport's own limit, or [DEFAULT_PACED_FRAME_BYTES] when it
  * names none. Three things to know about small limits:
  *
  * - A transport that takes less than a full piece gets smaller pieces. One that cannot take a report is refused here.
- * - This end takes in no more than [maxReceivedFrameBytes], which a host may have set lower. The far end is not told,
+ * - This end takes in no more than [LinkTraits.receives], which a host may have set lower. The far end is not told,
  *   so a frame between the two limits costs the link.
  * - A host that sets that limit below one full piece and its tag, 65,473 bytes, has a transport that refuses the
  *   piece itself. Ktor then closes the link with code 1009 at the first larger piece.
@@ -80,16 +80,23 @@ internal class PacedConnection(
     private val onLost: (LinkLoss) -> Unit,
 ) : Connection {
     init {
-        val limit = delegate.maxFrameBytes
+        val limit = delegate.traits.sends.bytesOrNull
         require(limit == null || limit >= PacedFrame.REPORT_BYTES) {
             "a link that carries $limit bytes at most cannot be paced: a report takes ${PacedFrame.REPORT_BYTES}"
         }
     }
 
     /** What this link carries, whole. Its transport sees only pieces, which are smaller. */
-    override val maxFrameBytes: Int = delegate.maxFrameBytes ?: DEFAULT_PACED_FRAME_BYTES
+    private val maxFrameBytes: Int = delegate.traits.sends.bytesOrNull ?: DEFAULT_PACED_FRAME_BYTES
 
-    override val maxReceivedFrameBytes: Int = minOf(maxFrameBytes, delegate.maxReceivedFrameBytes ?: maxFrameBytes)
+    private val maxReceivedFrameBytes: Int = minOf(maxFrameBytes, delegate.traits.receives.bytesOrNull ?: maxFrameBytes)
+
+    // A `send` that has returned has given the transport its last piece, so the transport's answer to a flush is
+    // the whole answer.
+    override val traits: LinkTraits = delegate.traits.copy(
+        sends = FrameLimit.AtMost(maxFrameBytes),
+        receives = FrameLimit.AtMost(maxReceivedFrameBytes),
+    )
 
     private val pieceBytes = minOf(MAX_PIECE_BYTES, maxFrameBytes - PacedFrame.TAG_BYTES)
     private val time = LinkClock()
@@ -181,9 +188,6 @@ internal class PacedConnection(
         readFailure()?.let { throw it }
         joiner.end()?.let { throw PacedLinkException("the link ended inside a frame: $it") }
     }
-
-    // A `send` that has returned has given the transport its last piece, so the transport's answer is the whole answer.
-    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     override suspend fun close() {
         finish()

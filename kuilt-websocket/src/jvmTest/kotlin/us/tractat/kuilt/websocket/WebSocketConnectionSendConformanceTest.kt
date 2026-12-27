@@ -40,6 +40,8 @@ import us.tractat.kuilt.conformance.CancelledCallerFixture
 import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.flush
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -151,9 +153,10 @@ abstract class WebSocketConnectionSendConformanceRig(
      * The two tests below are the ones that see a session that does not.
      */
     @Test
-    fun flushOnADeadSessionReportsFailed(): TestResult =
+    fun flushOnADeadSessionConfirmsNothing(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
-            assertIs<FlushOutcome.Failed>(deadLink().flush(Duration.INFINITE))
+            val dead = deadLink()
+            assertConfirmsNothing(dead, dead.flush(Duration.INFINITE))
         }
 
     /**
@@ -161,21 +164,29 @@ abstract class WebSocketConnectionSendConformanceRig(
      * answers the close, and an answer read off that queue would be `Drained` for a closed link.
      */
     @Test
-    fun flushStraightAfterALocalCloseReportsFailed(): TestResult =
+    fun flushStraightAfterALocalCloseConfirmsNothing(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val outcomes = rigScope.async {
                 val (serverEnd, clientEnd) = openSession()
                 listOf(clientEnd, serverEnd).map { end ->
                     val link = WebSocketConnection(end)
                     link.close()
-                    link.flush(Duration.INFINITE)
+                    link to link.flush(Duration.INFINITE)
                 }
             }.await()
             assertAll(
-                { assertIs<FlushOutcome.Failed>(outcomes[0], "client end") },
-                { assertIs<FlushOutcome.Failed>(outcomes[1], "server end") },
+                { assertConfirmsNothing(outcomes[0].first, outcomes[0].second, "client end") },
+                { assertConfirmsNothing(outcomes[1].first, outcomes[1].second, "server end") },
             )
         }
+
+    /** An end that can answer says that the link is over. One that never can, on OkHttp, still says only that. */
+    private fun assertConfirmsNothing(link: Connection, outcome: FlushOutcome, message: String? = null) {
+        when (link.traits.flush) {
+            is Flush.Confirms -> assertIs<FlushOutcome.Failed>(outcome, message)
+            is Flush.No -> assertEquals(FlushOutcome.Unsupported, outcome, message)
+        }
+    }
 
     /**
      * What a healthy session answers on each end. OkHttp's `Drained` was the defect: its session ignores
@@ -210,7 +221,7 @@ abstract class WebSocketConnectionSendConformanceRig(
                         currentCoroutineContext().ensureActive()
                         failure
                     }
-                    Aborted(serverAborts, reads.map { withTimeoutOrNull(SESSION_BOUND) { it.await() } }, sent, near.flush(Duration.INFINITE))
+                    Aborted(near, serverAborts, reads.map { withTimeoutOrNull(SESSION_BOUND) { it.await() } }, sent, near.flush(Duration.INFINITE))
                 }
             }.await()
             assertAll(
@@ -219,7 +230,7 @@ abstract class WebSocketConnectionSendConformanceRig(
                         assertAll(
                             { assertEquals(listOf("ended", "ended"), end.reads.map { it?.substringBefore(':') }, "near then far, $end") },
                             { assertIs<IOException>(end.sent, "$end") },
-                            { assertIs<FlushOutcome.Failed>(end.flush, "$end") },
+                            { assertConfirmsNothing(end.near, end.flush, "$end") },
                         )
                     }
                 }.toTypedArray(),
@@ -242,7 +253,13 @@ abstract class WebSocketConnectionSendConformanceRig(
         }
     }
 
-    private data class Aborted(val serverAborts: Boolean, val reads: List<String?>, val sent: Throwable?, val flush: FlushOutcome)
+    private data class Aborted(
+        val near: Connection,
+        val serverAborts: Boolean,
+        val reads: List<String?>,
+        val sent: Throwable?,
+        val flush: FlushOutcome,
+    )
 
     /** How reading ended: a cancellation nobody asked for is told apart, since it would cancel the reader's seam. */
     private suspend fun Flow<ByteArray>.outcome(): String =

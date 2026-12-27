@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
@@ -19,11 +21,15 @@ import kotlin.test.assertFailsWith
 class ConnectionSendConformanceRigTest {
 
     private class Link(private val onSend: suspend () -> Unit) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         override suspend fun send(frame: ByteArray) = onSend()
 
         override val incoming: Flow<ByteArray> = emptyFlow()
 
         override suspend fun close() = Unit
+
+        override suspend fun abort(): Unit = close()
     }
 
     private val minted = CancellationException("a bare session.send over a closed session")

@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -429,6 +430,8 @@ private class FlushTestConnection(
     private val flushWith: (suspend () -> FlushOutcome)? = null,
     private val closeWith: () -> Unit = {},
 ) : Connection {
+    override val traits: LinkTraits = flushWith?.let { answer -> testLinkTraits(flush = Flush.Confirms { answer() }) } ?: testLinkTraits()
+
     private val inbound = Channel<ByteArray>(Channel.UNLIMITED)
     val frames = mutableListOf<ByteArray>()
     val written get() = frames.size
@@ -439,9 +442,6 @@ private class FlushTestConnection(
     }
 
     override val incoming: Flow<ByteArray> = inbound.receiveAsFlow()
-
-    override suspend fun flush(timeout: Duration): FlushOutcome =
-        flushWith?.invoke() ?: super.flush(timeout)
 
     override suspend fun close() {
         closeWith()
@@ -457,4 +457,6 @@ private class FlushTestConnection(
     fun remoteEnds() {
         inbound.close()
     }
+
+    override suspend fun abort(): Unit = close()
 }

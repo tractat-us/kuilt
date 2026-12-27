@@ -22,6 +22,7 @@ import kotlinx.io.buffered
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.stream.framed
 
@@ -89,6 +90,8 @@ private fun toConnection(socket: Socket): Connection {
     val sink = writing.toOutputStream().asSink().buffered()
     val framingConn = framed(source, sink)
     return object : Connection {
+        override val traits: LinkTraits get() = framingConn.traits
+
         override suspend fun send(frame: ByteArray) = framingConn.send(frame)
         override val incoming: Flow<ByteArray> = framingConn.incoming.flowOn(Dispatchers.IO)
         override suspend fun close() {

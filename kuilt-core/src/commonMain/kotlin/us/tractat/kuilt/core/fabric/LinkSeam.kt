@@ -116,7 +116,7 @@ internal class LinkSeam(
      * [us.tractat.kuilt.core.PayloadTooLarge] and [broadcast] drops it, both before the frame can
      * reach [Connection.send]. See the note above the two methods for what used to happen instead.
      */
-    override val maxPayloadBytes: Int? get() = conn.maxFrameBytes
+    override val maxPayloadBytes: Int? get() = conn.traits.sends.bytesOrNull
 
     private val inbox = Spool<Swatch>(policy)
     override val incoming: Flow<Swatch> = inbox.incoming

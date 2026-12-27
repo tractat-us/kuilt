@@ -153,12 +153,11 @@ final class us.tractat.kuilt.websocket/WebSocketConnection : us.tractat.kuilt.co
 
     final val incoming // us.tractat.kuilt.websocket/WebSocketConnection.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.websocket/WebSocketConnection.incoming.<get-incoming>|<get-incoming>(){}[0]
-    final val maxReceivedFrameBytes // us.tractat.kuilt.websocket/WebSocketConnection.maxReceivedFrameBytes|{}maxReceivedFrameBytes[0]
-        final fun <get-maxReceivedFrameBytes>(): kotlin/Int? // us.tractat.kuilt.websocket/WebSocketConnection.maxReceivedFrameBytes.<get-maxReceivedFrameBytes>|<get-maxReceivedFrameBytes>(){}[0]
+    final val traits // us.tractat.kuilt.websocket/WebSocketConnection.traits|{}traits[0]
+        final fun <get-traits>(): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.websocket/WebSocketConnection.traits.<get-traits>|<get-traits>(){}[0]
 
     final suspend fun abort() // us.tractat.kuilt.websocket/WebSocketConnection.abort|abort(){}[0]
     final suspend fun close() // us.tractat.kuilt.websocket/WebSocketConnection.close|close(){}[0]
-    final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.websocket/WebSocketConnection.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun send(kotlin/ByteArray) // us.tractat.kuilt.websocket/WebSocketConnection.send|send(kotlin.ByteArray){}[0]
 }
 

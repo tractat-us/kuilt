@@ -43,11 +43,11 @@ public interface Connection {
     /** Whole messages received from the peer, in order. Single-collection. */
     public val incoming: Flow<ByteArray>
     // …
+    public val traits: LinkTraits
+    // …
     public suspend fun close()
     // …
-    public suspend fun abort() {
-        close()
-    }
+    public suspend fun abort()
 }
 ```
 
@@ -61,15 +61,27 @@ gRPC unary-over-bidi, Nearby, an in-process channel, …
 
 ### Step 1 — implement `Connection`
 
-Wrap your transport's send/receive in three methods:
+Wrap your transport's send and receive, and say what the link can do:
 
 ```kotlin
 class MyRpcConnection(private val rpc: YourRpcSession) : Connection {
+    override val traits = LinkTraits(
+        sends = FrameLimit.AtMost(rpc.maxMessageBytes),
+        receives = FrameLimit.AtMost(rpc.maxMessageBytes),
+        encrypted = Claim.Yes,                              // the RPC runs over TLS
+        flush = Flush.No("the RPC library does not say when a message has left"),
+        path = Path.No("the RPC library does not watch the network"),
+    )
+
     override suspend fun send(frame: ByteArray) = rpc.send(frame)
     override val incoming: Flow<ByteArray> = rpc.frames()   // already hot
     override suspend fun close() = rpc.close()
+    override suspend fun abort() = rpc.cancel()             // must not wait for the peer
 }
 ```
+
+`LinkTraits` has no defaults. "No" and "cannot tell" both take a reason, for whoever later asks why a room cannot
+flush, or how large a message may be. Do not guess a yes: the layers above act on it.
 
 The `incoming` flow from a message-based RPC is already hot (the transport
 delivers frames in the background; you just consume them). No pump needed.
@@ -264,14 +276,16 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
             coroutineScope { launch(ioDispatcher) { framed.send(frame) } }
         }
 
-        // Only the read side is re-dispatched; the frame ceiling is [framed]'s, unchanged (#2047).
-        override val maxFrameBytes: Int? get() = framed.maxFrameBytes
-        override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
-
-        // `framed`'s answer stops at the socket's write channel. That is enough for what a flush
+        // `framed`'s answer to a flush stops at the socket's write channel. That is enough for what a flush
         // promises: `Socket.close` flushes that channel and lets the socket's writer finish it before
         // it closes the socket, so an orderly close cannot lose what got this far.
-        override suspend fun flush(timeout: Duration): FlushOutcome = framed.flush(timeout)
+        override val traits: LinkTraits = framed.traits.copy(
+            encrypted = Claim.No("a plain TCP socket encrypts nothing"),
+            path = Path.No("a TCP socket is not told when the network under it goes"),
+        )
+
+        // Only the read side is re-dispatched.
+        override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
 
         override suspend fun close() {
             framed.close()

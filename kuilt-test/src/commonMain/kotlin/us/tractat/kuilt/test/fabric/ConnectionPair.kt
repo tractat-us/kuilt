@@ -15,10 +15,11 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.handshaking
 import us.tractat.kuilt.core.fabric.identified
 import kotlin.coroutines.ContinuationInterceptor
-import kotlin.time.Duration
 
 /**
  * Two Connections whose sends cross to each other's `incoming`. In-memory, no network.
@@ -27,7 +28,7 @@ import kotlin.time.Duration
  * `Channel.UNLIMITED` path. `Spool<ByteArray>` because a [Connection] carries raw byte frames,
  * a layer below the Swatch/Seam abstraction.
  *
- * @param maxFrameBytes what each end reports as [Connection.maxFrameBytes] — the frame ceiling a
+ * @param maxFrameBytes what each end reports as the most its link [sends][us.tractat.kuilt.core.fabric.LinkTraits.sends] — the frame ceiling a
  *   length-prefixed transport would have. Defaults to `null` (this in-memory pair has no ceiling of
  *   its own); pass a value to drive the payload-budget arithmetic the seams above derive from it.
  *   **Reported, not enforced by default** — an oversize frame still crosses, so a test can assert on
@@ -59,10 +60,19 @@ public fun connectionPair(
 private class ChannelConnection(
     private val out: Spool<ByteArray>,
     private val inn: Spool<ByteArray>,
-    override val maxFrameBytes: Int?,
+    maxFrameBytes: Int?,
     private val enforced: Int?,
 ) : Connection {
     private val closed = atomic(false)
+
+    override val traits: LinkTraits = testLinkTraits(
+        sends = frameLimit(maxFrameBytes),
+        // `send` returns only once the frame is in the peer's spool, so there is nothing to wait for. A
+        // closed end drops what it is given and returns normally, so it cannot claim the same.
+        flush = Flush.Confirms {
+            if (closed.value) FlushOutcome.Failed(IllegalStateException("this end of the pair is closed")) else FlushOutcome.Drained
+        },
+    )
 
     override suspend fun send(frame: ByteArray) {
         // Stand in for a real framed transport's FrameTooLargeException. The type does not matter to
@@ -75,15 +85,12 @@ private class ChannelConnection(
     }
     override val incoming: Flow<ByteArray> = inn.incoming
 
-    // `send` returns only once the frame is in the peer's spool, so there is nothing to wait for. A
-    // closed end drops what it is given and returns normally, so it cannot claim the same.
-    override suspend fun flush(timeout: Duration): FlushOutcome =
-        if (closed.value) FlushOutcome.Failed(IllegalStateException("this end of the pair is closed")) else FlushOutcome.Drained
-
     override suspend fun close() {
         closed.value = true
         out.close()
     }
+
+    override suspend fun abort(): Unit = close()
 }
 
 /**

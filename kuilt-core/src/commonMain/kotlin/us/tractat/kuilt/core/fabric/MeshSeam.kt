@@ -887,7 +887,7 @@ private class MeshSeam(
      */
     override val maxPayloadBytes: Int?
         get() = lock.withLock {
-            links.values.mapNotNull { it.conn.maxFrameBytes }.minOrNull()
+            links.values.mapNotNull { it.conn.traits.sends.bytesOrNull }.minOrNull()
                 ?.let { (it - MeshWire.TYPE_BYTES).coerceAtLeast(0) }
         }
 

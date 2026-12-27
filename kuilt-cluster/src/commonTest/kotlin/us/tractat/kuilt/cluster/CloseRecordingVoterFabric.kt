@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.fabric.connectionPair
 
@@ -80,7 +81,7 @@ internal class CloseRecordingConnection(private val raw: Connection) : Connectio
     /** Completes on the first inbound frame — i.e. the peer handshaked, so this link went live. */
     val answered: CompletableDeferred<Unit> = CompletableDeferred()
 
-    override val maxFrameBytes: Int? get() = raw.maxFrameBytes
+    override val traits: LinkTraits get() = raw.traits
 
     override val incoming: Flow<ByteArray> get() = raw.incoming.onEach { answered.complete(Unit) }
 
@@ -95,4 +96,6 @@ internal class CloseRecordingConnection(private val raw: Connection) : Connectio
         closed.complete(Unit)
         raw.close()
     }
+
+    override suspend fun abort(): Unit = close()
 }

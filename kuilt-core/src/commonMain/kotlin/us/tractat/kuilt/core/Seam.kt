@@ -153,7 +153,7 @@ public interface Seam {
      * ## Publishing IS enforcing, and the check is per link (#2069)
      *
      * The in-tree fabric seams pre-check every send. They check the **connection's**
-     * [us.tractat.kuilt.core.fabric.Connection.maxFrameBytes], not this value: a link's ceiling is
+     * [us.tractat.kuilt.core.fabric.LinkTraits.sends], not this value: a link's ceiling is
      * fixed for the life of the link, whereas this aggregate moves, so checking here would leave a
      * check-then-send window a tightening could slip through — and on a mesh it would refuse a
      * payload the addressed link could carry. A decorator with no connection under it has no such

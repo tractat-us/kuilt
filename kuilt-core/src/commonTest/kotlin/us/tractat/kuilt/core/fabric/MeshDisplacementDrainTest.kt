@@ -421,11 +421,13 @@ class MeshDisplacementDrainTest {
 
         override suspend fun send(frame: ByteArray) = delegate.send(frame)
         override val incoming: Flow<ByteArray> = delegate.incoming
-        override val maxFrameBytes: Int? get() = delegate.maxFrameBytes
+        override val traits: LinkTraits get() = delegate.traits
         override suspend fun close() {
             closed = true
             delegate.close()
         }
+
+        override suspend fun abort(): Unit = close()
     }
 
     private companion object {

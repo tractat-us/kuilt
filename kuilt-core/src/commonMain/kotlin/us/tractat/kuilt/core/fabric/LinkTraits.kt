@@ -1,0 +1,128 @@
+package us.tractat.kuilt.core.fabric
+
+import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.core.FlushOutcome
+import kotlin.time.Duration
+
+/**
+ * What one link can do, said once by whoever made it, as [Connection.traits].
+ *
+ * Every field is about this end alone, and is something no layer above the link can add: nothing makes a plain
+ * socket encrypted. Each "no" and each "cannot tell" carries its reason, in words for a person who asks why. A
+ * "yes" carries the thing it promises, so the two cannot disagree.
+ *
+ * **Fixed for the life of the link.** A seam reads [sends] just before it sends, and must not be overtaken by a
+ * limit that tightened in between. A transport that agrees a limit with the far end says [FrameLimit.Unknown], or
+ * makes the [Connection] once the limit is settled.
+ *
+ * A decorator passes these on. One that adds bytes to a frame, or changes what a field says, uses [copy].
+ *
+ * @property sends the largest frame [Connection.send] takes. This is where a frame limit enters kuilt: it becomes
+ *   [us.tractat.kuilt.core.Seam.maxPayloadBytes], and the layers above take the room for their headers out of it.
+ * @property receives the largest frame this end agrees to take in. It is not [sends]: a host can bound what it reads
+ *   and the far end is not told, as Ktor's `maxFrameSize` does. A larger frame ends the link.
+ * @property encrypted whether somebody between the two ends is kept from reading and from changing what is sent.
+ * @property flush whether this end can tell that a close will not throw away what was sent before it.
+ * @property path whether this end is told when the way to the far end is out, and when it is back.
+ */
+public class LinkTraits(
+    public val sends: FrameLimit,
+    public val receives: FrameLimit,
+    public val encrypted: Claim,
+    public val flush: Flush,
+    public val path: Path,
+) {
+    /** These traits with the named ones changed. */
+    public fun copy(
+        sends: FrameLimit = this.sends,
+        receives: FrameLimit = this.receives,
+        encrypted: Claim = this.encrypted,
+        flush: Flush = this.flush,
+        path: Path = this.path,
+    ): LinkTraits = LinkTraits(sends, receives, encrypted, flush, path)
+
+    override fun toString(): String =
+        "LinkTraits(sends=$sends, receives=$receives, encrypted=$encrypted, flush=$flush, path=$path)"
+}
+
+/** The largest frame a link carries one way, where somebody knows it. */
+public sealed interface FrameLimit {
+    /** [bytes] and no more. */
+    public data class AtMost(public val bytes: Int) : FrameLimit {
+        init {
+            require(bytes >= 0) { "a frame limit must not be negative, was $bytes" }
+        }
+    }
+
+    /** Nobody here can name a limit, because of [why]. It never means that there is none. */
+    public data class Unknown(public val why: String) : FrameLimit {
+        init {
+            requireReason(why)
+        }
+    }
+
+    /** The limit, or `null` when it is [Unknown]. */
+    public val bytesOrNull: Int? get() = (this as? AtMost)?.bytes
+}
+
+/** A plain yes, or a no with its reason. "Cannot tell" is a [No]. */
+public sealed interface Claim {
+    public data object Yes : Claim
+
+    public data class No(public val why: String) : Claim {
+        init {
+            requireReason(why)
+        }
+    }
+}
+
+/** Whether a link can answer [Connection.flush]. */
+public sealed interface Flush {
+    /**
+     * It can, and [wait] is how: up to the given time, wait until a [Connection.close] goes out behind every frame
+     * whose [Connection.send] returned before this call, so the close cannot be what throws one away on this device.
+     *
+     * - If a send returns only once its frame is handed over (a `flush` of the sink, an awaited completion), answer
+     *   [FlushOutcome.Drained], or [FlushOutcome.Failed] once the link has closed.
+     * - If a send returns with its frame still queued in the transport, ask the transport to wait, under
+     *   [us.tractat.kuilt.core.flushWithin].
+     *
+     * **It may run while another coroutine is inside [Connection.send]**, because the seam's writer moves on to the
+     * next frame once it passes the barrier. Do not touch a sink or stream here that is not thread-safe.
+     *
+     * A pending wait must end when the link closes, since [Connection.close] is how a caller gets out of a stall.
+     * The only `CancellationException` allowed out is the caller's own: see [us.tractat.kuilt.core.Seam.close].
+     * [us.tractat.kuilt.core.flushWithin] handles that and the time limit.
+     */
+    public class Confirms(internal val wait: suspend (Duration) -> FlushOutcome) : Flush {
+        override fun toString(): String = "Confirms"
+    }
+
+    /**
+     * It cannot, because of [why]. So a returning send may mean written, or queued in a library that a close then
+     * empties. Say this too when the transport can drop a queued frame without a word, as an OkHttp WebSocket
+     * session does, however orderly its close looks.
+     */
+    public data class No(public val why: String) : Flush {
+        init {
+            requireReason(why)
+        }
+    }
+}
+
+/** Whether a link is told about the network path under it. */
+public sealed interface Path {
+    /** It is. [usable] is `false` while the path is out and the link may yet come back. */
+    public class Watched(public val usable: StateFlow<Boolean>) : Path {
+        override fun toString(): String = "Watched(usable=${usable.value})"
+    }
+
+    /** It is not, because of [why]. */
+    public data class No(public val why: String) : Path {
+        init {
+            requireReason(why)
+        }
+    }
+}
+
+private fun requireReason(why: String) = require(why.isNotBlank()) { "a no needs its reason" }

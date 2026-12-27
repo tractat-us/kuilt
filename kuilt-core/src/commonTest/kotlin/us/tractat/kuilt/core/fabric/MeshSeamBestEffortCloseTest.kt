@@ -306,6 +306,8 @@ class MeshSeamBestEffortCloseTest {
         private val closed: MutableStateFlow<List<PeerId>>,
         private val mintsCancellation: Boolean,
     ) : Connection {
+        override val traits: LinkTraits get() = delegate.traits
+
         override suspend fun send(frame: ByteArray) = delegate.send(frame)
 
         override val incoming: Flow<ByteArray> get() = delegate.incoming
@@ -315,5 +317,7 @@ class MeshSeamBestEffortCloseTest {
             if (mintsCancellation) throw CancellationException("simulated close-handshake timeout on $id")
             delegate.close()
         }
+
+        override suspend fun abort(): Unit = close()
     }
 }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -130,6 +131,8 @@ class HandshakingTest {
         private val hangUp: Boolean = true,
         private val failSend: Boolean = false,
     ) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         private val script = frames.toList()
         val sent = atomic(emptyList<ByteArray>())
         val closes = atomic(0)
@@ -147,6 +150,8 @@ class HandshakingTest {
         override suspend fun close() {
             closes.incrementAndGet()
         }
+
+        override suspend fun abort(): Unit = close()
     }
 
     /** A transport failure that is deliberately not an [IllegalArgumentException]. */

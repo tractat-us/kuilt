@@ -145,7 +145,7 @@ class TcpConformanceTest : SeamConformanceSuite() {
 
     /**
      * No gap: TCP is the one in-tree fabric that **publishes** a frame ceiling. `framed()` names its
-     * `maxFrameSize`, [TcpConnection] passes it up as `Connection.maxFrameBytes`, and `LinkSeam`
+     * `maxFrameSize`, [TcpConnection] passes it up as `LinkTraits.sends`, and `LinkSeam`
      * surfaces it as `Seam.maxPayloadBytes` — so this harness is held to the number by
      * [payloadOfExactlyTheBudgetIsCarried] and [overBudgetAddressedSendIsRefusedNotLeaked] instead of
      * declaring it away (#2069).

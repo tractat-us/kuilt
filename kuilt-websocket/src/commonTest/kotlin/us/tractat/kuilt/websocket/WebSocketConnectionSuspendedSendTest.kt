@@ -26,14 +26,15 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
+import us.tractat.kuilt.core.fabric.FrameLimit
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -125,11 +126,13 @@ class WebSocketConnectionSuspendedSendTest {
     /** A mesh joins a frame from its pieces, so it has to keep the session's limit itself. */
     @Test
     fun theSessionsReadLimitIsWhatThisEndTakesIn() {
-        val session = BlockedSession()
-        val connection = WebSocketConnection(session)
-        val none = connection.maxReceivedFrameBytes
-        session.maxFrameSize = 70_000
-        assertAll({ assertNull(none) }, { assertEquals(70_000, connection.maxReceivedFrameBytes) }, { assertNull(connection.maxFrameBytes) })
+        val none = WebSocketConnection(BlockedSession()).traits
+        val limited = WebSocketConnection(BlockedSession().apply { maxFrameSize = 70_000 }).traits
+        assertAll(
+            { assertIs<FrameLimit.Unknown>(none.receives) },
+            { assertEquals(FrameLimit.AtMost(70_000), limited.receives) },
+            { assertIs<FrameLimit.Unknown>(limited.sends) },
+        )
     }
 }
 

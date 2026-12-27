@@ -500,7 +500,7 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 | `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow |
 
 The pieces of one frame follow each other on a link, with nothing between them but reports.
-`Connection.maxFrameBytes` does not change for a caller: a frame is rebuilt before anybody sees it. On
+What the link says it sends (`LinkTraits.sends`) does not change for a caller: a frame is rebuilt before anybody sees it. On
 `:kuilt-nw`, a retired link's far end is "part-way through a frame" (`awaitDrainBound`) when a `More` has
 come and its `Data` has not.
 
@@ -651,7 +651,7 @@ does. There are three limits below that.
 | Limit | What happens |
 |---|---|
 | `maxFrameBytes` under one full piece and its tag | The pieces are cut smaller. Under 9 bytes the link is refused when it is wrapped, since a report would not fit. |
-| `Connection.maxReceivedFrameBytes`: a host's own limit on what it reads, such as Ktor's `maxFrameSize` | This end joins no larger frame, and lets go a link that sends one. The far end is not told, so `maxPayloadBytes` there cannot show it. |
+| `LinkTraits.receives`: a host's own limit on what it reads, such as Ktor's `maxFrameSize` | This end joins no larger frame, and lets go a link that sends one. The far end is not told, so `maxPayloadBytes` there cannot show it. |
 | The same limit, under one full piece and its tag (65,473 bytes) | Ktor refuses the piece itself, and closes the link with code 1009. Nothing here can prevent it, since the sender does not know. |
 
 **What time the clock reads.** The machine's steady clock, but never behind a wait that has ended
