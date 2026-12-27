@@ -100,7 +100,7 @@ internal fun GameSession.lose(voter: NodeId) {
 internal class RiggedNode(private val fake: FakeRaftNode) : RaftNode by fake {
     val attempts = mutableListOf<ClusterConfig>()
     var onChange: suspend (ClusterConfig) -> Unit = {}
-    var onClose: () -> Unit = {}
+    var onClose: suspend () -> Unit = {}
 
     fun setMembership(config: ClusterConfig) = fake.setMembership(config)
 
