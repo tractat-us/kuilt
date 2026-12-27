@@ -48,9 +48,14 @@ expect() {
   grep -qx "> Task ${module}:$1" "$2" || fail "$3 (wanted \"> Task ${module}:$1\")" "$2"
 }
 
-run "$logs/1-settle.log"
-run "$logs/2-unchanged.log"
-expect "wasmJsBrowserTest UP-TO-DATE" "$logs/2-unchanged.log" "an unchanged tree re-ran the browser tests"
+unchanged="$logs/1-unchanged.log"
+run "$unchanged"
+# The first run executes in a fresh checkout. After ci.yml's wasm tests it is already UP-TO-DATE.
+if ! grep -qx "> Task ${module}:wasmJsBrowserTest UP-TO-DATE" "$unchanged"; then
+  unchanged="$logs/2-unchanged.log"
+  run "$unchanged"
+fi
+expect "wasmJsBrowserTest UP-TO-DATE" "$unchanged" "an unchanged tree re-ran the browser tests"
 echo "karma-config-input-control: arm 1 ok — an unchanged tree is UP-TO-DATE"
 
 run "$logs/3-edited.log" --init-script "$init"
