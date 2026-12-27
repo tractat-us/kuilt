@@ -2,22 +2,27 @@
 
 package us.tractat.kuilt.deal
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.core.BoundedCbor
-import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.ScopedCloseable
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.crdt.GSet
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.deal.DealSession")
 
 /**
  * Drives a cryptographically fair card deal over a [Seam], as an op-based CRDT.
@@ -54,20 +59,54 @@ public class DealSession(
     private val _state = MutableStateFlow(DeckState(emptyList()))
     public val state: StateFlow<DeckState> = _state.asStateFlow()
 
-    private val incomingJob: Job = seam.incoming
-        .onEach { swatch ->
-            val frame = try {
-                swatch.decode(BoundedCbor(Cbor), IndexedCardOp.serializer())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Drop a malformed/foreign frame rather than letting it cancel the
-                // collector (which would silently halt all further op delivery).
-                return@onEach
-            }
-            _state.update { deck -> deck.applyRemote(frame.cardIndex, frame.op) }
+    /**
+     * The players whose dropped frame has already had its one WARN. Only [incomingJob]'s sequential
+     * collector touches it, and it holds players only, so [allPlayers] bounds it.
+     */
+    private val warnedAbout = mutableSetOf<PeerId>()
+
+    private val incomingJob: Job = seam.incoming.pumpIn(
+        scope = this.scope,
+        onFailure = { half, failure ->
+            logger.warn(failure) { "[deal:${myId.value}] the pump taking in deal frames failed ($half)" }
+            PumpVerdict.CONTINUE
+        },
+        name = "deal-incoming[${myId.value}]",
+    ) { swatch -> receive(swatch) }
+
+    private fun receive(swatch: Swatch) {
+        val frame = try {
+            swatch.decode(BoundedCbor(Cbor), IndexedCardOp.serializer())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (refusal: Exception) {
+            // Interpolated, not attached: the type and message are the whole diagnosis, and the
+            // trace under them is the same CBOR framework frames every time (as in FairRandom).
+            logDropped(swatch.sender) { "it does not decode: $refusal" }
+            return
         }
-        .launchIn(this.scope)
+        // `update` may run its lambda more than once, so the lambda only records whether this
+        // attempt refused the index; every attempt overwrites the last, and the log comes after.
+        var deckSizeAtRefusal: Int? = null
+        _state.update { deck ->
+            val inRange = frame.cardIndex in 0..deck.cards.size
+            deckSizeAtRefusal = if (inRange) null else deck.cards.size
+            if (inRange) deck.applyRemote(frame.cardIndex, frame.op) else deck
+        }
+        deckSizeAtRefusal?.let { size ->
+            logDropped(swatch.sender) { "it is for card index ${frame.cardIndex}, and this deck has $size card(s)" }
+        }
+    }
+
+    /**
+     * Say who sent a dropped frame: WARN for a player's first, DEBUG for the rest, so a flood cannot
+     * fill the log. A sender outside [allPlayers] gets DEBUG only, or peers that come and go under new
+     * ids could buy a WARN each.
+     */
+    private fun logDropped(sender: PeerId?, why: () -> String) {
+        val line = { "[deal:${myId.value}] dropped a frame from peer '${sender?.value}': ${why()}" }
+        if (sender != null && sender in allPlayers && warnedAbout.add(sender)) logger.warn(line) else logger.debug(line)
+    }
 
     /** Exposed internally so tests can verify [close] cancels the background job. */
     internal val incomingJobForTest: Job get() = incomingJob
@@ -75,11 +114,10 @@ public class DealSession(
     /**
      * Apply a remote op to an existing card or the next deck slot. Shuffle sends
      * cards in index order, and per-sender FIFO delivery lets a peer initialise
-     * the deck one card at a time before its local shuffle. Drop negative indices
-     * and gaps before allocating: a peer's index must not size a placeholder list.
+     * the deck one card at a time before its local shuffle. [receive] drops negative
+     * indices and gaps first: a peer's index must not size a placeholder list.
      */
     private fun DeckState.applyRemote(cardIndex: Int, op: CardOp): DeckState {
-        if (cardIndex < 0 || cardIndex > cards.size) return this
         val cards = cards.toMutableList()
         if (cardIndex == cards.size) {
             cards.add(emptyCard())

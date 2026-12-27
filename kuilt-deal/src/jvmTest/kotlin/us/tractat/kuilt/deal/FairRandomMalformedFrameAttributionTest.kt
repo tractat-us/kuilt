@@ -3,9 +3,6 @@
 package us.tractat.kuilt.deal
 
 import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
@@ -15,7 +12,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.encodeToByteArray
-import org.slf4j.LoggerFactory
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
@@ -36,8 +32,8 @@ import kotlin.time.Duration.Companion.seconds
  * indistinguishable from one with a flaky link, and from one that simply withheld.
  *
  * These assert the **real log emission** — level, count and text — through a Logback
- * [ListAppender], the same vehicle `:kuilt-nw`'s `NwSeamWedgeDiagnosticsTest` uses. A spy on an
- * injected sink would prove the collector consulted an instrument; a captured [ILoggingEvent]
+ * [ListAppender][ch.qos.logback.core.read.ListAppender], the same vehicle `:kuilt-nw`'s `NwSeamWedgeDiagnosticsTest` uses. A spy on an
+ * injected sink would prove the collector consulted an instrument; a captured event
  * proves the line an operator would actually read, at the level that decides whether it is recorded
  * at all. That makes this a `jvmTest`: Logback is a JVM backend, while the subject ([FairRandom])
  * is `commonMain`, so nothing platform-specific is lost.
@@ -67,7 +63,7 @@ class FairRandomMalformedFrameAttributionTest {
         val preimage = ByteArray(48) { (it + 1).toByte() }
         val declared = FairRandomMessage.Reveal.SECRET_BYTES
 
-        withCapture { appender ->
+        withDealLogCapture { appender ->
             val result = bobRolls(
                 alice,
                 commitFor(preimage),
@@ -119,7 +115,7 @@ class FairRandomMalformedFrameAttributionTest {
         val preimage = ByteArray(48) { (it + 2).toByte() }
         val malformed = List(4) { reSplitReveal(preimage) }
 
-        withCapture { appender ->
+        withDealLogCapture { appender ->
             val result = bobRolls(alice, commitFor(preimage), malformed + honestReveal(preimage))
             assertNotNull(
                 result.getOrNull(),
@@ -201,30 +197,5 @@ class FairRandomMalformedFrameAttributionTest {
             runCurrent()
         }
         return withTimeout(5.seconds) { bobDef.await() }
-    }
-
-    // ── capture plumbing ────────────────────────────────────────────────────────
-
-    /** Lines at [level] that name [peer] — the per-test id prefix keeps a sibling test out of the count. */
-    private fun ListAppender<ILoggingEvent>.namingIn(level: Level, peer: PeerId): List<String> =
-        list.filter { it.level == level }.map { it.formattedMessage }.filter { it.contains(peer.value) }
-
-    private fun ListAppender<ILoggingEvent>.dump(): String =
-        list.joinToString("\n") { "${it.level} ${it.formattedMessage}" }.ifEmpty { "<nothing was logged>" }
-
-    private inline fun withCapture(block: (ListAppender<ILoggingEvent>) -> Unit) {
-        @Suppress("CastNullableToNonNullableType") // SLF4J returns non-null; Logback is the bound implementation
-        val logger = LoggerFactory.getLogger("us.tractat.kuilt.deal") as Logger
-        val previousLevel = logger.level
-        logger.level = Level.DEBUG // so a DEMOTED line is still captured — and then fails the level count
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        try {
-            block(appender)
-        } finally {
-            logger.detachAppender(appender)
-            appender.stop()
-            logger.level = previousLevel
-        }
     }
 }
