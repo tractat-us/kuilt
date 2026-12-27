@@ -40,10 +40,15 @@ do not control:
   `WasmSandboxConfig.executionTimeout`. The mechanism differs per engine — the JVM interpreter
   is interrupted, wasm3 polls a deadline the vendored source is patched to check on every
   backward branch, the browser's worker is `terminate()`d — but the promise does not.
-- **No raw engine errors escape.** Every rejection and every fault surfaces as `WasmLoadException`
-  or `WasmExecutionException`. This matters more than it looks: a raw engine error escaping
-  `load` would sidestep the caller's terminal-error handling and make a single broken kernel
-  trigger an endless retry storm across the mesh.
+- **A fault the kernel causes is final.** It surfaces as `WasmLoadException` or
+  `WasmExecutionException`, whatever the engine itself threw. This matters more than it looks: a
+  raw engine error escaping `load` would sidestep the caller's terminal-error handling and make a
+  single broken kernel trigger an endless retry storm across the mesh. A fault of the host, such as
+  loading into a runtime that was closed, is neither of the two, so the task can be tried again.
+
+One gap is known. On the JVM, nothing caps the objects a kernel allocates outside its linear memory
+([#3036](https://github.com/tractat-us/kuilt/issues/3036)). A kernel that fills the heap with them
+can outlast its run time and starve the rest of the process.
 
 Guest-controlled pointers and lengths coming back over the warp ABI are decoded through
 `:kuilt-warp`'s shared unsigned decoder on every target, so a high-bit value is bounds-rejected

@@ -28,11 +28,13 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.warp.test.WasmKernelFixtures
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -230,6 +232,64 @@ class LazyFetchAndRunTest {
                 }
             }
         }
+
+    /**
+     * A kernel whose `(start)` fails must cost one load, not one per change to the queue (#4600).
+     *
+     * A task left unclaimed is tried again whenever the queue or the roster changes, so on a quiet
+     * node a raw failure only looks like a missing result. The later tasks here are the changes: their
+     * op resolves to nothing, so they stand by, and [CountingRuntime] counts what they cause.
+     */
+    @Test
+    fun aKernelWhoseStartFunctionFailsIsLoadedOnce() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val loom = InMemoryLoom()
+            val seamA = loom.host(Pattern("start-fails"))
+            val seamB = loom.join(InMemoryTag("b"))
+            val opId = OpId("wasm:start-fails")
+            val servingCreel = Creel()
+            val hash = servingCreel.put(WasmKernelFixtures.START_FILL_PAST_MEMORY)
+            val opToBobbin = { op: OpId -> hash.takeIf { op == opId } }
+
+            ChicoryWasmRuntime().use { chicory ->
+                val runtimeA = CountingRuntime(chicory)
+                fun node(seam: Seam, creel: Creel, runtime: WasmRuntime) = WarpNode(
+                    selfId = seam.selfId, seam = seam, rosterFlow = seam.rosterSnapshot(),
+                    scope = backgroundScope, quilterConfig = C5B_QUILTER_CONFIG,
+                    clock = c5bClock(testScheduler),
+                    registry = OpRegistry(),
+                    lazyFetch = WarpLazyFetch(creel, runtime, opToBobbin),
+                    epoch = 0L,
+                    replicationClock = MonotonicMillis { testScheduler.currentTime },
+                )
+                val nodeA = node(seamA, Creel(), runtimeA)
+                val nodeB = node(seamB, servingCreel, chicory)
+
+                val taskId = taskOwnedBy(seamA.selfId, setOf(seamA.selfId, seamB.selfId))
+                nodeA.enqueue(taskId, TaskDescriptor(opId, ByteArray(0)))
+                settleUntil(C5B_CADENCE, { "the kernel was never loaded" }) { runtimeA.loads.get() > 0 }
+                repeat(3) {
+                    nodeA.enqueue(TaskId("later-$it"), TaskDescriptor(OpId("unresolved"), ByteArray(0)))
+                    quiesce(C5B_CADENCE)
+                }
+
+                assertAll(
+                    { assertEquals(true, nodeA.results[taskId]?.isError, "A records the failure") },
+                    { assertEquals(true, nodeB.results[taskId]?.isError, "the failure reaches B") },
+                    { assertEquals(1, runtimeA.loads.get(), "the kernel is loaded once") },
+                )
+            }
+        }
+
+    /** Counts [load] calls. Atomic because a load runs on whichever thread the node executes on. */
+    private class CountingRuntime(private val delegate: WasmRuntime) : WasmRuntime {
+        val loads = AtomicInteger()
+
+        override fun load(bytes: ByteArray): Op {
+            loads.incrementAndGet()
+            return delegate.load(bytes)
+        }
+    }
 
     /**
      * C5b terminal-error (run-time): the trap kernel ([WasmKernelFixtures.TRAP]) loads cleanly but traps during [Op.invoke],
