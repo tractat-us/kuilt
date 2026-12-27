@@ -50,22 +50,23 @@ internal sealed interface EvictionRequest {
  * Watches over the live voter set for a hosted game and keeps it whole.
  *
  * When a voter drops off the network — a lost connection, or a deliberate "I'm leaving" — this
- * monitor notices, removes that seat from the game's membership, re-opens the door for one
- * replacement, and watches the newcomer in turn, as it does every voter the host seats. It is created and started once, on the
- * host's session scope, by [gameHost] when the caller opts into liveness monitoring; cancelling
- * that scope tears the whole monitor down with it, and so does closing the session.
+ * monitor notices, removes that seat from the game's membership, re-opens the door for a
+ * replacement, and watches the newcomer in turn, as it does every voter the host seats. It is created
+ * and started once, on the host's session scope, by [gameHost] when the caller opts into liveness
+ * monitoring; cancelling that scope tears the whole monitor down with it, and so does closing the
+ * session.
  *
  * ---
  *
  * Each voter (excluding self) has a [HeartbeatPartitionDetector], from [start] for those already
- * seated and from the moment it joins [HostMembership.voters] for the rest (#3114). All detectors share the [HEARTBEAT_CHANNEL] seam for send (pings),
- * but each subscribes to a per-peer filtered view ([GamePerPeerSeam]) of a single shared
+ * seated and from the moment it joins [HostMembership.voters] for the rest (#3114). All detectors
+ * share the [HEARTBEAT_CHANNEL] seam for send (pings), but each subscribes to a per-peer filtered view ([GamePerPeerSeam]) of a single shared
  * [MutableSharedFlow], satisfying the ADR-034 single-collection contract.
  *
  * On [PartitionEvent.PeerLost] (leader only), one loop evicts the dead voter through
  * [HostMembership.evict]. Another watches the voter set, and while it is short of `peerCount` it opens
- * admission and runs [admitVotersUntil], then closes admission once every seat is taken. Graceful leave ([GamePresence.vacaters]) triggers eviction immediately without
- * waiting the reconnect window.
+ * admission and runs [admitVotersUntil], then closes admission once every seat is taken. Graceful
+ * leave ([GamePresence.vacaters]) triggers eviction immediately without waiting the reconnect window.
  *
  * A host that is not leading changes no membership on [PartitionEvent.PeerLost], because only the
  * leader can commit the change. It watches the voter again, so that a voter who stays silent is
@@ -75,8 +76,8 @@ internal sealed interface EvictionRequest {
  * detector is still the voter's (#3672). A voter evicted while the host still fills seats
  * ([ReturnPolicy.Quorum]) can be admitted again and get a new detector, and a loss about his earlier
  * seat can still be on its way, from a detector's collector that lost its thread before sending it.
- * Acted on, it would evict a voter whose link is healthy, and the eviction loop's exclusion list
- * keeps him out of the seat for good. A vacate is the voter's own word, not a detector's, so it is
+ * Acted on, it would evict a voter whose link is healthy, and then he is kept out of
+ * the seat for good. A vacate is the voter's own word, not a detector's, so it is
  * checked against the voter set and against the board: it counts only while [GamePresence.vacaters]
  * still names him when the eviction loop acts on it (#3684). An eviction ahead of it can take
  * as long as its membership change does, and a vacate queued behind that may have been taken back.

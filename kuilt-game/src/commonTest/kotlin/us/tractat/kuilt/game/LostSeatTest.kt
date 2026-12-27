@@ -117,10 +117,12 @@ class LostSeatTest {
             advance(FRAME_TIME)
             table.node.setRole(RaftRole.Leader)
             advance(FRAME_TIME)
+            val closedWithNobodyNew = table.admissionClosed
             livePeer(table.connect("newcomer"), seed = 9L)
             advance(PAST_THE_RETRY)
 
             assertAll(
+                { assertEquals(before.voters, closedWithNobodyNew, "the full table is closed at once") },
                 { assertEquals(before.voters, table.voters, "the newcomer is not seated") },
                 { assertEquals(before.voters, table.admissionClosed, "and admission is closed") },
                 { table.hostScope.assertSurvived() },
