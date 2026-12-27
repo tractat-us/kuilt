@@ -233,7 +233,7 @@ internal class NsdManagerBrowser(
                             if (resolving !== attempt) return
                             resolving = null
                             logger.debug {
-                                "NSD resolution failed for ${next.service.name}: errorCode=$errorCode"
+                                "NSD resolution failed: errorCode=$errorCode nameLength=${next.service.name.length}"
                             }
                             if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE && isLive(next)) {
                                 retryLater(next)
@@ -263,7 +263,9 @@ internal class NsdManagerBrowser(
                         resolving = null
                         retire(next)
                     }
-                    logger.debug(failure) { "NSD resolution could not be started for ${next.service.name}" }
+                    logger.debug(FailureWithoutItsMessage(failure)) {
+                        "NSD resolution could not be started: nameLength=${next.service.name.length}"
+                    }
                 }
             }
         } finally {
@@ -287,6 +289,23 @@ internal class NsdManagerBrowser(
         }
         pending.retry = job
         job.start()
+    }
+}
+
+/**
+ * Stands in for [failure] on a log line: its type, its causes' types and its trace, and no message. The
+ * platform writes the message and was handed the service, so it may quote the service's name, which an
+ * app chooses and which can be a person's (#4554).
+ */
+private class FailureWithoutItsMessage(failure: Throwable) :
+    Exception(generateSequence(failure) { it.cause }.take(MOST_CAUSES).joinToString(" caused by ") { it.javaClass.name }) {
+    init {
+        stackTrace = failure.stackTrace
+    }
+
+    private companion object {
+        /** A chain of causes can loop. */
+        const val MOST_CAUSES = 8
     }
 }
 
