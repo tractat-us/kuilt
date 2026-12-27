@@ -576,6 +576,13 @@ jobs:
           -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs="-Xmx3g"
 
+      - name: Karma config positive control — an edited fragment re-runs the browser tests (#3608)
+        # Same daemon arguments, so the warm daemon is reused. It runs :kuilt-math's browser tests
+        # once more. How and why are in the script's header.
+        run: >-
+          .github/scripts/karma-config-input-control.sh --max-workers=2
+          -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
+          -Dkotlin.daemon.jvmargs="-Xmx3g"
 
       - name: Kill jstack heartbeat
         if: always()
