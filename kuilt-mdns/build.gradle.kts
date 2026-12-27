@@ -129,9 +129,8 @@ kotlin {
         // It runs as a plain JVM unit test against a fake NsdBrowser — NsdManager is a final class
         // with a package-private constructor, so the seam is the only way to reach this code at all.
         //
-        // logback is the SLF4J backend kotlin-logging needs on the Android unit-test variant: the
-        // discoverer holds a file-level logger, so class-init would otherwise throw
-        // NoClassDefFoundError: org/slf4j/LoggerFactory. Mirrors :kuilt-liveness / :kuilt-session.
+        // Logback prints the discoverer's log lines for whoever reads the test output. Without it they
+        // go to SLF4J's no-op logger, and the tests run the same (#3765).
         androidUnitTest.dependencies {
             implementation(project(":kuilt-conformance"))
             implementation(libs.kotlin.testJunit)

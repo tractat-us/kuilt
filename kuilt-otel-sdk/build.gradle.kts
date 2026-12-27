@@ -40,7 +40,7 @@ kotlin {
         // does not declare those targets — the OpenTelemetry SDK is JVM-world.
 
         // jvmTest: OTel is a real runtime dep for the tests, plus sdk-testing for
-        // TestLogRecordData; logback backs any SLF4J on the classpath.
+        // TestLogRecordData.
         jvmTest.dependencies {
             implementation(project(":kuilt-test"))
             implementation(libs.kotlinx.coroutines.test)
@@ -48,7 +48,8 @@ kotlin {
             implementation(libs.opentelemetry.sdk.logs)
             implementation(libs.opentelemetry.sdk.metrics)
             implementation(libs.opentelemetry.sdk.testing)
-            // The metric bridge logs a WARN on dropped points; back SLF4J so the call resolves.
+            // Prints the metric bridge's WARN on dropped points for whoever reads the test output.
+            // Without it the line goes to SLF4J's no-op logger (#3765).
             runtimeOnly(libs.logback)
         }
     }

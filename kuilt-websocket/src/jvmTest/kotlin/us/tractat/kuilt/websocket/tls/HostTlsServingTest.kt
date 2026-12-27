@@ -204,7 +204,7 @@ class HostTlsServingTest {
     }
 
     private fun cioGet(port: Int, trust: X509TrustManager, host: String = LOOPBACK_HOST): String = runBlocking {
-        HttpClient(CIO) { engine { https { trustManager = trust } } }.use { client ->
+        HttpClient(CIO) { engine { https { trustManager = trust; serverName = host } } }.use { client ->
             withTimeout(FENCE) { client.get("https://$host:$port/").bodyAsText() }
         }
     }

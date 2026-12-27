@@ -25,9 +25,8 @@ kotlin {
         jvmMain.dependencies { api(kotlin("test-junit")) }
         androidMain.dependencies { api(kotlin("test-junit")) }
         jvmTest.dependencies {
-            // SLF4J backend so kotlin-logging inside WarpNode doesn't throw
-            // NoClassDefFoundError when the harness self-tests drive real nodes
-            // (same wiring as kuilt-raft-test; see kuilt-raft issue #222).
+            // Prints what the real WarpNodes the harness self-tests drive log, for whoever reads the
+            // test output. Without it those lines go to SLF4J's no-op logger (#3765).
             runtimeOnly(libs.logback)
         }
         androidUnitTest.dependencies {

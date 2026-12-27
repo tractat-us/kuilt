@@ -18,12 +18,12 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         jvmTest.dependencies {
-            // SLF4J backend so kotlin-logging in RaftEngine doesn't throw NoClassDefFoundError
-            // when the harness drives real RaftNodes in tests (see kuilt-raft issue #222).
+            // Prints what the real RaftNodes the harness drives log, for whoever reads the test
+            // output. Without it those lines go to SLF4J's no-op logger (#3765).
             runtimeOnly(libs.logback)
         }
         androidUnitTest.dependencies {
-            // Same SLF4J backend needed for Android unit-test variants (testDebug/testRelease).
+            // As in jvmTest, for testDebugUnitTest (release runs none, #4132).
             runtimeOnly(libs.logback)
         }
     }

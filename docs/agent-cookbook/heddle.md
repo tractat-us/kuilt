@@ -1593,10 +1593,12 @@ memory, the reconciled capacity and the topology last applied come back.
 - **What `decode` checks.** The envelope's shape and version, then consistency: every open lease
   has a reservation that is not negative, an epoch no later than the snapshot's and a path that is its leaf's
   one live lineage from the root, over edges the ledger holds and none retired; leases in id
-  order; a valid topology. It does **not** bound values an engine could never reach, such as a
-  reservation above `MAX_RESERVATION`, which decodes as `Restored` (tracked by
-  [#3261](https://github.com/tractat-us/kuilt/issues/3261)). Decode only bytes your own program
-  persisted.
+  order; a valid topology. The books must balance too: no edge returns and spends more than it was
+  issued, no group holds less than nothing, no more is spent and held than was minted, the leases
+  across an edge reserve no more than is outstanding on it, and every total fits a `Long`. Bytes that
+  fail any of this answer `Corrupt`. A reservation above `MAX_RESERVATION` is not a failure, since
+  `extend` can grow a lease past it. `decode` cannot tell who wrote the bytes, so books someone
+  forged to balance are `Restored`: decode only bytes your own program persisted.
 - **What was left draining stays draining.** The snapshot keeps the topology last applied, so
   after the old leases settle, `apply` the same topology again to land a removal that was still
   waiting. The `LocalPolicy` is not stored: pass the one the old engine ran with.

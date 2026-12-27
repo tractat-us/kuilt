@@ -55,3 +55,8 @@ check(alpha["team"] == GSet.of("alice", "bob", "carol", "dan", "erin"))
 ## When to use
 
 `ORMap` is the general-purpose CRDT map. It is a good fit when both key lifetime and value merging matter — for example, a map from player id to `GCounter` vote tally, where players can join and leave concurrently. For a simpler map where values are plain scalars and you want last-write-wins on each key, use [LWWMap](crdt-lwwmap.md).
+
+Don't keep a growing log under one key. Each put also sends what this device already wrote to that
+key, so when one device keeps adding to it, the thousandth put sends a thousand entries. Keep the log
+in an [ORSet](crdt-orset.md) of its own, or an [Rga](crdt-rga.md) if order matters. There, adding an
+entry sends that one entry. Let the map hold what the log is about, such as its name and its owner.

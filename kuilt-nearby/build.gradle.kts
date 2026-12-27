@@ -55,11 +55,8 @@ kotlin {
             // Robolectric reflects all GoogleApiAvailability methods, including its optional
             // ActivityResultLauncher overload; GMS's transitive Activity version predates it.
             runtimeOnly(libs.androidx.activity)
-            // kotlin-logging needs an SLF4J backend on the Android unit-test variant too. ChunkCodec
-            // now logs every refused/evicted chunk, so the first logger USE is on the reassembly happy
-            // path rather than an error-only path; without a backend that throws NoClassDefFoundError:
-            // org/slf4j/LoggerFactory out of `feed` and poisons every ChunkCodec and NearbySeam test.
-            // Mirrors :kuilt-nw and :kuilt-session, which hit the same thing for the same reason.
+            // Prints the fabric's log lines, ChunkCodec's refused and evicted chunks among them, for
+            // whoever reads the test output. Without it they go to SLF4J's no-op logger (#3765).
             runtimeOnly(libs.logback)
         }
     }

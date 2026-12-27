@@ -101,11 +101,8 @@ kotlin {
             // real authenticator does (#4291). Plain Kotlin on every target, so no WebCrypto wait.
             implementation(libs.kotlincrypto.hash.sha2)
         }
-        // SLF4J backend for kotlin-logging on the JVM + Android unit-test variants.
-        // SeamReplicator (consumed here via RoomReplicator / Room.channel) initialises a
-        // file-level kotlin-logging logger; without a backend, SeamReplicatorKt class-init
-        // throws NoClassDefFoundError: org/slf4j/LoggerFactory and poisons every test that
-        // merely constructs a replicator. Mirrors :kuilt-crdt (raft issue #222).
+        // Logback prints what a room logs, for whoever reads the test output, and the JVM tests also
+        // read lines back through it. Without it a room logs to SLF4J's no-op logger and runs on (#3765).
         jvmTest.dependencies {
             // Compile scope, not runtimeOnly: `RoomKeyMismatchRedactionTest` reads what the room
             // actually logged through a Logback `ListAppender` (#4122).

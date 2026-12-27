@@ -7,8 +7,11 @@ each other and start exchanging messages on their own.
 Under the hood it is a full-mesh `Loom`/`Seam` fabric built on Apple's
 Network.framework: every peer advertises, browses, and dials, so each pair forms
 a direct point-to-point link and the redundant double-dial is deduplicated into
-one connection. It replaces Multipeer Connectivity, whose AWDL teardown
-regressed on iOS 26.
+one connection. It replaces Multipeer Connectivity, which on iOS 26 drops most
+sessions before they finish connecting when there is no shared Wi-Fi. The radio
+is not to blame: AirDrop works between the same phones in the same state. This
+fabric uses that same radio, so it avoids Multipeer's bug, but a fault in the
+radio itself would stop it too.
 
 ## Starting a session
 

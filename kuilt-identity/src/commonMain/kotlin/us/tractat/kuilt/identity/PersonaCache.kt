@@ -66,6 +66,16 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaCach
  * host's alarm that its cache is growing past what honest use explains; a cache that opens already
  * at or past it warns once as it opens.
  *
+ * **What has no limit: the statements in one persona's entry.** [PersonaGraph.MAX_HELD] bounds only
+ * the statements still waiting for their context. Every statement already judged is kept, however many
+ * there are. A refused presenter can add little, as above, but an admitted one is merged in full, so a
+ * device that was admitted and later revoked can grow its persona's entry until the host hears of the
+ * revocation, and a pinned entry stays that size until its persona retires. Each merge that adds a
+ * statement judges the whole graph again, and on a cache from [open] each change writes the whole
+ * cache again. The cost is memory and time, never authority: a statement counts by the persona's
+ * rules, however many come with it. This is accepted for phase 1, and phase 4 caps the judged
+ * statements per persona (#4038).
+ *
  * **Asking about a device.** [graph]`(persona)?.`[isValid][PersonaGraph.isValid]`(key)` says whether
  * a key speaks for a persona now; it is empty once the persona retires. Do not ask
  * [PersonaGraph.hasAuthority]: that is a writer's question, and a revoked device keeps authority in

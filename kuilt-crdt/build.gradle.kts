@@ -19,14 +19,12 @@ kotlin {
             implementation(libs.kotlinx.serialization.cbor)
         }
         jvmTest.dependencies {
-            // SLF4J backend for kotlin-logging on JVM
+            // Prints the module's log lines for whoever reads the test output. Without it they go to
+            // SLF4J's no-op logger, and the tests run the same (#3765).
             runtimeOnly(libs.logback)
         }
         androidUnitTest.dependencies {
-            // SLF4J backend for kotlin-logging on the Android unit-test variants
-            // (testDebugUnitTest; release runs none, #4132). Without it, kotlin-logging's
-            // Slf4jLoggerFactory init throws NoClassDefFoundError and contaminates the
-            // whole crdt suite once any logger.* call fires (raft issue #222).
+            // As in jvmTest, for testDebugUnitTest (release runs none, #4132).
             runtimeOnly(libs.logback)
         }
     }
