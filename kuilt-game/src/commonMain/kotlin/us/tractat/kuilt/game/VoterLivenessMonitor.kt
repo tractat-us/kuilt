@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
@@ -49,22 +50,23 @@ internal sealed interface EvictionRequest {
  * Watches over the live voter set for a hosted game and keeps it whole.
  *
  * When a voter drops off the network — a lost connection, or a deliberate "I'm leaving" — this
- * monitor notices, removes that seat from the game's membership, re-opens the door for one
- * replacement, and watches the newcomer in turn, as it does every voter the host seats. It is created and started once, on the
- * host's session scope, by [gameHost] when the caller opts into liveness monitoring; cancelling
- * that scope tears the whole monitor down with it, and so does closing the session.
+ * monitor notices, removes that seat from the game's membership, re-opens the door for a
+ * replacement, and watches the newcomer in turn, as it does every voter the host seats. It is created
+ * and started once, on the host's session scope, by [gameHost] when the caller opts into liveness
+ * monitoring; cancelling that scope tears the whole monitor down with it, and so does closing the
+ * session.
  *
  * ---
  *
  * Each voter (excluding self) has a [HeartbeatPartitionDetector], from [start] for those already
- * seated and from the moment it joins [HostMembership.voters] for the rest (#3114). All detectors share the [HEARTBEAT_CHANNEL] seam for send (pings),
- * but each subscribes to a per-peer filtered view ([GamePerPeerSeam]) of a single shared
+ * seated and from the moment it joins [HostMembership.voters] for the rest (#3114). All detectors
+ * share the [HEARTBEAT_CHANNEL] seam for send (pings), but each subscribes to a per-peer filtered view ([GamePerPeerSeam]) of a single shared
  * [MutableSharedFlow], satisfying the ADR-034 single-collection contract.
  *
- * On [PartitionEvent.PeerLost] (leader only): evicts the dead voter through [HostMembership.evict],
- * re-opens admission, runs [admitVotersUntil] for one replacement, closes admission again if that
- * filled all `peerCount` seats. Graceful leave ([GamePresence.vacaters]) triggers eviction immediately without
- * waiting the reconnect window.
+ * On [PartitionEvent.PeerLost] (leader only), one loop evicts the dead voter through
+ * [HostMembership.evict]. Another watches the voter set, and while it is short of `peerCount` it opens
+ * admission and runs [admitVotersUntil], then closes admission once every seat is taken. Graceful
+ * leave ([GamePresence.vacaters]) triggers eviction immediately without waiting the reconnect window.
  *
  * A host that is not leading changes no membership on [PartitionEvent.PeerLost], because only the
  * leader can commit the change. It watches the voter again, so that a voter who stays silent is
@@ -74,18 +76,18 @@ internal sealed interface EvictionRequest {
  * detector is still the voter's (#3672). A voter evicted while the host still fills seats
  * ([ReturnPolicy.Quorum]) can be admitted again and get a new detector, and a loss about his earlier
  * seat can still be on its way, from a detector's collector that lost its thread before sending it.
- * Acted on, it would evict a voter whose link is healthy, and the eviction loop's exclusion list
- * keeps him out of the seat for good. A vacate is the voter's own word, not a detector's, so it is
+ * Acted on, it would evict a voter whose link is healthy, and then he is kept out of
+ * the seat for good. A vacate is the voter's own word, not a detector's, so it is
  * checked against the voter set and against the board: it counts only while [GamePresence.vacaters]
- * still names him when the eviction loop acts on it (#3684). The loop can sit in [admitVotersUntil]
- * for as long as no replacement comes, and a vacate queued behind that wait may have been taken back.
+ * still names him when the eviction loop acts on it (#3684). An eviction ahead of it can take
+ * as long as its membership change does, and a vacate queued behind that may have been taken back.
  *
  * **An eviction can fail with nothing wrong with the host.** It needs a majority of the old config,
  * and the voters it needs may be going too: a two-seat table has no majority without the voter that
  * left. The change then fails along with the node's leadership. That ends the one eviction, not the
- * host's scope. Its outcome is unknown, so the voters are read back ([HostMembership.reread]), and any
- * whose detector is missing or cancelled is watched again (#3027). Any other failure still fails the
- * scope.
+ * host's scope. Its outcome is unknown, so the voter is watched again (#3027), and once the host leads
+ * again the voters are taken from its node ([HostMembership.followWhileLeading]). A seat then ends
+ * either held or open (#4636). Any other failure still fails the scope.
  *
  * All coroutines launch under one job, a child of the injected `scope`. Cancelling the scope or
  * calling [cancel] tears them all down (the #1001-class leak guard).
@@ -96,8 +98,10 @@ internal sealed interface EvictionRequest {
  * @param mux The [MuxSeam] wrapping [seam]; the liveness channel ([HEARTBEAT_CHANNEL]) is a view on it.
  * @param membership The host's one membership writer, shared with the admission and spectator loops;
  *   every eviction and replacement goes through it, so neither drops a spectator or another voter.
- * @param peerCount The number of seats, host included. A replacement closes admission again only once
- *   the roster has this many voters; below it a seat is still open for a latecomer (#3683).
+ * @param peerCount The number of seats, host included. Admission closes only once the roster has this
+ *   many voters; below it a seat is still open for a latecomer (#3683).
+ * @param latecomerLoop The host's own background loop that first fills the roster, or null if it was
+ *   full when the host returned. The monitor refills seats only once this has ended.
  * @param presence The [GamePresence] instance; used to detect vacaters and re-open/re-close admission.
  * @param config [HeartbeatConfig] driving ping interval, timeout, and reconnect window.
  * @param clock Clock for liveness measurements; injected for virtual-time test determinism.
@@ -109,6 +113,7 @@ internal class VoterLivenessMonitor(
     private val mux: MuxSeam,
     private val membership: HostMembership,
     private val peerCount: Int,
+    private val latecomerLoop: Job?,
     private val presence: GamePresence,
     private val config: HeartbeatConfig,
     private val clock: () -> Instant,
@@ -132,12 +137,16 @@ internal class VoterLivenessMonitor(
     // Guards [detectorJobs]: the vacate watcher reads it while the eviction loop writes it.
     private val lock = reentrantLock()
 
-    // Active detector job per voter, under [lock]. Only [watch] adds an entry, and only the eviction
-    // loop removes one, in the section that checks a request against it.
+    // Active detector job per voter, under [lock]. Only [watch] adds an entry. The eviction loop removes
+    // the one it acts on, in the section that checks a request against it, and
+    // [matchDetectorsToVoters] removes those of peers that are no longer voters.
     private val detectorJobs = mutableMapOf<NodeId, Job>()
 
     // The voter being evicted, under [lock]: it has no detector and is still in the voter set.
     private var evicting: NodeId? = null
+
+    // Every voter this monitor has set out to evict, under [lock]. Only [keepSeatsFilled] reads it.
+    private val evicted = mutableSetOf<NodeId>()
 
     /**
      * Starts liveness monitoring: fans the heartbeat channel, launches one detector per initial
@@ -149,14 +158,16 @@ internal class VoterLivenessMonitor(
 
         // Every voter gets a detector, whichever loop seats it: those already here now, and each
         // latecomer and replacement as it joins the voter set (#3114).
-        watchUnwatched()
-        monitorScope.launch { membership.voters.collect { watchUnwatched() } }
+        matchDetectorsToVoters()
+        monitorScope.launch { membership.voters.collect { matchDetectorsToVoters() } }
+        monitorScope.launch { membership.followWhileLeading() }
+        monitorScope.launch { keepSeatsFilled() }
 
         // Graceful-leave watcher: vacate signals bypass the reconnect window.
         monitorScope.launch { watchVacaters() }
 
         // Eviction loop: process one PeerLost at a time.
-        monitorScope.launch { evictAndReopenAdmission() }
+        monitorScope.launch { evictLostVoters() }
     }
 
     /**
@@ -204,12 +215,15 @@ internal class VoterLivenessMonitor(
     }
 
     /**
-     * Watches each voter with no detector registered, except the one being evicted. The voters are
-     * read inside the lock, so two callers cannot both find the same voter unwatched, and a caller
-     * told of an old voter set does not act on it.
+     * Stops the detectors of peers that are no longer voters, and watches each voter with no detector
+     * registered, except the one being evicted. The voters are read inside the lock, so two callers
+     * cannot both find the same voter unwatched, and a caller told of an old voter set does not act on
+     * it.
      */
-    private fun watchUnwatched() = lock.withLock {
-        membership.voters.value
+    private fun matchDetectorsToVoters() = lock.withLock {
+        val voters = membership.voters.value
+        detectorJobs.keys.filter { it !in voters }.forEach { detectorJobs.remove(it)?.cancel() }
+        voters
             .filter { it != self && it != evicting && it !in detectorJobs }
             .forEach { watch(it) }
     }
@@ -245,8 +259,8 @@ internal class VoterLivenessMonitor(
     }
 
     /**
-     * Processes evictions from [evictions]: removes the dead voter, then re-opens admission for one
-     * replacement.
+     * Processes evictions from [evictions], one at a time: removes the dead voter from the membership.
+     * [keepSeatsFilled] sees the empty seat and refills it.
      *
      * Only the Raft **leader** changes membership. A host that is not leading skips the eviction and
      * watches the lost voter again, so a voter who is still gone is reported again one window later,
@@ -256,8 +270,8 @@ internal class VoterLivenessMonitor(
      * lead.
      *
      * A loss counts only while the detector that reported it is still the voter's, checked in the
-     * section that unregisters it (#3672). This loop is the only one that unregisters a detector or
-     * evicts a voter, so nothing can replace the detector between that check and the eviction.
+     * section that unregisters it (#3672). This loop is the only one that evicts a voter, and it
+     * marks him as being evicted there too, so nothing watches him again until the eviction has ended.
      *
      * A vacate counts only while the board still shows the voter vacating, read in the same section
      * (#3684). One he has taken back is dropped, and if the watcher stopped his detector when it saw
@@ -265,11 +279,7 @@ internal class VoterLivenessMonitor(
      * host that is not leading, the role check skips the vacate first, and a detector the watcher
      * stopped stays registered and cancelled, so that voter's seat is left unwatched.
      */
-    private suspend fun evictAndReopenAdmission() {
-        // Peers that have been evicted from the voter set — excluded from re-admission so a gracefully
-        // departing peer (still connected) is not immediately re-admitted to its own freed seat.
-        val evictedVoterIds = mutableSetOf<NodeId>()
-
+    private suspend fun evictLostVoters() {
         for (request in evictions) {
             val lostId = request.voter
             // Skip if already evicted (e.g. duplicate signal from detector + vacate).
@@ -294,6 +304,7 @@ internal class VoterLivenessMonitor(
                 if (current) {
                     stopped = detectorJobs.remove(lostId)
                     evicting = lostId
+                    evicted += lostId
                 } else if (request is EvictionRequest.Vacated) {
                     // Cancelled means the watcher stopped it for this vacate. A detector that is not
                     // cancelled lost him, and its own loss is queued, or watches a later seat of his;
@@ -315,40 +326,45 @@ internal class VoterLivenessMonitor(
             // Cancel the detector (if still running — vacate path cancels it first).
             stopped?.cancel()
 
-            evictedVoterIds += lostId
             try {
-                evictAndAdmitReplacement(lostId, excluded = evictedVoterIds.toSet())
+                membership.evict(lostId)
+                evictionEnded()
             } catch (e: LeadershipLostException) {
-                rewatchAfterFailedChange(lostId, e)
+                rewatchAfterFailedEviction(lostId, e)
             } catch (e: NotLeaderException) {
-                rewatchAfterFailedChange(lostId, e)
+                rewatchAfterFailedEviction(lostId, e)
             }
         }
     }
 
-    private suspend fun evictAndAdmitReplacement(lostId: NodeId, excluded: Set<NodeId>) {
-        // Remove the dead voter and commit the shrunken config.
-        membership.evict(lostId)
-        evictionEnded()
-
-        // Re-open admission so a new gameJoin can take the freed seat.
-        presence.declareAdmissionOpen()
-
-        // Admit exactly one replacement voter, excluding evicted peers so a gracefully-departing
-        // peer (still connected) cannot immediately reclaim its own freed seat.
-        val votersBeforeAdmit = membership.voters.value
-        admitVotersUntil(
-            seam,
-            membership,
-            target = votersBeforeAdmit.size + 1,
-            presence,
-            excluded = excluded,
-        )
-
-        // Re-close admission only if the replacement filled the roster. Under ReturnPolicy.Quorum a
-        // seat can still be open, and the latecomer loop closes admission when it fills it (#3683).
-        val voters = membership.voters.value
-        if (voters.size >= peerCount) presence.declareAdmissionClosed(voters)
+    /**
+     * Keeps the seats filled: each time the roster is short, opens admission and seats newcomers until
+     * all [peerCount] seats are taken, then closes it again.
+     *
+     * It follows the voter set, not the evictions, so a seat that falls empty is refilled however it did,
+     * and one whose replacement could not be seated stays open for the next peer (#4636). It runs
+     * beside the eviction loop, so an eviction never waits for another's replacement (#3097).
+     *
+     * An evicted peer is not seated again: one that left gracefully can still be connected, and would
+     * take back the seat it had just given up.
+     *
+     * Under [ReturnPolicy.Quorum] the latecomer loop fills every seat, an evicted voter's included, until
+     * the roster is first full, and does not know who was evicted (#3139). This takes over when it ends,
+     * so that two loops never seat players at once. That loop closes admission as it ends, and a removal
+     * waiting behind its last change can commit before this starts, so a table that is short by then is
+     * opened again.
+     */
+    private suspend fun keepSeatsFilled() {
+        latecomerLoop?.join()
+        if (membership.voters.value.size < peerCount) presence.declareAdmissionOpen()
+        membership.keepAdmitting {
+            while (true) {
+                admitVotersUntil(seam, membership, target = peerCount, presence, excluded = { lock.withLock { evicted.toSet() } })
+                presence.declareAdmissionClosed(membership.voters.value)
+                membership.voters.first { it.size < peerCount }
+                presence.declareAdmissionOpen()
+            }
+        }
     }
 
     /**
@@ -357,27 +373,22 @@ internal class VoterLivenessMonitor(
      */
     private fun evictionEnded() {
         lock.withLock { evicting = null }
-        watchUnwatched()
+        matchDetectorsToVoters()
     }
 
     /**
-     * The change that was to evict [lostId], or to seat its replacement, failed with the leadership,
-     * and may or may not have landed. Reads the voters back and watches each one whose detector is
-     * missing or cancelled. A detector that finished by losing its voter counts as neither: its loss is
-     * already queued, and the eviction loop reads it next. [lostId] is watched again while its own
-     * eviction is in doubt, and losing it again retries that eviction if this host leads by then.
+     * The change that was to evict [lostId] failed with the leadership, and may or may not have landed.
+     * [lostId] is watched again, and so is any voter whose detector is cancelled. If this host leads
+     * again and the removal stood, [HostMembership.followWhileLeading] drops [lostId], and its detector
+     * and its seat go with it. If the removal did not stand, losing [lostId] again retries it.
      *
-     * Two seats stay stuck after this (#4636). If the removal of [lostId] stood and it comes back, it
-     * answers its detector, so it is never lost and its seat is never offered. If seating the
-     * replacement failed, nothing goes on filling that seat.
+     * A detector that finished by losing its voter is left alone: its loss is already queued, and the
+     * eviction loop reads it next.
      */
-    private suspend fun rewatchAfterFailedChange(lostId: NodeId, failure: Exception) {
-        membership.reread(inDoubt = lostId)
-        lock.withLock { evicting = null }
-        val voters = membership.voters.value - self
-        val unwatched = lock.withLock { voters.filter { detectorJobs[it]?.isCancelled != false } }
-        logger.info { "eviction.failed voter=${lostId.value} rewatch=${unwatched.map { it.value }}: $failure" }
-        unwatched.forEach { watch(it) }
+    private fun rewatchAfterFailedEviction(lostId: NodeId, failure: Exception) {
+        logger.info { "eviction.failed voter=${lostId.value}, watching it again: $failure" }
+        lock.withLock { detectorJobs.filterValues { it.isCancelled }.keys.forEach { detectorJobs.remove(it) } }
+        evictionEnded()
     }
 }
 

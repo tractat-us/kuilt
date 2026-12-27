@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -39,8 +40,9 @@ private val ADMISSION_RETRY_PAUSE: Duration = 200.milliseconds
  * stopped receiving the log (#3135). Here every change is a transform of
  * [RaftNode.membership] read under one [Mutex], and the [voters] and [spectators] snapshots the
  * loops read are updated under the same lock. A change that commits updates them once it has. After
- * one that failed, [reread] or [keepAdmitting] takes voters from the node, whose config may not be
- * committed: a later leader can still undo it, and these snapshots do not follow that.
+ * one that failed they are left as they were until this host leads again, and then [voters] is taken
+ * from the node. That config may not be committed yet, but only this host, as leader, can replace it,
+ * and if it stops leading first the voters are taken again when it next leads.
  *
  * ## Why resending a target on retry is safe here
  *
@@ -61,8 +63,8 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     private val _voters = MutableStateFlow(setOf(self))
 
     /**
-     * The voters this host has admitted, self included; updated once each change commits, and by
-     * [reread] and [keepAdmitting] after one that failed.
+     * The voters this host has admitted, self included; updated once each change commits. After one
+     * that failed, [followWhileLeading] and [keepAdmitting] take them from the node once it leads again.
      */
     val voters: StateFlow<Set<NodeId>> = _voters.asStateFlow()
 
@@ -72,14 +74,23 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     val spectators: StateFlow<Set<NodeId>> = _spectators.asStateFlow()
 
     /**
-     * Admit [joiner] as a learner, then promote it to voter. Every other member is kept.
+     * Admit [joiner] as a learner, then promote it to voter, unless all [seats] are taken by then. Every
+     * other member is kept.
      *
-     * A joiner that is already a voter is left alone: two admission loops (the latecomer loop and
-     * the eviction's replacement) can both pick the same peer, and the second must not add a voter
-     * to the learner set as well.
+     * A joiner that is already a voter is left alone, so a voter is never added to the learner set as
+     * well. The seats are counted under the lock and on the node, not in [voters], which can still show
+     * a seat as open that an undone removal has filled. If they are all taken, [voters] is brought up to
+     * date when this host leads. When it does not, the node's config may be undone, so this throws
+     * [NotLeaderException], as the change itself would have.
      */
-    suspend fun admitVoter(joiner: NodeId): Unit = lock.withLock {
-        if (joiner !in node.membership.value.voters) {
+    suspend fun admitVoter(joiner: NodeId, seats: Int): Unit = lock.withLock {
+        val seated = node.membership.value.voters
+        if (joiner !in seated && seated.size >= seats) {
+            if (node.role.value !is RaftRole.Leader) throw NotLeaderException()
+            _voters.value = seated
+            return@withLock
+        }
+        if (joiner !in seated) {
             commit { it.copy(learners = it.learners + joiner) }
             commit { it.copy(voters = it.voters + joiner, learners = it.learners - joiner) }
         }
@@ -97,8 +108,8 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
      * changes fails because this host lost its leadership, once it leads again (#3114). Any other
      * failure is thrown.
      *
-     * A change that failed may have landed all the same. Before each new run, any voter the node has
-     * and [voters] lacks is added, because a peer that has gone since will not be picked again.
+     * A change that failed may have landed all the same, so [voters] is taken from the node before each
+     * new run: a peer that was seated and has gone since will not be picked again.
      */
     suspend fun keepAdmitting(admit: suspend () -> Unit) {
         while (true) {
@@ -112,7 +123,7 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
             logger.info { "admission.failed, trying again once this host leads: $failure" }
             delay(ADMISSION_RETRY_PAUSE)
             node.role.first { it is RaftRole.Leader }
-            lock.withLock { _voters.update { it + node.membership.value.voters } }
+            takeVotersWhileLeading()
         }
     }
 
@@ -123,16 +134,19 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     }
 
     /**
-     * Take [voters] from the node after a change failed with its outcome unknown, so that a voter the
-     * change did add is one this host knows about.
+     * Take [voters] from the node each time its role or its config changes while it leads, until
+     * cancelled (#4636).
      *
-     * [inDoubt] is kept if it is still in [voters], which means its own [evict] is what failed. The node
-     * adopts a config on append, so its membership can already lack a voter whose removal a later
-     * leader then undoes. Kept, it can be evicted again: if the removal stood, that commits nothing,
-     * and the caller goes on to refill the seat.
+     * A change that failed with the leadership may have landed, and a later leader may keep it or undo
+     * it. While this host does not lead, its node's config can be one that will be undone, so [voters]
+     * holds what it last knew. Once the host leads again its own log decides, and so does its config.
      */
-    suspend fun reread(inDoubt: NodeId): Unit = lock.withLock {
-        _voters.update { known -> node.membership.value.voters + known.filter { it == inDoubt } }
+    suspend fun followWhileLeading() {
+        combine(node.role, node.membership) { _, _ -> }.collect { takeVotersWhileLeading() }
+    }
+
+    private suspend fun takeVotersWhileLeading() = lock.withLock {
+        if (node.role.value is RaftRole.Leader) _voters.value = node.membership.value.voters
     }
 
     /** Commit [delta] applied to the current membership; a delta that changes nothing commits nothing. */

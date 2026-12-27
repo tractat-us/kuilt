@@ -537,19 +537,17 @@ public suspend fun CoroutineScope.gameHost(
 
     // The one membership writer the admission, spectator and eviction loops share (#3135).
     val membership = HostMembership(node, self)
-    val admissionLoops = listOfNotNull(
-        admitToReturnPolicy(seam, membership, peerCount, presence, returnAt),
-        launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators),
-    )
+    val latecomerLoop = admitToReturnPolicy(seam, membership, peerCount, presence, returnAt)
+    val spectatorLoop = launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators)
 
     // Voter liveness monitoring — optional; enabled when the caller supplies a [livenessConfig].
     // The leader observes PeerLost events and evicts the dead voter, then re-opens the admission
     // loop for a replacement. Graceful leave (vacate signal) is also handled here.
     val livenessMonitor = livenessConfig?.let {
-        VoterLivenessMonitor(this, node, seam, mux, membership, peerCount, presence, it, clock).also { monitor -> monitor.start() }
+        VoterLivenessMonitor(this, node, seam, mux, membership, peerCount, latecomerLoop, presence, it, clock).also { monitor -> monitor.start() }
     }
 
-    return GameSession(node, seam, appMux, presence, livenessMonitor, admissionLoops)
+    return GameSession(node, seam, appMux, presence, livenessMonitor, listOfNotNull(latecomerLoop, spectatorLoop))
 }
 
 /**
@@ -1077,24 +1075,28 @@ private fun CoroutineScope.launchSpectatorManagement(
  * Drives the shared admit loop used by both the synchronous return-watermark phase and the
  * background latecomer phase of [gameHost], and by [VoterLivenessMonitor]'s replacement. Each
  * promotion goes through [membership], which keeps every other member. Skips any admitted spectator
- * — a permanent learner must not consume a voter seat — and any peer in [excluded].
+ * — a permanent learner must not consume a voter seat — and any peer in [excluded],
+ * which is asked again each time the peers or the voters change.
+ *
+ * The roster can fill without this loop, when a failed eviction turns out to have been undone (#4636).
+ * This returns then, rather than seat one voter too many.
  */
 internal suspend fun admitVotersUntil(
     seam: Seam,
     membership: HostMembership,
     target: Int,
     presence: GamePresence,
-    excluded: Set<NodeId> = emptySet(),
+    excluded: () -> Set<NodeId> = { emptySet() },
 ) {
     while (membership.voters.value.size < target) {
-        val joinerId = nextVoterPeer(seam, membership, excluded, presence)
-        membership.admitVoter(joinerId)
+        nextVoterPeer(seam, membership, target, excluded, presence)?.let { membership.admitVoter(it, seats = target) }
     }
 }
 
 /**
  * Suspends until a voter-intending peer appears in [seam.peers] that is neither an admitted voter,
- * an admitted spectator, nor in [excluded], then returns that peer's [NodeId].
+ * an admitted spectator, nor in [excluded], then returns that peer's [NodeId]. Returns null if the
+ * roster reaches [target] voters first.
  *
  * Spectator NodeIds are excluded: they are identified by checking [presence.spectators] and
  * mapping to [NodeId]. This ensures a spectator peer connecting to the mesh never consumes
@@ -1103,20 +1105,24 @@ internal suspend fun admitVotersUntil(
 private suspend fun nextVoterPeer(
     seam: Seam,
     membership: HostMembership,
-    excluded: Set<NodeId>,
+    target: Int,
+    excluded: () -> Set<NodeId>,
     presence: GamePresence,
-): NodeId {
+): NodeId? {
     // Combine peers, announced and the admitted rosters so the exclusion set refreshes whenever
     // any of them changes: a spectator that declares just before connecting is still excluded, and
     // a peer another admission loop has just admitted is not picked again.
     return combine(seam.peers, presence.announced, membership.voters, membership.spectators) { peerSet, _, voters, spectators ->
         val currentSpectators = presence.spectators().map { NodeId(it.value) }.toSet()
-        val allExcluded = voters + spectators + excluded + currentSpectators
-        peerSet.map { NodeId(it.value) }.firstOrNull { it !in allExcluded }
+        val allExcluded = voters + spectators + excluded() + currentSpectators
+        val full = voters.size >= target
+        NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it !in allExcluded })
     }
-        .filterNotNull()
-        .first()
+        .first { it.rosterFull || it.joiner != null }
+        .joiner
 }
+
+private class NextVoter(val rosterFull: Boolean, val joiner: NodeId?)
 
 /**
  * Suspends until a new spectator-intending peer appears in [presence.spectators] whose NodeId

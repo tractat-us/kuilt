@@ -46,7 +46,7 @@ class HostMembershipTest {
         val node = GatedMembershipNode(ClusterConfig(voters = voters))
         val membership = HostMembership(node, host)
 
-        val voterAdmission = launch { membership.admitVoter(joiner) }
+        val voterAdmission = launch { membership.admitVoter(joiner, seats = 3) }
         runCurrent()
         // Rig check: the voter's first change is parked on the gate, so the next admission overlaps it.
         val inFlight = node.requested.value

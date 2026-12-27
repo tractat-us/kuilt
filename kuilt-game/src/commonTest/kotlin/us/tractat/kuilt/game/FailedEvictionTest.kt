@@ -213,22 +213,20 @@ class FailedEvictionTest {
 
     /**
      * The other half of an unknown outcome: the change landed and the call still failed. The seat is
-     * free in the config, and somebody has to be let into it, so the host opens admission once it
-     * loses the voter again.
+     * free in the config, and somebody has to be let into it, so the host opens admission. The node here
+     * never stops saying it leads; [LostSeatTest] covers a host that does stop.
      */
     @Test
-    fun `an eviction that landed and still failed opens the seat at the window`() =
+    fun `an eviction that landed and still failed opens the seat`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val table = riggedTable(seatCount = 2)
             val presence = assertNotNull(table.session.lobbyPresence, "rig: the host has a lobby presence")
             table.node.failNextChange(LeadershipLostException(), landing = true)
+            assertNotNull(presence.admissionClosed.value, "rig: admission is closed at first")
 
             table.session.lose(table.peers.single())
             advance(FRAME_TIME)
             assertEquals(setOf(table.hostId), table.node.membership.value.voters, "rig: the change landed")
-            assertNotNull(presence.admissionClosed.value, "rig: and admission is still closed")
-
-            advance(PAST_THE_WINDOW)
             assertNull(presence.admissionClosed.value, "admission is open for a replacement")
 
             val replacement = silentPeer(table.loom.join(InMemoryTag("replacement")), seed = 9L)

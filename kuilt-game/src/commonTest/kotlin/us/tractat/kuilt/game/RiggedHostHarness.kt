@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
+import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
@@ -92,7 +93,10 @@ internal fun GameSession.lose(voter: NodeId) {
 
 // ── Over a rigged node ──────────────────────────────────────────────────────────────────────────
 
-/** A leader whose membership changes do what the test says: they land at once unless [onChange] fails them. */
+/**
+ * A leader whose membership changes do what the test says: they land at once unless [onChange] fails
+ * them. While it is not leading it refuses them, as a real node does.
+ */
 internal class RiggedNode(private val fake: FakeRaftNode) : RaftNode by fake {
     val attempts = mutableListOf<ClusterConfig>()
     var onChange: suspend (ClusterConfig) -> Unit = {}
@@ -104,6 +108,7 @@ internal class RiggedNode(private val fake: FakeRaftNode) : RaftNode by fake {
 
     override suspend fun changeMembership(target: ClusterConfig): ClusterConfig {
         attempts += target
+        if (fake.role.value !is RaftRole.Leader) throw NotLeaderException()
         onChange(target)
         fake.setMembership(target)
         return target
@@ -154,11 +159,17 @@ internal fun TestScope.silentPeer(seam: Seam, seed: Long): NodeId {
 
 /** [silentPeer], but one that answers heartbeats, so the host never loses it while its seam is open. */
 internal fun TestScope.livePeer(seam: Seam, seed: Long): NodeId {
+    liveBoard(seam, seed)
+    return NodeId(seam.selfId.value)
+}
+
+/** [livePeer], for a test that goes on writing to its presence board. */
+internal fun TestScope.liveBoard(seam: Seam, seed: Long): GamePresence {
     val mux = MuxSeam(seam, backgroundScope)
     val presence = boardPeer(mux, seed)
     backgroundScope.answerHeartbeatPings(mux.channel(HEARTBEAT_CHANNEL), presence)
     presence.declarePresent()
-    return NodeId(seam.selfId.value)
+    return presence
 }
 
 /** A peer that asks for a place in the gallery, not a seat. */
