@@ -12,7 +12,35 @@ package us.tractat.kuilt.core
 public fun Throwable.describeForLog(): String {
     val type = this::class.simpleName ?: "an unnamed exception"
     val text = message ?: return type
-    return "$type: ${text.start().escaped()}${if (text.length > MOST_CHARS) "… (${text.length} characters)" else ""}"
+    return "$type: ${text.describeForLog()}"
+}
+
+/** A peer's own text as one log line can hold it: its start, with control characters escaped, and its length if it was cut. */
+@CoreInternalApi
+public fun String.describeForLog(): String =
+    start().escaped() + if (length > MOST_CHARS) "… ($length characters)" else ""
+
+/**
+ * This throwable's stack trace, with every message in it as [describeForLog] writes it. Use this where the
+ * trace is worth keeping and a peer's text may be in a message, such as when the application's own code throws
+ * on a peer's arguments. Attaching the throwable to the line prints those messages whole (#4651).
+ */
+@CoreInternalApi
+public fun Throwable.describeTraceForLog(): String =
+    messages()
+        .filter { it.describeForLog() != it }
+        .sortedByDescending { it.length } // a message often quotes its cause's, which must not be cut out of it first
+        .fold(stackTraceToString()) { trace, message -> trace.replace(message, message.describeForLog()) }
+
+/** The messages of this throwable, its causes and everything suppressed, however they are linked. */
+private fun Throwable.messages(): Set<String> {
+    val seen = mutableSetOf<Throwable>()
+    val waiting = ArrayDeque(listOf(this))
+    while (waiting.isNotEmpty()) {
+        val next = waiting.removeFirst()
+        if (seen.add(next)) waiting += listOfNotNull(next.cause) + next.suppressedExceptions
+    }
+    return seen.mapNotNullTo(mutableSetOf()) { it.message }
 }
 
 /** Never ends between the two halves of a surrogate pair. */

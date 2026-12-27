@@ -19,6 +19,7 @@ kotlin {
     // `current` and `publish`, which :kuilt-quilter gates behind @QuilterInternalApi.
     compilerOptions {
         optIn.add("us.tractat.kuilt.quilter.QuilterInternalApi")
+        optIn.add("us.tractat.kuilt.core.CoreInternalApi") // describeTraceForLog
     }
     sourceSets {
         commonMain.dependencies {
@@ -49,7 +50,8 @@ kotlin {
             implementation(libs.ktor.client.websockets)
             implementation(libs.ktor.serverNetty)
             implementation(libs.ktor.serverWebsockets)
-            runtimeOnly(libs.logback)
+            // On the compile classpath for WarpNodeExecutorFailureLogTest, which reads the log through a ListAppender.
+            implementation(libs.logback)
         }
         androidUnitTest.dependencies {
             runtimeOnly(libs.logback)

@@ -125,7 +125,9 @@ public final class us/tractat/kuilt/core/DerivedIdScope$PerRoom : us/tractat/kui
 }
 
 public final class us/tractat/kuilt/core/DescribeForLogKt {
+	public static final fun describeForLog (Ljava/lang/String;)Ljava/lang/String;
 	public static final fun describeForLog (Ljava/lang/Throwable;)Ljava/lang/String;
+	public static final fun describeTraceForLog (Ljava/lang/Throwable;)Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/core/FabricAvailability {

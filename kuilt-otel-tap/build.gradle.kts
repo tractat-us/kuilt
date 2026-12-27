@@ -7,6 +7,8 @@ plugins {
 }
 
 kotlin {
+    compilerOptions { optIn.add("us.tractat.kuilt.core.CoreInternalApi") } // describeForLog
+
     sourceSets {
         commonMain.dependencies {
             // The tap's public surface returns Loom/Seam types and the exporter's

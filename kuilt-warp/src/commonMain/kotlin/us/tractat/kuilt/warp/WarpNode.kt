@@ -34,6 +34,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.describeTraceForLog
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.EphemeralMap
 import us.tractat.kuilt.crdt.EphemeralMapTracker
@@ -1274,7 +1275,7 @@ public class WarpNode(
                 if (execute) {
                     runCatchingCancellable { doExecute(taskId, kind) }
                         .onFailure { e ->
-                            logger.warn(e) { "WarpNode($selfId): executor failed for $taskId — unclaiming" }
+                            logger.warn { "WarpNode($selfId): executor failed for $taskId — unclaiming\n${e.describeTraceForLog()}" }
                             lock.withLock { claimed.remove(taskId) }
                         }
                 }
@@ -1315,7 +1316,7 @@ public class WarpNode(
         ownScope.launch {
             runCatchingCancellable { doExecute(taskId, kind) }
                 .onFailure { e ->
-                    logger.warn(e) { "WarpNode($selfId): executor failed for $taskId — unclaiming" }
+                    logger.warn { "WarpNode($selfId): executor failed for $taskId — unclaiming\n${e.describeTraceForLog()}" }
                     lock.withLock { claimed.remove(taskId) }
                 }
         }
@@ -1623,7 +1624,7 @@ public class WarpNode(
                 removeFromQueue(taskId, CoordinationKind.Coordinated)
                 lock.withLock { _executions = _executions.piece(_executions.inc(replica).delta) }
             }.onFailure { e ->
-                logger.warn(e) { "WarpNode($selfId): coordinatedExecutor failed for $taskId — resetting" }
+                logger.warn { "WarpNode($selfId): coordinatedExecutor failed for $taskId — resetting\n${e.describeTraceForLog()}" }
                 lock.withLock { coordinatedApplied.remove(taskId) }
             }
         }
