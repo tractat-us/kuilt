@@ -10,7 +10,10 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
+import io.ktor.util.AttributeKey
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.identity.DeviceProof
@@ -66,8 +69,11 @@ public object KtorDeviceProof {
      * one back, and a browser cannot read an upgrade's response headers. An app that lets in only
      * devices it knows answers `{ false }`.
      *
-     * Revocation is read at the upgrade. A link that is up when its key is revoked stays up; closing
-     * it is the app's call.
+     * Revocation is read once, at the call's first read of its proof with this [gate] and [clock].
+     * That is this extractor's own read, unless the app's gate called [deviceProof] before it. An app
+     * whose gate reads the proof and then waits before upgrading does not hear a revocation that
+     * lands in the wait. A link that is up when its key is revoked stays up; closing it is the app's
+     * call.
      *
      * @param gate the server's gate; pass its `revocations` the same list its rooms use
      *   (`HostAdmission.revocations`).
@@ -140,8 +146,8 @@ public object KtorDeviceProof {
      * A statement in the frame this build cannot decode is left out of the judgement, not refused:
      * it may be news the gate need not read.
      *
-     * The persona is proved for this link at its upgrade, as a pass is; a revocation heard later
-     * leaves the link up. `ProtocolVersion` gates nothing here: a hub link speaks no room admission
+     * The persona is proved for this link when its frame is judged; a revocation heard later leaves
+     * the link up. `ProtocolVersion` gates nothing here: a hub link speaks no room admission
      * protocol, and the only version on it is the mesh wire's own.
      *
      * @param gate the server's gate; its `personas` are the graphs a persona is judged against.
@@ -274,8 +280,23 @@ public fun Route.deviceProofNonce(gate: DeviceProofGate, path: String = KtorDevi
  *
  * The proof is checked for the path this call was made on, with no query. A verdict other than
  * [DeviceProofVerdict.Proven] means the call carries no proven key; [refusalStatus] is the status a
- * plain request answers with then. A [DeviceProofVerdict.Proven] key spends its nonce, so a second
- * call with the same query is [DeviceProofVerdict.Replayed].
+ * plain request answers with then.
+ *
+ * **Every read of one call gives the first verdict** (#4223). So an app's own gate may read the proof
+ * before the upgrade, and [KtorDeviceProof.principal] read it again to attest the link. Reads that
+ * overlap agree too: the later one waits for the first. The verdict is the first read's in full, its
+ * pass included, so a pass that is revoked or runs out while the call lasts does not change it.
+ *
+ * **It is one call's verdict, for one question.** A [DeviceProofVerdict.Proven] key spends its nonce,
+ * so the same query on another call is [DeviceProofVerdict.Replayed]. A read of this call with another
+ * [gate] or [clock], or after the call's path is rewritten, asks something the first verdict does not
+ * say, so it is judged afresh. Once the nonce is spent such a read is never
+ * [DeviceProofVerdict.Proven]: it is [DeviceProofVerdict.Replayed], or the refusal of an earlier check,
+ * such as [DeviceProofVerdict.WrongAudience]. Give every reader of a call the same gate and clock.
+ *
+ * **A first read that does not finish leaves no verdict.** When it is cancelled, or throws, after it
+ * has spent the nonce, later reads of the call are [DeviceProofVerdict.Replayed]. They are refused,
+ * never let in, and the device dials again with a fresh proof.
  *
  * **A pass that does not decode is [DeviceProofVerdict.Malformed]**, not a missing one. Reading it
  * as absent would let the request through as a newcomer with a credential it presented that nobody
@@ -285,16 +306,50 @@ public fun Route.deviceProofNonce(gate: DeviceProofGate, path: String = KtorDevi
  * @param clock the wall clock a pass is checked against; [Clock.System] unless a test drives it.
  */
 public suspend fun ApplicationCall.deviceProof(gate: DeviceProofGate, clock: Clock = Clock.System): DeviceProofVerdict? {
-    val query = request.queryParameters
-    val proofs = query.getAll(PROOF_QUERY_PARAM) ?: return null
-    val passes = query.getAll(PASS_QUERY_PARAM).orEmpty()
-    if (proofs.size != 1 || passes.size > 1) return DeviceProofVerdict.Malformed
-    val proof = decodeWire(proofs.single()) ?: return DeviceProofVerdict.Malformed
-    val pass = when (val written = passes.singleOrNull()) {
-        null -> null
-        else -> decodeWire(written)?.let(Grant::decode) ?: return DeviceProofVerdict.Malformed
+    // Ktor's call attributes are a plain HashMap, and `request.path()` reads them too, so two reads of
+    // one call on two threads take turns here. Nothing inside suspends.
+    val (verdicts, question) = synchronized(attributes) {
+        val query = request.queryParameters
+        val proofs = query.getAll(PROOF_QUERY_PARAM) ?: return null
+        val passes = query.getAll(PASS_QUERY_PARAM).orEmpty()
+        attributes.computeIfAbsent(PROOF_VERDICTS, ::ProofVerdicts) to ProofQuestion(gate, clock, proofs, passes, request.path())
     }
-    return gate.verify(proof, pass, request.path(), clock.now().toEpochMilliseconds())
+    return verdicts.on(question)
+}
+
+private val PROOF_VERDICTS = AttributeKey<ProofVerdicts>("kuilt-device-proof-verdicts")
+
+/**
+ * The first verdict on each question asked of one call's proof, kept in the call's attributes.
+ *
+ * The lock is held while a question is judged, so a read that overlaps the first waits for its
+ * verdict rather than finding the nonce spent. A first read that is cancelled or throws after the
+ * spend leaves no verdict, and the next read is [DeviceProofVerdict.Replayed]: refused, never let in.
+ */
+private class ProofVerdicts {
+    private val lock = Mutex()
+    private val first = mutableMapOf<ProofQuestion, DeviceProofVerdict>()
+
+    suspend fun on(question: ProofQuestion): DeviceProofVerdict = lock.withLock { first.getOrPut(question) { question.judge() } }
+}
+
+/** Everything a verdict depends on, so a kept verdict can answer no other question. */
+private data class ProofQuestion(
+    val gate: DeviceProofGate,
+    val clock: Clock,
+    val proofs: List<String>,
+    val passes: List<String>,
+    val path: String,
+) {
+    suspend fun judge(): DeviceProofVerdict {
+        if (proofs.size != 1 || passes.size > 1) return DeviceProofVerdict.Malformed
+        val proof = decodeWire(proofs.single()) ?: return DeviceProofVerdict.Malformed
+        val pass = when (val written = passes.singleOrNull()) {
+            null -> null
+            else -> decodeWire(written)?.let(Grant::decode) ?: return DeviceProofVerdict.Malformed
+        }
+        return gate.verify(proof, pass, path, clock.now().toEpochMilliseconds())
+    }
 }
 
 /**

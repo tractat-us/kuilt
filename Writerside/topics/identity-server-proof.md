@@ -86,6 +86,10 @@ get(BOARD_PATH) {
 A `null` verdict means the request carried no proof at all, so look for
 another credential.
 
+You can ask more than once. Every read of one request with the same gate and
+the same clock gives the first verdict, so your own check and the hub can both
+read one proof. The same proof on another request is refused as `Replayed`.
+
 ## The gate, without Ktor {id="gate"}
 
 The gate itself lives in `:kuilt-identity` and needs no web framework. Build
@@ -209,8 +213,10 @@ persona's. Without it, a room's peer ids stay self-chosen.
   and the dial to the same instance.
 - **A restart forgets every nonce handed out.** The device fetches another,
   which is what it does for an unknown nonce anyway.
-- **Revocation is read at the upgrade.** A link that is up when its key is
-  revoked stays up. Closing it is your app's call.
+- **Revocation is read once, at a request's first read of its proof.** That is
+  the upgrade, unless your own check read the proof earlier. A pass revoked
+  after that read still counts as good for that request. A link that is up when
+  its key is revoked stays up. Closing it is your app's call.
 - **A proxy that logs URLs logs a proof the server has already spent.** The
   pass beside it is not a secret either, since it is useless without the key.
 

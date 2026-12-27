@@ -430,6 +430,10 @@ get(BOARD_PATH) {
 }
 ```
 
+Your own gate can read the proof before the upgrade and the hub read it again: every read of one
+call gives the first verdict, as long as both use the same `DeviceProofGate` and the same clock. Do
+not carry a verdict from one to the other by hand. The same proof on another call is `Replayed`.
+
 The extractor attests a key whose pass is `GrantVerdict.Valid`, a device the server knows. Every
 other proven key is a newcomer, a revoked one included, and `newcomer` decides it: admit or refuse,
 with no pass promised, since a hub link has no `Welcome` to carry one back. An app that lets in only
