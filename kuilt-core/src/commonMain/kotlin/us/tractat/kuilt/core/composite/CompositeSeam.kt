@@ -47,6 +47,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.flushAll
 import us.tractat.kuilt.core.flushBelow
 import us.tractat.kuilt.core.internal.NO_PLY
@@ -285,7 +286,7 @@ internal class CompositeSeam(
      * but the two getters that [listsLocked] names. Unlike [publishCapability] / [publishPeers] there is no mirrored field
      * to read instead and no writer to serialise: this is a pull, evaluated on demand, with no
      * [StateFlow] whose trigger could be lost. (Which is also why it reads the seam's live `state`
-     * rather than [PlyHandle.woven] — the mirror exists to give those folds a trigger, and this fold
+     * rather than [PlyHandle.state] — the mirror exists to give those folds a trigger, and this fold
      * needs none.)
      */
     override val maxPayloadBytes: Int?
@@ -303,7 +304,7 @@ internal class CompositeSeam(
     // — before the first recomputeCapability() no ply has been consulted, so a confident verdict here would
     // be a fabrication for the whole pre-recompute window (#1712).
     private val _capability = MutableStateFlow(
-        leastOf(emptyList(), FabricAvailability.Unknown("composite capability not yet computed")),
+        leastOf(emptyList(), FabricAvailability.Unknown("composite capability not yet computed"), Claim.No(NO_PLY)),
     )
     override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
 
@@ -348,7 +349,7 @@ internal class CompositeSeam(
      * One live ply, and the complete set of inputs the [capability] rollup and the [peers] fold read —
      * nothing either fold reads lives anywhere else.
      *
-     * [woven], [capability] and [transportPeers] are **mirrored**: the values this ply's own pumps last
+     * [state], [capability] and [transportPeers] are **mirrored**: the values this ply's own pumps last
      * *delivered*, never a live re-read of [seam]. All three are guarded by [lock] and written only by this
      * ply's pumps in [attachPly]. [roles] is captured **once at attach** and immutable thereafter — a ply's
      * medium does not change under it, so its Loom's roles are static by contract and there is nothing to
@@ -362,7 +363,7 @@ internal class CompositeSeam(
         val seam: Seam,
         val job: Job,
         val roles: Set<TransportRole>,
-        var woven: Boolean,
+        var state: SeamState,
         var capability: TransportCapability,
         var transportPeers: Set<PeerId>,
         /** Where this ply's link writers run. */
@@ -707,7 +708,7 @@ internal class CompositeSeam(
         // emits once — `oldState == null`), so a seed that goes stale between this read and the
         // registration is superseded either way, and the seeded window is a *pending* delivery, never a
         // swallowed one.
-        val seedWoven = seam.state.value is SeamState.Woven
+        val seedState = seam.state.value
         val seedCapability = seam.capability.value
         val seedTransportPeers = seam.peers.value
         lock.withLock {
@@ -717,7 +718,7 @@ internal class CompositeSeam(
                 job = job,
                 // Captured once — static by contract, so no pump mirrors this and nothing re-reads it.
                 roles = roles,
-                woven = seedWoven,
+                state = seedState,
                 capability = seedCapability,
                 transportPeers = seedTransportPeers,
                 scope = plyScope,
@@ -736,7 +737,7 @@ internal class CompositeSeam(
             .pumpIn(plyScope, plyPumpFailure(id), "composite-ply-state[${id.value}]") { s ->
                 // Mirror what THIS pump observed onto the handle BEFORE requesting the fold, so the fold
                 // never reads state no trigger announced — see [publishCapability].
-                lock.withLock { live[id]?.woven = s is SeamState.Woven }
+                lock.withLock { live[id]?.state = s }
                 _plies.update { it + (id to s) }
                 // A ply that comes up may take a hello that it refused, or lost, before (#535). Queued, so nothing here
                 // waits for the ply.
@@ -910,7 +911,7 @@ internal class CompositeSeam(
      * goes through [recomputeCapability].
      *
      * ### The fold reads the HANDLES, never anything live (#1712)
-     * Every input folded here comes off the [PlyHandle] and nowhere else. [PlyHandle.woven] and
+     * Every input folded here comes off the [PlyHandle] and nowhere else. [PlyHandle.state] and
      * [PlyHandle.capability] are the values that ply's own pump last **delivered**, mirrored onto the
      * handle under [lock] before the pump requested the recompute; [PlyHandle.roles] was captured at attach
      * and cannot change. The fold must never re-read `seam.state.value` / `seam.capability.value`, and the
@@ -959,16 +960,17 @@ internal class CompositeSeam(
         // Loom value is the static pre-connect claim, and folding it would launder an observer-less ply's
         // claim into a confident live verdict. No foreign call and no live StateFlow read happens here, so
         // the whole snapshot is taken under the lock with nothing left to hoist out of it.
-        val (roles, plies) = lock.withLock {
-            val woven = live.values.filter { it.woven }
-            woven.flatMap { it.roles }.toSet() to woven.map { it.capability }
+        val (woven, asked) = lock.withLock {
+            val woven = live.values.filter { it.state is SeamState.Woven }.map { it.capability.copy(roles = it.roles) }
+            // Every ply that a [flush] asks, so one that is still `Weaving` counts here.
+            woven to live.values.filter { it.state !is SeamState.Torn }.map { it.capability.confirmsFlush }
         }
-        val availability = plies.map { it.availability }.best(
+        val availability = woven.map { it.availability }.best(
             unknown = "no ply available; some unknown",
             // Reached with no ply woven, and with plies woven that all say Unavailable (#1712).
             none = "no woven ply reports an available path",
         )
-        _capability.value = leastOf(plies, availability, roles)
+        _capability.value = leastOf(woven, availability, confirmsFlush = asked.least(NO_PLY))
     }
 
     // Any-live ⇒ Woven; otherwise Weaving. A fully-degraded composite — empty OR every ply currently
@@ -1157,9 +1159,9 @@ internal class CompositeSeam(
      * Fixed in [collapseAndTear], which explains why the naive `_peers.value = setOf(selfId)` races this
      * writer.
      *
-     * Adding `handle.woven` to [reachablePeersLocked]'s predicate looks like a further hardening and **is
-     * not**: the pump that mirrors [PlyHandle.woven] requests only a *capability* recompute, never a peers
-     * one, so `woven` would become an input to that fold with no trigger — a fresh instance of the
+     * Adding `handle.state` to [reachablePeersLocked]'s predicate looks like a further hardening and **is
+     * not**: the pump that mirrors [PlyHandle.state] requests only a *capability* recompute, never a peers
+     * one, so `state` would become an input to that fold with no trigger — a fresh instance of the
      * lost-trigger defect above (a ply reaching `Woven` after its peers were mirrored would stay
      * stale-*exclusive*, permanently). Taking it safely means also requesting a peers recompute from the
      * state pump, which is a behaviour change this fold's tests do not cover. The contract obligation is the
@@ -1635,12 +1637,12 @@ internal class CompositeSeam(
 private fun leastOf(
     plies: List<TransportCapability>,
     availability: FabricAvailability,
-    roles: Set<TransportRole> = emptySet(),
+    confirmsFlush: Claim,
 ): TransportCapability = TransportCapability(
-    roles = roles,
+    roles = plies.flatMap { it.roles }.toSet(),
     availability = availability,
     encrypted = plies.map { it.encrypted }.least(NO_PLY),
-    confirmsFlush = plies.map { it.confirmsFlush }.least(NO_PLY),
+    confirmsFlush = confirmsFlush,
     watchesPath = plies.map { it.watchesPath }.least(NO_PLY),
     reach = Reach.DIRECT,
 )

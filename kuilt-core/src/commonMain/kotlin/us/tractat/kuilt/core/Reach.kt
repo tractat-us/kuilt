@@ -2,10 +2,13 @@ package us.tractat.kuilt.core
 
 /** How a seam's frames get to the peers it lists, nearest first. A seam over several says the furthest of theirs. */
 public enum class Reach {
-    /** Each peer has a link of its own, and [Seam.broadcast] and [Seam.sendTo] reach the same peers. */
+    /** This end has a link to each peer it lists, and [Seam.broadcast] and [Seam.sendTo] reach the same peers. */
     DIRECT,
 
-    /** Some frames go through another peer, which must be up for them to arrive. */
+    /**
+     * The session has peers with no link between them, as the spokes of a hub are. What one sends another goes
+     * through a third, which must be up for it to arrive.
+     */
     ROUTED,
 
     /**

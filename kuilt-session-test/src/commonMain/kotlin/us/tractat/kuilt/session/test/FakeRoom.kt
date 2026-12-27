@@ -177,7 +177,7 @@ public class FakeRoom(
             roles = emptySet(),
             availability = _localFabric.value,
             encrypted = Claim.No("a fake room carries nothing"),
-            confirmsFlush = Claim.No("a fake room carries nothing"),
+            confirmsFlush = Claim.Yes,
             watchesPath = Claim.No("a fake room carries nothing"),
             reach = Reach.DIRECT,
         ),

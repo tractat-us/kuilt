@@ -561,8 +561,8 @@ internal fun nearbyCapability(
 ): TransportCapability = TransportCapability(
     roles = roles,
     availability = availability,
-    // Nearby Connections encrypts every connection.
-    encrypted = Claim.Yes,
+    // A listener hears nothing useful, but kuilt accepts every connection without comparing its token.
+    encrypted = Claim.No("Nearby encrypts, but nothing here checks who is at the far end"),
     confirmsFlush = Claim.No("Nearby does not say whether a disconnect throws away what it has taken"),
     watchesPath = watchesPath,
     reach = Reach.DIRECT,

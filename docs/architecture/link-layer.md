@@ -66,7 +66,7 @@ and neither has a default, so a seam over another seam cannot forget to pass it 
 | Field | Says | Took the place of |
 |---|---|---|
 | `encrypted`, `confirmsFlush`, `watchesPath` | the least that any link claims | nothing yet. `SeamCapabilities` still has `securesTransport` and `reportsLiveCapability`. |
-| `reach` | `DIRECT`; `ROUTED`, where some frames go through another peer; or `FLOODED`, where a broadcast also gets further than a `sendTo` | `Seam.relaysBroadcasts` and its source scan |
+| `reach` | `DIRECT`; `ROUTED`, where some peers have no link to each other, so a third passes frames on; or `FLOODED`, where a broadcast also gets further than a `sendTo` | `Seam.relaysBroadcasts` and its source scan |
 
 A loom's claims are a floor: it says yes only where every seam it weaves will, once that seam has a link.
 `SeamCapabilities` and `capabilityGaps()`, which only tests can read, still say some of it again. No real seam in the

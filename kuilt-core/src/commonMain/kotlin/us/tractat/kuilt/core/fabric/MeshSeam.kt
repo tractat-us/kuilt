@@ -870,7 +870,7 @@ private class MeshSeam(
     private fun leastOf(live: Collection<Link>): TransportCapability = TransportCapability(
         roles = emptySet(),
         availability = FabricAvailability.Unknown("no live path observer on this fabric"),
-        encrypted = live.map { it.conn.traits.encrypted }.least(none = "no link yet"),
+        encrypted = live.map { it.conn.traits.encrypted }.least(none = "there is no link"),
         confirmsFlush = Claim.No("a mesh does not wait for what its links still hold"),
         watchesPath = Claim.No("a mesh does not follow its links' paths"),
         reach = Reach.DIRECT,
@@ -1485,6 +1485,7 @@ private class MeshSeam(
             draining.values.forEach { it.bound.cancel() }
             draining.clear()
             _peers.value = setOf(selfId)
+            _capability.value = leastOf(emptyList())
             _attestedPrincipals.value = emptyMap()
             // Latch Torn LAST in this section so the collapsed roster is published before Torn.
             stateGate.tear(reason)

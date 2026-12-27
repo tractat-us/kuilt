@@ -75,12 +75,13 @@ class SeamClaimsTest {
         assertEquals(setOf(PeerId("self"), PeerId("peer-0")), seam.peers.value, "rig: the plain link is gone")
         assertEquals(Claim.Yes, seam.capability.value.encrypted)
         seam.close()
+        assertEquals(Claim.No("there is no link"), seam.capability.value.encrypted, "a closed mesh has no link")
     }
 
     @Test
     fun aMeshWithNoLinkClaimsNothing() = scenario {
         val seam = hubMesh(PeerId("self"), emptyList(), UnconfinedTestDispatcher(testScheduler), random = Random(0))
-        assertEquals(Claim.No("no link yet"), seam.capability.value.encrypted)
+        assertEquals(Claim.No("there is no link"), seam.capability.value.encrypted)
         seam.close()
     }
 

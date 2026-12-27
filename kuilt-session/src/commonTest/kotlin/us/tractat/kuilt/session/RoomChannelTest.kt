@@ -79,7 +79,7 @@ class RoomChannelTest {
     }
 
     @Test
-    fun `a channel says whether the room's fabric relays`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a channel is routed by the host unless the room's fabric floods`() = runTest(UnconfinedTestDispatcher()) {
         for (reach in Reach.entries) {
             val loom = loom()
             val fabric = object : Loom by loom {
@@ -92,7 +92,7 @@ class RoomChannelTest {
             }
             val host = factory(fabric, backgroundScope)
                 .host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
-            assertEquals(reach, host.channel("data").capability.value.reach)
+            assertEquals(maxOf(reach, Reach.ROUTED), host.channel("data").capability.value.reach)
             host.leave()
         }
     }
@@ -112,9 +112,9 @@ class RoomChannelTest {
         val host = factory(fabric, backgroundScope)
             .host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val channel = host.channel("data")
-        assertEquals(says.value, channel.capability.value)
+        assertEquals(says.value.availability, channel.capability.value.availability)
         says.value = testCapability(availability = FabricAvailability.Unavailable("radio off"))
-        assertEquals(says.value, channel.capability.value)
+        assertEquals(says.value.availability, channel.capability.value.availability)
         host.leave()
     }
 
