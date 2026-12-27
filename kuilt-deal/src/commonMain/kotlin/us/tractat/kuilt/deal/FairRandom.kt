@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamCollapsedException
+import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.raceCollapse
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.deal.FairRandom")
@@ -175,7 +176,7 @@ public class FairRandom(
                     // neither our own cancel nor a callee-minted one can reach this arm at all.
                     // The explicit rethrow arm above it says the same thing a second time.
                     //
-                    // Interpolated, not attached: a malformed frame from a peer is routine on an
+                    // Described, not attached: a malformed frame from a peer is routine on an
                     // open fabric, its type and message are the whole diagnosis, and the trace
                     // under it is the same CBOR framework frames every time (the WarpOtlpBridge /
                     // HeddleControlPlane convention).
@@ -295,7 +296,7 @@ public class FairRandom(
     private fun malformedFrame(self: PeerId, sender: PeerId, refusal: Throwable): String =
         "[fairRandom:${self.value}] dropping a malformed frame from peer '${sender.value}' — it " +
             "contributes nothing to this round, so that peer is indistinguishable from one that " +
-            "withheld its reveal. Refusal: $refusal"
+            "withheld its reveal. Refusal: ${refusal.describeForLog()}"
 
     private fun verifyCommitment(peer: PeerId, secret: ByteArray, nonce: ByteArray, expectedHash: ByteArray) {
         val actualHash = commitment(secret, nonce)

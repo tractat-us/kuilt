@@ -80,6 +80,9 @@ public final class us/tractat/kuilt/core/CloseReason$Unreachable : us/tractat/ku
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface annotation class us/tractat/kuilt/core/CoreInternalApi : java/lang/annotation/Annotation {
+}
+
 public final class us/tractat/kuilt/core/DeliveryPolicy {
 	public static final field Companion Lus/tractat/kuilt/core/DeliveryPolicy$Companion;
 	public static final field DEFAULT_CAPACITY I
@@ -119,6 +122,10 @@ public final class us/tractat/kuilt/core/DerivedIdScope$PerRoom : us/tractat/kui
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/DescribeForLogKt {
+	public static final fun describeForLog (Ljava/lang/Throwable;)Ljava/lang/String;
 }
 
 public abstract interface class us/tractat/kuilt/core/FabricAvailability {

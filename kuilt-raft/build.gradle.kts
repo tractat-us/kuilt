@@ -4,6 +4,8 @@ plugins {
 }
 
 kotlin {
+    compilerOptions { optIn.add("us.tractat.kuilt.core.CoreInternalApi") }
+
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))
@@ -24,8 +26,9 @@ kotlin {
         }
         jvmTest.dependencies {
             // Prints the module's log lines for whoever reads the test output. Without it they go to
-            // SLF4J's no-op logger, and the tests run the same (#3765).
-            runtimeOnly(libs.logback)
+            // SLF4J's no-op logger, and the tests run the same (#3765). On the compile classpath because
+            // UndecodableFrameLogTest reads the lines through a ListAppender.
+            implementation(libs.logback)
         }
         androidUnitTest.dependencies {
             // As in jvmTest, for testDebugUnitTest (release runs none, #4132).

@@ -28,6 +28,7 @@ import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.checkNoRealTimeUnderTestDispatcher
 import us.tractat.kuilt.core.checkNotUnderTestDispatcher
+import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.crdt.Patch
@@ -1772,7 +1773,7 @@ public class Quilter<S : Quilted<S>>(
         // `fullStateRequest`, and silence is then the *only* symptom of a mixed-version rollout
         // (#2006) — every send site in this file already logs its failure; so does this one.
         val msg = runCatchingCancellable { swatch.decode(binaryFormat, messageSerializer) }
-            .onFailure { failure -> logger.debug { "undecodable frame from $sender dropped: $failure" } }
+            .onFailure { failure -> logger.debug { "undecodable frame from $sender dropped: ${failure.describeForLog()}" } }
             .getOrNull() ?: return@section
         when (msg) {
             is QuiltMessage.Delta -> onDelta(sender, msg)
