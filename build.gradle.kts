@@ -10118,7 +10118,13 @@ val verifyTestResultParity by tasks.registering {
     // checks its own row count. Its `sixRulesModelCheck` (#4097) runs one jvmTest class under its own
     // timeout, and the class is in jvmTest's source set, not commonTest's. So is
     // `deviceProofGateConstruction`'s (#4132), the one task that takes every module's ABI dumps.
-    val singleSuiteRuns = setOf("iosSimulatorArm64RealKeychainTest", "sixRulesModelCheck", "deviceProofGateConstruction")
+    // `:kuilt-heddle-coroutines`' `fairSharePoolLincheck` (#3995) also runs one jvmTest class.
+    val singleSuiteRuns = setOf(
+        "iosSimulatorArm64RealKeychainTest",
+        "sixRulesModelCheck",
+        "deviceProofGateConstruction",
+        "fairSharePoolLincheck",
+    )
     val ci = providers.environmentVariable("CI")
     val askedForByName = gradle.startParameter.taskNames.any { it.substringAfterLast(':') == name }
     doLast {
