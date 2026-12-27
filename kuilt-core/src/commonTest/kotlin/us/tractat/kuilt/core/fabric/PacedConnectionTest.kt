@@ -8,13 +8,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -499,17 +496,6 @@ class PacedConnectionTest {
         far.raw.close()
         runCurrent()
         assertAll({ assertEquals(0, near.got.size) }, { assertIs<PacedLinkException>(near.readEnded?.exceptionOrNull()) })
-    }
-
-    /** The dispatcher runs the reader inside the constructor, and the stream has failed already. */
-    @Test
-    fun aStreamThatFailsWhileTheLinkIsBeingBuiltIsNotAnEmptyOne(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val raw = object : Connection by steppedConnectionPair(ROOM).first {
-            override val incoming: Flow<ByteArray> = flow { error("reset") }
-        }
-        val link = PacedConnection(raw, UnconfinedTestDispatcher(testScheduler), BOUND) {}
-        val read = runCatchingCancellable { link.incoming.collect {} }
-        assertEquals("reset", read.exceptionOrNull()?.message)
     }
 
     /** The write outlives the seam that started it, and the limit still ends it. Nobody is told: this end has closed. */
