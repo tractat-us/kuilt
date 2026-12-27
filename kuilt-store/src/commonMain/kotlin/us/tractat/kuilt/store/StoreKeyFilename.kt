@@ -160,8 +160,13 @@ internal fun decodeStoreKeyName(filename: String): String {
     return bytes.utf8ToStringOrThrow(length, filename)
 }
 
-/** @see encodeStoreKeyName for why this is an [IllegalArgumentException] and not the stdlib's type. */
-private fun String.toUtf8OrThrow(): ByteArray =
+/**
+ * The one rule for which names are allowed. [StoreKey] applies it at construction, and
+ * [encodeStoreKeyName] goes through it again, which for a [StoreKey]'s name never throws.
+ *
+ * @see encodeStoreKeyName for why this is an [IllegalArgumentException] and not the stdlib's type.
+ */
+internal fun String.toUtf8OrThrow(): ByteArray =
     try {
         encodeToByteArray(throwOnInvalidSequence = true)
     } catch (malformed: CharacterCodingException) {
