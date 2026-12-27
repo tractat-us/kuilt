@@ -44,8 +44,8 @@ import java.util.concurrent.TimeoutException
  *   the same timed guest executor as every invocation, bounded by
  *   [WasmSandboxConfig.executionTimeout]; a CPU-bomb `(start)` is interrupted and surfaces as a
  *   terminal [WasmLoadException] naming the exceeded budget, never a hung `load()`.
- * - *Total load-failure containment* — **every** [ChicoryException] is converted to a
- *   [WasmLoadException]: build-time validation / trapping-`(start)` failures, a module that
+ * - *Total load-failure containment* — **every** exception from the parser, whatever its type, and
+ *   every [ChicoryException] after it is converted to a [WasmLoadException]: build-time validation / trapping-`(start)` failures, a module that
  *   exports no memory, and a missing `warp_alloc`/`warp_run` ABI export (Chicory's
  *   `InvalidException`). A raw `ChicoryException` is **not** a [WasmException], so any that
  *   escaped `load` would bypass the executor's terminal-error handling and trigger an
@@ -173,10 +173,19 @@ public class ChicoryWasmRuntime(
         guestWorker.close()
     }
 
+    /**
+     * Parses [bytes], converting **every** exception into a terminal [WasmLoadException]. The catch is
+     * wider than [ChicoryException] because Chicory's parser also fails with the JDK's own types: a
+     * section size of 2^31 makes it set a negative buffer position, an [IllegalArgumentException]
+     * (#3035). The bytes are the parser's only input, so any exception from it is about the bytes and
+     * a retry cannot help. An [Error] is about this process, and still propagates.
+     */
     private fun parseModule(bytes: ByteArray): WasmModule =
         try {
             Parser.parse(bytes)
-        } catch (e: ChicoryException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             throw WasmLoadException("malformed WASM module: ${e.message}", e)
         }
 

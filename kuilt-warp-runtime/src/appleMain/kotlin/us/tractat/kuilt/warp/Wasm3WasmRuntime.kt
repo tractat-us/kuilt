@@ -127,6 +127,8 @@ public class Wasm3WasmRuntime(
      * is still standalone, and frees the runtime if one was created.
      */
     private fun loadLocked(bytes: ByteArray): Op {
+        // An empty array has no first element for parseModule to take the address of.
+        if (bytes.isEmpty()) throw WasmLoadException("malformed WASM module: no bytes")
         val pinnedBytes = bytes.pin()
 
         val module = try {
