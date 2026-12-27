@@ -397,6 +397,9 @@ internal class SeamElectionLobby(
         // that has already acknowledged, and the round below agrees on whoever is still here.
         val device = factory.hostingDevice(role, actAs)
         while (true) {
+            // [host] stands still once this lobby has given its room, so a round that asks it whether this peer
+            // still leads could fail at once every time, and this would repeat it without a pause (#4443).
+            adoptMutex.withLock { checkNotAdopted() }
             // Re-check role each attempt: a lower-id peer, or a higher priority, may have appeared
             // between retries.
             if (elect(peers.value) != selfId) {
@@ -827,6 +830,9 @@ internal class SeamElectionLobby(
         }
     }
 
+    /** **Under [adoptMutex].** A lobby gives one room. */
+    private fun checkNotAdopted() = check(!adopted) { "lobby already adopted a room" }
+
     /**
      * Adopt the seam through [adopt] once the election is decided: for the host when every member has
      * acknowledged, for a member when it has read the `Commit`. Adopts at most once, and [reader] delivers
@@ -843,7 +849,7 @@ internal class SeamElectionLobby(
     private suspend fun adoptOnceDecided(adopt: suspend (reweave: suspend () -> SendOnlySeam) -> Room): Room {
         (seam.state.value as? SeamState.Torn)?.let { throw LobbyTornException(it.reason) }
         return adoptMutex.withLock {
-            check(!adopted) { "lobby already adopted a room" }
+            checkNotAdopted()
             // reweave = { seam }: the adopted mesh seam self-heals in place — a fabric that re-forms
             // Woven→Weaving→Woven on a peer drop (and redials) rather than latching Torn. Returning the
             // SAME seam lets a joiner's host-link tear run the resume path (wait for Woven, re-present
