@@ -119,8 +119,8 @@ class GuestWorkerQueueTest {
                 }
             }
             running.await()
-            val load = runCatching { runtime.load(WasmKernelFixtures.REVERSE) }
-            val task = runCatching {
+            assertFailsWith<RejectedExecutionException> { runtime.load(WasmKernelFixtures.REVERSE) }
+            assertFailsWith<RejectedExecutionException> {
                 worker.run(WEDGE_BACKSTOP) {
                     refusedTaskRan.set(true)
                     ByteArray(0)
@@ -131,8 +131,6 @@ class GuestWorkerQueueTest {
             // One thread, in order: had the refused task stayed queued, it would have run before this one.
             val next = worker.run(WEDGE_BACKSTOP) { byteArrayOf(2) }
             assertAll(
-                { assertIs<RejectedExecutionException>(load.exceptionOrNull()) },
-                { assertIs<RejectedExecutionException>(task.exceptionOrNull()) },
                 { assertContentEquals(byteArrayOf(1), otherResult, "the call in front was not interrupted") },
                 { assertContentEquals(byteArrayOf(2), next, "the worker still serves") },
                 { assertFalse(refusedTaskRan.get(), "a refused task never runs") },
@@ -166,8 +164,13 @@ class GuestWorkerQueueTest {
             }
             running.await()
             val behind = Thread {
-                outcome.set(runCatching { worker.run(WEDGE_BACKSTOP) { ByteArray(0) } }.exceptionOrNull())
-                interruptedCallerAnswered.countDown()
+                try {
+                    worker.run(WEDGE_BACKSTOP) { ByteArray(0) }
+                } catch (e: InterruptedException) {
+                    outcome.set(e)
+                } finally {
+                    interruptedCallerAnswered.countDown()
+                }
             }.apply { start() }
             queued.await()
             behind.interrupt()
