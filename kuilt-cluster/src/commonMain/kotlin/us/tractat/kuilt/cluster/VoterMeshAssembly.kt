@@ -1,7 +1,5 @@
 package us.tractat.kuilt.cluster
 
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -90,8 +88,8 @@ import kotlin.time.Duration
  *   **It must be cancellation-clean: if the dial is cancelled at any point, the close of every
  *   transport resource it opened has begun before the `CancellationException` propagates, and needs
  *   nothing further from the caller** (#2587). It may finish a moment later. Once `dial` returns,
- *   the connection is kuilt's to dispose of — a formation dial is closed by the failure teardown
- *   below, and a handshake abandoned mid-preamble is closed by the mesh itself. But kuilt's ownership
+ *   the connection is kuilt's to dispose of — [Mesh.addLink] owns it from entry, and closes it if the
+ *   handshake is abandoned. But kuilt's ownership
  *   **cannot begin before `dial` returns**: a coroutine cancelled *as* `dial` resumes takes the
  *   cancellation instead of the connection, so the continuation never yields a handle anyone here
  *   could close. Nothing weaker than a guarantee on this side of the boundary closes that hole, and
@@ -119,9 +117,9 @@ import kotlin.time.Duration
  * @param formationTimeout Hard bound on initial mesh formation — the initial dials plus awaiting the
  *   full K_M roster on every voter. A stalled handshake or a crashed voter fails formation fast rather
  *   than hanging — and on that failure this function tears down everything it started (cancels the
- *   accept-pumps, closes the partially-formed seams, and closes the dials abandoned mid-handshake, which
- *   no seam ever published and so cannot reach) before rethrowing, since the caller receives no
- *   [VoterMesh] handle to close. (Post-formation reconnection is unbounded by design.)
+ *   accept-pumps and closes the partially-formed seams) before rethrowing, since the caller receives no
+ *   [VoterMesh] handle to close. Dials abandoned mid-handshake are closed by [Mesh.addLink] itself.
+ *   (Post-formation reconnection is unbounded by design.)
  * @param backoffBase Base delay for the reconnect backoff (full jitter, per [ExponentialBackoff]).
  * @param backoffCap Cap on the reconnect backoff — a long-partitioned peer is re-dialed at most this often.
  */
@@ -168,27 +166,6 @@ internal suspend fun CoroutineScope.assembleVoterMesh(
     val meshScope = CoroutineScope(coroutineContext + Job(coroutineContext[Job]))
     val fullPeerIdSet: Set<PeerId> = ordered.map { PeerId(it.value) }.toSet()
 
-    // Formation dials this function has opened that no seam has taken ownership of YET. Joined
-    // immediately after `dial` returns and left the instant `addLink` returns, so membership means
-    // exactly "`addLink` has not returned yet" — which on the failure path below means "abandoned
-    // before any seam took ownership" (#2587).
-    //
-    // **This register is now redundant.** `Mesh.addLink` takes ownership of the conn on entry: every
-    // exit before the seam adopts the link closes it — a torn seam, a failed or cancelled preamble, an
-    // admission rejection, a refusal at the dedup lottery, and a cancellation anywhere in between. Once
-    // adopted, the conn is the seam's, and the seam close below reaches it. No suspension point
-    // separates `dial` returning from `addLink` being entered, and `withTimeout`'s `coroutineScope`
-    // joins every dial coroutine before the failure path runs, so each conn still in the register there
-    // has already been closed by `addLink`. Its close below is a second, idempotent one. Deleting the
-    // register is a separate change from the one that made it redundant.
-    //
-    // Neither boundary can be skipped by a cancellation: no suspension point separates `dial`
-    // returning from the join, or `addLink` returning from the leave, and a coroutine is only
-    // cancellable at a suspension point. The dial coroutines run concurrently (one per voter, on a
-    // production dispatcher), so the list is lock-guarded rather than resting on where they schedule.
-    val unpublishedDialsLock = reentrantLock()
-    val unpublishedDials = mutableListOf<Connection>()
-
     try {
         // (a) Persistent accept-pump per voter, from t0. Drains each voter's inbound route forever, so a
         // peer that re-dials after a drop is admitted just like an initial joiner — not merely the fixed
@@ -213,17 +190,10 @@ internal suspend fun CoroutineScope.assembleVoterMesh(
                     // Dial every higher-ranked voter once (lower id dials higher).
                     launch {
                         ordered.drop(index + 1).forEach { higher ->
-                            val conn = dial(voter, PeerId(higher.value))
-                            unpublishedDialsLock.withLock { unpublishedDials += conn }
-                            mesh.addLink(conn)
-                            // addLink returned, so the mesh has taken the conn off our hands on every
-                            // arm it has: it published the link, registered it as draining, or already
-                            // closed it itself. Deregister BY IDENTITY — a Connection is free to define
-                            // equals, and two distinct links must never be conflated into one entry.
-                            unpublishedDialsLock.withLock {
-                                val at = unpublishedDials.indexOfFirst { it === conn }
-                                if (at >= 0) unpublishedDials.removeAt(at)
-                            }
+                            // addLink owns the conn from entry and closes it on every exit before the seam
+                            // adopts it, cancellation included. Keep `dial` its direct argument: a
+                            // suspension between the two would open a gap where nobody closes the conn.
+                            mesh.addLink(dial(voter, PeerId(higher.value)))
                         }
                     }
                     launch { mesh.peers.first { it.containsAll(fullPeerIdSet) } }
@@ -284,34 +254,8 @@ internal suspend fun CoroutineScope.assembleVoterMesh(
                     // Best-effort: one seam refusing to close must not strand its siblings open.
                 }
             }
-            // And the dials no seam ever took ownership of (#2587). The loop above closes every link a
-            // seam PUBLISHED; a dial the timeout caught before `addLink` returned never got that far, and
-            // `meshScope.cancel()` cannot reach it either: the conn belongs to the caller's transport, not
-            // to any scope this function owns. Left open it would be a live session per stalled dial (over
-            // WebSockets, one held until the caller-owned HttpClient is closed) — and a stalled dial is
-            // what a crashed or slow voter produces, i.e. the ordinary formation timeout.
-            //
-            // `addLink` now discharges that itself: it closes every conn it abandons before adoption,
-            // including on cancellation, so each close here is the second one on that conn (idempotent).
-            // It reaches nothing `addLink` has not already closed; see the register's own comment above.
-            //
-            // ONLY the abandoned ones. A conn leaves the register the instant `addLink` returns, so a
-            // published link is never in it. That boundary is the point, not an optimisation: closing a
-            // conn the mesh owns would close it a second time behind the back of the seam that owns its
-            // lifecycle — an over-reach worse than the leak, and one no close COUNT can tell apart from
-            // this fix (VoterMeshFormationTimeoutTest splits them by identity for exactly that reason).
-            //
-            // Read under the lock, closed outside it: `close` suspends, and a suspend call inside a lock
-            // is the repo's standing no. Per-conn `try`/`catch (Throwable)` for the same reason the seam
-            // loop above has one — inside this shield a CancellationException can only be one the conn's
-            // own `close` minted, and rethrowing it would skip every remaining conn (#1803, #1824).
-            unpublishedDialsLock.withLock { unpublishedDials.toList() }.forEach {
-                try {
-                    it.close()
-                } catch (_: Throwable) {
-                    // Best-effort, per conn: one refusing to close must not strand its siblings open.
-                }
-            }
+            // Dials abandoned mid-handshake are not closed here: `addLink` has already closed each one, and
+            // `withTimeout`'s `coroutineScope` joined every dial before this path ran (#3009).
         }
         throw e
     }
