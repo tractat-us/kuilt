@@ -261,6 +261,29 @@ internal fun sampleLWWMap() {
     check(alpha.piece(LWWMap.empty<String, String>())["lang"] == "en")
 }
 
+// ── LWWTimestampSource ────────────────────────────────────────────────────────
+
+/** One source per replica: two writes in the same millisecond still get different timestamps. */
+@Suppress("unused")
+internal fun sampleLWWTimestampSource() {
+    val me = ReplicaId("me")
+    var wallClock = 1_000L // in an app: { Clock.System.now().toEpochMilliseconds() }
+
+    // Two writes in the same millisecond. Stamped straight from the clock, the second would be lost.
+    val timestamps = LWWTimestampSource { wallClock }
+    var settings = LWWMap.empty<String, String>()
+        .piece { it.set(me, timestamps.next(), "theme", "dark") }
+        .piece { it.set(me, timestamps.next(), "theme", "light") }
+    check(settings["theme"] == "light")
+
+    // The app restarts and the clock was set back. Start above everything the stored map holds.
+    wallClock = 500L
+    val afterRestart = LWWTimestampSource { wallClock }
+    afterRestart.advancePast(settings)
+    settings = settings.piece { it.set(me, afterRestart.next(), "theme", "sepia") }
+    check(settings["theme"] == "sepia")
+}
+
 // ── ORMap ─────────────────────────────────────────────────────────────────────
 
 /**

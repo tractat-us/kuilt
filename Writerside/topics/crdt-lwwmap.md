@@ -52,6 +52,45 @@ check(alpha["theme"] == "light")
 check(alpha["lang"] == "en")
 ```
 
+## Where timestamps come from
+
+Two taps on a switch can land in the same millisecond. If both writes take their timestamp straight
+from the clock, they tie, the map keeps the first, and the second tap is lost without an error.
+
+`LWWTimestampSource` hands out the clock's reading, or one more than its last timestamp when the
+clock has not moved on. Make one per device and take a new timestamp for each write.
+
+<!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleLWWTimestampSource -->
+```kotlin
+val me = ReplicaId("me")
+var wallClock = 1_000L // in an app: { Clock.System.now().toEpochMilliseconds() }
+
+// Two writes in the same millisecond. Stamped straight from the clock, the second would be lost.
+val timestamps = LWWTimestampSource { wallClock }
+var settings = LWWMap.empty<String, String>()
+    .piece { it.set(me, timestamps.next(), "theme", "dark") }
+    .piece { it.set(me, timestamps.next(), "theme", "light") }
+check(settings["theme"] == "light")
+
+// The app restarts and the clock was set back. Start above everything the stored map holds.
+wallClock = 500L
+val afterRestart = LWWTimestampSource { wallClock }
+afterRestart.advancePast(settings)
+settings = settings.piece { it.set(me, afterRestart.next(), "theme", "sepia") }
+check(settings["theme"] == "sepia")
+```
+
+What to know before you rely on it:
+
+- **It remembers nothing across a restart.** Pass the stored map to `advancePast` before the first
+  write. Without that, a clock set back while the app was closed can repeat an old timestamp.
+- **A clock that jumps ahead and comes back leaves it ahead.** Timestamps go up by one per write
+  until the clock catches up. Until then this device's writes beat everyone else's.
+- **It throws rather than repeat** once it reaches the largest `Long`.
+- **To beat what you have already seen**, call `advancePast` again after merging a peer's changes.
+  Do that only with peers whose clocks you would trust, because a timestamp from far in the future
+  pulls yours along.
+
 ## When to use
 
 `LWWMap` is a good fit for converging metadata — display names, preferences, labels — where per-key last-write-wins semantics are acceptable. For a map whose keys are ORSet-managed (add-wins on key presence) and whose values merge via their own CRDT, use [ORMap](crdt-ormap.md).

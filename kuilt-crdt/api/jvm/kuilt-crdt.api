@@ -1107,6 +1107,13 @@ public final class us/tractat/kuilt/crdt/LWWRegister$Companion {
 	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/crdt/LWWTimestampSource {
+	public fun <init> (Lkotlin/jvm/functions/Function0;)V
+	public final fun advancePast (J)V
+	public final fun advancePast (Lus/tractat/kuilt/crdt/LWWMap;)V
+	public final fun next ()J
+}
+
 public final class us/tractat/kuilt/crdt/LatticeDotFun : us/tractat/kuilt/crdt/DotStore {
 	public static final field Companion Lus/tractat/kuilt/crdt/LatticeDotFun$Companion;
 	public fun <init> ()V
