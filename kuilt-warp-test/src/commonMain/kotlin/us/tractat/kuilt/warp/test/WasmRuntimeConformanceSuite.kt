@@ -369,6 +369,22 @@ public abstract class WasmRuntimeConformanceSuite {
         assertFailsWith<WasmLoadException> { newRuntime().load(byteArrayOf(0x00, 0x61, 0x73, 0x6d, 0x09)) }
     }
 
+    /**
+     * A section size of 2^31, which turns a signed 32-bit read position negative. The parser may
+     * then fail with an error that is not its own type, and that error must not escape `load`: the
+     * caller retries anything that is not a [us.tractat.kuilt.warp.WasmException] (#3035).
+     */
+    @Test
+    public fun loadRejectsSectionSizePastTheSigned32BitRange() {
+        assertFailsWith<WasmLoadException> { newRuntime().load(WasmKernelFixtures.SECTION_SIZE_2_POW_31) }
+    }
+
+    /** No bytes at all: the runtime must refuse them before it takes the address of the first one. */
+    @Test
+    public fun loadRejectsEmptyBytes() {
+        assertFailsWith<WasmLoadException> { newRuntime().load(ByteArray(0)) }
+    }
+
     @Test
     public fun loadRejectsModuleMissingAbiExports() {
         assertFailsWith<WasmLoadException> { newRuntime().load(WasmKernelFixtures.MISSING_ABI_EXPORTS) }

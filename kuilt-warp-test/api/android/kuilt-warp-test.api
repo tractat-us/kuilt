@@ -98,6 +98,7 @@ public final class us/tractat/kuilt/warp/test/WasmKernelFixtures {
 	public final fun getOVERSIZE_MAX_MEMORY ()[B
 	public final fun getREVERSE ()[B
 	public final fun getSECOND_MEMORY_NO_MAX ()[B
+	public final fun getSECTION_SIZE_2_POW_31 ()[B
 	public final fun getSTART_CPU_BOMB ()[B
 	public final fun getTRAP ()[B
 }
@@ -114,6 +115,7 @@ public abstract class us/tractat/kuilt/warp/test/WasmRuntimeConformanceSuite {
 	public final fun emptyInputReturnsEmpty ()V
 	public final fun growPastDeclaredMaxTraps ()V
 	public final fun loadAcceptsInitialMemoryExactlyAtTheCap ()V
+	public final fun loadRejectsEmptyBytes ()V
 	public final fun loadRejectsMalformedBytes ()V
 	public final fun loadRejectsMemory64MaxPastThe32BitRange ()V
 	public final fun loadRejectsModuleDeclaringASecondMemory ()V
@@ -124,6 +126,7 @@ public abstract class us/tractat/kuilt/warp/test/WasmRuntimeConformanceSuite {
 	public final fun loadRejectsModuleWithNoMaxAndOversizeInitialMemory ()V
 	public final fun loadRejectsModuleWithOversizeDeclaredMax ()V
 	public final fun loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap ()V
+	public final fun loadRejectsSectionSizePastTheSigned32BitRange ()V
 	public abstract fun newRuntime (Lus/tractat/kuilt/warp/WasmSandboxConfig;)Lus/tractat/kuilt/warp/WasmRuntime;
 	public final fun repeatInvokeReusesTheInstance ()V
 	public final fun resultLengthWithHighBitSetIsBounded ()V

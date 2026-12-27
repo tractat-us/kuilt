@@ -50,6 +50,15 @@ public object WasmKernelFixtures {
     )
 
     /**
+     * The WebAssembly header, then a custom section (id 0) whose size is 2^31 (`80 80 80 80 08`)
+     * with no bytes behind it. A parser that adds the size to its position as a signed `Int` gets
+     * a negative position, and can fail with an error of the host language, not its own (#3035).
+     */
+    public val SECTION_SIZE_2_POW_31: ByteArray = wasm(
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x80, 0x80, 0x80, 0x80, 0x08,
+    )
+
+    /**
      * `nomax.wat` (144 bytes) — the memory-bomb vector: the [REVERSE] kernel with memory
      * declared `1` (min 1 page, NO explicit max). A complete warp-ABI module, so the no-max
      * guard is the only thing that can reject it — disabling that guard on any target would
