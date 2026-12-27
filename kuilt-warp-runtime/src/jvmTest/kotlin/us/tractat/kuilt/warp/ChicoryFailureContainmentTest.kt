@@ -110,7 +110,7 @@ class ChicoryFailureContainmentTest {
      */
     @Test
     fun aGuestListTooDeepToSweepIsALoadFailure() {
-        ChicoryWasmRuntime().use { runtime ->
+        ChicoryWasmRuntime(ampleTime).use { runtime ->
             val failure = assertFailsWith<WasmLoadException> { runtime.load(deepListModule(builtByStart = true)) }
             assertIs<StackOverflowError>(failure.cause)
         }
@@ -119,7 +119,7 @@ class ChicoryFailureContainmentTest {
     /** The same list built by `warp_run`: the module loads, and the sweep after the call overflows. */
     @Test
     fun aGuestListTooDeepToSweepFailsTheInvocation() = runTest {
-        ChicoryWasmRuntime().use { runtime ->
+        ChicoryWasmRuntime(ampleTime).use { runtime ->
             val op = runtime.load(deepListModule(builtByStart = false))
             val failure = assertFailsWith<WasmExecutionException> { op.invoke(ByteArray(0)) }
             assertIs<StackOverflowError>(failure.rootCause())
@@ -344,6 +344,12 @@ class ChicoryFailureContainmentTest {
             wasm(0x08) + "warp_run".encodeToByteArray() + wasm(0x00, 0x01)
 
     private companion object {
+        /**
+         * For a guest whose own failure is under test. Building the 200,000-item list took about a second
+         * on a CI runner, and the default budget of 1 s turned that into a timeout.
+         */
+        val ampleTime = WasmSandboxConfig(executionTimeout = TEST_WEDGE_BACKSTOP)
+
         /** Far below what 30,000 nested calls need, and enough for everything else a parse does. */
         const val SMALL_STACK_BYTES = 256L * 1024
     }
