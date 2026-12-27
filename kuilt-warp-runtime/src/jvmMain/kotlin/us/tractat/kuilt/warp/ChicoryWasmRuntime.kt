@@ -52,10 +52,15 @@ import java.util.concurrent.TimeoutException
  *   `warp_alloc`/`warp_run` ABI export. A failure the module caused and that escaped `load` raw would
  *   bypass the executor's terminal-error handling and trigger an anti-entropy retry storm on a
  *   verified-but-broken kernel (a remotely-triggerable DoS).
- * - *What stays retryable* — a failure of this runtime rather than of the module: a closed runtime's
- *   [java.util.concurrent.RejectedExecutionException], and the [ChicoryInterruptedException] of a
- *   `(start)` function that [close] interrupted. Recording either as a load failure would fail a
- *   good module on every peer for good.
+ * - *What stays retryable* — a failure of this host rather than of the module, in `load` and in an
+ *   invocation alike. It keeps its own type, because a [WasmException] would fail a good task on
+ *   every peer for good:
+ *     - [java.util.concurrent.RejectedExecutionException]: the runtime was closed before the guest ran;
+ *     - [ChicoryInterruptedException]: [close] interrupted the guest while it ran;
+ *     - [InterruptedException]: the calling thread was interrupted while it waited for the guest.
+ *
+ *   A guest cannot bring any of these about. One that outlasts its budget is interrupted too, but
+ *   what reaches the caller then is the [TimeoutException], and that is final.
  *
  * *Run-time (Task 4) — the CPU-bomb defense:*
  * - Every guest interaction (alloc, memory write, `warp_run`, result read) runs on a dedicated
@@ -70,8 +75,8 @@ import java.util.concurrent.TimeoutException
  *   default interpreter and must not opt into AOT. Since unbounded CPU in wasm requires a loop or
  *   recursion (straight-line code over a finite code section always terminates), and those are
  *   exactly the checked sites, the interrupt fully bounds the threat.
- * - Any [ChicoryException] from a guest call (trap, `unreachable`, OOB memory, bad packed result,
- *   or the interrupt itself), any other [Exception], and an [Error] the guest caused (see
+ * - Any [ChicoryException] from a guest call (trap, `unreachable`, OOB memory, bad packed result)
+ *   except [close]'s interrupt, any other [Exception], and an [Error] the guest caused (see
  *   [isCausedByModule]) surfaces as [WasmExecutionException], preserving the cause.
  * - **Guest objects have no cap, so running out of memory is not always contained.** One allocation
  *   too large for the heap fails that call as above. A guest that fills the heap with many small
@@ -180,7 +185,10 @@ public class ChicoryWasmRuntime(
             throw WasmLoadException("missing ABI export $name", e)
         }
 
-    /** Shuts down the dedicated guest-execution thread. The runtime is unusable afterwards. */
+    /**
+     * Shuts down the dedicated guest-execution thread. The runtime is unusable afterwards. A load or an
+     * invocation still under way ends promptly, with an error that leaves its task to be retried.
+     */
     override fun close() {
         guestWorker.close()
     }
@@ -352,23 +360,8 @@ public class ChicoryWasmRuntime(
         invokeMutex.withLock {
             try {
                 timedRunner.run(config.executionTimeout, Callable { runGuest(memory, allocFn, runFn, args) })
-            } catch (e: CancellationException) {
-                // Structured-concurrency cancellation must propagate, never be swallowed into a
-                // WasmExecutionException (the same guard BrowserWasmRuntime's
-                // CompiledModule.compile keeps).
-                throw e
-            } catch (e: WasmException) {
-                // Already terminal — the common decoder's bounds rejection ([requireInBounds])
-                // arrives as a WasmExecutionException; rethrow rather than double-wrap.
-                throw e
             } catch (e: TimeoutException) {
                 throw WasmExecutionException("WASM execution exceeded ${config.executionTimeout}", e)
-            } catch (e: ChicoryException) {
-                // A trap / unreachable / OOB / bad packed result / interrupt — thrown directly by
-                // the real runner (unwrapped from ExecutionException) or by a test fake's task.call().
-                throw WasmExecutionException("WASM kernel trapped: ${e.message}", e)
-            } catch (e: Exception) {
-                throw WasmExecutionException("WASM kernel failed: ${e.message}", e)
             }
         }
     }
@@ -379,13 +372,30 @@ public class ChicoryWasmRuntime(
     }
 
     /**
-     * [runAbi] on the guest thread, with an [Error] the guest caused made terminal ([isCausedByModule]).
-     * It is caught here and not around [timedRunner], where an [OutOfMemoryError] would also mean that
-     * the host could not start the guest thread.
+     * [runAbi] on the guest thread, with whatever the guest made it throw converted into a terminal
+     * [WasmExecutionException].
+     *
+     * The conversion is here and not around [timedRunner], for the reason [refusingModule] gives: what
+     * [timedRunner] itself throws, other than a [TimeoutException], is about this host (#4631).
      */
     private fun runGuest(memory: Memory, allocFn: ExportFunction, runFn: ExportFunction, args: ByteArray): ByteArray =
         try {
             runAbi(memory, allocFn, runFn, args)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: WasmException) {
+            // Already terminal — the common decoder's bounds rejection ([requireInBounds])
+            // arrives as a WasmExecutionException; rethrow rather than double-wrap.
+            throw e
+        } catch (e: ChicoryInterruptedException) {
+            // Only the host interrupts the guest thread. If it did so because the budget ran out, the
+            // caller already has the TimeoutException and never sees this.
+            throw e
+        } catch (e: ChicoryException) {
+            // A trap / unreachable / OOB / bad packed result.
+            throw WasmExecutionException("WASM kernel trapped: ${e.message}", e)
+        } catch (e: Exception) {
+            throw WasmExecutionException("WASM kernel failed: ${e.message}", e)
         } catch (e: Error) {
             if (!e.isCausedByModule()) throw e
             throw WasmExecutionException("WASM kernel failed: $e", e)

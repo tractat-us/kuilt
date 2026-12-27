@@ -15,6 +15,10 @@ import kotlin.time.Duration
  * throws any exception raised by [task] directly (callers see the original exception, not an
  * [java.util.concurrent.ExecutionException] wrapper).
  *
+ * [ChicoryWasmRuntime] fails the task for good on a [TimeoutException], and lets any other exception
+ * the runner raises on its own account through for the task to be retried. So a runner that was shut
+ * down, or whose calling thread was interrupted, must not report a timeout.
+ *
  * **Production:** [ChicoryWasmRuntime] provides a default backed by its dedicated single-thread
  * executor. The real implementation submits [task] to the guest executor, calls
  * `Future.get(timeout)`, interrupts the worker on [TimeoutException] so Chicory's interpreter
