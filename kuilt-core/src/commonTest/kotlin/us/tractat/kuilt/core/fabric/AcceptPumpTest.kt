@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -27,9 +28,13 @@ import kotlin.time.Duration.Companion.seconds
 
 /** A no-op [Connection] identified only by [id]; the test never sends or receives on it. */
 private class FakeConnection(val id: String) : Connection {
+    override val traits: LinkTraits = testLinkTraits()
+
     override suspend fun send(frame: ByteArray) = Unit
     override val incoming: Flow<ByteArray> = emptyFlow()
     override suspend fun close() = Unit
+
+    override suspend fun abort(): Unit = close()
 }
 
 class AcceptPumpTest {

@@ -43,11 +43,11 @@ public interface Connection {
     /** Whole messages received from the peer, in order. Single-collection. */
     public val incoming: Flow<ByteArray>
     // …
+    public val traits: LinkTraits
+    // …
     public suspend fun close()
     // …
-    public suspend fun abort() {
-        close()
-    }
+    public suspend fun abort()
 }
 ```
 
@@ -61,15 +61,27 @@ gRPC unary-over-bidi, Nearby, an in-process channel, …
 
 ### Step 1 — implement `Connection`
 
-Wrap your transport's send/receive in three methods:
+Wrap your transport's send and receive, and say what the link can do:
 
 ```kotlin
 class MyRpcConnection(private val rpc: YourRpcSession) : Connection {
+    override val traits = LinkTraits(
+        sends = FrameLimit.AtMost(rpc.maxMessageBytes),
+        receives = FrameLimit.AtMost(rpc.maxMessageBytes),
+        encrypted = Claim.Yes,                              // the RPC runs over TLS
+        flush = Flush.No("the RPC library does not say when a message has left"),
+        path = Path.No("the RPC library does not watch the network"),
+    )
+
     override suspend fun send(frame: ByteArray) = rpc.send(frame)
     override val incoming: Flow<ByteArray> = rpc.frames()   // already hot
     override suspend fun close() = rpc.close()
+    override suspend fun abort() = rpc.cancel()             // must not wait for the peer
 }
 ```
+
+`LinkTraits` has no defaults. "No" and "cannot tell" both take a reason, for whoever later asks why a room cannot
+flush, or how large a message may be. Do not guess a yes: the layers above act on it.
 
 The `incoming` flow from a message-based RPC is already hot (the transport
 delivers frames in the background; you just consume them). No pump needed.
@@ -264,14 +276,16 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
             coroutineScope { launch(ioDispatcher) { framed.send(frame) } }
         }
 
-        // Only the read side is re-dispatched; the frame ceiling is [framed]'s, unchanged (#2047).
-        override val maxFrameBytes: Int? get() = framed.maxFrameBytes
-        override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
-
-        // `framed`'s answer stops at the socket's write channel. That is enough for what a flush
+        // `framed`'s answer to a flush stops at the socket's write channel. That is enough for what a flush
         // promises: `Socket.close` flushes that channel and lets the socket's writer finish it before
         // it closes the socket, so an orderly close cannot lose what got this far.
-        override suspend fun flush(timeout: Duration): FlushOutcome = framed.flush(timeout)
+        override val traits: LinkTraits = framed.traits.copy(
+            encrypted = Claim.No("a plain TCP socket encrypts nothing"),
+            path = Path.No("a TCP socket is not told when the network under it goes"),
+        )
+
+        // Only the read side is re-dispatched.
+        override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
 
         override suspend fun close() {
             framed.close()
@@ -652,18 +666,19 @@ frame boundaries and per-link FIFO, exactly as `Connection`'s KDoc states.
 ### Telling a caller the frames have left
 
 A caller who sends a last frame and closes can lose it, because `close` waits for
-nothing. It calls `flush(timeout)` in between, and your `Connection` is asked what
+nothing. It calls `flush(timeout)` in between, and your link's `traits.flush` says what
 a returning `send` means.
 
-The default answer is `FlushOutcome.Unsupported`. Keep it until you know better:
-it is honest, and it costs the caller nothing but a fallback. Override it this way:
+Say `Flush.No` with the reason until you know better. The caller then gets
+`FlushOutcome.Unsupported`: it is honest, and it costs the caller nothing but a fallback.
+Otherwise say `Flush.Confirms { timeout -> … }`, which answers this way:
 
 - `send` returns only once the frame is handed over, such as after a sink flush or
   an awaited send completion: answer `Drained`, or `Failed` after a close.
 - `send` returns with the frame still queued in the transport: ask the transport to
   wait, inside `flushWithin`, which handles the timeout and the cancellation rules.
 
-If the transport can drop a queued frame without saying so, keep `Unsupported`, however
+If the transport can drop a queued frame without saying so, say `Flush.No`, however
 orderly its close looks. An OkHttp WebSocket session is the example.
 
 `Drained` promises one thing: a close after it goes out behind those frames, so it cannot
@@ -682,8 +697,8 @@ frame at a time, so a slow reader there always looks alive.
 ### Cutting a link whose peer has stopped reading
 
 A mesh gives each link 10 seconds to take a frame, and longer for a large one. After that it
-calls your `Connection`'s `abort()`, and the peer leaves. `abort()` is `close()` unless you
-override it. Override it when your `close` flushes or waits for the peer, as a socket's does:
+calls your `Connection`'s `abort()`, and the peer leaves. `abort()` may be `close()` only when
+that neither flushes, nor blocks, nor waits for the peer. A socket's does, so there
 close the socket under the stream instead, so that a write stuck on another thread fails.
 `tcpConnection` is the example. A wrapper written by hand has to pass `abort()` on.
 

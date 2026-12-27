@@ -200,19 +200,16 @@ final class us.tractat.kuilt.test.fabric/HoldableConnection : us.tractat.kuilt.c
 
     final val incoming // us.tractat.kuilt.test.fabric/HoldableConnection.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.test.fabric/HoldableConnection.incoming.<get-incoming>|<get-incoming>(){}[0]
-    final val maxFrameBytes // us.tractat.kuilt.test.fabric/HoldableConnection.maxFrameBytes|{}maxFrameBytes[0]
-        final fun <get-maxFrameBytes>(): kotlin/Int? // us.tractat.kuilt.test.fabric/HoldableConnection.maxFrameBytes.<get-maxFrameBytes>|<get-maxFrameBytes>(){}[0]
-    final val maxReceivedFrameBytes // us.tractat.kuilt.test.fabric/HoldableConnection.maxReceivedFrameBytes|{}maxReceivedFrameBytes[0]
-        final fun <get-maxReceivedFrameBytes>(): kotlin/Int? // us.tractat.kuilt.test.fabric/HoldableConnection.maxReceivedFrameBytes.<get-maxReceivedFrameBytes>|<get-maxReceivedFrameBytes>(){}[0]
     final val parkedSends // us.tractat.kuilt.test.fabric/HoldableConnection.parkedSends|{}parkedSends[0]
         final fun <get-parkedSends>(): kotlin/Int // us.tractat.kuilt.test.fabric/HoldableConnection.parkedSends.<get-parkedSends>|<get-parkedSends>(){}[0]
+    final val traits // us.tractat.kuilt.test.fabric/HoldableConnection.traits|{}traits[0]
+        final fun <get-traits>(): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.test.fabric/HoldableConnection.traits.<get-traits>|<get-traits>(){}[0]
 
     final fun hold() // us.tractat.kuilt.test.fabric/HoldableConnection.hold|hold(){}[0]
     final fun releaseAll() // us.tractat.kuilt.test.fabric/HoldableConnection.releaseAll|releaseAll(){}[0]
     final fun releaseOne() // us.tractat.kuilt.test.fabric/HoldableConnection.releaseOne|releaseOne(){}[0]
     final suspend fun abort() // us.tractat.kuilt.test.fabric/HoldableConnection.abort|abort(){}[0]
     final suspend fun close() // us.tractat.kuilt.test.fabric/HoldableConnection.close|close(){}[0]
-    final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.test.fabric/HoldableConnection.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun send(kotlin/ByteArray) // us.tractat.kuilt.test.fabric/HoldableConnection.send|send(kotlin.ByteArray){}[0]
 }
 
@@ -238,8 +235,8 @@ final class us.tractat.kuilt.test.fabric/SteppedConnection : us.tractat.kuilt.co
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.test.fabric/SteppedConnection.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val isSendWaiting // us.tractat.kuilt.test.fabric/SteppedConnection.isSendWaiting|{}isSendWaiting[0]
         final fun <get-isSendWaiting>(): kotlin/Boolean // us.tractat.kuilt.test.fabric/SteppedConnection.isSendWaiting.<get-isSendWaiting>|<get-isSendWaiting>(){}[0]
-    final val maxFrameBytes // us.tractat.kuilt.test.fabric/SteppedConnection.maxFrameBytes|{}maxFrameBytes[0]
-        final fun <get-maxFrameBytes>(): kotlin/Int? // us.tractat.kuilt.test.fabric/SteppedConnection.maxFrameBytes.<get-maxFrameBytes>|<get-maxFrameBytes>(){}[0]
+    final val traits // us.tractat.kuilt.test.fabric/SteppedConnection.traits|{}traits[0]
+        final fun <get-traits>(): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.test.fabric/SteppedConnection.traits.<get-traits>|<get-traits>(){}[0]
     final val unreadBytes // us.tractat.kuilt.test.fabric/SteppedConnection.unreadBytes|{}unreadBytes[0]
         final fun <get-unreadBytes>(): kotlin/Int // us.tractat.kuilt.test.fabric/SteppedConnection.unreadBytes.<get-unreadBytes>|<get-unreadBytes>(){}[0]
 
@@ -448,6 +445,7 @@ final fun us.tractat.kuilt.test.fabric/handshakingLoomPair(kotlin/Pair<us.tracta
 final fun us.tractat.kuilt.test.fabric/identifiedLoomPair(): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.test.fabric/identifiedLoomPair|identifiedLoomPair(){}[0]
 final fun us.tractat.kuilt.test.fabric/identifiedLoomPair(kotlin/Pair<us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core.fabric/Connection>): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.test.fabric/identifiedLoomPair|identifiedLoomPair(kotlin.Pair<us.tractat.kuilt.core.fabric.Connection,us.tractat.kuilt.core.fabric.Connection>){}[0]
 final fun us.tractat.kuilt.test.fabric/steppedConnectionPair(kotlin/Int, kotlin/Int = ..., kotlin/Int? = ...): kotlin/Pair<us.tractat.kuilt.test.fabric/SteppedConnection, us.tractat.kuilt.test.fabric/SteppedConnection> // us.tractat.kuilt.test.fabric/steppedConnectionPair|steppedConnectionPair(kotlin.Int;kotlin.Int;kotlin.Int?){}[0]
+final fun us.tractat.kuilt.test.fabric/testLinkTraits(us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Flush = ..., us.tractat.kuilt.core.fabric/Path = ...): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.test.fabric/testLinkTraits|testLinkTraits(us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Flush;us.tractat.kuilt.core.fabric.Path){}[0]
 final fun us.tractat.kuilt.test/assertAll(kotlin/Array<out kotlin/Function0<kotlin/Unit>>...) // us.tractat.kuilt.test/assertAll|assertAll(kotlin.Array<out|kotlin.Function0<kotlin.Unit>>...){}[0]
 final fun us.tractat.kuilt.test/assertRealTimeCheckMessage(kotlin/IllegalStateException, kotlin/String, kotlin.collections/List<kotlin/String>, kotlin.collections/List<kotlin/String>) // us.tractat.kuilt.test/assertRealTimeCheckMessage|assertRealTimeCheckMessage(kotlin.IllegalStateException;kotlin.String;kotlin.collections.List<kotlin.String>;kotlin.collections.List<kotlin.String>){}[0]
 final fun us.tractat.kuilt.test/escapeError(kotlin.collections/List<kotlin/Throwable>): kotlin/AssertionError? // us.tractat.kuilt.test/escapeError|escapeError(kotlin.collections.List<kotlin.Throwable>){}[0]

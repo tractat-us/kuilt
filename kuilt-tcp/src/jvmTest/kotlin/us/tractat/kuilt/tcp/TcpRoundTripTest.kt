@@ -76,7 +76,7 @@ class TcpRoundTripTest {
      * A real fabric populates [us.tractat.kuilt.core.Seam.maxPayloadBytes] (#2047).
      *
      * The whole budget mechanism is inert unless some fabric names a number, and this is the end of
-     * the chain that carries it: `framed()`'s `maxFrameSize` → `Connection.maxFrameBytes` → the
+     * the chain that carries it: `framed()`'s `maxFrameSize` → `LinkTraits.sends` → the
      * seam `handshaking` returns. A build in which every layer kept the `null` default would still
      * pass every unit test of the arithmetic above it, and fail here.
      */

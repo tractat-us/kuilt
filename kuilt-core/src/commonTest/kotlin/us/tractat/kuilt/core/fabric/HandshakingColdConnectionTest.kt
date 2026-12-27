@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -40,6 +41,8 @@ class HandshakingColdConnectionTest {
 
     /** Emits the remote Hello then one payload frame; rejects a second collection. */
     private class ColdConnection(remoteId: PeerId, payload: ByteArray) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         private val frames = listOf(Hello.encode(remoteId), payload)
         private val collected = atomic(false)
         val sent = atomic(emptyList<ByteArray>())
@@ -56,5 +59,7 @@ class HandshakingColdConnectionTest {
         }
 
         override suspend fun close() {}
+
+        override suspend fun abort(): Unit = close()
     }
 }

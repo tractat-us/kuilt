@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -130,6 +131,8 @@ class LinkSeamSelfCloseTest {
         private val failSends: Boolean = false,
         holdClose: Boolean = false,
     ) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         private val inbound = Channel<ByteArray>(Channel.UNLIMITED)
         private val sendGate = CompletableDeferred<Unit>()
         private val closeGate = CompletableDeferred<Unit>().apply { if (!holdClose) complete(Unit) }
@@ -171,5 +174,7 @@ class LinkSeamSelfCloseTest {
             closeGate.await()
             closeReturned = true
         }
+
+        override suspend fun abort(): Unit = close()
     }
 }

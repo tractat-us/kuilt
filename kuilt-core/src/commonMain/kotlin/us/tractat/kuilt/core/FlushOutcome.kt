@@ -24,7 +24,7 @@ import kotlin.time.Duration
  * in particular leaves every frame queued and still on its way.
  *
  * @see Seam.flush
- * @see us.tractat.kuilt.core.fabric.Connection.flush
+ * @see us.tractat.kuilt.core.fabric.LinkTraits.flush
  */
 public sealed interface FlushOutcome {
     /**
@@ -48,9 +48,9 @@ public sealed interface FlushOutcome {
     /**
      * This implementation has no way to tell, so nothing was proven and nothing should be inferred.
      *
-     * The interface default: a [Seam] or [us.tractat.kuilt.core.fabric.Connection] implemented member by
-     * member before `flush` existed answers this, because the alternative is reporting success for a
-     * queue it never looked at.
+     * The default of [Seam.flush]: a seam implemented member by member before `flush` existed answers this,
+     * because the alternative is reporting success for a queue it never looked at. A link answers it when its
+     * traits say [us.tractat.kuilt.core.fabric.Flush.No].
      *
      * **Class delegation is different.** `Seam by inner`, once recompiled against this version, forwards
      * `inner`'s answer, and that can be [Drained]. That is right for a decorator with no queue of its own,

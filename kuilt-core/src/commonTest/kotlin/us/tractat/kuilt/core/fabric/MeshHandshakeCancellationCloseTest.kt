@@ -398,7 +398,7 @@ internal class CloseCountingConnection(private val raw: Connection) : Connection
     /** How many times [close] has been called on this end. */
     val closeCalls: Int get() = calls.value
 
-    override val maxFrameBytes: Int? get() = raw.maxFrameBytes
+    override val traits: LinkTraits get() = raw.traits
     override val incoming: Flow<ByteArray> = raw.incoming.onCompletion { collectionEnded.complete(Unit) }
     override suspend fun send(frame: ByteArray) = raw.send(frame)
 
@@ -410,4 +410,6 @@ internal class CloseCountingConnection(private val raw: Connection) : Connection
         closed.complete(Unit)
         raw.close()
     }
+
+    override suspend fun abort(): Unit = close()
 }

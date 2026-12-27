@@ -2,6 +2,8 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.websocket.ClientWebSocketSession
+import io.ktor.http.URLProtocol
+import io.ktor.http.isSecure
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.close
 import io.ktor.websocket.readBytes
@@ -13,7 +15,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.io.IOException
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.FrameLimit
+import us.tractat.kuilt.core.fabric.LinkTraits
+import us.tractat.kuilt.core.fabric.Path
 import us.tractat.kuilt.core.flushWithin
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
@@ -76,7 +83,10 @@ import io.ktor.websocket.Frame as KtorFrame
  * - **Any other engine answers [FlushOutcome.Unsupported] too**, since nobody has read what a returning
  *   send means on it.
  *
- * All three answer [FlushOutcome.Failed] once this connection has closed, or the session says it has.
+ * The first answers [FlushOutcome.Failed] once this connection has closed, or the session says it has.
+ *
+ * **[LinkTraits.receives]** is the session's own `maxFrameSize`, as it was when this was made. It bounds what Ktor
+ * reads here, and the far end is never told. Ktor sets none by default.
  */
 public class WebSocketConnection(
     private val session: DefaultWebSocketSession,
@@ -88,12 +98,18 @@ public class WebSocketConnection(
 
     private val closed: Boolean get() = closedHere || session.outgoing.isClosedForSend
 
-    /**
-     * The session's own `maxFrameSize`, which bounds what Ktor reads here and which the far end is never told.
-     * `null` when the session sets none, as Ktor does by default.
-     */
-    override val maxReceivedFrameBytes: Int? get() =
-        session.maxFrameSize.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+    override val traits: LinkTraits = LinkTraits(
+        sends = FrameLimit.Unknown("a WebSocket end is never told how large a frame the other one reads"),
+        receives = session.maxFrameSize.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.let { FrameLimit.AtMost(it.toInt()) }
+            ?: FrameLimit.Unknown("the session sets no limit"),
+        encrypted = session.encrypted(),
+        flush = if (session.canConfirmADrain()) {
+            Flush.Confirms(::drain)
+        } else {
+            Flush.No("this session's engine can drop a queued frame without a word, or nobody has read what it does")
+        },
+        path = Path.No("a WebSocket session is not told when the network under it goes"),
+    )
 
     override suspend fun send(frame: ByteArray) {
         // An OkHttp session goes on taking frames after it is cancelled.
@@ -106,22 +122,15 @@ public class WebSocketConnection(
         }
     }
 
-    override suspend fun flush(timeout: Duration): FlushOutcome = flushWithin(timeout) {
-        val confirms = session.canConfirmADrain()
-        if (confirms) {
-            try {
-                session.flush()
-            } catch (cause: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                throw IOException("the WebSocket session is closed", cause)
-            }
+    private suspend fun drain(timeout: Duration): FlushOutcome = flushWithin(timeout) {
+        try {
+            session.flush()
+        } catch (cause: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw IOException("the WebSocket session is closed", cause)
         }
-        when {
-            // `flush` also returns normally on a session that has closed, having written nothing.
-            closed -> FlushOutcome.Failed(IOException("the WebSocket session is closed"))
-            confirms -> FlushOutcome.Drained
-            else -> FlushOutcome.Unsupported
-        }
+        // `flush` also returns normally on a session that has closed, having written nothing.
+        if (closed) FlushOutcome.Failed(IOException("the WebSocket session is closed")) else FlushOutcome.Drained
     }
 
     override val incoming: Flow<ByteArray> = flow {
@@ -173,6 +182,19 @@ private val ENGINES_THAT_CONFIRM_A_DRAIN = setOf("CIOEngine", "DarwinClientEngin
 
 /** Whether [ENGINES_THAT_CONFIRM_A_DRAIN] names this engine. */
 internal fun HttpClientEngine.canConfirmADrain(): Boolean = this::class.simpleName in ENGINES_THAT_CONFIRM_A_DRAIN
+
+private fun DefaultWebSocketSession.encrypted(): Claim =
+    encryptedWhenDialledAs((this as? ClientWebSocketSession)?.call?.request?.url?.protocol)
+
+/**
+ * What the address says about encryption, where `null` is a server's end. Only the client chose the address: a
+ * server cannot see what a proxy in front of it did.
+ */
+internal fun encryptedWhenDialledAs(protocol: URLProtocol?): Claim = when {
+    protocol == null -> Claim.No("a server's end cannot tell whether the client's way here was encrypted")
+    protocol.isSecure() -> Claim.Yes
+    else -> Claim.No("dialled as ${protocol.name}, which encrypts nothing")
+}
 
 // A session that came from no client is a server's: real Netty and CIO servers are what the burst runs on.
 private fun DefaultWebSocketSession.canConfirmADrain(): Boolean =

@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.handshaking
 import us.tractat.kuilt.test.assertAll
 import kotlin.reflect.KClass
@@ -134,11 +135,13 @@ class TcpWireReadErrorCloseTest {
         var closes = 0
         override suspend fun send(frame: ByteArray) = delegate.send(frame)
         override val incoming: Flow<ByteArray> get() = delegate.incoming
-        override val maxFrameBytes: Int? get() = delegate.maxFrameBytes
+        override val traits: LinkTraits get() = delegate.traits
         override suspend fun close() {
             closes++
             delegate.close()
         }
+
+        override suspend fun abort(): Unit = close()
     }
 
     private val errorTypes: Map<String, KClass<out Throwable>> = mapOf(

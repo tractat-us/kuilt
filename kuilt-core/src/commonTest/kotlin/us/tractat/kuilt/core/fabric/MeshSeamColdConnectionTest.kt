@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -75,6 +76,8 @@ class MeshSeamColdConnectionTest {
      * collection. Mirrors `HandshakingColdConnectionTest.ColdConnection` for the mesh wire.
      */
     private class ColdConnection(remoteId: PeerId, payload: ByteArray) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         private val frames = listOf(MeshWire.encodeHello(remoteId, meshNonce(1, 2, 3, 4)), MeshWire.encodeData(payload))
         private val collected = atomic(false)
         val sent = atomic(emptyList<ByteArray>())
@@ -92,5 +95,7 @@ class MeshSeamColdConnectionTest {
         }
 
         override suspend fun close() {}
+
+        override suspend fun abort(): Unit = close()
     }
 }

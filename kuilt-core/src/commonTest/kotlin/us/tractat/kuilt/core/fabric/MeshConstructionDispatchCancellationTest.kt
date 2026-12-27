@@ -15,6 +15,7 @@ import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -125,6 +126,8 @@ class MeshConstructionDispatchCancellationTest {
     // Adversarial raw close deliberately violates incoming completion: only cancelling the wrapper's
     // pump can end collection. A suspending close also exposes a missing NonCancellable shield.
     private class ProbeConnection(suspendSend: Boolean = false) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         val sendGate = CompletableDeferred<Unit>().also { if (!suspendSend) it.complete(Unit) }
         val reply = CompletableDeferred<ByteArray>()
         var sends = 0
@@ -153,5 +156,7 @@ class MeshConstructionDispatchCancellationTest {
             yield()
             closeCalls++
         }
+
+        override suspend fun abort(): Unit = close()
     }
 }

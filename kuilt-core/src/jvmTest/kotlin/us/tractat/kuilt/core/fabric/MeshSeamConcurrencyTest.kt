@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
 import java.util.concurrent.atomic.AtomicBoolean
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -58,6 +59,8 @@ class MeshSeamConcurrencyTest {
      * or [close]. `send` is a no-op sink — wire output is irrelevant to the race.
      */
     private class HelloConnection(private val remoteId: PeerId) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         private val frames = Channel<ByteArray>(Channel.UNLIMITED)
 
         init {
@@ -68,6 +71,8 @@ class MeshSeamConcurrencyTest {
         override suspend fun send(frame: ByteArray) { /* discard */ }
         override suspend fun close() { frames.close() }
         fun eof() { frames.close() }
+
+        override suspend fun abort(): Unit = close()
     }
 
     /**
@@ -76,6 +81,8 @@ class MeshSeamConcurrencyTest {
      * half-open leak: an admitted connection the seam tore down but never closed.
      */
     private class TrackingHelloConnection(val remoteId: PeerId) : Connection {
+        override val traits: LinkTraits = testLinkTraits()
+
         private val frames = Channel<ByteArray>(Channel.UNLIMITED)
         private val closed = AtomicBoolean(false)
         private val admitted = AtomicBoolean(false)
@@ -94,6 +101,8 @@ class MeshSeamConcurrencyTest {
         fun markAdmitted() { admitted.set(true) }
         val wasAdmitted: Boolean get() = admitted.get()
         val isClosed: Boolean get() = closed.get()
+
+        override suspend fun abort(): Unit = close()
     }
 
     /**

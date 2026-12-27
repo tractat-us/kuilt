@@ -22,12 +22,14 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.util.ExponentialBackoff
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -295,9 +297,13 @@ private class FakeConnection(
     val peer: PeerId,
     private val onClose: suspend () -> Unit = {},
 ) : Connection {
+    override val traits: LinkTraits = testLinkTraits()
+
     override suspend fun send(frame: ByteArray) = Unit
     override val incoming: Flow<ByteArray> = emptyFlow()
     override suspend fun close() = onClose()
+
+    override suspend fun abort(): Unit = close()
 }
 
 /**

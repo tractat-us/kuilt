@@ -191,7 +191,7 @@ class PacedConnectionTest {
         val pieces = far.pieces()
         val tooLarge = runCatchingCancellable { near.link.send(ByteArray(101)) }.exceptionOrNull()
         assertAll(
-            { assertEquals(100, near.link.maxFrameBytes) },
+            { assertEquals(100, near.link.traits.sends.bytesOrNull) },
             { assertEquals(listOf(99 to true, 1 to false), pieces.map { it.payload.size to it.more }) },
             { assertTrue(far.frames.all { it.size <= 100 }) },
             { assertIs<IllegalArgumentException>(tooLarge) },
@@ -210,7 +210,7 @@ class PacedConnectionTest {
     fun aFrameOverWhatThisEndTakesInEndsTheLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val (nearRaw, farRaw) = steppedConnectionPair(ROOM)
         val limited = object : Connection by nearRaw {
-            override val maxReceivedFrameBytes: Int = 100 * KIB
+            override val traits: LinkTraits = nearRaw.traits.copy(receives = FrameLimit.AtMost(100 * KIB))
         }
         val unlimited = Near(this, steppedConnectionPair(ROOM).first).link
         val near = Near(this, limited)
@@ -223,9 +223,9 @@ class PacedConnectionTest {
         launch { runCatchingCancellable { far.sendFrame(ByteArray(100 * KIB + 1)) } }
         runCurrent()
         assertAll(
-            { assertEquals(16 * KIB * KIB, unlimited.maxFrameBytes) },
-            { assertEquals(16 * KIB * KIB, unlimited.maxReceivedFrameBytes) },
-            { assertEquals(16 * KIB * KIB, near.link.maxFrameBytes, "what a sender is told does not change") },
+            { assertEquals(16 * KIB * KIB, unlimited.traits.sends.bytesOrNull) },
+            { assertEquals(16 * KIB * KIB, unlimited.traits.receives.bytesOrNull) },
+            { assertEquals(16 * KIB * KIB, near.link.traits.sends.bytesOrNull, "what a sender is told does not change") },
             { assertEquals(listOf(100 * KIB), taken) },
             { assertIs<LinkLoss.BrokenRules>(near.losses.single()) },
             { assertIs<PacedLinkException>(near.readEnded?.exceptionOrNull()) },

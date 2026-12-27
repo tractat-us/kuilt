@@ -15,10 +15,11 @@ import kotlinx.io.IOException
 import kotlinx.io.asSink
 import kotlinx.io.asSource
 import kotlinx.io.buffered
-import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkTraits
+import us.tractat.kuilt.core.fabric.Path
 import us.tractat.kuilt.stream.framed
-import kotlin.time.Duration
 
 /**
  * Adapt a connected Ktor [Socket] into a message [Connection].
@@ -45,14 +46,16 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
             coroutineScope { launch(ioDispatcher) { framed.send(frame) } }
         }
 
-        // Only the read side is re-dispatched; the frame ceiling is [framed]'s, unchanged (#2047).
-        override val maxFrameBytes: Int? get() = framed.maxFrameBytes
-        override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
-
-        // `framed`'s answer stops at the socket's write channel. That is enough for what a flush
+        // `framed`'s answer to a flush stops at the socket's write channel. That is enough for what a flush
         // promises: `Socket.close` flushes that channel and lets the socket's writer finish it before
         // it closes the socket, so an orderly close cannot lose what got this far.
-        override suspend fun flush(timeout: Duration): FlushOutcome = framed.flush(timeout)
+        override val traits: LinkTraits = framed.traits.copy(
+            encrypted = Claim.No("a plain TCP socket encrypts nothing"),
+            path = Path.No("a TCP socket is not told when the network under it goes"),
+        )
+
+        // Only the read side is re-dispatched.
+        override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
 
         override suspend fun close() {
             framed.close()

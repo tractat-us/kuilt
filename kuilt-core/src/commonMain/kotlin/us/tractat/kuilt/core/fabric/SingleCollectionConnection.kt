@@ -10,11 +10,9 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.DeliveryPolicy
-import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
-import kotlin.time.Duration
 
 /**
  * Adapt a [Connection] so its [incoming] can be consumed by *several* readers over a
@@ -87,14 +85,9 @@ private class SingleCollectionConnection(
 
     override suspend fun send(frame: ByteArray) = delegate.send(frame)
 
-    // Adds nothing to a frame — only to how `incoming` is consumed — so the delegate's ceiling
-    // passes through unchanged.
-    override val maxFrameBytes: Int? get() = delegate.maxFrameBytes
-
-    override val maxReceivedFrameBytes: Int? get() = delegate.maxReceivedFrameBytes
-
-    // No outbound queue here: `send` is a direct call, so the delegate's answer is the whole answer.
-    override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
+    // Adds nothing to a frame, only to how `incoming` is consumed, and keeps no outbound queue: `send` is a
+    // direct call. So what the delegate says holds for this link unchanged.
+    override val traits: LinkTraits get() = delegate.traits
 
     override val incoming: Flow<ByteArray> = flow {
         emitAll(inbox.incoming)

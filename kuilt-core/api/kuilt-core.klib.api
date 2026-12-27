@@ -87,15 +87,12 @@ abstract interface us.tractat.kuilt.core.discovery/PeerDiscoverySource { // us.t
 abstract interface us.tractat.kuilt.core.fabric/Connection { // us.tractat.kuilt.core.fabric/Connection|null[0]
     abstract val incoming // us.tractat.kuilt.core.fabric/Connection.incoming|{}incoming[0]
         abstract fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.core.fabric/Connection.incoming.<get-incoming>|<get-incoming>(){}[0]
-    open val maxFrameBytes // us.tractat.kuilt.core.fabric/Connection.maxFrameBytes|{}maxFrameBytes[0]
-        open fun <get-maxFrameBytes>(): kotlin/Int? // us.tractat.kuilt.core.fabric/Connection.maxFrameBytes.<get-maxFrameBytes>|<get-maxFrameBytes>(){}[0]
-    open val maxReceivedFrameBytes // us.tractat.kuilt.core.fabric/Connection.maxReceivedFrameBytes|{}maxReceivedFrameBytes[0]
-        open fun <get-maxReceivedFrameBytes>(): kotlin/Int? // us.tractat.kuilt.core.fabric/Connection.maxReceivedFrameBytes.<get-maxReceivedFrameBytes>|<get-maxReceivedFrameBytes>(){}[0]
+    abstract val traits // us.tractat.kuilt.core.fabric/Connection.traits|{}traits[0]
+        abstract fun <get-traits>(): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.core.fabric/Connection.traits.<get-traits>|<get-traits>(){}[0]
 
+    abstract suspend fun abort() // us.tractat.kuilt.core.fabric/Connection.abort|abort(){}[0]
     abstract suspend fun close() // us.tractat.kuilt.core.fabric/Connection.close|close(){}[0]
     abstract suspend fun send(kotlin/ByteArray) // us.tractat.kuilt.core.fabric/Connection.send|send(kotlin.ByteArray){}[0]
-    open suspend fun abort() // us.tractat.kuilt.core.fabric/Connection.abort|abort(){}[0]
-    open suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.core.fabric/Connection.flush|flush(kotlin.time.Duration){}[0]
 }
 
 abstract interface us.tractat.kuilt.core.fabric/ConnectionSource { // us.tractat.kuilt.core.fabric/ConnectionSource|null[0]
@@ -155,6 +152,79 @@ abstract interface us.tractat.kuilt.core/Tag { // us.tractat.kuilt.core/Tag|null
         abstract fun <get-sessionName>(): kotlin/String // us.tractat.kuilt.core/Tag.sessionName.<get-sessionName>|<get-sessionName>(){}[0]
     open val roomKey // us.tractat.kuilt.core/Tag.roomKey|{}roomKey[0]
         open fun <get-roomKey>(): kotlin/String? // us.tractat.kuilt.core/Tag.roomKey.<get-roomKey>|<get-roomKey>(){}[0]
+}
+
+sealed interface us.tractat.kuilt.core.fabric/Claim { // us.tractat.kuilt.core.fabric/Claim|null[0]
+    final class No : us.tractat.kuilt.core.fabric/Claim { // us.tractat.kuilt.core.fabric/Claim.No|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.core.fabric/Claim.No.<init>|<init>(kotlin.String){}[0]
+
+        final val why // us.tractat.kuilt.core.fabric/Claim.No.why|{}why[0]
+            final fun <get-why>(): kotlin/String // us.tractat.kuilt.core.fabric/Claim.No.why.<get-why>|<get-why>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.core.fabric/Claim.No.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.core.fabric/Claim.No // us.tractat.kuilt.core.fabric/Claim.No.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/Claim.No.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/Claim.No.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Claim.No.toString|toString(){}[0]
+    }
+
+    final object Yes : us.tractat.kuilt.core.fabric/Claim { // us.tractat.kuilt.core.fabric/Claim.Yes|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/Claim.Yes.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/Claim.Yes.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Claim.Yes.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.core.fabric/Flush { // us.tractat.kuilt.core.fabric/Flush|null[0]
+    final class Confirms : us.tractat.kuilt.core.fabric/Flush { // us.tractat.kuilt.core.fabric/Flush.Confirms|null[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction1<kotlin.time/Duration, us.tractat.kuilt.core/FlushOutcome>) // us.tractat.kuilt.core.fabric/Flush.Confirms.<init>|<init>(kotlin.coroutines.SuspendFunction1<kotlin.time.Duration,us.tractat.kuilt.core.FlushOutcome>){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Flush.Confirms.toString|toString(){}[0]
+    }
+
+    final class No : us.tractat.kuilt.core.fabric/Flush { // us.tractat.kuilt.core.fabric/Flush.No|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.core.fabric/Flush.No.<init>|<init>(kotlin.String){}[0]
+
+        final val why // us.tractat.kuilt.core.fabric/Flush.No.why|{}why[0]
+            final fun <get-why>(): kotlin/String // us.tractat.kuilt.core.fabric/Flush.No.why.<get-why>|<get-why>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.core.fabric/Flush.No.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.core.fabric/Flush.No // us.tractat.kuilt.core.fabric/Flush.No.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/Flush.No.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/Flush.No.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Flush.No.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.core.fabric/FrameLimit { // us.tractat.kuilt.core.fabric/FrameLimit|null[0]
+    open val bytesOrNull // us.tractat.kuilt.core.fabric/FrameLimit.bytesOrNull|{}bytesOrNull[0]
+        open fun <get-bytesOrNull>(): kotlin/Int? // us.tractat.kuilt.core.fabric/FrameLimit.bytesOrNull.<get-bytesOrNull>|<get-bytesOrNull>(){}[0]
+
+    final class AtMost : us.tractat.kuilt.core.fabric/FrameLimit { // us.tractat.kuilt.core.fabric/FrameLimit.AtMost|null[0]
+        constructor <init>(kotlin/Int) // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.<init>|<init>(kotlin.Int){}[0]
+
+        final val bytes // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.bytes|{}bytes[0]
+            final fun <get-bytes>(): kotlin/Int // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.bytes.<get-bytes>|<get-bytes>(){}[0]
+
+        final fun component1(): kotlin/Int // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.component1|component1(){}[0]
+        final fun copy(kotlin/Int = ...): us.tractat.kuilt.core.fabric/FrameLimit.AtMost // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.copy|copy(kotlin.Int){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/FrameLimit.AtMost.toString|toString(){}[0]
+    }
+
+    final class Unknown : us.tractat.kuilt.core.fabric/FrameLimit { // us.tractat.kuilt.core.fabric/FrameLimit.Unknown|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.<init>|<init>(kotlin.String){}[0]
+
+        final val why // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.why|{}why[0]
+            final fun <get-why>(): kotlin/String // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.why.<get-why>|<get-why>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.core.fabric/FrameLimit.Unknown // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/FrameLimit.Unknown.toString|toString(){}[0]
+    }
 }
 
 sealed interface us.tractat.kuilt.core.fabric/MeshDisplacement { // us.tractat.kuilt.core.fabric/MeshDisplacement|null[0]
@@ -223,6 +293,30 @@ sealed interface us.tractat.kuilt.core.fabric/MeshDisplacement { // us.tractat.k
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/MeshDisplacement.OrderingHoldOverflowed.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.core.fabric/Path { // us.tractat.kuilt.core.fabric/Path|null[0]
+    final class No : us.tractat.kuilt.core.fabric/Path { // us.tractat.kuilt.core.fabric/Path.No|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.core.fabric/Path.No.<init>|<init>(kotlin.String){}[0]
+
+        final val why // us.tractat.kuilt.core.fabric/Path.No.why|{}why[0]
+            final fun <get-why>(): kotlin/String // us.tractat.kuilt.core.fabric/Path.No.why.<get-why>|<get-why>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.core.fabric/Path.No.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.core.fabric/Path.No // us.tractat.kuilt.core.fabric/Path.No.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/Path.No.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/Path.No.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Path.No.toString|toString(){}[0]
+    }
+
+    final class Watched : us.tractat.kuilt.core.fabric/Path { // us.tractat.kuilt.core.fabric/Path.Watched|null[0]
+        constructor <init>(kotlinx.coroutines.flow/StateFlow<kotlin/Boolean>) // us.tractat.kuilt.core.fabric/Path.Watched.<init>|<init>(kotlinx.coroutines.flow.StateFlow<kotlin.Boolean>){}[0]
+
+        final val usable // us.tractat.kuilt.core.fabric/Path.Watched.usable|{}usable[0]
+            final fun <get-usable>(): kotlinx.coroutines.flow/StateFlow<kotlin/Boolean> // us.tractat.kuilt.core.fabric/Path.Watched.usable.<get-usable>|<get-usable>(){}[0]
+
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Path.Watched.toString|toString(){}[0]
     }
 }
 
@@ -611,6 +705,24 @@ final class us.tractat.kuilt.core.fabric/LinkRejectedException : kotlin/Exceptio
         final fun <get-remoteId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/LinkRejectedException.remoteId.<get-remoteId>|<get-remoteId>(){}[0]
 }
 
+final class us.tractat.kuilt.core.fabric/LinkTraits { // us.tractat.kuilt.core.fabric/LinkTraits|null[0]
+    constructor <init>(us.tractat.kuilt.core.fabric/FrameLimit, us.tractat.kuilt.core.fabric/FrameLimit, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Flush, us.tractat.kuilt.core.fabric/Path) // us.tractat.kuilt.core.fabric/LinkTraits.<init>|<init>(us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Flush;us.tractat.kuilt.core.fabric.Path){}[0]
+
+    final val encrypted // us.tractat.kuilt.core.fabric/LinkTraits.encrypted|{}encrypted[0]
+        final fun <get-encrypted>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core.fabric/LinkTraits.encrypted.<get-encrypted>|<get-encrypted>(){}[0]
+    final val flush // us.tractat.kuilt.core.fabric/LinkTraits.flush|{}flush[0]
+        final fun <get-flush>(): us.tractat.kuilt.core.fabric/Flush // us.tractat.kuilt.core.fabric/LinkTraits.flush.<get-flush>|<get-flush>(){}[0]
+    final val path // us.tractat.kuilt.core.fabric/LinkTraits.path|{}path[0]
+        final fun <get-path>(): us.tractat.kuilt.core.fabric/Path // us.tractat.kuilt.core.fabric/LinkTraits.path.<get-path>|<get-path>(){}[0]
+    final val receives // us.tractat.kuilt.core.fabric/LinkTraits.receives|{}receives[0]
+        final fun <get-receives>(): us.tractat.kuilt.core.fabric/FrameLimit // us.tractat.kuilt.core.fabric/LinkTraits.receives.<get-receives>|<get-receives>(){}[0]
+    final val sends // us.tractat.kuilt.core.fabric/LinkTraits.sends|{}sends[0]
+        final fun <get-sends>(): us.tractat.kuilt.core.fabric/FrameLimit // us.tractat.kuilt.core.fabric/LinkTraits.sends.<get-sends>|<get-sends>(){}[0]
+
+    final fun copy(us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Flush = ..., us.tractat.kuilt.core.fabric/Path = ...): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.core.fabric/LinkTraits.copy|copy(us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Flush;us.tractat.kuilt.core.fabric.Path){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/LinkTraits.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.core.util/ExponentialBackoff { // us.tractat.kuilt.core.util/ExponentialBackoff|null[0]
     constructor <init>(kotlin.time/Duration, kotlin.time/Duration, kotlin/Double = ..., kotlin.random/Random) // us.tractat.kuilt.core.util/ExponentialBackoff.<init>|<init>(kotlin.time.Duration;kotlin.time.Duration;kotlin.Double;kotlin.random.Random){}[0]
 
@@ -986,6 +1098,7 @@ final fun us.tractat.kuilt.core/checkNotUnderTestDispatcher(kotlinx.coroutines/C
 final fun us.tractat.kuilt.core/freshPeerId(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/freshPeerId|freshPeerId(){}[0]
 final fun us.tractat.kuilt.core/tieredSeam(us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.core/DeliveryPolicy = ...): us.tractat.kuilt.core/Seam // us.tractat.kuilt.core/tieredSeam|tieredSeam(us.tractat.kuilt.core.Seam;us.tractat.kuilt.core.Seam;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.core.DeliveryPolicy){}[0]
 final inline fun <#A: kotlin/Any?> us.tractat.kuilt.core/runCatchingCancellable(kotlin/Function0<#A>): kotlin/Result<#A> // us.tractat.kuilt.core/runCatchingCancellable|runCatchingCancellable(kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+final suspend fun (us.tractat.kuilt.core.fabric/Connection).us.tractat.kuilt.core.fabric/flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.core.fabric/flush|flush@us.tractat.kuilt.core.fabric.Connection(kotlin.time.Duration){}[0]
 final suspend fun <#A: kotlin/Any?> (us.tractat.kuilt.core/Seam).us.tractat.kuilt.core/raceCollapse(kotlin/Function1<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin/Boolean> = ..., kotlin.coroutines/SuspendFunction0<#A>): #A // us.tractat.kuilt.core/raceCollapse|raceCollapse@us.tractat.kuilt.core.Seam(kotlin.Function1<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>,kotlin.Boolean>;kotlin.coroutines.SuspendFunction0<0:0>){0§<kotlin.Any?>}[0]
 final suspend fun us.tractat.kuilt.core.fabric/handshaking(us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core/PeerId, kotlin.coroutines/CoroutineContext, us.tractat.kuilt.core/DeliveryPolicy = ...): us.tractat.kuilt.core/Seam // us.tractat.kuilt.core.fabric/handshaking|handshaking(us.tractat.kuilt.core.fabric.Connection;us.tractat.kuilt.core.PeerId;kotlin.coroutines.CoroutineContext;us.tractat.kuilt.core.DeliveryPolicy){}[0]
 final suspend fun us.tractat.kuilt.core.fabric/hubMesh(us.tractat.kuilt.core/PeerId, kotlin.collections/List<us.tractat.kuilt.core.fabric/Connection>, kotlin.coroutines/CoroutineContext, kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., us.tractat.kuilt.core.fabric/LinkAdmission = ..., kotlin.time/Duration = ..., kotlin/Int = ..., kotlin/Function1<us.tractat.kuilt.core.fabric/MeshDisplacement, kotlin/Unit> = ...): us.tractat.kuilt.core.fabric/Mesh // us.tractat.kuilt.core.fabric/hubMesh|hubMesh(us.tractat.kuilt.core.PeerId;kotlin.collections.List<us.tractat.kuilt.core.fabric.Connection>;kotlin.coroutines.CoroutineContext;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy;us.tractat.kuilt.core.fabric.LinkAdmission;kotlin.time.Duration;kotlin.Int;kotlin.Function1<us.tractat.kuilt.core.fabric.MeshDisplacement,kotlin.Unit>){}[0]

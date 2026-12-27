@@ -205,6 +205,8 @@ class MeshSeamTest {
      * Lets the [meshSeam] handshake succeed while simulating a link failure during broadcast.
      */
     private class ThrowsOnSendAfterFirstConnection(private val delegate: Connection) : Connection {
+        override val traits: LinkTraits get() = delegate.traits
+
         private var sendCount = 0
 
         override suspend fun send(frame: ByteArray) {
@@ -216,5 +218,7 @@ class MeshSeamTest {
         override val incoming: Flow<ByteArray> get() = delegate.incoming
 
         override suspend fun close() = delegate.close()
+
+        override suspend fun abort(): Unit = close()
     }
 }

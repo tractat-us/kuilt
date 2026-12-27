@@ -45,65 +45,10 @@ public interface Connection {
     public val incoming: Flow<ByteArray>
 
     /**
-     * The largest frame [send] accepts, or `null` when this link cannot name a ceiling.
-     *
-     * This is where a frame limit *enters* kuilt: a length-prefixed transport knows its own bound
-     * (`:kuilt-stream`'s `framed()` takes `maxFrameSize` and throws `FrameTooLargeException` past
-     * it), and publishing it here is what lets the seam above surface it as
-     * [us.tractat.kuilt.core.Seam.maxPayloadBytes] and the layers above that reserve room for their
-     * own headers (#2047). `null` means unknown, never "unbounded" — see
-     * [us.tractat.kuilt.core.Seam.maxPayloadBytes] for what a caller may infer.
-     *
-     * A [Connection] decorator that adds no bytes to a frame delegates this unchanged; one that
-     * adds bytes subtracts them, floored at zero.
-     *
-     * **Fixed for the life of the link.** Unlike [us.tractat.kuilt.core.Seam.maxPayloadBytes] — which
-     * a mesh derives from a link set that grows and shrinks, so it moves — this number is a property
-     * of one transport and must not change once the link exists. That is what makes it the sound
-     * thing to pre-check a payload against: a seam reading it immediately before [send] cannot be
-     * overtaken by a tightening it did not see (#2069). A transport whose real ceiling is negotiated
-     * publishes the settled value, or `null` until it settles.
+     * What this link can do: the largest frames it carries, whether it is encrypted, and what it can tell about a
+     * flush and about its path. Required, so that nobody has to guess from a default. Fixed for the life of the link.
      */
-    public val maxFrameBytes: Int? get() = null
-
-    /**
-     * The largest frame this end agrees to take in, or `null` when nothing here says.
-     *
-     * Not the same as [maxFrameBytes], which is what this end may send. A host can bound what it reads without the
-     * far end knowing, as Ktor's `maxFrameSize` does. A mesh sends a frame in pieces and joins them again, so the
-     * transport sees only the pieces, and the mesh is what has to keep this bound. A larger frame ends the link.
-     *
-     * A decorator forwards it.
-     */
-    public val maxReceivedFrameBytes: Int? get() = null
-
-    /**
-     * Wait, up to [timeout], until a [close] of this link goes out behind every frame whose [send] returned
-     * before this call, so it cannot be what throws one away on this device.
-     *
-     * The link-level half of [us.tractat.kuilt.core.Seam.flush], with the same outcomes. **The default
-     * is [FlushOutcome.Unsupported]:** this interface cannot know what a returning [send] means on a
-     * transport nobody described to it. It may mean written, or queued in a library that a [close]
-     * then discards, and a seam over this link passes the answer up rather than claim a drain.
-     *
-     * What to return:
-     * - [send] does not return until the frame is handed over (a `flush` of the sink, an awaited send
-     *   completion): report [FlushOutcome.Drained], or [FlushOutcome.Failed] once the link has closed.
-     * - [send] returns with the frame still queued in the transport: ask the transport to wait, under
-     *   [us.tractat.kuilt.core.flushWithin].
-     * - The transport can drop a queued frame without saying so, as an OkHttp WebSocket session does:
-     *   keep [FlushOutcome.Unsupported], however orderly its close looks.
-     *
-     * **This may run while another coroutine is inside [send]**, because the seam's writer moves on to
-     * the next frame once it passes the barrier. A sink or stream that is not thread-safe must not be
-     * touched from here.
-     *
-     * A pending flush must end when the link closes; [close] is how a caller gets out of a stall. The
-     * only `CancellationException` allowed out is the caller's own — see
-     * [us.tractat.kuilt.core.Seam.close]. [us.tractat.kuilt.core.flushWithin] handles both that and
-     * the timeout.
-     */
-    public suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
+    public val traits: LinkTraits
 
     /**
      * Close the link. Idempotent. Completes [incoming].
@@ -121,21 +66,32 @@ public interface Connection {
      * For a peer that has stopped reading, where [close] could wait for ever. `MeshSeam` calls it when a send
      * passes its time limit, while that send is still running. What the peer had not read is lost.
      *
-     * **The default is [close].** Override it when [close] flushes, blocks, or waits for the peer. A decorator
-     * has to forward it: with a hand-written one that does not, this falls back to [close] without a word.
+     * It can be [close] itself only where that neither flushes, nor blocks, nor waits for the peer. A decorator
+     * calls the [abort] of what it wraps, and never its [close].
      *
      * A failure must **not** be reported as a cancellation, as for [close].
      */
-    public suspend fun abort() {
-        close()
-    }
+    public suspend fun abort()
+}
+
+/**
+ * Wait, up to [timeout], until a [Connection.close] of this link can no longer throw away a frame whose
+ * [Connection.send] returned before this call. The link-level half of [us.tractat.kuilt.core.Seam.flush], with the
+ * same outcomes.
+ *
+ * [LinkTraits.flush] answers. A link that says [Flush.No] gives [FlushOutcome.Unsupported], and a seam over it
+ * passes that up rather than claim a drain.
+ */
+public suspend fun Connection.flush(timeout: Duration): FlushOutcome = when (val flush = traits.flush) {
+    is Flush.Confirms -> flush.wait(timeout)
+    is Flush.No -> FlushOutcome.Unsupported
 }
 
 /** Await the first inbound frame (the identity preamble). */
 internal suspend fun Connection.firstFrame(): ByteArray = incoming.first()
 
 /**
- * [PayloadTooLarge] if [payload] will not fit this link's [maxFrameBytes], else `null`.
+ * [PayloadTooLarge] if [payload] is over what this link [sends][LinkTraits.sends], else `null`.
  *
  * The pre-check the fabric seams owe a caller once they publish a budget (#2069), and the reason it
  * is written against the **connection** rather than [us.tractat.kuilt.core.Seam.maxPayloadBytes]:
@@ -155,7 +111,7 @@ internal suspend fun Connection.firstFrame(): ByteArray = incoming.first()
  * A link that names no ceiling returns `null` — unknown is not a refusal.
  */
 internal fun Connection.oversizeOrNull(payload: ByteArray, reservedBytes: Int = 0): PayloadTooLarge? {
-    val ceiling = maxFrameBytes ?: return null
+    val ceiling = traits.sends.bytesOrNull ?: return null
     val budget = (ceiling - reservedBytes).coerceAtLeast(0)
     return if (payload.size > budget) {
         PayloadTooLarge(payloadBytes = payload.size, budgetBytes = budget, reservedBytes = reservedBytes)

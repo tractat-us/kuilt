@@ -3230,7 +3230,7 @@ public abstract class SeamConformanceSuite {
      *
      * **Both ends are checked (#2601), and each reads its OWN published number.** `maxPayloadBytes`
      * is declared on `Seam`, so a role-split fabric publishes it twice, from two implementations, and
-     * the two need not agree: a `LinkSeam` joiner forwards its connection's `maxFrameBytes` while a
+     * the two need not agree: a `LinkSeam` joiner forwards its connection's `LinkTraits.sends` while a
      * `MeshSeam` host folds every ply's. A joiner whose own number overstates its own wire is
      * invisible to any assertion that sends the *host's* budget, which is what this row did.
      *

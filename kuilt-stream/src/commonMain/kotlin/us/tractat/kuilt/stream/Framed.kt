@@ -11,9 +11,13 @@ import kotlinx.io.Sink
 import kotlinx.io.Source
 import kotlinx.io.readByteArray
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.FrameLimit
+import us.tractat.kuilt.core.fabric.LinkTraits
+import us.tractat.kuilt.core.fabric.Path
 import kotlin.concurrent.Volatile
-import kotlin.time.Duration
 
 /** Default maximum frame size (16 MiB). */
 public const val DEFAULT_MAX_FRAME_SIZE: Int = 16 * 1024 * 1024
@@ -63,20 +67,20 @@ private class FramedConnection(
     private val sink: Sink,
     private val maxFrameSize: Int,
 ) : Connection {
-    // Publishing the ceiling is what lets the seam above report a payload budget instead of
-    // leaving every caller to discover it as a FrameTooLargeException (#2047).
-    override val maxFrameBytes: Int = maxFrameSize
-
     @Volatile
     private var closed = false
 
-    /**
-     * Nothing to wait for: [send] flushes the sink before it returns, so a frame whose send returned
-     * has already gone down the stream. Must not touch [sink] here, since it is not thread-safe and a
-     * seam's writer may be inside [send] at this moment.
-     */
-    override suspend fun flush(timeout: Duration): FlushOutcome =
-        if (closed) FlushOutcome.Failed(IOException("the stream is closed")) else FlushOutcome.Drained
+    override val traits: LinkTraits = LinkTraits(
+        sends = FrameLimit.AtMost(maxFrameSize),
+        receives = FrameLimit.AtMost(maxFrameSize),
+        encrypted = Claim.No("framing adds no encryption, and only the stream's owner knows whether the stream has any"),
+        // Nothing to wait for: `send` flushes the sink before it returns. This must not touch the sink, which is
+        // not thread-safe, while a seam's writer may be inside `send`.
+        flush = Flush.Confirms {
+            if (closed) FlushOutcome.Failed(IOException("the stream is closed")) else FlushOutcome.Drained
+        },
+        path = Path.No("a stream says nothing about the network under it"),
+    )
 
     override suspend fun send(frame: ByteArray) {
         if (frame.size > maxFrameSize) throw FrameTooLargeException(frame.size, maxFrameSize)
@@ -109,4 +113,6 @@ private class FramedConnection(
         sink.close()
         source.close()
     }
+
+    override suspend fun abort(): Unit = close()
 }

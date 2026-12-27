@@ -106,6 +106,8 @@ class MeshSeamStaleConnEvictionTest {
         private val parked: CompletableDeferred<Unit>,
         private val release: CompletableDeferred<Unit>,
     ) : Connection {
+        override val traits: LinkTraits get() = delegate.traits
+
         private var sendCount = 0
 
         override suspend fun send(frame: ByteArray) {
@@ -122,6 +124,8 @@ class MeshSeamStaleConnEvictionTest {
         override val incoming: Flow<ByteArray> get() = delegate.incoming
 
         override suspend fun close() = delegate.close()
+
+        override suspend fun abort(): Unit = close()
     }
 
     private companion object {

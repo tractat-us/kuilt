@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.takeWhile
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.Spool
+import us.tractat.kuilt.test.fabric.testLinkTraits
 
 /**
  * [MeshDisplacementDrainConformanceSuite] against a connection that flushes **nothing**.
@@ -40,6 +41,8 @@ private class AbruptConnection(
     private val out: Spool<ByteArray>,
     inn: Spool<ByteArray>,
 ) : Connection {
+    override val traits: LinkTraits = testLinkTraits()
+
     private val closed = atomic(false)
 
     override suspend fun send(frame: ByteArray) {
@@ -55,4 +58,6 @@ private class AbruptConnection(
         closed.value = true
         out.close()
     }
+
+    override suspend fun abort(): Unit = close()
 }
