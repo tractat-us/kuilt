@@ -137,7 +137,7 @@ class LandedTruncateReuseTest {
      *
      * Membership changes here move a learner and never a voter. A follower that learns a joint entry has
      * committed before it holds the entry that ends it appends one of its own, with or without a storage
-     * fault, and that breaks the first property for a reason that has nothing to do with this suite.
+     * fault, and that breaks the first property for a reason that has nothing to do with this suite (#4654).
      */
     @Test
     fun noCommitRestsOnAnAcknowledgementOfDroppedEntries() = raftRunTest {
@@ -249,7 +249,7 @@ class LandedTruncateReuseTest {
 
     /** One random action. Dead nodes come back often, or the cluster would soon stop. */
     private suspend fun Rig.act(random: Random, step: Int) {
-        val dead = disks.filterValues { it.dead }.keys.toList()
+        val dead = sim.nodeIds.filter { disks.getValue(it).dead }
         if (dead.isNotEmpty() && random.nextInt(3) > 0) {
             restart(dead.random(random), reuseHandle = random.nextInt(4) > 0)
             return
