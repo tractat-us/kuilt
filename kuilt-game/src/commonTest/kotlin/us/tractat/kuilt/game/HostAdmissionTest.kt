@@ -121,7 +121,6 @@ class HostAdmissionTest {
     @Test
     fun `the host survives losing its leadership while it admits a spectator`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            // Every seat is taken, so the latecomer loop cannot pick the spectator before it declares.
             val table = riggedTable(seatCount = 2, seated = 2, ReturnPolicy.FullMembership, maxSpectators = 1) { raw, seed ->
                 livePeer(raw, seed)
             }
@@ -136,6 +135,35 @@ class HostAdmissionTest {
 
             assertAll(
                 { assertEquals(setOf(spectator), table.node.membership.value.learners, "the spectator is in the gallery") },
+                { table.hostScope.assertSurvived() },
+            )
+        }
+
+    /**
+     * A peer is connected before anything it says can arrive, so a spectator is briefly a peer who has
+     * said nothing. The host must not seat it on that (#3693). It waits for the peer to say it is a
+     * player, so the seat is still there for the player who comes next.
+     */
+    @Test
+    fun `a spectator that has not said so yet is not given an open seat`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val table = riggedTable(seatCount = 3, seated = 2, ReturnPolicy.Quorum, maxSpectators = 1) { raw, seed ->
+                livePeer(raw, seed)
+            }
+            val raw = table.connect("spectator")
+            advance(FRAME_TIME)
+            val changesWhileUndeclared = table.node.attempts.toList()
+
+            val spectator = spectatingPeer(raw, seed = 9L)
+            advance(FRAME_TIME)
+            val player = livePeer(table.connect("player"), seed = 10L)
+            advance(FRAME_TIME)
+
+            val membership = table.node.membership.value
+            assertAll(
+                { assertEquals(emptyList(), changesWhileUndeclared, "nobody is admitted on being connected alone") },
+                { assertEquals(setOf(spectator), membership.learners, "the spectator is in the gallery") },
+                { assertEquals(setOf(table.hostId, player) + table.peers, membership.voters, "and the player has the seat") },
                 { table.hostScope.assertSurvived() },
             )
         }

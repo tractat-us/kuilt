@@ -1075,8 +1075,8 @@ private fun CoroutineScope.launchSpectatorManagement(
  * Drives the shared admit loop used by both the synchronous return-watermark phase and the
  * background latecomer phase of [gameHost], and by [VoterLivenessMonitor]'s replacement. Each
  * promotion goes through [membership], which keeps every other member. Skips any admitted spectator
- * — a permanent learner must not consume a voter seat — and any peer in [excluded],
- * which is asked again each time the peers or the voters change.
+ * — a permanent learner must not consume a voter seat — any peer whose declaration has not arrived,
+ * and any peer in [excluded], which is asked again each time the peers or the voters change.
  *
  * The roster can fill without this loop, when a failed eviction turns out to have been undone (#4636).
  * This returns then, rather than seat one voter too many.
@@ -1098,9 +1098,9 @@ internal suspend fun admitVotersUntil(
  * an admitted spectator, nor in [excluded], then returns that peer's [NodeId]. Returns null if the
  * roster reaches [target] voters first.
  *
- * Spectator NodeIds are excluded: they are identified by checking [presence.spectators] and
- * mapping to [NodeId]. This ensures a spectator peer connecting to the mesh never consumes
- * a voter seat — the voter loop simply waits past it for the next non-spectator peer.
+ * Only a peer in [GamePresence.players] intends to vote. A peer is in [seam.peers] as soon as it
+ * connects, before its declaration can arrive, so one that has said nothing yet may still turn out
+ * to be a spectator (#3693). The loop waits past it, and picks it once it has declared itself a player.
  */
 private suspend fun nextVoterPeer(
     seam: Seam,
@@ -1110,13 +1110,13 @@ private suspend fun nextVoterPeer(
     presence: GamePresence,
 ): NodeId? {
     // Combine peers, announced and the admitted rosters so the exclusion set refreshes whenever
-    // any of them changes: a spectator that declares just before connecting is still excluded, and
+    // any of them changes: a player is picked when its declaration arrives, and
     // a peer another admission loop has just admitted is not picked again.
     return combine(seam.peers, presence.announced, membership.voters, membership.spectators) { peerSet, _, voters, spectators ->
-        val currentSpectators = presence.spectators().map { NodeId(it.value) }.toSet()
-        val allExcluded = voters + spectators + excluded() + currentSpectators
+        val players = presence.players().map { NodeId(it.value) }.toSet()
+        val allExcluded = voters + spectators + excluded()
         val full = voters.size >= target
-        NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it !in allExcluded })
+        NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it in players && it !in allExcluded })
     }
         .first { it.rosterFull || it.joiner != null }
         .joiner

@@ -277,6 +277,19 @@ public class GamePresence(
             .keys
 
     /**
+     * The replicas that have declared themselves anything but a spectator, read from one board.
+     *
+     * A connected peer that is missing here has not been heard from, which is not the same as a
+     * player: its spectator declaration may still be on the way (#3693). One that has vacated is
+     * included, because a player who returns under the same id can show its old slot for a while
+     * (#3692).
+     */
+    internal fun players(): Set<ReplicaId> =
+        quilter.state.value.entries
+            .filterValues { entry -> entry.value != null && entry.value != SPECTATE_DECLARED }
+            .keys
+
+    /**
      * The converged set of replicas that have declared a voluntary departure via [declareVacate].
      *
      * The host observes this to trigger immediate eviction without waiting the reconnect window.
