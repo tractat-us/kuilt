@@ -171,7 +171,7 @@ neither appears in the other's `peers`. So a join times out, and `:kuilt-session
   alone holds later ones back until that link ends. `MeshSeam` and `:kuilt-nw` do this in about 10 s. These do not, or it
   is not known: `LinkSeam`, `:kuilt-webrtc`, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` (#4509,
   #4092).
-- **Say so when it refuses a frame.** `RoomHubSeam.sendTo` does not (#4523). When a ply refuses a frame for a peer that
+- **Say so when it refuses a frame.** The composite counts a `sendTo` that returns as a frame taken. When a ply refuses a frame for a peer that
   it still lists, the composite reports it through `onPlyFailure` as `Phase.SEND`, once for each run of refusals.
 - **Reach each peer it lists by `sendTo`, and list no other.** A composite reaches exactly what its plies' `sendTo`
   reaches. `:kuilt-webrtc` used to list a made-up id until it heard the real one (#2618).

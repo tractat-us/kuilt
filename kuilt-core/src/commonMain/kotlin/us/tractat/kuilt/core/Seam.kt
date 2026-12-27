@@ -176,7 +176,8 @@ public interface Seam {
      * a number larger than the decorator published, by exactly the framing the decorator reserved.
      * That is a milder failure than the one this section describes (the refusal is synchronous and
      * the send never reported success), and it errs toward refusing less than promised rather than
-     * more, but it is not the contract.
+     * more, but it is not the contract. `RoomHubSeam` meets it: its refusal is the link's, in the room's
+     * own numbers (#4523).
      *
      * `NwSeam` is where the distinction was drawn, and it is worth keeping. It enforced a 16 MiB
      * ceiling and refused above it while publishing nothing — deliberately, because publishing is a

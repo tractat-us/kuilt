@@ -6,13 +6,19 @@ import kotlinx.coroutines.test.TestScope
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.MuxClientLoom
+import us.tractat.kuilt.core.MuxServerLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
-import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.FrameLimit
+import us.tractat.kuilt.core.fabric.LinkTraits
+import us.tractat.kuilt.core.fabric.peerMesh
+import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
+import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 
@@ -138,6 +144,16 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
      */
     override fun joinHandshakeFramesAtHost(): Int = 1
 
+    /**
+     * `null`: the server's end of the link names a frame limit, so the hub publishes a budget and is held to it by
+     * [payloadOfExactlyTheBudgetIsCarried] and [overBudgetAddressedSendIsRefusedNotLeaked]. Over a link with no
+     * limit both pass without checking anything, and a hub that dropped an oversized frame in silence did (#4523).
+     *
+     * The client's end names no limit, so neither checks the joiner. It is a mux channel view, whose refusal names
+     * the number of the seam under it and not its own (#2642).
+     */
+    override fun payloadBudgetGap(): String? = null
+
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(
@@ -213,10 +229,11 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
 /**
  * A test-local [Loom] pair binding `MuxServerLoom`'s room hub to [SeamConformanceSuite].
  *
- * [serverLoom] is the `MuxServerLoom` from the packaged [InMemoryRoomFabric] double; its
- * `host(pattern)` returns the `RoomHubSeam` under test. [clientLoom] connects one client over a
- * fresh in-memory connection, dials it through a `MuxClientLoom`, announces on the room's channel so the
- * hub admits it, and returns that channel view.
+ * [serverLoom] is a `MuxServerLoom`; its `host(pattern)` returns the `RoomHubSeam` under test.
+ * [clientLoom] connects one client over a fresh in-memory connection, dials it through a
+ * `MuxClientLoom`, announces on the room's channel so the hub admits it, and returns that channel view.
+ *
+ * Wired by hand rather than by `InMemoryRoomFabric`, whose links name no frame limit.
  *
  * @param testScope owns the server's accept pump, per-connection read loops, and the client's mux
  *   collectors. `null` permits construction through the scope-free `newLoomPair()`; weaving
@@ -225,7 +242,8 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class RoomHubLoomPair(private val testScope: TestScope?) {
 
-    private var fabric: InMemoryRoomFabric? = null
+    private val source = InMemoryConnectionSource()
+    private var server: Loom? = null
 
     /**
      * The hubs [serverLoom] wove, by room name, so the joiner waits on the very hub the suite hosted.
@@ -243,7 +261,7 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
 
     val serverLoom: Loom = object : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam =
-            fabric().serverLoom.weave(rendezvous).also { hosted[rendezvousName(rendezvous)] = it }
+            server().weave(rendezvous).also { hosted[rendezvousName(rendezvous)] = it }
     }
 
     val clientLoom: Loom = object : Loom {
@@ -252,17 +270,16 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
                 "RoomHubLoomPair.weave needs a TestScope — use newLoomPair(testScope)"
             }
             val name = rendezvousName(rendezvous)
-            val f = fabric()
             // The SAME RoomHubSeam the suite's own `host()` returned, the hub whose roster we wait on
             // below. A suite that never hosted it gets it from `host`, which is idempotent per name.
-            val room = hosted[name] ?: f.serverLoom.host(Pattern(name))
+            val room = hosted[name] ?: server().host(Pattern(name))
 
             val clientId = rendezvous.selfId ?: CLIENT
             // A MuxClientLoom over this one link, as a real client of the hub is: its mux reads the
             // id a room hosted as a chosen id presents as, which a plain NamedMux does not.
             val link = object : Loom {
                 override suspend fun weave(rendezvous: Rendezvous): Seam =
-                    f.clientSeam(clientId, Random(99L)).also { clientBase = it }
+                    dial(clientId, dispatcherOf(scope)).also { clientBase = it }
             }
             val channel = MuxClientLoom(link, rendezvous, scope.backgroundScope) { name }.weave(rendezvous)
             // A hub admits a connection on its FIRST frame for that room. Announce, then wait on
@@ -273,19 +290,35 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
         }
     }
 
-    private fun fabric(): InMemoryRoomFabric = fabric ?: run {
+    /** Only the server's end names a limit, and it keeps to it: a frame over it that gets there is an error. */
+    private suspend fun dial(clientId: PeerId, dispatcher: ContinuationInterceptor): Seam {
+        val (serverEnd, clientEnd) = connectionPair(maxFrameBytes = LINK_LIMIT, enforcesFrameCeiling = true)
+        source.offer(serverEnd)
+        val unlimited = object : Connection by clientEnd {
+            override val traits: LinkTraits =
+                clientEnd.traits.copy(sends = FrameLimit.Unknown("only the hub's end is under test"))
+        }
+        return peerMesh(clientId, listOf(unlimited), dispatcher, Random(99L))
+    }
+
+    private fun server(): Loom = server ?: run {
         val scope = requireNotNull(testScope) {
             "RoomHubLoomPair.weave needs a TestScope — use newLoomPair(testScope)"
         }
-        InMemoryRoomFabric(
+        MuxServerLoom(
+            source = source,
             scope = scope.backgroundScope,
-            dispatcher = requireNotNull(scope.coroutineContext[ContinuationInterceptor]) {
-                "TestScope has no dispatcher (ContinuationInterceptor)"
-            },
+            selfId = PeerId("server"),
             authorizer = RoomAuthorizer.AllowAll,
+            dispatcher = dispatcherOf(scope),
             random = Random(4242L),
-        ).also { fabric = it }
+        ).also { server = it }
     }
+
+    private fun dispatcherOf(scope: TestScope): ContinuationInterceptor =
+        requireNotNull(scope.coroutineContext[ContinuationInterceptor]) {
+            "TestScope has no dispatcher (ContinuationInterceptor)"
+        }
 
     private fun rendezvousName(rendezvous: Rendezvous): String = when (rendezvous) {
         is Rendezvous.New -> rendezvous.pattern.sessionName
@@ -294,5 +327,8 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
 
     private companion object {
         val CLIENT = PeerId("conformance-client")
+
+        /** Above every frame the suite sends of its own choosing. */
+        const val LINK_LIMIT = 4096
     }
 }

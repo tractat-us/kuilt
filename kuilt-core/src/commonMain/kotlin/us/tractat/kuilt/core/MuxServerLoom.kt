@@ -203,7 +203,7 @@ public class MuxServerLoom(
     private val launchedJobs = mutableListOf<Job>()
 
     /**
-     * One live connection: the handshaked [rawSeam], the host-verified
+     * One live connection: the handshaked [rawSeam] to [connPeerId], the host-verified
      * [principal] it was admitted with (`null` when it carried no attestation), plus a cache of per-room
      * [OutboundSender]s
      * so the same handle instance is reused across frames (identity-stable for reconnect-safe
@@ -212,9 +212,9 @@ public class MuxServerLoom(
      * The server does **not** wrap [rawSeam] in a [NamedMux]: a `NamedMux` would collect
      * `rawSeam.incoming` for its own shared upstream, stealing the single collection the
      * [readLoop] needs. Outbound framing is the trivial direction — the sender simply prefixes
-     * the [NamedFrame] header and broadcasts on [rawSeam] directly.
+     * the [NamedFrame] header and sends on [rawSeam] directly.
      */
-    private inner class ConnRecord(val rawSeam: Seam, val principal: Principal?) {
+    private inner class ConnRecord(val connPeerId: PeerId, val rawSeam: Seam, val principal: Principal?) {
         private val senderLock = reentrantLock()
         private val senders = mutableMapOf<String, OutboundSender>()
 
@@ -243,9 +243,24 @@ public class MuxServerLoom(
         fun senderFor(channelName: String): OutboundSender = senderLock.withLock {
             senders.getOrPut(channelName) {
                 val nameBytes = channelName.encodeToByteArray()
+                val headerBytes = NamedFrame.headerBytesFor(nameBytes)
                 object : OutboundSender {
-                    override suspend fun send(payload: ByteArray) =
-                        rawSeam.broadcast(NamedFrame.encode(nameBytes, payload))
+                    /**
+                     * Addressed, though the link has one peer: a `broadcast` drops a frame that the link refuses, or that
+                     * is too large for it, and returns as if it had gone (#4523). A refusal for size counts the
+                     * room's payload and not the header, as [maxPayloadBytes] does.
+                     */
+                    override suspend fun send(payload: ByteArray) {
+                        try {
+                            rawSeam.sendTo(connPeerId, NamedFrame.encode(nameBytes, payload))
+                        } catch (tooLarge: PayloadTooLarge) {
+                            throw PayloadTooLarge(
+                                payloadBytes = payload.size,
+                                budgetBytes = (tooLarge.budgetBytes - headerBytes).coerceAtLeast(0),
+                                reservedBytes = tooLarge.reservedBytes + headerBytes,
+                            )
+                        }
+                    }
 
                     /**
                      * This connection's ceiling, less the room header [send] prepends (#2058) — the
@@ -259,7 +274,7 @@ public class MuxServerLoom(
                      */
                     override val maxPayloadBytes: Int?
                         get() = rawSeam.maxPayloadBytes
-                            ?.let { (it - NamedFrame.headerBytesFor(nameBytes)).coerceAtLeast(0) }
+                            ?.let { (it - headerBytes).coerceAtLeast(0) }
 
                     /** On this link, not the room's channel: a [HubControl.RoomId] naming the room. */
                     override val wire: SpokeWire
@@ -328,7 +343,7 @@ public class MuxServerLoom(
             seam.addLink(conn)
             val connPeerId = seam.peers.first { peers -> peers.any { it != selfId } }.first { it != selfId }
             // The mesh published the principal with the link, so it is there once the peer is.
-            val record = ConnRecord(seam, seam.attestedPrincipals.value[connPeerId])
+            val record = ConnRecord(connPeerId, seam, seam.attestedPrincipals.value[connPeerId])
             lock.withLock {
                 // A link refused the id is read all the same: it is judged again on every frame, and
                 // its Hello, which counts only as its first frame, must not be lost meanwhile.

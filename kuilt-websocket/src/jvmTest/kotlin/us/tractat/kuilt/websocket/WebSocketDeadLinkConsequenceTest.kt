@@ -279,7 +279,8 @@ class WebSocketDeadLinkConsequenceTest {
 
         val thrown = attempt { hosted.room.sendTo(SPOKE, PAYLOAD) }
 
-        assertNull(thrown, "Room.sendTo over a dead link must not throw at a live caller")
+        val gone = assertIs<PeerNotConnected>(thrown, "the caller named this member, and is told that the frame was lost (#4523)")
+        assertEquals(SPOKE, gone.peer)
         assertTheDeadMemberIsEvicted(hosted)
     }
 
