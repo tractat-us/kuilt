@@ -3,6 +3,7 @@ package us.tractat.kuilt.core.composite
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 
 /**
@@ -50,6 +51,10 @@ internal class SendCall {
         /** Whether a ply has taken a copy. */
         var taken = false
             private set
+
+        /** The refusal with the largest budget, of the plies that found the frame too large. */
+        var tooLarge: PayloadTooLarge? = null
+            private set
         private var copiesLeft = 0
         private var waiting = true
 
@@ -65,6 +70,11 @@ internal class SendCall {
         fun copyHasRoom(wakes: Wakeups) {
             copiesWithoutRoom--
             settleIfDone(wakes)
+        }
+
+        fun refusedForSize(refusal: PayloadTooLarge) {
+            val largest = tooLarge
+            if (largest == null || refusal.budgetBytes > largest.budgetBytes) tooLarge = refusal
         }
 
         /** A ply has taken a copy, or never will. */
@@ -308,11 +318,12 @@ internal class PlyLink(
         if (ended || startedWithdrawn) wakes += { job.cancel() }
     }
 
-    /** The ply has taken [next]'s frame, or refused it. */
-    fun finished(takenByPly: Boolean, wakes: Wakeups) {
+    /** The ply has taken [next]'s frame, or refused it, perhaps because it is [tooLarge]. */
+    fun finished(takenByPly: Boolean, wakes: Wakeups, tooLarge: PayloadTooLarge? = null) {
         attempt = null
         val entry = started ?: return
         started = null
+        if (entry is Copy && tooLarge != null) entry.recipient.refusedForSize(tooLarge)
         if (entry !is Copy && !takenByPly) return blockOn(entry, wakes)
         queuedBytes -= entry.size
         when (entry) {

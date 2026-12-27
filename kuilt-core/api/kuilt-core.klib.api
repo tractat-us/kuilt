@@ -924,6 +924,8 @@ final class us.tractat.kuilt.core/PayloadTooLarge : kotlin/IllegalArgumentExcept
         final fun <get-payloadBytes>(): kotlin/Int // us.tractat.kuilt.core/PayloadTooLarge.payloadBytes.<get-payloadBytes>|<get-payloadBytes>(){}[0]
     final val reservedBytes // us.tractat.kuilt.core/PayloadTooLarge.reservedBytes|{}reservedBytes[0]
         final fun <get-reservedBytes>(): kotlin/Int // us.tractat.kuilt.core/PayloadTooLarge.reservedBytes.<get-reservedBytes>|<get-reservedBytes>(){}[0]
+
+    final fun lessFraming(kotlin/Int): us.tractat.kuilt.core/PayloadTooLarge // us.tractat.kuilt.core/PayloadTooLarge.lessFraming|lessFraming(kotlin.Int){}[0]
 }
 
 final class us.tractat.kuilt.core/PeerIdentityRejectedException : kotlin/Exception { // us.tractat.kuilt.core/PeerIdentityRejectedException|null[0]

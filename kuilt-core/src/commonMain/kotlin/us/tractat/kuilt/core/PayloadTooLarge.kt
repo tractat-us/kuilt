@@ -28,4 +28,18 @@ public class PayloadTooLarge(
 ) : IllegalArgumentException(
     "payload of $payloadBytes B exceeds the $budgetBytes B send budget: $reservedBytes B of the " +
         "fabric's ${budgetBytes + reservedBytes} B frame limit is reserved for framing",
-)
+) {
+    /**
+     * This refusal as the caller of a wrapping seam should read it, where the wrapper put [framingBytes] of its own
+     * around the payload before sending it down. A wrapper that lets the refusal through as it is would name a budget
+     * larger than its caller has.
+     */
+    public fun lessFraming(framingBytes: Int): PayloadTooLarge {
+        require(framingBytes >= 0) { "framingBytes must not be negative, was $framingBytes" }
+        return PayloadTooLarge(
+            payloadBytes = payloadBytes - framingBytes,
+            budgetBytes = (budgetBytes - framingBytes).coerceAtLeast(0),
+            reservedBytes = reservedBytes + framingBytes,
+        )
+    }
+}

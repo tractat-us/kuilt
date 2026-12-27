@@ -44,7 +44,8 @@ own writers. `flush` passes a barrier through each queue and then flushes the pl
 
 **A call returns once one ply has taken the frame for each recipient.** The other copies stay queued. A queue holds up to
 4 MiB for a link, as in `:kuilt-nw`, and a call waits for room when one is full. `flush` waits for all of them. `sendTo`
-throws `PeerNotConnected` once every link has refused the frame. When a caller is cancelled, the copies that no ply has
+throws `PeerNotConnected` once every link has refused the frame, or `PayloadTooLarge` if one of them would have taken a
+smaller one. When a caller is cancelled, the copies that no ply has
 taken are withdrawn.
 
 **One coroutine hands frames to the app.** Each ply has its own reader. A reader takes one frame in, and all that it lets go
@@ -115,7 +116,7 @@ still heard. Each run's frames stay in order, but an old run's may arrive among 
 
 **`sendTo(id)` goes to every run of that id that has a link,** each with its own number. An id has two runs for a while
 after a restart, until the old one's links end. Picking the latest is not safe: a dead run's answer can arrive after
-the live one's. It throws `PeerNotConnected` if no ply takes the frame for any of them.
+the live one's. It throws `PeerNotConnected`, or `PayloadTooLarge`, if no ply takes the frame for any of them.
 
 **An ended link is remembered for a while.** The receiver may have its last frames still to read. If the sender never
 saw the link go, it carries on with no new `Hello`, and only the old one says whose frames they are. So an entry stays
