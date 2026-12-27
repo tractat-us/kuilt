@@ -255,11 +255,7 @@ public class MuxServerLoom(
                         try {
                             rawSeam.sendTo(connPeerId, NamedFrame.encode(nameBytes, payload))
                         } catch (tooLarge: PayloadTooLarge) {
-                            throw PayloadTooLarge(
-                                payloadBytes = payload.size,
-                                budgetBytes = (tooLarge.budgetBytes - headerBytes).coerceAtLeast(0),
-                                reservedBytes = tooLarge.reservedBytes + headerBytes,
-                            )
+                            throw tooLarge.lessFraming(headerBytes)
                         }
                     }
 

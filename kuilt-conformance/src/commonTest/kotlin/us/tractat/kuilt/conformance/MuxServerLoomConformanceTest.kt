@@ -14,9 +14,6 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.FrameLimit
-import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -98,12 +95,10 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
     override fun joinHandshakeFramesAtHost(): Int = 1
 
     /**
-     * `null`: the server's end of the link names a frame limit, so the hub publishes a budget and is held to it by
+     * `null`: both ends of the link name a frame limit, so the hub and the joiner publish a budget and are held to it by
      * [payloadOfExactlyTheBudgetIsCarried] and [overBudgetAddressedSendIsRefusedNotLeaked]. Over a link with no
      * limit both pass without checking anything, and a hub that dropped an oversized frame in silence did (#4523).
-     *
-     * The client's end names no limit, so neither checks the joiner. It is a mux channel view, whose refusal names
-     * the number of the seam under it and not its own (#2642).
+     * The joiner is a mux channel view, whose refusal has to be in its own numbers (#2642).
      */
     override fun payloadBudgetGap(): String? = null
 
@@ -249,15 +244,11 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
         }
     }
 
-    /** Only the server's end names a limit, and it keeps to it: a frame over it that gets there is an error. */
+    /** Both ends name a limit, and keep to it: a frame over it that gets there is an error. */
     private suspend fun dial(clientId: PeerId, dispatcher: ContinuationInterceptor): Seam {
         val (serverEnd, clientEnd) = connectionPair(maxFrameBytes = LINK_LIMIT, enforcesFrameCeiling = true)
         source.offer(serverEnd)
-        val unlimited = object : Connection by clientEnd {
-            override val traits: LinkTraits =
-                clientEnd.traits.copy(sends = FrameLimit.Unknown("only the hub's end is under test"))
-        }
-        return peerMesh(clientId, listOf(unlimited), dispatcher, Random(99L))
+        return peerMesh(clientId, listOf(clientEnd), dispatcher, Random(99L))
     }
 
     private fun server(): Loom = server ?: run {

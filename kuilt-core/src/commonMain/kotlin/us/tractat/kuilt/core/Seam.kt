@@ -34,9 +34,9 @@ import kotlin.time.Duration
  * - [sendTo] of a payload over [maxPayloadBytes]: throws [PayloadTooLarge]; [broadcast] instead
  *   drops it (best-effort, as above). An obligation on an implementation that *publishes* a budget
  *   — a seam reporting `null` owes nothing here — and one every in-tree **fabric** seam that
- *   publishes one meets (#2069). The **decorators** do not: since #2058 they publish a derived
- *   budget without pre-checking it, so a payload above a decorator's number but within the wrapped
- *   seam's is delivered rather than refused (#2642). See [maxPayloadBytes].
+ *   publishes one meets (#2069). A **decorator** passes on the refusal of the seam it wraps, in its own
+ *   numbers, so a payload above its number that the addressed link takes is delivered (#2642). See
+ *   [maxPayloadBytes].
  *   Note it is the one refusal that does **not** depend on the seam's state — a `Woven` seam
  *   raises it — so a caller catching only [PeerNotConnected] does not cover addressed sends on a
  *   seam that publishes a budget.
