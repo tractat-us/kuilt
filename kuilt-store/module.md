@@ -125,11 +125,11 @@ the keys kuilt's own telemetry stores is in that shape, so all of those do move.
 Two smaller edges. On a **case-insensitive filesystem** (APFS by default) the "never
 picked up as another key's data" guarantee holds up to case: if you previously stored
 `Config` and now introduce a *new* key `config`, the new one will find the old one's
-abandoned file. Don't introduce a case-variant of a key you used to store. And the
-file-backed stores **reject a key name that is not well-formed text** — a lone
-surrogate has no UTF-8 form, so it throws rather than being quietly mangled; the
-in-memory and IndexedDB stores accept it, so build key names from data with that in
-mind.
+abandoned file. Don't introduce a case-variant of a key you used to store. And
+`StoreKey` itself **refuses a name that is not well-formed text**: half of a surrogate
+pair, such as an emoji cut in two by a string slice, throws `IllegalArgumentException`
+when the key is made. The rule is the same for every store, so a name that works in a
+test over `InMemoryDurableStore` is not refused later on a device.
 
 ## What it deliberately is not
 
