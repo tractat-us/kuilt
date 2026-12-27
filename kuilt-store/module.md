@@ -128,8 +128,9 @@ picked up as another key's data" guarantee holds up to case: if you previously s
 abandoned file. Don't introduce a case-variant of a key you used to store. And
 `StoreKey` itself **refuses a name that is not well-formed text**: half of a surrogate
 pair, such as an emoji cut in two by a string slice, throws `IllegalArgumentException`
-when the key is made. The rule is the same for every store, so a name that works in a
-test over `InMemoryDurableStore` is not refused later on a device.
+when the key is made, whichever store it is for. That is the only refusal every store
+shares: a very long name, or an empty one, still works over `InMemoryDurableStore` and
+can fail in a file store.
 
 ## What it deliberately is not
 

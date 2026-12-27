@@ -6,8 +6,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 /**
- * Which names a [StoreKey] accepts. The answer is the same for every store and every platform, so a
- * name that passes over an [InMemoryDurableStore] in a test cannot be refused by a file store later (#2514).
+ * Which names a [StoreKey] accepts: any well-formed text, on every platform (#2514). A file store can
+ * still fail to write a name accepted here, because it is empty or too long for the filesystem.
  */
 class StoreKeyTest {
 
