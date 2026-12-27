@@ -1,5 +1,6 @@
 package us.tractat.kuilt.mdns
 
+import io.ktor.http.Url
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
@@ -10,6 +11,7 @@ import us.tractat.kuilt.core.PeerId
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.util.Enumeration
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceEvent
@@ -174,6 +176,68 @@ class MDNSServiceDiscovererParserTest {
         val result = checkNotNull(discoverer.toAdvertisement(info, "10.0.0.7"))
 
         assertNull(result.hostOs, "Unknown hostOs value should parse to null, not throw")
+    }
+}
+
+/** Which of a service's addresses [MDNSServiceDiscoverer.discoveries] dials, and the URL it makes of it (#4623). */
+class MDNSServiceDiscovererHostTest {
+    /** The rig: JmDNS builds an address from the record's bytes, so a link-local one names no interface. */
+    private val linkLocal = InetAddress.getByName("fe80::1")
+    private val routableIpv6 = InetAddress.getByName("2001:db8::5")
+    private val ipv4 = InetAddress.getByName("192.168.1.5")
+
+    /** The interface [FakeEventJmDNS] listens on: loopback's, whatever this machine calls it. */
+    private val listenedOn = NetworkInterface.getByInetAddress(InetAddress.getLoopbackAddress()).name
+
+    @Test
+    fun `an address that needs no interface is dialled before a link-local one`() {
+        assertEquals("2001:db8:0:0:0:0:0:5", discovered(linkLocal, routableIpv6).host)
+        assertEquals("192.168.1.5", discovered(linkLocal, ipv4).host)
+    }
+
+    @Test
+    fun `otherwise the first address is dialled`() {
+        assertEquals("192.168.1.5", discovered(ipv4, routableIpv6).host)
+        assertEquals("2001:db8:0:0:0:0:0:5", discovered(routableIpv6, ipv4).host)
+    }
+
+    @Test
+    fun `a lone link-local address is dialled on the interface JmDNS heard it on`() {
+        val advertisement = discovered(linkLocal)
+
+        assertEquals("fe80:0:0:0:0:0:0:1%$listenedOn", advertisement.host)
+        assertEquals("ws://[fe80:0:0:0:0:0:0:1%$listenedOn]:19400/peer", advertisement.wsUrl)
+    }
+
+    @Test
+    fun `an interface the address already names is kept`() {
+        val scoped = Inet6Address.getByAddress(null, linkLocal.address, 7)
+
+        assertEquals("fe80:0:0:0:0:0:0:1%7", discovered(scoped).host)
+    }
+
+    @Test
+    fun `Ktor reads the same host and port out of the URL`() {
+        val urls = listOf(discovered(linkLocal), discovered(routableIpv6), discovered(ipv4)).map { Url(it.wsUrl) }
+
+        assertEquals(
+            listOf("[fe80:0:0:0:0:0:0:1%$listenedOn]", "[2001:db8:0:0:0:0:0:5]", "192.168.1.5"),
+            urls.map { it.host },
+        )
+        assertEquals(listOf(19400, 19400, 19400), urls.map { it.port })
+    }
+
+    private fun discovered(vararg addresses: InetAddress): MDNSAdvertisement {
+        val fake = FakeEventJmDNS()
+        val info = serviceInfoWithHost("S", 19400, "unused.invalid", peerId = "peer", addresses = addresses.toList())
+        return runBlocking {
+            coroutineScope {
+                val first = async { withTimeout(2_000) { MDNSServiceDiscoverer(TEST_SERVICE_TYPE, fake).discoveries().first() } }
+                withTimeout(2_000) { fake.awaitListener() }
+                fake.simulateResolved(info)
+                first.await()
+            }
+        }
     }
 }
 
@@ -419,7 +483,7 @@ private fun serviceInfoWithTxt(
     )
 
 /**
- * Builds a [ServiceInfo] that returns [host] from [getInetAddresses] and
+ * Builds a [ServiceInfo] that returns [addresses], [host]'s by default, from [getInetAddresses] and
  * uses map-based TXT properties for reliable [getPropertyString] lookups.
  */
 internal fun serviceInfoWithHost(
@@ -429,6 +493,7 @@ internal fun serviceInfoWithHost(
     peerId: String? = null,
     wsPath: String = MDNSAdvertisement.DEFAULT_WS_PATH,
     txtMap: Map<String, String>? = null,
+    addresses: List<InetAddress> = listOf(InetAddress.getByName(host)),
 ): ServiceInfo {
     val props: Map<String, String> =
         txtMap ?: buildMap {
@@ -446,7 +511,7 @@ internal fun serviceInfoWithHost(
             0,
             props,
         )
-    val inetAddress = InetAddress.getByName(host)
+    val inetAddress = addresses.first()
     @Suppress("OVERRIDE_DEPRECATION")
     return object : ServiceInfo() {
         override fun hasData(): Boolean = delegate.hasData()
@@ -477,7 +542,7 @@ internal fun serviceInfoWithHost(
 
         override fun getInet6Address(): Inet6Address? = null
 
-        override fun getInetAddresses(): Array<InetAddress> = arrayOf(inetAddress)
+        override fun getInetAddresses(): Array<InetAddress> = addresses.toTypedArray()
 
         override fun getInet4Addresses(): Array<Inet4Address> = getInet4Address()?.let { arrayOf(it) } ?: emptyArray()
 

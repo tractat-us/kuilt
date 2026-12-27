@@ -405,7 +405,7 @@ private class FreeRidingSource(
                             peerIdsByServiceName[record.serviceName] = peerId
                             trySend(
                                 MDNSAdvertisement(
-                                    host = record.host ?: return,
+                                    host = record.hosts.firstOrNull() ?: return,
                                     port = record.port,
                                     serverPeerId = PeerId(peerId),
                                     sessionName = record.serviceName,
@@ -584,7 +584,7 @@ internal class RegistryNsdBrowser : NsdBrowser {
             NsdRecord(
                 serviceName = serviceName,
                 port = port,
-                host = host,
+                hosts = listOf(host),
                 attributes =
                     mapOf(
                         MDNSAdvertisement.TXT_KEY_PEER_ID to peerId,

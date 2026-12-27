@@ -1,10 +1,14 @@
 package us.tractat.kuilt.mdns
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.conformance.DepartureFixture
 import us.tractat.kuilt.conformance.DiscoverySourceConformanceSuite
@@ -104,6 +108,27 @@ class MDNSDiscoverySourceConformanceIosTest : DiscoverySourceConformanceSuite() 
  * methods, so the runner would collect it as a test class of its own.
  */
 class MDNSIosDepartureRigTest {
+
+    /**
+     * Bonjour's host name is the peer's own text (#4623). One that no URL can hold is skipped, and the
+     * peer after it is still discovered. An empty one counts: Ktor dials `localhost` for it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aHostNameThatNoUrlCanHoldIsSkippedAndTheFeedGoesOn() = runTest {
+        val browser = RegistryBonjourBrowser()
+        val discoverer = MDNSServiceDiscoverer(CONFORMANCE_SERVICE_TYPE, browser, EmptyCoroutineContext)
+        val found = mutableListOf<MDNSAdvertisement>()
+        backgroundScope.launch { discoverer.discoveries().collect { found += it } }
+        runCurrent()
+        val malformed = listOf("", " ", "a b.local.", "a.local./x", "u@a.local.", "a.local.?q", "a.local.#f", "[::1", "::1]", "a%zz", "a\nb")
+
+        malformed.forEachIndexed { i, host -> browser.register("bad-$i", "bad-$i", ARRIVING_PORT, host) }
+        browser.register("good", "good", ARRIVING_PORT, "laptop.local.")
+        runCurrent()
+
+        assertEquals(listOf("laptop.local."), found.map { it.host })
+    }
 
     // ── the fake is honest about what a removal carries ──────────────────────
 

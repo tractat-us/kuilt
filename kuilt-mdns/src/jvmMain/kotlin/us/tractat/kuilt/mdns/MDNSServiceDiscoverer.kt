@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.callbackFlow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.discovery.DiscoveryKind
 import us.tractat.kuilt.core.discovery.PeerDiscoverySource
+import java.io.IOException
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 import javax.jmdns.JmDNS
 import javax.jmdns.ServiceEvent
@@ -74,12 +76,9 @@ public class MDNSServiceDiscoverer(
                     }
 
                     override fun serviceResolved(event: ServiceEvent) {
-                        val host =
-                            event.info
-                                ?.inetAddresses
-                                ?.firstOrNull()
-                                ?.hostAddress ?: return
-                        toAdvertisement(event.info, host)?.let { trySend(it) }
+                        val info = event.info ?: return
+                        val host = hostToDial(info.inetAddresses.orEmpty().mapNotNull { it?.hostAddress }) ?: return
+                        toAdvertisement(info, onItsInterface(host))?.let { trySend(it) }
                     }
 
                     override fun serviceRemoved(event: ServiceEvent) {
@@ -162,6 +161,21 @@ public class MDNSServiceDiscoverer(
 
             awaitClose { jmdns.removeServiceListener(serviceType.forJmDns(), listener) }
         }
+
+    /**
+     * [host] with the interface JmDNS listens on, when it is a link-local IPv6 address that names none. JmDNS
+     * builds an address from the record's bytes and drops where it heard them, and such an address cannot be
+     * dialled without that. Left as it is when this machine cannot say which interface that was.
+     */
+    private fun onItsInterface(host: String): String {
+        if (!host.isLinkLocalIpv6() || '%' in host) return host
+        val heardOn = try {
+            jmdns.inetAddress?.let(NetworkInterface::getByInetAddress)?.name
+        } catch (unknown: IOException) {
+            null
+        }
+        return heardOn?.let { "$host%$it" } ?: host
+    }
 
     /**
      * Parses a [ServiceInfo] and a resolved [host] address into an [MDNSAdvertisement].
