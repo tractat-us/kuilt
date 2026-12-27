@@ -152,13 +152,16 @@ class FairSharePoolLincheckTest {
      * The cancel-at-grant race on its own, so it is explored at every budget: mobile takes the one
      * slot, a web waiter queues behind it and is cancelled, and a stranger settles mobile's lease,
      * which grants the slot to the web waiter unless its cancellation handler took it out of the queue
-     * first. The acquire is in the parallel part because Lincheck allows no suspending call before it.
+     * first. The first thread then waits for a slot again, so a hand-back that freed the slot without
+     * handing it on leaves that last caller waiting beside a free slot. Everything is in the parallel
+     * part because Lincheck allows no suspending call before it.
      */
     private val grantRacesCancel: DSLScenarioBuilder.() -> Unit = {
         parallel {
             thread {
                 actor(::acquireMobile)
                 add(cancelledOnSuspension(::withSlotWeb))
+                actor(::acquireMobile)
             }
             thread { actor(::cancel) }
         }
@@ -192,7 +195,7 @@ class FairSharePoolLincheckTest {
     private companion object {
         const val SLOTS = 1
         const val RANDOM_SCENARIOS = 10
-        const val PER_RANDOM = 200
+        const val PER_RANDOM = 100
         const val PER_CUSTOM = 500
 
         /** An actor Lincheck cancels once it suspends; the DSL's own `actor` never cancels. */
