@@ -1,5 +1,6 @@
 package us.tractat.kuilt.game
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.CloseReason
@@ -51,6 +52,11 @@ public open class GameSession internal constructor(
      * monitoring on. [close] cancels it first. Tests also read it.
      */
     internal val livenessMonitor: VoterLivenessMonitor? = null,
+    /**
+     * The host's admission loops, empty except on a [gameHost] session. [close] cancels them before it
+     * stops the node, for the reason [VoterLivenessMonitor.cancel] gives.
+     */
+    private val admissionLoops: List<Job> = emptyList(),
 ) {
     /**
      * Returns the application [Seam] for the channel named [name], idempotent per name.
@@ -107,8 +113,8 @@ public open class GameSession internal constructor(
     }
 
     /**
-     * Local teardown: stops the host's liveness monitoring if this session runs it, then the consensus
-     * [node]'s loops, then closes the underlying fabric. Idempotent — a second call is a no-op.
+     * Local teardown: stops the host's admission and liveness loops if this session runs them, then the
+     * consensus [node]'s loops, then closes the underlying fabric. Idempotent — a second call is a no-op.
      *
      * Order matters: the node is stopped before the fabric is torn so its loops do not observe a
      * closed seam mid-shutdown. This is a **hard local teardown**, not a graceful cluster
@@ -119,6 +125,7 @@ public open class GameSession internal constructor(
      */
     public open suspend fun close(reason: CloseReason = CloseReason.Normal) {
         livenessMonitor?.cancel()
+        admissionLoops.forEach { it.cancel() }
         node.close()
         seam.close(reason)
     }

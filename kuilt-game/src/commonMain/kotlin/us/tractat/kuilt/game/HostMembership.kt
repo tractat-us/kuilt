@@ -1,15 +1,32 @@
 package us.tractat.kuilt.game
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.raft.ClusterConfig
+import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.NodeId
+import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
+import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.changeMembershipWithRetry
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.game.HostMembership")
+
+/**
+ * How long [HostMembership.keepAdmitting] pauses after a failed change. A closed node keeps the role
+ * it had, so one closed while leading refuses every change and still says it leads: without a pause
+ * the loop would spin on it.
+ */
+private val ADMISSION_RETRY_PAUSE: Duration = 200.milliseconds
 
 /**
  * [gameHost]'s only membership writer: every config it commits is the node's current config plus
@@ -22,8 +39,8 @@ import us.tractat.kuilt.raft.changeMembershipWithRetry
  * stopped receiving the log (#3135). Here every change is a transform of
  * [RaftNode.membership] read under one [Mutex], and the [voters] and [spectators] snapshots the
  * loops read are updated under the same lock. A change that commits updates them once it has. After
- * one that failed, [reread] takes the voters from the node, whose config may not be committed: a
- * later leader can still undo it, and these snapshots do not follow that.
+ * one that failed, [reread] or [keepAdmitting] takes voters from the node, whose config may not be
+ * committed: a later leader can still undo it, and these snapshots do not follow that.
  *
  * ## Why resending a target on retry is safe here
  *
@@ -45,7 +62,7 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
 
     /**
      * The voters this host has admitted, self included; updated once each change commits, and by
-     * [reread] after one that failed.
+     * [reread] and [keepAdmitting] after one that failed.
      */
     val voters: StateFlow<Set<NodeId>> = _voters.asStateFlow()
 
@@ -73,6 +90,30 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     suspend fun admitSpectator(spectator: NodeId): Unit = lock.withLock {
         commit { it.copy(learners = it.learners + spectator) }
         _spectators.update { it + spectator }
+    }
+
+    /**
+     * Run [admit], a loop that admits peers through this object, and run it again each time one of its
+     * changes fails because this host lost its leadership, once it leads again (#3114). Any other
+     * failure is thrown.
+     *
+     * A change that failed may have landed all the same. Before each new run, any voter the node has
+     * and [voters] lacks is added, because a peer that has gone since will not be picked again.
+     */
+    suspend fun keepAdmitting(admit: suspend () -> Unit) {
+        while (true) {
+            val failure = try {
+                return admit()
+            } catch (e: LeadershipLostException) {
+                e
+            } catch (e: NotLeaderException) {
+                e
+            }
+            logger.info { "admission.failed, trying again once this host leads: $failure" }
+            delay(ADMISSION_RETRY_PAUSE)
+            node.role.first { it is RaftRole.Leader }
+            lock.withLock { _voters.update { it + node.membership.value.voters } }
+        }
     }
 
     /** Remove [voter] from the voter set. Every other member is kept. */

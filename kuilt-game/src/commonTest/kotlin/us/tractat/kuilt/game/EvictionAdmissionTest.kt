@@ -101,9 +101,8 @@ class EvictionAdmissionTest {
      * Seats [seatedBeforeLoss] voters of [peerCount] (host included), kills Xavier, waits for the
      * host to evict him, and seats Yasmin in his place.
      *
-     * Xavier connects alone and is seated first, so he is seated before the host returns and the host
-     * watches him; a voter the latecomer loop seats may have no detector (#3114). The others connect
-     * once he holds his seat. His session runs on its own scope, which is cancelled before his seam
+     * Xavier connects alone and is seated first, so he is seated before the host returns. The others
+     * connect once he holds his seat. His session runs on its own scope, which is cancelled before his seam
      * closes, so his device is gone rather than silent: no admission loop can seat him again.
      */
     private suspend fun TestScope.replacedOnce(peerCount: Int, returnAt: ReturnPolicy, seatedBeforeLoss: Int): Replaced {

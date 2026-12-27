@@ -2,32 +2,23 @@
 
 package us.tractat.kuilt.game
 
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
-import us.tractat.kuilt.core.MuxSeam
-import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
-import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -37,68 +28,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
-
-private const val PRESENCE_TAG: Byte = 2
-
-/** Long enough for an in-memory frame and the host's reaction to it, and well inside the window. */
-private val FRAME_TIME = 1.milliseconds
-
-/** Past every detector's timeout and reconnect window, whichever the host started last. */
-private val PAST_THE_WINDOW =
-    fastLivenessConfig().timeout + fastLivenessConfig().reconnectWindow + fastLivenessConfig().interval * 4
-
-/**
- * A scope for [gameHost] that stands alone, so a crash can be read back instead of failing the test
- * through `backgroundScope`'s reporter. It keeps `backgroundScope`'s dispatcher and takes a parentless
- * [Job], which is what a consumer's own session scope looks like.
- */
-private class HostScope(testScope: TestScope) {
-    val crashes = mutableListOf<Throwable>()
-    val scope = CoroutineScope(
-        testScope.backgroundScope.coroutineContext + Job() + CoroutineExceptionHandler { _, e -> crashes += e },
-    )
-
-    init {
-        // Parentless, so nothing else ends it, and one re-arming timer left here would spin `runTest`'s
-        // cleanup for ever. Tied to the background scope, that holds on every path out of a test.
-        testScope.backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                awaitCancellation()
-            } finally {
-                scope.cancel()
-            }
-        }
-    }
-
-    fun assertSurvived() {
-        assertAll(
-            { assertEquals(emptyList(), crashes, "nothing escaped into the host's scope") },
-            { assertTrue(scope.isActive, "the host's scope is still active") },
-        )
-    }
-}
-
-private fun TestScope.advance(duration: Duration) {
-    advanceTimeBy(duration)
-    runCurrent()
-}
-
-private fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
-
-private fun TestScope.monotonic() = MonotonicMillis { testScheduler.currentTime }
-
-/** Every coroutine under this job, at any depth. */
-private fun Job.descendantCount(): Int = children.sumOf { 1 + it.descendantCount() }
-
-/** The host's liveness monitor is asked for [voter]'s seat, as [voter]'s own detector would ask. */
-private fun GameSession.lose(voter: NodeId) {
-    val monitor = assertNotNull(livenessMonitor, "rig: the host monitors its voters")
-    val detector = assertNotNull(monitor.detectorJobForTest(voter), "rig: a detector watches ${voter.value}")
-    monitor.requestEvictionForTest(EvictionRequest.Lost(voter, detector))
-}
 
 // ── Over real consensus ─────────────────────────────────────────────────────────────────────────
 
@@ -174,90 +103,6 @@ private suspend fun TestScope.realTable(seatCount: Int): RealTable {
     assertEquals(seatCount, node.membership.value.voters.size, "rig: every seat is taken")
     node.attempts.clear()
     return RealTable(hostScope, host, node, joiners)
-}
-
-// ── Over a rigged node ──────────────────────────────────────────────────────────────────────────
-
-/** A leader whose membership changes do what the test says: they land at once unless [onChange] fails them. */
-private class RiggedNode(private val fake: FakeRaftNode) : RaftNode by fake {
-    val attempts = mutableListOf<ClusterConfig>()
-    var onChange: suspend (ClusterConfig) -> Unit = {}
-    var onClose: () -> Unit = {}
-
-    fun setMembership(config: ClusterConfig) = fake.setMembership(config)
-
-    fun setRole(role: RaftRole) = fake.setRole(role)
-
-    override suspend fun changeMembership(target: ClusterConfig): ClusterConfig {
-        attempts += target
-        onChange(target)
-        fake.setMembership(target)
-        return target
-    }
-
-    /** The next change throws [failure], first landing if [landing], and every one after it lands. */
-    fun failNextChange(failure: Exception, landing: Boolean = false) {
-        onChange = { target ->
-            onChange = {}
-            if (landing) fake.setMembership(target)
-            throw failure
-        }
-    }
-
-    override suspend fun close() {
-        onClose()
-        fake.close()
-    }
-}
-
-private class RiggedTable(
-    val loom: InMemoryLoom,
-    val hostScope: HostScope,
-    val session: GameSession,
-    val node: RiggedNode,
-    val hostId: NodeId,
-    val peers: List<NodeId>,
-)
-
-/**
- * A peer that is only a seat and a presence board. It answers no heartbeat, so the host loses it one
- * window after it starts watching it.
- */
-private fun TestScope.silentPeer(seam: Seam, seed: Long): NodeId {
-    GamePresence(
-        MuxSeam(seam, backgroundScope).channel(PRESENCE_TAG),
-        backgroundScope,
-        expectVirtualTime = true,
-        clock = monotonic(),
-        random = Random(seed),
-    ).declarePresent()
-    return NodeId(seam.selfId.value)
-}
-
-private suspend fun TestScope.riggedTable(seatCount: Int): RiggedTable {
-    val loom = InMemoryLoom()
-    val rawSeats = seats(loom, seatCount)
-    val hostId = NodeId(rawSeats.first().selfId.value)
-    val node = RiggedNode(
-        FakeRaftNode(hostId, initialRole = RaftRole.Leader, initialMembership = ClusterConfig.ofVoters(setOf(hostId))),
-    )
-    val hostScope = HostScope(this)
-    val peers = rawSeats.drop(1).mapIndexed { i, raw -> silentPeer(raw, seed = 2L + i) }
-    val session = hostScope.scope.gameHost(
-        rawSeats.first(),
-        peerCount = seatCount,
-        raftConfig = fastRaftConfig(seed = 1L),
-        livenessConfig = fastLivenessConfig(),
-        clock = clock(),
-        hostDeclarationTimeout = FRAME_TIME,
-        placement = ConsensusPlacement.preBuilt(node),
-        presenceClock = monotonic(),
-        presenceRandom = Random(1L),
-    )
-    runCurrent()
-    assertEquals(seatCount, node.membership.value.voters.size, "rig: every seat is taken")
-    node.attempts.clear()
-    return RiggedTable(loom, hostScope, session, node, hostId, peers)
 }
 
 /**
@@ -456,11 +301,7 @@ class FailedEvictionTest {
     fun `voters lost while the host was not leading come free once it leads again`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val table = riggedTable(seatCount = 4)
-            table.node.onChange = {
-                table.node.onChange = {}
-                table.node.setRole(RaftRole.Follower)
-                throw LeadershipLostException()
-            }
+            table.node.loseTheLeadOnNextChange(LeadershipLostException())
             advance(PAST_THE_WINDOW)
             assertEquals(1, table.node.attempts.size, "rig: one eviction was tried, and failed")
             assertEquals(4, table.node.membership.value.voters.size, "rig: every seat is still taken")
