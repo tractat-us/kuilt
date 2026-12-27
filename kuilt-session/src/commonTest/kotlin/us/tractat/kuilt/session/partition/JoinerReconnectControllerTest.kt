@@ -2,12 +2,14 @@
 
 package us.tractat.kuilt.session.partition
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
@@ -606,6 +608,73 @@ class JoinerReconnectControllerTest {
                 { assertEquals(ResumeResult.Success, second, "the second drop has a window of its own") },
             )
         }
+
+    // ── A timer that has run out as its window is dealt with (#2815) ──────────
+
+    /**
+     * The older window's timer has run out and is on its way to expire it when a newer drop opens a window. The
+     * timer has nothing left to wait for, so cancelling it does not stop it: it must find for itself that the
+     * window here is not its own.
+     */
+    @Test
+    fun `a timer that ran out as a newer window opened expires nothing`() =
+        runTest {
+            val newer = windowMs + 5
+            val (ctrl, raced) = racingTheFirstExpiry { onPeerUnresponsive(peerA, at = newer) }
+            val events = collect(ctrl)
+            ctrl.onPeerUnresponsive(peerA, at = 0L)
+
+            testScheduler.advanceTimeBy(windowMs + 1)
+            val afterTheRace = events.map { it.normalised() }
+            testScheduler.advanceTimeBy(windowMs + 5)
+
+            assertAll(
+                { assertEquals(listOf(1), raced, "rig: the newer window opened after the older timer ran out, before it acted") },
+                { assertEquals(listOf(opened(0L), opened(newer)), afterTheRace, "the older timer must not expire the newer window") },
+                { assertEquals(listOf(opened(0L), opened(newer), expired(newer)), events.map { it.normalised() }, "which runs its own full length") },
+            )
+        }
+
+    /** The same race against a recovery: the peer is back, so its window must not expire. */
+    @Test
+    fun `a timer that ran out as its peer recovered expires nothing`() =
+        runTest {
+            val (ctrl, raced) = racingTheFirstExpiry { onPeerRecovered(peerA, at = windowMs) }
+            val events = collect(ctrl)
+            ctrl.onPeerUnresponsive(peerA, at = 0L)
+
+            testScheduler.advanceTimeBy(windowMs * 2)
+
+            assertAll(
+                { assertEquals(listOf(1), raced, "rig: the recovery landed after the timer ran out, before it acted") },
+                { assertEquals(listOf(opened(0L)), events.map { it.normalised() }) },
+            )
+        }
+
+    /**
+     * A controller, and [race] run once inside the first timer to run out: after its delay ended, and before it
+     * takes the controller's lock. The timer reads the clock at that point, so the clock is where it is forced, and
+     * an unconfined dispatcher runs [race]'s work there and then. The list gets one entry when [race] has run.
+     */
+    private fun kotlinx.coroutines.test.TestScope.racingTheFirstExpiry(
+        race: DefaultJoinerReconnectController.() -> Unit,
+    ): Pair<DefaultJoinerReconnectController, List<Int>> {
+        val raced = mutableListOf<Int>()
+        lateinit var ctrl: DefaultJoinerReconnectController
+        ctrl = DefaultJoinerReconnectController(
+            roomId = sessionId,
+            reconnectWindowMs = windowMs,
+            clock = {
+                if (testScheduler.currentTime == windowMs && raced.isEmpty()) {
+                    raced += 1
+                    ctrl.race()
+                }
+                testScheduler.currentTime
+            },
+            scope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler)),
+        )
+        return ctrl to raced
+    }
 
     private fun kotlinx.coroutines.test.TestScope.collect(ctrl: JoinerReconnectController): MutableList<JoinerReconnectEvent> {
         val events = mutableListOf<JoinerReconnectEvent>()
