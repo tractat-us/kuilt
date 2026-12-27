@@ -379,6 +379,16 @@ public abstract class WasmRuntimeConformanceSuite {
         assertFailsWith<WasmLoadException> { newRuntime().load(WasmKernelFixtures.SECTION_SIZE_2_POW_31) }
     }
 
+    /**
+     * A name that claims 2^31 - 1 bytes in a 15-byte module. A parser that allocates the name first
+     * runs out of memory, and on the JVM that is an `Error`, which a `catch (e: Exception)` misses.
+     * It must still be a load failure: every retry would ask for the same memory (#4600).
+     */
+    @Test
+    public fun loadRejectsNameLengthPastTheEndOfTheModule() {
+        assertFailsWith<WasmLoadException> { newRuntime().load(WasmKernelFixtures.NAME_LENGTH_2_POW_31_MINUS_1) }
+    }
+
     /** No bytes at all: the runtime must refuse them before it takes the address of the first one. */
     @Test
     public fun loadRejectsEmptyBytes() {
@@ -436,6 +446,22 @@ public abstract class WasmRuntimeConformanceSuite {
             bounded.load(WasmKernelFixtures.START_CPU_BOMB).invoke(ByteArray(0))
         }
         assertContains(ex.message ?: "", "exceeded", message = "names the budget, not a generic trap")
+    }
+
+    /**
+     * A `(start)` function that fails, on an instruction an engine may refuse with an error of the
+     * host language rather than its own trap (see [WasmKernelFixtures.START_FILL_PAST_MEMORY]). Any
+     * error that is not a [WasmException] makes the caller retry the module forever (#4600).
+     *
+     * Phase-agnostic like [startSectionCpuBombIsBoundedNotHung]: a runtime that instantiates in
+     * `load` refuses it there with a [WasmLoadException], and one that instantiates at the first
+     * invocation (browser) fails that with a [WasmExecutionException].
+     */
+    @Test
+    public fun startSectionFailureIsTerminal(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        assertFailsWith<WasmException> {
+            newRuntime().load(WasmKernelFixtures.START_FILL_PAST_MEMORY).invoke(ByteArray(0))
+        }
     }
 
     /**
