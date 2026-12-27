@@ -168,7 +168,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.mdns.MDNSServiceDisc
 private fun NsdRecord.toAdvertisement(): MDNSAdvertisement? {
     val peerId = attributes[MDNSAdvertisement.TXT_KEY_PEER_ID] ?: return null
     val host = hostToDial(hosts) ?: return null
-    val wsPath = pathToDial(attributes[MDNSAdvertisement.TXT_KEY_WS_PATH]) ?: return null
+    val wsPath = pathToDialOrLogSkip(attributes[MDNSAdvertisement.TXT_KEY_WS_PATH]) ?: return null
     return MDNSAdvertisement(
         host = host,
         port = port,

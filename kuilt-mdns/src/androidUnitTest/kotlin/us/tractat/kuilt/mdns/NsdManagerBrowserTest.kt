@@ -12,7 +12,9 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.test.assertAll
 
@@ -419,6 +421,42 @@ class NsdManagerBrowserTest {
         runCurrent()
 
         assertEquals(listOf("ws://127.0.0.1:1234/peer"), found.map { it.wsUrl })
+    }
+
+    /** One line for each skipped service, and none of the peer's text in it (#4664). */
+    @Test
+    fun aServiceSkippedForItsPathIsLoggedOnceWithoutThePeersText() = runTest {
+        val platform = FakeNsdPlatform()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val discoverer = MDNSServiceDiscoverer(MDNSServiceType("_test._tcp"), NsdManagerBrowser(platform, dispatcher))
+
+        val lines = capturingMdnsLogs {
+            backgroundScope.launch { discoverer.discoveries().collect {} }
+            runCurrent()
+            platform.found(0, PERSONS_NAME)
+            platform.succeed(
+                mapOf(MDNSAdvertisement.TXT_KEY_PEER_ID to "peer", MDNSAdvertisement.TXT_KEY_WS_PATH to "/a\nforged line"),
+            )
+            runCurrent()
+        }
+
+        val skips = lines.filter { "wsPath" in it }
+        assertEquals(1, skips.size, "lines: $lines")
+        assertFalse("forged" in skips.single() || PERSONS_NAME in skips.single(), skips.single())
+    }
+
+    /** Every joiner skips such a service, so its host would never be found and never be told why (#4664). */
+    @Test
+    fun anAdvertiserRefusesAPathThatJoinersSkip() {
+        val nsdManager = NsdManager::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
+
+        PATHS_NOT_TO_DIAL.forEach { path ->
+            val refusal =
+                assertFailsWith<IllegalArgumentException>("path `$path`") {
+                    MDNSServiceAdvertiser(MDNSServiceType("_test._tcp"), nsdManager, "S", 1234, PeerId("p"), wsPath = path)
+                }
+            assertTrue("`$path`" in refusal.message.orEmpty(), refusal.message)
+        }
     }
 }
 

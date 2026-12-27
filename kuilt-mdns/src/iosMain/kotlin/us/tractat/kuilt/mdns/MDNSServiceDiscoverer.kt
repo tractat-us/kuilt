@@ -170,7 +170,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.mdns.MDNSServiceDisc
 private fun BonjourRecord.toAdvertisement(): MDNSAdvertisement? {
     val peerId = txt[MDNSAdvertisement.TXT_KEY_PEER_ID] ?: return null
     val host = hostToDial(listOfNotNull(host)) ?: return null
-    val wsPath = pathToDial(txt[MDNSAdvertisement.TXT_KEY_WS_PATH]) ?: return null
+    val wsPath = pathToDialOrLogSkip(txt[MDNSAdvertisement.TXT_KEY_WS_PATH]) ?: return null
     return MDNSAdvertisement(
         host = host,
         port = port,

@@ -24,6 +24,8 @@ import javax.jmdns.ServiceInfo
  * @param port TCP port the local WebSocket server listens on.
  * @param selfId This peer's [PeerId] — embedded in TXT records for joiners.
  * @param wsPath WebSocket path to advertise (default: [MDNSAdvertisement.DEFAULT_WS_PATH]).
+ *   Joiners put it in a URL as it is, so one that starts without a `/`, or holds a `?`, a `#`, whitespace, a
+ *   control character or a stray `%`, throws [IllegalArgumentException] here: they would skip this service.
  * @param hostOs OS family of this host — written as [MDNSAdvertisement.TXT_KEY_HOST_OS].
  * @param fabrics Comma-separated transport labels this host accepts (e.g. `"ws,mc"`).
  * @param mcPeer Optional MultipeerConnectivity handle — include when `"mc"` is in [fabrics].
@@ -45,6 +47,10 @@ public class MDNSServiceAdvertiser(
     private val roomKey: String? = null,
     private val txtExtensions: Map<String, String> = emptyMap(),
 ) {
+    init {
+        requirePathToDial(wsPath)
+    }
+
     private var serviceInfo: ServiceInfo? = null
 
     /** Registers the service. Idempotent — calling twice re-registers. */
