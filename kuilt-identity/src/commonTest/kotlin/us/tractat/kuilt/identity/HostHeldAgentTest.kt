@@ -128,6 +128,11 @@ class HostHeldAgentTest {
         val hostsKeys = host.agentKeys.personaKeyHandles().map { assertNotNull(host.agentKeys.personaKey(it)).id }
         val personsKeys = iain.keys.personaKeyHandles().map { assertNotNull(iain.keys.personaKey(it)).id }
 
+        assertAll(
+            { assertEquals(listOf(agent.key.id), hostsKeys, "the agents' key store holds the agent's key, only it") },
+            { assertEquals(listOf(iain.me.key.id), personsKeys, "and the person's own store holds theirs, only it") },
+        )
+
         // Widening its own scopes through the store: it does not hold the person.
         val wider = DelegationRequest(iain.me.id, agent.id, setOf(DelegatedScope("board:delete")), NOW + HOUR, TheHost)
         val throughTheStore = assertFailsWith<IllegalArgumentException> {
@@ -139,8 +144,6 @@ class HostHeldAgentTest {
         val withTheForgery = host.actAs(agent.id, forged, iain, wider.scopes)
         assertAll(
             { assertIs<DelegationVerdict.Valid>(control, "control: the delegation the person signed") },
-            { assertEquals(listOf(agent.key.id), hostsKeys, "the agents' key store holds the agent's key, only it") },
-            { assertEquals(listOf(iain.me.key.id), personsKeys, "and the person's own store holds theirs, only it") },
             { assertTrue(throughTheStore.message.orEmpty().contains("does not hold"), "${throughTheStore.message}") },
             { assertTrue(forgedSigned, "rig: the forgery's signature is good, so only the signer's standing can refuse it") },
             { assertEquals(DelegationVerdict.SignerNotValid, withTheForgery) },

@@ -19,22 +19,26 @@ internal suspend fun heldAgentMixes(ownKeys: () -> DeviceKeyStore, agentKeys: ()
     val durable = InMemoryDurableStore()
     suspend fun own() = PersonaStore.open(durable, ownKeys())
     suspend fun agents() = sampleHoldAgents(durable, agentKeys())
-    val host = own().mint(Random(1)).id
-    val agent = agents().mint(Random(2)).id
+    val host = own().mint(Random(1))
+    val agent = agents().mint(Random(2))
     val mixes = LinkedHashSet<HeldAgentMix>()
     // Agents first: a store that took the other's persona keeps it, whichever opens next.
-    if (host in agents().personas().map { it.id }) mixes += HeldAgentMix.AgentsListTheHosts
-    if (agent in own().personas().map { it.id }) mixes += HeldAgentMix.OwnListsAnAgent
+    if (host.id in agents().personas().map { it.id }) mixes += HeldAgentMix.AgentsListTheHosts
+    if (agent.id in own().personas().map { it.id }) mixes += HeldAgentMix.OwnListsAnAgent
     own().forgetPersonas()
-    if (!agents().signsAs(agent)) mixes += HeldAgentMix.OwnForgetHurtAnAgent
-    val hostAgain = own().mint(Random(3)).id
+    if (!agents().stillHolds(agent)) mixes += HeldAgentMix.OwnForgetHurtAnAgent
+    val hostAgain = own().mint(Random(3))
     agents().forgetPersonas()
-    if (!own().signsAs(hostAgain)) mixes += HeldAgentMix.AgentsForgetHurtTheHost
+    if (!own().stillHolds(hostAgain)) mixes += HeldAgentMix.AgentsForgetHurtTheHost
     return mixes
 }
 
-/** Whether this store holds [persona] with a key that still signs for it. */
-private suspend fun PersonaStore.signsAs(persona: PersonaId): Boolean {
-    val held = personas().find { it.id == persona } ?: return false
-    return publishRevocations(persona, held.key).isSignedByIssuer()
+/**
+ * Whether this store holds [persona] as it was minted: a key that still signs for it, and the same
+ * device id. A record erased while the key survives is made again from the key's inception at the next
+ * open, with a new device id, so the key alone would not show the loss.
+ */
+private suspend fun PersonaStore.stillHolds(persona: StoredPersona): Boolean {
+    val held = personas().find { it.id == persona.id } ?: return false
+    return held.localDeviceId == persona.localDeviceId && publishRevocations(held.id, held.key).isSignedByIssuer()
 }
