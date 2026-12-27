@@ -7,8 +7,11 @@ import ch.qos.logback.classic.spi.ThrowableProxyUtil
 import ch.qos.logback.core.read.ListAppender
 import org.slf4j.LoggerFactory
 
-/** Runs [block] with every `us.tractat.kuilt` logger captured at DEBUG; answers its result and each line, throwable included. */
-internal suspend fun <T> capturingKuiltLogs(block: suspend () -> T): Pair<T, List<String>> {
+/**
+ * Runs [block] with every `us.tractat.kuilt` logger captured at DEBUG; answers its result and each line, throwable
+ * included. Inline, so [block] may suspend where the caller may, and may be a whole `runTest` where it may not.
+ */
+internal inline fun <T> capturingKuiltLogs(block: () -> T): Pair<T, List<String>> {
     val logger = LoggerFactory.getLogger("us.tractat.kuilt") as Logger
     val previousLevel = logger.level
     logger.level = Level.DEBUG

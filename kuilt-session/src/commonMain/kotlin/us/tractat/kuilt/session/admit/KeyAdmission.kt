@@ -466,7 +466,7 @@ internal object KeyAdmission {
             is PersonaJudgement.UnsupportedAlgorithm ->
                 StatementCheck.Refused("its host statements use an algorithm this build cannot read, and do not hold the challenge key valid without it")
             is PersonaJudgement.Unproven, PersonaJudgement.AsDevice ->
-                StatementCheck.Refused("its host statements do not hold the challenge key valid for ${hostPersona.value}")
+                StatementCheck.Refused("its host statements do not hold the challenge key valid for the persona it names")
         }
     }
 
