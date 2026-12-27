@@ -154,7 +154,9 @@ check(alpha == bravo)
 **Primitive:** `LWWTimestampSource` (`us.tractat.kuilt.crdt`), one per replica.
 
 It remembers nothing across a restart, so call `advancePast` with the stored map before the first
-write. `next()` throws at `Long.MAX_VALUE` rather than repeat a timestamp.
+write. `next()` throws at `Long.MAX_VALUE` rather than repeat a timestamp. The map holds peers'
+timestamps too, so one cell at `Long.MAX_VALUE` makes every later `next()` throw. With peers you don't
+trust, store this replica's own last timestamp and pass that instead.
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleLWWTimestampSource -->
 ```kotlin

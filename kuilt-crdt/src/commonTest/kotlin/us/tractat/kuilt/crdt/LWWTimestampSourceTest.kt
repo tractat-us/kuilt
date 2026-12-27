@@ -80,6 +80,21 @@ internal class LWWTimestampSourceTest {
         assertEquals(7_001L, source.next())
     }
 
+    /** Why the KDoc says to store this replica's own last timestamp when a peer's clock is not trusted. */
+    @Test
+    fun aPeersCellAtTheLargestLongStopsASourceToldTheMapButNotOneToldItsOwnTimestamp() {
+        val own = source.next()
+        val stored = LWWMap.empty<String, String>()
+            .piece { it.set(me, own, "mine", "v") }
+            .piece { it.set(ReplicaId("peer"), Long.MAX_VALUE, "theirs", "v") }
+        val toldTheMap = LWWTimestampSource { now }.apply { advancePast(stored) }
+        val toldItsOwn = LWWTimestampSource { now }.apply { advancePast(own) }
+        assertAll(
+            { assertFailsWith<ArithmeticException> { toldTheMap.next() } },
+            { assertEquals(own + 1, toldItsOwn.next()) },
+        )
+    }
+
     @Test
     fun advancingPastAnythingAlreadyPassedChangesNothing() {
         take(1)

@@ -84,6 +84,9 @@ What to know before you rely on it:
 
 - **It remembers nothing across a restart.** Pass the stored map to `advancePast` before the first
   write. Without that, a clock set back while the app was closed can repeat an old timestamp.
+- **The stored map holds other devices' timestamps too.** One at the largest `Long` makes every later
+  `next()` throw, after each restart as well, so this device can write nothing. If you would not trust
+  every device's clock, store this device's own last timestamp and pass that instead.
 - **A clock that jumps ahead and comes back leaves it ahead.** Timestamps go up by one per write
   until the clock catches up. Until then this device's writes beat everyone else's.
 - **It throws rather than repeat** once it reaches the largest `Long`.

@@ -23,6 +23,8 @@ import kotlinx.serialization.Serializable
  * faster clock. Take timestamps from an [LWWTimestampSource], which never repeats
  * one, and tell it what this replica has merged ([LWWTimestampSource.advancePast])
  * so that a write made here beats what it has already seen, whatever the clocks say.
+ * Do that only with replicas whose clocks you trust: a timestamp far in the future pulls
+ * this replica's along.
  *
  * @sample us.tractat.kuilt.crdt.sampleLWWMap
  */

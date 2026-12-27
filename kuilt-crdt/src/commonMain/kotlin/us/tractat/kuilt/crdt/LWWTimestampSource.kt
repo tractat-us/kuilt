@@ -21,6 +21,11 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * disagreeing for good. Passing the restored map to [advancePast] rules that out for every write
  * the map has seen. If the map is not stored, store the last timestamp and pass that.
  *
+ * **The stored map holds other replicas' timestamps too, so one bad one pulls this replica along.** A
+ * cell at [Long.MAX_VALUE] makes every later [next] throw, in this run and after each restart, until
+ * the cell leaves the map: this replica can then write nothing. If you would not trust every peer's
+ * clock, store this replica's own last timestamp and pass that instead of the map.
+ *
  * **If the clock jumps ahead and comes back**, timestamps stay ahead. They go up by one per write
  * until the clock catches up, so none repeats. Meanwhile this replica's writes beat those of
  * replicas whose clocks are right, and any replica that calls [advancePast] with them moves ahead
@@ -77,6 +82,10 @@ public class LWWTimestampSource(private val clock: () -> Long) {
      * Call it with the restored map after a restart. Call it again after merging a peer's changes
      * when a write made here must beat what this replica has already seen, even from a peer whose
      * clock runs fast.
+     *
+     * **It takes every peer's timestamp as a clock reading.** One cell far in the future drags this
+     * replica's writes there, and one at [Long.MAX_VALUE] makes every later [next] throw. If a peer
+     * could send such a cell, keep this replica's own last timestamp and pass that.
      */
     public fun advancePast(map: LWWMap<*, *>) {
         map.latestTimestamp?.let(::advancePast)
