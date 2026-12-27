@@ -54,7 +54,7 @@ to `settings.gradle.kts`. Adding a module adds a row in both places, in the same
 
 | Module | Targets | Role |
 |--------|---------|------|
-| `:kuilt-conformance` | all | The TCKs — `SeamConformanceSuite` and `RoomConformanceSuite`. Every fabric/room impl is verified by subclassing these; stores likewise subclass `DurableStoreConformanceSuite` and `DeviceKeyStoreConformanceSuite`, which runs the persona keys' `PersonaKeyStoreConformanceSuite` it extends. |
+| `:kuilt-conformance` | all | The TCKs — `SeamConformanceSuite` and `RoomConformanceSuite`. A seam that only wraps another subclasses `SingleSeamConformanceSuite`. Every fabric/room impl is verified by subclassing these; stores likewise subclass `DurableStoreConformanceSuite` and `DeviceKeyStoreConformanceSuite`, which runs the persona keys' `PersonaKeyStoreConformanceSuite` it extends. |
 | `:kuilt-test` | all | Shared test utilities/fakes built on `:kuilt-core`. |
 | `:kuilt-session-test` | all | Session test support (`FakeRoomFactory`, …). |
 | `:kuilt-raft-test` | all | Raft test harness (`FakeRaftNode`, …). |

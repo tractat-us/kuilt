@@ -29,4 +29,8 @@ class FaultySeamSingleSeamConformanceTest : SingleSeamConformanceSuite() {
 /** The lifecycle fault injector, before any fault. */
 class FlakyLifecycleSeamSingleSeamConformanceTest : SingleSeamConformanceSuite() {
     override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam = FlakyLifecycleSeam(under, scope.backgroundScope)
+
+    override fun tearDeclaration() = ObligationDeclaration.NotApplicable.ContractDiffers(
+        "a test drives its lifecycle by hand, so the state underneath is not passed on",
+    )
 }

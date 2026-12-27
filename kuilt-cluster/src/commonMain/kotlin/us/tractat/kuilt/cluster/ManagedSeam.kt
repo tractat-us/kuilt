@@ -96,6 +96,9 @@ internal class ManagedSeam(
     private val _capability = MutableStateFlow(NO_LINK)
     override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
 
+    /** The backing seam's. A frame over it is dropped like any other that the backing seam refuses, so size to it. */
+    override val maxPayloadBytes: Int? get() = lock.withLock { current }?.maxPayloadBytes
+
     private val _incoming: MutableSharedFlow<Swatch> =
         MutableSharedFlow(extraBufferCapacity = Int.MAX_VALUE)
     override val incoming: Flow<Swatch> = _incoming

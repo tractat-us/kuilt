@@ -24,17 +24,18 @@ import kotlin.test.assertTrue
 /** Each case of [SingleSeamConformanceSuite] fails on a wrapper that breaks it, and passes on one that adds nothing. */
 class SingleSeamConformanceRigTest {
 
-    /** A wrapper that breaks one thing. */
-    private class Rigged(
-        private val declared: ObligationDeclaration = ObligationDeclaration.Proven,
-        private val build: (Seam, TestScope) -> Seam,
-    ) : SingleSeamConformanceSuite() {
+    /** The suite over a wrapper that breaks one thing. Anonymous, so that no test runner finds it and runs it. */
+    private fun rigged(
+        declared: ObligationDeclaration = ObligationDeclaration.Proven,
+        build: (Seam, TestScope) -> Seam,
+    ): SingleSeamConformanceSuite = object : SingleSeamConformanceSuite() {
         override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam = build(under, scope)
         override suspend fun wrapBoth(near: Seam, far: Seam, scope: TestScope) = build(near, scope) to far
         override fun closeDeclaration() = declared
         override fun incomingEndDeclaration() = declared
         override fun tearDeclaration() = declared
-        override fun refusalDeclaration() = declared
+        override fun absentPeerDeclaration() = declared
+        override fun oversizeDeclaration() = declared
     }
 
     private fun reds(
@@ -43,14 +44,14 @@ class SingleSeamConformanceRigTest {
         declared: ObligationDeclaration = ObligationDeclaration.Proven,
         build: (Seam, TestScope) -> Seam,
     ): TestResult = runTest {
-        val failure = assertFailsWith<AssertionError> { Rigged(declared, build).obligation(this) }
+        val failure = assertFailsWith<AssertionError> { rigged(declared, build).obligation(this) }
         val said = (listOf(failure) + failure.suppressedExceptions).joinToString { it.message.orEmpty() }
         assertTrue(expected in said, "it must fail for the reason planted (\"$expected\"), said: $said")
     }
 
     @Test
     fun aWrapperThatAddsNothingPassesEverything() = runTest {
-        val suite = Rigged { under, _ -> object : Seam by under {} }
+        val suite = rigged { under, _ -> object : Seam by under {} }
         suite.runSelfIsAlwaysListed(this)
         suite.runAListedPeerIsReached(this)
         suite.runASendToSelfIsRefused(this)
@@ -162,11 +163,11 @@ class SingleSeamConformanceRigTest {
 
     @Test
     fun aWrapperThatDiffersAndSaysSoPasses() = runTest {
-        Rigged(differs) { under, _ -> NeverEnds(under) }.run {
+        rigged(differs) { under, _ -> NeverEnds(under) }.run {
             runCloseEndsTheSeam(this@runTest)
             runIncomingCompletesAfterClose(this@runTest)
         }
-        Rigged(differs) { under, _ -> SwallowsRefusals(under) }.run {
+        rigged(differs) { under, _ -> SwallowsRefusals(under) }.run {
             runASendToAnAbsentPeerIsReported(this@runTest)
             runAPayloadOverTheBudgetIsRefused(this@runTest)
         }

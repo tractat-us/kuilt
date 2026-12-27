@@ -14,11 +14,13 @@ class ManagedSeamSingleSeamConformanceTest : SingleSeamConformanceSuite() {
     override fun closeDeclaration() = OUTLIVES_ITS_SEAM
     override fun incomingEndDeclaration() = OUTLIVES_ITS_SEAM
     override fun tearDeclaration() = OUTLIVES_ITS_SEAM
-    override fun refusalDeclaration() = ObligationDeclaration.NotApplicable.ContractDiffers(
-        "a send while the entry server is being replaced is dropped, and raft sends it again",
-    )
+    override fun absentPeerDeclaration() = DROPS_WHAT_IS_REFUSED
+    override fun oversizeDeclaration() = DROPS_WHAT_IS_REFUSED
 
     private companion object {
+        val DROPS_WHAT_IS_REFUSED = ObligationDeclaration.NotApplicable.ContractDiffers(
+            "its one user is a raft transport, where a send may be dropped and a throw would end the node",
+        )
         val OUTLIVES_ITS_SEAM = ObligationDeclaration.NotApplicable.ContractDiffers(
             "it is there so that a raft node survives the loss of the seam underneath, so it never tears",
         )

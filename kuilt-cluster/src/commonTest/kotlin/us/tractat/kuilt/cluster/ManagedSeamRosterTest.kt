@@ -59,9 +59,8 @@ class ManagedSeamRosterTest {
         FakeSeam(selfId = backingSelf, initialPeers = setOf(backingSelf, remote))
 
     /**
-     * The continuous-monitor property `SeamConformanceSuite.monitorSelfAlwaysInPeers` would run if
-     * [ManagedSeam] had a harness: `selfId` is in **every** emission, not merely in the settled
-     * value. Two write sites have to honour it — [ManagedSeam.swap]'s synchronous priming write and
+     * What `ManagedSeamSingleSeamConformanceTest` checks over one backing seam, here across swaps:
+     * `selfId` is in **every** emission, not merely in the settled value. Two write sites have to honour it — [ManagedSeam.swap]'s synchronous priming write and
      * the per-swap tracker coroutine — and only a collector spanning both can see them both.
      */
     @Test

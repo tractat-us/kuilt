@@ -11,29 +11,27 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /** The end that asks for the code. The other end knows it. */
-class TokenVerifierSingleSeamConformanceTest : TokenGateConformance() {
+class TokenVerifierSingleSeamConformanceTest : SingleSeamConformanceSuite() {
+    override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam = verifier(under, scope)
     override suspend fun wrapBoth(near: Seam, far: Seam, scope: TestScope) = verifier(near, scope) to prover(far, scope)
 
-    override fun refusalDeclaration() = ObligationDeclaration.NotApplicable.ContractDiffers(
-        "a send to a peer that is not admitted is dropped, so that nobody learns who is there",
+    override fun absentPeerDeclaration() = ObligationDeclaration.NotApplicable.ContractDiffers(
+        "a send to a peer that is not admitted is dropped, whether or not it is there",
     )
 }
 
 /** The end that presents the code. */
-class TokenProverSingleSeamConformanceTest : TokenGateConformance() {
+class TokenProverSingleSeamConformanceTest : SingleSeamConformanceSuite() {
+    override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam = prover(under, scope)
     override suspend fun wrapBoth(near: Seam, far: Seam, scope: TestScope) = prover(near, scope) to verifier(far, scope)
 }
 
-abstract class TokenGateConformance : SingleSeamConformanceSuite() {
-    private val clock = object : Clock {
-        override fun now(): Instant = Instant.fromEpochSeconds(1_700_000_000)
-    }
-    private val token = LogTapJoinToken.issue(Random(1), clock, ttl = 5.minutes)
-
-    override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam = prover(under, scope)
-
-    protected fun verifier(seam: Seam, scope: TestScope): Seam =
-        seam.tokenGated(GateRole.Verifier(token, clock, Random(7)), scope.backgroundScope)
-
-    protected fun prover(seam: Seam, scope: TestScope): Seam = seam.tokenGated(GateRole.Prover(token.code), scope.backgroundScope)
+private val CLOCK = object : Clock {
+    override fun now(): Instant = Instant.fromEpochSeconds(1_700_000_000)
 }
+private val TOKEN = LogTapJoinToken.issue(Random(1), CLOCK, ttl = 5.minutes)
+
+private fun verifier(seam: Seam, scope: TestScope): Seam =
+    seam.tokenGated(GateRole.Verifier(TOKEN, CLOCK, Random(7)), scope.backgroundScope)
+
+private fun prover(seam: Seam, scope: TestScope): Seam = seam.tokenGated(GateRole.Prover(TOKEN.code), scope.backgroundScope)

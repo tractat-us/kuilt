@@ -78,8 +78,11 @@ public abstract class SingleSeamConformanceSuite {
     /** When the seam underneath tears, so does the wrapper, and nobody is left in `peers` but itself. */
     public open fun tearDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /** An addressed send that can't be carried is reported, with [PeerNotConnected] or [PayloadTooLarge]. */
-    public open fun refusalDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
+    /** An addressed send to a peer that isn't there is reported, with [PeerNotConnected]. */
+    public open fun absentPeerDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
+
+    /** An addressed payload that is too large is reported, with [PayloadTooLarge]. */
+    public open fun oversizeDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     // ── peers ─────────────────────────────────────────────────────────────────
 
@@ -138,14 +141,14 @@ public abstract class SingleSeamConformanceSuite {
         )
     }
 
-    /** `sendTo` a peer that isn't there is [PeerNotConnected]. See [refusalDeclaration]. */
+    /** `sendTo` a peer that isn't there is [PeerNotConnected]. See [absentPeerDeclaration]. */
     @Test
     public fun aSendToAnAbsentPeerIsReported(): TestResult = runTest { runASendToAnAbsentPeerIsReported(this) }
 
     internal suspend fun runASendToAnAbsentPeerIsReported(scope: TestScope): Unit = scope.overOneLink { ends ->
         ends.nearListsFar()
         val failure = failureOf { ends.near.sendTo(PeerId("nobody-by-this-name"), PAYLOAD) }
-        refusalDeclaration().check("a send to an absent peer throws PeerNotConnected", failure is PeerNotConnected) {
+        absentPeerDeclaration().check("a send to an absent peer throws PeerNotConnected", failure is PeerNotConnected) {
             "got ${failure ?: "no exception"}"
         }
     }
@@ -183,7 +186,7 @@ public abstract class SingleSeamConformanceSuite {
         )
     }
 
-    /** One byte more is refused with [PayloadTooLarge], in the wrapper's own numbers (#2642). See [refusalDeclaration]. */
+    /** One byte more is refused with [PayloadTooLarge], in the wrapper's own numbers (#2642). See [oversizeDeclaration]. */
     @Test
     public fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers(): TestResult =
         runTest { runAPayloadOverTheBudgetIsRefused(this) }
@@ -192,7 +195,7 @@ public abstract class SingleSeamConformanceSuite {
         ends.nearListsFar()
         val most = ends.mostCarried()
         val failure = failureOf { ends.near.sendTo(ends.far.selfId, ByteArray(most + 1)) }
-        refusalDeclaration().check("a payload over the limit throws PayloadTooLarge", failure is PayloadTooLarge) {
+        oversizeDeclaration().check("a payload over the limit throws PayloadTooLarge", failure is PayloadTooLarge) {
             "got ${failure ?: "no exception"}"
         }
         if (failure is PayloadTooLarge) {

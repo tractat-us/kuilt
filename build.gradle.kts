@@ -9767,7 +9767,8 @@ object KotlinTypeGraph {
 // seam is a seam. `spike/src` is added by hand because `:spike` is only in the build under
 // `-PincludeSpike`, and a guard whose reach depends on a flag is a guard with a hole in it.
 //
-// The harness side scans TEST source for the transitive subclasses of `SeamConformanceSuite`; the
+// The harness side scans TEST source for the transitive subclasses of `SeamConformanceSuite`, and of
+// `SingleSeamConformanceSuite` for the wrappers that no `Loom` weaves (#2439); the
 // ANONYMOUS harnesses (`object : SeamConformanceSuite()` inside the suite's own meta-tests) have no
 // name to cite and are correctly absent from it. So `git grep ": SeamConformanceSuite"` always
 // over-reports what this task sees — object expressions and factory-function return types match the
@@ -9828,6 +9829,8 @@ val verifySeamHarnessCoverage by tasks.registering {
                 siteName[key] = d.name
             }
         }
+        // One takes its seams from a `Loom`, and the other puts a wrapper that no `Loom` weaves over a seam (#2439).
+        val suites = setOf("SeamConformanceSuite", "SingleSeamConformanceSuite")
         val harnessSupertypes = supertypes.mapValuesTo(mutableMapOf()) { it.value.toMutableSet() }
         val harnesses = mutableSetOf<String>()
         harnessSources.files.sortedBy { it.invariantSeparatorsPath }.forEach { file ->
@@ -9835,10 +9838,10 @@ val verifySeamHarnessCoverage by tasks.registering {
                 if (d.name != null) harnessSupertypes.getOrPut(d.name) { mutableSetOf() } += d.supertypes
             }
         }
-        val harnessNames = KotlinTypeGraph.closureOf(setOf("SeamConformanceSuite"), harnessSupertypes)
+        val harnessNames = KotlinTypeGraph.closureOf(suites, harnessSupertypes)
         harnessSources.files.sortedBy { it.invariantSeparatorsPath }.forEach { file ->
             KotlinTypeGraph.declarations(KotlinCodeScanner.stripNonCode(file.readText())).forEach { d ->
-                if (d.name != null && d.name != "SeamConformanceSuite" && d.name in harnessNames) {
+                if (d.name != null && d.name !in suites && d.name in harnessNames) {
                     harnesses += d.name
                 }
             }
@@ -9911,7 +9914,7 @@ val verifySeamHarnessCoverage by tasks.registering {
                 } +
                 "\n  THE FIX is one row apiece under \"$heading\", naming EITHER the " +
                 "`SeamConformanceSuite` subclass that drives it — via the `Loom` its `newLoomPair` " +
-                "returns — OR `none` plus a written reason of at least $minReason characters saying " +
+                "returns — or the `SingleSeamConformanceSuite` subclass that wraps a seam in it, OR `none` plus a written reason of at least $minReason characters saying " +
                 "why no harness reaches it. A reason is mandatory: a bare allowlist re-hides the very " +
                 "thing this list exists to show."
         }
@@ -9940,7 +9943,7 @@ val verifySeamHarnessCoverage by tasks.registering {
                         "`` `HarnessClassName` `` (comma-separated if several) or the bare word `none`."
                 else -> named.filterNot { it in harnesses }.forEach {
                     failures += "`$path#$type` names harness `$it`, which is not a " +
-                        "`SeamConformanceSuite` subclass in this tree. Renamed, deleted, or a typo — " +
+                        "`SeamConformanceSuite` or `SingleSeamConformanceSuite` subclass in this tree. Renamed, deleted, or a typo — " +
                         "either way the row now asserts coverage nothing provides."
                 }
             }
@@ -9951,7 +9954,7 @@ val verifySeamHarnessCoverage by tasks.registering {
         val uncited = (harnesses - rows.flatMap { harnessCell.findAll(it[2]).map { m -> m.groupValues[1] } }.toSet())
             .sorted()
         if (uncited.isNotEmpty()) {
-            failures += "`SeamConformanceSuite` subclass(es) cited by no registry row. Each one drives " +
+            failures += "Conformance suite subclass(es) cited by no registry row. Each one drives " +
                 "some seam through the suite, so a harness attributed to nothing means the mapping has " +
                 "drifted — find the seam it weaves and put it in that seam's row:\n    " +
                 uncited.joinToString("\n    ")
@@ -9971,7 +9974,7 @@ val verifySeamHarnessCoverage by tasks.registering {
         out.writeText(
             "ok — ${scanned.size} production Seam implementation(s) enumerated; " +
                 "${scanned.size - optedOut} mapped to a harness, $optedOut opted out with a reason; " +
-                "${harnesses.size} named SeamConformanceSuite subclass(es)\n",
+                "${harnesses.size} named conformance suite subclass(es)\n",
         )
     }
 }

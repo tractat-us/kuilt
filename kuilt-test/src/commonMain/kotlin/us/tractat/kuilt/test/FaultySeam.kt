@@ -183,6 +183,8 @@ public class FaultySeam(
     /** The wrapped seam's, except that no [flush] here is confirmed. */
     override val capability: StateFlow<TransportCapability> = delegate.capability.mapCapability { it.withFaults() }
 
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
+
     /**
      * Close the link, applying the active [TeardownFault].
      *

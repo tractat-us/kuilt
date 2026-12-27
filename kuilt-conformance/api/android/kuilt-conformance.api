@@ -1053,6 +1053,30 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun wovenSeamSaysNoLessThanItsLoom ()V
 }
 
+public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
+	public fun <init> ()V
+	public final fun aListedPeerIsReached ()V
+	public final fun aPayloadOfTheWholeBudgetIsCarried ()V
+	public final fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers ()V
+	public final fun aSendToAnAbsentPeerIsReported ()V
+	public final fun aSendToSelfIsRefused ()V
+	public final fun aTearUnderneathGoesThrough ()V
+	public fun absentPeerDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
+	public fun closeDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
+	public final fun closeEndsTheSeam ()V
+	public final fun closeMayBeCalledTwice ()V
+	public fun getFramingBytes ()I
+	public fun getHeldBackBytes ()I
+	public final fun incomingCompletesAfterClose ()V
+	public fun incomingEndDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
+	public fun oversizeDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
+	public final fun selfIsAlwaysListed ()V
+	public fun tearDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
+	public final fun theBudgetLeavesRoomForTheFraming ()V
+	public abstract fun wrap-rQ98c58 (Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun wrapBoth (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/conformance/StallRig {
 	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
