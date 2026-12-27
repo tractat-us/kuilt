@@ -634,7 +634,7 @@ public class PersonaStore private constructor(
     private suspend fun revoking(persona: PersonaId, write: suspend () -> PersonaWrite<Revocation>): RevocationOutcome {
         val before = state.value
         requireNotNull(before.held(persona)) { "this device does not hold persona ${persona.value}" }
-        val hostsToTell = keys.grants().issuersOfPassesHeldBy(persona, before.keysOnlyOf(persona))
+        val hostsToTell = keys.grants().issuersOfPassesHeldBy(persona, before.keysToTellOf(persona))
         return when (val written = write()) {
             is PersonaWrite.Refused -> RevocationOutcome.Refused(written.reason)
             is PersonaWrite.Written -> RevocationOutcome.Revoked(written.statement, hostsToTell)
@@ -706,7 +706,7 @@ public class PersonaStore private constructor(
         val before = state.value
         val entry = requireNotNull(before.held(persona)) { "this device does not hold persona ${persona.value}" }
         val toOffer = recoveryMethodsServingOnly(persona)
-        val hostsToTell = keys.grants().issuersOfPassesHeldBy(persona, before.keysOnlyOf(persona))
+        val hostsToTell = keys.grants().issuersOfPassesHeldBy(persona, before.keysToTellOf(persona))
         return when (val written = write(entry.graph)) {
             is PersonaWrite.Refused -> RetirementOutcome.Refused(written.reason)
             is PersonaWrite.Written -> {
@@ -1622,24 +1622,39 @@ public class PersonaStore private constructor(
          *
          * **Not all of them are [persona]'s alone.** Whoever holds the persona can endorse any key they
          * know, one this device uses for another persona included. So these are the keys whose passes a
-         * [forgetAll] *keeps* ([kept]); the keys whose passes ending the persona erases are [keysOnlyOf].
+         * [forgetAll] *keeps* ([kept]); the keys whose passes ending the persona erases are [keysOnlyOf], and
+         * those whose hosts it tells are [keysToTellOf].
          */
         private fun keysOf(persona: PersonaId): Set<DidKey> = entries[persona]?.let { it.keysNamed() + it.keysRead() }.orEmpty()
 
         /**
-         * The keys whose passes are [persona]'s to erase and whose hosts are its hosts: [keysOf], but
-         * none this device uses for another persona here (#4556), whether or not that one is retired or
-         * being forgotten, since its own forget erases its passes.
+         * The keys whose passes are [persona]'s to erase: [keysOf], but none this device *may* use for
+         * another persona here that still has passes to keep (#4556). When unsure it leaves the key out,
+         * since an erased pass never comes back.
          *
          * Another persona's key that did not read back cannot be told from the other keys its graph
-         * names, so all of those are left out then, but for this device's own keys for [persona]. A pass
-         * left behind that way goes when the other persona is forgotten; an erased one never comes back.
+         * names, so all of those are left out then, but for this device's own keys for [persona].
+         *
+         * A persona that is retired or being forgotten has no pass to keep, so it holds none back. Two
+         * personas that end may each name the key of one pass, and each would otherwise leave it to the
+         * other (#4581). Read this after the write that ends [persona]: of two ending at once, the one
+         * whose write is second then sees the first's, and erases the pass.
          */
         fun keysOnlyOf(persona: PersonaId): Set<DidKey> {
             val entry = entries[persona] ?: return emptySet()
-            val others = entries.values.filter { it.persona != persona }.flatMap { it.keysPossiblyBound() }
-            return keysOf(persona) - (others - entry.keysRead().toSet()).toSet()
+            val keeping = othersThan(persona).filterNot { it.graph.isRetired || it.forgetting }
+            return keysOf(persona) - (keeping.flatMap { it.keysPossiblyBound() } - entry.keysRead().toSet()).toSet()
         }
+
+        /**
+         * The keys whose passes name [persona]'s hosts, the ones to tell of a revocation or a retirement:
+         * [keysOf], but none that reads back as another persona's key. When unsure it leaves the key in,
+         * the other way to [keysOnlyOf]: a host never told goes on admitting a revoked key until its
+         * pass runs out, and one told needlessly only hears of a persona it never let in (#4581).
+         */
+        fun keysToTellOf(persona: PersonaId): Set<DidKey> = keysOf(persona) - othersThan(persona).flatMap { it.keysRead() }.toSet()
+
+        private fun othersThan(persona: PersonaId): List<Entry> = entries.values.filter { it.persona != persona }
 
         /** The keys this entry's graph names: the first key and each key endorsed, held statements included. */
         private fun Entry.keysNamed(): Set<DidKey> = (graph.statements + graph.held).mapNotNull {
