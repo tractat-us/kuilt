@@ -33,7 +33,7 @@ worker reads them as advice addressed to someone else.
 
 2. **Seed the build environment.** Before any Gradle call:
    ```bash
-   export JAVA_HOME=/Users/keddie/.sdkman/candidates/java/25.0.2-tem
+   export JAVA_HOME=/Users/keddie/.sdkman/candidates/java/25.0.4-tem
    export PATH="$JAVA_HOME/bin:$PATH"
    echo "sdk.dir=/Users/keddie/Library/Android/sdk" > local.properties
    ```

@@ -60,7 +60,7 @@ fails when any of the six positive controls below is missing or not SAT, which i
 from the file. It needs Java 17 or newer.
 
 ```bash
-JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-tem python3 .github/scripts/alloy-personas.py
+JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.4-tem python3 .github/scripts/alloy-personas.py
 python3 .github/scripts/alloy-personas.py --only P5_six,P8_deviceRetires   # a few commands
 ```
 
@@ -73,7 +73,7 @@ To run one command by hand, download `org.alloytools.alloy.dist.jar` from the
 pins the version) to a scratch directory, then:
 
 ```bash
-JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.2-tem
+JAVA_HOME=$HOME/.sdkman/candidates/java/25.0.4-tem
 timeout 1800 $JAVA_HOME/bin/java -jar /path/to/alloy.jar exec -f -s glucose -t text \
   -o /tmp/alloy-out/P5_six -c P5_six docs/superpowers/formal/personas.als
 ```
