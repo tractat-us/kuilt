@@ -80,6 +80,8 @@ public abstract interface class us/tractat/kuilt/conformance/lattice/CrdtCompact
 
 public final class us/tractat/kuilt/conformance/lattice/LatticeAlphabet {
 	public final fun criticalShapes (Ljava/util/List;)V
+	public final fun exhaustiveSearchStopsShort (Ljava/lang/String;)V
+	public final fun exhaustiveTripleBudget (I)V
 	public final fun op (Ljava/lang/String;Lus/tractat/kuilt/conformance/lattice/OpKind;Lkotlin/jvm/functions/Function3;)V
 	public final fun ops (Ljava/util/List;)V
 }

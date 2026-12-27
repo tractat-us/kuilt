@@ -24,7 +24,7 @@ internal class ExhaustiveBoundSelfTest {
      */
     @Test
     fun theMovableTreeSearchFindsAFaultOnlyTheFourStepShapeShows() {
-        val failure = assertFailsWith<AssertionError> { forgetfulTreeHarness().runExhaustiveSmall() }
+        val failure = assertFailsWith<IllegalStateException> { forgetfulTreeHarness().runExhaustiveSmall() }
         assertAll(
             { assertContains(failure.message.orEmpty(), "MINIMAL COUNTEREXAMPLE") },
             { assertContains(failure.message.orEmpty(), "length          4\n") },
@@ -37,7 +37,65 @@ internal class ExhaustiveBoundSelfTest {
         assertEquals(340, MovableTreeConvergenceTest().newHarness().runExhaustiveSmall())
     }
 
-    private fun forgetfulTreeHarness(): LatticeLawHarness<ForgetfulTree> {
+    /** The control for the test above: under the shared budget the same fault goes unseen. */
+    @Test
+    fun aDeclaredShortSearchRunsAndMissesTheFault() {
+        val short = forgetfulTreeHarness { exhaustiveSearchStopsShort("self-test") }
+        assertAll(
+            { assertEquals(84, short.runExhaustiveSmall()) },
+            { assertContains(short.describeExhaustiveBound(), "DECLARED EXCEPTION") },
+            { assertContains(short.describeExhaustiveBound(), "self-test") },
+        )
+    }
+
+    @Test
+    fun aSearchTooShortForACriticalShapeIsRefused() {
+        val refused = assertFailsWith<IllegalStateException> { forgetfulTreeHarness {}.runExhaustiveSmall() }
+        assertAll(
+            { assertContains(refused.message.orEmpty(), "cannot spell critical shape") },
+            { assertContains(refused.message.orEmpty(), "triples needed  36560") },
+        )
+    }
+
+    /** The shape [defaultCriticalShapes] derives is held to the same rule as a declared one. */
+    @Test
+    fun aSeventhOpThatDropsTheSearchBelowTheDefaultShapeIsRefused() {
+        assertAll(
+            { assertEquals(258, countingHarness(ops = 6).runExhaustiveSmall()) },
+            { assertFailsWith<IllegalStateException> { countingHarness(ops = 7).runExhaustiveSmall() } },
+        )
+    }
+
+    /** A shape longer than the usual four ops lengthens the search when the budget covers it. */
+    @Test
+    fun aFiveStepShapeLengthensAnAffordableSearch() {
+        val fiveSteps = countingHarness(ops = 2) { criticalShapes(listOf(listOf("op0", "op1", "op0", "op1", "op0"))) }
+        assertEquals(62, fiveSteps.runExhaustiveSmall())
+    }
+
+    @Test
+    fun anExceptionTheSearchNoLongerNeedsIsRefused() {
+        val stale = countingHarness(ops = 2) { exhaustiveSearchStopsShort("not true") }
+        val refused = assertFailsWith<IllegalStateException> { stale.runExhaustiveSmall() }
+        assertContains(refused.message.orEmpty(), "Delete the declaration")
+    }
+
+    /** [ops] ops over a counter, of which the last is called a retirement so a default shape exists. */
+    private fun countingHarness(ops: Int, declare: LatticeAlphabet<IntMax>.() -> Unit = {}): LatticeLawHarness<IntMax> =
+        LatticeLawHarness(
+            initial = IntMax(0),
+            serializer = IntMax.serializer(),
+            alphabet = {
+                repeat(ops) { i ->
+                    op("op$i", if (i == ops - 1) OpKind.RETIRE else OpKind.ASSERT) { state, _, _ -> IntMax(state.value + 1) }
+                }
+                declare()
+            },
+        )
+
+    private fun forgetfulTreeHarness(
+        declareBound: LatticeAlphabet<ForgetfulTree>.(budget: Int) -> Unit = { exhaustiveTripleBudget(it) },
+    ): LatticeLawHarness<ForgetfulTree> {
         val real = MovableTreeConvergenceTest().newHarness()
         return LatticeLawHarness(
             initial = ForgetfulTree(real.initial),
@@ -45,6 +103,7 @@ internal class ExhaustiveBoundSelfTest {
             alphabet = {
                 ops(real.alphabet.map { it.overForgetfulTree() })
                 criticalShapes(real.criticalShapes)
+                declareBound(real.exhaustiveTripleBudget)
             },
         )
     }

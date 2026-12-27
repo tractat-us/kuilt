@@ -75,6 +75,8 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/CompactionSte
 
 final class <#A: kotlin/Any?> us.tractat.kuilt.conformance.lattice/LatticeAlphabet { // us.tractat.kuilt.conformance.lattice/LatticeAlphabet|null[0]
     final fun criticalShapes(kotlin.collections/List<kotlin.collections/List<kotlin/String>>) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.criticalShapes|criticalShapes(kotlin.collections.List<kotlin.collections.List<kotlin.String>>){}[0]
+    final fun exhaustiveSearchStopsShort(kotlin/String) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.exhaustiveSearchStopsShort|exhaustiveSearchStopsShort(kotlin.String){}[0]
+    final fun exhaustiveTripleBudget(kotlin/Int) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.exhaustiveTripleBudget|exhaustiveTripleBudget(kotlin.Int){}[0]
     final fun op(kotlin/String, us.tractat.kuilt.conformance.lattice/OpKind, kotlin/Function3<#A, kotlin/Int, kotlin.random/Random, #A>) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.op|op(kotlin.String;us.tractat.kuilt.conformance.lattice.OpKind;kotlin.Function3<1:0,kotlin.Int,kotlin.random.Random,1:0>){}[0]
     final fun ops(kotlin.collections/List<us.tractat.kuilt.conformance.lattice/LatticeOp<#A>>) // us.tractat.kuilt.conformance.lattice/LatticeAlphabet.ops|ops(kotlin.collections.List<us.tractat.kuilt.conformance.lattice.LatticeOp<1:0>>){}[0]
 }

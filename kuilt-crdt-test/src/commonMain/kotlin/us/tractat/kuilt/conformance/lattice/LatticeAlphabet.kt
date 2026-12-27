@@ -31,6 +31,8 @@ import kotlin.random.Random
 public class LatticeAlphabet<S> internal constructor() {
     private val declaredOps = mutableListOf<LatticeOp<S>>()
     private var declaredShapes: List<List<String>>? = null
+    private var declaredTripleBudget: Int? = null
+    private var declaredShortBoundReason: String? = null
 
     /** Declare one op. Op names must be unique across the alphabet; the harness checks. */
     public fun op(name: String, kind: OpKind, apply: (state: S, replicaIndex: Int, random: Random) -> S) {
@@ -56,7 +58,42 @@ public class LatticeAlphabet<S> internal constructor() {
         declaredShapes = shapes
     }
 
+    /**
+     * Let [LatticeLawHarness.runExhaustiveSmall] check up to [triples] ordered triples for this
+     * binding, in place of the shared budget of 15,000.
+     *
+     * Raise it when a critical shape is longer than the words the shared budget reaches. The search
+     * covers whole word lengths only, and a word of `n` ops costs `(n + 1)³` triples, so an alphabet
+     * of `A` ops searched to length `L` needs `Σ Aⁿ(n + 1)³` for `n` in `1..L`. The failure that
+     * sends you here prints that number. Time it on Kotlin/Native, the slowest target. Declare it at
+     * most once.
+     */
+    public fun exhaustiveTripleBudget(triples: Int) {
+        require(triples > 0) { "the exhaustive triple budget must be positive, got $triples" }
+        check(declaredTripleBudget == null) { "the exhaustive triple budget is declared once; got a second, $triples" }
+        declaredTripleBudget = triples
+    }
+
+    /**
+     * Accept that [LatticeLawHarness.runExhaustiveSmall] stops short of this binding's longest
+     * critical shape, and say why in [reason].
+     *
+     * Prefer [exhaustiveTripleBudget]. Use this when a search that long costs too much: the shape
+     * still runs on every seed of the random pass, but a failure there is not the shortest one. The
+     * reason prints on every run of the suite. Once the search does reach the shape, the harness
+     * fails until this call is deleted. Declare it at most once.
+     */
+    public fun exhaustiveSearchStopsShort(reason: String) {
+        require(reason.isNotBlank()) { "say why the exhaustive search may stop short of a critical shape" }
+        check(declaredShortBoundReason == null) { "exhaustiveSearchStopsShort is declared once; got a second, '$reason'" }
+        declaredShortBoundReason = reason
+    }
+
     internal fun builtOps(): List<LatticeOp<S>> = declaredOps.toList()
+
+    internal fun builtTripleBudget(): Int? = declaredTripleBudget
+
+    internal fun builtShortBoundReason(): String? = declaredShortBoundReason
 
     internal fun builtShapes(): List<List<String>> = declaredShapes ?: defaultCriticalShapes(builtOps())
 }
