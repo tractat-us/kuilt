@@ -13,8 +13,8 @@ import kotlinx.serialization.Serializable
  * is the common case but skew can silently drop a value. NTP-class drift will
  * cause surprising silent drops: a write with a lagging timestamp loses to an
  * older write from a faster clock. For semantics that preserve concurrent writes
- * use [MVRegister]; for correctness under arbitrary clock skew, pair with a
- * Hybrid Logical Clock above this layer.
+ * use [MVRegister]. Take timestamps from an [LWWTimestampSource], which never
+ * repeats one.
  *
  * @sample us.tractat.kuilt.crdt.sampleLWWRegister
  */

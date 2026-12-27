@@ -20,8 +20,11 @@ import kotlinx.serialization.Serializable
  * **Clock-skew warning.** Wall-clock timestamps work only when clocks are
  * well-synchronized across all replicas. NTP-class drift will cause surprising
  * silent drops: a write with a lagging timestamp loses to an older write from a
- * faster clock. For correctness under arbitrary clock skew, pair this map with
- * a Hybrid Logical Clock above this layer.
+ * faster clock. Take timestamps from an [LWWTimestampSource], which never repeats
+ * one, and tell it what this replica has merged ([LWWTimestampSource.advancePast])
+ * so that a write made here beats what it has already seen, whatever the clocks say.
+ * Do that only with replicas whose clocks you trust: a timestamp far in the future pulls
+ * this replica's along.
  *
  * @sample us.tractat.kuilt.crdt.sampleLWWMap
  */
@@ -34,6 +37,10 @@ public class LWWMap<K, V> private constructor(
     /** All currently-set entries with their values. */
     public val entries: Map<K, V>
         get() = cells.mapNotNull { (k, r) -> r.value?.let { k to it } }.toMap()
+
+    /** The highest timestamp on any cell, tombstones included, or `null` for an empty map. */
+    internal val latestTimestamp: Long?
+        get() = cells.values.maxOfOrNull { it.timestamp }
 
     /** The current value for [key], or `null` if unset. */
     public operator fun get(key: K): V? = cells[key]?.value
@@ -60,8 +67,8 @@ public class LWWMap<K, V> private constructor(
      * uniquely identify this write for the given key. Reusing the same
      * `(replica, timestamp)` across two writes to the same key with different
      * values produces non-deterministic convergence under merge — which value
-     * survives depends on merge order, not write order. Use a monotonic
-     * timestamp source per replica and never reuse a `(replica, timestamp)`
+     * survives depends on merge order, not write order. Use one
+     * [LWWTimestampSource] per replica and never reuse a `(replica, timestamp)`
      * pair. Not enforced at runtime.
      *
      * **Domain of the one-cell delta.** The equivalence above holds exactly while

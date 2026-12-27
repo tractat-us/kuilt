@@ -39,6 +39,9 @@ delivery order or duplication.
 | `Histogram` | Explicit-bucket metric (fixed boundaries → GCounter); lossless per-bucket join | No |
 | `DDSketch` | Quantile sketch (log-γ buckets → GCounter); lossless per-bucket join, α relative-error bound | No |
 
+The last-writer-wins types take a timestamp with each write, and a repeated one loses a write
+silently. `LWWTimestampSource` hands out timestamps that never repeat.
+
 ## Replication
 
 Live replication is in `:kuilt-quilter`. `Quilter<S>` streams deltas over a `Seam`

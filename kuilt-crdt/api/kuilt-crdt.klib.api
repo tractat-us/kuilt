@@ -1625,6 +1625,14 @@ final class us.tractat.kuilt.crdt/JsonCrdt : us.tractat.kuilt.crdt/Quilted<us.tr
     }
 }
 
+final class us.tractat.kuilt.crdt/LWWTimestampSource { // us.tractat.kuilt.crdt/LWWTimestampSource|null[0]
+    constructor <init>(kotlin/Function0<kotlin/Long>) // us.tractat.kuilt.crdt/LWWTimestampSource.<init>|<init>(kotlin.Function0<kotlin.Long>){}[0]
+
+    final fun advancePast(kotlin/Long) // us.tractat.kuilt.crdt/LWWTimestampSource.advancePast|advancePast(kotlin.Long){}[0]
+    final fun advancePast(us.tractat.kuilt.crdt/LWWMap<*, *>) // us.tractat.kuilt.crdt/LWWTimestampSource.advancePast|advancePast(us.tractat.kuilt.crdt.LWWMap<*,*>){}[0]
+    final fun next(): kotlin/Long // us.tractat.kuilt.crdt/LWWTimestampSource.next|next(){}[0]
+}
+
 final class us.tractat.kuilt.crdt/MoveTreeCompact { // us.tractat.kuilt.crdt/MoveTreeCompact|null[0]
     constructor <init>(kotlin.collections/Set<us.tractat.kuilt.crdt/Dot>) // us.tractat.kuilt.crdt/MoveTreeCompact.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.crdt.Dot>){}[0]
 

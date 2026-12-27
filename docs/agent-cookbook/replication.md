@@ -150,6 +150,34 @@ bravo = bravo.piece(change)
 check(alpha == bravo)
 ```
 
+**Intent:** a **timestamp for each last-write-wins write** — the hand-rolled `maxOf(now(), last + 1)`, or a bare `now()` that loses the second of two writes in one millisecond.
+**Primitive:** `LWWTimestampSource` (`us.tractat.kuilt.crdt`), one per replica.
+
+It remembers nothing across a restart, so call `advancePast` with the stored map before the first
+write. `next()` throws at `Long.MAX_VALUE` rather than repeat a timestamp. The map holds peers'
+timestamps too, so one cell at `Long.MAX_VALUE` makes every later `next()` throw. With peers you don't
+trust, store this replica's own last timestamp and pass that instead.
+
+<!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleLWWTimestampSource -->
+```kotlin
+val me = ReplicaId("me")
+var wallClock = 1_000L // in an app: { Clock.System.now().toEpochMilliseconds() }
+
+// Two writes in the same millisecond. Stamped straight from the clock, the second would be lost.
+val timestamps = LWWTimestampSource { wallClock }
+var settings = LWWMap.empty<String, String>()
+    .piece { it.set(me, timestamps.next(), "theme", "dark") }
+    .piece { it.set(me, timestamps.next(), "theme", "light") }
+check(settings["theme"] == "light")
+
+// The app restarts and the clock was set back. Start above everything the stored map holds.
+wallClock = 500L
+val afterRestart = LWWTimestampSource { wallClock }
+afterRestart.advancePast(settings)
+settings = settings.piece { it.set(me, afterRestart.next(), "theme", "sepia") }
+check(settings["theme"] == "sepia")
+```
+
 **Intent:** a shared **JSON document** — nested objects, arrays and scalars — edited concurrently by several peers and converging without a merge step.
 **Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`).
 

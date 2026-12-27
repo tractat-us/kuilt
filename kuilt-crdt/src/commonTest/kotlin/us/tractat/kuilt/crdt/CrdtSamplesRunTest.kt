@@ -35,6 +35,7 @@ class CrdtSamplesRunTest {
             "sampleLWWRegister" to ::sampleLWWRegister,
             "sampleMVRegister" to ::sampleMVRegister,
             "sampleLWWMap" to ::sampleLWWMap,
+            "sampleLWWTimestampSource" to ::sampleLWWTimestampSource,
             "sampleORMap" to ::sampleORMap,
             "sampleJsonCrdt" to ::sampleJsonCrdt,
             "sampleBoundedCounter" to ::sampleBoundedCounter,
