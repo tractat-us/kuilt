@@ -162,18 +162,19 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.mdns.MDNSServiceDisc
 /**
  * Parses a resolved [NsdRecord] into an [MDNSAdvertisement].
  *
- * Returns `null` when the record carries no [MDNSAdvertisement.TXT_KEY_PEER_ID] or no address
- * — in either case there is no peer to list or nowhere to dial it.
+ * Returns `null` when the record carries no [MDNSAdvertisement.TXT_KEY_PEER_ID] or no address,
+ * or a `wsPath` that is no URL path — in each case there is no peer to list or nowhere to dial it.
  */
 private fun NsdRecord.toAdvertisement(): MDNSAdvertisement? {
     val peerId = attributes[MDNSAdvertisement.TXT_KEY_PEER_ID] ?: return null
     val host = hostToDial(hosts) ?: return null
+    val wsPath = pathToDial(attributes[MDNSAdvertisement.TXT_KEY_WS_PATH]) ?: return null
     return MDNSAdvertisement(
         host = host,
         port = port,
         serverPeerId = PeerId(peerId),
         sessionName = serviceName,
-        wsPath = attributes[MDNSAdvertisement.TXT_KEY_WS_PATH] ?: MDNSAdvertisement.DEFAULT_WS_PATH,
+        wsPath = wsPath,
         hostOs =
             attributes[MDNSAdvertisement.TXT_KEY_HOST_OS]
                 ?.let { MDNSAdvertisement.HostOs.fromTxt(it) },

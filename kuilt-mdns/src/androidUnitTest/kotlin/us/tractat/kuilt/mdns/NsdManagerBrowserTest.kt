@@ -399,6 +399,27 @@ class NsdManagerBrowserTest {
             found.map { it.wsUrl },
         )
     }
+
+    /** The `wsPath` is the peer's own text (#4650). One that would send the dial elsewhere is skipped, and the feed goes on. */
+    @Test
+    fun aPathThatWouldChangeTheDialIsSkippedAndTheFeedGoesOn() = runTest {
+        val platform = FakeNsdPlatform()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val discoverer = MDNSServiceDiscoverer(MDNSServiceType("_test._tcp"), NsdManagerBrowser(platform, dispatcher))
+        val found = mutableListOf<MDNSAdvertisement>()
+        backgroundScope.launch { discoverer.discoveries().collect { found += it } }
+        runCurrent()
+
+        (PATHS_NOT_TO_DIAL + "/peer").forEachIndexed { i, path ->
+            platform.found(0, "service-$i")
+            platform.succeed(
+                mapOf(MDNSAdvertisement.TXT_KEY_PEER_ID to "peer-$i", MDNSAdvertisement.TXT_KEY_WS_PATH to path),
+            )
+        }
+        runCurrent()
+
+        assertEquals(listOf("ws://127.0.0.1:1234/peer"), found.map { it.wsUrl })
+    }
 }
 
 private const val PERSONS_NAME = "Bob-the-display-name"

@@ -241,6 +241,36 @@ class MDNSServiceDiscovererHostTest {
     }
 }
 
+/** What [MDNSServiceDiscoverer.discoveries] does with the `wsPath` another device advertised (#4650). */
+class MDNSServiceDiscovererPathTest {
+    /** The fault, in the parser a joiner's client uses: everything before the `@` reads as a user name. */
+    @Test
+    fun `Ktor dials the host after an at sign that follows the port`() {
+        val url = Url(MDNSAdvertisement("192.168.1.5", 8080, PeerId("p"), "Alice", wsPath = "@other.example/x").wsUrl)
+
+        assertEquals("other.example", url.host)
+    }
+
+    @Test
+    fun `a path that would change the dial is skipped and the feed goes on`() {
+        val fake = FakeEventJmDNS()
+        val advertised = (PATHS_NOT_TO_DIAL + "/peer").mapIndexed { i, path ->
+            serviceInfoWithHost("S$i", 19400, "192.168.1.5", peerId = "peer-$i", wsPath = path)
+        }
+
+        val first = runBlocking {
+            coroutineScope {
+                val first = async { withTimeout(2_000) { MDNSServiceDiscoverer(TEST_SERVICE_TYPE, fake).discoveries().first() } }
+                withTimeout(2_000) { fake.awaitListener() }
+                advertised.forEach { fake.simulateResolved(it) }
+                first.await()
+            }
+        }
+
+        assertEquals("ws://192.168.1.5:19400/peer", first.wsUrl)
+    }
+}
+
 class MDNSServiceDiscovererFlowTest {
     @Test
     fun `discoveries emits an MDNSAdvertisement when serviceResolved fires`() {
