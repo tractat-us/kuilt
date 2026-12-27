@@ -2,15 +2,9 @@
 
 package us.tractat.kuilt.session
 
-import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.classic.spi.ThrowableProxyUtil
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.test.runTest
-import org.slf4j.LoggerFactory
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -34,7 +28,7 @@ import kotlin.time.Instant
  * joiner is sent, or any line the room logs, since `:kuilt-otel-logging` can carry a log off the
  * device.
  *
- * The log is read through a Logback [ListAppender] on every `us.tractat.kuilt` logger at DEBUG, so
+ * The log is read through [capturingKuiltLogs], on every `us.tractat.kuilt` logger at DEBUG, so
  * this is a `jvmTest`; the gate itself is `commonMain`. The test counts the gate's own log line, so
  * a run in which the gate never logged cannot pass by finding no key in an empty list.
  */
@@ -75,25 +69,5 @@ class RoomKeyMismatchRedactionTest {
             { assertFalse(joinerRoomKey in reject.reason, "the Reject names the joiner's room key: ${reject.reason}") },
             { assertEquals(emptyList(), lines.filter { hostRoomKey in it || joinerRoomKey in it }, "lines naming a room key") },
         )
-    }
-
-    /** Runs [block] with every `us.tractat.kuilt` logger captured at DEBUG; answers its result and each line, throwable included. */
-    private suspend fun <T> capturingKuiltLogs(block: suspend () -> T): Pair<T, List<String>> {
-        val logger = LoggerFactory.getLogger("us.tractat.kuilt") as Logger
-        val previousLevel = logger.level
-        logger.level = Level.DEBUG
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        val result = try {
-            block()
-        } finally {
-            logger.detachAppender(appender)
-            appender.stop()
-            logger.level = previousLevel
-        }
-        val lines = appender.list.map { event ->
-            event.formattedMessage + event.throwableProxy?.let { "\n" + ThrowableProxyUtil.asString(it) }.orEmpty()
-        }
-        return result to lines
     }
 }
