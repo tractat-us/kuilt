@@ -405,7 +405,7 @@ private class FreeRidingSource(
                             peerIdsByServiceName[record.serviceName] = peerId
                             trySend(
                                 MDNSAdvertisement(
-                                    host = record.host ?: return,
+                                    host = record.hosts.firstOrNull() ?: return,
                                     port = record.port,
                                     serverPeerId = PeerId(peerId),
                                     sessionName = record.serviceName,
