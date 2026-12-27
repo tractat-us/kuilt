@@ -22,7 +22,8 @@ import us.tractat.kuilt.core.fabric.Claim
  * @property availability whether it is usable now, or cannot tell.
  * @property encrypted whether somebody on the way is kept from reading and from changing what is sent.
  * @property confirmsFlush whether [Seam.flush] can answer [FlushOutcome.Drained]. A no means it never does.
- * @property watchesPath whether [availability] follows the device's network path. A no means it stays as it is.
+ * @property watchesPath whether [availability] follows the device's network path. A no means that it stays as it is,
+ *   or, over several links, that one of them is not followed.
  * @property reach how frames get to the peers.
  */
 public data class TransportCapability(

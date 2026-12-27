@@ -1282,7 +1282,9 @@ public abstract class SeamConformanceSuite {
             // `NwLoopbackConformanceTest` reaches this against a real observer, so a stalled macOS
             // runner is the worst case: one test, 60 s, then a hard failure — not a silent pass.
             seam.capability.first { it.availability !is FabricAvailability.Unknown }
-        } else {
+        } else if (seam.plies.value.size == 1) {
+            // Over several plies a no means only that one of them is not watched. The verdict may be another's.
+            //
             // No observer ⇒ the floor is the answer NOW; there is nothing to wait for, and a sample
             // is what catches a fabric fabricating a verdict it cannot have.
             val availability = seam.capability.value.availability
