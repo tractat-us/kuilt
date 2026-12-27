@@ -1,0 +1,15 @@
+# Expected TLC 1.7.4 verdict of each grace-window config: <config.cfg> <holds|violated:Invariant>.
+# Checked by check-grace.sh. A violation prints a trace; for the controls it is the wanted result.
+#
+# Under F3's ruling: P10 inside the window, at two bounds.
+grace_p10_window.cfg holds
+grace_p10_window_thief3.cfg holds
+# Non-vacuity: the race P10 speaks of is reached.
+grace_race_reachable.cfg violated:NoRace
+# Positive controls: F3 before the ruling, and N3 (an answer receipted past the window).
+grace_f3_control.cfg violated:P10Window
+grace_n3_past_window.cfg violated:P10Receipted
+# Finding G1, a known violation until #4049 is ruled on: two owner answers, the second voided by a
+# later receipt. The config checks P10WindowButG1 first, so another hole would be named instead.
+grace_g1_two_answers.cfg violated:P10Window
+grace_g1_is_the_only_hole.cfg holds
