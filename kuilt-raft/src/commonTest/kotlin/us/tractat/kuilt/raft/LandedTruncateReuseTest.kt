@@ -135,9 +135,8 @@ class LandedTruncateReuseTest {
      * second is the issue's question asked directly: it fails as soon as a commit counted a copy that
      * is only in a cache, without waiting for the crash that would lose it.
      *
-     * Membership changes here move a learner and never a voter. A follower that learns a joint entry has
-     * committed before it holds the entry that ends it appends one of its own, with or without a storage
-     * fault, and that breaks the first property for a reason that has nothing to do with this suite (#4654).
+     * Membership changes move the learner, or take one voter out and put it back. Wider voter moves can
+     * stop the leader's engine for a reason that has nothing to do with this suite (#4662).
      */
     @Test
     fun noCommitRestsOnAnAcknowledgementOfDroppedEntries() = raftRunTest {
@@ -269,7 +268,13 @@ class LandedTruncateReuseTest {
             6 -> leaders().forEach { (_, leader) ->
                 val now = leader.membership.value
                 val learners = if (learner in now.learners) emptySet() else setOf(learner)
-                launchIgnoringRefusal { leader.changeMembership(ClusterConfig(now.voters, learners)) }
+                val voters = ids.toSet() - learner
+                val target = when {
+                    random.nextBoolean() -> ClusterConfig(now.voters, learners)
+                    now.voters == voters -> ClusterConfig(voters - voters.random(random), now.learners)
+                    else -> ClusterConfig(voters, now.learners)
+                }
+                launchIgnoringRefusal { leader.changeMembership(target) }
             }
             7 -> ids.forEach { id ->
                 val node = sim.nodes[id] ?: return@forEach
