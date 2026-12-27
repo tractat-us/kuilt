@@ -13,52 +13,36 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * §6 — the Joint-supersession guard in `RaftEngine.onConfigCommitted`: when a `Joint` config entry
- * commits and a `Simple(C_new)` **already follows it in the log**, the Joint must NOT be superseded a
- * second time. `membershipState` reflects the last config entry in the log, so
- * `membershipState is Joint` is exactly "nothing has superseded the Joint yet".
+ * §6: on an ordinary voter change, a joint entry is superseded once, by the leader. A follower that
+ * learns the `Joint` committed adds nothing of its own.
  *
- * ## The trajectory that reaches it is a follower's, on the ordinary happy path
+ * Every follower passes through that moment on the happy path, because its commit window is bounded by
+ * `leaderCommit` and not by its own log:
  *
- * The guard's own comment describes a *new leader* inheriting a Joint whose trailing `Simple(C_new)`
- * is already present. That case cannot reach this line: §5.4.2 forbids a new leader from committing a
- * prior-term entry by counting replicas, so it commits the inherited Joint only by implication, when
- * its own no-op commits — and that commit window then spans **both** the Joint and the trailing
- * Simple. `advanceCommit` keeps only the **last** config entry per window, so `onConfigCommitted`
- * receives the Simple, never the Joint. (The inherited-Joint case is real, but it arrives through the
- * snapshot-restore path, which seeds `currentCommitIndex` directly and bypasses `advanceCommit`
- * entirely; its guard is the sibling copy in `finalizeInheritedCommittedJoint`, pinned by
- * [LeaderInheritsCommittedJointTest]. The two copies cover disjoint trajectories — neither is
- * redundant.)
- *
- * What *does* reach this line is a **follower**, on every ordinary voter-set change, because a
- * follower's commit window is bounded by `leaderCommit` rather than by its own log:
- *
- *  1. The leader commits `Joint@J`. Inside that very `advanceCommit(J)` call — after
- *     `currentCommitIndex = J` is already stored — it appends `Simple(C_new)@S` and ships it.
+ *  1. The leader commits `Joint@J`. Inside that very `advanceCommit(J)` call, after
+ *     `currentCommitIndex = J` is stored, it appends `Simple(C_new)@S` and ships it.
  *  2. So the AppendEntries carrying `S` carries `leaderCommit == J`.
- *  3. The follower appends the batch first (`recomputeMembership` → `membershipState = Simple(C_new)`)
- *     and only then calls `advanceCommit(min(leaderCommit, lastNewIndex)) == advanceCommit(J)`.
- *  4. That window contains the Joint alone, so `onConfigCommitted` is handed the **Joint** while
- *     `membershipState` is already **Simple** — the state in which the guard differs.
+ *  3. The follower appends the batch first, which makes `membershipState` `Simple(C_new)`, and only then
+ *     calls `advanceCommit(J)`. That window holds the `Joint` alone, so `onConfigCommitted` is handed it.
  *
- * Without the guard the follower calls `appendConfigEntry`, which self-mints a config entry into its
- * own log at its own `currentTerm` and then sends AppendEntries to its replication targets. Both are
- * leader-only operations: the first violates §5.3 Log Matching (a follower's log must contain only
- * what the leader gave it), and the second demotes the real leader on a same-term AppendEntries. That
- * is the wedge, and this test's assertion is the first half of it — the rogue entry — asserted
- * directly, before the wedge has a chance to express itself as leadership churn.
+ * **A follower does not always hold the `Simple` by then.** This KDoc used to say it did, and that was
+ * true while a batch was the leader's whole tail. Since #2150 a batch is cut to the transport's budget,
+ * so it can end at the `Joint`. `membershipState` is then still `Joint`, and a check on it alone lets the
+ * follower write a `Simple(C_new)` where the leader has a client's command (#4654). `onConfigCommitted`
+ * therefore asks first whether this node leads. [FollowerJointCommitTest] pins that case, and
+ * [JointTransitionExplorationTest] searches for others.
  *
- * ## Why this test exists at all — read the failure SET, not the count
+ * ## What reddens this test
  *
- * **A 🔴 mutation verdict is evidence only if the test that CLAIMS the guard is among the failures.**
- * Deleting this guard (→ `if (true)`) reddens 12 tests, which reads like thorough coverage. It is not:
- * all 12 die of `LeadershipLostException`, collateral from the wedge above, and
- * [LeaderInheritsCommittedJointTest] — the test whose *name* claims this contract — is **not** among
- * them, because it exercises the sibling guard instead (#2049, surveyed in #1980). Coverage that rests
- * on the violence of a failure mode rather than on a named assertion is one routine "never wedge the
- * actor loop" hardening PR away from silently going green. Count the failures and you learn nothing;
- * read the set and the hole is immediate.
+ * On this trajectory either check in `onConfigCommitted` is enough: the role check, or
+ * `membershipState is Joint`. This test fails only with both gone. The role check has its own tests, named
+ * above. The `membershipState` check has none: with the role check in place no reachable leader is known to
+ * tell it apart from `true`, and the module's suite stays green without it.
+ *
+ * The assertion is on the rogue entry itself, not on what follows from it. With no check at all the
+ * follower also sends AppendEntries, which demotes the real leader, and many tests then fail with
+ * `LeadershipLostException` without naming the cause (#2049). [LeaderInheritsCommittedJointTest] is not
+ * one that claims this contract: it covers the sibling path, `finalizeInheritedCommittedJoint`.
  */
 class JointSupersessionTest {
     private val v1 = NodeId("v1")
@@ -138,9 +122,8 @@ class JointSupersessionTest {
                         1,
                         entries.size,
                         "$id must hold exactly ONE Simple(C_new) — the leader's. Holding ${entries.size} " +
-                            "means the Joint was superseded twice: this node ran onConfigCommitted's Joint " +
-                            "branch while a Simple(C_new) already followed the Joint in its log, and " +
-                            "self-minted a duplicate. Entries at (index, term): " +
+                            "means the Joint was superseded twice: this node appended a Simple(C_new) in " +
+                            "onConfigCommitted while one already followed the Joint in its log. Entries at (index, term): " +
                             "${entries.map { it.index to it.term }}.",
                     )
                 }
