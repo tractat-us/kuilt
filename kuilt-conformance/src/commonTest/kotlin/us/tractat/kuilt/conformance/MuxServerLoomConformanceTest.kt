@@ -79,60 +79,11 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
     override fun joinTag(): Tag = InMemoryTag(ROOM)
 
     /**
-     * `securesTransport = false`: the harness runs over in-process connections — nothing is on a
-     * wire. (The production `MuxServerLoom` inherits whatever its `ConnectionSource` provides.)
-     *
-     * `meshDelivery = false`: a room hub is a server-centred **star**. The hub is an endpoint for
-     * each spoke, but spoke-to-spoke traffic is relayed by the hub — there is no direct
-     * peer-to-peer path between two members of a room.
-     *
-     * `reportsLiveCapability = false`: `RoomHubSeam` wires no OS path observer, so it reports the
-     * honest `Unknown` floor rather than a fabricated verdict (#1712). The flag stays `false`
-     * because of *this harness's base*, not because of the mux: since #1546 a `NamedMux` channel
-     * view forwards its base seam's live capability verbatim, so a mux over an observing fabric
-     * reports that fabric's verdict. A mux over `RoomHubSeam` has no verdict to forward, and
-     * publishing `true` here would subscribe the harness to obligations its base cannot satisfy.
-     *
-     * `collapsesPeersOnTear = true` is the obligation this harness exists to pin — it was untrue
-     * of `RoomHubSeam` until #1869, and nothing in the suite could see it.
-     *
-     * `reportsPeerLoss = false` and it understates the fabric — `RoomHubSeam` reports peer loss
-     * correctly, and this very harness proves it: its [injectMembershipDrain] closes the client's
-     * underlying connection and [SeamConformanceSuite.peersDrainWithoutTearOnInjectedMembershipDrain]
-     * then observes the hub deregister the peer while staying Woven. What cannot be shown is
-     * [SeamConformanceSuite.survivorStopsAdvertisingADepartedPeer], because that obligation departs by
-     * closing the **joiner seam this harness hands back**, a `MuxClientLoom` channel over a `NamedMux` *channel view*.
-     *
-     * **The reason changed under #2372 and the flag did not, which is the interesting part.** It used
-     * to be that a closed view never reached [us.tractat.kuilt.core.SeamState.Torn] at all, so the
-     * obligation's Torn precondition fired and named the cause. #2372 fixed that: a closed view now
-     * latches its own `Torn` and collapses its own roster. Dropping the flag was then measured, and
-     * the obligation **wedges** — 30 of 31 green, `survivorStopsAdvertisingADepartedPeer` running to
-     * `runTest`'s ceiling. The precondition passes and the obligation itself never becomes true,
-     * because a per-channel close has **no wire representation**: nothing is emitted, the hub
-     * deregisters a spoke only when the underlying link tears, and so it is *correctly* still
-     * advertising a client that told it nothing. That residue is #2665, and this gap points there
-     * rather than at #2372, whose half is done.
-     *
-     * (Precedent for a flag describing the *harness* rather than the fabric: `NwConformanceTest`
-     * declares `securesTransport = false` for a fabric whose real transport is TLS-PSK, because the
-     * radio under its harness is a plaintext fake.)
+     * The joiner seam is one channel, and closing it sends nothing, so the hub is never told. The hub does notice when
+     * the client's own link goes: [injectMembershipDrain] closes that one.
      */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(
-        securesTransport = false,
-        meshDelivery = false,
-        reportsLiveCapability = false,
-        reportsPeerLoss = false,
-    )
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "meshDelivery" to CapabilityGaps.MESH_DELIVERY,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-        // A *fabric's own* blocking issue at the declaration site, which is what
-        // `CapabilityGaps`' KDoc asks for; the shared constants stay docs anchors.
-        "reportsPeerLoss" to "https://github.com/tractat-us/kuilt/issues/2665",
-    )
+    override fun peerLossDeclaration(): ObligationDeclaration =
+        ObligationDeclaration.Gap("https://github.com/tractat-us/kuilt/issues/2665")
 
     /**
      * One: [RoomHubLoomPair]'s client announces itself with `channel.broadcast(byteArrayOf())`
@@ -262,7 +213,7 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
         private set
 
     val serverLoom: Loom = object : Loom {
-        override fun capability(): TransportCapability = testCapability()
+        override fun capability(): TransportCapability = server().capability()
 
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             server().weave(rendezvous).also { hosted[rendezvousName(rendezvous)] = it }

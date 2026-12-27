@@ -153,7 +153,7 @@ class NearbySeamCapabilityTest {
      * availability — never a verdict it has not observed (#1712).
      *
      * This is also what makes [NearbyConformanceTest]'s `emitRadioState` call load-bearing rather
-     * than decorative: absent it, a seam sits here forever and the suite's `reportsLiveCapability`
+     * than decorative: absent it, a seam sits here forever and the suite's `watchesPath`
      * branch would await a verdict that never arrives.
      */
     @Test

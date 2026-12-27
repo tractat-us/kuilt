@@ -26,9 +26,7 @@ import kotlin.test.assertTrue
  * `MuxServerLoomFanoutIsolationTest`). [TieredSeam] is the harder case — it comes from the
  * `tieredSeam(...)` composition function over two arbitrary member seams rather than from a `Loom`.
  *
- * Either way the TCK's enumeration — *"a fabric that cannot honour it yet declares
- * `collapsesPeersOnTear = false` with a tracking issue, so the exposure is enumerated instead of
- * unknown"* — never covered either, and both collapsed to `emptySet()` while latching `Torn` **first**.
+ * Either way the TCK never covered either, and both collapsed to `emptySet()` while latching `Torn` **first**.
  * This file is their standing check until that binding exists.
  *
  * ### Why both halves matter, and why the ordering needs its own probe

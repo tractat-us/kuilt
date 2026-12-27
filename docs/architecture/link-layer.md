@@ -65,12 +65,11 @@ and neither has a default, so a seam over another seam cannot forget to pass it 
 
 | Field | Says | Took the place of |
 |---|---|---|
-| `encrypted`, `confirmsFlush`, `watchesPath` | the least that any link claims | nothing yet. `SeamCapabilities` still has `securesTransport` and `reportsLiveCapability`. |
-| `reach` | `DIRECT`; `ROUTED`, where some peers have no link to each other, so a third passes frames on; or `FLOODED`, where a broadcast also gets further than a `sendTo` | `Seam.relaysBroadcasts` and its source scan |
+| `encrypted`, `confirmsFlush`, `watchesPath` | the least that any link claims | two flags that only tests could read |
+| `reach` | `DIRECT`; `ROUTED`, where some peers have no link to each other, so a third passes frames on; or `FLOODED`, where a broadcast also gets further than a `sendTo` | `Seam.relaysBroadcasts` and its source scan, and a third such flag |
 
 A loom's claims are a floor: it says yes only where every seam it weaves will, once that seam has a link.
-`SeamCapabilities` and `capabilityGaps()`, which only tests can read, still say some of it again. No real seam in the
-repository sets five of their nine flags to `false`.
+`SeamConformanceSuite` holds each seam to that, and reads these values rather than flags of its own.
 
 **A fix that did not travel.** `:kuilt-nw` learned to let a woken phone back in (#4372). `MeshSeam` still picks
 between two links by the nonce alone, which is the rule that kept the phone out. So a mesh over TCP or
@@ -90,16 +89,11 @@ of features that a transport has by itself.
 `TransportCapability` gains `features` with part 2. The shared layer works out every field from the links, and no
 fabric on it writes them by hand. Today nw, Nearby and WebRTC still do.
 
-| Field | Says | Takes the place of |
-|---|---|---|
-| the three claims (built) | as above | `securesTransport`, `reportsLiveCapability` |
-| `reach` (built) | as above | `meshDelivery` |
-| `features` | for each feature: `Native`, `Shared` or `None(why)` | nothing. It is what an end *offers*. |
+| Field | Says |
+|---|---|
+| `features` | for each feature: `Native`, `Shared` or `None(why)`. It is what an end *offers*. |
 
-- The suite checks that a seam with a link never says less than its loom.
 - `Seam.maxPayloadBytes` stays. It moves as links come and go, so it is a reading. `Seam.flush` stays as the call.
-- `SeamCapabilities` and `capabilityGaps()` go. The tests behind the five unused flags become ones that nothing
-  can switch off. `reportsPeerLoss` becomes an `ObligationDeclaration` of the two mux harnesses.
 
 What each would say:
 
@@ -317,7 +311,7 @@ One minor release takes all of it, with #4277 and #3048.
 - *Kotlin:* `Connection.traits` and `abort`, `Seam.flush`, `Seam.capability` and `Loom.capability()` became
   required. `Connection`'s three members and `Seam.relaysBroadcasts` went. `TransportCapability` has four new required
   fields, and `features` is to come.
-  `SeamCapabilities` and `capabilityGaps()` go. `Seam.peers` changes type.
+  The suite's `SeamCapabilities` and `capabilityGaps()` went. `Seam.peers` changes type.
 - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.
 
 The scan that `reach` replaced had ruled out a required member, because it would break every consumer's `Seam` for one
@@ -349,7 +343,7 @@ rare answer. Here one member answers for everything, in a release that breaks th
   the agreed set already says what is there.
 - **A feature as a name in a list, with its code spread about.** The first draft of this page had that. #4481 would
   have touched about ten places.
-- **Keeping `SeamCapabilities`, or a map of issue links, beside the declaration.** The two can disagree. A reason may
+- **Keeping the suite's `SeamCapabilities`, or a map of issue links, beside the declaration.** The two can disagree. A reason may
   name an issue.
 - **Taking the hub's Hello into the greeting.** The link would claim what only the mux above it knows.
 - **Pacing `NwSeam` where it stands, and moving it later.** It builds room for each link, and turns between links,

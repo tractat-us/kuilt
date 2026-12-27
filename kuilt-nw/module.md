@@ -79,7 +79,7 @@ unencrypted session — and it doubles as the session boundary: two groups using
 the same Bonjour service type but different codes derive different keys, so their
 meshes can never merge.
 
-`SeamCapabilities.securesTransport` is `true` for this fabric, proven by the
+This fabric says `encrypted` in its `TransportCapability`, proven by the
 Apple nightly lane's loopback TLS-PSK conformance run (a scheduled macOS build —
 out of band, **not** the per-PR `ci-required` check, which is Linux-only and
 cannot execute the Apple test binaries). Use a **high-entropy** code (≥128-bit

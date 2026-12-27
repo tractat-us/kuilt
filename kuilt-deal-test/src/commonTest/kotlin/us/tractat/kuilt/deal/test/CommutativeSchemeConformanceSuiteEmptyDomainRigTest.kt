@@ -55,7 +55,7 @@ internal const val EMPTY_DOMAIN_MESSAGE: String = "validPlaintexts() is empty"
  *
  * **The harness is an anonymous object built by a factory, not a named subclass.** A concrete
  * subclass of the suite inherits its `@Test` methods, so the test runner would collect it as a test
- * class of its own and every property would red for real. Same reason `SeamConformanceUngatedCoreTest`
+ * class of its own and every property would red for real. Same reason `JoinerRosterObligationRigTest`
  * and `DiscoverySourceConformanceSuiteRigTest` are written this way; a fresh harness per property,
  * because the suite's rigs count encryptions per instance.
  *

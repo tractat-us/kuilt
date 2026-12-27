@@ -5,7 +5,6 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-network loop
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -18,11 +17,9 @@ import kotlin.test.AfterTest
  * Verifies that [NwLoom] over the **real** Apple Network.framework binding ([RealNwApi]) satisfies
  * every invariant in [SeamConformanceSuite] on the macOS runner — a real `127.0.0.1` TLS-PSK link,
  * real GCD sockets, real bytes over the loopback interface. This is the CI behavioural proof that
- * lets the fabric declare `securesTransport = true` honestly: the suite only passes if the
+ * lets the fabric say `encrypted = Claim.Yes` honestly: the suite only passes if the
  * out-of-band-derived PSK ([NwPsk.derive]) drives the TLS handshake on both ends and every frame
- * moves over the encrypted link. Closes the `securesTransport` gap the fake-backed
- * [NwConformanceTest] still carries (it runs over the in-memory [FakeNwApi], which has no wire
- * crypto).
+ * moves over the encrypted link. [NwConformanceTest] cannot show that, since its [FakeNwApi] has no wire.
  *
  * ## Loopback mode (no Bonjour, no AWDL)
  * Both looms run over [RealNwApi] built with a [NwLoopbackConfig]: each binds a direct **ephemeral**
@@ -106,12 +103,6 @@ class NwLoopbackConformanceTest : SeamConformanceSuite() {
     }
 
     override fun joinTag(): Tag = InMemoryTag(sessionName = "host", peerKey = "nw-loopback-joiner")
-
-    /** The flip: the loopback link is real TLS-PSK, so every capability — including wire encryption — holds. */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(securesTransport = true)
-
-    /** No gaps — this test IS the proof that closed the `securesTransport` gap for kuilt-nw. */
-    override fun capabilityGaps(): Map<String, String> = emptyMap()
 
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =

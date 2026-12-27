@@ -141,7 +141,7 @@ class WebSocketSeamCapabilityTest {
 
     /**
      * The unwired default is the desktop JVM's production configuration, so this is the case that
-     * keeps #1712's floor intact for it. It is also what stops `reportsLiveCapability = true` on
+     * keeps #1712's floor intact for it. It is also what stops the observed seam in
      * `WebSocketConformanceTest` from being read as "the JVM has an observer" — it does not.
      */
     @Test

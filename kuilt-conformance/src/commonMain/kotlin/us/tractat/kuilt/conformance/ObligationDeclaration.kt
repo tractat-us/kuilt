@@ -6,8 +6,7 @@ package us.tractat.kuilt.conformance
  *
  * ## Why this exists
  *
- * Each of those obligations is gated on a harness hook rather than a fabric [SeamCapabilities] flag,
- * and its accountability used to be a `String?`: a tracking URL meant "not implemented yet", `null`
+ * Each of those obligations is gated on a harness hook, and its accountability used to be a `String?`: a tracking URL meant "not implemented yet", `null`
  * meant "proven". **Two states, three situations.** There was no way to say *this obligation does not
  * apply to this fabric, by design*, so a by-design inapplicability had to be filed as an unimplemented
  * gap — and 9 of the 16 harnesses routing at #1442's mid-session-death umbrella were exactly that.
@@ -68,8 +67,7 @@ package us.tractat.kuilt.conformance
  *    bound expires — and weaker for a real-IO harness, where the deviation is asserted before the real
  *    transport has necessarily had wall-clock time to answer. It cannot catch a fabric that tears
  *    *eventually*, only one that tears promptly.
- *  - [Gap] says nothing about whether the URL leads anywhere. It is the same toll
- *    [SeamConformanceSuite.everyFalseCapabilityDeclaresAGap] charges a capability gap: a sentence a
+ *  - [Gap] says nothing about whether the URL leads anywhere. It costs a sentence a
  *    reviewer can go and read.
  *  - Every arm's prose is unchecked. A harness that declares the right arm for the wrong reason passes.
  *    The arm constrains the *shape* of the claim and the hook constrains its *consistency*; the reason

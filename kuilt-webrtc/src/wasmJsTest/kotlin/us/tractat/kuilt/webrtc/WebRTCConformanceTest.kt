@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Rendezvous
@@ -25,7 +24,7 @@ import us.tractat.kuilt.core.Tag
  * correct CI path and is used here.
  *
  * **The [ICE_CONNECTED] emissions in [newLoomPair] are load-bearing — do not delete them.** The
- * `reportsLiveCapability = true` flag selects the AWAITING branch of
+ * seam says it `watchesPath`, which selects the AWAITING branch of
  * [SeamConformanceSuite.wovenSeamCapabilityIsHonest], which blocks on
  * `capability.first { it.availability !is Unknown }`, and the ICE observer is the ONLY thing that
  * can satisfy it — there is no static availability seed ([WebRTCPeerLinkFactory]'s static report
@@ -69,7 +68,7 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
         facades = hostFacFactory
         val (hostSig, joinerSig) = PairedSignalingChannels.pair()
         // LOAD-BEARING (#1544/#1712): the ICE observer is the only source of a non-Unknown
-        // availability, and the suite's reportsLiveCapability branch AWAITS one. Delete these and
+        // availability, and the suite's watchesPath branch AWAITS one. Delete these and
         // the suite hangs to timeout.
         hostFacFactory.emitIceConnectionState(ICE_CONNECTED)
         joinerFacFactory.emitIceConnectionState(ICE_CONNECTED)
@@ -96,31 +95,6 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
         override val sessionName = "host"
         override val peerKey = room
     }
-
-    /**
-     * RTCDataChannel is DTLS-encrypted; meshDelivery is vacuously true (a strictly
-     * 2-peer PeerLink, no third peer to relay to — Task 1.8 / #1408 meshEvidence:
-     * 2-peer vacuity).
-     *
-     * `supportsSendTo = true` (#1409): the resolved remote `PeerId` is reconciled into
-     * the roster once the ID-exchange completes, and `sendTo` awaits that resolution,
-     * so `sendTo(actualPeerId)` delivers to the named peer.
-     *
-     * `reportsLiveCapability = true` (#1544): [WebRTCPeerLink] drives its
-     * [us.tractat.kuilt.core.Seam.capability] from the peer connection's ICE connection state,
-     * whose browser binding is a real `oniceconnectionstatechange` observer in `BrowserRtcFacade` —
-     * so this fabric is off the [us.tractat.kuilt.core.FabricAvailability.Unknown] floor. What this
-     * harness proves is the seam's *reaction* to a signal; that a real `RTCPeerConnection` actually
-     * *emits* one is provable only against real ICE.
-     *
-     * `collapsesPeersOnTear = true` (#1853): **both** tear paths collapse the roster to `{ selfId }`
-     * *before* latching [us.tractat.kuilt.core.SeamState.Torn] — the remote data-channel close and
-     * the local [us.tractat.kuilt.core.Seam.close] share one teardown. Until #1853 only the remote
-     * path did, so a locally-closed link reported its pre-close roster forever.
-     */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-
-    override fun capabilityGaps(): Map<String, String> = emptyMap()
 
     /**
      * Kill the data channel under both seams with no `close()` anywhere: [PairedFacadeFactory]

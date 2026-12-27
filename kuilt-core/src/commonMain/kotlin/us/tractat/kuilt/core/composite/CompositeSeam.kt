@@ -1150,9 +1150,7 @@ internal class CompositeSeam(
      * **That is safe by contract, not by convention (#1816):**
      * [Seam.peers] requires a `Torn` seam's roster to be exactly `{ selfId }`, so a torn ply's mirrored peer
      * set contributes nothing but its own transport id, which no link has as a remote. Every fabric is
-     * checked against it by `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn` rather than trusted — a
-     * fabric that cannot honour it yet declares `collapsesPeersOnTear = false` with a tracking issue, so the
-     * exposure is enumerated instead of unknown.
+     * checked against it by `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn` rather than trusted.
      *
      * [CompositeSeam] was itself the in-tree violator — [close] left [_peers] frozen at the pre-close roster
      * forever, and a composite is type-legal as a *ply* of another composite ([CompositeLoom] is a [Loom]).

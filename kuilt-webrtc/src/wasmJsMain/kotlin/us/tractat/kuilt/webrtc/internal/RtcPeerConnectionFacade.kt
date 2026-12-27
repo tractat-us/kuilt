@@ -48,7 +48,7 @@ internal interface RtcPeerConnectionFacade {
      *
      * **Deliberately abstract, with no interface default.** A default of "nothing observed" would
      * let a new binding inherit silence and publish an honest-but-permanently-`Unknown` capability
-     * with nothing failing, which is exactly how this fabric's `reportsLiveCapability = true`
+     * with nothing failing, which is exactly how this fabric's `watchesPath = Claim.Yes`
      * promise would rot. Every implementation is made to answer.
      */
     val iceConnectionState: StateFlow<IceConnectionState?>

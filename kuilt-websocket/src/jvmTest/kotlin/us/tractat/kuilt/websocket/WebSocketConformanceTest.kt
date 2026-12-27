@@ -14,7 +14,6 @@ import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
@@ -124,7 +123,7 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
     /**
      * A reachable device, published on the fake observer both looms are built with.
      *
-     * **LOAD-BEARING — do not delete (#1725).** `reportsLiveCapability = true` selects the AWAITING
+     * **LOAD-BEARING — do not delete (#1725).** The seam says it `watchesPath`, which selects the AWAITING
      * branch of [SeamConformanceSuite.wovenSeamCapabilityIsHonest], which blocks on
      * `capability.first { it.availability !is Unknown }` with no timeout, and since #1712 an
      * observer is the only thing that can satisfy it — the static loom report supplies roles only.
@@ -194,39 +193,6 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
 
     /** Proven: this harness cuts the transport and stops the server, so no gap. */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
-
-    /**
-     * Plaintext `ws://`; relay/hub topology — frames traverse the server.
-     *
-     * `reportsLiveCapability = true` (#1725): [WebSocketSeam] drives its
-     * [Seam.capability] from the [ConnectivityObserver] its loom was built with, whose real
-     * bindings are `appleConnectivityObserver` (Network.framework),
-     * `androidConnectivityObserver` (a `ConnectivityManager.NetworkCallback`), and
-     * `browserConnectivityObserver` (`navigator.onLine`). Per the rule stated on
-     * `NwBridgeLoopbackConformanceTest`, this flag tracks the **binding under test** rather than the
-     * abstract fabric — and the binding under test here is wired to [connectivity], so it is off the
-     * [us.tractat.kuilt.core.FabricAvailability.Unknown] floor.
-     *
-     * Two things that flag does *not* claim, both worth stating because the harness cannot:
-     *  - **The desktop JVM has no observer**, by design — there is no portable OS reachability
-     *    source there and synthesising one from socket state would report the *relay's* health as
-     *    the *device's*. A plain `KtorClientLoom(httpClient)` on the JVM still reports the floor;
-     *    `WebSocketSeamCapabilityTest.unobservedByDefaultReportsTheUnknownFloor` holds it there.
-     *  - **That a platform emits readings is not proven by any of this.** A fake-injected signal
-     *    demonstrates the seam's reaction, never the transport's emission; the Android and browser
-     *    halves are device-only. Apple callback adaptation is covered by `AppleConnectivityObserverTest`;
-     *    `AppleConnectivityObserverNetworkFrameworkTest` proves a real macOS path monitor delivers a
-     *    first reading, but no test moves a real path, so a change in delivery is still a device check.
-     */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(
-        securesTransport = false,
-        meshDelivery = false,
-    )
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "meshDelivery" to CapabilityGaps.MESH_DELIVERY,
-    )
 
     /**
      * #2591/#2605: the joiner's roster is filled before a byte moves, so the joiner arm cannot fail

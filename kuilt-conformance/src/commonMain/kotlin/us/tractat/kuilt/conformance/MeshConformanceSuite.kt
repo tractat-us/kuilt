@@ -198,10 +198,8 @@ public abstract class MeshConformanceSuite {
     //
     // The assertion is an ordered list rather than a multiset, and that is a deliberate strengthening
     // rather than an accident: `incoming` is one ordered flow of one session's frames, pinned by
-    // [SeamConformanceSuite.incomingPreservesSendOrderToSingleCollector], which is UNGATED CORE with no
-    // capability flag to excuse it — the `SeamCapabilities.ordersDelivery` flag that once looked like an
-    // opt-out was deleted in #2371 precisely because ordering is a contract property no fabric may
-    // honestly lack. Every fabric with a mesh harness here also has a [SeamConformanceSuite] subclass
+    // [SeamConformanceSuite.incomingPreservesSendOrderToSingleCollector], which nothing
+    // switches off (#2371), because ordering is a contract property no fabric may honestly lack. Every fabric with a mesh harness here also has a [SeamConformanceSuite] subclass
     // holding it to that obligation, so writing the expectation as a multiset would assert strictly
     // less than the contract already guarantees.
     //

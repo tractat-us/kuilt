@@ -78,12 +78,9 @@ public final class us/tractat/kuilt/conformance/CapabilityGaps {
 	public static final field DUPLICATE_PEER_ID Ljava/lang/String;
 	public static final field FLUSH Ljava/lang/String;
 	public static final field INSTANCE Lus/tractat/kuilt/conformance/CapabilityGaps;
-	public static final field LIVE_CAPABILITY Ljava/lang/String;
 	public static final field MEMBERSHIP_DRAIN Ljava/lang/String;
-	public static final field MESH_DELIVERY Ljava/lang/String;
 	public static final field MID_SESSION_DEATH Ljava/lang/String;
 	public static final field PAYLOAD_BUDGET Ljava/lang/String;
-	public static final field SECURES_TRANSPORT Ljava/lang/String;
 	public static final field SELF_DIAL Ljava/lang/String;
 }
 
@@ -398,18 +395,16 @@ public final class us/tractat/kuilt/conformance/LinkingValue {
 }
 
 public final class us/tractat/kuilt/conformance/MatrixEntry {
-	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/conformance/SeamCapabilities;Ljava/util/Map;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/conformance/SeamCapabilities;Ljava/util/Map;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lus/tractat/kuilt/core/TransportCapability;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Lus/tractat/kuilt/core/TransportCapability;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
-	public final fun component2 ()Lus/tractat/kuilt/conformance/SeamCapabilities;
-	public final fun component3 ()Ljava/util/Map;
-	public final fun component4 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Lus/tractat/kuilt/conformance/SeamCapabilities;Ljava/util/Map;Ljava/lang/String;)Lus/tractat/kuilt/conformance/MatrixEntry;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/MatrixEntry;Ljava/lang/String;Lus/tractat/kuilt/conformance/SeamCapabilities;Ljava/util/Map;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/MatrixEntry;
+	public final fun component2 ()Lus/tractat/kuilt/core/TransportCapability;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Lus/tractat/kuilt/core/TransportCapability;Ljava/lang/String;)Lus/tractat/kuilt/conformance/MatrixEntry;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/MatrixEntry;Ljava/lang/String;Lus/tractat/kuilt/core/TransportCapability;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/conformance/MatrixEntry;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCapabilities ()Lus/tractat/kuilt/conformance/SeamCapabilities;
+	public final fun getCapability ()Lus/tractat/kuilt/core/TransportCapability;
 	public final fun getFabric ()Ljava/lang/String;
-	public final fun getGaps ()Ljava/util/Map;
 	public final fun getMeshEvidence ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -985,39 +980,6 @@ public final class us/tractat/kuilt/conformance/RoomTranscripts {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/conformance/SeamCapabilities {
-	public static final field Companion Lus/tractat/kuilt/conformance/SeamCapabilities$Companion;
-	public fun <init> (ZZZZZZZZZ)V
-	public final fun component1 ()Z
-	public final fun component2 ()Z
-	public final fun component3 ()Z
-	public final fun component4 ()Z
-	public final fun component5 ()Z
-	public final fun component6 ()Z
-	public final fun component7 ()Z
-	public final fun component8 ()Z
-	public final fun component9 ()Z
-	public final fun copy (ZZZZZZZZZ)Lus/tractat/kuilt/conformance/SeamCapabilities;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/conformance/SeamCapabilities;ZZZZZZZZZILjava/lang/Object;)Lus/tractat/kuilt/conformance/SeamCapabilities;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun falseFlags ()Ljava/util/Set;
-	public final fun getCollapsesPeersOnTear ()Z
-	public final fun getMeshDelivery ()Z
-	public final fun getReportsLiveCapability ()Z
-	public final fun getReportsPeerLoss ()Z
-	public final fun getSecuresTransport ()Z
-	public final fun getStaysTornAfterClose ()Z
-	public final fun getSupportsSendTo ()Z
-	public final fun getTerminatesIncomingOnClose ()Z
-	public final fun getThrowsOnSendToTorn ()Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/conformance/SeamCapabilities$Companion {
-	public final fun getFULL ()Lus/tractat/kuilt/conformance/SeamCapabilities;
-}
-
 public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun <init> ()V
 	public final fun aCloseAfterAFlushFollowsCompletion ()V
@@ -1029,8 +991,6 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun blankRemoteIdIsRejected ()V
 	public final fun broadcastFromHostDeliversToJoinedPeer ()V
 	public final fun cancellingAFlushLeavesTheSeamAndItsFramesAlone ()V
-	public abstract fun capabilities ()Lus/tractat/kuilt/conformance/SeamCapabilities;
-	public abstract fun capabilityGaps ()Ljava/util/Map;
 	public final fun chosenSelfIdIsHonouredAtBothEnds ()V
 	public final fun closeDoesNotReportFailureAsCancellation ()V
 	public final fun closeDrivesStateTornNormal ()V
@@ -1040,7 +1000,6 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun duplicatePeerIdDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun duplicatePeerIdDeclarationIsHonest ()V
 	public final fun duplicateRemoteIdDoesNotEvictTheIncumbent ()V
-	public final fun everyFalseCapabilityDeclaresAGap ()V
 	public final fun flushCoversEarlierSendsAndNotLaterOnes ()V
 	public final fun flushDeclarationIsHonest ()V
 	public fun flushFixture ()Lus/tractat/kuilt/conformance/FlushFixture;
@@ -1075,6 +1034,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun payloadBudgetGap ()Ljava/lang/String;
 	public final fun payloadBudgetObligationIsTrackedWhenUnpublished ()V
 	public final fun payloadOfExactlyTheBudgetIsCarried ()V
+	public fun peerLossDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun peersCollapseToSelfIdWhenTorn ()V
 	public final fun peersDrainWithoutTearOnInjectedMembershipDrain ()V
 	public final fun peersReportsSelfIdAndAtLeastTwoAfterJoin ()V
@@ -1090,6 +1050,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun stateStaysTornAfterClose ()V
 	public final fun survivorStopsAdvertisingADepartedPeer ()V
 	public final fun wovenSeamCapabilityIsHonest ()V
+	public final fun wovenSeamSaysNoLessThanItsLoom ()V
 }
 
 public final class us/tractat/kuilt/conformance/StallRig {

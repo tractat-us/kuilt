@@ -11,6 +11,8 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.mapCapability
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -49,7 +51,17 @@ class FlushFixtureRigTest {
         assertTrue("confirms a drain" in failure.message.orEmpty(), "red on the arm: ${failure.message}")
     }
 
-    /** Control for both rows above: the same two fabrics, under the arm that describes them. */
+    /** The harness is right that the fabric cannot confirm a drain, and the seam tells an app that it can. */
+    @Test
+    fun aSeamThatClaimsAFlushItCannotAnswerIsRefused(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val failure = assertFailsWith<AssertionError> {
+            harness(pair(UnawareLoom(InMemoryLoom(), Claim.Yes)), FlushFixture.Unsupported(CapabilityGaps.FLUSH))
+                .runFlushDeclarationIsHonest(this)
+        }
+        assertTrue("confirmsFlush exactly when" in failure.message.orEmpty(), "red on the claim: ${failure.message}")
+    }
+
+    /** Control for the rows above: the same two fabrics, under the arm that describes them. */
     @Test
     fun eachFabricUnderTheArmThatDescribesItPasses(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         harness(pair(InMemoryLoom()), FlushFixture.CannotHold("a reason")).runFlushDeclarationIsHonest(this)
@@ -93,8 +105,6 @@ class FlushFixtureRigTest {
     private fun harness(looms: () -> Pair<Loom, Loom>, fixture: FlushFixture): SeamConformanceSuite =
         object : SeamConformanceSuite() {
             override fun newLoomPair(): Pair<Loom, Loom> = looms()
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-            override fun capabilityGaps(): Map<String, String> = emptyMap()
             override fun joinerRosterOrigin(): JoinerRosterOrigin =
                 JoinerRosterOrigin.FilledByConstruction("a rig: no property here reads the roster's origin")
             override fun flushFixture(): FlushFixture = fixture
@@ -112,8 +122,6 @@ class FlushFixtureRigTest {
                 return if (lying) LyingLoom(hostLoom) to LyingLoom(joinerLoom) else hostLoom to joinerLoom
             }
 
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-            override fun capabilityGaps(): Map<String, String> = emptyMap()
             override fun joinerRosterOrigin(): JoinerRosterOrigin =
                 JoinerRosterOrigin.FilledByConstruction("a rig: no property here reads the roster's origin")
 
@@ -134,13 +142,14 @@ class FlushFixtureRigTest {
     }
 
     /** Every seam it weaves says that it cannot tell, whatever the one below would answer. */
-    private class UnawareLoom(private val inner: Loom) : Loom {
+    private class UnawareLoom(private val inner: Loom, private val claims: Claim = Claim.No("a rig")) : Loom {
         override fun capability(): TransportCapability = inner.capability()
-        override suspend fun weave(rendezvous: Rendezvous): Seam = UnawareSeam(inner.weave(rendezvous))
+        override suspend fun weave(rendezvous: Rendezvous): Seam = UnawareSeam(inner.weave(rendezvous), claims)
     }
 
-    private class UnawareSeam(private val inner: Seam) : Seam {
-        override val capability: StateFlow<TransportCapability> get() = inner.capability
+    private class UnawareSeam(private val inner: Seam, private val claims: Claim) : Seam {
+        override val capability: StateFlow<TransportCapability> =
+            inner.capability.mapCapability { it.copy(confirmsFlush = claims) }
         override val selfId get() = inner.selfId
         override val peers get() = inner.peers
         override val state get() = inner.state

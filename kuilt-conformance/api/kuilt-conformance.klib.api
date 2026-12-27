@@ -2168,11 +2168,8 @@ abstract class us.tractat.kuilt.conformance/RoomFanoutIsolationConformanceSuite 
 abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat.kuilt.conformance/SeamConformanceSuite|null[0]
     constructor <init>() // us.tractat.kuilt.conformance/SeamConformanceSuite.<init>|<init>(){}[0]
 
-    abstract fun capabilities(): us.tractat.kuilt.conformance/SeamCapabilities // us.tractat.kuilt.conformance/SeamConformanceSuite.capabilities|capabilities(){}[0]
-    abstract fun capabilityGaps(): kotlin.collections/Map<kotlin/String, kotlin/String> // us.tractat.kuilt.conformance/SeamConformanceSuite.capabilityGaps|capabilityGaps(){}[0]
     abstract fun joinerRosterOrigin(): us.tractat.kuilt.conformance/JoinerRosterOrigin // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerRosterOrigin|joinerRosterOrigin(){}[0]
     abstract fun newLoomPair(): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.conformance/SeamConformanceSuite.newLoomPair|newLoomPair(){}[0]
-    final fun everyFalseCapabilityDeclaresAGap() // us.tractat.kuilt.conformance/SeamConformanceSuite.everyFalseCapabilityDeclaresAGap|everyFalseCapabilityDeclaresAGap(){}[0]
     final fun joinerRosterOriginIsDeclaredAndHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.joinerRosterOriginIsDeclaredAndHonest|joinerRosterOriginIsDeclaredAndHonest(){}[0]
     final suspend fun (kotlinx.coroutines.test/TestScope).connectedPair(kotlin.coroutines/SuspendFunction3<kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit>) // us.tractat.kuilt.conformance/SeamConformanceSuite.connectedPair|connectedPair@kotlinx.coroutines.test.TestScope(kotlin.coroutines.SuspendFunction3<kotlinx.coroutines.CoroutineScope,us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>){}[0]
     open fun blankPeerIdDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.blankPeerIdDeclaration|blankPeerIdDeclaration(){}[0]
@@ -2185,6 +2182,7 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     open fun midSessionDeathDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.midSessionDeathDeclaration|midSessionDeathDeclaration(){}[0]
     open fun newLoomPair(kotlinx.coroutines.test/TestScope): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.conformance/SeamConformanceSuite.newLoomPair|newLoomPair(kotlinx.coroutines.test.TestScope){}[0]
     open fun payloadBudgetGap(): kotlin/String? // us.tractat.kuilt.conformance/SeamConformanceSuite.payloadBudgetGap|payloadBudgetGap(){}[0]
+    open fun peerLossDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.peerLossDeclaration|peerLossDeclaration(){}[0]
     open fun selfDialDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.selfDialDeclaration|selfDialDeclaration(){}[0]
     open suspend fun departCounterpart(us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam): kotlin/Boolean // us.tractat.kuilt.conformance/SeamConformanceSuite.departCounterpart|departCounterpart(us.tractat.kuilt.core.Seam;us.tractat.kuilt.core.Seam){}[0]
     open suspend fun injectBlankPeerId(us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam): kotlin/Boolean // us.tractat.kuilt.conformance/SeamConformanceSuite.injectBlankPeerId|injectBlankPeerId(us.tractat.kuilt.core.Seam;us.tractat.kuilt.core.Seam){}[0]
@@ -2331,6 +2329,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     // Targets: [apple]
     final fun wovenSeamCapabilityIsHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.wovenSeamCapabilityIsHonest|wovenSeamCapabilityIsHonest(){}[0]
 
+    // Targets: [apple]
+    final fun wovenSeamSaysNoLessThanItsLoom() // us.tractat.kuilt.conformance/SeamConformanceSuite.wovenSeamSaysNoLessThanItsLoom|wovenSeamSaysNoLessThanItsLoom(){}[0]
+
     // Targets: [wasmJs]
     final fun aCloseAfterAFlushFollowsCompletion(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.aCloseAfterAFlushFollowsCompletion|aCloseAfterAFlushFollowsCompletion(){}[0]
 
@@ -2468,6 +2469,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun wovenSeamCapabilityIsHonest(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.wovenSeamCapabilityIsHonest|wovenSeamCapabilityIsHonest(){}[0]
+
+    // Targets: [wasmJs]
+    final fun wovenSeamSaysNoLessThanItsLoom(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.wovenSeamSaysNoLessThanItsLoom|wovenSeamSaysNoLessThanItsLoom(){}[0]
 }
 
 abstract class us.tractat.kuilt.conformance/WireCodecConformanceSuite { // us.tractat.kuilt.conformance/WireCodecConformanceSuite|null[0]
@@ -2565,22 +2569,19 @@ final class us.tractat.kuilt.conformance/LinkingValue { // us.tractat.kuilt.conf
 }
 
 final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.conformance/MatrixEntry|null[0]
-    constructor <init>(kotlin/String, us.tractat.kuilt.conformance/SeamCapabilities, kotlin.collections/Map<kotlin/String, kotlin/String>, kotlin/String? = ...) // us.tractat.kuilt.conformance/MatrixEntry.<init>|<init>(kotlin.String;us.tractat.kuilt.conformance.SeamCapabilities;kotlin.collections.Map<kotlin.String,kotlin.String>;kotlin.String?){}[0]
+    constructor <init>(kotlin/String, us.tractat.kuilt.core/TransportCapability, kotlin/String? = ...) // us.tractat.kuilt.conformance/MatrixEntry.<init>|<init>(kotlin.String;us.tractat.kuilt.core.TransportCapability;kotlin.String?){}[0]
 
-    final val capabilities // us.tractat.kuilt.conformance/MatrixEntry.capabilities|{}capabilities[0]
-        final fun <get-capabilities>(): us.tractat.kuilt.conformance/SeamCapabilities // us.tractat.kuilt.conformance/MatrixEntry.capabilities.<get-capabilities>|<get-capabilities>(){}[0]
+    final val capability // us.tractat.kuilt.conformance/MatrixEntry.capability|{}capability[0]
+        final fun <get-capability>(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.conformance/MatrixEntry.capability.<get-capability>|<get-capability>(){}[0]
     final val fabric // us.tractat.kuilt.conformance/MatrixEntry.fabric|{}fabric[0]
         final fun <get-fabric>(): kotlin/String // us.tractat.kuilt.conformance/MatrixEntry.fabric.<get-fabric>|<get-fabric>(){}[0]
-    final val gaps // us.tractat.kuilt.conformance/MatrixEntry.gaps|{}gaps[0]
-        final fun <get-gaps>(): kotlin.collections/Map<kotlin/String, kotlin/String> // us.tractat.kuilt.conformance/MatrixEntry.gaps.<get-gaps>|<get-gaps>(){}[0]
     final val meshEvidence // us.tractat.kuilt.conformance/MatrixEntry.meshEvidence|{}meshEvidence[0]
         final fun <get-meshEvidence>(): kotlin/String? // us.tractat.kuilt.conformance/MatrixEntry.meshEvidence.<get-meshEvidence>|<get-meshEvidence>(){}[0]
 
     final fun component1(): kotlin/String // us.tractat.kuilt.conformance/MatrixEntry.component1|component1(){}[0]
-    final fun component2(): us.tractat.kuilt.conformance/SeamCapabilities // us.tractat.kuilt.conformance/MatrixEntry.component2|component2(){}[0]
-    final fun component3(): kotlin.collections/Map<kotlin/String, kotlin/String> // us.tractat.kuilt.conformance/MatrixEntry.component3|component3(){}[0]
-    final fun component4(): kotlin/String? // us.tractat.kuilt.conformance/MatrixEntry.component4|component4(){}[0]
-    final fun copy(kotlin/String = ..., us.tractat.kuilt.conformance/SeamCapabilities = ..., kotlin.collections/Map<kotlin/String, kotlin/String> = ..., kotlin/String? = ...): us.tractat.kuilt.conformance/MatrixEntry // us.tractat.kuilt.conformance/MatrixEntry.copy|copy(kotlin.String;us.tractat.kuilt.conformance.SeamCapabilities;kotlin.collections.Map<kotlin.String,kotlin.String>;kotlin.String?){}[0]
+    final fun component2(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.conformance/MatrixEntry.component2|component2(){}[0]
+    final fun component3(): kotlin/String? // us.tractat.kuilt.conformance/MatrixEntry.component3|component3(){}[0]
+    final fun copy(kotlin/String = ..., us.tractat.kuilt.core/TransportCapability = ..., kotlin/String? = ...): us.tractat.kuilt.conformance/MatrixEntry // us.tractat.kuilt.conformance/MatrixEntry.copy|copy(kotlin.String;us.tractat.kuilt.core.TransportCapability;kotlin.String?){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/MatrixEntry.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/MatrixEntry.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/MatrixEntry.toString|toString(){}[0]
@@ -2665,49 +2666,6 @@ final class us.tractat.kuilt.conformance/RoomTranscripts { // us.tractat.kuilt.c
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RoomTranscripts.toString|toString(){}[0]
 }
 
-final class us.tractat.kuilt.conformance/SeamCapabilities { // us.tractat.kuilt.conformance/SeamCapabilities|null[0]
-    constructor <init>(kotlin/Boolean, kotlin/Boolean, kotlin/Boolean, kotlin/Boolean, kotlin/Boolean, kotlin/Boolean, kotlin/Boolean, kotlin/Boolean, kotlin/Boolean) // us.tractat.kuilt.conformance/SeamCapabilities.<init>|<init>(kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean){}[0]
-
-    final val collapsesPeersOnTear // us.tractat.kuilt.conformance/SeamCapabilities.collapsesPeersOnTear|{}collapsesPeersOnTear[0]
-        final fun <get-collapsesPeersOnTear>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.collapsesPeersOnTear.<get-collapsesPeersOnTear>|<get-collapsesPeersOnTear>(){}[0]
-    final val meshDelivery // us.tractat.kuilt.conformance/SeamCapabilities.meshDelivery|{}meshDelivery[0]
-        final fun <get-meshDelivery>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.meshDelivery.<get-meshDelivery>|<get-meshDelivery>(){}[0]
-    final val reportsLiveCapability // us.tractat.kuilt.conformance/SeamCapabilities.reportsLiveCapability|{}reportsLiveCapability[0]
-        final fun <get-reportsLiveCapability>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.reportsLiveCapability.<get-reportsLiveCapability>|<get-reportsLiveCapability>(){}[0]
-    final val reportsPeerLoss // us.tractat.kuilt.conformance/SeamCapabilities.reportsPeerLoss|{}reportsPeerLoss[0]
-        final fun <get-reportsPeerLoss>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.reportsPeerLoss.<get-reportsPeerLoss>|<get-reportsPeerLoss>(){}[0]
-    final val securesTransport // us.tractat.kuilt.conformance/SeamCapabilities.securesTransport|{}securesTransport[0]
-        final fun <get-securesTransport>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.securesTransport.<get-securesTransport>|<get-securesTransport>(){}[0]
-    final val staysTornAfterClose // us.tractat.kuilt.conformance/SeamCapabilities.staysTornAfterClose|{}staysTornAfterClose[0]
-        final fun <get-staysTornAfterClose>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.staysTornAfterClose.<get-staysTornAfterClose>|<get-staysTornAfterClose>(){}[0]
-    final val supportsSendTo // us.tractat.kuilt.conformance/SeamCapabilities.supportsSendTo|{}supportsSendTo[0]
-        final fun <get-supportsSendTo>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.supportsSendTo.<get-supportsSendTo>|<get-supportsSendTo>(){}[0]
-    final val terminatesIncomingOnClose // us.tractat.kuilt.conformance/SeamCapabilities.terminatesIncomingOnClose|{}terminatesIncomingOnClose[0]
-        final fun <get-terminatesIncomingOnClose>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.terminatesIncomingOnClose.<get-terminatesIncomingOnClose>|<get-terminatesIncomingOnClose>(){}[0]
-    final val throwsOnSendToTorn // us.tractat.kuilt.conformance/SeamCapabilities.throwsOnSendToTorn|{}throwsOnSendToTorn[0]
-        final fun <get-throwsOnSendToTorn>(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.throwsOnSendToTorn.<get-throwsOnSendToTorn>|<get-throwsOnSendToTorn>(){}[0]
-
-    final fun component1(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component1|component1(){}[0]
-    final fun component2(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component2|component2(){}[0]
-    final fun component3(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component3|component3(){}[0]
-    final fun component4(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component4|component4(){}[0]
-    final fun component5(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component5|component5(){}[0]
-    final fun component6(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component6|component6(){}[0]
-    final fun component7(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component7|component7(){}[0]
-    final fun component8(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component8|component8(){}[0]
-    final fun component9(): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.component9|component9(){}[0]
-    final fun copy(kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Boolean = ...): us.tractat.kuilt.conformance/SeamCapabilities // us.tractat.kuilt.conformance/SeamCapabilities.copy|copy(kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean){}[0]
-    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/SeamCapabilities.equals|equals(kotlin.Any?){}[0]
-    final fun falseFlags(): kotlin.collections/Set<kotlin/String> // us.tractat.kuilt.conformance/SeamCapabilities.falseFlags|falseFlags(){}[0]
-    final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/SeamCapabilities.hashCode|hashCode(){}[0]
-    final fun toString(): kotlin/String // us.tractat.kuilt.conformance/SeamCapabilities.toString|toString(){}[0]
-
-    final object Companion { // us.tractat.kuilt.conformance/SeamCapabilities.Companion|null[0]
-        final val FULL // us.tractat.kuilt.conformance/SeamCapabilities.Companion.FULL|{}FULL[0]
-            final fun <get-FULL>(): us.tractat.kuilt.conformance/SeamCapabilities // us.tractat.kuilt.conformance/SeamCapabilities.Companion.FULL.<get-FULL>|<get-FULL>(){}[0]
-    }
-}
-
 final class us.tractat.kuilt.conformance/StallRig { // us.tractat.kuilt.conformance/StallRig|null[0]
     constructor <init>(kotlin.time/Duration, kotlin.coroutines/CoroutineContext = ..., kotlin/Function0<kotlin/Int> = ..., kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction0<kotlin/Unit> = ...) // us.tractat.kuilt.conformance/StallRig.<init>|<init>(kotlin.time.Duration;kotlin.coroutines.CoroutineContext;kotlin.Function0<kotlin.Int>;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
 
@@ -2748,18 +2706,12 @@ final object us.tractat.kuilt.conformance/CapabilityGaps { // us.tractat.kuilt.c
         final fun <get-DUPLICATE_PEER_ID>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.DUPLICATE_PEER_ID.<get-DUPLICATE_PEER_ID>|<get-DUPLICATE_PEER_ID>(){}[0]
     final const val FLUSH // us.tractat.kuilt.conformance/CapabilityGaps.FLUSH|{}FLUSH[0]
         final fun <get-FLUSH>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.FLUSH.<get-FLUSH>|<get-FLUSH>(){}[0]
-    final const val LIVE_CAPABILITY // us.tractat.kuilt.conformance/CapabilityGaps.LIVE_CAPABILITY|{}LIVE_CAPABILITY[0]
-        final fun <get-LIVE_CAPABILITY>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.LIVE_CAPABILITY.<get-LIVE_CAPABILITY>|<get-LIVE_CAPABILITY>(){}[0]
     final const val MEMBERSHIP_DRAIN // us.tractat.kuilt.conformance/CapabilityGaps.MEMBERSHIP_DRAIN|{}MEMBERSHIP_DRAIN[0]
         final fun <get-MEMBERSHIP_DRAIN>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.MEMBERSHIP_DRAIN.<get-MEMBERSHIP_DRAIN>|<get-MEMBERSHIP_DRAIN>(){}[0]
-    final const val MESH_DELIVERY // us.tractat.kuilt.conformance/CapabilityGaps.MESH_DELIVERY|{}MESH_DELIVERY[0]
-        final fun <get-MESH_DELIVERY>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.MESH_DELIVERY.<get-MESH_DELIVERY>|<get-MESH_DELIVERY>(){}[0]
     final const val MID_SESSION_DEATH // us.tractat.kuilt.conformance/CapabilityGaps.MID_SESSION_DEATH|{}MID_SESSION_DEATH[0]
         final fun <get-MID_SESSION_DEATH>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.MID_SESSION_DEATH.<get-MID_SESSION_DEATH>|<get-MID_SESSION_DEATH>(){}[0]
     final const val PAYLOAD_BUDGET // us.tractat.kuilt.conformance/CapabilityGaps.PAYLOAD_BUDGET|{}PAYLOAD_BUDGET[0]
         final fun <get-PAYLOAD_BUDGET>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.PAYLOAD_BUDGET.<get-PAYLOAD_BUDGET>|<get-PAYLOAD_BUDGET>(){}[0]
-    final const val SECURES_TRANSPORT // us.tractat.kuilt.conformance/CapabilityGaps.SECURES_TRANSPORT|{}SECURES_TRANSPORT[0]
-        final fun <get-SECURES_TRANSPORT>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.SECURES_TRANSPORT.<get-SECURES_TRANSPORT>|<get-SECURES_TRANSPORT>(){}[0]
     final const val SELF_DIAL // us.tractat.kuilt.conformance/CapabilityGaps.SELF_DIAL|{}SELF_DIAL[0]
         final fun <get-SELF_DIAL>(): kotlin/String // us.tractat.kuilt.conformance/CapabilityGaps.SELF_DIAL.<get-SELF_DIAL>|<get-SELF_DIAL>(){}[0]
 }

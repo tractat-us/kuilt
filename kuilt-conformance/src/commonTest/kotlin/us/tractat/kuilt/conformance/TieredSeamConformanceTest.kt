@@ -67,34 +67,6 @@ class TieredSeamConformanceTest : SeamConformanceSuite() {
     override fun newLoomPair(testScope: TestScope): Pair<Loom, Loom> =
         TieredLoomPair(testScope).let { it.hostLoom to it.joinerLoom }
 
-    /**
-     * `securesTransport = false`: both tiers are in-memory meshes — nothing is on a wire.
-     *
-     * `meshDelivery = false`: a tiered union is **not** a mesh. It bonds two *disjoint* transports
-     * into one per-node view: a frame arriving from a local-tier member is merged into this seam's
-     * `incoming`, never re-flooded to the peer tier, so two members in different tiers cannot reach
-     * each other through this seam. (It is not a *relay* either — the union adds no hop of its own —
-     * but the flag asks whether every peer in `peers` is directly reachable from every other, and
-     * across a tier boundary they are not.) By design, not a defect.
-     *
-     * `reportsLiveCapability = false`: neither tier here watches a path, so the union says
-     * `Unknown` — the same position [CompositeConformanceTest] is in (#1712/#1545).
-     *
-     * `collapsesPeersOnTear = true` is the obligation this whole harness exists to pin: it was
-     * `false` in fact (not in declaration — nothing declared it at all) until #1869.
-     */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(
-        securesTransport = false,
-        meshDelivery = false,
-        reportsLiveCapability = false,
-    )
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "meshDelivery" to CapabilityGaps.MESH_DELIVERY,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
-
     /** #2591: this fixture fills the joiner's roster itself, so the joiner arm cannot fail here. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.FilledByConstruction(

@@ -93,7 +93,7 @@ internal val UNOBSERVED_ICE_AVAILABILITY: FabricAvailability =
 /**
  * Fold a live [IceConnectionState] into the [FabricAvailability] half of a transport capability.
  *
- * The three-way split is the point (see `docs/architecture.md`, *reportsLiveCapability*):
+ * The three-way split is the point (see `docs/architecture.md`, *watchesPath*):
  *  - **Available** — [IceConnectionState.Connected] / [IceConnectionState.Completed]: a usable
  *    candidate pair exists, which is exactly the question `Seam.capability` asks.
  *  - **Unknown** — [IceConnectionState.New] / [IceConnectionState.Checking]: the agent has not

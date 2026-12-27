@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
  * that obligation asserts the terminal **value** after `close()` returns, because `peers` is a conflating
  * `StateFlow` and a dispatched collector can never witness which of the two writes landed first. It is the
  * per-fabric pin `Seam.peers`' KDoc prescribes, named there and never written for this fabric (#2648) —
- * `NwConformanceTest` declares `collapsesPeersOnTear = true` and stays green either way.
+ * `NwConformanceTest` stays green either way.
  *
  * ### The probe, and why it is not vacuous
  * The probe collector runs on an [UnconfinedTestDispatcher], so it resumes **inline** inside

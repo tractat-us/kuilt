@@ -38,8 +38,7 @@ package us.tractat.kuilt.conformance
  * So what decides reachability is **who owns the roster**, which is not observable from outside a
  * `Seam`, and there is deliberately no machine refutation here pretending otherwise — a check that
  * fires on the wrong harnesses is worse than none, because a reader stops looking. What
- * [SeamConformanceSuite.joinerRosterOriginIsDeclaredAndHonest] enforces instead is the same toll
- * [SeamConformanceSuite.everyFalseCapabilityDeclaresAGap] charges a capability gap: whichever arm you
+ * [SeamConformanceSuite.joinerRosterOriginIsDeclaredAndHonest] enforces instead is a toll: whichever arm you
  * pick costs a sentence, naming a mechanism a reviewer can go and read.
  *
  * ## What the arms cannot detect

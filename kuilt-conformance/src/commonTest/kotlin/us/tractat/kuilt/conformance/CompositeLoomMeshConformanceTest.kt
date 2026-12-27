@@ -13,7 +13,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * N-peer mesh evidence for [CompositeLoom] (#1408, Task 1.8): the multipath-bonding fabric
- * declares `meshDelivery = true` and supports ≥3 peers, so that claim is earned here against
+ * says `reach = DIRECT` and supports ≥3 peers, so that claim is earned here against
  * the shared [MeshConformanceSuite] rather than left as a 2-peer vacuity note.
  *
  * ## How the mesh forms

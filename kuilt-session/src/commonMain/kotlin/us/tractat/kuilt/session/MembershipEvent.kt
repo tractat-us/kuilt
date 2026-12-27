@@ -91,7 +91,7 @@ public sealed interface MembershipEvent {
          * [FabricAvailability.Unknown] means the fabric has no path observer, so precedence cannot
          * be determined — treat it as "no information", not as "we were fine". It is the **normal**
          * value on every fabric without a live OS path observer (see
-         * `SeamCapabilities.reportsLiveCapability`), so a consumer must handle it as a first-class
+         * `TransportCapability.watchesPath`), so a consumer must handle it as a first-class
          * third answer rather than a gap.
          *
          * **Best-effort on a bonded multi-transport room** (#1778). Over a `CompositeSeam` the
@@ -221,7 +221,7 @@ public sealed interface MembershipEvent {
          * [FabricAvailability.Unknown] means the fabric has no path observer, so precedence cannot
          * be determined — treat it as "no information", not as "we were fine". It is the **normal**
          * value on every fabric without a live OS path observer (see
-         * `SeamCapabilities.reportsLiveCapability`), so a consumer must handle it as a first-class
+         * `TransportCapability.watchesPath`), so a consumer must handle it as a first-class
          * third answer rather than a gap.
          *
          * **Best-effort on a bonded multi-transport room** (#1778). Over a `CompositeSeam` the

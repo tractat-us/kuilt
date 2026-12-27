@@ -464,10 +464,10 @@ Five things to know before you bind this to a UI:
   not per fabric**: `kuilt-websocket` watches Android's `ConnectivityManager` and the browser's
   `navigator.onLine`, while the desktop JVM has no portable observer and honestly says nothing — so
   one lane can answer on one platform and shrug on another. Which lanes have an observer changes as
-  they are wired up one at a time, so read the flag rather than a list: a fabric's conformance test
-  declares `reportsLiveCapability`, and
-  [architecture.md](../architecture.md#reportslivecapability--fabrics-without-a-path-observer) explains
-  what earns a `true`.
+  they are wired up one at a time, so ask the fabric rather than read a list: `capability.watchesPath` says yes, or no
+  and why.
+  [architecture.md](../architecture.md#watchespath--fabrics-without-a-path-observer) explains
+  what earns a yes.
 - **`Partitioned` and `HostLost` carry the same value as a tag**, captured at the instant they were
   emitted, which is what makes precedence readable from the stream. When the tag is `Unavailable` for
   silence *you* observed, that event is not evidence about the peer it names. `HostLost` always is

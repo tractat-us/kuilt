@@ -47,7 +47,7 @@ public class NwPskMaterial(
  *
  * Design (decision B): the PSK is derived from kuilt's **`roomKey`** — the secret
  * the host shares out-of-band with joiners — NOT from anything advertised over
- * Bonjour. This makes `securesTransport = true` honest: only a peer that already
+ * Bonjour. This makes `encrypted = Claim.Yes` honest: only a peer that already
  * holds the shared secret can complete the handshake, so the derived key
  * cryptographically scopes the session.
  *

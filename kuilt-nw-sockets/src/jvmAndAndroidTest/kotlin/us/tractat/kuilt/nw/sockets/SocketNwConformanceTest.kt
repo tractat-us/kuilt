@@ -3,7 +3,6 @@ package us.tractat.kuilt.nw.sockets
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Seam
@@ -28,10 +27,6 @@ class SocketNwConformanceTest : SeamConformanceSuite() {
 
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration = ObligationDeclaration.Gap(CapabilityGaps.DUPLICATE_PEER_ID)
     override fun blankPeerIdDeclaration(): ObligationDeclaration = ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
-
-    /** Nothing here watches the network path, so a seam's availability stays unknown. */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(reportsLiveCapability = false)
-    override fun capabilityGaps(): Map<String, String> = mapOf("reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY)
 
     override fun joinerRosterOrigin(): JoinerRosterOrigin = JoinerRosterOrigin.TheJoinPath(
         "NwSeam opens at { selfId } and grows only from a hello read off a real loopback socket.",

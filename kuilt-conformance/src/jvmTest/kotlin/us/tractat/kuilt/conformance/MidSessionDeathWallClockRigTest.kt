@@ -102,10 +102,6 @@ class MidSessionDeathWallClockRigTest {
         val harness: SeamConformanceSuite = object : SeamConformanceSuite() {
             override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
 
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(reportsLiveCapability = false)
-
-            override fun capabilityGaps(): Map<String, String> = mapOf("reportsLiveCapability" to GAP_URL)
-
             override fun joinerRosterOrigin(): JoinerRosterOrigin =
                 JoinerRosterOrigin.FilledByConstruction("a rig over one InMemoryLoom (#3483 positive control)")
 
@@ -155,8 +151,6 @@ class MidSessionDeathWallClockRigTest {
     }
 
     private companion object {
-        const val GAP_URL = "https://github.com/tractat-us/kuilt/issues/3483"
-
         /** Long enough that a virtual bound has certainly fired first; short enough to cost nothing. */
         const val GRACE_MILLIS = 100L
 

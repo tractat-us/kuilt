@@ -41,41 +41,6 @@ class ControllableLoomConformanceTest : SeamConformanceSuite() {
 
     override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
 
-    /**
-     * `securesTransport = false`: an in-process mesh — nothing is on a wire.
-     *
-     * `reportsLiveCapability = false`: `ControllableSeam` watches no path, so it says
-     * [us.tractat.kuilt.core.FabricAvailability.Unknown] and must not claim otherwise (#1712). Note
-     * this is the *seam's* surface: [ControllableLoom.capability] does report `Available`, but that
-     * is the pre-connect [Loom] verdict, which is a different question.
-     *
-     * `collapsesPeersOnTear` is **true**, and this binding is why. It was declared `false` when the
-     * harness landed: `ControllableSeam.peers` **was** the loom's shared registry, unfiltered, and
-     * `close()` removes this peer from that registry — so a torn seam advertised every remaining
-     * remote and had dropped its own `selfId`, both halves of the #1816 obligation failing at once.
-     * That is precisely the defect the reference `InMemoryLoom` carried until #1849; #2443 applied
-     * the same `LatchingStateFlow` fix to `ControllableSeam`, which is what lets this read `true`.
-     * The *ordering* half the contract also asks for is invisible from here (a conflating
-     * `StateFlow` settles before any dispatched collector resumes) and is pinned per-fabric by
-     * `ControllableLoomTest` in `:kuilt-test`.
-     *
-     * `meshDelivery = true` is genuine rather than vacuous — an N-peer shared mesh, the same
-     * claim [InMemoryLoomConformanceTest] makes — but it is recorded here as trusted by
-     * *inspection plus the shared dispatch path*, not by a `MeshConformanceSuite` subclass: this
-     * loom's dispatch is `InMemoryLoom`'s with a per-destination hold queue spliced in, and the
-     * N-peer fan-out it inherits is what `InMemoryLoomMeshConformanceTest` covers. A dedicated
-     * mesh subclass for the held-delivery variants is worth having and is not this PR's job.
-     */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(
-        securesTransport = false,
-        reportsLiveCapability = false,
-    )
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
-
     /** #2591: this fixture fills the joiner's roster itself, so the joiner arm cannot fail here. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.FilledByConstruction(

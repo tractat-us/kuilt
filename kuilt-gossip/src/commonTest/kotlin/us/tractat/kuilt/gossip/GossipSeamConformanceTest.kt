@@ -10,11 +10,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -202,20 +202,6 @@ class GossipSeamConformanceTest : SeamConformanceSuite() {
     /** Proven: this harness drains a peer without tearing the survivor, so no gap (#2623). */
     override fun membershipDrainDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    // overlay adds no crypto, inherits its base; dissemination is deliberate
-    // multi-hop flood — not direct p2p; and the overlay wires no path observer (#1712).
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(
-        securesTransport = false,
-        meshDelivery = false,
-        reportsLiveCapability = false,
-    )
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "meshDelivery" to CapabilityGaps.MESH_DELIVERY,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
-
     /**
      * #2605: converted from [JoinerRosterOrigin.FilledByConstruction], and the receipt is in the PR
      * — with the joiner's woven base wrapped so its `peers` reports `{ selfId }` (the shape of the
@@ -287,7 +273,7 @@ internal class GossipLoom(
      * it here would be a false negative, not caution.
      */
     override fun capability(): TransportCapability =
-        testCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        testCapability(roles = emptySet(), availability = FabricAvailability.Available, reach = Reach.FLOODED)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val scope = testScope ?: error("GossipLoom.weave needs a TestScope — use newLoomPair(testScope)")

@@ -185,7 +185,7 @@ class TieredSeamTest {
      * advertise no remote precisely because `sendTo` "immediately disproves" a stale id by
      * throwing. The union swallowing the send removed that disproof and gave the caller silent
      * frame loss instead. Caught by `TieredSeamConformanceTest`, the harness bound in #1871:
-     * `sendToAbsentPeerThrowsPeerNotConnected` is an **ungated core** obligation of
+     * `sendToAbsentPeerThrowsPeerNotConnected` is an obligation of
      * `SeamConformanceSuite`, so no capability flag could have excused it.
      */
     @Test

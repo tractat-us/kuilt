@@ -44,7 +44,7 @@ internal class PairedFacadeFactory private constructor(
      * [IceConnectionState.Connected]. A fake pre-wired to a connected reading would hand every
      * seam a live verdict for free: `WebRTCPeerLinkCapabilityTest`'s tracking assertions would
      * pass against an implementation that only ever read the value once at construction, and
-     * `WebRTCConformanceTest`'s `reportsLiveCapability = true` branch would be satisfied by
+     * `WebRTCConformanceTest`'s `watchesPath` branch would be satisfied by
      * nothing at all. The unobserved floor is the only starting value at which those assertions
      * can still fail. Drive it with [emitIceConnectionState].
      */
