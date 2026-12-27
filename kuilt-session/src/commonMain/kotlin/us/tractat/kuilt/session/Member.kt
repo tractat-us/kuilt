@@ -134,8 +134,8 @@ public data class MemberIdentity(
     override fun toString(): String = "MemberIdentity(deviceId=${setOrNone(deviceId)})"
 }
 
-/** What a field that names someone prints as: whether it is there, never what it holds. */
-private fun setOrNone(value: Any?): String = if (value == null) "none" else "set"
+/** What a field that names someone prints as, here and in a `room.*` log line (#4566): whether it is there, never what it holds. */
+internal fun setOrNone(value: Any?): String = if (value == null) "none" else "set"
 
 /**
  * The liveness state of an admitted member.

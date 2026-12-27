@@ -177,7 +177,7 @@ internal sealed interface RoomPasses {
         override suspend fun held(): List<Grant> = emptyList()
 
         override suspend fun keep(grant: Grant, fresh: Boolean) {
-            logger.debug { "room.grant.not-kept issuer=${grant.issuer.signer.value}: an ephemeral persona keeps no pass" }
+            logger.debug { "room.grant.not-kept: an ephemeral persona keeps no pass" }
         }
     }
 }

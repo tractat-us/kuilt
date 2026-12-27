@@ -3188,7 +3188,7 @@ internal class SeamRoom(
     /** **Under [lock].** The refusal of [claim], whose key's own [seat] was admitted as another persona ([SeatStep.WrongPersona]). */
     private fun refusedForPersona(seat: PeerId, claim: SeatClaim, keyed: KeyedHello): SeatOutcome {
         val held = checkNotNull(admittedById[seat]) { "a WrongPersona names a held seat" }.persona
-        logger.info { "room.seat.persona-mismatch peer=${claim.id.value} seat=${seat.value} held=${held?.value} proven=${claim.persona?.value}" }
+        logger.info { "room.seat.persona-mismatch peer=${claim.id.value} seat=${seat.value} held=${setOrNone(held)} proven=${setOrNone(claim.persona)}: they differ" }
         return SeatOutcome.Refused(
             AdmitMessage.Reject(
                 "persona-unproven: ${seat.value} was admitted as ${held?.value ?: "its device"}, and this proof shows ${claim.persona?.value ?: "no persona"}",
@@ -4346,7 +4346,7 @@ internal class SeamRoom(
             is KeyAdmission.PersonaJudgement.UnsupportedAlgorithm -> {
                 // Spec § Crypto agility A1: a statement this build cannot read is said so, not dressed
                 // as an unproven persona. What it could read is news all the same.
-                logger.info { "room.proof.unsupported-algorithm peer=${sender.value} persona=${judged.claim.persona.value}" }
+                logger.info { "room.proof.unsupported-algorithm peer=${sender.value}" }
                 refuseOnHelloLink(sender, pending, UNSUPPORTED_ALGORITHM, RejectCode.UnsupportedAlgorithm)
                 rememberPersona(sender, judged.claim, admitted = false)
                 return
@@ -4458,7 +4458,7 @@ internal class SeamRoom(
         )
         val valid = judgement.verdict as? DelegationVerdict.Valid
         if (valid == null) {
-            logger.info { "room.delegation.not-good peer=${sender.value} agent=${claim.persona.value} verdict=${judgement.verdict}" }
+            logger.info { "room.delegation.not-good peer=${sender.value} verdict=${judgement.verdict}" }
             return null
         }
         return DelegationStanding(personStatements, judgement, valid)
@@ -4475,10 +4475,10 @@ internal class SeamRoom(
             hostPersonas().hear(list, GrantPresenter.PersonaKey(claim.key, claim.persona), claim.statements)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            logger.warn(failure) { "room.revocations.hear-failed peer=${sender.value} persona=${claim.persona.value}" }
+            logger.warn(failure) { "room.revocations.hear-failed peer=${sender.value}" }
             return null
         }
-        logger.debug { "room.revocations.heard peer=${sender.value} persona=${claim.persona.value} outcome=$outcome" }
+        logger.debug { "room.revocations.heard peer=${sender.value} outcome=$outcome" }
         return outcome
     }
 
@@ -4502,11 +4502,11 @@ internal class SeamRoom(
             alone.hear(wire, carrier = null, claim.statements)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            logger.warn(failure) { "room.revocations.early-check-failed peer=${sender.value} persona=${claim.persona.value}" }
+            logger.warn(failure) { "room.revocations.early-check-failed peer=${sender.value}" }
             return
         }
         val kept = outcome == HearOutcome.Merged && earlyRevocations.keep(EarlyList(list, claim.statements))
-        logger.info { "room.revocations.early peer=${sender.value} persona=${claim.persona.value} outcome=$outcome kept=$kept" }
+        logger.info { "room.revocations.early peer=${sender.value} outcome=$outcome kept=$kept" }
     }
 
     /**
@@ -4524,12 +4524,12 @@ internal class SeamRoom(
             alone.merge(claim.persona, claim.statements, presenterAdmitted = false, now = now)?.graph?.statements.orEmpty().filterNot { it is Inception }
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            logger.warn(failure) { "room.persona.early-check-failed peer=${sender.value} persona=${claim.persona.value}" }
+            logger.warn(failure) { "room.persona.early-check-failed peer=${sender.value}" }
             return
         }
         if (news.isEmpty()) return
         val kept = earlyRevocations.keep(claim.persona, news)
-        logger.info { "room.persona.early peer=${sender.value} persona=${claim.persona.value} statements=${news.size} kept=$kept" }
+        logger.info { "room.persona.early peer=${sender.value} statements=${news.size} kept=$kept" }
     }
 
     /**
@@ -4548,7 +4548,7 @@ internal class SeamRoom(
             return PersonaStanding.Refused("host-failed: the host could not check the persona", RejectCode.HostFailed)
         }
         if (judged !is KeyAdmission.PersonaJudgement.Proven) {
-            logger.info { "room.proof.persona-unproven-on-recheck peer=${joinerPeerId.value} persona=${claim.persona.value}" }
+            logger.info { "room.proof.persona-unproven-on-recheck peer=${joinerPeerId.value}" }
             return PersonaStanding.Refused(PERSONA_UNPROVEN, RejectCode.PersonaUnproven)
         }
         val delegation = try {
@@ -4584,12 +4584,12 @@ internal class SeamRoom(
             hostPersonas().merge(claim.persona, claim.statements, presenterAdmitted = admitted, now = clock().toEpochMilliseconds())
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            logger.warn(failure) { "room.persona.merge-failed peer=${sender.value} persona=${claim.persona.value}" }
+            logger.warn(failure) { "room.persona.merge-failed peer=${sender.value}" }
             return
         }
         val forks = merged?.newForks.orEmpty()
         if (forks.isNotEmpty()) {
-            logger.warn { "room.persona.fork peer=${sender.value} persona=${claim.persona.value} keys=${forks.joinToString { it.key.value }}" }
+            logger.warn { "room.persona.fork peer=${sender.value} forks=${forks.size} statements=${claim.statements.size}" }
         }
     }
 
@@ -4638,11 +4638,11 @@ internal class SeamRoom(
             hostPersonas().merge(person, delegation.personStatements + news, presenterAdmitted = false, now = now)
             earlyRevocations.of(person).forEach { early ->
                 val outcome = hostPersonas().hear(early.list.wire, carrier = null, early.statements)
-                logger.info { "room.revocations.replayed peer=${joinerPeerId.value} person=${person.value} outcome=$outcome" }
+                logger.info { "room.revocations.replayed peer=${joinerPeerId.value} outcome=$outcome" }
             }
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            logger.warn(failure) { "room.delegation.pin-failed peer=${joinerPeerId.value} person=${person.value}" }
+            logger.warn(failure) { "room.delegation.pin-failed peer=${joinerPeerId.value}" }
             return PersonaStanding.Refused(DELEGATION_UNCHECKED, RejectCode.HostFailed)
         }
         return PersonaStanding.Proven(standing.claim, standing.against, delegation.pinned(), standing.unheard)
