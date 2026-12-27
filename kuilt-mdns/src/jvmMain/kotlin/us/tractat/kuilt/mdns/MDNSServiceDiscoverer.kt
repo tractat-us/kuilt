@@ -192,7 +192,7 @@ public class MDNSServiceDiscoverer(
         host: String,
     ): MDNSAdvertisement? {
         val peerId = info.getPropertyString(MDNSAdvertisement.TXT_KEY_PEER_ID) ?: return null
-        val wsPath = pathToDial(info.getPropertyString(MDNSAdvertisement.TXT_KEY_WS_PATH)) ?: return null
+        val wsPath = pathToDialOrLogSkip(info.getPropertyString(MDNSAdvertisement.TXT_KEY_WS_PATH)) ?: return null
         val extensions = extractExtensions(info)
         return MDNSAdvertisement(
             host = host,

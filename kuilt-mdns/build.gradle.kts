@@ -113,6 +113,7 @@ kotlin {
             api(project(":kuilt-core"))  // public API exposes PeerId/Tag/Loom — expose the contract transitively
             api(project(":kuilt-crdt"))  // PeerRoster's public constructor takes a ReplicaId
             implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlin.logging)
             // Real mutual exclusion for PeerRoster's lattice read-modify-write (#2655). It is a
             // public primitive a consumer wires its own Bonjour/NSD callbacks into, and those are
             // not promised to arrive on one thread.
@@ -121,9 +122,6 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
-        }
-        androidMain.dependencies {
-            implementation(libs.kotlin.logging)
         }
         // Android's MDNSServiceDiscoverer is bound to DiscoverySourceConformanceSuite here (#1903).
         // It runs as a plain JVM unit test against a fake NsdBrowser — NsdManager is a final class
@@ -138,7 +136,6 @@ kotlin {
             implementation(libs.logback)
         }
         iosMain.dependencies {
-            implementation(libs.kotlin.logging)
             // Real mutual exclusion for ServiceDelegate's attachment bookkeeping and departures()'
             // name->peerId map. Both were previously correct only if every Bonjour callback and the
             // teardown shared one thread — an emergent property of `browseContext`, which this repo

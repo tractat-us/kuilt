@@ -1,5 +1,9 @@
 package us.tractat.kuilt.mdns
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val discovererLogger = KotlinLogging.logger("us.tractat.kuilt.mdns.MDNSServiceDiscoverer")
+
 /**
  * The host to dial out of what a service advertised, or `null` when no URL can hold any of [hosts]. The
  * advertisement is another device's text, so a malformed host is passed over and nothing here throws.
@@ -20,6 +24,23 @@ internal fun hostToDial(hosts: List<String>): String? {
  */
 internal fun pathToDial(advertised: String?): String? =
     (advertised ?: MDNSAdvertisement.DEFAULT_WS_PATH).takeIf { it.isAUrlPath() }
+
+/**
+ * [pathToDial], for a discoverer: a `null` also logs that the service is skipped. The line leaves out the path
+ * and the service's name, which are the other device's text.
+ */
+internal fun pathToDialOrLogSkip(advertised: String?): String? =
+    pathToDial(advertised).also { path ->
+        if (path == null) discovererLogger.debug { "skipping a service: its advertised wsPath (${advertised?.length} characters) is not a URL path" }
+    }
+
+/** For an advertiser: refuses a [wsPath] that every joiner's [pathToDial] would skip, so its host would never be found (#4664). */
+internal fun requirePathToDial(wsPath: String) {
+    require(pathToDial(wsPath) != null) {
+        "Joiners would skip a service advertised at wsPath `$wsPath`. It must start with `/`, and hold no `?`, `#`, " +
+            "whitespace, control character, or `%` without two hex digits after it."
+    }
+}
 
 /** This host as a URL writes it: an IPv6 address in brackets, anything else as it is. */
 internal fun String.asUrlHost(): String = if (':' in this && !startsWith('[')) "[$this]" else this
