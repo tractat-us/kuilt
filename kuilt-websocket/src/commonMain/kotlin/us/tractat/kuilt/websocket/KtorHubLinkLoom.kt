@@ -3,12 +3,15 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import io.ktor.websocket.CloseReason
+import io.ktor.websocket.DefaultWebSocketSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
@@ -22,6 +25,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.LinkMemories
@@ -153,7 +157,9 @@ public class KtorHubLinkLoom(
      *   key than the dial's own [HubDialContext.peerId] is keyed under, or the dial's id is not keyed
      *   at all, or the loom is declared per hub ([DerivedIdScope.PerHub]) and the URL is another hub.
      *   Nothing is sent then.
-     * @throws us.tractat.kuilt.core.fabric.HelloAbsentException when the hub closed the link and gave no such code.
+     * @throws us.tractat.kuilt.core.fabric.HelloAbsentException when the hub closed the link before its Hello and gave
+     *   no such code, or said nothing.
+     * @throws us.tractat.kuilt.core.fabric.LinkNotOpenedException when the hub said its Hello and did not let this end in.
      * @throws kotlinx.io.IOException when the link's transport cancelled the dial while the caller was
      *   still active, with that cancellation as its cause.
      */
@@ -210,14 +216,24 @@ internal suspend fun HttpClient.dialHubLink(
     val session = ownedWebSocketSession(dial.dialContext.dialUrl(url, dial.peerId)) {
         dial.dialContext.headers.forEach { (key, value) -> header(key, value) }
     }
-    val connection = WebSocketConnection(session)
-    val firstFrame = dial.firstFrame
+    return session.meshWithHub(dial.firstFrame, memory, dispatcher, random, policy)
+}
+
+/** [dialHubLink] from the upgrade on: [firstFrame] if there is one, and the mesh. Ends this session if it fails. */
+internal suspend fun DefaultWebSocketSession.meshWithHub(
+    firstFrame: ByteArray?,
+    memory: LinkMemory,
+    dispatcher: CoroutineDispatcher,
+    random: Random,
+    policy: DeliveryPolicy,
+): Seam {
+    val connection = SaysWhyItEnded(this, WebSocketConnection(this))
     try {
         if (firstFrame != null) connection.send(firstFrame)
         return peerMesh(memory, connections = listOf(connection), dispatcher = dispatcher, random = random, policy = policy)
     } catch (failure: Throwable) {
-        // Shielded so the link closes when `failure` is this caller's own cancellation. The mesh closes
-        // the link on its own failures already, and a second close is a no-op.
+        // Shielded so the link closes when `failure` is this caller's own cancellation. The mesh cuts
+        // the link on its own failures already, and a close after that is a no-op.
         withContext(NonCancellable) {
             try {
                 connection.close()
@@ -226,15 +242,31 @@ internal suspend fun HttpClient.dialHubLink(
             }
         }
         currentCoroutineContext().ensureActive()
-        throw dialFailure(failure, session.closeReason.settledCode(), sentGraph = firstFrame != null)
+        throw dialFailure(failure, closeReason.settledCode(), sentGraph = firstFrame != null)
+    }
+}
+
+/**
+ * [link], whose [incoming] does not end before [session] knows why, if it ends before anything came.
+ *
+ * A greeting cuts the link as soon as it hears the end. Ktor ends `incoming` first and settles the hub's code a
+ * moment later, after its writer has got to it, and a session that is cancelled in between says 1000 in the code's
+ * place. The hub's refusal would be lost, and the app would dial again where it should back off.
+ */
+private class SaysWhyItEnded(private val session: DefaultWebSocketSession, private val link: Connection) : Connection by link {
+    override val incoming: Flow<ByteArray> = flow {
+        var heard = false
+        link.incoming.collect { heard = true; emit(it) }
+        if (!heard) session.closeReason.settledCode()
     }
 }
 
 /**
  * The code a link's [closeReason][io.ktor.websocket.DefaultWebSocketSession.closeReason] settled on,
  * or `null` when it settled on none within [CLOSE_BOUND]. A hub's close frame settles the reason
- * before the dial's own close could, since Ktor answers it first. The wait is bounded: a link that
- * failed some other way may never read a close.
+ * before the dial's own close could, since Ktor queues its answer first. A cut could come before it,
+ * which is what [SaysWhyItEnded] is for. The wait is bounded: a link that failed some other way may
+ * never read a close.
  */
 internal suspend fun Deferred<CloseReason?>.settledCode(): Short? {
     // `join`, not `await`: OkHttp fails the reason with the socket's own exception when the socket
