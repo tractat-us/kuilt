@@ -158,6 +158,8 @@ not read is below every count (`Low`).
 | `second`, `low` | B2, and a count not read is the lowest | holds, reached, holds | not run |
 | `seam` | C: one count for the seam, at the open | holds, never, holds | holds, holds |
 | `seam`, `Third` | C, and one drop of a third peer | holds, never, holds | no verdict, holds |
+| `late` | D: C's count, read at the open and sent in a second frame with the echo, always waited for | holds, never, holds | holds, holds |
+| `late`, `Third` | D, and one drop of a third peer | holds, never, holds | not run, holds |
 
 - **The accepted page's wire fails as the code could build it** (`tellBlindOne`, 9 steps). The phone dialled
   the old link, so only the phone's count is on it. The sender dials the new one, so only the sender's count is
@@ -181,6 +183,12 @@ not read is below every count (`Low`).
   a hello with a count below one it has read from that peer before sends the higher count back. The peer moves
   its count past it. One round after a restart, as before (`restartSeamOne`). Without the echo it is one round
   for each earlier drop (`restartSeamNoEchoOne`).
+
+- **D works too** (2026-12-27). It is for [`link-layer.md`](../../../architecture/link-layer.md), a proposal, where every link has a
+  second frame anyway. The echo needs no frame of its own there. With `Prompt` off the second frame may be written at
+  any time after the open, as when a host takes seconds to admit a link. The dead link is then still never
+  kept, and the ends still choose alike (`tellLateSlowOne`). Settling was not asked without `Prompt`: pairs that are
+  always a moment late redial for ever there under every rule.
 
 **New assumptions in these rows.** With `Prompt`, a count that can be written is written before the next dial,
 refusal, resolve or noticed death (`WriteDue`), and `a` reads no drain bound out while its echo is unread.

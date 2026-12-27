@@ -47,7 +47,8 @@ CONSTANTS
                 \* | "dialFirst": the dialler at the open, the acceptor once it has read the dialler's hello
                 \* | "second": no count in the hello. Each end sends it in a second frame, once it has read a hello
                 \* | "seam": at the open, one count for the whole seam, raised by any drop. The echo is a frame of its own
-  Late,         \* "second" only. "wait": a link resolves once the far end's count is read | "first": at once if there
+                \* | "late": the seam's count, read at the open and sent in a second frame, as "second" is. The echo goes with it
+  Late,         \* "second" and "late" only. "wait": a link resolves once the far end's count is read | "first": at once if there
                 \* is no other link, else when the counts of both links are read | "low": as "first", but only the new
                 \* link's count is waited for, and a count not read is the lowest
   Guess,        \* TRUE: the dialler may be wrong about whom it dials, and write any count
@@ -204,10 +205,10 @@ Base(p, l) == Most(Off(gen[p], Spread), Least({gen[p]} \cup {mgen[p][x] : x \in 
                                                 \cup {lgen[p][x] : x \in Rel(p, l) \cap res[p] \cap conns[p]}))
 BaseF(p, l) == Most(Off(fgt[p], Spread), Least({fgt[p]} \cup {mfgt[p][x] : x \in Rel(p, l)}))
 RelS(l) == (conns["a"] \cup conns["b"] \cup HeldLinks) \ {l}
-BaseS(p, l) == Most(Off(sc[p], Spread), Least({sc[p]} \cup {said[p][x] : x \in RelS(l) \cap wr[p]}))
+BaseS(p, l) == Most(Off(sc[p], Spread), Least({sc[p]} \cup {said[p][x] : x \in RelS(l) \cap (IF Tell = "late" THEN conns[p] \cup wr[p] ELSE wr[p])}))
 \* Prompt: a count that can be written is written before a dial, a refusal, a resolve or a noticed death. Without
 \* it a pair redials for ever only because each count is written just after its link was refused.
-WriteDue == Tell \in {"dialFirst", "second"} /\ \E p \in Peers : \E x \in conns[p] \ wr[p] : Tell = "dialFirst" => x \in hw[Other(p)]
+WriteDue == Tell \in {"dialFirst", "second", "late"} /\ \E p \in Peers : \E x \in conns[p] \ wr[p] : Tell = "dialFirst" => x \in hw[Other(p)]
 Says(n) == IF ~Echo THEN {0} ELSE IF Lie THEN {0, n, Spread + 1} ELSE {n}  \* what a's hello may say it has read
 Open(l) ==  \* NwLoom dials while the peer is not settled
   /\ \E p \in Peers : win[p] = 0 /\ ~refusing[p]
@@ -242,8 +243,8 @@ Open(l) ==  \* NwLoom dials while the peer is not settled
                       hin == Off(hi, BaseS("b", l))
                   IN /\ sc' = scn /\ hi' = hin
                      /\ dial' = [dial EXCEPT ![l] = IF Tell \in {"blind", "dialFirst"} THEN d ELSE "a"]
-                     /\ said' = [p \in Peers |-> [x \in Links |-> IF x = l THEN (IF AtOpen(p) THEN val(p) ELSE 0)
-                                    ELSE IF x \in RelS(l) \cap wr[p] THEN Off(said[p][x], BaseS(p, l)) ELSE 0]]
+                     /\ said' = [p \in Peers |-> [x \in Links |-> IF x = l THEN (IF AtOpen(p) \/ Tell = "late" THEN val(p) ELSE 0)
+                                    ELSE IF x \in RelS(l) \cap (IF Tell = "late" THEN conns[p] \cup wr[p] ELSE wr[p]) THEN Off(said[p][x], BaseS(p, l)) ELSE 0]]
                      /\ wr' = [p \in Peers |-> (wr[p] \cap RelS(l)) \cup (IF AtOpen(p) THEN {l} ELSE {})]
                      /\ hw' = [p \in Peers |-> (hw[p] \cap RelS(l)) \cup (IF AtOpen(p) THEN {l} ELSE {})]
                      /\ mecho' = [x \in Links |-> IF x = l
@@ -317,21 +318,21 @@ Mark(l, n) == IF StartMark /\ l \in alive THEN [wire EXCEPT ![l] = Append(@, <<n
 \* Which of the far end's counts p must have read before it can resolve l, and whether one can never come.
 Need(p, l) ==
   CASE Tell = "dialFirst" -> IF p = dial[l] THEN {l} ELSE {}
-    [] Tell = "second" -> IF Late = "wait" THEN {l} ELSE IF win[p] = 0 THEN {} ELSE IF Late = "first" THEN {l, win[p]} ELSE {l}
+    [] Tell \in {"second", "late"} -> IF Late = "wait" THEN {l} ELSE IF win[p] = 0 THEN {} ELSE IF Late = "first" THEN {l, win[p]} ELSE {l}
     [] OTHER -> {}
-Ready(p, l) == (Tell \in {"dialFirst", "second"} => l \in wr[p]) /\ Need(p, l) \subseteq hw[Other(p)]
+Ready(p, l) == (Tell \in {"dialFirst", "second", "late"} => l \in wr[p]) /\ Need(p, l) \subseteq hw[Other(p)]
 Never(o, y) == y \notin hw[o] /\ (y \in wr[o] \/ y \notin alive \/ y \notin conns[o])
 Stuck(p, l) == \E y \in Need(p, l) : Never(Other(p), y)
 PromptOk == \A q \in Peers : \A x \in conns[q] \ res[q] : Stuck(q, x)
-\* An end writes its count late: the acceptor under "dialFirst", either end under "second". It arrives if the link lives.
+\* An end writes its count late: the acceptor under "dialFirst", either end under "second" and "late". It arrives if the link lives.
 Write(p, l) ==
-  /\ Tell \in {"dialFirst", "second"} /\ l \in conns[p] \ wr[p]
+  /\ Tell \in {"dialFirst", "second", "late"} /\ l \in conns[p] \ wr[p]
   /\ Tell = "dialFirst" => l \in hw[Other(p)]
-  /\ wr' = [wr EXCEPT ![p] = @ \cup {l}] /\ said' = [said EXCEPT ![p][l] = sc[p]]
+  /\ wr' = [wr EXCEPT ![p] = @ \cup {l}] /\ said' = IF Tell = "late" THEN said ELSE [said EXCEPT ![p][l] = sc[p]]
   /\ hw' = IF l \in alive THEN [hw EXCEPT ![p] = @ \cup {l}] ELSE hw
   /\ LET h == IF ~Echo THEN hi
               ELSE IF p = "a" /\ Tell = "dialFirst" /\ l \in hw["b"] THEN Most(hi, said["b"][l])
-              ELSE IF p = "b" /\ l \in alive /\ l \in conns["a"] THEN Most(hi, sc["b"]) ELSE hi
+              ELSE IF p = "b" /\ l \in alive /\ l \in conns["a"] THEN Most(hi, IF Tell = "late" THEN said["b"][l] ELSE sc["b"]) ELSE hi
      IN /\ hi' = h
         /\ mecho' = IF Echo /\ p = "a" /\ l \in alive /\ h > sc["b"] THEN [mecho EXCEPT ![l] = h] ELSE mecho
   /\ UNCHANGED <<rv, opened, fails, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, alive, cutBy,
@@ -344,7 +345,7 @@ ReadEcho(l) ==
   /\ UNCHANGED <<rv, opened, fails, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, alive, cutBy,
                  kept, suspect, mfgt, shared, runb, lrun, hi, rounds, said, dial, wr, hw, fgt>>
 DropThird(p) ==  \* "seam": some third peer is dropped, and the one count goes up. Once in a run: the 10 in fails
-  /\ Tell = "seam" /\ Third /\ fails < 10
+  /\ Tell \in {"seam", "late"} /\ Third /\ fails < 10
   /\ sc' = [sc EXCEPT ![p] = @ + 1] /\ fails' = fails + 10
   /\ UNCHANGED <<rv, opened, mgen, res, lgen, refusing, saidBye, heardBye, byeToA, next, nr, alive, cutBy, fgt>>
 ResolveOk(p, l) ==

@@ -337,3 +337,20 @@ tellSeamThirdOne NoSplit holds
 # With the restart as well. Rejoin: no verdict in 600 s.
 restartSeamThirdOne NoRound VIOLATED
 restartSeamThirdOne OneRound holds
+# D, for link-layer.md: the seam's count, read at the open and sent in a second frame with the echo, always waited for.
+tellLateOne Rejoin holds
+tellLateOne NoDeadKept holds
+tellLateOne NoSplit holds
+restartLateOne Rejoin holds
+restartLateOne NoRound VIOLATED
+restartLateOne OneRound holds
+restartLateOne NoSplit holds
+tellLateThirdOne Rejoin holds
+tellLateThirdOne NoDeadKept holds
+tellLateThirdOne NoSplit holds
+# With the restart as well. Rejoin: not run.
+restartLateThirdOne OneRound holds
+restartLateThirdOne NoSplit holds
+# D with Prompt off: the second frame may come at any time after the open, as when a host is slow to admit.
+tellLateSlowOne NoDeadKept holds
+tellLateSlowOne NoSplit holds
