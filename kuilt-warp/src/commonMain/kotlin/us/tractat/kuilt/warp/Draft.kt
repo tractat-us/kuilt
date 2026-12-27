@@ -5,14 +5,13 @@ import kotlin.jvm.JvmInline
 /**
  * An opaque node identifier in a [Draft] dependency DAG.
  *
- * Each [DraftNode] in a [Draft] carries a unique [NodeId] assigned at construction
- * time. Predecessor edges ([DraftNode.predecessors]) reference nodes by their [NodeId],
+ * Each [DraftNode] in a [Draft] carries a unique [NodeId], which is its index in
+ * [Draft.nodes]. Predecessor edges ([DraftNode.predecessors]) reference nodes by their [NodeId],
  * forming the directed acyclic graph that encodes computation dependencies.
  *
  * In the path-preserving builder ([Warp.shuttle] / [Draft.map] / [Draft.filter] /
- * [Draft.embroider]), ids are assigned sequentially (0, 1, 2, …); a linear pipeline is
- * the degenerate path — each node has exactly one predecessor. The G2 `combine`
- * combinator will introduce true branching with multiple predecessors.
+ * [Draft.embroider]), a linear pipeline is the degenerate path — each node has exactly
+ * one predecessor. A rewritten graph can give a node several.
  *
  * @see DraftNode
  * @see Draft
@@ -99,14 +98,36 @@ public data class DraftNode(
  */
 public class Draft<out T>
 /**
- * The constructor is `public` because the extracted `:kuilt-warp-planning` rewrites
- * reconstruct [Draft] graphs directly from transformed [DraftNode] lists (and [Warp.shuttle]
- * already constructs via it).
+ * Builds a [Draft] from its nodes. Most callers want [Warp.shuttle]; this is `public` for code that
+ * rewrites a graph, as `:kuilt-warp-planning` does.
+ *
+ * The ids must be the positions in the list: the first node has id 0, the next 1, and so on.
+ * Each predecessor must be the id of an earlier node. [combine] and the path builders number new
+ * nodes from the node count, so a gap would make them issue an id twice (#3015).
+ *
+ * The draft keeps its own copy, so a later change to the list, or to a node's predecessor set,
+ * does not reach it.
+ *
+ * @throws IllegalArgumentException if an id is not its position, or a predecessor is not earlier.
  */
-public constructor(
-    /** All nodes of this dependency DAG in topological order (dependencies precede dependents). */
-    public val nodes: List<DraftNode>,
-) {
+public constructor(nodes: List<DraftNode>) {
+
+    /**
+     * All nodes of this dependency DAG in topological order (dependencies precede dependents).
+     * Each node's id is its index in this list.
+     */
+    public val nodes: List<DraftNode> = nodes.map { it.copy(predecessors = it.predecessors.toSet()) }
+
+    init {
+        this.nodes.forEachIndexed { index, node ->
+            require(node.id.value == index) {
+                "a Draft's node ids must be 0, 1, 2, … in list order: found id ${node.id.value} at index $index"
+            }
+            require(node.predecessors.all { it.value in 0 until index }) {
+                "node $index of a Draft must come after its predecessors: ${node.predecessors.map { it.value }}"
+            }
+        }
+    }
 
     /**
      * Topological-order view of the stage types recorded in this [Draft].
@@ -194,8 +215,8 @@ public constructor(
      * both pipelines, not a single typed output. The [stages] view lists both branches'
      * stages in topological order (all of `this` branch, then all of `other`).
      *
-     * **NodeId remapping:** [other]'s [NodeId]s are offset by `this.nodes.size` to
-     * guarantee uniqueness. Every predecessor reference in [other]'s nodes is offset by
+     * **NodeId remapping:** [other]'s [NodeId]s are offset by `this.nodes.size`, which is
+     * unique because a [Draft]'s ids are always `0, 1, 2, …`. Every predecessor reference in [other]'s nodes is offset by
      * the same amount so the graph structure is preserved exactly.
      *
      * **Independence guarantee:** no node in [other]'s remapped branch references a node

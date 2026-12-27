@@ -149,6 +149,31 @@ class ConsolidateEmbroideriesTest {
         )
     }
 
+    /**
+     * The branch with two embroideries comes **first**, so its second one sits before the slot where
+     * the fused level-0 node lands. The fused node must still come before it, because
+     * [executeCoordinated] proposes in list order (#3015).
+     */
+    @Test
+    fun `fused node comes before the level 1 node that depends on it`() {
+        val combined = Warp.shuttle(s1).embroider(e1).embroider(e2)
+            .combine(Warp.shuttle(s2).embroider(e3))
+        val result = combined.consolidateEmbroideries()
+
+        val coordinated = result.nodes.map { it.stage }
+            .filter { it.coordinationKind == CoordinationKind.Coordinated }
+        assertAll(
+            { assertEquals(listOf(DraftStage.BatchedEmbroider(listOf(e1, e3)), DraftStage.Embroider(e2)), coordinated) },
+            { assertEquals(result.nodes.indices.toList(), result.nodes.map { it.id.value }, "ids are the positions") },
+            {
+                assertTrue(
+                    result.nodes.all { node -> node.predecessors.all { it.value < node.id.value } },
+                    "every predecessor comes first: ${result.nodes}",
+                )
+            },
+        )
+    }
+
     // ── Result-preservation ────────────────────────────────────────────────────
 
     @Test
