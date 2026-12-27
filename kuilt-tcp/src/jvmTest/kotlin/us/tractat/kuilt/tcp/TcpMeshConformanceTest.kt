@@ -10,9 +10,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import us.tractat.kuilt.conformance.DeadLink
+import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.MeshConformanceSuite
+import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
+import us.tractat.kuilt.conformance.meshDeadLinkPair
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
@@ -20,6 +24,7 @@ import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -81,4 +86,15 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
 
         const val RECEIVE_BUFFER_BYTES = 64 * 1024
     }
+
+    /** A client of a hub, whose seam ends with its one link. So it dials again as a new one, with the same id. */
+    override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
+        DeadLinkRig(step = 500.milliseconds, patience = 4.seconds, context = Dispatchers.IO) { favours ->
+            meshDeadLinkPair(favours, MeshReturn.ON_A_NEW_SEAM, drainBound = 100.milliseconds) {
+                val (dialed, accepted) = socketPair()
+                tcpConnection(dialed, Dispatchers.IO) to tcpConnection(accepted, Dispatchers.IO)
+            }
+        },
+        reason = "a mesh picks between two links by their nonces alone (#4543)",
+    )
 }

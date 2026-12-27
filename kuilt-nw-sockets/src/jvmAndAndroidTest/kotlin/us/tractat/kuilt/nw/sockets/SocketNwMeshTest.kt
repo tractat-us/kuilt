@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import us.tractat.kuilt.conformance.DeadLink
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
@@ -36,4 +37,7 @@ class SocketNwMeshTest : MeshConformanceSuite() {
     /** Over real sockets the looms keep their default stall bound, so this waits for it on the wall clock. */
     override fun stalledMember(): StalledMember =
         StalledMember.IsLetGo(StallRig(patience = NwLoom.DEFAULT_STALL_BOUND + 5.seconds, context = Dispatchers.Default))
+
+    override fun deadLink(): DeadLink =
+        DeadLink.CannotStage("a loopback socket that closes tells both ends. `NwMeshConformanceTest` runs it on the same `NwSeam`")
 }

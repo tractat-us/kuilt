@@ -1,0 +1,114 @@
+package us.tractat.kuilt.conformance
+
+import us.tractat.kuilt.core.Seam
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.random.Random
+import kotlin.time.Duration
+
+/**
+ * What a mesh harness says about a link that only one end knows is dead (#4543), as when a phone has slept: its peer
+ * let it go and dials again, and the phone still believes in the old link.
+ *
+ * The rule is that the pair is soon back together, on one link, and stays so. A fabric that lets a random draw choose
+ * between the two links breaks it whenever the dead one wins. [MeshConformanceSuite.aLinkThatOneEndKnowsIsDead] runs
+ * it with the draw going each way, and takes no arm on trust.
+ */
+public sealed interface DeadLink {
+
+    /** The fabric meets the rule, whichever link the draw favours. */
+    public class LetsThePeerBack(public val rig: DeadLinkRig) : DeadLink
+
+    /**
+     * The fabric breaks the rule when the draw favours the dead link, and only then. The day it does better, the
+     * property reds until the harness says so.
+     *
+     * @property reason why, and where it is tracked.
+     */
+    public class KeepsThePeerOut(public val rig: DeadLinkRig, public val reason: String) : DeadLink {
+        init {
+            require(reason.isNotBlank()) { "say why the peer is kept out" }
+        }
+    }
+
+    /**
+     * No two links of this fabric ever join the same two peers, so there is nothing to choose.
+     *
+     * @property reason why that cannot happen.
+     */
+    public class NeverTwoLinks(public val reason: String) : DeadLink {
+        init {
+            require(reason.isNotBlank()) { "say why there are never two links" }
+        }
+    }
+
+    /**
+     * This harness cannot kill a link at one end only, so nothing is checked.
+     *
+     * @property reason why not, and where the fabric is checked instead.
+     */
+    public class CannotStage(public val reason: String) : DeadLink {
+        init {
+            require(reason.isNotBlank()) { "say why no link can be made to die at one end" }
+        }
+    }
+}
+
+/** Which of two links to one peer a random draw favours. A harness has to fix it, since one run can pass by luck. */
+public enum class Favours {
+    THE_OLDER_LINK,
+    THE_NEWER_LINK,
+    ;
+
+    /**
+     * The draw of one peer, for a fabric that gives each link a random nonce and keeps the smaller. Each link a peer
+     * opens takes one draw of bytes. Give each peer its own, for as long as it is that peer.
+     */
+    public fun nonces(): Random = object : Random() {
+        private var links = 0
+        override fun nextBits(bitCount: Int): Int = 0
+        override fun nextBytes(array: ByteArray, fromIndex: Int, toIndex: Int): ByteArray {
+            val nonce = if (this@Favours == THE_OLDER_LINK) 1 + links else 100 - links
+            links++
+            check(nonce in 1..100) { "this draw is good for 100 links" }
+            return array.also { it.fill(nonce.toByte(), fromIndex, toIndex) }
+        }
+    }
+}
+
+/**
+ * How a harness stages it.
+ *
+ * @property step how long after a dial the suite looks whether it held. Longer than the fabric takes to turn a link away.
+ * @property patience how long the pair may take to be back together. It is watched for as long again afterwards.
+ * @property context where it all runs. The default is the test's own virtual time. Real sockets need a real dispatcher.
+ * @property pair a new pair of peers, joined by one link. It is called several times, and the pairs run side by side.
+ */
+public class DeadLinkRig(
+    public val step: Duration,
+    public val patience: Duration,
+    public val context: CoroutineContext = EmptyCoroutineContext,
+    public val pair: suspend (Favours) -> DeadLinkPair,
+) {
+    init {
+        require(step.isPositive() && patience >= step * 3) { "patience has to be good for a few dials, a step each" }
+    }
+}
+
+/** Two peers joined by one link. */
+public interface DeadLinkPair {
+    /** The one that finds the link dead, and dials. It is another seam after [dialAgain] if the first one ended. */
+    public val awake: Seam
+
+    /** The one that finds out nothing. */
+    public val asleep: Seam
+
+    /** Kill the link. [awake] finds out, and [asleep] does not. */
+    public suspend fun die()
+
+    /** Open a new link from [awake] to [asleep], as an app or its loom would. It returns once [awake] has it. */
+    public suspend fun dialAgain()
+
+    /** Let go of both seams, and of whatever [die] left open. */
+    public suspend fun release()
+}

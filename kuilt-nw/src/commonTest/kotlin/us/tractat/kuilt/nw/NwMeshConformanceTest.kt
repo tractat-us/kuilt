@@ -1,16 +1,28 @@
 package us.tractat.kuilt.nw
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.yield
+import us.tractat.kuilt.conformance.DeadLink
+import us.tractat.kuilt.conformance.DeadLinkPair
+import us.tractat.kuilt.conformance.DeadLinkRig
+import us.tractat.kuilt.conformance.Favours
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that a full mesh of [NwLoom]s satisfies every invariant in [MeshConformanceSuite] —
@@ -56,4 +68,47 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
 
     /** A queue and a stall timer for each link (#4368), so [NwLoom.DEFAULT_STALL_BOUND] is all it can cost. */
     override fun stalledMember(): StalledMember = StalledMember.IsLetGo(StallRig(patience = NwLoom.DEFAULT_STALL_BOUND * 2))
+
+    /** The count in each hello decides before the nonce does (#4372). */
+    override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
+        DeadLinkRig(step = NwSeam.DEFAULT_DRAIN_BOUND * 2, patience = 60.seconds) { favours -> NwPair(favours).also { it.dialAgain() } },
+    )
+
+    /** Two seams on one radio. `NwLoom` would dial again by itself, so this has the seams alone. */
+    private class NwPair(favours: Favours) : DeadLinkPair {
+        private val radio = FakeNwRadio()
+        private val awakeApi = FakeNwApi(radio, deviceId = "awake", serviceName = "awake")
+        private val asleepApi = FakeNwApi(radio, deviceId = "asleep", serviceName = "asleep")
+        private lateinit var link: Link
+        private val scope = CoroutineScope(SupervisorJob())
+        override lateinit var awake: Seam
+        override lateinit var asleep: Seam
+        private val draws = List(2) { favours.nonces() }
+
+        /** Also how the pair first meets. */
+        override suspend fun dialAgain() {
+            if (!::awake.isInitialized) {
+                val own = CoroutineScope(currentCoroutineContext().minusKey(Job) + scope.coroutineContext[Job]!!)
+                awake = NwSeam(PeerId("awake"), awakeApi, own, draws[0])
+                asleep = NwSeam(PeerId("asleep"), asleepApi, own, draws[1])
+                yield() // so that both hear the radio
+            }
+            link = radio.connect("awake", NwEndpoint(id = "ep-asleep", serviceName = "asleep"))
+        }
+
+        /** The fake refuses a send on a dead link, so an end that sends finds out. The silent runs are the hard ones. */
+        override suspend fun die() {
+            asleepApi.dropCloseEvents = true
+            asleepApi.reportsCloseStates = false
+            radio.disconnect("awake", checkNotNull(link.endOn("awake")))
+            asleepApi.dropCloseEvents = false
+            asleepApi.reportsCloseStates = true
+        }
+
+        override suspend fun release() {
+            awake.close()
+            asleep.close()
+            scope.cancel()
+        }
+    }
 }

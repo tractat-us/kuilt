@@ -139,6 +139,7 @@ class StalledMemberRigTest {
             }
 
             override fun stalledMember(): StalledMember = declared()
+            override fun deadLink(): DeadLink = DeadLink.NeverTwoLinks("not what this rig is about")
         }
 
     /**

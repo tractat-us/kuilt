@@ -49,4 +49,7 @@ class CompositeLoomMeshConformanceTest : MeshConformanceSuite() {
         staysInPeers = true,
         reason = "it sends on its one ply, an InMemoryLoom, which waits for a full member (#4513)",
     )
+
+    override fun deadLink(): DeadLink =
+        DeadLink.NeverTwoLinks("its one ply is an InMemoryLoom, which has no links. A choice between links is its plies' to make")
 }
