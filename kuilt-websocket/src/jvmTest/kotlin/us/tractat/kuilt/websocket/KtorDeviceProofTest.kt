@@ -7,24 +7,32 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.request.path
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.DeviceKey
+import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DeviceProof
 import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DeviceProofVerdict
@@ -48,6 +56,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.time.Duration.Companion.seconds
@@ -413,14 +422,151 @@ class KtorDeviceProofTest {
             assertEquals("Proven(key=${key.value}, pass=Valid)", verdict.toString())
         }
 
+    /**
+     * Two reads of one call's proof give one verdict (#4223): an app's gate and the route behind it can
+     * both ask. The verdict belongs to the call, so the same proof on another call is still a replay,
+     * there too on both reads.
+     */
+    @Test
+    fun aSecondReadOnOneCallGivesTheFirstVerdictAndAnotherCallIsAReplay() =
+        testApplication {
+            val server = Server.create()
+            val reads = mutableListOf<DeviceProofVerdict?>()
+            // The gate reads the engine's call, the route its own routing call: one request, two objects.
+            application.intercept(ApplicationCallPipeline.Plugins) {
+                if (context.request.path() == BOARD_PATH) reads += context.deviceProof(server.gate, server.wall)
+            }
+            application.routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) {
+                    reads += call.deviceProof(server.gate, server.wall)
+                    call.respondText("ok")
+                }
+            }
+            val device = DeviceKey.generate()
+            val url = boardUrl(DeviceProof.sign(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)), server.passFor(device.id))
+
+            client.get(url)
+            client.get(url)
+
+            val proven = "Proven(key=${device.id.value}, pass=Valid)"
+            assertEquals(listOf(proven, proven, "Replayed", "Replayed"), reads.map { it.toString() })
+        }
+
+    /**
+     * Two reads that overlap on one call agree, and spend the nonce once. The server's key store holds
+     * the first read after its spend and before its verdict, so the second read starts in the one
+     * window where the nonce is spent and no verdict is known.
+     */
+    @Test
+    fun twoOverlappingReadsOnOneCallAgree() =
+        testApplication {
+            val store = HeldKeyStore(InMemoryDeviceKeyStore())
+            val server = Server.create(store = store)
+            val device = DeviceKey.generate()
+            val pass = server.passFor(device.id)
+            var bothStarted = false
+            var reads = emptyList<DeviceProofVerdict?>()
+            routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) {
+                    store.holding = true
+                    coroutineScope {
+                        val first = async { call.deviceProof(server.gate, server.wall) }
+                        withTimeout(5_000) { store.reached.await() }
+                        store.holding = false
+                        val second = async(start = CoroutineStart.UNDISPATCHED) { call.deviceProof(server.gate, server.wall) }
+                        // A second read that does not wait for the first has ended by then, as a replay.
+                        withTimeoutOrNull(200) { second.join() }
+                        bothStarted = !first.isCompleted
+                        store.release.complete(Unit)
+                        reads = awaitAll(first, second)
+                    }
+                    call.respondText("ok")
+                }
+            }
+
+            client.get(boardUrl(DeviceProof.sign(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)), pass))
+
+            val proven = "Proven(key=${device.id.value}, pass=Valid)"
+            assertAll(
+                { assertTrue(bothStarted, "rig: the second read started while the first was held") },
+                { assertEquals(listOf(proven, proven), reads.map { it.toString() }) },
+            )
+        }
+
+    /**
+     * A verdict answers only the question it was asked. Two more gates share the first one's nonces:
+     * one checks for another room, where the pass is no good, and one answers on another origin. A read
+     * for either is judged afresh, and the nonce is spent, so neither hears `Proven`. So is a read
+     * against another clock, which decides whether the pass has run out.
+     */
+    @Test
+    fun aReadWithAnotherGateOrClockNeverHearsTheFirstVerdict() =
+        testApplication {
+            val server = Server.create()
+            val otherRoom = server.gateFor(room = "board-2")
+            val otherOrigin = server.gateFor(audience = "https://elsewhere.example")
+            val otherClock = object : Clock by server.wall {}
+            val reads = mutableListOf<DeviceProofVerdict?>()
+            routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) {
+                    reads += call.deviceProof(server.gate, server.wall)
+                    reads += call.deviceProof(otherRoom, server.wall)
+                    reads += call.deviceProof(otherOrigin, server.wall)
+                    reads += call.deviceProof(server.gate, otherClock)
+                    reads += call.deviceProof(server.gate, server.wall)
+                    call.respondText("ok")
+                }
+            }
+            val device = DeviceKey.generate()
+
+            client.get(boardUrl(DeviceProof.sign(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)), server.passFor(device.id)))
+
+            val proven = "Proven(key=${device.id.value}, pass=Valid)"
+            assertEquals(listOf(proven, "Replayed", "WrongAudience", "Replayed", proven), reads.map { it.toString() })
+        }
+
+    /** [BOARD_PATH] with [proof] and [pass] in its query, as a dialer sends them. */
+    private fun boardUrl(proof: DeviceProof, pass: Grant): String =
+        listOf(PROOF_QUERY_PARAM to proof.wire, PASS_QUERY_PARAM to pass.wire)
+            .joinToString("&", prefix = "$BOARD_PATH?") { (name, wire) -> "$name=${WIRE_BASE64.encode(wire).encodeURLParameter()}" }
+
+    /**
+     * A key store that, while [holding], stops [deviceKey] until [release]. The gate asks for its key to
+     * judge a pass, which is after it has spent the proof's nonce.
+     */
+    private class HeldKeyStore(private val inner: InMemoryDeviceKeyStore) : DeviceKeyStore by inner {
+        @Volatile
+        var holding = false
+        val reached = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+
+        override suspend fun deviceKey(): DeviceKey {
+            if (holding) {
+                reached.complete(Unit)
+                release.await()
+            }
+            return inner.deviceKey()
+        }
+    }
+
     /** A server's gate over its own key store, revocations and nonces, on a test time source and a wall clock moved with it. */
     private class Server(
-        val store: InMemoryDeviceKeyStore,
+        val store: DeviceKeyStore,
         val revocations: RevocationList,
         val time: TestTimeSource,
         val wall: Clock,
-        val gate: DeviceProofGate,
+        private val nonces: ProofNonces,
+        private val audience: String,
     ) {
+        val gate: DeviceProofGate = gateFor()
+
+        /** A gate over this server's keys and nonces, for [room] and answering on [audience]. */
+        fun gateFor(room: String = ROOM, audience: String = this.audience): DeviceProofGate =
+            DeviceProofGate(store, revocations, PersonaCache.inMemory(bound = 1), setOf(audience), nonces, room)
+
         suspend fun passFor(device: DidKey): Grant =
             Grant.issue(store.deviceKey(), device, GrantScope.AnyRoomOfIssuer, issuedAt = NOW, notAfter = Grant.NO_EXPIRY)
 
@@ -431,16 +577,19 @@ class KtorDeviceProofTest {
         suspend fun fetchNonce(client: HttpClient): ByteArray = WIRE_BASE64.decode(client.get(KtorDeviceProof.NONCE_PATH).bodyAsText())
 
         companion object {
-            suspend fun create(capacity: Int = ProofNonces.DEFAULT_CAPACITY, audience: String = AUDIENCE): Server {
+            suspend fun create(
+                capacity: Int = ProofNonces.DEFAULT_CAPACITY,
+                audience: String = AUDIENCE,
+                store: DeviceKeyStore = InMemoryDeviceKeyStore(),
+            ): Server {
                 val time = TestTimeSource()
                 val start = time.markNow()
                 val wall = object : Clock {
                     override fun now(): Instant = Instant.fromEpochMilliseconds(NOW) + start.elapsedNow()
                 }
-                val store = InMemoryDeviceKeyStore()
                 val revocations = RevocationList.inMemory()
                 val nonces = ProofNonces.create(capacity = capacity, timeSource = time, clock = wall)
-                return Server(store, revocations, time, wall, DeviceProofGate(store, revocations, PersonaCache.inMemory(bound = 1), setOf(audience), nonces, ROOM))
+                return Server(store, revocations, time, wall, nonces, audience)
             }
         }
     }

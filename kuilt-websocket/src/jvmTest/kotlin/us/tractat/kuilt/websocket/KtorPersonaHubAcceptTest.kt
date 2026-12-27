@@ -8,6 +8,8 @@ import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.http.encodeURLParameter
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.request.path
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.CloseReason
@@ -21,6 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -462,6 +465,45 @@ class KtorPersonaHubAcceptTest {
                     { assertEquals(persona, next, "the next link emitted is the fresh one: the replayed one never was") },
                     { assertEquals(Principal(device.id.value), deviceFirst, "control rig: the device proof was good the first time") },
                     { assertNull(deviceReplayed, "a replayed device proof is unattested, as before") },
+                )
+            }
+        }
+
+    /**
+     * An app's own gate reads the proof before the upgrade, and the hub reads it again to attest the
+     * link's persona (#4223). The persona is judged on the frame the link sends, after both reads, so
+     * the second arm, whose graph is not the persona it claims, is refused though its proof was good.
+     */
+    @Test
+    fun anAppsGateAndTheHubBothReadOnePersonaProof() =
+        testApplication {
+            val server = Server.create()
+            val phone = Phone.create()
+            val stranger = Phone.create()
+            val gateRead = mutableListOf<DeviceProofVerdict?>()
+            application.intercept(ApplicationCallPipeline.Plugins) {
+                if (context.request.path() == HUB_PATH) gateRead += context.deviceProof(server.gate, server.wall)
+            }
+            val source = server.personaSource(this, HUB_PATH) { false }
+            val accepted = Accepted(RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler()), source)
+            val dialer = HandRolledDialer(wsClient())
+
+            closingAll(accepted.scope) {
+                val unproven = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+                dialer.sendGraph(unproven, stranger.graph.statements.map { it.wire })
+                val refused = unproven.closeCode()
+                val link = dialer.upgrade(server, phone.proof(server), server.passFor(phone.key.id))
+                dialer.sendGraph(link, phone.graph.statements.map { it.wire })
+                val attested = accepted.scope.async { accepted.principal() }
+                // A hub that hears a replay closes the link, so take whichever comes first.
+                val principal = select<Any?> {
+                    attested.onAwait { it }
+                    link.closeReason.onAwait { "closed: $it" }
+                }
+                assertAll(
+                    { assertEquals(2, gateRead.count { it is DeviceProofVerdict.Proven }, "rig: the app's gate read each proof first, as proven") },
+                    { assertEquals(HubPrincipal.of(GrantPresenter.PersonaKey(phone.key.id, phone.graph.persona)), principal, "the hub attests the persona") },
+                    { assertEquals(HubCloseCode.PersonaUnproven, refused, "and still judges the graph each link sends") },
                 )
             }
         }
