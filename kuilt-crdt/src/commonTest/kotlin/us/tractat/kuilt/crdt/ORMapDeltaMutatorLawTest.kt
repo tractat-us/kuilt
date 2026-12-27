@@ -311,7 +311,8 @@ class ORMapDeltaMutatorLawTest {
      * [aPutDeltasFrameIsFlatInTheStoredValuesSize]).
      *
      * The cost this leaves on the table — a key one replica grows alone costs O(n²) cumulative — is
-     * tracked in #2102, with the amortisation options and the guidance alternative.
+     * recorded in #2102, with the amortisation options. The guidance it settled on, to keep an append
+     * log out of an `ORMap`, is in the guide's `crdt-ormap.md`, *When to use*.
      */
     @Test
     fun aPutDeltaCarriesTheSendersOwnRunningContributionToTheKey() {
