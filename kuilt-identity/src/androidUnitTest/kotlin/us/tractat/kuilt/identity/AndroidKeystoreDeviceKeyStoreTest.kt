@@ -782,7 +782,7 @@ class AndroidKeystoreDeviceKeyStoreTest {
      * out here so a store that renames it reds this test.
      */
     @Test
-    fun forgetLeavesOnlyTheLockFile() = runTest {
+    fun forgetLeavesOnlyTheLockFiles() = runTest {
         val rig = Rig(sdk = 31)
         val store = rig.launch()
         val me = store.deviceKey().id
@@ -793,7 +793,8 @@ class AndroidKeystoreDeviceKeyStoreTest {
         val after = rig.directory.list().orEmpty().toSet()
         assertAll(
             { assertTrue(before.containsAll(setOf("grants", "grants.tmp")), "precondition: the grants and the leftover were there: $before") },
-            { assertEquals(setOf(AndroidKeystoreDeviceKeyStore.LOCK_FILE), after, "only the lock file is left") },
+            { assertEquals(setOf(AndroidKeystoreDeviceKeyStore.LOCK_FILE, AndroidKeystorePersonaKeys.PROBE_LOCK), after, "only the two lock files, which stay empty, are left") },
+            { assertEquals(emptyList(), after.filter { File(rig.directory, it).length() > 0 }, "and both are empty") },
         )
     }
 
