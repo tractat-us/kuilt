@@ -49,7 +49,8 @@ kotlin {
             implementation(libs.ktor.client.websockets)
             implementation(libs.ktor.serverNetty)
             implementation(libs.ktor.serverWebsockets)
-            runtimeOnly(libs.logback)
+            // On the compile classpath for WarpNodeExecutorFailureLogTest, which reads the log through a ListAppender.
+            implementation(libs.logback)
         }
         androidUnitTest.dependencies {
             runtimeOnly(libs.logback)
