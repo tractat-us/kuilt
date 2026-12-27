@@ -625,9 +625,9 @@ class NearbyHostAcceptanceTest {
             val closedAdmits = closed.admitEndpoint(link)
 
             assertAll(
-                { assertTrue(openAdmits, "rig: an open seam takes the same link") },
+                { assertEquals(Admission.Admitted, openAdmits, "rig: an open seam takes the same link") },
                 { assertTrue(link.remotePeerId in open.peers.value) },
-                { assertFalse(closedAdmits, "a closed one refuses, leaving it to the caller") },
+                { assertEquals(Admission.SeamClosed, closedAdmits, "a closed one refuses, leaving it to the caller") },
                 { assertEquals(setOf(closed.selfId), closed.peers.value, "and its roster stays collapsed") },
             )
             open.close()
@@ -1238,8 +1238,8 @@ class NearbyHostAcceptanceTest {
         /** What `GmsNearbyApi` holds for a collector that has fallen behind. */
         const val RADIO_BUFFER = 64
 
-        /** More full payloads than the seam's early-frame limit, which is 16 MiB. */
-        const val FLOOD = 16 * 1024 * 1024 / (32 * 1024) + 1
+        /** More full payloads than the seam keeps from a handshake. */
+        const val FLOOD = (MAX_EARLY_BYTES / (32 * 1024)).toInt() + 1
 
         const val ADVERTISING_STARTED = "advertising started"
         const val ADVERTISING_REFUSED = "advertising refused"

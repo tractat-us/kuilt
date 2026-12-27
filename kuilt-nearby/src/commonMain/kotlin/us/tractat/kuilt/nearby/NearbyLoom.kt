@@ -316,18 +316,25 @@ public class NearbyLoom(
     }
 
     /**
-     * Hand a completed handshake's link to [seam], or take it down if the seam closed first. Shielded:
-     * the link exists whether or not this coroutine is cancelled, and it is either on the seam or
-     * disconnected by the time this returns.
+     * Hand a completed handshake's link to [seam], or take it down if the seam closed first or will not
+     * have it. Shielded: the link exists whether or not this coroutine is cancelled, and it is either on
+     * the seam or disconnected by the time this returns.
+     *
+     * @throws ConnectionFailedException if the seam refused the link, which fails that attempt alone.
      */
     private suspend fun admitOrRelease(seam: NearbySeam, link: ConnectedLink) {
-        withContext(NonCancellable) {
-            if (seam.admitEndpoint(link)) return@withContext
-            try {
-                api.disconnect(link.endpointId)
-            } catch (failure: Throwable) {
-                log.debug { "nearby.loom.late-link-release-failed endpoint=${link.endpointId} failure=$failure" }
-            }
+        val admission = withContext(NonCancellable) {
+            seam.admitEndpoint(link).also { if (it != Admission.Admitted) releaseLateLink(link) }
+        }
+        if (admission is Admission.Refused) throw ConnectionFailedException(link.endpointId, admission.reason)
+    }
+
+    /** Runs only inside a shield, so any cancellation here is one the radio minted. */
+    private suspend fun releaseLateLink(link: ConnectedLink) {
+        try {
+            api.disconnect(link.endpointId)
+        } catch (failure: Throwable) {
+            log.debug { "nearby.loom.late-link-release-failed endpoint=${link.endpointId} failure=$failure" }
         }
     }
 
