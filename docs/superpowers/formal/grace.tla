@@ -218,6 +218,12 @@ InWindow(a) ==
 \* P10 inside the window: an owner who revokes T inside the window leaves no thief key valid.
 P10Window == (\E a \in Answers : InWindow(a)) => ThiefValid = {}
 
+(* Finding G1 (#4049): the owner signs only with authority, so an answer to T, inside the window,
+ * whose signer has none in the answer's own context now has lost it to a receipt that arrived
+ * after it was signed. P10WindowButG1 fails on any hole in P10Window that is not that one. *)
+G1 == \E a \in Answers : InWindow(a) /\ ~Auth(S[a].signer, S[a].ctx)
+P10WindowButG1 == P10Window \/ G1
+
 \* P10 at any time: N3 on #3987 says this fails once the owner answers past the window.
 P10Any == Answers # {} => ThiefValid = {}
 

@@ -27,9 +27,8 @@ history before #4002.
 The admission handshake and the device proof have their own ProVerif models, in
 [a later section](#the-admission-handshake-and-the-device-proof-proverif), and so does a passkey
 signing recovery statements, in
-[a later section](#a-passkey-signing-recovery-statements-proverif). The grace window, witness
-receipts racing a late revocation, has a TLA+ model, in
-[the last section](#the-grace-window-tla).
+[another](#a-passkey-signing-recovery-statements-proverif). The grace window, witness receipts racing a
+late revocation, has a TLA+ model, in [the last section](#the-grace-window-tla).
 
 [`delegated-seat/`](delegated-seat/README.md) is a TLA+ model of the seat a room holds for somebody's
 agent, and every way the agent can come back to it (#4261).
@@ -573,13 +572,19 @@ shasum -a 256 $SCRATCH/tla2tools.jar
 Then run every config, or name some:
 
 ```bash
-TLA2TOOLS=$SCRATCH/tla2tools.jar OUT=$SCRATCH/grace JAVA=$HOME/.sdkman/candidates/java/25.0.2-tem/bin/java \
+TLA2TOOLS=$SCRATCH/tla2tools.jar OUT=$SCRATCH/grace JAVA=$HOME/.sdkman/candidates/java/25.0.4-tem/bin/java \
   docs/superpowers/formal/check-grace.sh [grace_f3_control.cfg ...]
 ```
 
 `check-grace.sh` copies the model into `OUT`, runs TLC there under `timeout 1200`, and compares
-each config's verdict with `grace.expected`: `holds` when TLC finds no error, `violated` when it
-prints a trace. The trace is in `OUT/<config>.log`. The whole file takes about 4 minutes.
+each config's verdict with `grace.expected`: `holds` when TLC finds no error, `violated:<invariant>`
+when it finds a state that breaks that invariant. The invariant is named so that breaking a different
+one is reported as a difference. The script exits 1 on any difference. The trace is in
+`OUT/<config>.log`. `WORKERS` caps TLC's worker threads, which default to one per core. The whole file
+takes about 17 minutes with 3 workers on a busy laptop.
+
+**A change to the rules this model covers, or a ruling on #4049, updates `grace.tla` and
+`grace.expected` in the same PR.** Nothing in CI runs it, so nothing else will notice.
 
 ### What it models
 
@@ -604,33 +609,43 @@ prints a trace. The trace is in `OUT/<config>.log`. The whole file takes about 4
   rule before the ruling: an amendment's witness counts, unjudged), `G` (the grace window), and the
   bounds `MaxTime`, `MaxThief`, `MaxAnswers`.
 
+The six rules have gained two things since the model was written on 2026-12-03: a passkey's reveal,
+and the honest write of a recovery method (#4066, #4105). Both act only through a recovery method, which
+this model's inception never lists, so the rules it encodes are still the engine's for the graphs it
+reaches. Rule 8 is unchanged in the spec (§ Phase 4), and still has no engine.
+
 ### Properties
 
 | Invariant | Says |
 |---|---|
 | `P10Window` | if the owner revoked `T` inside the window, no thief key is valid. *Inside the window*: every inception witness that receipted a standing revocation of the answering key, one the answer was concurrent with, also receipted the answer, at most `G` later |
 | `P10Receipted` | if every inception witness receipted the owner's answer, at any time, no thief key is valid (N3 says not) |
+| `P10WindowButG1` | as `P10Window`, except where finding G1 explains the failure: an answer to `T`, inside the window, whose signer had authority when it signed and has none in the answer's own context now |
 | `NoRace` | non-vacuity: no state has the thief's revocation of the answering key standing, receipted first, and the owner's answer receipted later inside the window. `violated` is the wanted verdict |
 
-### Results (2026-12-03, TLC 1.7.4, Java 25)
+### Results (2026-12-27, TLC 1.7.4, Java 25)
 
-Every config has `G = 1` and `MaxTime = 2`. Times are on a 16-core Mac at loads between 30 and 86.
+Every config has `G = 1` and `MaxTime = 2`. Times are at 1 to 3 TLC workers, on a
+36-core Mac at loads between 35 and 55.
 
 | Config | Invariant | Owner devices, thief statements, owner answers | Verdict | Distinct states | Time |
 |---|---|---|---|---|---|
-| `grace_p10_window` | `P10Window` | O, O2; 2; 1 | holds | 11.5 M | 65 s |
-| `grace_p10_window_thief3` | `P10Window` | O; 3; 1 | holds | 22.5 M | 118 s |
-| `grace_race_reachable` | `NoRace` | O, O2; 2; 1 | violated: the race is reached | 34 k | 2 s |
-| `grace_f3_control` | `P10Window`, `AmendWitness` | O, O2; 2; 1 | violated: positive control, F3's graph (`T` revokes O keeping `T`, adds witness `Wx`, which receipts only that revocation) keeps `T` | 12 k | 1 s |
-| `grace_n3_past_window` | `P10Receipted` | O, O2; 2; 1 | violated: positive control, N3 (the thief's revocation receipted at 0, the owner's answer at 2) keeps `T` | 103 k | 2 s |
-| `grace_g1_two_answers` | `P10Window` | O; 3; 2 | violated: finding G1, below | 1.4 M | 24 s |
+| `grace_p10_window` | `P10Window` | O, O2; 2; 1 | holds | 11.5 M | 323 s |
+| `grace_p10_window_thief3` | `P10Window` | O; 3; 1 | holds | 22.5 M | 539 s |
+| `grace_race_reachable` | `NoRace` | O, O2; 2; 1 | violated: the race is reached | 47 k | 3 s |
+| `grace_f3_control` | `P10Window`, `AmendWitness` | O, O2; 2; 1 | violated: positive control, F3's graph (`T` revokes O keeping `T`, adds witness `Wx`, which receipts only that revocation) keeps `T` | 51 k | 3 s |
+| `grace_n3_past_window` | `P10Receipted` | O, O2; 2; 1 | violated: positive control, N3 (the thief's revocation receipted at 0, the owner's answer at 2) keeps `T` | 212 k | 9 s |
+| `grace_g1_two_answers` | `P10WindowButG1`, then `P10Window` | O; 2; 2 | `P10Window` violated: finding G1, below | 61 k | 11 s |
+| `grace_g1_is_the_only_hole` | `P10WindowButG1` | O; 2; 2 | holds | 3.3 M | 127 s |
 
+A violated run stops at its first bad state, so its state count varies with the worker count.
 A `holds` means no counterexample within those bounds, not a proof.
 
 ### Finding G1: a later receipt voids the owner's second answer
 
-With rule 8 in the honest write, P10 fails inside the window as soon as the owner answers each thief
-key with its own revocation. TLC's shortest trace, at any grace window, all receipts at time 0:
+**Known and open, tracked as #4049.** With rule 8 in the honest write, P10 fails inside the window as
+soon as the owner answers each thief key with its own revocation. TLC's shortest trace, at any grace
+window, all receipts at time 0:
 
 1. `inc(O)`; `O→T`. T is stolen.
 2. `T→T2`; `T2: rev(O, keep{T})`, context `{inc, O→T, T→T2}`.
@@ -647,9 +662,13 @@ does not stand. The first-key revocation keeps `T`, nothing kills `O→T`, and t
 Both owner answers were inside the window.
 
 Rule 8 is not monotone (#3977), and the honest write reads it: authority bought from a missing
-receipt is withdrawn when the receipt arrives. With one owner answer, P10 holds at the same bound
-(`grace_p10_window_thief3.cfg`). This is a design question for phase 4, recorded on PR #4048; the
-model does not try a fix.
+receipt is withdrawn when the receipt arrives. With one owner answer, P10 holds even with one
+more thief statement (`grace_p10_window_thief3.cfg`). This is a design question for phase 4 (#4049); the model does not
+try a fix. v1 refuses witnesses, so it is not affected.
+
+G1 accounts for every failure of `P10Window` with two thief statements and two owner answers
+(`grace_g1_is_the_only_hole.cfg`), the bound of the trace above. Nothing larger was checked for a
+second hole.
 
 ### Known gaps
 
