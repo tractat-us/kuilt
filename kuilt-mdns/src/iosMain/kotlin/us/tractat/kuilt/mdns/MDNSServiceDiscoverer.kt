@@ -164,17 +164,19 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.mdns.MDNSServiceDisc
  * Parses a resolved [BonjourRecord] into an [MDNSAdvertisement].
  *
  * Returns `null` when the record carries no [MDNSAdvertisement.TXT_KEY_PEER_ID] or no host name
- * that fits in a URL — in either case there is no peer to list or nowhere to dial it.
+ * that fits in a URL, or a `wsPath` that is no URL path — in each case there is no peer to list or
+ * nowhere to dial it.
  */
 private fun BonjourRecord.toAdvertisement(): MDNSAdvertisement? {
     val peerId = txt[MDNSAdvertisement.TXT_KEY_PEER_ID] ?: return null
     val host = hostToDial(listOfNotNull(host)) ?: return null
+    val wsPath = pathToDial(txt[MDNSAdvertisement.TXT_KEY_WS_PATH]) ?: return null
     return MDNSAdvertisement(
         host = host,
         port = port,
         serverPeerId = PeerId(peerId),
         sessionName = serviceName,
-        wsPath = txt[MDNSAdvertisement.TXT_KEY_WS_PATH] ?: MDNSAdvertisement.DEFAULT_WS_PATH,
+        wsPath = wsPath,
         hostOs = txt[MDNSAdvertisement.TXT_KEY_HOST_OS]?.let { MDNSAdvertisement.HostOs.fromTxt(it) },
         fabrics = txt[MDNSAdvertisement.TXT_KEY_FABRICS],
         mcPeer = txt[MDNSAdvertisement.TXT_KEY_MC_PEER],

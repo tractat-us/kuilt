@@ -13,6 +13,14 @@ internal fun hostToDial(hosts: List<String>): String? {
     return usable.firstOrNull { !it.isLinkLocalIpv6() } ?: usable.firstOrNull()
 }
 
+/**
+ * The path to dial out of the `wsPath` a service [advertised], [MDNSAdvertisement.DEFAULT_WS_PATH] when it
+ * advertised none, or `null` when a URL would not read it as a path and nothing more. It is joined straight
+ * after the port, so `@other.example/x` would dial `other.example` (#4650).
+ */
+internal fun pathToDial(advertised: String?): String? =
+    (advertised ?: MDNSAdvertisement.DEFAULT_WS_PATH).takeIf { it.isAUrlPath() }
+
 /** This host as a URL writes it: an IPv6 address in brackets, anything else as it is. */
 internal fun String.asUrlHost(): String = if (':' in this && !startsWith('[')) "[$this]" else this
 
@@ -25,6 +33,16 @@ internal fun String.isLinkLocalIpv6(): Boolean = LINK_LOCAL_IPV6.matchesAt(this,
  */
 private fun String.fitsInAUrl(): Boolean =
     if (':' in this) IPV6.matches(this) else isNotEmpty() && none { it in URL_SYNTAX || it.isWhitespace() || it.isISOControl() }
+
+/**
+ * Whether a URL reads this as its path alone. The leading `/` ends the host and port. After it only a `?` or
+ * a `#` starts another part. A space or a line break would end the path in the request itself, and Ktor
+ * throws on a `%` that escapes nothing.
+ */
+private fun String.isAUrlPath(): Boolean =
+    startsWith('/') && none { it in "?#" || it.isWhitespace() || it.isISOControl() } && !BROKEN_ESCAPE.containsMatchIn(this)
+
+private val BROKEN_ESCAPE = Regex("%(?![0-9a-fA-F]{2})")
 
 private val LINK_LOCAL_IPV6 = Regex("fe[89ab][0-9a-f]:", RegexOption.IGNORE_CASE)
 

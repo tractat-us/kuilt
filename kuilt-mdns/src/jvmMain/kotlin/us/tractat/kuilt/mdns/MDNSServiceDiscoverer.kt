@@ -181,8 +181,8 @@ public class MDNSServiceDiscoverer(
      * Parses a [ServiceInfo] and a resolved [host] address into an [MDNSAdvertisement].
      *
      * Returns `null` if the required [MDNSAdvertisement.TXT_KEY_PEER_ID] TXT entry
-     * is absent. Exposed as `internal` so unit tests can verify parsing logic
-     * without needing a real network-registered [ServiceInfo].
+     * is absent, or if the advertised `wsPath` is no URL path. Exposed as `internal` so
+     * unit tests can verify parsing logic without needing a real network-registered [ServiceInfo].
      *
      * Any TXT keys not recognized by kuilt are collected into
      * [MDNSAdvertisement.txtExtensions], preserving arbitrary caller-supplied metadata.
@@ -192,9 +192,7 @@ public class MDNSServiceDiscoverer(
         host: String,
     ): MDNSAdvertisement? {
         val peerId = info.getPropertyString(MDNSAdvertisement.TXT_KEY_PEER_ID) ?: return null
-        val wsPath =
-            info.getPropertyString(MDNSAdvertisement.TXT_KEY_WS_PATH)
-                ?: MDNSAdvertisement.DEFAULT_WS_PATH
+        val wsPath = pathToDial(info.getPropertyString(MDNSAdvertisement.TXT_KEY_WS_PATH)) ?: return null
         val extensions = extractExtensions(info)
         return MDNSAdvertisement(
             host = host,
