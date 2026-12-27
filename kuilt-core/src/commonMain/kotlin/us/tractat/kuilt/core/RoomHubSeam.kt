@@ -2,6 +2,8 @@ package us.tractat.kuilt.core
 
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,7 +16,12 @@ import kotlinx.coroutines.flow.update
  * tell a stale connection's handle apart from a fresh one for the same [PeerId].
  */
 internal fun interface OutboundSender {
-    /** Send [payload] to this connection on the room's channel. Best-effort. */
+    /**
+     * Send [payload] to this connection on the room's channel. Throws if the link did not take it, and never
+     * returns as if it had: [RoomHubSeam.sendTo] has nothing else to tell its caller by (#4523).
+     *
+     * @throws PayloadTooLarge if [payload] is over [maxPayloadBytes], in that number's terms.
+     */
     suspend fun send(payload: ByteArray)
 
     /**
@@ -471,6 +478,20 @@ public class RoomHubSeam internal constructor(
         }
     }
 
+    /**
+     * Send to one member, on the link that is registered for it now. What that link's failure becomes (#4523):
+     *
+     * - **[PayloadTooLarge] goes through.** Nothing was sent, and the link is as good as before.
+     * - **Any other exception is [PeerNotConnected], with the link's own as its cause.** A link that will not
+     *   take a frame is news about that member and never about this room, whatever type it came as. A torn link
+     *   throws an [IllegalStateException] and may make up a cancellation. Passed on as they are, the first would
+     *   say that this room is closed, and the second would end the caller without a word.
+     * - **After [close] it is the closed room's [IllegalStateException]** (#2448).
+     * - **The caller's own cancellation stays one**, whatever the link threw because of it.
+     *
+     * The member may have had the frame all the same, so it is not sent again here. That holds too when the member has
+     * come back on a new link meanwhile: it is still in [peers], and the caller's next frame uses that link.
+     */
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         checkOpen()
         // `registered` holds the spokes, never the hub itself, so without this a self-send fell out
@@ -478,8 +499,15 @@ public class RoomHubSeam internal constructor(
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
         val target = lock.withLock { registered[peer] }
             ?: throw PeerNotConnected(peer)
-        runCatchingCancellable { target.send(payload) }
-            .onFailure { /* best-effort: torn spoke */ }
+        try {
+            target.send(payload)
+        } catch (tooLarge: PayloadTooLarge) {
+            throw tooLarge
+        } catch (refused: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (state.value is SeamState.Torn) throw IllegalStateException(closedMessage, refused)
+            throw PeerNotConnected(peer, refused)
+        }
     }
 
     override suspend fun close(reason: CloseReason) {
@@ -523,7 +551,9 @@ public class RoomHubSeam internal constructor(
         inboundSpool.close()
     }
 
+    private val closedMessage get() = "RoomHubSeam for '$channelName' is closed"
+
     private fun checkOpen() {
-        check(state.value !is SeamState.Torn) { "RoomHubSeam for '$channelName' is closed" }
+        check(state.value !is SeamState.Torn) { closedMessage }
     }
 }
