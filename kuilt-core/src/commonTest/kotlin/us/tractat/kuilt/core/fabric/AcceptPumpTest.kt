@@ -298,8 +298,9 @@ class AcceptPumpTest {
                 runCurrent()
                 assertAll(
                     { assertTrue(job.isCompleted && job.isCancelled, "an Error must fail the pump") },
-                    { assertEquals(listOf<Throwable>(fatal), unhandled, "the Error must escape to the scope handler") },
-                    { assertEquals(if (fromReporter) listOf<Throwable>(recoverable) else emptyList(), reported,
+                    // By message: the handshake timeout's own scope may hand on a copy with a fuller stack trace.
+                    { assertEquals(listOf(fatal.message), unhandled.map { it.message }, "the Error must escape to the scope handler") },
+                    { assertEquals(if (fromReporter) listOf(recoverable.message) else emptyList(), reported.map { it.message },
                         "the Error must never be reported as a recoverable failure") },
                 )
             } finally {

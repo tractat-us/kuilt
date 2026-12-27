@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core.fabric
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -9,7 +10,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.time.Duration
 
 // Retry brief source failures promptly without spinning while a listener remains unavailable.
@@ -31,14 +31,16 @@ private const val MAX_ACCEPT_RETRY_DELAY_MILLIS: Long = 1_000
  * before accepting again: 10 ms initially, doubling on consecutive failures up to 1 s. A successful
  * accept resets the delay. Source-minted cancellation is retried while the pump remains active;
  * cancellation of the pump itself always propagates. An [Error] escapes. No conn was returned on this
- * path, so the source owns cleanup of any partially accepted conn. Exceptions from [onFailure] while
- * reporting an accept failure are absorbed too; an [Error] from the callback still escapes.
+ * path, so the source owns cleanup of any partially accepted conn.
+ *
+ * [handle] is treated the same way (#2945). A cancellation it throws while the pump is active, such
+ * as the expiry of a `withTimeout` of its own, is that conn's failure: reported, and the conn closed.
+ * An [Error] from it escapes and ends the pump. So does one from [onFailure], on either path; any
+ * other exception from [onFailure] is absorbed, and neither the pump nor the conn's close depends on it.
  *
  * **Cancelling the pump [Job] is a third exit, and it is [handle]'s to clean up — not this pump's**
- * (#2587). Both closes above are keyed on a *failure*: [runCatchingCancellable] rethrows a
- * `CancellationException` by construction so `onFailure` never runs, and [withTimeoutOrNull] converts
- * only the timeout it minted itself, so an external cancellation escapes the child `launch` with the
- * conn untouched. Nothing here can close it, because only [handle] knows what it has already taken
+ * (#2587). Both closes above are keyed on a *failure*, and the pump's own cancellation is not one: it
+ * escapes the child `launch` with the conn untouched. Nothing here can close it, because only [handle] knows what it has already taken
  * ownership of — and **[handle] is always handed the conn**: the child starts
  * [UNDISPATCHED][kotlinx.coroutines.CoroutineStart.UNDISPATCHED], which runs its body even on an
  * already-cancelled [Job], so [handle] is entered before the pump next suspends and a cancellation
@@ -73,11 +75,7 @@ public fun CoroutineScope.acceptPump(
             source.accept()
         } catch (failure: Exception) {
             currentCoroutineContext().ensureActive()
-            try {
-                onFailure(failure)
-            } catch (_: Exception) {
-                currentCoroutineContext().ensureActive()
-            }
+            reportBestEffort(onFailure, failure)
             delay(retryDelayMillis)
             retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(MAX_ACCEPT_RETRY_DELAY_MILLIS)
             continue
@@ -86,19 +84,49 @@ public fun CoroutineScope.acceptPump(
         // UNDISPATCHED: [handle] receives the conn before the pump can next observe its own cancellation.
         // A queued DEFAULT child cancelled before dispatch never runs, so nothing would close the conn (#2954).
         launch(start = CoroutineStart.UNDISPATCHED) {
-            val completed = withTimeoutOrNull(handshakeTimeout) {
-                runCatchingCancellable { handle(conn) }
-                    .onFailure { failure ->
-                        onFailure(failure)
-                        runCatchingCancellable { conn.close() }
-                    }
-                true
-            }
-            if (completed == null) {   // handshake exceeded the timeout — abandon + close
-                onFailure(HandshakeTimeoutException(handshakeTimeout))
-                runCatchingCancellable { conn.close() }
-            }
+            val failure = handleOrFailure(conn, handshakeTimeout, handle) ?: return@launch
+            reportBestEffort(onFailure, failure)
+            closeBestEffort(conn)
         }
+    }
+}
+
+/** Run [handle] on [conn] under [timeout]: null once it has taken the conn, else why it did not. */
+private suspend fun handleOrFailure(
+    conn: Connection,
+    timeout: Duration,
+    handle: suspend (Connection) -> Unit,
+): Exception? =
+    try {
+        val completed = withTimeoutOrNull(timeout) {
+            handle(conn)
+            true
+        }
+        if (completed == null) HandshakeTimeoutException(timeout) else null
+    } catch (cancellation: CancellationException) {
+        // The pump's own cancellation propagates; one [handle] minted is its failure. Outside the
+        // timeout, so this asks about the pump's child, not about the block the timeout cancels.
+        currentCoroutineContext().ensureActive()
+        cancellation
+    } catch (failure: Exception) {
+        failure
+    }
+
+/** Tell [onFailure] about [failure]. Only an [Error] or this coroutine's own cancellation gets out. */
+private suspend fun reportBestEffort(onFailure: (Throwable) -> Unit, failure: Exception) {
+    try {
+        onFailure(failure)
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+    }
+}
+
+/** Close [conn]. Only an [Error] or this coroutine's own cancellation gets out. */
+private suspend fun closeBestEffort(conn: Connection) {
+    try {
+        conn.close()
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
     }
 }
 

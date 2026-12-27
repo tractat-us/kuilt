@@ -36,8 +36,9 @@ import kotlin.time.Duration.Companion.seconds
  * `handshakeLink` is the only frame that holds a raw [Connection] across both of the preamble's
  * suspension points (`send`, then the `firstFrame` read). Until #2587 it closed the conn on **no** exit
  * but the successful one, and every caller's compensating close is keyed on a *throw*:
- * [acceptPump]'s `runCatchingCancellable { … }.onFailure { conn.close() }` and the voter supervisor's
- * identical shape both **rethrow** a `CancellationException` by construction, so `onFailure` never runs.
+ * [acceptPump]'s `ensureActive()` before its report and close, and the voter supervisor's
+ * `runCatchingCancellable { … }.onFailure { … }`, both **rethrow** the caller's own cancellation, so
+ * neither closes the conn then.
  * The two paths are disjoint — throw-or-timeout is covered, cancellation is not — and cancellation is
  * the *ordinary* path: it is what a formation timeout, a `meshScope.cancel()` and a plain
  * `VoterMesh.close()` all deliver.
