@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -166,6 +167,14 @@ internal class NearbySeam(
     private val reassemblers = mutableMapOf<String, ChunkCodec.Reassembler>()
     private val sequences = mutableMapOf<String, Long>()
 
+    // What the endpoint now shaking hands with this weave has sent, kept until it is a peer (#3072).
+    // Its own lock, because [handshakeStarted] is called where nothing may suspend.
+    private val earlyLock = reentrantLock()
+    private var early: EarlyPayloads? = null
+
+    // Held from taking payloads to delivering their frames, so that two takers cannot swap the order.
+    private val deliveryMutex = Mutex()
+
     // UNDISPATCHED so both loops subscribe to their event flows synchronously at
     // construction — before any handshake/data events can be emitted.
     private val receiveJob: Job = receiveLoop()
@@ -289,8 +298,8 @@ internal class NearbySeam(
     }
 
     /**
-     * Take a completed handshake's [link] onto this seam, or return `false` if the seam has already
-     * closed, in which case the link is still the caller's to release.
+     * Take a completed handshake's [link] onto this seam, or say why not. Unless the answer is
+     * [Admission.Admitted], the link is still the caller's to release.
      *
      * The [closed] read and the map write share [endpointPeersMutex] with [close]'s read of the
      * endpoints it will disconnect, so the two cannot miss each other: a link admitted before the tear
@@ -298,9 +307,14 @@ internal class NearbySeam(
      * does. A handshake that finishes as the seam closes therefore cannot leave a radio link up with
      * nothing on this side ever to take it down.
      */
-    internal suspend fun admitEndpoint(link: ConnectedLink): Boolean =
+    internal suspend fun admitEndpoint(link: ConnectedLink): Admission =
         endpointPeersMutex.withLock {
-            if (closed.value) return@withLock false
+            if (closed.value) return@withLock Admission.SeamClosed
+            refusalOf(link.endpointId)?.let { reason ->
+                // The handshake bound the id, and no later attempt could announce it while it is held.
+                registry.unbind(link.remotePeerId, link.endpointId)
+                return@withLock Admission.Refused(reason)
+            }
             endpointPeers[link.endpointId] = link.remotePeerId
             // The joiner records the host from its OWN completed handshake. It used to learn the
             // host's id by reading the loom-wide flow the host had written — which worked only
@@ -309,22 +323,118 @@ internal class NearbySeam(
             // after this: the seam it hands back must already carry the peer and already be Woven,
             // and a flow write alone leaves both owing a dispatch.
             admitRemote(link.remotePeerId)
-            true
+            // Not inline: a full spool suspends, and nobody can read it before `join` has returned.
+            // Through the pump's guard, so a frame the policy refuses tears the seam here as it does there.
+            flowOf(link.endpointId).pumpOrTear("early-payload") { deliverFrom(it) }
+            Admission.Admitted
         }
+
+    private fun refusalOf(endpointId: String): String? =
+        earlyLock.withReentrantLock { early?.takeIf { it.endpointId == endpointId }?.refusal }
+
+    /**
+     * Keep what [endpointId] sends from here on, until [admitEndpoint] makes it a peer (#3072).
+     *
+     * The far end is done once it has sent its id and heard ours. This end also waits for the radio to
+     * report its own send finished, so the far end's first frames can arrive before this end has
+     * resolved. Dropping them would break [DeliveryPolicy.Reliable] with neither side told.
+     *
+     * Called before this side accepts the connection, so nothing from [endpointId] can come first. What
+     * is kept lasts no longer than one handshake, which has a time limit. A new one replaces it.
+     *
+     * It has a size limit too, [MAX_EARLY_BYTES], because any device may dial a host. Past it nothing
+     * more is kept, what was kept is let go, and [admitEndpoint] refuses the link. So the handshake fails
+     * and the far end is disconnected: it is never left on a link that has lost some of its frames.
+     */
+    internal fun handshakeStarted(endpointId: String) {
+        earlyLock.withReentrantLock { early = EarlyPayloads(endpointId) }
+    }
+
+    /** The handshake failed, so its endpoint was never a peer and what it sent is nobody's. */
+    internal fun handshakeFailed() {
+        earlyLock.withReentrantLock { early = null }
+    }
+
+    /**
+     * Payloads from an endpoint that is not a peer yet. Its first is its id, which is not a frame. Not
+     * thread-safe: every use is under [earlyLock].
+     */
+    private class EarlyPayloads(val endpointId: String) {
+        private val kept = mutableListOf<ByteArray>()
+        private var heldBytes = 0L
+
+        val frames: List<ByteArray> get() = kept
+        var identitySeen = false
+            private set
+
+        /** Why this endpoint may no longer become a peer, once there is a reason. */
+        var refusal: String? = null
+            private set
+
+        fun add(bytes: ByteArray) {
+            when {
+                !identitySeen -> identitySeen = true
+                refusal != null -> Unit
+                else -> keep(bytes)
+            }
+        }
+
+        private fun keep(bytes: ByteArray) {
+            heldBytes += bytes.size + PAYLOAD_OVERHEAD_BYTES
+            if (heldBytes <= MAX_EARLY_BYTES) {
+                kept += bytes
+                return
+            }
+            kept.clear()
+            val reason = "it sent more than $MAX_EARLY_BYTES bytes before its handshake finished"
+            log.warn { "nearby.seam.early-payloads-refused endpoint=$endpointId reason=$reason" }
+            refusal = reason
+        }
+    }
 
     // ── receive ───────────────────────────────────────────────────────────────
 
     private fun receiveLoop(): Job =
-        api.payloadReceived.pumpOrTear("payload") { event ->
-            // Snapshot (swatch) under the lock, then deliver OUTSIDE it so that a
+        api.payloadReceived.pumpOrTear("payload") { event -> deliverFrom(event.endpointId, event.bytes) }
+
+    /** Deliver what is ready from [endpointId]: whatever was kept during its handshake, then [arrived]. */
+    private suspend fun deliverFrom(endpointId: String, arrived: ByteArray? = null) {
+        deliveryMutex.withLock {
+            // Snapshot the frames under the lock, then deliver OUTSIDE it so that a
             // SUSPEND-policy backpressure stall never holds endpointPeersMutex.
-            val frame = endpointPeersMutex.withLock {
-                if (closed.value) return@pumpOrTear
-                // Ignore payloads from unknown endpoints (e.g. not yet connected).
-                val remotePeerId = endpointPeers[event.endpointId] ?: return@pumpOrTear
-                assembleFrame(event.endpointId, event.bytes, remotePeerId)
-            } ?: return@pumpOrTear
-            spool.deliver(frame)
+            val frames = endpointPeersMutex.withLock {
+                if (closed.value) return
+                val remotePeerId = endpointPeers[endpointId]
+                if (remotePeerId == null) {
+                    keepIfShakingHands(endpointId, arrived)
+                    return
+                }
+                takeReady(endpointId, arrived).mapNotNull { assembleFrame(endpointId, it, remotePeerId) }
+            }
+            frames.forEach { spool.deliver(it) }
+        }
+    }
+
+    /** Payloads from any other unknown endpoint are ignored: this weave never dealt with it. */
+    private fun keepIfShakingHands(endpointId: String, arrived: ByteArray?) {
+        if (arrived == null) return
+        earlyLock.withReentrantLock { early?.takeIf { it.endpointId == endpointId }?.add(arrived) }
+    }
+
+    /**
+     * What to assemble now that [endpointId] is a peer. The record outlives the admission until the id
+     * has been through it, because this loop and the handshake read the radio separately and this one can
+     * be behind.
+     */
+    private fun takeReady(endpointId: String, arrived: ByteArray?): List<ByteArray> =
+        earlyLock.withReentrantLock {
+            val kept = early?.takeIf { it.endpointId == endpointId } ?: return listOfNotNull(arrived)
+            if (kept.identitySeen) {
+                early = null
+                return kept.frames + listOfNotNull(arrived)
+            }
+            if (arrived != null) early = null // that was the id
+            emptyList()
         }
 
     /**
@@ -521,6 +631,7 @@ internal class NearbySeam(
         if (!closed.compareAndSet(expect = false, update = true)) return false
         collapseRoster()
         _state.value = SeamState.Torn(reason)
+        handshakeFailed() // a torn seam somebody still holds must not go on holding a handshake's payloads
         scope.coroutineContext[Job]?.cancel()
         spool.close()
         return true
@@ -533,6 +644,30 @@ internal class NearbySeam(
     // NearbyApi does not say when a payload has left, nor what a disconnect does to it.
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
+
+/** [NearbySeam.admitEndpoint]'s answer. */
+internal sealed interface Admission {
+    data object Admitted : Admission
+
+    /** There is no seam to be on any more. */
+    data object SeamClosed : Admission
+
+    /** The seam is up, but this link must not be on it: [reason], in words of ours and never the peer's. */
+    data class Refused(val reason: String) : Admission
+}
+
+/**
+ * The most a seam keeps from an endpoint that is still shaking hands: 16 MiB, each payload counted with
+ * [PAYLOAD_OVERHEAD_BYTES] so that empty ones are not free.
+ *
+ * It is above what the default settings hold for a peer once it is linked and nobody is reading: 256
+ * buffered frames and the binding's 64 waiting events, at most 32 KiB each, are 10 MiB. The gap this
+ * covers lasts as long as one short send takes to be reported.
+ */
+internal const val MAX_EARLY_BYTES: Long = 16L * 1024 * 1024
+
+/** Roughly what holding one more array costs, on top of its contents. */
+private const val PAYLOAD_OVERHEAD_BYTES: Long = 32
 
 /** What a seam with no advertising of its own waits for on [NearbySeam.close]: nothing. */
 private val NO_ADVERTISER: Job = Job().apply { complete() }
