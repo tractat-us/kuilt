@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.MembershipChangeInProgressException
@@ -22,6 +23,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -115,7 +117,33 @@ class LearnerReconcilerTest {
     }
 
     /**
-     * A failure that is not one of the three refusals escapes and ends the loop, so it fails the owning
+     * A learner that makes the config too large for the transport is refused by the engine (#2721).
+     * Ending the loop there would take the whole server's scope down over one client, so it survives
+     * and tries again.
+     */
+    @Test
+    fun aConfigTooLargeForTheTransportIsRetriedNotFatal() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val node = ScriptedNode(ClusterConfig(voters = voters))
+        node.script += { _ -> node.refuse(PayloadTooLarge(payloadBytes = 2, budgetBytes = 1, reservedBytes = 0)) }
+        var escaped: Throwable? = null
+        val owner = CoroutineScope(
+            backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext[Job]) +
+                CoroutineExceptionHandler { _, failure -> escaped = failure },
+        )
+        owner.launchLearnerReconciler(node, MutableStateFlow(setOf(a)))
+        runCurrent()
+        advanceTimeBy(BACKOFF + 1.milliseconds)
+        runCurrent()
+
+        assertAll(
+            { assertEquals(1, node.refusalsThrown, "the rig fired once") },
+            { assertNull(escaped, "the refusal did not escape to the owner") },
+            { assertEquals(setOf(a), node.membership.value.learners, "and the learner is admitted once it fits") },
+        )
+    }
+
+    /**
+     * A failure that is not one of the refusals escapes and ends the loop, so it fails the owning
      * scope instead of being retried silently forever.
      */
     @Test

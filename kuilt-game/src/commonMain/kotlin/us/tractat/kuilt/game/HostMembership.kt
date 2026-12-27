@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.NodeId
@@ -19,6 +20,7 @@ import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.changeMembershipWithRetry
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.game.HostMembership")
 
@@ -28,6 +30,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.game.HostMembership"
  * the loop would spin on it.
  */
 private val ADMISSION_RETRY_PAUSE: Duration = 200.milliseconds
+
+/** The same pause after a change that did not fit the transport, whose budget moves as links come and go. */
+private val OVER_BUDGET_RETRY_PAUSE: Duration = 5.seconds
 
 /**
  * [gameHost]'s only membership writer: every config it commits is the node's current config plus
@@ -56,6 +61,12 @@ private val ADMISSION_RETRY_PAUSE: Duration = 200.milliseconds
  * That premise is the whole guarantee: it holds only while nothing else on the host calls
  * [RaftNode.changeMembership]. A caller that changes the host's membership directly through
  * [GameSession.node] can still race these loops.
+ *
+ * ## A change the transport cannot carry
+ *
+ * Each method throws [PayloadTooLarge] when the engine refuses the config it needs, leaving
+ * [voters] and [spectators] as they were. A refused [admitVoter] can leave the joiner a learner,
+ * because promoting it needs a larger config than admitting it; calling it again resumes there.
  */
 internal class HostMembership(private val node: RaftNode, self: NodeId) {
     private val lock = Mutex()
@@ -106,12 +117,17 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     /**
      * Run [admit], a loop that admits peers through this object, and run it again each time one of its
      * changes fails because this host lost its leadership, once it leads again (#3114). Any other
-     * failure is thrown.
+     * failure is thrown, except [PayloadTooLarge].
+     *
+     * A change too large for the transport (#2721) is tried again every [OVER_BUDGET_RETRY_PAUSE], since it
+     * may fit later. Nobody is left to catch the refusal, and letting it out would end the game for every
+     * seated player over one who does not fit. It warns once, then logs at debug.
      *
      * A change that failed may have landed all the same, so [voters] is taken from the node before each
      * new run: a peer that was seated and has gone since will not be picked again.
      */
     suspend fun keepAdmitting(admit: suspend () -> Unit) {
+        var warnedOverBudget = false
         while (true) {
             val failure = try {
                 return admit()
@@ -119,9 +135,18 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
                 e
             } catch (e: NotLeaderException) {
                 e
+            } catch (e: PayloadTooLarge) {
+                e
             }
-            logger.info { "admission.failed, trying again once this host leads: $failure" }
-            delay(ADMISSION_RETRY_PAUSE)
+            if (failure is PayloadTooLarge) {
+                val line = "admission.over-budget, trying again every $OVER_BUDGET_RETRY_PAUSE: ${failure.message}"
+                if (warnedOverBudget) logger.debug { line } else logger.warn { line }
+                warnedOverBudget = true
+                delay(OVER_BUDGET_RETRY_PAUSE)
+            } else {
+                logger.info { "admission.failed, trying again once this host leads: $failure" }
+                delay(ADMISSION_RETRY_PAUSE)
+            }
             node.role.first { it is RaftRole.Leader }
             takeVotersWhileLeading()
         }

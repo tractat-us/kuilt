@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.MembershipChangeInProgressException
@@ -42,7 +43,10 @@ private val LEARNER_RECONCILE_RETRY_BACKOFF = 200.milliseconds
  * previous admission had committed, evicting that learner. This loop builds every target from
  * `node.membership.value` read immediately before the call, and is level-triggered: a refused
  * attempt (`MembershipChangeInProgressException`, `NotLeaderException`, `LeadershipLostException`)
- * is followed by a fresh read, never a resend. Any other failure escapes and fails the owning scope.
+ * is followed by a fresh read, never a resend. A config too large for the transport
+ * ([PayloadTooLarge], #2721) is refused the same way and also warned about, once per target: the
+ * learners already admitted keep working, and only the new ones wait. Any other failure escapes and
+ * fails the owning scope.
  * Admissions that arrive while a change is in flight are batched into the next one, so an admission
  * storm costs a few config entries rather than one each.
  *
@@ -91,6 +95,7 @@ private fun CoroutineScope.reconcileLearners(
     snapshot: (Set<NodeId>) -> Set<NodeId>,
     target: (current: ClusterConfig, want: Set<NodeId>) -> Set<NodeId>,
 ): Job = launch {
+    var warnedOverBudget: Set<NodeId>? = null
     while (true) {
         // Suspend until this node leads and its learner set differs from the target.
         combine(wanted, node.role, node.membership) { want, role, membership ->
@@ -111,8 +116,14 @@ private fun CoroutineScope.reconcileLearners(
             refused
         } catch (refused: LeadershipLostException) {
             refused
+        } catch (refused: PayloadTooLarge) {
+            if (learners != warnedOverBudget) {
+                log.warn { "learner-reconciler: learners not admitted, the config is over budget: ${learners - current.learners}. ${refused.message}" }
+                warnedOverBudget = learners
+            }
+            refused
         }
-        // The three refusals all mean "read again, later". Anything else escapes and fails the owning
+        // These refusals all mean "read again, later". Anything else escapes and fails the owning
         // scope: a reconciler retrying an unexpected failure forever would leave learners that never
         // receive, and no line at the default log level saying why.
         if (refusal != null) {
