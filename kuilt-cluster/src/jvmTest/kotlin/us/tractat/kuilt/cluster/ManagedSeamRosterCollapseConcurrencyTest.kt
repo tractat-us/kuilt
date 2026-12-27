@@ -21,9 +21,11 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
+import us.tractat.kuilt.test.testCapabilityFlow
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -377,6 +379,7 @@ class ManagedSeamRosterCollapseConcurrencyTest {
         initialRemotes: Set<PeerId>,
     ) : Seam {
         private val _peers = MutableStateFlow(setOf(selfId) + initialRemotes)
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
         // ALLOW-bareSeamState: test double with a single writer, behind the `torn` CAS below.

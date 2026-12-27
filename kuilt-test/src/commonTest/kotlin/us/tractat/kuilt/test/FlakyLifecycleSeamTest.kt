@@ -510,8 +510,7 @@ class FlakyLifecycleSeamTest {
     /**
      * [FlakyLifecycleLoom] flaps its seams' *lifecycle*; it does not change which fabric carries
      * them or whether that fabric is usable on this runtime. So the delegate's verdict is this
-     * loom's verdict, and inheriting [us.tractat.kuilt.core.Loom]'s confident roleless `Available`
-     * default would overwrite one that was correctly established a layer down.
+     * loom's verdict, and one of its own would overwrite one that was correctly established a layer down.
      */
     @Test
     fun `FlakyLifecycleLoom capability forwards the delegate's established verdict`() =

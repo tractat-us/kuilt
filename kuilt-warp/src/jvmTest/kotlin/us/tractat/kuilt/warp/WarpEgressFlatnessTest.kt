@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -67,6 +68,7 @@ import kotlin.time.Instant
 private class MeteredSeam(private val delegate: Seam) : Seam {
     val bytes = AtomicLong(0)
 
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state

@@ -32,6 +32,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
@@ -591,6 +592,8 @@ class ClusterClientCloseTest {
 
         /** Runs inside the dial, so inside whichever coroutine is dialling. */
         var onDial: (suspend () -> Unit)? = null
+
+        override fun capability(): TransportCapability = delegate.capability()
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             dials++

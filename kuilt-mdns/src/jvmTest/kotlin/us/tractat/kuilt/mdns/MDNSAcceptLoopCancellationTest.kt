@@ -19,8 +19,10 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -101,6 +103,7 @@ private class StubSeam(
     peerSet: Set<PeerId>,
     private val onClose: suspend () -> Unit = {},
 ) : Seam {
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(peerSet).asStateFlow()
     override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
     override val incoming: Flow<Swatch> = emptyFlow()

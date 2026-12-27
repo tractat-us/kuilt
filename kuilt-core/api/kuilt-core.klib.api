@@ -104,9 +104,9 @@ abstract interface us.tractat.kuilt.core.fabric/Mesh : us.tractat.kuilt.core/Pri
 }
 
 abstract interface us.tractat.kuilt.core/Loom { // us.tractat.kuilt.core/Loom|null[0]
+    abstract fun capability(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/Loom.capability|capability(){}[0]
     abstract suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.core/Loom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
     open fun availability(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/Loom.availability|availability(){}[0]
-    open fun capability(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/Loom.capability|capability(){}[0]
     open suspend fun host(us.tractat.kuilt.core/Pattern): us.tractat.kuilt.core/Seam // us.tractat.kuilt.core/Loom.host|host(us.tractat.kuilt.core.Pattern){}[0]
     open suspend fun join(us.tractat.kuilt.core/Tag): us.tractat.kuilt.core/Seam // us.tractat.kuilt.core/Loom.join|join(us.tractat.kuilt.core.Tag){}[0]
 }
@@ -122,6 +122,8 @@ abstract interface us.tractat.kuilt.core/PrincipalRoster { // us.tractat.kuilt.c
 }
 
 abstract interface us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core/Seam|null[0]
+    abstract val capability // us.tractat.kuilt.core/Seam.capability|{}capability[0]
+        abstract fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.core/Seam.capability.<get-capability>|<get-capability>(){}[0]
     abstract val incoming // us.tractat.kuilt.core/Seam.incoming|{}incoming[0]
         abstract fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.core/Seam.incoming.<get-incoming>|<get-incoming>(){}[0]
     abstract val peers // us.tractat.kuilt.core/Seam.peers|{}peers[0]
@@ -130,8 +132,6 @@ abstract interface us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core/Seam|nu
         abstract fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/Seam.selfId.<get-selfId>|<get-selfId>(){}[0]
     abstract val state // us.tractat.kuilt.core/Seam.state|{}state[0]
         abstract fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.core/Seam.state.<get-state>|<get-state>(){}[0]
-    open val capability // us.tractat.kuilt.core/Seam.capability|{}capability[0]
-        open fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.core/Seam.capability.<get-capability>|<get-capability>(){}[0]
     open val maxPayloadBytes // us.tractat.kuilt.core/Seam.maxPayloadBytes|{}maxPayloadBytes[0]
         open fun <get-maxPayloadBytes>(): kotlin/Int? // us.tractat.kuilt.core/Seam.maxPayloadBytes.<get-maxPayloadBytes>|<get-maxPayloadBytes>(){}[0]
     open val plies // us.tractat.kuilt.core/Seam.plies|{}plies[0]
@@ -931,6 +931,8 @@ final class us.tractat.kuilt.core/RoomHubSeam : us.tractat.kuilt.core/PrincipalR
 
     final val attestedPrincipals // us.tractat.kuilt.core/RoomHubSeam.attestedPrincipals|{}attestedPrincipals[0]
         final fun <get-attestedPrincipals>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/Principal>> // us.tractat.kuilt.core/RoomHubSeam.attestedPrincipals.<get-attestedPrincipals>|<get-attestedPrincipals>(){}[0]
+    final val capability // us.tractat.kuilt.core/RoomHubSeam.capability|{}capability[0]
+        final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.core/RoomHubSeam.capability.<get-capability>|<get-capability>(){}[0]
     final val incoming // us.tractat.kuilt.core/RoomHubSeam.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.core/RoomHubSeam.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val maxPayloadBytes // us.tractat.kuilt.core/RoomHubSeam.maxPayloadBytes|{}maxPayloadBytes[0]

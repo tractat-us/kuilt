@@ -27,6 +27,8 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.test.FakeSeam
+import us.tractat.kuilt.test.testCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -101,6 +103,8 @@ class CompositeSendToctouTest {
         val (old, new) = PeerId("old") to PeerId("new")
         val ply = FakeSeam()
         val loom = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = ply
         }
         val host = CompositeLoom(listOf(PlyId("only") to loom), dispatcher = UnconfinedTestDispatcher(testScheduler)).host(Pattern("host"))
@@ -168,6 +172,7 @@ class CompositeSendToctouTest {
         private val failOnSend: Boolean,
         private val recorder: SendRecorder,
     ) : Seam {
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("$label-self")
         override val peers: StateFlow<Set<PeerId>> =
             MutableStateFlow(setOf(selfId, transportPeer)).asStateFlow()
@@ -208,6 +213,7 @@ class CompositeSendToctouTest {
     }
 
     private class TearOnSendSeam : Seam {
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("bad-self")
         override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("bad-peer"))).asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()

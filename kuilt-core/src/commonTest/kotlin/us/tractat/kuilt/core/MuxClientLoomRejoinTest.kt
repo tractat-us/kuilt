@@ -24,6 +24,8 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -307,6 +309,8 @@ class MuxClientLoomRejoinTest {
         }
         val bases = ArrayDeque(listOf(gen1, gen2))
         val scripted = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = bases.removeFirst()
         }
         val client = MuxClientLoom(scripted, Rendezvous.New(Pattern("base")), backgroundScope) { TABLE }
@@ -383,6 +387,7 @@ class MuxClientLoomRejoinTest {
         val frames = MutableSharedFlow<Swatch>()
         private val lifecycle = MutableStateFlow<SeamState>(SeamState.Woven)
         private var read = false
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = ADA
         override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(ADA, HUB))
         override val state: StateFlow<SeamState>
@@ -428,6 +433,8 @@ class MuxClientLoomRejoinTest {
 
         /** Every dial is a fresh link to the one hub, and it ignores cancellation once under way. */
         private val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = withContext(NonCancellable) {
                 dials++
                 held?.also { held = null }?.let {

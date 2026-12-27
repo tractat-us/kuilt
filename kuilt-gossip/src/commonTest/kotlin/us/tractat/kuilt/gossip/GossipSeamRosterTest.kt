@@ -10,6 +10,8 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -35,6 +37,7 @@ class GossipSeamRosterTest {
 
     /** A minimal non-[us.tractat.kuilt.core.PrincipalRoster] base seam; never started or driven. */
     private class InertSeam(override val selfId: PeerId) : Seam {
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven)
         override val incoming: Flow<Swatch> = emptyFlow()

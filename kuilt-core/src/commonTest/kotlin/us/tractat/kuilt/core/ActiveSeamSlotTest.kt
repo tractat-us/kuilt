@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -111,6 +112,7 @@ class ActiveSeamSlotTest {
     /** A minimal [Seam] whose [state] can be flipped to [SeamState.Torn] on demand. */
     private class FakeSeam : Seam {
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("self")
         override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
         override val state: StateFlow<SeamState> = _state

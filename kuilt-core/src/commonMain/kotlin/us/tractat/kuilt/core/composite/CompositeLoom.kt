@@ -8,13 +8,13 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.DerivedIdScope
-import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.internal.best
 import us.tractat.kuilt.core.renameChosenId
 import kotlin.coroutines.CoroutineContext
 
@@ -145,15 +145,10 @@ public class CompositeLoom(
     override fun capability(): TransportCapability {
         val caps = plies.value.map { it.second.capability() }
         val roles = caps.flatMap { it.roles }.toSet()
-        // Three-way lattice fold: any ply Available ⇒ Available; else any Unknown ⇒ Unknown
-        // (attempt anyway, best-effort — don't collapse an unproven ply to Unavailable); else
-        // Unavailable.
-        val availability = when {
-            caps.any { it.availability is FabricAvailability.Available } -> FabricAvailability.Available
-            caps.any { it.availability is FabricAvailability.Unknown } ->
-                FabricAvailability.Unknown("no ply available; some unknown")
-            else -> FabricAvailability.Unavailable("no ply available")
-        }
+        val availability = caps.map { it.availability }.best(
+            unknown = "no ply available; some unknown",
+            none = "no ply available",
+        )
         // Keyed when any ply is: a ply weaves as `<composite id>.<ply id>` (plyPeerId), which stays
         // keyed under the composite's key, and a ply that does not key ids takes a keyed id as any other.
         // Always per room, whatever the plies say. The ply set changes while a room is live, and a ply

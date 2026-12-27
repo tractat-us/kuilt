@@ -9,8 +9,10 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 
@@ -27,6 +29,8 @@ class CompositeOverRelayTest {
 
     /** A loom that gives out a seam made earlier. */
     private fun given(seam: Seam): Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
     }
 }

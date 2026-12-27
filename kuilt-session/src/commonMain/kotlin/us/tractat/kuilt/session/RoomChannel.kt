@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import kotlin.time.Duration
 
 /**
@@ -185,6 +186,8 @@ internal class RoomChannelSeam(
         get() = room.maxPayloadBytes?.let { (it - RoomChannel.HEADER_BYTES).coerceAtLeast(0) }
 
     override val relaysBroadcasts: Boolean get() = room.relaysBroadcasts
+
+    override val capability: StateFlow<TransportCapability> get() = room.capability
 
     /**
      * Incoming channel frames from admitted peers, payload de-framed.

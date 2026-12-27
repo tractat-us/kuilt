@@ -91,7 +91,8 @@ fabric on it writes them by hand.
 
 - A loom's value is a floor, and the suite checks that a seam never says less than its loom.
 - `Seam.maxPayloadBytes` stays. It moves as links come and go, so it is a reading. `Seam.flush` stays as the call.
-- `Seam.capability` and `Loom.capability()` lose their defaults, as `Seam.flush` has, and `verifySeamRelayDecision` goes.
+- `Seam.capability`, `Loom.capability()` and `Seam.flush` have no default. `verifySeamRelayDecision` goes with
+  `relaysBroadcasts`.
 - `SeamCapabilities` and `capabilityGaps()` go. The tests behind the five unused flags become ones that nothing
   can switch off. `reportsPeerLoss` becomes an `ObligationDeclaration` of the two mux harnesses.
 

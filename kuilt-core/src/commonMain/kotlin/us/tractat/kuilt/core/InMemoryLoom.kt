@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.SeamState.Torn
 import us.tractat.kuilt.core.SeamState.Woven
+import us.tractat.kuilt.core.internal.StaticUnknownCapability
 import kotlin.time.Duration
 
 /**
@@ -94,10 +95,10 @@ public class InMemoryLoom(
     private var hostId: PeerId? = null
 
     /**
-     * [FabricAvailability.Available] is a **fact** here, not the guess `Loom.capability()`'s floor
-     * exists to refuse (#1746): this fabric is the object itself. It opens no socket, acquires no
-     * OS resource, needs no permission and reaches no remote, so there is nothing left that could
-     * make a weave unattemptable. Roleless because no [TransportRole] describes an in-process mesh.
+     * [FabricAvailability.Available] is a **fact** here, not a guess (#1746): this fabric is the
+     * object itself. It opens no socket, acquires no OS resource, needs no permission and reaches
+     * no remote, so there is nothing left that could make a weave unattemptable. Roleless because
+     * no [TransportRole] describes an in-process mesh.
      */
     override fun capability(): TransportCapability =
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
@@ -231,6 +232,7 @@ private class InMemorySeam(
     private var sequenceCounter = 0L
 
     override val relaysBroadcasts: Boolean get() = false
+    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
 
     /**
      * The shared mesh registry while this seam is live, and exactly `{ selfId }` once it has closed

@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -222,6 +223,7 @@ internal class RecordingSeam(private val inner: Seam) : Seam {
     var broadcastCount: Int = 0
         private set
 
+    override val capability: StateFlow<TransportCapability> get() = inner.capability
     override val selfId: PeerId get() = inner.selfId
     override val peers: StateFlow<Set<PeerId>> get() = inner.peers
     override val state: StateFlow<SeamState> get() = inner.state

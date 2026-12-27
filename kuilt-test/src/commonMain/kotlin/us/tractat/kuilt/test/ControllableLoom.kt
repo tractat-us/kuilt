@@ -220,6 +220,7 @@ public class ControllableSeam internal constructor(
     private var sequenceCounter = 0L
 
     override val relaysBroadcasts: Boolean get() = false
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
 
     /**
      * The loom's shared registry while this seam is live, and exactly `{ selfId }` once it has closed

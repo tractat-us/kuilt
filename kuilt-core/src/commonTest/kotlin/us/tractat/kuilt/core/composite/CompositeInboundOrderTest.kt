@@ -20,8 +20,10 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -165,6 +167,8 @@ class CompositeInboundOrderTest {
         }
 
         private fun given(seam: Seam): Loom = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = object : Seam by seam {
                 override val incoming = seam.incoming.onEach { taken++ }
             }

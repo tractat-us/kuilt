@@ -6,6 +6,8 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -91,6 +93,8 @@ class IdentityObligationRigTest {
             override fun newLoomPair(): Pair<Loom, Loom> {
                 val loom = InMemoryLoom()
                 val joiner = object : Loom {
+                    override fun capability(): TransportCapability = testCapability()
+
                     override suspend fun weave(rendezvous: Rendezvous): Seam {
                         val seam = loom.weave(rendezvous)
                         if (!dropJoinerBroadcast) return seam

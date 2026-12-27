@@ -48,6 +48,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.flushAll
 import us.tractat.kuilt.core.flushBelow
+import us.tractat.kuilt.core.internal.best
 import us.tractat.kuilt.core.pumpIn
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -960,19 +961,11 @@ internal class CompositeSeam(
             val woven = live.values.filter { it.woven }
             woven.flatMap { it.roles }.toSet() to woven.map { it.availability }
         }
-        // Three-way lattice fold over the woven plies' announced availabilities (mirrors
-        // CompositeLoom.capability): any Available ⇒ Available; else any Unknown ⇒ Unknown
-        // (best-effort — don't collapse an unproven ply to Unavailable); else Unavailable.
-        val availability = when {
-            availabilities.any { it is FabricAvailability.Available } -> FabricAvailability.Available
-            availabilities.any { it is FabricAvailability.Unknown } ->
-                FabricAvailability.Unknown("no ply available; some unknown")
-            // "no ply woven" was accurate while the fold read the Looms' static claims — the only way to
-            // reach this branch was an empty woven set. Since the fold reads what the plies THEMSELVES
-            // reported it is also reached with plies woven but every one of them Unavailable, so the reason
-            // has to cover both (#1712).
-            else -> FabricAvailability.Unavailable("no woven ply reports an available path")
-        }
+        val availability = availabilities.best(
+            unknown = "no ply available; some unknown",
+            // Reached with no ply woven, and with plies woven that all say Unavailable (#1712).
+            none = "no woven ply reports an available path",
+        )
         _capability.value = TransportCapability(roles = roles, availability = availability)
     }
 

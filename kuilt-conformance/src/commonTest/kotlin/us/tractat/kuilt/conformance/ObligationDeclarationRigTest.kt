@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -349,6 +350,8 @@ class ObligationDeclarationRigTest {
 
     /** Weaves a 2-peer [peerMesh] over one [Connection] — the same shape [PeerMeshConformanceTest] uses. */
     private class PeerMeshLoom(private val self: PeerId, private val conn: Connection) : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             peerMesh(
                 selfId = self,

@@ -43,6 +43,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -283,6 +284,8 @@ class FastReconnectRaceTest {
 
         var seed = 1
         fun baseFor(clientId: PeerId) = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 val (serverConn, clientConn) = connectionPair()
                 source.offer(serverConn)

@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.internal.SelfContainingRoster
 import kotlin.time.Duration
 
@@ -68,6 +69,7 @@ public class FakeSeam(
 ) : Seam {
     private val roster = SelfContainingRoster(selfId, initialPeers)
     override val relaysBroadcasts: Boolean get() = false
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val peers: StateFlow<Set<PeerId>> = roster.peers
 
     private val _state = MutableStateFlow(initialState)

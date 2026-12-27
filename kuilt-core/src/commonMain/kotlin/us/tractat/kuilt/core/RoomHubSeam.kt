@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import us.tractat.kuilt.core.internal.StaticUnknownCapability
 import kotlin.time.Duration
 
 /**
@@ -253,6 +254,7 @@ public class RoomHubSeam internal constructor(
     // departing spoke, so selfId stays present on any live (non-Torn) roster. #1506.
     private val _peers = MutableStateFlow<Set<PeerId>>(setOf(selfId))
     override val relaysBroadcasts: Boolean get() = false
+    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     // Set by [close], read by [deliver]'s registration block — both under [lock], never apart. NOT a

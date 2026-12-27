@@ -17,6 +17,8 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -424,6 +426,7 @@ private class BudgetedSeam(
 ) : Seam {
     private var budget: Int? = initial
 
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val maxPayloadBytes: Int? get() = budget
 
     /** Moves the published ceiling, as a mesh does when a peer attaches over a tighter transport. */
@@ -446,5 +449,7 @@ private class BudgetedSeam(
 
 /** A [Loom] handing back one fixed [seam], so [MuxClientLoom] has a base to wrap. */
 private class SingleSeamLoom(private val seam: Seam) : Loom {
+    override fun capability(): TransportCapability = testCapability()
+
     override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 }

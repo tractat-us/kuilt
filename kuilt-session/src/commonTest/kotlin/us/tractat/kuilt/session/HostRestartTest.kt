@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -30,6 +31,7 @@ import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -92,6 +94,8 @@ class HostRestartTest {
         var up = HostProcess(this).also { it.open(firstKeys, FIRST_ROOM) }
         var dials = 0
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = up.fabric.clientSeam(PeerId("bob"), Random(++dials))
         }
         val link = MuxClientLoom(base, tag.let { Rendezvous.Existing(it) }, backgroundScope) { tag.sessionName }

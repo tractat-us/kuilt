@@ -20,12 +20,14 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.RoomLock
 import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -263,6 +265,7 @@ private class FlightSeam(
     hostListed: Boolean = true,
 ) : Seam {
     private val _state = MutableStateFlow<SeamState>(SeamState.Torn(CloseReason.Normal))
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val state: StateFlow<SeamState> = _state.asStateFlow()
     private val _peers = MutableStateFlow(if (hostListed) setOf(selfId, hostId) else setOf(selfId))
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()

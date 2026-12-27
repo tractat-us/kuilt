@@ -25,7 +25,9 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -221,6 +223,7 @@ class InMemoryGossipNetwork(ids: Set<PeerId>) {
     private fun isRelay(payload: ByteArray): Boolean = GossipFrame.tryDecode(Swatch(payload)) != null
 
     private inner class MeshSeam(override val selfId: PeerId) : Seam {
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers: StateFlow<Set<PeerId>> = online.asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven).asStateFlow()
         override val incoming: Flow<Swatch> = channels.getValue(selfId).receiveAsFlow()

@@ -108,6 +108,7 @@ public class FlakyLifecycleSeam(
     override val selfId: PeerId get() = delegate.selfId
 
     override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
 
     override val peers: StateFlow<Set<PeerId>> get() = _peers.asStateFlow()
 

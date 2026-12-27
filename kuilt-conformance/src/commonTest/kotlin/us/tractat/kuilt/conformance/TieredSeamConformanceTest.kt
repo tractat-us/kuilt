@@ -12,7 +12,9 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.tieredSeam
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Verifies the `TieredSeam` produced by [tieredSeam] satisfies the shared [SeamConformanceSuite].
@@ -75,8 +77,8 @@ class TieredSeamConformanceTest : SeamConformanceSuite() {
      * but the flag asks whether every peer in `peers` is directly reachable from every other, and
      * across a tier boundary they are not.) By design, not a defect.
      *
-     * `reportsLiveCapability = false`: the union wires no OS path observer, so it inherits the
-     * honest `Unknown` floor — the same position [CompositeConformanceTest] is in (#1712/#1545).
+     * `reportsLiveCapability = false`: neither tier here watches a path, so the union says
+     * `Unknown` — the same position [CompositeConformanceTest] is in (#1712/#1545).
      *
      * `collapsesPeersOnTear = true` is the obligation this whole harness exists to pin: it was
      * `false` in fact (not in declaration — nothing declared it at all) until #1869.
@@ -167,6 +169,8 @@ internal class TieredLoomPair(private val testScope: TestScope?) {
     private val hostWoven = CompletableDeferred<Unit>()
 
     val hostLoom: Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val scope = pumpScope()
             // FIRST weave on each loom ⇒ both mint `peer-1` ⇒ the two tiers are the same node.
@@ -186,6 +190,8 @@ internal class TieredLoomPair(private val testScope: TestScope?) {
     }
 
     val joinerLoom: Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             hostWoven.await()
             return roomLoom.weave(rendezvous)

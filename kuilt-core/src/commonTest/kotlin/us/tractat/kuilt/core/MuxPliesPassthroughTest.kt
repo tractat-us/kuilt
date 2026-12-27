@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -141,5 +142,7 @@ class MuxPliesPassthroughTest {
 
 /** A [Loom] handing back one fixed [seam], so [MuxClientLoom] has a base to wrap. */
 private class FixedSeamLoom(private val seam: Seam) : Loom {
+    override fun capability(): TransportCapability = testCapability()
+
     override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 }

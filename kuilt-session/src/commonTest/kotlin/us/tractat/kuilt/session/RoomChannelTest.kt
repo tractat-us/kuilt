@@ -3,16 +3,20 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -20,6 +24,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -88,6 +93,27 @@ class RoomChannelTest {
             assertEquals(relays, host.channel("data").relaysBroadcasts)
             host.leave()
         }
+    }
+
+    @Test
+    fun `a channel says whether the room's fabric is usable`() = runTest(UnconfinedTestDispatcher()) {
+        val loom = loom()
+        val says = MutableStateFlow(testCapability(availability = FabricAvailability.Available))
+        val fabric = object : Loom by loom {
+            override suspend fun weave(rendezvous: Rendezvous): Seam {
+                val seam = loom.weave(rendezvous)
+                return object : Seam by seam {
+                    override val capability: StateFlow<TransportCapability> = says
+                }
+            }
+        }
+        val host = factory(fabric, backgroundScope)
+            .host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        val channel = host.channel("data")
+        assertEquals(says.value, channel.capability.value)
+        says.value = testCapability(availability = FabricAvailability.Unavailable("radio off"))
+        assertEquals(says.value, channel.capability.value)
+        host.leave()
     }
 
     // ── peers = admitted roster ────────────────────────────────────────────────

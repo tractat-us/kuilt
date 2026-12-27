@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import kotlin.time.Duration
 
 /**
@@ -32,6 +33,7 @@ internal class FilteredSeam(
     private val filteredSender: PeerId,
     private val sharedIncoming: SharedFlow<Swatch>,
 ) : Seam {
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state

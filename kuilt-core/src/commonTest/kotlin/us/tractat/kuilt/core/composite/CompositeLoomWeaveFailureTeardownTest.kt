@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -90,6 +91,8 @@ class CompositeLoomWeaveFailureTeardownTest {
         private val seam: Seam?,
         private val weaveFailure: Throwable? = null,
     ) : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             weaveFailure?.let { throw it }
             return requireNotNull(seam) { "FakeLoom needs a seam or a weaveFailure" }

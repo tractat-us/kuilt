@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.DeviceKeyStore
@@ -40,6 +41,7 @@ import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.hours
@@ -117,6 +119,8 @@ internal fun TestScope.referenceReturnHarness(
         /** [RenewalLosingDevice.loseRenewals] was called while this process ran: its link loses every renewal. */
         val losingRenewals = atomic(false)
         private val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 check(!down.value) { "the reference return rig holds ${peerId.value}'s link down" }
                 val (serverEnd, clientEnd) = connectionPair()

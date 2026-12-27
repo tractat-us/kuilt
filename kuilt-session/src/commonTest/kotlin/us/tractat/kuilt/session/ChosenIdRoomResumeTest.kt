@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -27,6 +28,7 @@ import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -85,6 +87,8 @@ class ChosenIdRoomResumeTest {
 
             var seed = 1L
             val base = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam = fabric.clientSeam(CLIENT, Random(seed++))
             }
             val muxClient = MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope) { rv ->

@@ -1620,6 +1620,9 @@ internal class SeamRoom(
     /** The underlying seam's state — forwarded to channel views. */
     internal val seamState: StateFlow<SeamState> get() = seam.state
 
+    /** What the seam under this room says of itself, for the room's channels. */
+    internal val capability: StateFlow<TransportCapability> get() = seam.capability
+
     /** Channel views keyed by sub-id. Created on demand via [channel]. */
     private val channelViews = mutableMapOf<Short, Seam>()
 
@@ -8037,6 +8040,7 @@ internal class PerPeerSeam(
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
 
     override val incoming: Flow<Swatch>
         get() = rawIncoming.filter { it.sender == targetPeerId }

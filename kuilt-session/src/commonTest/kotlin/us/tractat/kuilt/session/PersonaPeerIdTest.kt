@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
@@ -28,6 +29,7 @@ import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -70,6 +72,8 @@ class PersonaPeerIdTest {
         var seed = 0L
         val base = KeyedIdLoom(
             object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam = fabric.clientSeam(rendezvous.selfId ?: PeerId("bob"), Random(seed++))
             },
         )
@@ -311,6 +315,8 @@ class PersonaPeerIdTest {
         val home = ActAs.Persona(personas.mint(Random(9)), personas)
         val bases = mutableListOf<Pair<PeerId?, Seam>>()
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam =
                 fabric.clientSeam(rendezvous.selfId ?: PeerId("bob"), Random(bases.size.toLong())).also { bases += rendezvous.selfId to it }
         }
@@ -365,6 +371,8 @@ class PersonaPeerIdTest {
         val me = ActAs.Persona(personas.mint(Random(10)), personas)
         val woven = mutableListOf<PeerId?>()
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam =
                 fabric.clientSeam(rendezvous.selfId ?: PeerId("bob"), Random(woven.size.toLong())).also { woven += rendezvous.selfId }
         }
@@ -411,6 +419,8 @@ class PersonaPeerIdTest {
         val me = ActAs.Persona(personas.mint(Random(12)), personas)
         val bases = mutableListOf<PeerId?>()
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam =
                 fabric.clientSeam(rendezvous.selfId ?: PeerId("bob"), Random(bases.size.toLong())).also { bases += rendezvous.selfId }
         }

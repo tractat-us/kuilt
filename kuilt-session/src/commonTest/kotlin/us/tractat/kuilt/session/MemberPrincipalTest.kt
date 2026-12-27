@@ -12,6 +12,8 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -35,6 +37,8 @@ class MemberPrincipalTest {
         // mirroring how a server loom attaches the authenticated call principal to
         // the connection. No out-of-band map: the principal rides the connection.
         val attestingLoom = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 val seam = mesh.weave(rendezvous)
                 return if (rendezvous is Rendezvous.New) seam.withPrincipal(principal) else seam

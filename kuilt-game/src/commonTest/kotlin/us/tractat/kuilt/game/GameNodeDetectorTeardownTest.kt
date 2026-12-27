@@ -16,8 +16,10 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
@@ -36,6 +38,7 @@ class GameNodeDetectorTeardownTest {
 
     /** A minimal heartbeat seam: the target peer is present in [peers]; sends are no-ops. */
     private class FakeHeartbeatSeam(self: PeerId, target: PeerId) : Seam {
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = self
         override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(self, target))
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven)

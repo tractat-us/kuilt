@@ -1,5 +1,6 @@
 package us.tractat.kuilt.conformance
 
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
@@ -139,6 +140,7 @@ class FlushFixtureRigTest {
     }
 
     private class UnawareSeam(private val inner: Seam) : Seam {
+        override val capability: StateFlow<TransportCapability> get() = inner.capability
         override val selfId get() = inner.selfId
         override val peers get() = inner.peers
         override val state get() = inner.state

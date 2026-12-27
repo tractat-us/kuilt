@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.PersonaStore
@@ -28,6 +29,7 @@ import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.election.ElectionOutcome
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -212,6 +214,8 @@ class ActAsTest {
         // `electLobby` weaves `New` on every peer, which a flat InMemoryLoom refuses twice, so the
         // second lobby's loom weaves `Existing` in its place.
         val joinsExisting = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = loom.weave(Rendezvous.Existing(InMemoryTag("elect")))
         }
         val choices = made.map { CountingActAs(it) }
@@ -331,6 +335,8 @@ class ActAsTest {
     private class CountingLoom(private val inner: Loom) : Loom {
         var weaves = 0
             private set
+
+        override fun capability(): TransportCapability = inner.capability()
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             weaves++

@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.time.Duration
 
@@ -53,6 +54,7 @@ class CompositeAnnounceCloseRaceTest {
     }
 
     private class TornOnBroadcastSeam : Seam {
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("torn-self")
         override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("other"))).asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()

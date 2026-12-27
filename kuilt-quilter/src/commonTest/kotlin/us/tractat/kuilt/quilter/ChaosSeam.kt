@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import kotlin.random.Random
 import kotlin.time.Duration
 
@@ -74,6 +75,7 @@ internal class ChaosSeam(
     private val random = Random(seed)
     private val incomingRelay = MutableSharedFlow<Swatch>(extraBufferCapacity = Int.MAX_VALUE)
 
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state

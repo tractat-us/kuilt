@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.FlushOutcome
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -29,6 +30,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.RejectCode
@@ -42,6 +44,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.test.testCapabilityFlow
 
 /**
  * A never-admitted joiner ends once (review of #3697). A refusal fails its admission, and a
@@ -152,6 +155,7 @@ class SupersededAfterAdmissionFailureTest {
         val closing = MutableStateFlow(false)
         val closed: Boolean get() = closing.value
 
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers = MutableStateFlow(setOf(selfId, host))
         override val state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val incoming = flow {

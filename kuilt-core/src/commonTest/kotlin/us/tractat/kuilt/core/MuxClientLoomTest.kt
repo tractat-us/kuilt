@@ -24,6 +24,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -40,6 +42,8 @@ class MuxClientLoomTest {
     private class CountingLoom(private val delegate: Loom) : Loom {
         var weaveCount: Int = 0
             private set
+
+        override fun capability(): TransportCapability = delegate.capability()
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             weaveCount++
@@ -331,9 +335,9 @@ class MuxClientLoomTest {
 
     /**
      * A muxed channel rides the base fabric's medium, so the base's verdict *is* this loom's
-     * verdict. Inheriting [Loom]'s confident roleless `Available` default would overwrite a
-     * correctly-established one — a base that knows its dylib will not load reports
-     * [FabricAvailability.Unavailable], and wrapping it must not launder that into `Available`.
+     * verdict. One of its own would overwrite a correctly-established one — a base that knows its
+     * dylib will not load reports [FabricAvailability.Unavailable], and wrapping it must not
+     * launder that into `Available`.
      */
     @Test
     fun `capability forwards the base Loom's established verdict`() =
@@ -392,6 +396,8 @@ class MuxClientLoomTest {
     /** A base [Loom] that hands out a scripted sequence of [ScriptedSeam]s, one per [weave]. */
     private class ScriptedLoom(private val seams: List<Seam>) : Loom {
         private var next = 0
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam = seams[next++]
     }
 
@@ -399,6 +405,7 @@ class MuxClientLoomTest {
     private class ScriptedSeam(override val selfId: PeerId) : Seam {
         val peersFlow: MutableStateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
         val stateFlow: MutableStateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers: StateFlow<Set<PeerId>> get() = peersFlow
         override val state: StateFlow<SeamState> get() = stateFlow
         override val incoming: Flow<Swatch> = MutableSharedFlow()

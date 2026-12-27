@@ -24,9 +24,9 @@ import us.tractat.kuilt.core.TransportCapability
  */
 public class FakeLoom : Loom {
     /**
-     * [FabricAvailability.Available] is a **fact** here, not the guess `Loom.capability()`'s floor
-     * exists to refuse (#1746): [weave] constructs a [FakeSeam] in process and can never fail for
-     * a fabric reason — there is no socket, no permission and no radio to establish anything about.
+     * [FabricAvailability.Available] is a **fact** here, not a guess (#1746): [weave] constructs a
+     * [FakeSeam] in process and can never fail for a fabric reason — there is no socket, no
+     * permission and no radio to establish anything about.
      */
     override fun capability(): TransportCapability =
         TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)

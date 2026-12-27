@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.websocket.KtorMeshClientLoom
 import kotlin.random.Random
@@ -44,6 +45,9 @@ class RelaySpokeLoom(
     private val random: Random = Random.Default,
     private val clock: () -> Instant = { Clock.System.now() },
 ) : Loom {
+    override fun capability(): TransportCapability =
+        KtorMeshClientLoom(httpClient, selfPeerId = PeerId(peerName)).capability()
+
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val spoke = KtorMeshClientLoom(
             httpClient = httpClient,

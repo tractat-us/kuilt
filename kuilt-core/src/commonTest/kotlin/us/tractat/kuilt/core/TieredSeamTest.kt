@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -415,6 +416,7 @@ class TieredSeamTest {
         initialPeers: Set<PeerId>,
     ) : Seam {
         private val _peers = MutableStateFlow(initialPeers)
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers: StateFlow<Set<PeerId>> = _peers
 
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)

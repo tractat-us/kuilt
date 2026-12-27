@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.Challenge
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -22,6 +23,7 @@ import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -80,6 +82,8 @@ class SeamRoomMuxSubscriptionTest {
         val muxScope = CoroutineScope(backgroundScope.coroutineContext + muxScheduler + StandardTestDispatcher(muxScheduler))
         val rendezvous = Rendezvous.Existing(InMemoryTag("lobby"))
         val baseLoom = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = base
         }
         val loom = MuxClientLoom(baseLoom, rendezvous, muxScope) { "lobby" }

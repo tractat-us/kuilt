@@ -21,9 +21,11 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -44,6 +46,8 @@ class CompositeErrorGuardTest {
         var attempts = 0
         try {
             rig.desired.value += PlyId("bad") to object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     attempts++
                     throw error
@@ -131,6 +135,8 @@ class CompositeErrorGuardTest {
         }
         try {
             rig.desired.value += PlyId("orphan") to object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     suspendCoroutine<Unit> { parked = it }
                     return ply
@@ -246,6 +252,8 @@ class CompositeErrorGuardTest {
     private class GuardError : Error("fatal consumer failure")
 
     private class OneSeamLoom(private val seam: Seam) : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
     }
 

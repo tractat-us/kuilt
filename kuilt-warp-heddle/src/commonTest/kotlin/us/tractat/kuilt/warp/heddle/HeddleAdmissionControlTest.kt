@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.heddle.AttachmentId
 import us.tractat.kuilt.heddle.AttachmentRecord
@@ -455,6 +456,7 @@ class HeddleAdmissionControlTest {
     private class CountingSeam(private val delegate: Seam) : Seam {
         private val lock = reentrantLock()
         private val counts = HashMap<Byte, Int>()
+        override val capability: StateFlow<TransportCapability> get() = delegate.capability
         override val selfId: PeerId get() = delegate.selfId
         override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
         override val state: StateFlow<SeamState> get() = delegate.state

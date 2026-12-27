@@ -116,6 +116,8 @@ public class DelayedWovenSeam internal constructor(
     // `Torn` is the sole other write and sits behind the `closed.compareAndSet` close-once latch.
     private val _state = MutableStateFlow<SeamState>(SeamState.Weaving)
     override val relaysBroadcasts: Boolean get() = false
+    override val capability: StateFlow<TransportCapability> =
+        MutableStateFlow(TransportCapability(emptySet(), FabricAvailability.Unknown("an in-memory seam watches no path")))
     override val state: StateFlow<SeamState> = _state.asStateFlow()
 
     override val peers: StateFlow<Set<PeerId>> = loom.peers

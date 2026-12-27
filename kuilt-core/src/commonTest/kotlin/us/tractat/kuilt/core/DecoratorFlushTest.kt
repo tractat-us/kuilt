@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -132,6 +133,8 @@ class DecoratorFlushTest {
     /** An in-memory fabric whose seams answer a flush with [answer], and pass on what it throws. */
     private class Flushing(private val answer: suspend () -> FlushOutcome) : Loom {
         private val inner = InMemoryLoom()
+
+        override fun capability(): TransportCapability = testCapability()
 
         override suspend fun weave(rendezvous: Rendezvous): Seam = FlushingSeam(inner.weave(rendezvous), answer)
     }

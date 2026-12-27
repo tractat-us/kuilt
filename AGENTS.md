@@ -135,11 +135,12 @@ type names reached review this way. Grep a symbol before you put it in a row.
 
 ## The contract (one-paragraph orientation)
 
-`Loom` is a factory: `weave(Rendezvous): Seam` is the single abstract method —
+`Loom` is a factory: `weave(Rendezvous): Seam` makes every session —
 pass `Rendezvous.New(pattern)` to host a session or `Rendezvous.Existing(tag)` to
 join one. Convenience wrappers `host(Pattern)` and `join(Tag)` delegate to `weave`.
-`availability(): FabricAvailability` reports whether the fabric is usable on this
-runtime. `Seam` is one peer's *symmetric* view of a multi-peer session — there is
+`capability()` says what the fabric is, and `availability()`, derived from it,
+whether it is usable on this runtime. Every `Loom` and `Seam` must give its
+`capability`; neither has a default. `Seam` is one peer's *symmetric* view of a multi-peer session — there is
 no client/server split at this layer; a 2-peer WebSocket connection is just the
 degenerate `peers.size == 2` case. `Swatch` is the opaque, binary-only frame.
 `incoming: Flow<Swatch>` is **single-collection** — collect it once per `Seam`;

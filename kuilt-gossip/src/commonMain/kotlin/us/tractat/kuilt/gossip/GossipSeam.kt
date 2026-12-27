@@ -27,6 +27,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushWithin
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -248,6 +249,8 @@ public class GossipSeam(
         get() = (base as? PrincipalRoster)?.attestedPrincipals ?: EMPTY_ROSTER
 
     override val state: StateFlow<SeamState> get() = base.state
+
+    override val capability: StateFlow<TransportCapability> get() = base.capability
 
     /**
      * The base's budget less the relay header this overlay adds (#2058).

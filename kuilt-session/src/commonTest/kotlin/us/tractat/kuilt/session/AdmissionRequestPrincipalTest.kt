@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -36,6 +37,7 @@ import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -74,6 +76,8 @@ class AdmissionRequestPrincipalTest {
 
     /** A loom whose hosted connections are attested as [principal], as a server loom's are. */
     private fun attesting(mesh: InMemoryLoom, principal: Principal): Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val seam = mesh.weave(rendezvous)
             return if (rendezvous is Rendezvous.New) seam.withPrincipal(principal) else seam
@@ -159,6 +163,8 @@ class AdmissionRequestPrincipalTest {
             val fabric = InMemoryRoomFabric(backgroundScope, dispatcher, random = Random(42L))
             val hub = CompletableDeferred<Seam>()
             val capturing = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam =
                     fabric.serverLoom.weave(rendezvous).also { hub.complete(it) }
             }
@@ -193,6 +199,8 @@ class AdmissionRequestPrincipalTest {
             val adaLink = fabric.clientSeam(joiner, Random(1L), principal = ADA)
             val adaChannel = NamedMux(adaLink, backgroundScope).channel("room")
             val adaLoom = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam = adaChannel
             }
             backgroundScope.launch {
