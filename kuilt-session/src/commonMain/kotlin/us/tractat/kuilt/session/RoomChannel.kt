@@ -229,11 +229,7 @@ internal class RoomChannelSeam(
         try {
             room.sendChannelTo(peer, subId, payload)
         } catch (tooLarge: PayloadTooLarge) {
-            throw PayloadTooLarge(
-                payloadBytes = payload.size,
-                budgetBytes = (tooLarge.budgetBytes - RoomChannel.HEADER_BYTES).coerceAtLeast(0),
-                reservedBytes = tooLarge.reservedBytes + RoomChannel.HEADER_BYTES,
-            )
+            throw tooLarge.lessFraming(RoomChannel.HEADER_BYTES)
         }
     }
 

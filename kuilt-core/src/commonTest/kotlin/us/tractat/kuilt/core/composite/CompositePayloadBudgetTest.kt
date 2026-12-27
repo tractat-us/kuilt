@@ -11,8 +11,10 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
@@ -23,6 +25,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -243,6 +246,64 @@ class CompositePayloadBudgetTest {
         seam.close()
     }
 
+    /** The ply's own number counts the envelope, which the caller never sees. */
+    @Test
+    fun aRefusalForSizeIsInTheCompositesNumbers() = runTest {
+        val (host, joiner) = compositePairOver(PlyId("only") to NARROW_BUDGET, dispatcher = UnconfinedTestDispatcher(testScheduler))
+        val budget = checkNotNull(host.maxPayloadBytes)
+
+        host.sendTo(joiner.selfId, ByteArray(budget))
+        val refusal = assertFailsWith<PayloadTooLarge> { host.sendTo(joiner.selfId, ByteArray(budget + 1)) }
+
+        assertAll(
+            { assertEquals(budget, refusal.budgetBytes, "the budget the composite publishes, not its ply's") },
+            { assertEquals(budget + 1, refusal.payloadBytes, "the caller's payload, without the envelope") },
+            { assertEquals(NARROW_BUDGET, refusal.budgetBytes + refusal.reservedBytes, "the two still add up to the ply's limit") },
+        )
+        host.close()
+        joiner.close()
+    }
+
+    /** The budget is the tightest ply's, but one ply that takes the frame is enough, and only the roomiest says when none will. */
+    @Test
+    fun aPayloadOverTheTightestPlyStillGoesByARoomierOne() = runTest {
+        val failures = mutableListOf<PlyReconcileException>()
+        val (host, joiner) = compositePairOver(
+            PlyId("roomy") to WIDE_BUDGET,
+            PlyId("cramped") to NARROW_BUDGET,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            onPlyFailure = { failures += it },
+        )
+        val roomiest = WIDE_BUDGET - envelopeBytes()
+
+        host.sendTo(joiner.selfId, ByteArray(roomiest))
+        val received = joiner.incoming.first()
+        val refusal = assertFailsWith<PayloadTooLarge> { host.sendTo(joiner.selfId, ByteArray(roomiest + 1)) }
+
+        assertAll(
+            { assertEquals(roomiest, received.payloadSize, "carried whole by the roomier ply") },
+            { assertEquals(roomiest, refusal.budgetBytes, "what this send would have accepted, by the roomiest ply that refused it") },
+            { assertEquals(emptyList(), failures, "a ply that has less room has not failed") },
+        )
+        host.close()
+        joiner.close()
+    }
+
+    /** Two composites on the same plies, once each lists the other. */
+    private suspend fun compositePairOver(
+        vararg plies: Pair<PlyId, Int?>,
+        dispatcher: kotlin.coroutines.CoroutineContext,
+        onPlyFailure: (PlyReconcileException) -> Unit = {},
+    ): Pair<Seam, Seam> {
+        val shared = plies.map { (id, budget) -> Triple(id, budget, InMemoryLoom()) }
+        fun loom() = CompositeLoom(shared.map { (id, budget, loom) -> id to (BudgetedLoom(loom, budget) as Loom) }, dispatcher = dispatcher, onPlyFailure = onPlyFailure)
+        val host = loom().host(Pattern("host"))
+        val joiner = loom().join(InMemoryTag("joiner"))
+        host.peers.first { joiner.selfId in it }
+        joiner.peers.first { host.selfId in it }
+        return host to joiner
+    }
+
     private suspend fun compositeOver(
         vararg plies: Pair<PlyId, Int?>,
         dispatcher: kotlin.coroutines.CoroutineContext,
@@ -282,7 +343,7 @@ private class BudgetedLoom(private val delegate: Loom, private val budget: Int?)
 }
 
 /**
- * A ply seam that publishes [maxPayloadBytes] and is otherwise its [delegate].
+ * A ply seam that publishes [maxPayloadBytes], refuses an addressed send over it, and is otherwise its [delegate].
  *
  * Deliberately local: [InMemoryLoom]'s seam correctly names no ceiling, and against a wholly
  * unknown ply set a composite that folds and one that gives up publish the identical `null`.
@@ -300,7 +361,11 @@ private class BudgetedPly(
 
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
 
-    override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+        val budget = maxPayloadBytes
+        if (budget != null && payload.size > budget) throw PayloadTooLarge(payload.size, budget, reservedBytes = 0)
+        delegate.sendTo(peer, payload)
+    }
 
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 

@@ -34,9 +34,9 @@ import kotlin.time.Duration
  * - [sendTo] of a payload over [maxPayloadBytes]: throws [PayloadTooLarge]; [broadcast] instead
  *   drops it (best-effort, as above). An obligation on an implementation that *publishes* a budget
  *   — a seam reporting `null` owes nothing here — and one every in-tree **fabric** seam that
- *   publishes one meets (#2069). The **decorators** do not: since #2058 they publish a derived
- *   budget without pre-checking it, so a payload above a decorator's number but within the wrapped
- *   seam's is delivered rather than refused (#2642). See [maxPayloadBytes].
+ *   publishes one meets (#2069). A **decorator** passes on the refusal of the seam it wraps, in its own
+ *   numbers, so a payload above its number that the addressed link takes is delivered (#2642). See
+ *   [maxPayloadBytes].
  *   Note it is the one refusal that does **not** depend on the seam's state — a `Woven` seam
  *   raises it — so a caller catching only [PeerNotConnected] does not cover addressed sends on a
  *   seam that publishes a budget.
@@ -148,14 +148,19 @@ public interface Seam {
      * [PayloadTooLarge] rather than letting a fabric-level error out, subject to each method's own
      * contract: [sendTo] is addressed and reports, [broadcast] is best-effort and drops.
      *
+     * **A decorator does not check its own number. It passes the refusal from below on, in its caller's
+     * terms**, with [PayloadTooLarge.lessFraming] (#2642). The published number is the least that any route
+     * carries, so checking it here would refuse a payload that the addressed peer's link takes. So a
+     * payload over [maxPayloadBytes] may still be carried. If it is refused, the refusal names what this
+     * send would have accepted, which is never less than the published number.
+     *
      * ## Publishing IS enforcing, and the check is per link (#2069)
      *
      * The in-tree fabric seams pre-check every send. They check the **connection's**
      * [us.tractat.kuilt.core.fabric.LinkTraits.sends], not this value: a link's ceiling is
      * fixed for the life of the link, whereas this aggregate moves, so checking here would leave a
      * check-then-send window a tightening could slip through — and on a mesh it would refuse a
-     * payload the addressed link could carry. A decorator with no connection under it has no such
-     * alternative and checks this value; the difference is what it can see, not what it owes.
+     * payload the addressed link could carry.
      *
      * What that replaced is worth stating, because it is the failure mode a *published-but-unchecked*
      * budget produces anywhere: `LinkSeam.sendTo` enqueued and returned *success*, and its write loop
@@ -165,17 +170,6 @@ public interface Seam {
      * Publishing a number nothing checks is worse than publishing none.
      *
      * The TCK now holds every fabric that publishes a number to it at both edges.
-     *
-     * #2058 closed the *publishing* half for the decorators — a mux channel view, `TieredSeam`, a
-     * `CompositeSeam`, `RoomHubSeam`, a gossip overlay and its per-peer view all derive a number
-     * from what they wrap instead of reporting `null`. The **enforcing** half stays open under
-     * #2642: none of them pre-checks against its own value, so an over-budget send is still refused
-     * — by the seam underneath, against *its* budget — and the [PayloadTooLarge] a caller sees names
-     * a number larger than the decorator published, by exactly the framing the decorator reserved.
-     * That is a milder failure than the one this section describes (the refusal is synchronous and
-     * the send never reported success), and it errs toward refusing less than promised rather than
-     * more, but it is not the contract. `RoomHubSeam` meets it: its refusal is the link's, in the room's
-     * own numbers (#4523).
      *
      * `NwSeam` is where the distinction was drawn, and it is worth keeping. It enforced a 16 MiB
      * ceiling and refused above it while publishing nothing — deliberately, because publishing is a

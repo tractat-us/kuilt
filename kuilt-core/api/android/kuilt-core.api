@@ -320,6 +320,7 @@ public final class us/tractat/kuilt/core/PayloadTooLarge : java/lang/IllegalArgu
 	public final fun getBudgetBytes ()I
 	public final fun getPayloadBytes ()I
 	public final fun getReservedBytes ()I
+	public final fun lessFraming (I)Lus/tractat/kuilt/core/PayloadTooLarge;
 }
 
 public final class us/tractat/kuilt/core/PeerId {

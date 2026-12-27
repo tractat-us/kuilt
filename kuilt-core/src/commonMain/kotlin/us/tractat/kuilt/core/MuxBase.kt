@@ -587,6 +587,8 @@ internal class MuxBase<K>(
             try {
                 sendPreamble()
                 delegate.sendTo(basePeerOf(peer), framing.wrap(payload))
+            } catch (tooLarge: PayloadTooLarge) {
+                throw tooLarge.lessFraming(framing.overheadBytes)
             } finally {
                 latchIfBaseTorn()
             }

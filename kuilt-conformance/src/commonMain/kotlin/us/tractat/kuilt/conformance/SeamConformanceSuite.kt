@@ -3190,9 +3190,7 @@ public abstract class SeamConformanceSuite {
      * the joiner *does* publish) named every harness that reaches these arms — `TcpConformanceTest`
      * (16777215 B), `NwConformanceTest` (jvm and macosArm64), `NwBridgeLoopbackConformanceTest` and
      * `NwLoopbackConformanceTest` (16777216 B) — and the complementary probe (red when the host
-     * publishes and the joiner does not) reddened **nothing**, so no in-tree fabric is asymmetric. One
-     * harness is, on purpose: `MuxServerLoomConformanceTest` limits only the hub's end, so its joiner arms
-     * check nothing until #2642, and its KDoc says so. Widening the accountability hook to both ends is its own
+     * publishes and the joiner does not) reddened **nothing**, so no in-tree fabric is asymmetric. Widening the accountability hook to both ends is its own
      * change; asserting symmetry here would make this row depend on a contract claim `Seam` does not
      * make, which is the prescription #2601's terminal-state slice refused.
      *

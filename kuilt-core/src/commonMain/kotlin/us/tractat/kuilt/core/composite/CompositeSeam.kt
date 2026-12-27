@@ -33,6 +33,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.PlyId
@@ -1313,7 +1314,8 @@ internal class CompositeSeam(
      * taken yet, and the writer goes on with the next.
      *
      * A ply that refuses a frame for a peer it still lists breaks what `Seam.peers` promises, and is reported, once for
-     * each run of refusals on the link. A ply that has lost its peer, or is torn, is not: another ply may carry the frame,
+     * each run of refusals on the link. A frame too large for the ply is not: a roomier one may carry it, and [sendTo] tells
+     * its caller if none does. A ply that has lost its peer, or is torn, is not: another ply may carry the frame,
      * and `peers` says the rest.
      */
     private suspend fun writeTo(id: PlyId, ply: Seam, link: PlyLink) {
@@ -1327,17 +1329,23 @@ internal class CompositeSeam(
                         if (link.awaitWork()) continue else break
                     }
                     var taken = false
+                    var tooLarge: PayloadTooLarge? = null
                     val attempt = launch(start = CoroutineStart.UNDISPATCHED) {
                         val refusal = ply.refusalOf(link.transportId, bytes)
                         taken = refusal == null
-                        if (refusal != null && refusing.isEmpty() && ply.lists(link.transportId)) {
-                            raisePlyFailure(id, PlyReconcileException.Phase.SEND, refusal)
+                        tooLarge = refusal as? PayloadTooLarge
+                        if (refusal == null) {
+                            refusing -= bytes[0]
+                        } else if (tooLarge == null) {
+                            if (refusing.isEmpty() && ply.lists(link.transportId)) {
+                                raisePlyFailure(id, PlyReconcileException.Phase.SEND, refusal)
+                            }
+                            refusing += bytes[0]
                         }
-                        if (refusal == null) refusing -= bytes[0] else refusing += bytes[0]
                     }
                     locked { link.underWay(attempt, it) }
                     attempt.join()
-                    locked { link.finished(taken, it) }
+                    locked { link.finished(taken, it, tooLarge) }
                 }
             }
         } finally {
@@ -1388,7 +1396,8 @@ internal class CompositeSeam(
 
     /**
      * Send to [peer] on every link that reaches it, as a [broadcast] does. Returns once one ply has taken the frame, and
-     * throws [PeerNotConnected] once every one of them has refused it (#542).
+     * throws [PeerNotConnected] once every one of them has refused it (#542), or [PayloadTooLarge] if one of them would
+     * have taken a smaller one.
      *
      * On one ply alone, a broadcast that went by another could overtake the frame by more than the receiver waits for,
      * and the frame was lost (#4518).
@@ -1406,9 +1415,11 @@ internal class CompositeSeam(
         if (copies.isEmpty()) throw PeerNotConnected(peer)
         awaitSettled(call, copies)
         // One recipient, however many links and runs it has.
-        if (copies.first().second.recipient.taken) return
+        val recipient = copies.first().second.recipient
+        if (recipient.taken) return
         // Closing this seam refuses every copy too, and says nothing about the peer.
         check(state.value !is SeamState.Torn) { "seam is Torn" }
+        recipient.tooLarge?.let { throw it.lessFraming(PlyFrame.DATA_HEADER_BYTES) }
         throw PeerNotConnected(peer)
     }
 

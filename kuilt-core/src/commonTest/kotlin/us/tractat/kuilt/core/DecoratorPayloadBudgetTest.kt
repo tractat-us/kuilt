@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.core
 
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +23,7 @@ import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -79,6 +81,30 @@ class DecoratorPayloadBudgetTest {
                 )
             },
         )
+    }
+
+    /** The seam below counts the channel's header as payload. The caller of a view did not send it (#2642). */
+    @Test
+    fun aChannelViewsRefusalForSizeIsInTheViewsNumbers() = runTest(UnconfinedTestDispatcher()) {
+        val (near, far) = connectionPair(maxFrameBytes = BASE_BUDGET)
+        // Each waits for the other's handshake.
+        val nearMesh = async { hubMesh(PeerId("near"), listOf(near), UnconfinedTestDispatcher(testScheduler), Random(1)) }
+        val other = hubMesh(PeerId("far"), listOf(far), UnconfinedTestDispatcher(testScheduler), Random(2))
+        val base = nearMesh.await()
+        base.peers.first { other.selfId in it }
+
+        listOf(MuxSeam(base, backgroundScope).channel(TAG), NamedMux(base, backgroundScope).channel(CHANNEL_NAME)).forEach { view ->
+            val budget = checkNotNull(view.maxPayloadBytes)
+            view.sendTo(other.selfId, ByteArray(budget))
+            val refusal = assertFailsWith<PayloadTooLarge> { view.sendTo(other.selfId, ByteArray(budget + 1)) }
+            assertAll(
+                { assertEquals(budget, refusal.budgetBytes, "the budget the view publishes, not its base's") },
+                { assertEquals(budget + 1, refusal.payloadBytes, "the caller's payload, without the header") },
+                { assertEquals(BASE_BUDGET, refusal.budgetBytes + refusal.reservedBytes, "the two still add up to the link's frame") },
+            )
+        }
+        base.close()
+        other.close()
     }
 
     /**
