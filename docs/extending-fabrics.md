@@ -105,7 +105,7 @@ public fun identified(
     remoteId: PeerId,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Seam = LinkSeam(conn, selfId, remoteId, dispatcher, policy)
+): Seam = LinkSeam(FormedLink.ungreeted(conn, remoteId), selfId, dispatcher, policy)
 ```
 
 **In-band identity** — if peers must negotiate IDs over the wire, use
