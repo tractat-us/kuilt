@@ -1314,7 +1314,8 @@ internal class CompositeSeam(
      * taken yet, and the writer goes on with the next.
      *
      * A ply that refuses a frame for a peer it still lists breaks what `Seam.peers` promises, and is reported, once for
-     * each run of refusals on the link. A ply that has lost its peer, or is torn, is not: another ply may carry the frame,
+     * each run of refusals on the link. A frame too large for the ply is not: a roomier one may carry it, and [sendTo] tells
+     * its caller if none does. A ply that has lost its peer, or is torn, is not: another ply may carry the frame,
      * and `peers` says the rest.
      */
     private suspend fun writeTo(id: PlyId, ply: Seam, link: PlyLink) {
@@ -1333,10 +1334,14 @@ internal class CompositeSeam(
                         val refusal = ply.refusalOf(link.transportId, bytes)
                         taken = refusal == null
                         tooLarge = refusal as? PayloadTooLarge
-                        if (refusal != null && refusing.isEmpty() && ply.lists(link.transportId)) {
-                            raisePlyFailure(id, PlyReconcileException.Phase.SEND, refusal)
+                        if (refusal == null) {
+                            refusing -= bytes[0]
+                        } else if (tooLarge == null) {
+                            if (refusing.isEmpty() && ply.lists(link.transportId)) {
+                                raisePlyFailure(id, PlyReconcileException.Phase.SEND, refusal)
+                            }
+                            refusing += bytes[0]
                         }
-                        if (refusal == null) refusing -= bytes[0] else refusing += bytes[0]
                     }
                     locked { link.underWay(attempt, it) }
                     attempt.join()

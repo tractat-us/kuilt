@@ -267,10 +267,12 @@ class CompositePayloadBudgetTest {
     /** The budget is the tightest ply's, but one ply that takes the frame is enough, and only the roomiest says when none will. */
     @Test
     fun aPayloadOverTheTightestPlyStillGoesByARoomierOne() = runTest {
+        val failures = mutableListOf<PlyReconcileException>()
         val (host, joiner) = compositePairOver(
             PlyId("roomy") to WIDE_BUDGET,
             PlyId("cramped") to NARROW_BUDGET,
             dispatcher = UnconfinedTestDispatcher(testScheduler),
+            onPlyFailure = { failures += it },
         )
         val roomiest = WIDE_BUDGET - envelopeBytes()
 
@@ -281,6 +283,7 @@ class CompositePayloadBudgetTest {
         assertAll(
             { assertEquals(roomiest, received.payloadSize, "carried whole by the roomier ply") },
             { assertEquals(roomiest, refusal.budgetBytes, "what this send would have accepted, by the roomiest ply that refused it") },
+            { assertEquals(emptyList(), failures, "a ply that has less room has not failed") },
         )
         host.close()
         joiner.close()
@@ -290,9 +293,10 @@ class CompositePayloadBudgetTest {
     private suspend fun compositePairOver(
         vararg plies: Pair<PlyId, Int?>,
         dispatcher: kotlin.coroutines.CoroutineContext,
+        onPlyFailure: (PlyReconcileException) -> Unit = {},
     ): Pair<Seam, Seam> {
         val shared = plies.map { (id, budget) -> Triple(id, budget, InMemoryLoom()) }
-        fun loom() = CompositeLoom(shared.map { (id, budget, loom) -> id to (BudgetedLoom(loom, budget) as Loom) }, dispatcher = dispatcher)
+        fun loom() = CompositeLoom(shared.map { (id, budget, loom) -> id to (BudgetedLoom(loom, budget) as Loom) }, dispatcher = dispatcher, onPlyFailure = onPlyFailure)
         val host = loom().host(Pattern("host"))
         val joiner = loom().join(InMemoryTag("joiner"))
         host.peers.first { joiner.selfId in it }

@@ -12,6 +12,10 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.core.PayloadTooLarge
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.TransportCapability
@@ -469,6 +473,32 @@ class FaultySeamTest {
                 { assertEquals(listOf(20, 1, 2), atSam, "sam gets both broadcasts and its own frame, permuted") },
                 { assertEquals(3L, hub.framesDelayed, "three frames sat in the window before the fourth filled it") },
                 { assertEquals(4L, hub.framesDelivered) },
+            )
+        }
+
+    /** A held `sendTo` frame that the seam underneath finds too large is dropped, and the flush carries on (#2642). */
+    @Test
+    fun `ReorderWindow drops a held sendTo that is too large — and still flushes the rest`() =
+        runTest {
+            val loom = InMemoryLoom()
+            val under = loom.host(Pattern("Hub"))
+            val alex = loom.join(InMemoryTag("Hub"))
+            val oneByteOnly = object : Seam by under {
+                override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+                    if (payload.size > 1) throw PayloadTooLarge(payload.size, budgetBytes = 1, reservedBytes = 0)
+                    under.sendTo(peer, payload)
+                }
+            }
+            val hub = FaultySeam(oneByteOnly, backgroundScope)
+            hub.setFaultProfile(FaultProfile.ReorderWindow(windowSize = 2, seed = 9L, direction = Direction.Outbound))
+
+            hub.sendTo(alex.selfId, ByteArray(2))
+            val escaped = runCatchingCancellable { hub.broadcast(byteArrayOf(1)) }.exceptionOrNull()
+
+            assertAll(
+                { assertEquals(null, escaped, "the broadcast that filled the window must not throw") },
+                { assertEquals(1L, hub.framesDropped, "the frame that is too large is dropped") },
+                { assertEquals(1L, hub.framesDelivered, "the broadcast still goes") },
             )
         }
 

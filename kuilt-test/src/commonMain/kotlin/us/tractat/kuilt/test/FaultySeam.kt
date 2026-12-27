@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
@@ -257,6 +258,10 @@ public class FaultySeam(
         try {
             send(held.route, held.payload)
         } catch (_: PeerNotConnected) {
+            _framesDropped.incrementAndGet()
+            return
+        } catch (_: PayloadTooLarge) {
+            // Its own call returned when it was held, and this one may be a send of something else.
             _framesDropped.incrementAndGet()
             return
         }
