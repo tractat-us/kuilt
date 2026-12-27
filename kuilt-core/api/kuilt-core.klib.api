@@ -41,6 +41,18 @@ final enum class us.tractat.kuilt.core/PumpVerdict : kotlin/Enum<us.tractat.kuil
     final fun values(): kotlin/Array<us.tractat.kuilt.core/PumpVerdict> // us.tractat.kuilt.core/PumpVerdict.values|values#static(){}[0]
 }
 
+final enum class us.tractat.kuilt.core/Reach : kotlin/Enum<us.tractat.kuilt.core/Reach> { // us.tractat.kuilt.core/Reach|null[0]
+    enum entry DIRECT // us.tractat.kuilt.core/Reach.DIRECT|null[0]
+    enum entry FLOODED // us.tractat.kuilt.core/Reach.FLOODED|null[0]
+    enum entry ROUTED // us.tractat.kuilt.core/Reach.ROUTED|null[0]
+
+    final val entries // us.tractat.kuilt.core/Reach.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.core/Reach> // us.tractat.kuilt.core/Reach.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.core/Reach // us.tractat.kuilt.core/Reach.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.core/Reach> // us.tractat.kuilt.core/Reach.values|values#static(){}[0]
+}
+
 abstract fun interface us.tractat.kuilt.core.fabric/LinkAdmission { // us.tractat.kuilt.core.fabric/LinkAdmission|null[0]
     abstract suspend fun admit(us.tractat.kuilt.core/Principal?, us.tractat.kuilt.core/PeerId): kotlin/Boolean // us.tractat.kuilt.core.fabric/LinkAdmission.admit|admit(us.tractat.kuilt.core.Principal?;us.tractat.kuilt.core.PeerId){}[0]
 
@@ -136,8 +148,6 @@ abstract interface us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core/Seam|nu
         open fun <get-maxPayloadBytes>(): kotlin/Int? // us.tractat.kuilt.core/Seam.maxPayloadBytes.<get-maxPayloadBytes>|<get-maxPayloadBytes>(){}[0]
     open val plies // us.tractat.kuilt.core/Seam.plies|{}plies[0]
         open fun <get-plies>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.core/PlyId, us.tractat.kuilt.core/SeamState>> // us.tractat.kuilt.core/Seam.plies.<get-plies>|<get-plies>(){}[0]
-    open val relaysBroadcasts // us.tractat.kuilt.core/Seam.relaysBroadcasts|{}relaysBroadcasts[0]
-        open fun <get-relaysBroadcasts>(): kotlin/Boolean // us.tractat.kuilt.core/Seam.relaysBroadcasts.<get-relaysBroadcasts>|<get-relaysBroadcasts>(){}[0]
 
     abstract suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.core/Seam.broadcast|broadcast(kotlin.ByteArray){}[0]
     abstract suspend fun close(us.tractat.kuilt.core/CloseReason = ...) // us.tractat.kuilt.core/Seam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
@@ -176,6 +186,9 @@ sealed interface us.tractat.kuilt.core.fabric/Claim { // us.tractat.kuilt.core.f
 }
 
 sealed interface us.tractat.kuilt.core.fabric/Flush { // us.tractat.kuilt.core.fabric/Flush|null[0]
+    open val claim // us.tractat.kuilt.core.fabric/Flush.claim|{}claim[0]
+        open fun <get-claim>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core.fabric/Flush.claim.<get-claim>|<get-claim>(){}[0]
+
     final class Confirms : us.tractat.kuilt.core.fabric/Flush { // us.tractat.kuilt.core.fabric/Flush.Confirms|null[0]
         constructor <init>(kotlin.coroutines/SuspendFunction1<kotlin.time/Duration, us.tractat.kuilt.core/FlushOutcome>) // us.tractat.kuilt.core.fabric/Flush.Confirms.<init>|<init>(kotlin.coroutines.SuspendFunction1<kotlin.time.Duration,us.tractat.kuilt.core.FlushOutcome>){}[0]
 
@@ -297,6 +310,9 @@ sealed interface us.tractat.kuilt.core.fabric/MeshDisplacement { // us.tractat.k
 }
 
 sealed interface us.tractat.kuilt.core.fabric/Path { // us.tractat.kuilt.core.fabric/Path|null[0]
+    open val claim // us.tractat.kuilt.core.fabric/Path.claim|{}claim[0]
+        open fun <get-claim>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core.fabric/Path.claim.<get-claim>|<get-claim>(){}[0]
+
     final class No : us.tractat.kuilt.core.fabric/Path { // us.tractat.kuilt.core.fabric/Path.No|null[0]
         constructor <init>(kotlin/String) // us.tractat.kuilt.core.fabric/Path.No.<init>|<init>(kotlin.String){}[0]
 
@@ -939,8 +955,6 @@ final class us.tractat.kuilt.core/RoomHubSeam : us.tractat.kuilt.core/PrincipalR
         final fun <get-maxPayloadBytes>(): kotlin/Int? // us.tractat.kuilt.core/RoomHubSeam.maxPayloadBytes.<get-maxPayloadBytes>|<get-maxPayloadBytes>(){}[0]
     final val peers // us.tractat.kuilt.core/RoomHubSeam.peers|{}peers[0]
         final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core/RoomHubSeam.peers.<get-peers>|<get-peers>(){}[0]
-    final val relaysBroadcasts // us.tractat.kuilt.core/RoomHubSeam.relaysBroadcasts|{}relaysBroadcasts[0]
-        final fun <get-relaysBroadcasts>(): kotlin/Boolean // us.tractat.kuilt.core/RoomHubSeam.relaysBroadcasts.<get-relaysBroadcasts>|<get-relaysBroadcasts>(){}[0]
     final val selfId // us.tractat.kuilt.core/RoomHubSeam.selfId|{}selfId[0]
         final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/RoomHubSeam.selfId.<get-selfId>|<get-selfId>(){}[0]
     final val state // us.tractat.kuilt.core/RoomHubSeam.state|{}state[0]
@@ -992,24 +1006,36 @@ final class us.tractat.kuilt.core/Swatch { // us.tractat.kuilt.core/Swatch|null[
 }
 
 final class us.tractat.kuilt.core/TransportCapability { // us.tractat.kuilt.core/TransportCapability|null[0]
-    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability){}[0]
-    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core/Reach) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach){}[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core/Reach, kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
 
     final val availability // us.tractat.kuilt.core/TransportCapability.availability|{}availability[0]
         final fun <get-availability>(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/TransportCapability.availability.<get-availability>|<get-availability>(){}[0]
+    final val confirmsFlush // us.tractat.kuilt.core/TransportCapability.confirmsFlush|{}confirmsFlush[0]
+        final fun <get-confirmsFlush>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.confirmsFlush.<get-confirmsFlush>|<get-confirmsFlush>(){}[0]
     final val derivedIdScope // us.tractat.kuilt.core/TransportCapability.derivedIdScope|{}derivedIdScope[0]
         final fun <get-derivedIdScope>(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.derivedIdScope.<get-derivedIdScope>|<get-derivedIdScope>(){}[0]
+    final val encrypted // us.tractat.kuilt.core/TransportCapability.encrypted|{}encrypted[0]
+        final fun <get-encrypted>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.encrypted.<get-encrypted>|<get-encrypted>(){}[0]
     final val keyedPeerIds // us.tractat.kuilt.core/TransportCapability.keyedPeerIds|{}keyedPeerIds[0]
         final fun <get-keyedPeerIds>(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.keyedPeerIds.<get-keyedPeerIds>|<get-keyedPeerIds>(){}[0]
+    final val reach // us.tractat.kuilt.core/TransportCapability.reach|{}reach[0]
+        final fun <get-reach>(): us.tractat.kuilt.core/Reach // us.tractat.kuilt.core/TransportCapability.reach.<get-reach>|<get-reach>(){}[0]
     final val roles // us.tractat.kuilt.core/TransportCapability.roles|{}roles[0]
         final fun <get-roles>(): kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> // us.tractat.kuilt.core/TransportCapability.roles.<get-roles>|<get-roles>(){}[0]
+    final val watchesPath // us.tractat.kuilt.core/TransportCapability.watchesPath|{}watchesPath[0]
+        final fun <get-watchesPath>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.watchesPath.<get-watchesPath>|<get-watchesPath>(){}[0]
 
     final fun component1(): kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> // us.tractat.kuilt.core/TransportCapability.component1|component1(){}[0]
     final fun component2(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/TransportCapability.component2|component2(){}[0]
-    final fun component3(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.component3|component3(){}[0]
-    final fun component4(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.component4|component4(){}[0]
-    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability){}[0]
-    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
+    final fun component3(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.component3|component3(){}[0]
+    final fun component4(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.component4|component4(){}[0]
+    final fun component5(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.component5|component5(){}[0]
+    final fun component6(): us.tractat.kuilt.core/Reach // us.tractat.kuilt.core/TransportCapability.component6|component6(){}[0]
+    final fun component7(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.component7|component7(){}[0]
+    final fun component8(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.component8|component8(){}[0]
+    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core/Reach = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach){}[0]
+    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core/Reach = ..., kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/TransportCapability.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.core/TransportCapability.toString|toString(){}[0]
@@ -1086,6 +1112,7 @@ final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_DRAIN_BOUND // us.tractat.ku
 final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND // us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND|{}DEFAULT_MESH_STALL_BOUND[0]
     final fun <get-DEFAULT_MESH_STALL_BOUND>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND.<get-DEFAULT_MESH_STALL_BOUND>|<get-DEFAULT_MESH_STALL_BOUND>(){}[0]
 
+final fun (kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability>).us.tractat.kuilt.core/mapCapability(kotlin/Function1<us.tractat.kuilt.core/TransportCapability, us.tractat.kuilt.core/TransportCapability>): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.core/mapCapability|mapCapability@kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.core.TransportCapability>(kotlin.Function1<us.tractat.kuilt.core.TransportCapability,us.tractat.kuilt.core.TransportCapability>){}[0]
 final fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.core.fabric/acceptPump(us.tractat.kuilt.core.fabric/ConnectionSource, kotlin.time/Duration, kotlin/Function1<kotlin/Throwable, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.core.fabric/Connection, kotlin/Unit>): kotlinx.coroutines/Job // us.tractat.kuilt.core.fabric/acceptPump|acceptPump@kotlinx.coroutines.CoroutineScope(us.tractat.kuilt.core.fabric.ConnectionSource;kotlin.time.Duration;kotlin.Function1<kotlin.Throwable,kotlin.Unit>;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.core.fabric.Connection,kotlin.Unit>){}[0]
 final fun (us.tractat.kuilt.core.fabric/Connection).us.tractat.kuilt.core/withPrincipal(us.tractat.kuilt.core/Principal?): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.core/withPrincipal|withPrincipal@us.tractat.kuilt.core.fabric.Connection(us.tractat.kuilt.core.Principal?){}[0]
 final fun (us.tractat.kuilt.core/NamedMux).us.tractat.kuilt.core/loom(kotlin/Function1<us.tractat.kuilt.core/Rendezvous, kotlin/String>): us.tractat.kuilt.core/Loom // us.tractat.kuilt.core/loom|loom@us.tractat.kuilt.core.NamedMux(kotlin.Function1<us.tractat.kuilt.core.Rendezvous,kotlin.String>){}[0]
