@@ -230,7 +230,7 @@ public final class us/tractat/kuilt/core/LatchingToKt {
 
 public abstract interface class us/tractat/kuilt/core/Loom {
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
-	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
+	public abstract fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public fun host (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun join (Lus/tractat/kuilt/core/Tag;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun weave (Lus/tractat/kuilt/core/Rendezvous;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -238,7 +238,6 @@ public abstract interface class us/tractat/kuilt/core/Loom {
 
 public final class us/tractat/kuilt/core/Loom$DefaultImpls {
 	public static fun availability (Lus/tractat/kuilt/core/Loom;)Lus/tractat/kuilt/core/FabricAvailability;
-	public static fun capability (Lus/tractat/kuilt/core/Loom;)Lus/tractat/kuilt/core/TransportCapability;
 	public static fun host (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun join (Lus/tractat/kuilt/core/Loom;Lus/tractat/kuilt/core/Tag;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -545,7 +544,7 @@ public abstract interface class us/tractat/kuilt/core/Seam {
 	public abstract fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun close$default (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public abstract fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun getCapability ()Lkotlinx/coroutines/flow/StateFlow;
+	public abstract fun getCapability ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
 	public abstract fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
@@ -558,7 +557,6 @@ public abstract interface class us/tractat/kuilt/core/Seam {
 
 public final class us/tractat/kuilt/core/Seam$DefaultImpls {
 	public static synthetic fun close$default (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static fun getCapability (Lus/tractat/kuilt/core/Seam;)Lkotlinx/coroutines/flow/StateFlow;
 	public static fun getMaxPayloadBytes (Lus/tractat/kuilt/core/Seam;)Ljava/lang/Integer;
 	public static fun getPlies (Lus/tractat/kuilt/core/Seam;)Lkotlinx/coroutines/flow/StateFlow;
 	public static fun getRelaysBroadcasts (Lus/tractat/kuilt/core/Seam;)Z
@@ -972,7 +970,6 @@ public abstract interface class us/tractat/kuilt/core/fabric/Mesh : us/tractat/k
 }
 
 public final class us/tractat/kuilt/core/fabric/Mesh$DefaultImpls {
-	public static fun getCapability (Lus/tractat/kuilt/core/fabric/Mesh;)Lkotlinx/coroutines/flow/StateFlow;
 	public static fun getMaxPayloadBytes (Lus/tractat/kuilt/core/fabric/Mesh;)Ljava/lang/Integer;
 	public static fun getPlies (Lus/tractat/kuilt/core/fabric/Mesh;)Lkotlinx/coroutines/flow/StateFlow;
 	public static fun getRelaysBroadcasts (Lus/tractat/kuilt/core/fabric/Mesh;)Z

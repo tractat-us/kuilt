@@ -45,8 +45,9 @@ class ControllableLoomConformanceTest : SeamConformanceSuite() {
      * `securesTransport = false`: an in-process mesh — nothing is on a wire.
      *
      * `reportsLiveCapability = false`: `ControllableSeam` watches no path, so it says
-     * [us.tractat.kuilt.core.FabricAvailability.Unknown] and must not claim otherwise (#1712). Note this is the *seam's* surface: [ControllableLoom.capability] does report
-     * `Available`, but that is the pre-connect [Loom] verdict, which is a different question.
+     * [us.tractat.kuilt.core.FabricAvailability.Unknown] and must not claim otherwise (#1712). Note
+     * this is the *seam's* surface: [ControllableLoom.capability] does report `Available`, but that
+     * is the pre-connect [Loom] verdict, which is a different question.
      *
      * `collapsesPeersOnTear` is **true**, and this binding is why. It was declared `false` when the
      * harness landed: `ControllableSeam.peers` **was** the loom's shared registry, unfiltered, and

@@ -43,6 +43,8 @@ final class us.tractat.kuilt.gossip/GossipSeam : us.tractat.kuilt.core/Principal
         final fun <get-activePeers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.gossip/GossipSeam.activePeers.<get-activePeers>|<get-activePeers>(){}[0]
     final val attestedPrincipals // us.tractat.kuilt.gossip/GossipSeam.attestedPrincipals|{}attestedPrincipals[0]
         final fun <get-attestedPrincipals>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/Principal>> // us.tractat.kuilt.gossip/GossipSeam.attestedPrincipals.<get-attestedPrincipals>|<get-attestedPrincipals>(){}[0]
+    final val capability // us.tractat.kuilt.gossip/GossipSeam.capability|{}capability[0]
+        final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.gossip/GossipSeam.capability.<get-capability>|<get-capability>(){}[0]
     final val incoming // us.tractat.kuilt.gossip/GossipSeam.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.gossip/GossipSeam.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val maxPayloadBytes // us.tractat.kuilt.gossip/GossipSeam.maxPayloadBytes|{}maxPayloadBytes[0]

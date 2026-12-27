@@ -2503,6 +2503,8 @@ final class us.tractat.kuilt.conformance/DelayedWovenLoom : us.tractat.kuilt.cor
 }
 
 final class us.tractat.kuilt.conformance/DelayedWovenSeam : us.tractat.kuilt.core/Seam { // us.tractat.kuilt.conformance/DelayedWovenSeam|null[0]
+    final val capability // us.tractat.kuilt.conformance/DelayedWovenSeam.capability|{}capability[0]
+        final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.conformance/DelayedWovenSeam.capability.<get-capability>|<get-capability>(){}[0]
     final val incoming // us.tractat.kuilt.conformance/DelayedWovenSeam.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.conformance/DelayedWovenSeam.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val peers // us.tractat.kuilt.conformance/DelayedWovenSeam.peers|{}peers[0]

@@ -260,6 +260,8 @@ final class us.tractat.kuilt.test/ControllableLoom : us.tractat.kuilt.core/Loom 
 }
 
 final class us.tractat.kuilt.test/ControllableSeam : us.tractat.kuilt.core/Seam { // us.tractat.kuilt.test/ControllableSeam|null[0]
+    final val capability // us.tractat.kuilt.test/ControllableSeam.capability|{}capability[0]
+        final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.test/ControllableSeam.capability.<get-capability>|<get-capability>(){}[0]
     final val incoming // us.tractat.kuilt.test/ControllableSeam.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.test/ControllableSeam.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val peers // us.tractat.kuilt.test/ControllableSeam.peers|{}peers[0]
@@ -289,6 +291,8 @@ final class us.tractat.kuilt.test/FakeSeam : us.tractat.kuilt.core/Seam { // us.
 
     final val broadcasts // us.tractat.kuilt.test/FakeSeam.broadcasts|{}broadcasts[0]
         final fun <get-broadcasts>(): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.test/FakeSeam.broadcasts.<get-broadcasts>|<get-broadcasts>(){}[0]
+    final val capability // us.tractat.kuilt.test/FakeSeam.capability|{}capability[0]
+        final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.test/FakeSeam.capability.<get-capability>|<get-capability>(){}[0]
     final val directed // us.tractat.kuilt.test/FakeSeam.directed|{}directed[0]
         final fun <get-directed>(): kotlin.collections/List<kotlin/Pair<us.tractat.kuilt.core/PeerId, kotlin/ByteArray>> // us.tractat.kuilt.test/FakeSeam.directed.<get-directed>|<get-directed>(){}[0]
     final val incoming // us.tractat.kuilt.test/FakeSeam.incoming|{}incoming[0]
@@ -331,6 +335,8 @@ final class us.tractat.kuilt.test/FaultyLoom : us.tractat.kuilt.core/Loom { // u
 final class us.tractat.kuilt.test/FaultySeam : us.tractat.kuilt.core/Seam { // us.tractat.kuilt.test/FaultySeam|null[0]
     constructor <init>(us.tractat.kuilt.core/Seam, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.test/FaultProfile = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., us.tractat.kuilt.test/TeardownFault = ...) // us.tractat.kuilt.test/FaultySeam.<init>|<init>(us.tractat.kuilt.core.Seam;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.test.FaultProfile;us.tractat.kuilt.core.DeliveryPolicy;us.tractat.kuilt.test.TeardownFault){}[0]
 
+    final val capability // us.tractat.kuilt.test/FaultySeam.capability|{}capability[0]
+        final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.test/FaultySeam.capability.<get-capability>|<get-capability>(){}[0]
     final val framesDelayed // us.tractat.kuilt.test/FaultySeam.framesDelayed|{}framesDelayed[0]
         final fun <get-framesDelayed>(): kotlin/Long // us.tractat.kuilt.test/FaultySeam.framesDelayed.<get-framesDelayed>|<get-framesDelayed>(){}[0]
     final val framesDelivered // us.tractat.kuilt.test/FaultySeam.framesDelivered|{}framesDelivered[0]
@@ -375,6 +381,8 @@ final class us.tractat.kuilt.test/FlakyLifecycleLoom : us.tractat.kuilt.core/Loo
 final class us.tractat.kuilt.test/FlakyLifecycleSeam : us.tractat.kuilt.core/Seam { // us.tractat.kuilt.test/FlakyLifecycleSeam|null[0]
     constructor <init>(us.tractat.kuilt.core/Seam, kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.test/FlakyLifecycleSeam.<init>|<init>(us.tractat.kuilt.core.Seam;kotlinx.coroutines.CoroutineScope){}[0]
 
+    final val capability // us.tractat.kuilt.test/FlakyLifecycleSeam.capability|{}capability[0]
+        final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.test/FlakyLifecycleSeam.capability.<get-capability>|<get-capability>(){}[0]
     final val incoming // us.tractat.kuilt.test/FlakyLifecycleSeam.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.core/Swatch> // us.tractat.kuilt.test/FlakyLifecycleSeam.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val peers // us.tractat.kuilt.test/FlakyLifecycleSeam.peers|{}peers[0]
@@ -454,6 +462,8 @@ final fun us.tractat.kuilt.test/escapeError(kotlin.collections/List<kotlin/Throw
 final fun us.tractat.kuilt.test/fakeSeamGroup(kotlin.collections/List<us.tractat.kuilt.core/PeerId>): kotlin.collections/List<us.tractat.kuilt.test/FakeSeam> // us.tractat.kuilt.test/fakeSeamGroup|fakeSeamGroup(kotlin.collections.List<us.tractat.kuilt.core.PeerId>){}[0]
 final fun us.tractat.kuilt.test/fakeSeamPair(us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/PeerId): kotlin/Pair<us.tractat.kuilt.test/FakeSeam, us.tractat.kuilt.test/FakeSeam> // us.tractat.kuilt.test/fakeSeamPair|fakeSeamPair(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.PeerId){}[0]
 final fun us.tractat.kuilt.test/reportedWith(kotlin/Throwable, kotlin.collections/List<kotlin/Throwable>): kotlin/Throwable // us.tractat.kuilt.test/reportedWith|reportedWith(kotlin.Throwable;kotlin.collections.List<kotlin.Throwable>){}[0]
+final fun us.tractat.kuilt.test/testCapability(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.test/testCapability|testCapability(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability){}[0]
+final fun us.tractat.kuilt.test/testCapabilityFlow(us.tractat.kuilt.core/TransportCapability = ...): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.test/testCapabilityFlow|testCapabilityFlow(us.tractat.kuilt.core.TransportCapability){}[0]
 final inline fun <#A: kotlin/Any?> us.tractat.kuilt.test/closingAll(kotlin/Array<out us.tractat.kuilt.test/RealThreadTestScope>..., kotlin/Function0<#A>): #A // us.tractat.kuilt.test/closingAll|closingAll(kotlin.Array<out|us.tractat.kuilt.test.RealThreadTestScope>...;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
 final inline fun us.tractat.kuilt.test/assertRealTimeCheckNames(kotlin/String, kotlin/Array<out kotlin/String>..., kotlin.collections/List<kotlin/String> = ..., kotlin/Function0<kotlin/Unit>) // us.tractat.kuilt.test/assertRealTimeCheckNames|assertRealTimeCheckNames(kotlin.String;kotlin.Array<out|kotlin.String>...;kotlin.collections.List<kotlin.String>;kotlin.Function0<kotlin.Unit>){}[0]
 final suspend fun us.tractat.kuilt.test.fabric/inMemoryMeshOfSize(kotlin/Int): kotlin.collections/List<us.tractat.kuilt.core/Seam> // us.tractat.kuilt.test.fabric/inMemoryMeshOfSize|inMemoryMeshOfSize(kotlin.Int){}[0]

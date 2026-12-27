@@ -195,12 +195,13 @@ public class MuxClientLoom(
      * link — not which medium carries it, nor whether that medium is usable on this runtime — so the
      * base's capability *is* this loom's capability, in both halves.
      *
-     * An answer of this loom's own would discard a verdict already established one layer down. A base that knows its dylib will not
-     * load reports [FabricAvailability.Unavailable], and wrapping it must not launder that into a
-     * confident `Available`. The [TransportCapability.roles] half matters just as much — it is read
-     * pre-weave by `CompositeLoom.weave` and `CompositeSeam.attachDesiredPly` and captured onto the
-     * ply for the composite's role rollup, so a muxed ply that says `emptySet()` silently
-     * under-reports what the composite can do (#1936).
+     * An answer of this loom's own would discard a verdict already established one layer down. A
+     * base that knows its dylib will not load reports [FabricAvailability.Unavailable], and
+     * wrapping it must not launder that into a confident `Available`. The
+     * [TransportCapability.roles] half matters just as much — it is read pre-weave by
+     * `CompositeLoom.weave` and `CompositeSeam.attachDesiredPly` and captured onto the ply for the
+     * composite's role rollup, so a muxed ply that says `emptySet()` silently under-reports what
+     * the composite can do (#1936).
      *
      * Deliberately **not** generation-aware: [Loom.capability] is the pre-connect surface, answered
      * before and independently of any [weave]. The live per-session view is [Seam.capability].

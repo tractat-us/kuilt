@@ -65,6 +65,8 @@ final class us.tractat.kuilt.session.test/FakeRoom : us.tractat.kuilt.session/Ro
     final inner class FakeChannelSeam : us.tractat.kuilt.core/Seam { // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam|null[0]
         constructor <init>(kotlin/String) // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.<init>|<init>(kotlin.String){}[0]
 
+        final val capability // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.capability|{}capability[0]
+            final fun <get-capability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.capability.<get-capability>|<get-capability>(){}[0]
         final val id // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.id|{}id[0]
             final fun <get-id>(): kotlin/String // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.id.<get-id>|<get-id>(){}[0]
         final val incoming // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.incoming|{}incoming[0]

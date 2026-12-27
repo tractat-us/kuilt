@@ -335,8 +335,9 @@ class MuxClientLoomTest {
 
     /**
      * A muxed channel rides the base fabric's medium, so the base's verdict *is* this loom's
-     * verdict. One of its own would overwrite a correctly-established one — a base that knows its dylib will not load reports
-     * [FabricAvailability.Unavailable], and wrapping it must not launder that into `Available`.
+     * verdict. One of its own would overwrite a correctly-established one — a base that knows its
+     * dylib will not load reports [FabricAvailability.Unavailable], and wrapping it must not
+     * launder that into `Available`.
      */
     @Test
     fun `capability forwards the base Loom's established verdict`() =

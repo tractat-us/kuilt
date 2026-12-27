@@ -1269,9 +1269,10 @@ public abstract class SeamConformanceSuite {
     // ── (6b) live capability is honest about whether it is observed ─────────
     //
     // **Both ends are checked (#2601).** A seam says `Unknown` unless it has a real OS path
-    // observer to answer from — so "does this seam have an observer?" is a per-implementation fact, and a role-split fabric answers it
-    // twice. A joiner fabricating a confident `Available` it cannot have is a lie told to the
-    // device that has to decide whether to keep retrying; the host's honesty says nothing about it.
+    // observer to answer from — so "does this seam have an observer?" is a per-implementation fact,
+    // and a role-split fabric answers it twice. A joiner fabricating a confident `Available` it
+    // cannot have is a lie told to the device that has to decide whether to keep retrying; the
+    // host's honesty says nothing about it.
     //
     // **Where the joiner arm can fail.** Nothing in a fixture supplies `capability` — it is the
     // seam's own property. This is among the least fixture-dependent
