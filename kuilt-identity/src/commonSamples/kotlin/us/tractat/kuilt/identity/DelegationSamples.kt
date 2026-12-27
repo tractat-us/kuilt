@@ -91,12 +91,13 @@ internal suspend fun samplePublishRevocations(personas: PersonaStore, me: Stored
 }
 
 /** @suppress — sample only */
-internal suspend fun sampleHoldAgents(store: DurableStore, agentKeys: DeviceKeyStore): PersonaStore =
+internal suspend fun sampleHoldAgents(store: DurableStore, agentKeys: DeviceKeyStore): PersonaStore {
     // A server holding personas for agents that have no machine of their own. agentKeys is a key store for
     // agents alone, under its own name: DeviceKeyStore.platform("board-agents", directory), say, beside
     // the server's own "board". Two persona stores over one key store take each other's personas when they
     // open, and forgetPersonas in either erases the other's keys. The store key is the agents' own too.
-    PersonaStore.open(store, agentKeys, StoreKey("board.agents"))
+    return PersonaStore.open(store, agentKeys, StoreKey("board.agents"))
+}
 
 /** @suppress — sample only */
 internal suspend fun sampleHeldAgentMayWrite(

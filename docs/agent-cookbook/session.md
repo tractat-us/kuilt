@@ -1155,12 +1155,13 @@ internal suspend fun sampleDelegateUntilRevoked(personas: PersonaStore, me: Stor
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleHoldAgents -->
 ```kotlin
-internal suspend fun sampleHoldAgents(store: DurableStore, agentKeys: DeviceKeyStore): PersonaStore =
+internal suspend fun sampleHoldAgents(store: DurableStore, agentKeys: DeviceKeyStore): PersonaStore {
     // A server holding personas for agents that have no machine of their own. agentKeys is a key store for
     // agents alone, under its own name: DeviceKeyStore.platform("board-agents", directory), say, beside
     // the server's own "board". Two persona stores over one key store take each other's personas when they
     // open, and forgetPersonas in either erases the other's keys. The store key is the agents' own too.
-    PersonaStore.open(store, agentKeys, StoreKey("board.agents"))
+    return PersonaStore.open(store, agentKeys, StoreKey("board.agents"))
+}
 ```
 
 The server sends the new persona's id to the person's page, which delegates to it like any other agent, through `delegate` or `delegateUntilRevoked`. Say in the `RequestOrigin` which server holds the agent, because the person is trusting that server: it can act as the agent, within the scopes granted. It holds no key of the person's, so it can neither widen those scopes nor act as the person. Mint one agent per person persona. An agent delegated to by two of someone's personas links the two for anyone shown both delegations.
