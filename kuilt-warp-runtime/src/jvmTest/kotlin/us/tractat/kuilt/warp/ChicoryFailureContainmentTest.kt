@@ -1,6 +1,7 @@
 package us.tractat.kuilt.warp
 
 import com.dylibso.chicory.runtime.ChicoryInterruptedException
+import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.warp.test.WasmKernelFixtures
 import java.util.concurrent.RejectedExecutionException
@@ -8,18 +9,19 @@ import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 
 /**
- * What [ChicoryWasmRuntime.load] makes final and what it leaves to be retried (#4600).
+ * Which failures [ChicoryWasmRuntime] makes final and which it leaves to be retried (#4600).
  *
  * A [WasmException] fails the task on every peer for good, and anything else is retried. So a
- * failure the module caused has to be a [WasmLoadException], whatever Chicory threw, and a failure
+ * failure the module caused has to be a [WasmException], whatever Chicory threw, and a failure
  * this process caused must not be one.
  *
  * Each `(start)` body here makes Chicory 1.7.5 throw something that is not its own `ChicoryException`.
  * Some use proposals the other engines do not parse, so they cannot be in the shared conformance suite.
  */
-class ChicoryLoadContainmentTest {
+class ChicoryFailureContainmentTest {
 
     /** Asserting the cause proves the body really threw it: a missing ABI export is also a load failure. */
     @Test
@@ -48,6 +50,16 @@ class ChicoryLoadContainmentTest {
                 }
             }
             assertAll(*checks.toTypedArray())
+        }
+    }
+
+    /** The run-time half: `warp_run` asks for the same array, and retrying it would ask again. */
+    @Test
+    fun aKernelThatExhaustsTheHeapFailsTheInvocation() = runTest {
+        ChicoryWasmRuntime().use { runtime ->
+            val op = runtime.load(heapExhaustingRun)
+            val failure = assertFailsWith<WasmExecutionException> { op.invoke(ByteArray(0)) }
+            assertIs<OutOfMemoryError>(failure.cause)
         }
     }
 
@@ -103,4 +115,18 @@ class ChicoryLoadContainmentTest {
     }
 
     private fun wasm(vararg ints: Int): ByteArray = ByteArray(ints.size) { ints[it].toByte() }
+
+    /** The warp ABI with memory `1 1`; `warp_run` is `array.new_default(2^31 - 1)`, then returns 0. */
+    private val heapExhaustingRun: ByteArray =
+        wasm(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00) +
+            // types: (i32)->i32, (i32, i32)->i64, array (mut i32)
+            wasm(0x01, 0x0f, 0x03, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7e, 0x5e, 0x7f, 0x01) +
+            wasm(0x03, 0x03, 0x02, 0x00, 0x01) + // warp_alloc, warp_run
+            wasm(0x05, 0x04, 0x01, 0x01, 0x01, 0x01) + // memory 1 1
+            wasm(0x07, 0x22, 0x03) +
+            wasm(0x06) + "memory".encodeToByteArray() + wasm(0x02, 0x00) +
+            wasm(0x0a) + "warp_alloc".encodeToByteArray() + wasm(0x00, 0x00) +
+            wasm(0x08) + "warp_run".encodeToByteArray() + wasm(0x00, 0x01) +
+            wasm(0x0a, 0x15, 0x02, 0x04, 0x00, 0x41, 0x00, 0x0b) +
+            wasm(0x0e, 0x00, 0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0xfb, 0x07, 0x02, 0x1a, 0x42, 0x00, 0x0b)
 }

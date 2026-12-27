@@ -234,9 +234,11 @@ class LazyFetchAndRunTest {
         }
 
     /**
-     * A kernel whose `(start)` fails must cost one load, not one per anti-entropy cycle (#4600).
-     * [CountingRuntime] counts the loads, so a retry shows as a number rather than as a result that
-     * never arrives.
+     * A kernel whose `(start)` fails must cost one load, not one per change to the queue (#4600).
+     *
+     * A task left unclaimed is tried again whenever the queue or the roster changes, so on a quiet
+     * node a raw failure only looks like a missing result. The later tasks here are the changes: their
+     * op resolves to nothing, so they stand by, and [CountingRuntime] counts what they cause.
      */
     @Test
     fun aKernelWhoseStartFunctionFailsIsLoadedOnce() =
@@ -265,15 +267,15 @@ class LazyFetchAndRunTest {
 
                 val taskId = taskOwnedBy(seamA.selfId, setOf(seamA.selfId, seamB.selfId))
                 nodeA.enqueue(taskId, TaskDescriptor(opId, ByteArray(0)))
-                settleUntil(
-                    cadence = C5B_CADENCE,
-                    describe = { "loads=${runtimeA.loads.get()} A.result=${nodeA.results[taskId]}" },
-                ) { nodeA.results[taskId] != null && nodeB.results[taskId] != null }
-                quiesce(C5B_CADENCE)
+                settleUntil(C5B_CADENCE, { "the kernel was never loaded" }) { runtimeA.loads.get() > 0 }
+                repeat(3) {
+                    nodeA.enqueue(TaskId("later-$it"), TaskDescriptor(OpId("unresolved"), ByteArray(0)))
+                    quiesce(C5B_CADENCE)
+                }
 
                 assertAll(
-                    { assertTrue(checkNotNull(nodeA.results[taskId]).isError, "A records the failure") },
-                    { assertTrue(checkNotNull(nodeB.results[taskId]).isError, "the failure reaches B") },
+                    { assertEquals(true, nodeA.results[taskId]?.isError, "A records the failure") },
+                    { assertEquals(true, nodeB.results[taskId]?.isError, "the failure reaches B") },
                     { assertEquals(1, runtimeA.loads.get(), "the kernel is loaded once") },
                 )
             }
