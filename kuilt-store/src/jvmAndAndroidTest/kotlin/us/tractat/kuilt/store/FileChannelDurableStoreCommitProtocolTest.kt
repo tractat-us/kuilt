@@ -1,5 +1,6 @@
 package us.tractat.kuilt.store
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
 import java.io.File
@@ -12,6 +13,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -50,7 +52,7 @@ class FileChannelDurableStoreCommitProtocolTest {
     }
 
     @Test
-    fun aDeleteRemovesTheFileThenSyncsTheDirectory() = runTest {
+    fun aDeleteRemovesTheFileAndItsTempFileThenSyncsTheDirectory() = runTest {
         val root = freshTempDir("kuilt-store-protocol")
         val fs = RecordingFileSystem(root)
         val store = FileChannelDurableStore(root, fs, DirectorySync.Forced)
@@ -59,7 +61,7 @@ class FileChannelDurableStoreCommitProtocolTest {
 
         store.delete(key)
 
-        assertEquals(listOf(Op.Delete(dest), Op.SyncDirectory("")), fs.ops)
+        assertEquals(listOf(Op.Delete(dest), Op.Delete(tmp), Op.SyncDirectory("")), fs.ops)
     }
 
     /**
@@ -75,7 +77,7 @@ class FileChannelDurableStoreCommitProtocolTest {
 
         store.delete(key)
 
-        assertEquals(listOf(Op.Delete(dest), Op.SyncDirectory("")), fs.ops)
+        assertEquals(listOf(Op.Delete(dest), Op.Delete(tmp), Op.SyncDirectory("")), fs.ops)
     }
 
     @Test
@@ -139,6 +141,46 @@ class FileChannelDurableStoreCommitProtocolTest {
         assertFailsWith<IOException> { store.delete(key) }
 
         assertEquals(listOf<Op>(Op.Delete(dest)), fs.ops)
+    }
+
+    /** The temp file holds a record too, so a delete that leaves it there has not deleted the key. */
+    @Test
+    fun aDeleteThatCannotRemoveTheTempFileThrows() = runTest {
+        val root = freshTempDir("kuilt-store-protocol")
+        val fs = RecordingFileSystem(root)
+        val store = FileChannelDurableStore(root, fs, DirectorySync.Forced)
+        fs.failOn = { it == Op.Delete(tmp) }
+
+        assertFailsWith<IOException> { store.delete(key) }
+    }
+
+    /**
+     * A delete arriving between a write's flush and its rename waits for the write, so it never takes
+     * the temp file the rename is about to move. The delete starts inside the move, on its own thread,
+     * and the move goes on once that thread is blocked, or has finished, which is the failure.
+     */
+    @Test
+    fun aDeleteOfAKeyBeingWrittenWaitsForTheWrite() = runTest {
+        val root = freshTempDir("kuilt-store-protocol")
+        val fs = RecordingFileSystem(root)
+        val store = FileChannelDurableStore(root, fs, DirectorySync.Forced)
+        var atTheMove: Thread.State? = null
+        val deleter = Thread { runBlocking { store.delete(key) } }
+        fs.beforeMove = {
+            deleter.start()
+            while (deleter.state != Thread.State.BLOCKED && deleter.state != Thread.State.TERMINATED) Thread.sleep(1)
+            atTheMove = deleter.state
+        }
+
+        val failure = ioFailureOf { store.write(key, byteArrayOf(1)) }
+        deleter.join()
+
+        val after = store.read(key)
+        assertAll(
+            { assertEquals(Thread.State.BLOCKED, atTheMove, "the delete waits while the write is under way") },
+            { assertNull(failure, "the write commits") },
+            { assertNull(after, "and the delete then removes what it wrote") },
+        )
     }
 
     @Test
@@ -256,6 +298,9 @@ private class RecordingFileSystem(private val root: File) : StoreFileSystem {
     val ops = mutableListOf<Op>()
     var failOn: (Op) -> Boolean = { false }
 
+    /** Runs after a temp file is written and forced, and before it is moved. */
+    var beforeMove: () -> Unit = {}
+
     private fun File.rel(): String = relativeTo(root).path
 
     private fun record(op: Op) {
@@ -276,6 +321,7 @@ private class RecordingFileSystem(private val root: File) : StoreFileSystem {
     }
 
     override fun moveAtomically(src: File, dest: File) {
+        beforeMove()
         record(Op.Move(src.rel(), dest.rel()))
         NioStoreFileSystem.moveAtomically(src, dest)
     }

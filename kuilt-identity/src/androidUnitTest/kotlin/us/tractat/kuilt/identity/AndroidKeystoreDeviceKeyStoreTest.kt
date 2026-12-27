@@ -776,6 +776,27 @@ class AndroidKeystoreDeviceKeyStoreTest {
         )
     }
 
+    /**
+     * `forget` deletes the grants a crash left half-committed, which name the device it is erasing. The
+     * leftover is planted by hand, under the name the grants store gives its own temporary file, written
+     * out here so a store that renames it reds this test.
+     */
+    @Test
+    fun forgetLeavesOnlyTheLockFile() = runTest {
+        val rig = Rig(sdk = 31)
+        val store = rig.launch()
+        val me = store.deviceKey().id
+        store.keepGrant(Grant.issue(DeviceKey.generate(), me, GrantScope.AnyRoomOfIssuer, issuedAt = 1_000, notAfter = Grant.NO_EXPIRY))
+        File(rig.directory, "grants.tmp").writeBytes(byteArrayOf(1, 2, 3))
+        val before = rig.directory.list().orEmpty().toSet()
+        store.forget()
+        val after = rig.directory.list().orEmpty().toSet()
+        assertAll(
+            { assertTrue(before.containsAll(setOf("grants", "grants.tmp")), "precondition: the grants and the leftover were there: $before") },
+            { assertEquals(setOf(AndroidKeystoreDeviceKeyStore.LOCK_FILE), after, "only the lock file is left") },
+        )
+    }
+
     // ── The self-test's verify ──────────────────────────────────────────────
 
     /**

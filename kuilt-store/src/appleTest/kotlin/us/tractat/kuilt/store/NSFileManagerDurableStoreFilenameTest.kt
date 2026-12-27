@@ -4,6 +4,7 @@ package us.tractat.kuilt.store
 
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
+import platform.Foundation.NSFileManager
 import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fwrite
@@ -41,4 +42,12 @@ class NSFileManagerDurableStoreFilenameTest : DurableStoreFilenameConformanceSui
         bytes.usePinned { pinned -> fwrite(pinned.addressOf(0), 1uL, bytes.size.toULong(), handle) }
         fclose(handle)
     }
+
+    /** What a crash between the temp file's flush and its rename leaves. */
+    override fun plantInterruptedWrite(dir: String, name: String, bytes: ByteArray) = plantRawFile(dir, "$name.tmp", bytes)
+
+    override fun rawFileNames(dir: String): Set<String> =
+        checkNotNull(NSFileManager.defaultManager.contentsOfDirectoryAtPath(dir, error = null)) { "rig: could not list $dir" }
+            .map { it as String }
+            .toSet()
 }
