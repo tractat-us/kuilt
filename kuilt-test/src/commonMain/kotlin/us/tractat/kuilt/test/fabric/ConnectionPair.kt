@@ -82,7 +82,7 @@ private class ChannelConnection(
         enforced?.let {
             if (frame.size > it) error("frame of ${frame.size} B exceeds the $it B frame ceiling")
         }
-        // The caller may reuse its buffer once this returns, while the frame is still unread.
+        // The frame can stay unread after this returns, so queue the bytes as they are now.
         out.deliver(frame.copyOf())
     }
     override val incoming: Flow<ByteArray> = inn.incoming

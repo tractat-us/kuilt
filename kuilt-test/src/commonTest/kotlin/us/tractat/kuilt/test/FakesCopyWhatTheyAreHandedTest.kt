@@ -10,8 +10,11 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 
 /**
- * A sender may reuse its buffer once a send returns: a real fabric has put the bytes on the wire by
- * then. A fake that keeps the caller's array instead reports a frame nobody sent (#2717).
+ * What a fake recorded or delivered is what was sent, whatever the caller does with its array next. A fake
+ * that keeps the caller's array reports a frame nobody sent (#2717).
+ *
+ * This is about the fakes only. A real fabric may queue the caller's own array, so production code must
+ * not reuse a buffer on the strength of these tests.
  */
 class FakesCopyWhatTheyAreHandedTest {
     private val alice = PeerId("alice")

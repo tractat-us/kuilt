@@ -126,7 +126,7 @@ public class FakeSeam(
 
     override suspend fun broadcast(payload: ByteArray) {
         checkNotTorn()
-        // The caller may reuse its buffer once this returns, so keep and deliver the bytes as they are now.
+        // Record and deliver the bytes as they are now, whatever the caller does with its array next.
         val sent = payload.copyOf()
         _broadcasts.add(sent)
         onBroadcast?.invoke(sent)
@@ -246,7 +246,7 @@ public class FakeSeam(
     /**
      * Push a frame from [from] into [incoming], stamping [sender] and a
      * monotonically increasing [sequence] (receiver-local, starting at 1).
-     * [payload] is copied, so the caller may reuse it.
+     * [payload] is copied, so a later change to the caller's array does not reach the frame.
      */
     public suspend fun deliver(from: PeerId, payload: ByteArray) {
         deliver(Swatch(payload = payload.copyOf(), sender = from, sequence = ++sequenceCounter))
