@@ -495,17 +495,19 @@ class FailedEvictionTest {
             val hostJob = assertNotNull(table.hostScope.scope.coroutineContext[Job])
             table.node.setRole(RaftRole.Follower)
             val coroutinesAtFirst = hostJob.descendantCount()
+            val coroutines = mutableListOf<Int>()
             val seen = detectors().toMutableSet()
 
             repeat(10) {
                 advance(PAST_THE_WINDOW)
                 seen += detectors()
+                coroutines += hostJob.descendantCount()
             }
 
             assertAll(
                 { assertTrue(seen.size > 2 * table.peers.size, "rig: detectors were replaced: ${seen.size}") },
                 { assertEquals(detectors().toSet(), seen.filter { it.isActive }.toSet(), "only the current ones run") },
-                { assertEquals(coroutinesAtFirst, hostJob.descendantCount(), "and nothing is left behind") },
+                { assertTrue(coroutines.all { it <= coroutinesAtFirst }, "nothing is left behind: $coroutinesAtFirst, then $coroutines") },
                 { assertEquals(emptyList(), table.node.attempts, "it changed no membership") },
                 { table.hostScope.assertSurvived() },
             )

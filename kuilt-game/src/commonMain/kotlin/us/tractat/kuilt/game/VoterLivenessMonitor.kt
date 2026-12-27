@@ -66,8 +66,9 @@ internal sealed interface EvictionRequest {
  * filled all `peerCount` seats, then starts a fresh detector for the new voter. Graceful leave ([GamePresence.vacaters]) triggers eviction immediately without
  * waiting the reconnect window.
  *
- * Non-leader nodes receive [PartitionEvent.PeerLost] but take no action — Raft's commit-majority
- * gate means only the leader can commit the membership change.
+ * A host that is not leading changes no membership on [PartitionEvent.PeerLost], because only the
+ * leader can commit the change. It watches the voter again, so that a voter who stays silent is
+ * evicted once the host leads.
  *
  * A loss names the detector that reported it, and the eviction loop acts on it only while that
  * detector is still the voter's (#3672). A voter evicted while the host still fills seats
@@ -82,8 +83,9 @@ internal sealed interface EvictionRequest {
  * **An eviction can fail with nothing wrong with the host.** It needs a majority of the old config,
  * and the voters it needs may be going too: a two-seat table has no majority without the voter that
  * left. The change then fails along with the node's leadership. That ends the one eviction, not the
- * host's scope. Its outcome is unknown, so the voters are read back ([HostMembership.reread]) and any
- * left without a running detector is watched again (#3027). Any other failure still fails the scope.
+ * host's scope. Its outcome is unknown, so the voters are read back ([HostMembership.reread]), and any
+ * whose detector is missing or cancelled is watched again (#3027). Any other failure still fails the
+ * scope.
  *
  * All coroutines launch under one job, a child of the injected `scope`. Cancelling the scope or
  * calling [cancel] tears them all down (the #1001-class leak guard).
@@ -196,6 +198,10 @@ internal class VoterLivenessMonitor(
         job.start()
     }
 
+    /** Whether the detector that reported [loss] is still the one registered for its voter. */
+    private fun isCurrent(loss: EvictionRequest.Lost): Boolean =
+        lock.withLock { detectorJobs[loss.voter] === loss.detector }
+
     private fun launchLivenessFan() {
         monitorScope.launch { heartbeatSeam.incoming.collect { rawLiveness.emit(it) } }
     }
@@ -226,9 +232,12 @@ internal class VoterLivenessMonitor(
      * Processes evictions from [evictions]: removes the dead voter, re-opens admission for one
      * replacement, then starts a fresh detector for the replacement.
      *
-     * Only the Raft **leader** changes membership; non-leaders skip the eviction.
-     * If leadership has transferred by the time eviction fires, the new leader's own loop handles
-     * the eviction — or the evicted peer's seat remains open until another PeerLost fires.
+     * Only the Raft **leader** changes membership. A host that is not leading skips the eviction and
+     * watches the lost voter again, so a voter who is still gone is reported again one window later,
+     * and evicted then if this host leads by that time (#3027). A detector stops at the loss it
+     * reports, so without that the seat would stay taken however long this host led afterwards. The
+     * cost is one detector per lost voter, replaced once a window, for as long as this host does not
+     * lead.
      *
      * A loss counts only while the detector that reported it is still the voter's, checked in the
      * section that unregisters it (#3672). This loop is the only one that unregisters a detector or
@@ -247,10 +256,15 @@ internal class VoterLivenessMonitor(
 
         for (request in evictions) {
             val lostId = request.voter
-            // Skip if not leader — only the leader can commit membership changes.
-            if (node.role.value !is RaftRole.Leader) continue
             // Skip if already evicted (e.g. duplicate signal from detector + vacate).
             if (lostId !in membership.voters.value) continue
+            // Skip if not leader — only the leader can commit membership changes. The detector that
+            // reported the loss has finished, so watch the voter again, or nothing will report him
+            // once this host leads. [watch] cancels the one it replaces: a voter never has two.
+            if (node.role.value !is RaftRole.Leader) {
+                if (request is EvictionRequest.Lost && isCurrent(request)) watch(lostId)
+                continue
+            }
 
             // Skip a loss about an earlier seat: the detector that reported it has been unregistered.
             var stopped: Job? = null
@@ -325,9 +339,14 @@ internal class VoterLivenessMonitor(
 
     /**
      * The change that was to evict [lostId], or to seat its replacement, failed with the leadership,
-     * and may or may not have landed. Reads the voters back and watches each one that has no running
-     * detector, so that every seat can still come free. [lostId] is watched again while its own
+     * and may or may not have landed. Reads the voters back and watches each one whose detector is
+     * missing or cancelled. A detector that finished by losing its voter counts as neither: its loss is
+     * already queued, and the eviction loop reads it next. [lostId] is watched again while its own
      * eviction is in doubt, and losing it again retries that eviction if this host leads by then.
+     *
+     * Two seats stay stuck after this (#4636). If the removal of [lostId] stood and it comes back, it
+     * answers its detector, so it is never lost and its seat is never offered. If seating the
+     * replacement failed, nothing goes on filling that seat.
      */
     private suspend fun rewatchAfterFailedChange(lostId: NodeId, failure: Exception) {
         membership.reread(inDoubt = lostId)
