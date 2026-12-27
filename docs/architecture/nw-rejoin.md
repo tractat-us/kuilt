@@ -211,8 +211,8 @@ draw when the pair formed, so its nonce tends to be small. One in the lowest ten
 
 ### The rest of the hello, for #4546 and #4481
 
-> **Proposed change:** [`link-layer.md`](link-layer.md) would move the count and the nonce into a second frame, for every mesh,
-> and fold the echo into it. It says why option B's reason for rejection, under *Settled*, no longer holds.
+> **Changed 2026-12-27 (#4572):** [`link-layer.md`](link-layer.md) moves the count and the nonce into a second frame, for every
+> mesh, and folds the echo into it. That is accepted and not built. It says why option B's reason for rejection, under *Settled*, no longer holds.
 
 Two more proposals change `NwHello`. With both it would read, in this order:
 

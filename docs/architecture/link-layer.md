@@ -6,13 +6,13 @@ each has its own copy of the code. Then the fix changes what the phones say to e
 has to update on the same day. This page ends both. A fabric brings a raw link and says what it can do. One
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
-> **Status: proposed, nothing built.** *Future* is what would be built. *Questions for @keddie* are the
-> choices this page cannot make. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the
-> earlier work goes* places every piece of both.
+> **Status: accepted 2026-12-27, nothing built yet.** *Future* is the design to build from, and *Settled* holds what
+> was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work goes* places
+> every piece of both.
 
 ## Invariants
 
-These are the proposed design's. Each names the enforcer it would get, under *Future*.
+These are the accepted design's. Each names the enforcer it gets, under *Future*.
 
 1. **What a link can do is said once,** and running code and the tests read the same value. Enforcer: a type.
    The declaration is required, and the suite has none of its own.
@@ -273,7 +273,9 @@ range, so that nobody on the path can talk a room down. It ships in the same rel
 | 9 | The range at admission | the room's Hello |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
-Steps 4, 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. Each move deletes the old
+Steps 4, 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. The latch of step 3 holds #4277's
+roster type inside. `Seam.peers` itself changes after step 6, so nw does not wait for that, and no class that is
+about to go has to change first. #3048 can land at any time before step 10. Each move deletes the old
 class and its guard exemptions in the same PR.
 
 **#4546 is the first feature.** Its rule, numbers, model and test lists in `link-stall.md` stand, and `LinkPace`,
@@ -306,37 +308,41 @@ new link carries data.
 | #4546, #4565, #4543 | `PACED`, step 8, and a case of `REPLACEABLE` |
 | #4526 | Done by `PACED` on every greeted link. Open for `identified`. |
 | #2439, #2642, #2654 | Steps 1 and 3 |
-| #4277, a roster that cannot lack its own id; #3048, a type for "this seam is torn" | Not needed here, but both break `Seam`. See question 4. |
+| #4277, a roster that cannot lack its own id; #3048, a type for "this seam is torn" | Not needed here, but both break `Seam`. They ship in the same release, as ruled. |
 | #4481 | The first feature after the floor |
 | #4513, the rest of #1803, `trySendTo` | Separate. None needs a break that this one makes. |
 
-## Questions for @keddie
+### 8. What breaks
 
-1. **Is there a compatibility floor once this ships?** Recommended: yes, for links and rooms together, from the
-   first release with the greeting. That release has to include step 9, or it is a floor on paper. Three
-   things may raise it, each a breaking release and your call: a mesh that starts to need another feature,
-   a room change that older members cannot ignore, and a second version of `Hello`. v0.7.9 speaks 17, and is
-   below it.
-2. **Does nw move before WebRTC and Nearby?** Recommended: before Nearby, and straight after the mesh. WebRTC goes
-   beside the mesh step. It delays nw by nothing, and the pattern is tried on 246 lines before 3,263.
-3. **May these published things break, in one minor release?** Recommended: yes.
-   - *Kotlin:* `Connection.traits` and `abort`, `Seam.capability`, `Seam.flush` and `Loom.capability()` become required.
-     `Connection`'s three members and `Seam.relaysBroadcasts` go. `TransportCapability` gets five required fields.
-     `SeamCapabilities` and `capabilityGaps()` go.
-   - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.
+One minor release takes all of it, with #4277 and #3048.
 
-   The header of `verifySeamRelayDecision` rejects a required member, because it would break every consumer's
-   `Seam` for one rare answer. Here one member answers for everything, in a release that breaks them anyway.
-4. **Which parked breaks of `Seam` go in the same release?** Recommended: #4277 and #3048. The latch of step 3 then
-   holds the roster type you already decided on, and the three moves take out classes that would have to
-   change. The cost: #4277 is the size of an epic, and the release that carries the slow-reader fix would wait
-   for it. If that is too long, leave #4277 out and accept a second break later. The same holds for
-   `GatedStateFlow` from #2752, which changes `Seam.state`. I would leave that one out until the moves are done, and see
-   how many hand-written lifecycles are left.
+- *Kotlin:* `Connection.traits` and `abort`, `Seam.capability`, `Seam.flush` and `Loom.capability()` become required.
+  `Connection`'s three members and `Seam.relaysBroadcasts` go. `TransportCapability` gets five required fields.
+  `SeamCapabilities` and `capabilityGaps()` go. `Seam.peers` changes type.
+- *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.
+
+The header of `verifySeamRelayDecision` rejects a required member, because it would break every consumer's
+`Seam` for one rare answer. Here one member answers for everything, in a release that breaks them anyway.
 
 ## Settled — don't reopen
 
-Rejected in this proposal. They become settled when it is accepted.
+**Ruled by @keddie, 2026-12-27:**
+
+- **There is a compatibility floor, for links and rooms together,** from the first release with the greeting. That
+  release has to include step 9, or it is a floor on paper. Three things may raise it, each a breaking release
+  and @keddie's call: a mesh that starts to need another feature, a room change that older members cannot
+  ignore, and a second version of `Hello`. v0.7.9 speaks 17, and is below it.
+- **nw is a priority.** It moves straight after the mesh, and before Nearby. WebRTC goes beside the mesh step. It
+  delays nw by nothing, and the pattern is tried on 246 lines before 3,263.
+- **What § 8 lists may break, in one minor release.** kuilt is 0.x and still being shaped.
+- **#4277 and #3048 go in that release.** The latch of step 3 then holds the roster type already decided on, and the
+  three moves take out classes that would have to change. The cost was named and accepted: #4277 is the
+  size of an epic, and the release that carries the slow-reader fix waits for it.
+
+**Rejected:**
+
+- **`GatedStateFlow` from #2752 in the same release.** It changes `Seam.state`. It waits until the moves are done, when
+  it is clear how many hand-written lifecycles are left.
 
 - **A second version of `Hello`, with everything in one frame.** It saves nw a crossing. It turns away every program
   written against `docs/tcp-wire.md`.
