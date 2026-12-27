@@ -421,6 +421,10 @@ private external fun refuseDatabase(dbName: String): JsAny
  * Drops the connection to [dbName] as each call of [method] is made on it, until the answer is run by
  * [undoRig]: the transaction aborts and the connection closes, which is what a browser does to a connection
  * it closes by force. For `transaction` itself the connection closes first, so the call throws.
+ *
+ * The connection closes as the `abort` event arrives, before the store's own handler runs. Closed in the
+ * same step as the abort, WebKit never sends that event for a transaction it has not started yet (#4501);
+ * when it really loses its database process it does send it, with the connection closed.
  */
 @JsFun(
     """
@@ -433,8 +437,8 @@ private external fun refuseDatabase(dbName: String): JsAny
             if (db.name !== dbName) return real.apply(this, arguments);
             if (onDatabase) { db.close(); return real.apply(this, arguments); }
             const request = real.apply(this, arguments);
+            db.addEventListener('abort', () => db.close(), { capture: true, once: true });
             this.transaction.abort();
-            db.close();
             return request;
         };
         return () => { proto[method] = real; };
