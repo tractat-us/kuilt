@@ -86,6 +86,10 @@ get(BOARD_PATH) {
 A `null` verdict means the request carried no proof at all, so look for
 another credential.
 
+You can ask more than once. Every read of one request with the same gate gives
+the first verdict, so your own check and the hub can both read one proof. The
+same proof on another request is refused as `Replayed`.
+
 ## The gate, without Ktor {id="gate"}
 
 The gate itself lives in `:kuilt-identity` and needs no web framework. Build
