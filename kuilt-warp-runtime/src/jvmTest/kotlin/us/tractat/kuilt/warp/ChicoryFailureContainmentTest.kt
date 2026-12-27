@@ -2,17 +2,21 @@ package us.tractat.kuilt.warp
 
 import com.dylibso.chicory.runtime.ChicoryInterruptedException
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.warp.test.WasmKernelFixtures
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Which failures [ChicoryWasmRuntime] makes final and which it leaves to be retried (#4600).
@@ -26,29 +30,33 @@ import kotlin.test.assertIs
  */
 class ChicoryFailureContainmentTest {
 
+    /** Guest code, and what Chicory throws when it runs. */
+    private val failingBodies = listOf<Pair<KClass<out Throwable>, ByteArray>>(
+        // throw 0
+        com.dylibso.chicory.runtime.WasmException::class to wasm(0x41, 0x00, 0x08, 0x00),
+        // memory.fill(1, 0, 2^31 - 1)
+        NullPointerException::class to
+            wasm(0x41, 0x01, 0x41, 0x00, 0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0xfc, 0x0b, 0x00),
+        // array.new_default(-1)
+        NegativeArraySizeException::class to wasm(0x41, 0x7f, 0xfb, 0x07, 0x01, 0x1a),
+        // table.copy(2^31 - 1, 0, 1)
+        ArrayIndexOutOfBoundsException::class to
+            wasm(0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0x41, 0x00, 0x41, 0x01, 0xfc, 0x0e, 0x00, 0x00),
+        // v128.load, which the interpreter does not implement
+        RuntimeException::class to wasm(0x41, 0x00, 0xfd, 0x00, 0x00, 0x00, 0x1a),
+        // array.new_default(2^31 - 1): past the JVM's array limit, so it fails without allocating
+        OutOfMemoryError::class to wasm(0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0xfb, 0x07, 0x01, 0x1a),
+    )
+
     /** Asserting the cause proves the body really threw it: a missing ABI export is also a load failure. */
     @Test
     fun everythingAStartFunctionThrowsIsALoadFailure() {
-        val bodies = listOf<Pair<KClass<out Throwable>, ByteArray>>(
-            // throw 0
-            com.dylibso.chicory.runtime.WasmException::class to wasm(0x41, 0x00, 0x08, 0x00),
-            // memory.fill(1, 0, 2^31 - 1)
-            NullPointerException::class to
-                wasm(0x41, 0x01, 0x41, 0x00, 0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0xfc, 0x0b, 0x00),
-            // array.new_default(-1)
-            NegativeArraySizeException::class to wasm(0x41, 0x7f, 0xfb, 0x07, 0x01, 0x1a),
-            // table.copy(2^31 - 1, 0, 1)
-            ArrayIndexOutOfBoundsException::class to
-                wasm(0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0x41, 0x00, 0x41, 0x01, 0xfc, 0x0e, 0x00, 0x00),
-            // v128.load, which the interpreter does not implement
-            RuntimeException::class to wasm(0x41, 0x00, 0xfd, 0x00, 0x00, 0x00, 0x1a),
-            // array.new_default(2^31 - 1): past the JVM's array limit, so it fails without allocating
-            OutOfMemoryError::class to wasm(0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0xfb, 0x07, 0x01, 0x1a),
-        )
         ChicoryWasmRuntime().use { runtime ->
-            val checks = bodies.map { (thrown, body) ->
+            val checks = failingBodies.map { (thrown, body) ->
                 {
-                    val failure = assertFailsWith<WasmLoadException>("$thrown") { runtime.load(moduleStarting(body)) }
+                    val failure = assertFailsWith<WasmLoadException>("$thrown") {
+                        runtime.load(kernel(body, atStart = true))
+                    }
                     assertEquals<KClass<*>?>(thrown, failure.cause?.let { it::class })
                 }
             }
@@ -56,13 +64,42 @@ class ChicoryFailureContainmentTest {
         }
     }
 
-    /** The run-time half: `warp_run` asks for the same array, and retrying it would ask again. */
+    /** The run-time half: the same code called by `warp_run` would fail the same way on every retry. */
     @Test
-    fun aKernelThatExhaustsTheHeapFailsTheInvocation() = runTest {
+    fun everythingAKernelThrowsFailsTheInvocation() = runTest {
         ChicoryWasmRuntime().use { runtime ->
-            val op = runtime.load(heapExhaustingRun)
-            val failure = assertFailsWith<WasmExecutionException> { op.invoke(ByteArray(0)) }
-            assertIs<OutOfMemoryError>(failure.rootCause())
+            failingBodies.forEach { (thrown, body) ->
+                val op = runtime.load(kernel(body, atStart = false))
+                val failure = assertFailsWith<WasmExecutionException>("$thrown") { op.invoke(ByteArray(0)) }
+                assertEquals<KClass<*>>(thrown, failure.rootCause()::class)
+            }
+        }
+    }
+
+    /**
+     * A guest that outlasts its budget is stopped by the same interrupt that closing the runtime sends,
+     * and Chicory reports both with the same exception. Only the closed runtime may be retried: if the
+     * overrun could be too, a peer would get a whole budget of CPU for every retry.
+     *
+     * The loop is stopped between two instructions. The wait is stopped while the thread is blocked.
+     * The budget also bounds the two loads that must succeed, so it is not cut to the bone.
+     */
+    @Test
+    fun aGuestOverItsTimeBudgetFailsForGood() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val overruns = mapOf(
+            "endless loop" to kernel(wasm(0x03, 0x40, 0x0c, 0x00, 0x0b), atStart = false),
+            // memory.atomic.wait32(address 0, expected 0, timeout -1), drop
+            "endless wait" to
+                kernel(wasm(0x41, 0x00, 0x41, 0x00, 0x42, 0x7f, 0xfe, 0x01, 0x02, 0x00, 0x1a), atStart = false),
+        )
+        ChicoryWasmRuntime(WasmSandboxConfig(executionTimeout = 1.seconds)).use { runtime ->
+            overruns.forEach { (what, bytes) ->
+                val op = runtime.load(bytes)
+                val failure = assertFailsWith<WasmExecutionException>(what) { op.invoke(ByteArray(0)) }
+                assertIs<TimeoutException>(failure.rootCause(), what)
+            }
+            val atStart = assertFailsWith<WasmLoadException> { runtime.load(WasmKernelFixtures.START_CPU_BOMB) }
+            assertIs<TimeoutException>(atStart.cause)
         }
     }
 
@@ -73,7 +110,7 @@ class ChicoryFailureContainmentTest {
      */
     @Test
     fun aGuestListTooDeepToSweepIsALoadFailure() {
-        ChicoryWasmRuntime().use { runtime ->
+        ChicoryWasmRuntime(ampleTime).use { runtime ->
             val failure = assertFailsWith<WasmLoadException> { runtime.load(deepListModule(builtByStart = true)) }
             assertIs<StackOverflowError>(failure.cause)
         }
@@ -82,7 +119,7 @@ class ChicoryFailureContainmentTest {
     /** The same list built by `warp_run`: the module loads, and the sweep after the call overflows. */
     @Test
     fun aGuestListTooDeepToSweepFailsTheInvocation() = runTest {
-        ChicoryWasmRuntime().use { runtime ->
+        ChicoryWasmRuntime(ampleTime).use { runtime ->
             val op = runtime.load(deepListModule(builtByStart = false))
             val failure = assertFailsWith<WasmExecutionException> { op.invoke(ByteArray(0)) }
             assertIs<StackOverflowError>(failure.rootCause())
@@ -145,43 +182,90 @@ class ChicoryFailureContainmentTest {
         assertFailsWith<RejectedExecutionException> { runtime.load(WasmKernelFixtures.REVERSE) }
     }
 
-    /**
-     * Closing the runtime interrupts the guest thread, which can be inside a good module's `(start)`.
-     * The runner sets the interrupt before the build rather than racing a real `close`. It reads the
-     * flag back with [Thread.interrupted], so the test's own thread is left clean.
-     */
+    /** An op outlives its runtime, because a node keeps the ops it loaded. */
+    @Test
+    fun invokingOnAClosedRuntimeDoesNotFailTheTaskForGood() = runTest {
+        val runtime = ChicoryWasmRuntime()
+        val op = runtime.load(WasmKernelFixtures.REVERSE)
+        runtime.close()
+        assertFailsWith<RejectedExecutionException> { op.invoke(ByteArray(0)) }
+    }
+
+    /** Closing the runtime interrupts the guest thread, which can be inside a good module's `(start)`. */
     @Test
     fun anInterruptedStartFunctionDoesNotFailTheModuleForGood() {
-        val interrupting = TimedGuestRunner { _, task ->
+        ChicoryWasmRuntime(timedRunner = interruptingRunner(fromCall = 1)).use { runtime ->
+            assertFailsWith<ChicoryInterruptedException> { runtime.load(WasmKernelFixtures.START_CPU_BOMB) }
+        }
+    }
+
+    /** The same interrupt in the middle of `warp_run`. Call 1 is the load, which has to succeed. */
+    @Test
+    fun anInterruptedInvocationDoesNotFailTheTaskForGood() = runTest {
+        ChicoryWasmRuntime(timedRunner = interruptingRunner(fromCall = 2)).use { runtime ->
+            val op = runtime.load(WasmKernelFixtures.REVERSE)
+            assertFailsWith<ChicoryInterruptedException> { op.invoke(byteArrayOf(1, 2, 3, 4)) }
+        }
+    }
+
+    /**
+     * Interrupting the thread that called `load` must stop the guest it was waiting for. Left running,
+     * that guest holds the only worker, and the next load, of a good module, runs out of budget.
+     *
+     * The interrupt is set before the call, so the wait inside `load` ends as soon as it starts.
+     */
+    @Test
+    fun anInterruptedLoadDoesNotFailTheNextModuleForGood() {
+        ChicoryWasmRuntime(WasmSandboxConfig(executionTimeout = 3.seconds)).use { runtime ->
             Thread.currentThread().interrupt()
+            try {
+                assertFailsWith<InterruptedException> { runtime.load(WasmKernelFixtures.START_CPU_BOMB) }
+            } finally {
+                Thread.interrupted()
+            }
+            runtime.load(WasmKernelFixtures.REVERSE)
+        }
+    }
+
+    /**
+     * Runs the task on the calling thread, already interrupted from call number [fromCall] on, rather
+     * than racing a real `close`. It reads the flag back with [Thread.interrupted], so the thread is
+     * left clean.
+     */
+    private fun interruptingRunner(fromCall: Int): TimedGuestRunner {
+        val calls = AtomicInteger()
+        return TimedGuestRunner { _, task ->
+            if (calls.incrementAndGet() >= fromCall) Thread.currentThread().interrupt()
             try {
                 task.call()
             } finally {
                 Thread.interrupted()
             }
         }
-        ChicoryWasmRuntime(timedRunner = interrupting).use { runtime ->
-            assertFailsWith<ChicoryInterruptedException> { runtime.load(WasmKernelFixtures.START_CPU_BOMB) }
-        }
     }
 
     /**
-     * A module whose only function has [body] and is its `(start)`. It declares what the bodies
-     * need: two array types, a table, a memory of 1 to 2 pages, a tag, and one passive element and
-     * data segment. It exports nothing.
+     * The warp ABI, plus a function that runs [body]: as the module's `(start)` if [atStart], and
+     * otherwise called by `warp_run`. The module declares what the bodies need: two array types, a
+     * table, a shared memory of 1 to 2 pages, a tag, and one passive element and data segment.
      */
-    private fun moduleStarting(body: ByteArray): ByteArray {
-        val function = wasm(0x00) + body + wasm(0x0b)
-        val code = wasm(0x01, function.size) + function
+    private fun kernel(body: ByteArray, atStart: Boolean): ByteArray {
+        val run = if (atStart) wasm(0x42, 0x00) else wasm(0x10, 0x02, 0x42, 0x00)
+        val code = wasm(0x03) + listOf(wasm(0x41, 0x00), run, body)
+            .map { wasm(0x00) + it + wasm(0x0b) }
+            .fold(ByteArray(0)) { section, function -> section + wasm(function.size) + function }
         check(code.size < 0x80) { "sizes are written as one LEB128 byte" }
         return wasm(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00) +
             // types: func()->(), array (mut i32), array (mut i8), func(i32)->()
-            wasm(0x01, 0x0e, 0x04, 0x60, 0x00, 0x00, 0x5e, 0x7f, 0x01, 0x5e, 0x78, 0x01, 0x60, 0x01, 0x7f, 0x00) +
-            wasm(0x03, 0x02, 0x01, 0x00) + // one function of type 0
+            wasm(0x01, 0x19, 0x06, 0x60, 0x00, 0x00, 0x5e, 0x7f, 0x01, 0x5e, 0x78, 0x01, 0x60, 0x01, 0x7f, 0x00) +
+            // and the ABI's (i32)->i32, (i32, i32)->i64
+            wasm(0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7e) +
+            wasm(0x03, 0x04, 0x03, 0x04, 0x05, 0x00) + // warp_alloc, warp_run, the body
             wasm(0x04, 0x05, 0x01, 0x70, 0x01, 0x01, 0x10) + // funcref table 1 16
-            wasm(0x05, 0x04, 0x01, 0x01, 0x01, 0x02) + // memory 1 2
+            wasm(0x05, 0x04, 0x01, 0x03, 0x01, 0x02) + // memory 1 2 shared
             wasm(0x0d, 0x03, 0x01, 0x00, 0x03) + // tag of type 3
-            wasm(0x08, 0x01, 0x00) + // start: function 0
+            abiExports +
+            (if (atStart) wasm(0x08, 0x01, 0x02) else ByteArray(0)) +
             wasm(0x09, 0x05, 0x01, 0x01, 0x00, 0x01, 0x00) + // passive element segment
             wasm(0x0c, 0x01, 0x01) + // data count
             wasm(0x0a, code.size) + code +
@@ -259,18 +343,13 @@ class ChicoryFailureContainmentTest {
             wasm(0x0a) + "warp_alloc".encodeToByteArray() + wasm(0x00, 0x00) +
             wasm(0x08) + "warp_run".encodeToByteArray() + wasm(0x00, 0x01)
 
-    /** The warp ABI with memory `1 1`; `warp_run` is `array.new_default(2^31 - 1)`, then returns 0. */
-    private val heapExhaustingRun: ByteArray =
-        wasm(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00) +
-            // types: (i32)->i32, (i32, i32)->i64, array (mut i32)
-            wasm(0x01, 0x0f, 0x03, 0x60, 0x01, 0x7f, 0x01, 0x7f, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7e, 0x5e, 0x7f, 0x01) +
-            wasm(0x03, 0x03, 0x02, 0x00, 0x01) + // warp_alloc, warp_run
-            wasm(0x05, 0x04, 0x01, 0x01, 0x01, 0x01) + // memory 1 1
-            abiExports +
-            wasm(0x0a, 0x15, 0x02, 0x04, 0x00, 0x41, 0x00, 0x0b) +
-            wasm(0x0e, 0x00, 0x41, 0xff, 0xff, 0xff, 0xff, 0x07, 0xfb, 0x07, 0x02, 0x1a, 0x42, 0x00, 0x0b)
-
     private companion object {
+        /**
+         * For a guest whose own failure is under test. Building the 200,000-item list took about a second
+         * on a CI runner, and the default budget of 1 s turned that into a timeout.
+         */
+        val ampleTime = WasmSandboxConfig(executionTimeout = TEST_WEDGE_BACKSTOP)
+
         /** Far below what 30,000 nested calls need, and enough for everything else a parse does. */
         const val SMALL_STACK_BYTES = 256L * 1024
     }

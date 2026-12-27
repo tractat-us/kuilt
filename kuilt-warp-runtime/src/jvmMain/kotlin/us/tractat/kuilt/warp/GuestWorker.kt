@@ -1,6 +1,7 @@
 package us.tractat.kuilt.warp
 
 import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -24,7 +25,7 @@ internal interface GuestExecutor {
     /** Queues [task] on the worker thread. */
     fun submit(task: Callable<ByteArray>): Future<ByteArray>
 
-    /** Interrupts the worker and abandons anything still queued. The executor is unusable after. */
+    /** Interrupts the worker and cancels anything still queued. The executor is unusable after. */
     fun shutdownNow()
 }
 
@@ -41,7 +42,8 @@ internal fun realGuestExecutor(): GuestExecutor = object : GuestExecutor {
     override fun submit(task: Callable<ByteArray>): Future<ByteArray> = delegate.submit(task)
 
     override fun shutdownNow() {
-        delegate.shutdownNow()
+        // It hands back the tasks that never started, and nothing else would ever complete them.
+        delegate.shutdownNow().forEach { neverStarted -> (neverStarted as? Future<*>)?.cancel(false) }
     }
 }
 
@@ -66,6 +68,9 @@ internal fun realGuestExecutor(): GuestExecutor = object : GuestExecutor {
  * finished the runaway, so completing it is direct evidence rather than an inference. If the grace
  * expires the worker is **discarded** — shut down and replaced — and the next op gets a fresh one.
  *
+ * An interrupt of the thread that called [run] leaves the worker in the same state, so it cancels the
+ * task and drains in the same way before the [InterruptedException] goes on (#4631).
+ *
  * An unbounded wait was rejected as worse than the bug: a guest that never honours its interrupt
  * would hold the mutex forever, turning a spurious rejection into a hang.
  *
@@ -84,8 +89,19 @@ internal fun realGuestExecutor(): GuestExecutor = object : GuestExecutor {
  * hazard [ChicoryWasmRuntime]'s KDoc warns against), and a runtime whose worker cannot be
  * interrupted is not reusable no matter what this class does.
  *
+ * ## What the caller sees when the guest is not at fault
+ *
+ * None of these is a [TimeoutException], which means the task used up its budget (#4631):
+ * - [RejectedExecutionException]: the worker was shut down before the task started.
+ * - [InterruptedException]: the calling thread was interrupted while it waited.
+ *
+ * A task that was running when the worker was shut down fails with whatever it throws on an interrupt.
+ *
  * @param drainGrace How long a cancelled task is given to actually terminate before its worker is
  *   discarded. Derived by [ChicoryWasmRuntime] from the guest budget — see its `guestWorker` field.
+ *   **Never make it shorter than that budget.** A discard interrupts whatever the worker runs next, and
+ *   an interrupted task is retried. At the full budget, an endless guest queued behind the cancelled one
+ *   uses up its own time first, so it fails for good. With less, a peer could have it retried forever.
  * @param newExecutor Spawns a worker. Injected so tests can drive drain and discard deterministically.
  */
 internal class GuestWorker(
@@ -107,17 +123,32 @@ internal class GuestWorker(
         try {
             return future.get(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
-            // Interrupt the worker; Chicory's interpreter throws ChicoryInterruptedException at
-            // the next call entry / backward branch, terminating the runaway guest.
-            future.cancel(true)
-            // Do NOT return while the runaway may still hold the worker: the caller is about to
-            // release invokeMutex, and the next op would be charged for the wait behind it (#1802).
-            if (!awaitFreeWorker(executor)) discard(executor)
+            stop(future, executor)
             throw e
+        } catch (e: InterruptedException) {
+            stop(future, executor)
+            throw e
+        } catch (e: CancellationException) {
+            // Only a shutdown cancels a future that this method is still waiting for. The type must not
+            // escape: it is also a coroutine's cancellation, and the coroutine that called is not cancelled.
+            throw RejectedExecutionException("the guest worker was shut down before the task started", e)
         } catch (e: ExecutionException) {
             // Unwrap so invoke sees the original exception (ChicoryException, etc.), not a wrapper.
             throw e.cause ?: e
         }
+    }
+
+    /**
+     * Ends the task behind [future], which the caller has stopped waiting for, and returns once its
+     * worker is free or has been discarded.
+     */
+    private fun stop(future: Future<ByteArray>, executor: GuestExecutor) {
+        // Interrupt the worker; Chicory's interpreter throws ChicoryInterruptedException at
+        // the next call entry / backward branch, terminating the runaway guest.
+        future.cancel(true)
+        // Do NOT return while the runaway may still hold the worker: the caller is about to
+        // release invokeMutex, and the next op would be charged for the wait behind it (#1802).
+        if (!awaitFreeWorker(executor)) discard(executor)
     }
 
     /**
@@ -128,7 +159,7 @@ internal class GuestWorker(
      * Returns `true` when the worker answered, or when it can no longer accept a task at all;
      * `false` only when the grace expired with the barrier still stuck behind a guest that is
      * ignoring its interrupt. Total by construction: this runs on the throw path of a
-     * [TimeoutException] the caller must still see, so nothing may escape it.
+     * [TimeoutException] or [InterruptedException] the caller must still see, so nothing may escape it.
      */
     private fun awaitFreeWorker(poisoned: GuestExecutor): Boolean =
         try {
