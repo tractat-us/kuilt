@@ -345,8 +345,6 @@ public class MuxClientLoom(
          */
         override val maxPayloadBytes: Int? get() = current().maxPayloadBytes
 
-        override val relaysBroadcasts: Boolean get() = current().relaysBroadcasts
-
         /** The current generation's, following a heal as [state] does. */
         override val capability: StateFlow<TransportCapability> = FollowingStateFlow { it.capability }
 

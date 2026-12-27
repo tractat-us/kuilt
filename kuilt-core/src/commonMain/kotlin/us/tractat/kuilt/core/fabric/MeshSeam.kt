@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import kotlinx.coroutines.sync.withLock as withMutex
 import us.tractat.kuilt.core.CloseReason
@@ -35,13 +36,14 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.PrincipalRoster
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.internal.StaticUnknownCapability
+import us.tractat.kuilt.core.internal.least
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -859,9 +861,20 @@ private class MeshSeam(
     private val orderingHolds = mutableMapOf<PeerId, OrderingHold>()
 
     private val _peers = MutableStateFlow(setOf(selfId))
-    override val relaysBroadcasts: Boolean get() = false
-    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+
+    // Written with [_peers], under [lock]: a link that comes or goes can change the least that the links claim.
+    private val _capability = MutableStateFlow(leastOf(emptyList()))
+    override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
+
+    private fun leastOf(live: Collection<Link>): TransportCapability = TransportCapability(
+        roles = emptySet(),
+        availability = FabricAvailability.Unknown("no live path observer on this fabric"),
+        encrypted = live.map { it.conn.traits.encrypted }.least(none = "no link yet"),
+        confirmsFlush = Claim.No("a mesh does not wait for what its links still hold"),
+        watchesPath = Claim.No("a mesh does not follow its links' paths"),
+        reach = Reach.DIRECT,
+    )
 
     /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */
     private val closedHere = atomic(false)
@@ -910,6 +923,7 @@ private class MeshSeam(
         // Populate the link map before any readLoop can observe it. No coroutine has started yet.
         links.putAll(initialLinks)
         _peers.value = buildPeerSet()
+        _capability.value = leastOf(links.values)
         _attestedPrincipals.value = buildRoster()
 
         // Register construction's dedup losers as draining and arm their peers' ordering holds — ALL of
@@ -1080,12 +1094,13 @@ private class MeshSeam(
     }
 
     /**
-     * Republish [peers] and [attestedPrincipals] from the live link map. MUST be called with
+     * Republish [peers], [capability] and [attestedPrincipals] from the live link map. MUST be called with
      * [lock] held, in the same critical section as the link mutation, so the published rosters
      * can never desync from [links].
      */
     private fun publishRosters() {
         _peers.value = buildPeerSet()
+        _capability.value = leastOf(links.values)
         _attestedPrincipals.value = buildRoster()
     }
 

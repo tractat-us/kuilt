@@ -13,7 +13,6 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -980,7 +979,7 @@ class FaultySeamTest {
     @Test
     fun `FaultyLoom capability forwards the delegate's established verdict`() =
         runTest {
-            val declared = TransportCapability(
+            val declared = testCapability(
                 roles = setOf(TransportRole.Discovery, TransportRole.WifiLan),
                 availability = FabricAvailability.Unavailable("delegate fabric unusable on this runtime"),
             )
@@ -1007,7 +1006,7 @@ class FaultySeamTest {
     @Test
     fun `FaultyLoom capability is unaffected by the injected fault profile`() =
         runTest {
-            val declared = TransportCapability(
+            val declared = testCapability(
                 roles = setOf(TransportRole.Data),
                 availability = FabricAvailability.Available,
             )

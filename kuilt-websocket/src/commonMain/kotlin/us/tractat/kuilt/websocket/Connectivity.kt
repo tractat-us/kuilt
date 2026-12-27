@@ -68,9 +68,8 @@ public interface ConnectivityObserver {
  * This is the **default** on every loom, so wiring nothing changes nothing — it is the identity
  * element of this feature, not a tuning knob that suppresses a working observer.
  *
- * Exposed through [asStateFlow] for the same reason `StaticUnknownCapability` is in `:kuilt-core`:
- * without it a consumer could downcast this one process-wide value to [MutableStateFlow] and move
- * every unobserved seam's capability at once.
+ * Exposed through [asStateFlow]: without it a consumer could downcast this one process-wide value to
+ * [MutableStateFlow] and move every unobserved seam's capability at once.
  */
 public object UnobservedConnectivity : ConnectivityObserver {
     override val reachability: StateFlow<NetworkReachability?> =

@@ -137,7 +137,7 @@ A composite reaches exactly the peers that its paths can `sendTo`. A `GossipSeam
 passes a broadcast from device to device, so it reaches further than that, and as a
 path it would lose the far devices without a word. `weave()` throws
 `IllegalArgumentException` for one, and one that you add later is reported through
-`onPlyFailure`. Any `Seam` says which kind it is with `relaysBroadcasts`. Put the
+`onPlyFailure`. A `Seam` that relays says `Reach.FLOODED` in its `capability`. Put the
 relay above the composite instead.
 
 ## Feeding the layers above

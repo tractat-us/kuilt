@@ -22,6 +22,8 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
 import kotlin.time.Duration
+import us.tractat.kuilt.test.testCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 
 /**
  * A test [Loom] whose [Seam]s start in [SeamState.Weaving] and only transition
@@ -56,7 +58,7 @@ public class DelayedWovenLoom(
     private var counter = 0
 
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        testCapability(availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val id = rendezvous.selfId ?: freshId()
@@ -115,9 +117,7 @@ public class DelayedWovenSeam internal constructor(
     // `compareAndSet(Weaving, Woven)`, which fails outright once `Torn` is published; [close]'s
     // `Torn` is the sole other write and sits behind the `closed.compareAndSet` close-once latch.
     private val _state = MutableStateFlow<SeamState>(SeamState.Weaving)
-    override val relaysBroadcasts: Boolean get() = false
-    override val capability: StateFlow<TransportCapability> =
-        MutableStateFlow(TransportCapability(emptySet(), FabricAvailability.Unknown("an in-memory seam watches no path")))
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val state: StateFlow<SeamState> = _state.asStateFlow()
 
     override val peers: StateFlow<Set<PeerId>> = loom.peers

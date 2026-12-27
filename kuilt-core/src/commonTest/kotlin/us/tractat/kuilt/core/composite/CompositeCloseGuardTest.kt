@@ -35,6 +35,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Ordinary ply failures must not skip later close attempts in `CompositeSeam.close` (#1861).
@@ -311,7 +312,7 @@ class CompositeCloseGuardTest {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     private companion object {

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.onEach
 import us.tractat.kuilt.core.internal.FoldedStateFlow
 import us.tractat.kuilt.core.internal.best
 import kotlin.time.Duration
+import us.tractat.kuilt.core.internal.least
 
 /**
  * Bond a **local-tier** and a **peer-tier** [Seam] — two views of the *same* node onto
@@ -158,9 +159,7 @@ internal class TieredSeam(
     override val maxPayloadBytes: Int?
         get() = listOfNotNull(localTier.maxPayloadBytes, peerTier.maxPayloadBytes).minOrNull()
 
-    override val relaysBroadcasts: Boolean get() = localTier.relaysBroadcasts || peerTier.relaysBroadcasts
-
-    /** Both tiers' roles, and the better of what they say about being usable: one good path is enough. */
+    /** Both tiers' roles, and the better of what they say about being usable, since one good path is enough. For the rest, the lesser. */
     override val capability: StateFlow<TransportCapability> =
         FoldedStateFlow(localTier.capability, peerTier.capability) { local, peer ->
             TransportCapability(
@@ -169,6 +168,10 @@ internal class TieredSeam(
                     unknown = "neither tier says it is available, and one cannot tell",
                     none = "neither tier is available",
                 ),
+                encrypted = listOf(local.encrypted, peer.encrypted).least(NO_TIER),
+                confirmsFlush = listOf(local.confirmsFlush, peer.confirmsFlush).least(NO_TIER),
+                watchesPath = listOf(local.watchesPath, peer.watchesPath).least(NO_TIER),
+                reach = maxOf(local.reach, peer.reach),
             )
         }
 
@@ -318,3 +321,5 @@ internal class TieredSeam(
             }
     }
 }
+
+private const val NO_TIER = "there is no tier"

@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Loom
@@ -31,6 +32,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import us.tractat.kuilt.test.testCapabilityFlow
 
 
 /**
@@ -78,19 +80,19 @@ class RoomChannelTest {
 
     @Test
     fun `a channel says whether the room's fabric relays`() = runTest(UnconfinedTestDispatcher()) {
-        for (relays in listOf(true, false)) {
+        for (reach in Reach.entries) {
             val loom = loom()
             val fabric = object : Loom by loom {
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val seam = loom.weave(rendezvous)
                     return object : Seam by seam {
-                        override val relaysBroadcasts: Boolean get() = relays
+                        override val capability: StateFlow<TransportCapability> = testCapabilityFlow(testCapability(reach = reach))
                     }
                 }
             }
             val host = factory(fabric, backgroundScope)
                 .host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
-            assertEquals(relays, host.channel("data").relaysBroadcasts)
+            assertEquals(reach, host.channel("data").capability.value.reach)
             host.leave()
         }
     }

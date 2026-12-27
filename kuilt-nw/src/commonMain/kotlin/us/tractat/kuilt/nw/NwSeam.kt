@@ -46,6 +46,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.flushWithin
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -630,7 +631,6 @@ internal class NwSeam(
     /** The roster and lifecycle as one snapshot: what a reader that needs the PAIR reads (#4395). */
     internal val membership: StateFlow<NwMembership> = _membership.asStateFlow()
 
-    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = Projection(_membership) { it.peers }
 
     // Weaving until the first remote peer resolves, then Woven; re-forms Woven→Weaving on last-remote
@@ -2311,9 +2311,10 @@ internal class NwSeam(
                 if (path == null) {
                     unobservedCapability
                 } else {
-                    TransportCapability(
+                    nwCapability(
                         roles = staticRoles + path.interfaceRoles(),
                         availability = path.toAvailability(),
+                        watchesPath = Claim.Yes,
                     )
                 }
         }
@@ -2332,9 +2333,10 @@ internal class NwSeam(
      * `Unknown`, and a `null` path state is strictly less informative than `Invalid`.
      */
     private val unobservedCapability: TransportCapability
-        get() = TransportCapability(
+        get() = nwCapability(
             roles = staticRoles,
             availability = FabricAvailability.Unknown("no path monitor has reported on this binding"),
+            watchesPath = Claim.No("no path monitor has reported on this binding"),
         )
 
     /**

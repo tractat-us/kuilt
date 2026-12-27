@@ -11,10 +11,13 @@ import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PlyId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.internal.NO_PLY
 import us.tractat.kuilt.core.internal.best
+import us.tractat.kuilt.core.internal.least
 import us.tractat.kuilt.core.renameChosenId
 import kotlin.coroutines.CoroutineContext
 
@@ -92,7 +95,7 @@ public class CompositeLoom(
      *
      * @throws IllegalArgumentException if the ply set is empty or names one ply twice, if the rendezvous names an id
      *   longer than 256 bytes of UTF-8, or if a ply
-     *   [relays broadcasts][Seam.relaysBroadcasts]. A relaying ply added later is reported through `onPlyFailure`
+     *   [relays broadcasts][Reach.FLOODED]. A relaying ply added later is reported through `onPlyFailure`
      *   instead, as [PlyReconcileException.Phase.ATTACH].
      */
     override suspend fun weave(rendezvous: Rendezvous): Seam {
@@ -110,7 +113,7 @@ public class CompositeLoom(
                 // a throwing `capability()` then has no already-woven transport to orphan.
                 val roles = loom.capability().roles
                 woven += InitialPly(id = id, seam = loom.weave(rendezvous.forPly(id)), roles = roles)
-                if (woven.last().seam.relaysBroadcasts) throw CompositeSeam.relayingPlyRefused(id)
+                if (woven.last().seam.capability.value.reach == Reach.FLOODED) throw CompositeSeam.relayingPlyRefused(id)
             }
             // Inside the try as well: the constructor starts this composite's pumps, and anything it throws
             // (a consumer seam's `selfId`/flow accessor) would otherwise orphan every transport above.
@@ -158,6 +161,10 @@ public class CompositeLoom(
         return TransportCapability(
             roles,
             availability,
+            encrypted = caps.map { it.encrypted }.least(NO_PLY),
+            confirmsFlush = caps.map { it.confirmsFlush }.least(NO_PLY),
+            watchesPath = caps.map { it.watchesPath }.least(NO_PLY),
+            reach = Reach.DIRECT,
             keyedPeerIds = caps.any { it.keyedPeerIds },
             derivedIdScope = DerivedIdScope.PerRoom,
         )

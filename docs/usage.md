@@ -406,6 +406,11 @@ class MyFabricLoom : Loom {
         availability =
             if (myRadioPresent()) FabricAvailability.Available
             else FabricAvailability.Unavailable("my radio is off"),
+        // A no carries its reason. Say yes only where every seam you weave will.
+        encrypted = Claim.No("my radio sends in the clear"),
+        confirmsFlush = Claim.No("my radio does not say when its queue is empty"),
+        watchesPath = Claim.No("nothing here watches the radio once a session is up"),
+        reach = Reach.DIRECT,
     )
 }
 

@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.TransportCapability
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import us.tractat.kuilt.webrtc.internal.webRtcCapability
 
 /**
  * Establishes a [Seam] over a WebRTC `RTCDataChannel`. Signaling
@@ -104,7 +105,7 @@ public class WebRTCPeerLinkFactory
          * [Seam.capability], driven from the peer connection's ICE state (#1544).
          */
         override fun capability(): TransportCapability =
-            TransportCapability(roles = WEBRTC_ROLES, availability = FabricAvailability.Available)
+            webRtcCapability(FabricAvailability.Available)
 
         public constructor(
             signaling: SignalingChannel,

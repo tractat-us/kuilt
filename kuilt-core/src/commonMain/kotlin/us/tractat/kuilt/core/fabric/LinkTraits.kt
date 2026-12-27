@@ -78,6 +78,9 @@ public sealed interface Claim {
 
 /** Whether a link can answer a [flush]. */
 public sealed interface Flush {
+    /** This as a plain yes or no. */
+    public val claim: Claim get() = if (this is No) Claim.No(why) else Claim.Yes
+
     /**
      * It can, and [wait] is how: up to the given time, wait until a [Connection.close] goes out behind every frame
      * whose [Connection.send] returned before this call, so the close cannot be what throws one away on this device.
@@ -112,6 +115,9 @@ public sealed interface Flush {
 
 /** Whether a link is told about the network path under it. */
 public sealed interface Path {
+    /** This as a plain yes or no. */
+    public val claim: Claim get() = if (this is No) Claim.No(why) else Claim.Yes
+
     /** It is. [usable] is `false` while the path is out and the link may yet come back. */
     public class Watched(public val usable: StateFlow<Boolean>) : Path {
         override fun toString(): String = "Watched(usable=${usable.value})"

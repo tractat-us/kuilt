@@ -2,6 +2,7 @@ package us.tractat.kuilt.core.composite
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
@@ -13,6 +14,7 @@ import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PlyId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -26,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import us.tractat.kuilt.test.testCapabilityFlow
 
 /** A composite sends every frame by `sendTo`, so it refuses a ply whose reach depends on relayed broadcasts (#4518). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -58,18 +61,18 @@ class CompositeRelayingPlyTest {
         composite.close()
     }
 
-    /** A view that kept the default would get a relay past the check. */
+    /** A view that said another reach would get a relay past the check. */
     @Test
     fun aViewOfARelaySaysThatItRelaysAndAViewOfAnythingElseDoesNot(): TestResult = test {
         for (base in listOf<() -> Seam>({ Relay() }, { FakeSeam() })) {
-            val relays = base().relaysBroadcasts
+            val reach = base().capability.value.reach
             val resuming = muxClientChannelOver(base())
             assertAll(
-                { assertEquals(relays, MuxSeam(base(), backgroundScope).channel(1).relaysBroadcasts, "a mux channel") },
-                { assertEquals(relays, NamedMux(base(), backgroundScope).channel("c").relaysBroadcasts, "a named channel") },
-                { assertEquals(relays, tieredSeam(base(), FakeSeam(), backgroundScope).relaysBroadcasts, "a local tier") },
-                { assertEquals(relays, tieredSeam(FakeSeam(), base(), backgroundScope).relaysBroadcasts, "a peer tier") },
-                { assertEquals(relays, resuming.relaysBroadcasts, "a channel that resumes") },
+                { assertEquals(reach, MuxSeam(base(), backgroundScope).channel(1).capability.value.reach, "a mux channel") },
+                { assertEquals(reach, NamedMux(base(), backgroundScope).channel("c").capability.value.reach, "a named channel") },
+                { assertEquals(reach, tieredSeam(base(), FakeSeam(), backgroundScope).capability.value.reach, "a local tier") },
+                { assertEquals(reach, tieredSeam(FakeSeam(), base(), backgroundScope).capability.value.reach, "a peer tier") },
+                { assertEquals(reach, resuming.capability.value.reach, "a channel that resumes") },
             )
         }
     }
@@ -80,7 +83,7 @@ class CompositeRelayingPlyTest {
         MuxClientLoom(given(base), Rendezvous.New(Pattern("base")), backgroundScope) { "channel" }.host(Pattern("channel"))
 
     private class Relay(private val inner: Seam = FakeSeam()) : Seam by inner {
-        override val relaysBroadcasts: Boolean get() = true
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow(testCapability(reach = Reach.FLOODED))
     }
 
     private fun given(seam: Seam): Loom = object : Loom {

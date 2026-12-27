@@ -22,12 +22,14 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.FramesLost
@@ -170,7 +172,16 @@ public class FakeRoom(
     override val localFabric: StateFlow<FabricAvailability> = _localFabric.asStateFlow()
 
     /** [localFabric], as the room's channels say it. Written with it. */
-    private val channelCapability = MutableStateFlow(TransportCapability(emptySet(), _localFabric.value))
+    private val channelCapability = MutableStateFlow(
+        TransportCapability(
+            roles = emptySet(),
+            availability = _localFabric.value,
+            encrypted = Claim.No("a fake room carries nothing"),
+            confirmsFlush = Claim.No("a fake room carries nothing"),
+            watchesPath = Claim.No("a fake room carries nothing"),
+            reach = Reach.DIRECT,
+        ),
+    )
 
     /**
      * The last [FabricAvailability] that *decided* something — [FabricAvailability.Available] or
@@ -563,7 +574,7 @@ public class FakeRoom(
         val previous = _localFabric.value
         if (previous == availability) return
         _localFabric.value = availability
-        channelCapability.value = TransportCapability(emptySet(), availability)
+        channelCapability.update { it.copy(availability = availability) }
         when (availability) {
             is FabricAvailability.Unavailable -> {
                 if (lastDecidedFabric !is FabricAvailability.Unavailable) {
@@ -661,7 +672,6 @@ public class FakeRoom(
      */
     public inner class FakeChannelSeam(public val id: String) : Seam {
         override val selfId: PeerId get() = this@FakeRoom.selfId
-        override val relaysBroadcasts: Boolean get() = false
         override val peers: StateFlow<Set<PeerId>> get() = _rosterPeers.asStateFlow()
         override val state: StateFlow<SeamState> get() = seamGate.state
         override val capability: StateFlow<TransportCapability> get() = channelCapability.asStateFlow()

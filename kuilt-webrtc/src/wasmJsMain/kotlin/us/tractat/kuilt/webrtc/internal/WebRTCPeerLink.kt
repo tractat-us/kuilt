@@ -17,13 +17,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.webrtc.UNOBSERVED_ICE_AVAILABILITY
 import us.tractat.kuilt.webrtc.WEBRTC_ROLES
 import us.tractat.kuilt.webrtc.toAvailability
@@ -64,7 +67,6 @@ internal class WebRTCPeerLink(
     private val sequenceCounter = SequenceCounter()
     private val _peers = MutableStateFlow(setOf(selfId))
 
-    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> get() = _peers
 
     // Woven once the remote is known.
@@ -147,7 +149,7 @@ internal class WebRTCPeerLink(
                 if (ice == null) {
                     unobservedCapability
                 } else {
-                    TransportCapability(roles = WEBRTC_ROLES, availability = ice.toAvailability())
+                    webRtcCapability(ice.toAvailability())
                 }
         }
     }
@@ -158,7 +160,7 @@ internal class WebRTCPeerLink(
      * anything stronger.
      */
     private val unobservedCapability: TransportCapability
-        get() = TransportCapability(roles = WEBRTC_ROLES, availability = UNOBSERVED_ICE_AVAILABILITY)
+        get() = webRtcCapability(UNOBSERVED_ICE_AVAILABILITY)
 
     private val closedMessage get() = "WebRTC seam for $selfId is Torn"
 
@@ -247,3 +249,14 @@ private class SequenceCounter {
 
     fun next(): Long = next++
 }
+
+/** What the loom and every seam of this fabric say. */
+internal fun webRtcCapability(availability: FabricAvailability): TransportCapability = TransportCapability(
+    roles = WEBRTC_ROLES,
+    availability = availability,
+    // A data channel always runs over DTLS.
+    encrypted = Claim.Yes,
+    confirmsFlush = Claim.No("this seam does not ask the data channel what it still holds"),
+    watchesPath = Claim.Yes,
+    reach = Reach.DIRECT,
+)

@@ -106,11 +106,7 @@ public class KtorClientLoom(
      * It carries the scope the app declared ([derivedIds]).
      */
     override fun capability(): TransportCapability =
-        TransportCapability(
-            roles = RELAY_ROLES,
-            availability = FabricAvailability.Available,
-            derivedIdScope = derivedIdScope,
-        )
+        webSocketCapability(RELAY_ROLES, connectivity.watchesPath()).copy(derivedIdScope = derivedIdScope)
 
     /**
      * Establishes a [Seam]:

@@ -68,7 +68,6 @@ public class FakeSeam(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
 ) : Seam {
     private val roster = SelfContainingRoster(selfId, initialPeers)
-    override val relaysBroadcasts: Boolean get() = false
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val peers: StateFlow<Set<PeerId>> = roster.peers
 

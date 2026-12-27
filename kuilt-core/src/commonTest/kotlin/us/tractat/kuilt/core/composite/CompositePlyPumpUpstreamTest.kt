@@ -26,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A ply `Seam` whose own `state`/`capability`/`peers` **flow** fails must not take the composite with it
@@ -118,7 +119,7 @@ class CompositePlyPumpUpstreamTest {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     private companion object {

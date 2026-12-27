@@ -10,11 +10,13 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.checkNotUnderTestDispatcher
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.handshaking
 import kotlin.coroutines.CoroutineContext
 
@@ -59,6 +61,10 @@ public class TcpLoom private constructor(
         TransportCapability(
             roles = setOf(TransportRole.Data),
             availability = FabricAvailability.Available,
+            encrypted = Claim.No("plain TCP encrypts nothing"),
+            confirmsFlush = Claim.Yes,
+            watchesPath = Claim.No("a socket is not told when the network under it goes"),
+            reach = Reach.DIRECT,
         )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {

@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import us.tractat.kuilt.core.internal.StaticUnknownCapability
 import kotlin.time.Duration
+import us.tractat.kuilt.core.fabric.Claim
 
 /**
  * Outbound delivery handle for one registered connection in a room — the server's way to send
@@ -253,8 +253,16 @@ public class RoomHubSeam internal constructor(
     // Seam.kt). Initial value is `{ selfId }`; admission adds spokes, deregister removes only the
     // departing spoke, so selfId stays present on any live (non-Torn) roster. #1506.
     private val _peers = MutableStateFlow<Set<PeerId>>(setOf(selfId))
-    override val relaysBroadcasts: Boolean get() = false
-    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
+    override val capability: StateFlow<TransportCapability> = MutableStateFlow(
+        TransportCapability(
+            roles = emptySet(),
+            availability = FabricAvailability.Unknown("no live path observer on this fabric"),
+            encrypted = Claim.No("a hub does not say for the links its spokes came in on"),
+            confirmsFlush = Claim.No("a hub cannot tell what its spokes' links still hold"),
+            watchesPath = Claim.No("a hub does not follow its spokes' paths"),
+            reach = Reach.ROUTED,
+        ),
+    ).asStateFlow()
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     // Set by [close], read by [deliver]'s registration block — both under [lock], never apart. NOT a

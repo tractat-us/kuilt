@@ -7,7 +7,6 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -15,16 +14,17 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import us.tractat.kuilt.test.testCapability
 
 class CompositeLoomCapabilityTest {
     private fun loomWith(vararg roles: TransportRole) = object : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = error("not woven in this test")
-        override fun capability() = TransportCapability(roles.toSet(), FabricAvailability.Available)
+        override fun capability() = testCapability(roles.toSet(), FabricAvailability.Available)
     }
 
     private fun loomWithAvailability(availability: FabricAvailability) = object : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = error("not woven in this test")
-        override fun capability() = TransportCapability(setOf(TransportRole.Data), availability)
+        override fun capability() = testCapability(setOf(TransportRole.Data), availability)
     }
 
     @Test
@@ -78,7 +78,7 @@ class CompositeLoomCapabilityTest {
 
     private fun loomKeyed(keyed: Boolean) = object : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = error("not woven in this test")
-        override fun capability() = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available, keyedPeerIds = keyed)
+        override fun capability() = testCapability(setOf(TransportRole.Data), FabricAvailability.Available).copy(keyedPeerIds = keyed)
     }
 
     /** A ply's id is the composite's id and the ply's, so it stays under the composite's key: any keyed ply keys them all. */
@@ -107,7 +107,7 @@ class CompositeLoomCapabilityTest {
 
     private fun loomScoped(scope: DerivedIdScope) = object : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = error("not woven in this test")
-        override fun capability() = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available, derivedIdScope = scope)
+        override fun capability() = testCapability(setOf(TransportRole.Data), FabricAvailability.Available).copy(derivedIdScope = scope)
     }
 
     /**

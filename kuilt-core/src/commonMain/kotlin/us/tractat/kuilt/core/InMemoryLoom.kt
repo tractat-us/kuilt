@@ -9,8 +9,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.SeamState.Torn
 import us.tractat.kuilt.core.SeamState.Woven
-import us.tractat.kuilt.core.internal.StaticUnknownCapability
 import kotlin.time.Duration
+import us.tractat.kuilt.core.fabric.Claim
 
 /**
  * In-memory implementation of [Loom] for use in tests and
@@ -101,7 +101,14 @@ public class InMemoryLoom(
      * no [TransportRole] describes an in-process mesh.
      */
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        TransportCapability(
+            roles = emptySet(),
+            availability = FabricAvailability.Available,
+            encrypted = Claim.No("in memory: there is no wire to encrypt"),
+            confirmsFlush = Claim.Yes,
+            watchesPath = Claim.No("in memory: there is no path to watch"),
+            reach = Reach.DIRECT,
+        )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         when (rendezvous) {
@@ -231,8 +238,16 @@ private class InMemorySeam(
     private val closed = MutableStateFlow(false)
     private var sequenceCounter = 0L
 
-    override val relaysBroadcasts: Boolean get() = false
-    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
+    override val capability: StateFlow<TransportCapability> = MutableStateFlow(
+        TransportCapability(
+            roles = emptySet(),
+            availability = FabricAvailability.Unknown("no live path observer on this fabric"),
+            encrypted = Claim.No("in memory: there is no wire to encrypt"),
+            confirmsFlush = Claim.Yes,
+            watchesPath = Claim.No("in memory: there is no path to watch"),
+            reach = Reach.DIRECT,
+        ),
+    ).asStateFlow()
 
     /**
      * The shared mesh registry while this seam is live, and exactly `{ selfId }` once it has closed

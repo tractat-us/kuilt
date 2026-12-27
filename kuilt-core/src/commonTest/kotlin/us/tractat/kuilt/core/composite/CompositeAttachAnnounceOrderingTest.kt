@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.test.FakeSeam
 import kotlin.test.Test
 import kotlin.test.assertNotNull
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A composite must learn a peer whose hello is the ply's very first inbound frame. That one may come before the ply is
@@ -47,6 +48,6 @@ class CompositeAttachAnnounceOrderingTest {
     private class FixedSeamLoom(private val seam: Seam) : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
         override fun capability(): TransportCapability =
-            TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+            testCapability(roles = emptySet(), availability = FabricAvailability.Available)
     }
 }

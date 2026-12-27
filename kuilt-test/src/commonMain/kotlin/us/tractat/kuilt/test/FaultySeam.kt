@@ -27,6 +27,8 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
 import kotlin.time.Duration
+import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.mapCapability
 
 /**
  * A [Seam] wrapper that injects configurable faults for use in tests.
@@ -181,8 +183,9 @@ public class FaultySeam(
      * Waits for the wrapped seam, and never says [FlushOutcome.Drained]: a [FaultProfile] may have dropped a frame,
      * or be holding one in a reorder window.
      */
-    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
-    override val capability: StateFlow<TransportCapability> get() = delegate.capability
+    override val capability: StateFlow<TransportCapability> = delegate.capability.mapCapability {
+        it.copy(confirmsFlush = Claim.No("a fault may have dropped the frame, and the flush would not know"))
+    }
 
     override suspend fun flush(timeout: Duration): FlushOutcome =
         delegate.flush(timeout).takeUnless { it == FlushOutcome.Drained } ?: FlushOutcome.Unsupported

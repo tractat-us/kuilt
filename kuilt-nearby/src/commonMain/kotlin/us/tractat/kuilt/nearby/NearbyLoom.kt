@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.Loom
@@ -31,6 +32,7 @@ import us.tractat.kuilt.core.PeerIdentityRegistry
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -142,7 +144,11 @@ public class NearbyLoom(
     private val handshakes = LocalHandshakes()
 
     override fun capability(): TransportCapability =
-        TransportCapability(roles = NEARBY_ROLES, availability = api.availability())
+        nearbyCapability(
+            roles = NEARBY_ROLES,
+            availability = api.availability(),
+            watchesPath = Claim.No("not every binding watches the radios: a session says so once one has reported"),
+        )
 
     /**
      * A cancellation leaves here only if it is the caller's own, as [Loom.weave] requires.
@@ -546,3 +552,18 @@ private class LocalHandshakes {
         }
     }
 }
+
+/** What every seam and loom of this fabric says, whatever its binding. */
+internal fun nearbyCapability(
+    roles: Set<TransportRole>,
+    availability: FabricAvailability,
+    watchesPath: Claim,
+): TransportCapability = TransportCapability(
+    roles = roles,
+    availability = availability,
+    // Nearby Connections encrypts every connection.
+    encrypted = Claim.Yes,
+    confirmsFlush = Claim.No("Nearby does not say whether a disconnect throws away what it has taken"),
+    watchesPath = watchesPath,
+    reach = Reach.DIRECT,
+)

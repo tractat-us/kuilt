@@ -29,7 +29,7 @@ public class FakeLoom : Loom {
      * permission and no radio to establish anything about.
      */
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        testCapability(availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): FakeSeam =
         seam(

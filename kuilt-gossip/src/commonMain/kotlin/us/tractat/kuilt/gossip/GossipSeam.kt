@@ -23,12 +23,14 @@ import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushWithin
+import us.tractat.kuilt.core.mapCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
@@ -250,7 +252,9 @@ public class GossipSeam(
 
     override val state: StateFlow<SeamState> get() = base.state
 
-    override val capability: StateFlow<TransportCapability> get() = base.capability
+    /** The base's, except that peers pass a [broadcast] on, and never a [sendTo]. */
+    override val capability: StateFlow<TransportCapability> =
+        base.capability.mapCapability { it.copy(reach = Reach.FLOODED) }
 
     /**
      * The base's budget less the relay header this overlay adds (#2058).
@@ -274,8 +278,6 @@ public class GossipSeam(
     override val maxPayloadBytes: Int?
         get() = base.maxPayloadBytes?.let { (it - GossipFrame.headerBytesFor(selfId)).coerceAtLeast(0) }
 
-    /** Peers pass a broadcast on, and never a [sendTo]. */
-    override val relaysBroadcasts: Boolean get() = true
 
     /** Application frames only — heartbeat ping/pong frames are filtered out. */
     override val incoming: Flow<Swatch> = spool.incoming

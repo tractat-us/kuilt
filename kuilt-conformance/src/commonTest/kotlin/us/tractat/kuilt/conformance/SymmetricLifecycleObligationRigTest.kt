@@ -30,6 +30,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
+import us.tractat.kuilt.test.testCapability
 
 /**
  * The **positive control** for #2601's lifecycle/identity slice: proof that the joiner half each of
@@ -495,7 +496,7 @@ class SymmetricLifecycleObligationRigTest {
     /** A joiner with no live path observer reporting a confident verdict anyway. */
     private class SeamFabricatingAvailability(delegate: Seam) : Seam by delegate {
         override val capability: StateFlow<TransportCapability> =
-            MutableStateFlow(TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available))
+            MutableStateFlow(testCapability(setOf(TransportRole.Data), FabricAvailability.Available))
     }
 
     /**

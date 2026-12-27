@@ -342,7 +342,7 @@ class MuxClientLoomTest {
     @Test
     fun `capability forwards the base Loom's established verdict`() =
         runTest {
-            val declared = TransportCapability(
+            val declared = testCapability(
                 roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
                 availability = FabricAvailability.Unavailable("base fabric unusable on this runtime"),
             )
@@ -367,7 +367,7 @@ class MuxClientLoomTest {
     @Test
     fun `capability forwards before any weave`() =
         runTest {
-            val declared = TransportCapability(
+            val declared = testCapability(
                 roles = setOf(TransportRole.WifiDirect),
                 availability = FabricAvailability.Unknown("base has no live path observer"),
             )

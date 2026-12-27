@@ -91,10 +91,7 @@ public class KtorServerLoom(
      * See [KtorClientLoom.capability] for why [connectivity] feeds the seam rather than this (#1712).
      */
     override fun capability(): TransportCapability =
-        TransportCapability(
-            roles = RELAY_ROLES,
-            availability = FabricAvailability.Available,
-        )
+        webSocketCapability(RELAY_ROLES, connectivity.watchesPath())
 
     /**
      * Connections accepted and not yet woven. A connection whose weave was cancelled after taking it

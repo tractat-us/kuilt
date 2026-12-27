@@ -28,6 +28,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A [CompositeSeam]'s [Seam.peers] must converge on the plies' true joint reachability — the third strand of
@@ -324,7 +325,7 @@ class CompositePeersWriterTest {
     private class OnePlyLoom(private val seam: Seam) : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     /**

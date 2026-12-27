@@ -20,6 +20,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A composite of protocol 20 and this one never list each other (#4518). The old one announces its id in a frame of tag 1,
@@ -59,7 +60,7 @@ class CompositeOldBuildTest {
     private class OneSeamLoom(private val seam: Seam) : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
-        override fun capability(): TransportCapability = TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        override fun capability(): TransportCapability = testCapability(roles = emptySet(), availability = FabricAvailability.Available)
     }
 
     private companion object {

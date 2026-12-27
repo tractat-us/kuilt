@@ -133,7 +133,7 @@ class CompositeRestartConcurrencyTest {
             override val selfId = radio(side)
             override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(radio(HOST), radio(PHONE)))
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)
-            override val capability = MutableStateFlow(TransportCapability(emptySet(), FabricAvailability.Available))
+            override val capability = MutableStateFlow(testCapability(emptySet(), FabricAvailability.Available))
             override val incoming: Flow<Swatch> = inbox.receiveAsFlow()
 
             override suspend fun broadcast(payload: ByteArray) = error("a composite sends by sendTo")

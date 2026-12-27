@@ -2,14 +2,36 @@
 
 package us.tractat.kuilt.core
 
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import us.tractat.kuilt.core.fabric.Claim
+
 /**
- * A transport's self-report: the [roles] it plays and whether its fabric is
- * usable now ([availability]). Produced pre-connect by [Loom.capability] and
- * live per-session by [Seam.capability].
+ * What a fabric is, whether it is usable now, and what it promises: said before a connection by [Loom.capability],
+ * and for one session by [Seam.capability].
+ *
+ * **A loom's three claims are a floor.** It says [Claim.Yes] only where every seam it weaves will, once that seam
+ * has a link. A seam may then say more, such as that this one is encrypted. A seam over other seams, or over
+ * several links, says the least that any of them does, and the furthest [reach].
+ *
+ * @property roles what the fabric is for.
+ * @property availability whether it is usable now, or cannot tell.
+ * @property encrypted whether somebody on the way is kept from reading and from changing what is sent.
+ * @property confirmsFlush whether [Seam.flush] can answer [FlushOutcome.Drained]. A no means it never does.
+ * @property watchesPath whether [availability] follows the device's network path. A no means it stays as it is.
+ * @property reach how frames get to the peers.
  */
 public data class TransportCapability(
     public val roles: Set<TransportRole>,
     public val availability: FabricAvailability,
+    public val encrypted: Claim,
+    public val confirmsFlush: Claim,
+    public val watchesPath: Claim,
+    public val reach: Reach,
     /**
      * Whether a link this loom weaves proves a device key to a hub that admits an announced peer id
      * only when it is keyed under that key: the key's `did:key`, a `/`, and a label. A hub link loom
@@ -31,3 +53,24 @@ public data class TransportCapability(
      */
     @IntroducedAt("0.7.9") public val derivedIdScope: DerivedIdScope = DerivedIdScope.PerRoom,
 )
+
+/**
+ * This capability as a seam over it says it, with [transform] applied to each reading. It holds no copy and no
+ * coroutine, so it cannot lag. Readings that come out equal are not repeated.
+ */
+public fun StateFlow<TransportCapability>.mapCapability(
+    transform: (TransportCapability) -> TransportCapability,
+): StateFlow<TransportCapability> = CapabilityView(this, transform)
+
+@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+private class CapabilityView(
+    private val source: StateFlow<TransportCapability>,
+    private val transform: (TransportCapability) -> TransportCapability,
+) : StateFlow<TransportCapability> {
+    override val value: TransportCapability get() = transform(source.value)
+    override val replayCache: List<TransportCapability> get() = listOf(value)
+    override suspend fun collect(collector: FlowCollector<TransportCapability>): Nothing {
+        source.map(transform).distinctUntilChanged().collect(collector)
+        awaitCancellation()
+    }
+}

@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.withPrincipal
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A room-isolating in-memory fabric for tests: one server that hosts several independent rooms,
@@ -121,7 +122,7 @@ public class InMemoryRoomFabric(
             // fabric's server side and can never fail for a fabric reason (#1746). MuxClientLoom
             // forwards this verdict, so the returned Loom answers with it.
             override fun capability(): TransportCapability =
-                TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+                testCapability(availability = FabricAvailability.Available)
 
             // A weave choosing an id dials as it; MuxClientLoom asks for one base per chosen id.
             override suspend fun weave(rendezvous: Rendezvous): Seam =

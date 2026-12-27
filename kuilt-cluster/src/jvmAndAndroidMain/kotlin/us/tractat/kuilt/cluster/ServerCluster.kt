@@ -23,10 +23,12 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
@@ -456,9 +458,16 @@ private fun localOverlay(
  * trivially correct under any dispatcher.
  */
 private class PeerlessSeam(override val selfId: PeerId) : Seam {
-    override val relaysBroadcasts: Boolean get() = false
-    override val capability: StateFlow<TransportCapability> =
-        MutableStateFlow(TransportCapability(emptySet(), FabricAvailability.Unknown("a placeholder: it carries nothing")))
+    override val capability: StateFlow<TransportCapability> = MutableStateFlow(
+        TransportCapability(
+            roles = emptySet(),
+            availability = FabricAvailability.Unknown("a placeholder: it carries nothing"),
+            encrypted = Claim.No("a placeholder: it carries nothing"),
+            confirmsFlush = Claim.No("a placeholder: it carries nothing"),
+            watchesPath = Claim.No("a placeholder: it carries nothing"),
+            reach = Reach.DIRECT,
+        ),
+    )
     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
     // ALLOW-bareSeamState: a constant — nothing retains a handle to the flow, so it has no writer at all.
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
