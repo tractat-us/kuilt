@@ -1667,8 +1667,11 @@ internal class SeamRoom(
      *
      * Every membership transition this room announces — `Joined`/`Partitioned`/`WindowOpened`/
      * `Recovered`/`Left`/`HostLost`/… — flows through here, so a single off-device log stream names each
-     * event with its peer id, reason, and (for `WindowOpened`) `expiresAt`, via the data-class
-     * `toString()`. That is the artifact that makes an NW-mesh presence failure legible without
+     * event with its peer id, reason, and (for `WindowOpened`) `expiresAt`, via the event's
+     * `toString()`. A `Joined` says which seat was filled and not who is in it, because
+     * [Member.toString] leaves the name, ids, key and persona out: this line is on every device in the
+     * room, and an app may send its log on (#4566). `MembershipEventTextTest` pins each event's text.
+     * That is the artifact that makes an NW-mesh presence failure legible without
      * re-running the session: if the host never logs `Partitioned`/`WindowOpened` on a Wi-Fi drop, the
      * break is upstream (detector never started / heartbeat frames never routed), not in event fan-out.
      * Behaviour is unchanged — this is [MutableSharedFlow.tryEmit] with a preceding log.
