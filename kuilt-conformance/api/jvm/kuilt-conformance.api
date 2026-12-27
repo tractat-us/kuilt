@@ -277,6 +277,7 @@ public abstract class us/tractat/kuilt/conformance/DurableStoreConformanceSuite 
 
 public abstract class us/tractat/kuilt/conformance/DurableStoreFilenameConformanceSuite {
 	public fun <init> ()V
+	public final fun aDeletedEntryLeavesNothingOfAnInterruptedWrite ()V
 	public final fun aKeyAlreadyInsideTheSafeSetStillFindsItsOwnFile ()V
 	public final fun aKeyNeverAdoptsAnotherKeysLegacyOrphan ()V
 	public final fun anEntryNeverLandsOnAnotherEntrysTempSidecar ()V
@@ -285,7 +286,9 @@ public abstract class us/tractat/kuilt/conformance/DurableStoreFilenameConforman
 	public final fun keysThatFoldedOntoOneFilenameAddressDistinctEntries ()V
 	protected abstract fun newDirectory ()Ljava/lang/Object;
 	protected abstract fun newStore (Ljava/lang/Object;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	protected abstract fun plantInterruptedWrite (Ljava/lang/Object;Ljava/lang/String;[B)V
 	protected abstract fun plantRawFile (Ljava/lang/Object;Ljava/lang/String;[B)V
+	protected abstract fun rawFileNames (Ljava/lang/Object;)Ljava/util/Set;
 	public final fun theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne ()V
 }
 
