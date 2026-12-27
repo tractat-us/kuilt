@@ -109,6 +109,7 @@ public class WebSocketConnection(
             Flush.No("this session's engine can drop a queued frame without a word, or nobody has read what it does")
         },
         path = Path.No("a WebSocket session is not told when the network under it goes"),
+        native = emptySet(),
     )
 
     override suspend fun send(frame: ByteArray) {

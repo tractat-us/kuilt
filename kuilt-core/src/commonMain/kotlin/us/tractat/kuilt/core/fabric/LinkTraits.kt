@@ -7,7 +7,7 @@ import kotlin.time.Duration
 /**
  * What one link can do, said once by whoever made it, as [Connection.traits].
  *
- * Every field is about this end alone, and is something no layer above the link can add: nothing makes a plain
+ * Every field but [native] is about this end alone, and is something no layer above the link can add: nothing makes a plain
  * socket encrypted. Each "no" and each "cannot tell" carries its reason, in words for a person who asks why. A
  * "yes" carries the thing it promises, so the two cannot disagree.
  *
@@ -24,6 +24,8 @@ import kotlin.time.Duration
  * @property encrypted whether somebody between the two ends is kept from reading and from changing what is sent.
  * @property flush whether this end can tell that a close will not throw away what was sent before it.
  * @property path whether this end is told when the way to the far end is out, and when it is back.
+ * @property native the features this transport has by itself, whatever program is at the far end. kuilt's shared layer
+ *   supplies the others when both ends run it, so a transport that has none says `emptySet()`.
  */
 public class LinkTraits(
     public val sends: FrameLimit,
@@ -31,6 +33,7 @@ public class LinkTraits(
     public val encrypted: Claim,
     public val flush: Flush,
     public val path: Path,
+    public val native: Set<LinkFeature>,
 ) {
     /** These traits with the named ones changed. */
     public fun copy(
@@ -39,10 +42,11 @@ public class LinkTraits(
         encrypted: Claim = this.encrypted,
         flush: Flush = this.flush,
         path: Path = this.path,
-    ): LinkTraits = LinkTraits(sends, receives, encrypted, flush, path)
+        native: Set<LinkFeature> = this.native,
+    ): LinkTraits = LinkTraits(sends, receives, encrypted, flush, path, native)
 
     override fun toString(): String =
-        "LinkTraits(sends=$sends, receives=$receives, encrypted=$encrypted, flush=$flush, path=$path)"
+        "LinkTraits(sends=$sends, receives=$receives, encrypted=$encrypted, flush=$flush, path=$path, native=$native)"
 }
 
 /** The largest frame a link carries one way, where somebody knows it. */

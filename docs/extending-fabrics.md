@@ -71,6 +71,7 @@ class MyRpcConnection(private val rpc: YourRpcSession) : Connection {
         encrypted = Claim.Yes,                              // the RPC runs over TLS
         flush = Flush.No("the RPC library does not say when a message has left"),
         path = Path.No("the RPC library does not watch the network"),
+        native = emptySet(),                                // it has no feature that kuilt would otherwise add
     )
 
     override suspend fun send(frame: ByteArray) = rpc.send(frame)

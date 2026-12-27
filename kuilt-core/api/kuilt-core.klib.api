@@ -726,12 +726,14 @@ final class us.tractat.kuilt.core.fabric/LinkRejectedException : kotlin/Exceptio
 }
 
 final class us.tractat.kuilt.core.fabric/LinkTraits { // us.tractat.kuilt.core.fabric/LinkTraits|null[0]
-    constructor <init>(us.tractat.kuilt.core.fabric/FrameLimit, us.tractat.kuilt.core.fabric/FrameLimit, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Flush, us.tractat.kuilt.core.fabric/Path) // us.tractat.kuilt.core.fabric/LinkTraits.<init>|<init>(us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Flush;us.tractat.kuilt.core.fabric.Path){}[0]
+    constructor <init>(us.tractat.kuilt.core.fabric/FrameLimit, us.tractat.kuilt.core.fabric/FrameLimit, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Flush, us.tractat.kuilt.core.fabric/Path, kotlin.collections/Set<us.tractat.kuilt.core.fabric/LinkFeature>) // us.tractat.kuilt.core.fabric/LinkTraits.<init>|<init>(us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Flush;us.tractat.kuilt.core.fabric.Path;kotlin.collections.Set<us.tractat.kuilt.core.fabric.LinkFeature>){}[0]
 
     final val encrypted // us.tractat.kuilt.core.fabric/LinkTraits.encrypted|{}encrypted[0]
         final fun <get-encrypted>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core.fabric/LinkTraits.encrypted.<get-encrypted>|<get-encrypted>(){}[0]
     final val flush // us.tractat.kuilt.core.fabric/LinkTraits.flush|{}flush[0]
         final fun <get-flush>(): us.tractat.kuilt.core.fabric/Flush // us.tractat.kuilt.core.fabric/LinkTraits.flush.<get-flush>|<get-flush>(){}[0]
+    final val native // us.tractat.kuilt.core.fabric/LinkTraits.native|{}native[0]
+        final fun <get-native>(): kotlin.collections/Set<us.tractat.kuilt.core.fabric/LinkFeature> // us.tractat.kuilt.core.fabric/LinkTraits.native.<get-native>|<get-native>(){}[0]
     final val path // us.tractat.kuilt.core.fabric/LinkTraits.path|{}path[0]
         final fun <get-path>(): us.tractat.kuilt.core.fabric/Path // us.tractat.kuilt.core.fabric/LinkTraits.path.<get-path>|<get-path>(){}[0]
     final val receives // us.tractat.kuilt.core.fabric/LinkTraits.receives|{}receives[0]
@@ -739,7 +741,7 @@ final class us.tractat.kuilt.core.fabric/LinkTraits { // us.tractat.kuilt.core.f
     final val sends // us.tractat.kuilt.core.fabric/LinkTraits.sends|{}sends[0]
         final fun <get-sends>(): us.tractat.kuilt.core.fabric/FrameLimit // us.tractat.kuilt.core.fabric/LinkTraits.sends.<get-sends>|<get-sends>(){}[0]
 
-    final fun copy(us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Flush = ..., us.tractat.kuilt.core.fabric/Path = ...): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.core.fabric/LinkTraits.copy|copy(us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Flush;us.tractat.kuilt.core.fabric.Path){}[0]
+    final fun copy(us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/FrameLimit = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Flush = ..., us.tractat.kuilt.core.fabric/Path = ..., kotlin.collections/Set<us.tractat.kuilt.core.fabric/LinkFeature> = ...): us.tractat.kuilt.core.fabric/LinkTraits // us.tractat.kuilt.core.fabric/LinkTraits.copy|copy(us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.FrameLimit;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Flush;us.tractat.kuilt.core.fabric.Path;kotlin.collections.Set<us.tractat.kuilt.core.fabric.LinkFeature>){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/LinkTraits.toString|toString(){}[0]
 }
 
