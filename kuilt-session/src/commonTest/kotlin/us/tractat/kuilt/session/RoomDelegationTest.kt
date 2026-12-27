@@ -859,6 +859,25 @@ class RoomDelegationTest {
         h.w.host.room.leave()
     }
 
+    /** A host whose cache cannot merge a list goes on as if none was shown: its device is seated all the same. */
+    @Test
+    fun aListTheHostCannotMergeCostsItsDeviceNothing() = runTest {
+        var failed = 0
+        val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { operation ->
+            if (operation is FakeKeyOperation.Verify && "kuilt/revocations" in operation.message.decodeToString()) {
+                failed++
+                error("the provider cannot run")
+            }
+        }
+        val w = world(personas = PersonaCache.inMemory(64, scheme))
+        w.host.knock(ada, w.person, nonce = 1, shown = Shown(revocations = w.list()))
+        assertAll(
+            { assertEquals(1, failed, "rig: the merge threw") },
+            { assertEquals(w.person.id, w.host.member(ada)?.persona, "let in all the same") },
+        )
+        w.host.room.leave()
+    }
+
     /** Ada's device shows her retirement, and is refused, while the policy decides about her agent (#4489). */
     @Test
     fun aRetirementHeardWhileThePolicyDecidesCounts() = runTest {
