@@ -40,10 +40,9 @@ import kotlin.time.Duration.Companion.seconds
  *    seam ever learned the connection exists. Those are the connections a crashed or slow voter
  *    produces, i.e. the ordinary cause of a formation timeout.
  *
- *    `addLink` now discharges this itself: it owns the conn from entry and closes it on every exit
- *    before the seam adopts the link, cancellation included. The teardown's register close is
- *    therefore always the second close on that conn (idempotent), and this test pins the outcome,
- *    not which of the two closes delivered it.
+ *    `addLink` discharges this, not the teardown: it owns the conn from entry and closes it on every
+ *    exit before the seam adopts the link, cancellation included. The teardown therefore keeps no
+ *    list of dials, and the test asserts each abandoned dial is closed exactly once.
  *
  * ## Why this lives in commonTest rather than only over WebSockets
  *
@@ -125,11 +124,9 @@ class VoterMeshFormationTimeoutTest {
      *
      * The published end's `closeCalls == 1` is the over-reach arm, and it is not a formality: it is
      * green today (the seam closes it once), stays green under the fix, and reds under the wrong fix.
-     * It reads the **dialer** end of a handshake this test asserts *succeeded*, so it is deliberately
-     * blind to what happens on the abandoned ends — each of those is closed twice, by `addLink` and
-     * then by the teardown's register. That double is contract-legal (`Connection.close` is
-     * idempotent): the register is redundant now that `addLink` closes every conn it abandons before
-     * adoption.
+     * It reads the **dialer** end of a handshake this test asserts *succeeded*. The abandoned ends are
+     * held to `closeCalls == 1` too: a second close there is legal (`Connection.close` is idempotent),
+     * but it means something besides `addLink` is also disposing of a conn that `addLink` owns (#3009).
      */
     @Test
     fun formationTimeoutClosesTheDialsAbandonedMidHandshake() =
@@ -151,11 +148,17 @@ class VoterMeshFormationTimeoutTest {
             abandonedFromLower.closed.awaitOrFail("the abandoned ${LOWER.value}→${STALLED.value} dial was closed")
             abandonedFromMiddle.closed.awaitOrFail("the abandoned ${MIDDLE.value}→${STALLED.value} dial was closed")
 
-            assertEquals(
-                1,
-                published.closeCalls,
-                "the published ${LOWER.value}→${MIDDLE.value} dial is its seam's to close, and was closed " +
-                    "once — a teardown that closes every dialed conn would have closed it twice",
+            assertAll(
+                {
+                    assertEquals(
+                        1,
+                        published.closeCalls,
+                        "the published ${LOWER.value}→${MIDDLE.value} dial is its seam's to close, and was closed " +
+                            "once — a teardown that closes every dialed conn would have closed it twice",
+                    )
+                },
+                { assertEquals(1, abandonedFromLower.closeCalls, "${LOWER.value}→${STALLED.value} close calls") },
+                { assertEquals(1, abandonedFromMiddle.closeCalls, "${MIDDLE.value}→${STALLED.value} close calls") },
             )
         }
 
