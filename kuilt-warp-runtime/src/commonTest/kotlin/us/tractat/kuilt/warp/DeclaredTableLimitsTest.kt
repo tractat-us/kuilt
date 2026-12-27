@@ -42,6 +42,30 @@ class DeclaredTableLimitsTest {
         )
     }
 
+    /**
+     * wasm3 drops the bits above 32 in a section's size and reads this type section as 4 bytes long.
+     * Read in full, the size runs past the end, and the table behind it must not count as absent.
+     */
+    @Test
+    fun aSectionLongerThanTheModuleIsRefused() {
+        val padded = bytes(
+            0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+            0x01, 0x84, 0x80, 0x80, 0x80, 0x10, 0x01, 0x60, 0x00, 0x00,
+            0x04, 0x04, 0x01, 0x70, 0x00, 0x01,
+        )
+        assertFailsWith<WasmLoadException> { declaredTableLimits(padded) }
+    }
+
+    /** The table says it has a max, and the only byte left to read one from belongs to the next section. */
+    @Test
+    fun aTableCannotTakeItsMaxFromTheNextSection() {
+        val memorySection = intArrayOf(0x05, 0x04, 0x01, 0x01, 0x01, 0x10)
+        val tableSection = intArrayOf(0x04, 0x04, 0x01, 0x70, 0x01, 0x01)
+        assertFailsWith<WasmLoadException> {
+            declaredTableLimits(bytes(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, *tableSection, *memorySection))
+        }
+    }
+
     /** Large enough that a plain sum of the maxima would wrap round to a negative number. */
     @Test
     fun hugeMaximaDoNotOverflowTheSum() {

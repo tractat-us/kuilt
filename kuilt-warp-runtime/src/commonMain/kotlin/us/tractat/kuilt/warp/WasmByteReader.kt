@@ -10,11 +10,12 @@ private const val LEB_MAX_SHIFT = 56
 internal const val LIMITS_HAS_MAX_FLAG: Int = 0x01
 
 /**
- * A reader at the start of the first section with [sectionId], or null if the module has none.
+ * A reader over the first section with [sectionId] and nothing after it, or null if the module has none.
  *
  * For the two engines that tell the host nothing about a module's declared limits: V8, and wasm3 for
- * tables. Call it only on bytes the engine has accepted. The walk ends on any bytes, but on others it
- * could read a section where the engine sees something else.
+ * tables. Call it only on bytes the engine has accepted. That is not enough on wasm3, which drops the
+ * bits above 32 in a section's size: it can accept a module whose sizes read differently here. A size
+ * with such a bit runs past the end of any module, so that is refused rather than read as "no section".
  */
 internal fun wasmSection(bytes: ByteArray, sectionId: Int): WasmByteReader? {
     if (bytes.size < WASM_HEADER_SIZE) return null
@@ -22,8 +23,8 @@ internal fun wasmSection(bytes: ByteArray, sectionId: Int): WasmByteReader? {
     while (reader.hasMore()) {
         val id = reader.u8()
         val size = reader.leb()
-        if (id == sectionId) return reader
-        reader.skip(size)
+        val section = reader.section(size)
+        if (id == sectionId) return section
     }
     return null
 }
@@ -34,18 +35,22 @@ internal fun wasmSection(bytes: ByteArray, sectionId: Int): WasmByteReader? {
  * Every read moves forwards or throws a [WasmLoadException], so no input makes a caller loop. V8 has
  * validated what is read here, but wasm3 skips the table section without looking inside it.
  */
-internal class WasmByteReader(private val bytes: ByteArray, start: Int) {
-    private var pos: Long = start.toLong()
+internal class WasmByteReader(private val bytes: ByteArray, start: Int, private val end: Int = bytes.size) {
+    private var pos = start
 
-    fun hasMore(): Boolean = pos < bytes.size
+    fun hasMore(): Boolean = pos < end
 
     fun u8(): Int {
         if (!hasMore()) throw WasmLoadException("malformed WASM module: ends in the middle of a section")
-        return bytes[(pos++).toInt()].toInt() and 0xFF
+        return bytes[pos++].toInt() and 0xFF
     }
 
-    fun skip(count: Long) {
-        pos += count
+    /** A reader over the next [size] bytes, which this one moves past. */
+    fun section(size: Long): WasmByteReader {
+        if (size > end - pos) throw WasmLoadException("malformed WASM module: a section runs past the end")
+        val start = pos
+        pos += size.toInt()
+        return WasmByteReader(bytes, start, pos)
     }
 
     /** Never negative: eight payload groups of seven bits, and more is refused. */
