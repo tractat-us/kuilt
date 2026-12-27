@@ -3,6 +3,7 @@
 package us.tractat.kuilt.websocket
 
 import io.ktor.utils.io.InternalAPI
+import io.ktor.http.URLProtocol
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
@@ -26,6 +27,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.IOException
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.FrameLimit
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.CoroutineContext
@@ -34,7 +36,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -121,6 +122,17 @@ class WebSocketConnectionSuspendedSendTest {
 
     private companion object {
         val FRAME = byteArrayOf(1, 2, 3)
+    }
+
+    /** Only a client that dialled `wss` can say yes. */
+    @Test
+    fun onlyASecureAddressClaimsEncryption() {
+        assertAll(
+            { assertEquals(Claim.Yes, encryptedWhenDialledAs(URLProtocol.WSS)) },
+            { assertIs<Claim.No>(encryptedWhenDialledAs(URLProtocol.WS)) },
+            { assertIs<Claim.No>(encryptedWhenDialledAs(null)) },
+            { assertIs<Claim.No>(WebSocketConnection(BlockedSession()).traits.encrypted, "a session with no client") },
+        )
     }
 
     /** A mesh joins a frame from its pieces, so it has to keep the session's limit itself. */

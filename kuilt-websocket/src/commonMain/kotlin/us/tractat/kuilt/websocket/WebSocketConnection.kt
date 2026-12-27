@@ -2,6 +2,7 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.websocket.ClientWebSocketSession
+import io.ktor.http.URLProtocol
 import io.ktor.http.isSecure
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.close
@@ -182,11 +183,17 @@ private val ENGINES_THAT_CONFIRM_A_DRAIN = setOf("CIOEngine", "DarwinClientEngin
 /** Whether [ENGINES_THAT_CONFIRM_A_DRAIN] names this engine. */
 internal fun HttpClientEngine.canConfirmADrain(): Boolean = this::class.simpleName in ENGINES_THAT_CONFIRM_A_DRAIN
 
-// Only the client chose the address. A server's session cannot say what a proxy in front of it did.
-private fun DefaultWebSocketSession.encrypted(): Claim {
-    val client = this as? ClientWebSocketSession
-        ?: return Claim.No("a server's end cannot tell whether the client's way here was encrypted")
-    return if (client.call.request.url.protocol.isSecure()) Claim.Yes else Claim.No("dialled as ws, not wss")
+private fun DefaultWebSocketSession.encrypted(): Claim =
+    encryptedWhenDialledAs((this as? ClientWebSocketSession)?.call?.request?.url?.protocol)
+
+/**
+ * What the address says about encryption, where `null` is a server's end. Only the client chose the address: a
+ * server cannot see what a proxy in front of it did.
+ */
+internal fun encryptedWhenDialledAs(protocol: URLProtocol?): Claim = when {
+    protocol == null -> Claim.No("a server's end cannot tell whether the client's way here was encrypted")
+    protocol.isSecure() -> Claim.Yes
+    else -> Claim.No("dialled as ${protocol.name}, which encrypts nothing")
 }
 
 // A session that came from no client is a server's: real Netty and CIO servers are what the burst runs on.

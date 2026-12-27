@@ -6,9 +6,10 @@ each has its own copy of the code. Then the fix changes what the phones say to e
 has to update on the same day. This page ends both. A fabric brings a raw link and says what it can do. One
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
-> **Status: accepted 2026-12-27, nothing built yet.** *Future* is the design to build from, and *Settled* holds what
-> was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work goes* places
-> every piece of both.
+> **Status: accepted 2026-12-27, and step 1 is under way.** A link declares
+> what it can do, and nothing above it reads all of that yet. *Future* is the design to build from, and *Settled*
+> holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
+> goes* places every piece of both.
 
 ## Invariants
 
@@ -53,7 +54,13 @@ Read in the code at `6f41006`.
 **Three seams that went round the kit.** #387 built `Connection`, `LinkSeam` and `MeshSeam`. TCP, WebSocket and mDNS
 use them. `WebRTCPeerLink` (246 lines), `NearbySeam` (504) and `NwSeam` (3,263) have their own lifecycle.
 
-**The declaration is in five places:** `TransportCapability`; three members of `Connection`; `Seam.flush` and
+**What a link can do is said once, by `Connection.traits`.** Whoever makes a link writes a `LinkTraits`: the
+largest frame it sends and takes in, whether it is encrypted, whether it can answer a flush, and whether it
+is told about the path under it. There are no defaults. A "no" does not come without its reason, and a "yes" to a flush
+or a path carries the call or the signal itself. `Connection.abort` has no default either, because a wrapper that
+forgot it closed politely where it should cut.
+
+**Above the link the declaration is still in four places:** `TransportCapability`; `Seam.flush` and
 `Seam.relaysBroadcasts`, each with a source scan for seams that forget it; and `SeamCapabilities` with
 `capabilityGaps()`, which only tests can read. No real seam in the repository sets five of its nine flags to `false`.
 
@@ -65,23 +72,9 @@ WebSocket should have the same fault. That was read and not run.
 
 ### 1. The declaration
 
-A fabric's author writes this, a few lines for each fabric. The rest is the `Connection` and the `Loom` that
-[`extending-fabrics.md`](../extending-fabrics.md) teaches today.
+`LinkTraits` is built, and *Current design* says what it holds. It gains one field with part 2: `native`, the set
+of features that a transport has by itself.
 
-```text
-public class LinkTraits(
-    val sends: FrameLimit,      // AtMost(bytes)       | Unknown(why)
-    val receives: FrameLimit,
-    val encrypted: Claim,       // Yes                 | No(why)
-    val flush: Flush,           // Confirms(the call)  | No(why)
-    val path: Path,             // Watched(the signal) | No(why)
-    val native: Set<LinkFeature> = emptySet(),   // see part 2
-)
-```
-
-- **`Connection.traits` is required.** It takes the place of `maxFrameBytes`, `maxReceivedFrameBytes` and `flush`. A
-  "yes" carries the thing it promises, so the two cannot disagree. `Connection.abort` loses its default too:
-  a wrapper that forgets it closes politely where it should cut.
 - **A fact** concerns one end, and the shared layer cannot supply it. Nothing makes a plain socket encrypted.
 - **A feature** takes both ends, and the shared layer supplies it. `native` is for a transport
   that has it whatever program is at the far end, as TLS has encryption. No fabric here does.
@@ -316,8 +309,8 @@ new link carries data.
 
 One minor release takes all of it, with #4277 and #3048.
 
-- *Kotlin:* `Connection.traits` and `abort`, `Seam.capability`, `Seam.flush` and `Loom.capability()` become required.
-  `Connection`'s three members and `Seam.relaysBroadcasts` go. `TransportCapability` gets five required fields.
+- *Kotlin:* `Connection.traits` and `abort` (done), `Seam.capability`, `Seam.flush` and `Loom.capability()` become required.
+  `Connection`'s three members (done) and `Seam.relaysBroadcasts` go. `TransportCapability` gets five required fields.
   `SeamCapabilities` and `capabilityGaps()` go. `Seam.peers` changes type.
 - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.
 
