@@ -22,11 +22,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -808,6 +810,103 @@ class NearbyHostAcceptanceTest {
                 { assertEquals(1, api.identitySendsFinished, "the send was allowed to finish") },
                 { assertTrue(joiner in host.peers.value, "and the link resolved after it") },
             )
+        }
+
+    // ── frames sent before the link is on the seam (#3072) ────────────────────────────────────────
+
+    /** One application frame from [endpoint], as the far end's own seam would put it on the radio. */
+    private suspend fun ScriptedNearbyApi.receiveFrame(endpoint: String, text: String, msgId: Int) {
+        ChunkCodec.encode(text.encodeToByteArray(), msgId).forEach { payloads.emit(PayloadReceived(endpoint, it)) }
+    }
+
+    private fun TestScope.framesOf(seam: Seam): List<Swatch> =
+        mutableListOf<Swatch>().also { frames -> backgroundScope.launch { seam.incoming.collect { frames += it } } }
+
+    private fun List<Swatch>.texts(): List<String> = map { it.toByteArray().decodeToString() }
+
+    /**
+     * The joiner is done once it has sent its id and heard ours, and our send may still be waiting for the
+     * radio to report back when it is. So its first frame can reach a host that has not resolved yet, and
+     * the host used to drop it.
+     */
+    @Test
+    fun aHostDeliversFramesThatArriveWhileItsOwnIdentityIsStillGoingOut() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            val frames = framesOf(host)
+            val joiner = PeerId("joiner")
+
+            admitJoiner(api, FIRST_ENDPOINT, joiner)
+            api.receiveFrame(FIRST_ENDPOINT, "first", msgId = 1)
+            api.receiveFrame(FIRST_ENDPOINT, "second", msgId = 2)
+            runCurrent()
+            assertAll(
+                { assertEquals(0, api.identitySendsFinished, "rig: our identity is still going out") },
+                { assertIs<SeamState.Weaving>(host.state.value, "rig: so the host has not resolved") },
+                { assertEquals(emptyList(), frames.texts(), "nothing is delivered from somebody not yet a peer") },
+            )
+
+            gate.complete(Unit)
+            runCurrent()
+            api.receiveFrame(FIRST_ENDPOINT, "third", msgId = 3)
+            runCurrent()
+
+            assertAll(
+                { assertEquals(listOf("first", "second", "third"), frames.texts(), "every frame, in order") },
+                { assertEquals(listOf(1L, 2L, 3L), frames.map { it.sequence }) },
+                { assertEquals(setOf(joiner), frames.map { it.sender }.toSet()) },
+            )
+        }
+
+    /** The joiner has the same window. Its `join` must also return with nobody reading a full buffer. */
+    @Test
+    fun aJoinDeliversEarlyFramesWithoutWaitingForAReader() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi(far = FarDevice.STALLS)
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val loom = NearbyLoom(api, handshakeTimeout = TIMEOUT, policy = DeliveryPolicy(capacity = 1))
+            val joining = async { bounded("join with frames waiting") { loom.joinFar() } }
+            runCurrent()
+            api.connResult.emit(ConnectionResult(FAR_ENDPOINT, success = true))
+            api.payloads.emit(PayloadReceived(FAR_ENDPOINT, FAR_PEER.value.encodeToByteArray()))
+            listOf("first", "second", "third").forEachIndexed { i, text -> api.receiveFrame(FAR_ENDPOINT, text, msgId = i) }
+            runCurrent()
+            assertTrue(joining.isActive, "rig: the join is still sending its identity")
+
+            gate.complete(Unit)
+            val frames = framesOf(joining.await())
+            runCurrent()
+
+            assertEquals(listOf("first", "second", "third"), frames.texts())
+        }
+
+    /** A failed attempt was never a peer, so what it sent must not turn up as the next one's. */
+    @Test
+    fun framesFromAFailedAttemptAreNotDeliveredByTheNextOne() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            val frames = framesOf(host)
+            val joiner = PeerId("joiner")
+
+            api.connInit.emit(ConnectionInitiated(FIRST_ENDPOINT, "joiner"))
+            runCurrent()
+            api.payloads.emit(PayloadReceived(FIRST_ENDPOINT, joiner.value.encodeToByteArray()))
+            api.receiveFrame(FIRST_ENDPOINT, "stale", msgId = 1)
+            runCurrent()
+            api.connResult.emit(ConnectionResult(FIRST_ENDPOINT, success = false, reason = "dropped"))
+            runCurrent()
+            assertEquals(listOf(FIRST_ENDPOINT), api.disconnected, "rig: that attempt really failed")
+
+            admitJoiner(api, FIRST_ENDPOINT, joiner)
+            api.receiveFrame(FIRST_ENDPOINT, "fresh", msgId = 1)
+            runCurrent()
+
+            assertEquals(listOf("fresh"), frames.texts())
         }
 
     // ── the advertiser's lifetime ─────────────────────────────────────────────────────────────────
