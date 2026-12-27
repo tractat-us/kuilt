@@ -55,6 +55,7 @@ class WarpLogRecordExporterIndexClaimsDurableSeqTest {
         segmentOps = 8,
         appliedOps = AppliedOpSink.Discarding,
         mintLease = SHORT_LEASE,
+        beforeMaterialise = {},
     )
 
     private companion object {

@@ -310,7 +310,7 @@ public class WarpLogRecordExporter(
         segmentOps: Int,
         appliedOps: AppliedOpSink,
         mintLease: Long,
-        beforeMaterialise: () -> Unit = {},
+        beforeMaterialise: () -> Unit,
     ) : this(replica, store, maxRecords, bufferPolicy, segmentOps, appliedOps) {
         require(mintLease >= 2L) { "mintLease must be at least 2; got $mintLease" }
         this.mintLease = mintLease
