@@ -2,16 +2,21 @@ package us.tractat.kuilt.warp
 
 import us.tractat.kuilt.test.assertAll
 import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Deterministic tests for [GuestWorker]'s post-timeout drain (#1802).
@@ -133,6 +138,66 @@ class GuestWorkerDrainTest {
             { assertEquals(2, spawned.size, "the poisoned worker was replaced") },
             { assertEquals(1, spawned[1].shutdowns, "close shut down the live worker") },
         )
+    }
+
+    /**
+     * A task still queued when the worker closes never ran, so it ends at once, and as a refusal, not
+     * as a [TimeoutException], which a caller reads as a guest that used up its budget (#4631).
+     *
+     * The one test here on the real executor, because the queue is the executor's. Nothing is timed:
+     * the first task holds the worker until it is interrupted, and [close][GuestWorker.close] waits for
+     * the second to be queued. The budget is only how long the defect would take to show.
+     */
+    @Test
+    fun closeRefusesATaskThatIsStillQueued() {
+        val bothQueued = CountDownLatch(2)
+        val worker = GuestWorker(drainGrace = grace) {
+            val real = realGuestExecutor()
+            object : GuestExecutor by real {
+                override fun submit(task: Callable<ByteArray>) = real.submit(task).also { bothQueued.countDown() }
+            }
+        }
+        val firstStarted = CountDownLatch(1)
+        val callers = Executors.newFixedThreadPool(2)
+        try {
+            val first = callers.submit<ByteArray> {
+                worker.run(5.seconds) {
+                    firstStarted.countDown()
+                    CountDownLatch(1).await()
+                    ByteArray(0)
+                }
+            }
+            firstStarted.await()
+            val queued = callers.submit<ByteArray> { worker.run(5.seconds) { byteArrayOf(7) } }
+            bothQueued.await()
+            worker.close()
+
+            assertAll(
+                { assertIs<InterruptedException>(assertFailsWith<ExecutionException> { first.get() }.cause) },
+                { assertIs<RejectedExecutionException>(assertFailsWith<ExecutionException> { queued.get() }.cause) },
+            )
+        } finally {
+            callers.shutdownNow()
+        }
+    }
+
+    /**
+     * A guest over its budget is reported as over its budget even if the worker closes while it is
+     * being drained. Reported as a closed worker instead, it would be run again.
+     */
+    @Test
+    fun aTimeoutIsStillATimeoutIfTheWorkerClosesDuringTheDrain() {
+        val executor = object : GuestExecutor {
+            var submits = 0
+            override fun submit(task: Callable<ByteArray>): Future<ByteArray> =
+                if (submits++ == 0) UnansweredFuture(mutableListOf()) else throw RejectedExecutionException("closed")
+
+            override fun shutdownNow() = Unit
+        }
+        val worker = GuestWorker(drainGrace = grace) { executor }
+
+        assertFailsWith<TimeoutException> { worker.run(budget) { ByteArray(0) } }
+        assertEquals(2, executor.submits, "the task, then the barrier the closed worker refused")
     }
 
     /**
