@@ -14,6 +14,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import us.tractat.kuilt.test.testCapability
 
 /** [ManagedSeam] says what the link in use says, and that it cannot tell while it has none. */
 class ManagedSeamCapabilityTest {
@@ -30,7 +31,7 @@ class ManagedSeamCapabilityTest {
         assertEquals(DOWN, managed.capability.value)
 
         managed.swap(Watching(UP))
-        first.capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("the old link"))
+        first.capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("the old link"))
         assertEquals(UP, managed.capability.value, "the link before it is not heard")
 
         managed.close()
@@ -43,7 +44,7 @@ class ManagedSeamCapabilityTest {
     ) : Seam by FakeSeam()
 
     private companion object {
-        val UP = TransportCapability(emptySet(), FabricAvailability.Available)
-        val DOWN = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+        val UP = testCapability(emptySet(), FabricAvailability.Available)
+        val DOWN = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
     }
 }

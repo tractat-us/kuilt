@@ -9,10 +9,12 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.mapCapability
 import kotlin.time.Duration
 
 /**
@@ -185,9 +187,9 @@ internal class RoomChannelSeam(
     override val maxPayloadBytes: Int?
         get() = room.maxPayloadBytes?.let { (it - RoomChannel.HEADER_BYTES).coerceAtLeast(0) }
 
-    override val relaysBroadcasts: Boolean get() = room.relaysBroadcasts
-
-    override val capability: StateFlow<TransportCapability> get() = room.capability
+    /** The fabric's, except that the host passes on what goes to a member this device has no link to. */
+    override val capability: StateFlow<TransportCapability> =
+        room.capability.mapCapability { it.copy(reach = maxOf(it.reach, Reach.ROUTED)) }
 
     /**
      * Incoming channel frames from admitted peers, payload de-framed.

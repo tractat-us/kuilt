@@ -20,6 +20,7 @@ import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import us.tractat.kuilt.test.testCapability
 
 /** What the table of links is told about a ply that ends, comes back, or comes up late (#4518). The test plays the plies. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -123,7 +124,7 @@ class CompositeGiveUpTest {
     private class OneSeamLoom(private val seam: Seam) : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
-        override fun capability(): TransportCapability = TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        override fun capability(): TransportCapability = testCapability(roles = emptySet(), availability = FabricAvailability.Available)
     }
 
     private companion object {

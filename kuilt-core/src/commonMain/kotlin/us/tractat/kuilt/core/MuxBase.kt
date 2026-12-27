@@ -540,8 +540,6 @@ internal class MuxBase<K>(
         override val maxPayloadBytes: Int?
             get() = delegate.maxPayloadBytes?.let { (it - framing.overheadBytes).coerceAtLeast(0) }
 
-        override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
-
         override val incoming: Flow<Swatch> = spool.incoming
 
         /**

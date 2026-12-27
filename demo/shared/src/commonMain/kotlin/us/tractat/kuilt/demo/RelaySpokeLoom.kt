@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
@@ -46,7 +47,7 @@ class RelaySpokeLoom(
     private val clock: () -> Instant = { Clock.System.now() },
 ) : Loom {
     override fun capability(): TransportCapability =
-        KtorMeshClientLoom(httpClient, selfPeerId = PeerId(peerName)).capability()
+        KtorMeshClientLoom(httpClient, selfPeerId = PeerId(peerName)).capability().copy(reach = Reach.FLOODED)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val spoke = KtorMeshClientLoom(

@@ -29,6 +29,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbySeam")
 
@@ -127,7 +128,6 @@ internal class NearbySeam(
     // handler can still drop an id from the flow, and no such write may be observable as a roster
     // this seam has evicted itself from.
     private val _peers = MutableStateFlow(weavePeers.value + selfId)
-    override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     // Starts Weaving; transitions to Woven when the first remote peer joins.
@@ -361,9 +361,10 @@ internal class NearbySeam(
                 if (radios == null) {
                     unobservedCapability
                 } else {
-                    TransportCapability(
+                    nearbyCapability(
                         roles = staticRoles + radios.radioRoles(),
                         availability = radios.toAvailability(),
+                        watchesPath = Claim.Yes,
                     )
                 }
         }
@@ -384,9 +385,10 @@ internal class NearbySeam(
      * that.
      */
     private val unobservedCapability: TransportCapability
-        get() = TransportCapability(
+        get() = nearbyCapability(
             roles = staticRoles,
             availability = FabricAvailability.Unknown("no radio observer has reported on this binding"),
+            watchesPath = Claim.No("no radio observer has reported on this binding"),
         )
 
     // ── send ──────────────────────────────────────────────────────────────────

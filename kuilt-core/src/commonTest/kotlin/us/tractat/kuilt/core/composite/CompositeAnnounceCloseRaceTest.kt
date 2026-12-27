@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.test.testCapability
 import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.time.Duration
@@ -50,7 +51,7 @@ class CompositeAnnounceCloseRaceTest {
     private class TornOnBroadcastLoom : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = TornOnBroadcastSeam()
         override fun capability(): TransportCapability =
-            TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+            testCapability(roles = emptySet(), availability = FabricAvailability.Available)
     }
 
     private class TornOnBroadcastSeam : Seam {

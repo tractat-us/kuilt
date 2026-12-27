@@ -264,8 +264,10 @@ interface Seam {
     val selfId: PeerId
     val peers: StateFlow<Set<PeerId>>            // includes selfId
     val incoming: Flow<Swatch>                   // single-collection — see below
+    val capability: StateFlow<TransportCapability>   // what it is, whether it is usable now, what it promises
     suspend fun broadcast(payload: ByteArray)
     suspend fun sendTo(peer: PeerId, payload: ByteArray)
+    suspend fun flush(timeout: Duration): FlushOutcome
     suspend fun close(reason: CloseReason = CloseReason.Normal)
 }
 
@@ -517,9 +519,8 @@ in its harness, and the suite checks the arm against what the seam says.
 A seam built over other seams has to ask them. If it forgot, it would answer at
 once, its caller would close, and the seam below would lose what it still held.
 So `Seam.flush` has no default, and a seam that leaves it out does not compile.
-`verifySeamRelayDecision` fails the build for a production `Seam` that does not
-decide `relaysBroadcasts`, where a decorator that keeps the default hides a relay from
-`CompositeLoom`.
+`Seam.capability` has none either, for the same reason. It says whether the seam is a relay, as
+`Reach.FLOODED`, and a decorator that said nothing would hide one from `CompositeLoom`.
 
 ### midSessionDeath — harnesses that cannot kill the transport
 

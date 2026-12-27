@@ -4,8 +4,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 
 /**
  * What a hand-written test loom says it can do: nothing, unless the test names it.
@@ -14,8 +16,14 @@ import us.tractat.kuilt.core.TransportRole
  */
 public fun testCapability(
     roles: Set<TransportRole> = emptySet(),
-    availability: FabricAvailability = FabricAvailability.Unknown("a test fabric, and the test does not say"),
-): TransportCapability = TransportCapability(roles, availability)
+    availability: FabricAvailability = FabricAvailability.Unknown(REASON),
+    encrypted: Claim = Claim.No(REASON),
+    confirmsFlush: Claim = Claim.No(REASON),
+    watchesPath: Claim = Claim.No(REASON),
+    reach: Reach = Reach.DIRECT,
+): TransportCapability = TransportCapability(roles, availability, encrypted, confirmsFlush, watchesPath, reach)
+
+private const val REASON = "a test fabric, and the test does not say"
 
 /** [testCapability] as a hand-written test seam says it: [capability], never changing. */
 public fun testCapabilityFlow(capability: TransportCapability = testCapability()): StateFlow<TransportCapability> =

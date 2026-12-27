@@ -24,6 +24,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A [CompositeSeam]'s live [Seam.capability] unions the roles of the constituent **Looms** of
@@ -151,21 +152,21 @@ class CompositeSeamCapabilityTest {
     /** A [Loom] that reports one [role] and weaves a ready ([SeamState.Woven]) [FakeSeam]. */
     private fun roleLoom(role: TransportRole): Loom = object : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = FakeSeam(selfId = PeerId("ply-$role"))
-        override fun capability() = TransportCapability(setOf(role), FabricAvailability.Available)
+        override fun capability() = testCapability(setOf(role), FabricAvailability.Available)
     }
 
     /** A [Loom] reporting a given [availability] that weaves a ready ([SeamState.Woven]) [FakeSeam]. */
     private fun availabilityLoom(availability: FabricAvailability): Loom = object : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             FakeSeam(selfId = PeerId("ply-${availability::class.simpleName}"))
-        override fun capability() = TransportCapability(setOf(TransportRole.Data), availability)
+        override fun capability() = testCapability(setOf(TransportRole.Data), availability)
     }
 
     /** A [Loom] weaving the one [ObservedPathSeam] the test drives — the stand-in for an nw ply. */
     private class ObservedPathLoom : Loom {
         val seam = ObservedPathSeam()
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
-        override fun capability() = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+        override fun capability() = testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     /**
@@ -177,12 +178,12 @@ class CompositeSeamCapabilityTest {
         private val delegate: FakeSeam = FakeSeam(selfId = PeerId("observed-ply")),
     ) : Seam by delegate {
         private val _capability =
-            MutableStateFlow(TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available))
+            MutableStateFlow(testCapability(setOf(TransportRole.Data), FabricAvailability.Available))
         override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
 
         /** Publish a path transition WITHOUT touching [state]. */
         fun publishAvailability(availability: FabricAvailability) {
-            _capability.value = TransportCapability(_capability.value.roles, availability)
+            _capability.value = testCapability(_capability.value.roles, availability)
         }
     }
 }

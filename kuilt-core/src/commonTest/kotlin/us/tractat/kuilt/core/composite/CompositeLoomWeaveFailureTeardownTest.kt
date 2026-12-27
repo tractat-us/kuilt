@@ -110,7 +110,7 @@ class CompositeLoomWeaveFailureTeardownTest {
         override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
         override val plies: StateFlow<Map<PlyId, SeamState>> = MutableStateFlow(emptyMap())
         override val capability: StateFlow<TransportCapability> =
-            MutableStateFlow(TransportCapability(roles = setOf(TransportRole.Data), availability = FabricAvailability.Available))
+            MutableStateFlow(testCapability(roles = setOf(TransportRole.Data), availability = FabricAvailability.Available))
         override val incoming: Flow<Swatch> = emptyFlow()
 
         override suspend fun broadcast(payload: ByteArray) = Unit

@@ -355,7 +355,6 @@ internal class PerPeerSeam(
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
-    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
 
     /**

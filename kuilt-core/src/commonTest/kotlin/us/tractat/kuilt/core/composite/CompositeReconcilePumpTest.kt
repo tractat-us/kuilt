@@ -39,6 +39,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A [CompositeSeam]'s reconcile pump must survive everything a **consumer-authored** [Loom] does to it
@@ -520,7 +521,7 @@ class CompositeReconcilePumpTest {
         }
 
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     /** A [Loom] whose `weave` throws until [heal] is called — a consumer fabric that cannot dial yet. */
@@ -576,7 +577,7 @@ class CompositeReconcilePumpTest {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.ServerRelay), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.ServerRelay), FabricAvailability.Available)
     }
 
     /**
@@ -613,7 +614,7 @@ class CompositeReconcilePumpTest {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     /**

@@ -23,6 +23,7 @@ import us.tractat.kuilt.test.FakeSeam
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A [CompositeSeam]'s capability rollup must converge on the plies' true joint state even when one
@@ -116,7 +117,7 @@ class CompositeCapabilityLostTriggerTest {
     private class LaggingLoom(name: String) : Loom {
         val seam = LaggingSeam(name)
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
-        override fun capability() = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+        override fun capability() = testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     /**
@@ -135,7 +136,7 @@ class CompositeCapabilityLostTriggerTest {
         name: String,
         private val delegate: FakeSeam = FakeSeam(selfId = PeerId("lagging-ply-$name")),
     ) : Seam by delegate {
-        private var current = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Unavailable(PATH_LOST))
+        private var current = testCapability(setOf(TransportRole.Data), FabricAvailability.Unavailable(PATH_LOST))
         private var lastDelivered = current
         private val deliveries =
             MutableSharedFlow<TransportCapability>(replay = 1, extraBufferCapacity = DELIVERY_BUFFER)
@@ -154,7 +155,7 @@ class CompositeCapabilityLostTriggerTest {
 
         /** Move the ply's path without delivering anything — models a pump that has not been dispatched. */
         fun set(availability: FabricAvailability) {
-            current = TransportCapability(current.roles, availability)
+            current = testCapability(current.roles, availability)
         }
 
         /** Run one collect-loop iteration; returns whether a value was actually delivered. */

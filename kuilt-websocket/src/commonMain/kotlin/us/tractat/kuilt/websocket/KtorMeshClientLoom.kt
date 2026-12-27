@@ -4,7 +4,6 @@ import io.ktor.client.HttpClient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
-import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
@@ -12,6 +11,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Weft
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -88,9 +88,9 @@ public class KtorMeshClientLoom(
     private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
 ) : Loom {
     override fun capability(): TransportCapability =
-        TransportCapability(
+        webSocketCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
-            availability = FabricAvailability.Available,
+            watchesPath = Claim.No("a mesh does not follow its links' paths"),
         )
 
     /**

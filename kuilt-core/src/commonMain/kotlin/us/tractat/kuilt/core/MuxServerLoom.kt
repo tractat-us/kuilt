@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.Mesh
@@ -459,7 +460,14 @@ public class MuxServerLoom(
      * whatever [ConnectionSource] was supplied, which this loom does not inspect.
      */
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        TransportCapability(
+            roles = emptySet(),
+            availability = FabricAvailability.Available,
+            encrypted = Claim.No("a hub does not say for the links its spokes came in on"),
+            confirmsFlush = Claim.No("a hub cannot tell what its spokes' links still hold"),
+            watchesPath = Claim.No("a hub does not follow its spokes' paths"),
+            reach = Reach.ROUTED,
+        )
 
     /**
      * Hosts [Rendezvous.New]'s room as its [Rendezvous.New.chosenId], or as this loom's [selfId] when

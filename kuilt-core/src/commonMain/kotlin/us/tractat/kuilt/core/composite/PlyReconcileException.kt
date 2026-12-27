@@ -93,7 +93,7 @@ public class PlyReconcileException(
          * ply has lost the peer or is torn.
          *
          * A frame over the ply's `maxPayloadBytes` does this. So does a ply that relays broadcasts and does not say so
-         * (`Seam.relaysBroadcasts`): nothing gets past it, and this report is the only sign.
+         * (`Reach.FLOODED`): nothing gets past it, and this report is the only sign.
          */
         SEND,
 

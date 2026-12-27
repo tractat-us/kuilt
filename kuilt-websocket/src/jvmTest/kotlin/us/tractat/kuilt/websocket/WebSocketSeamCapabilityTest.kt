@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -126,6 +127,11 @@ class WebSocketSeamCapabilityTest {
                         "the live view keeps the fabric's static roles through every wrapper",
                     )
                 },
+                {
+                    assertEquals(Claim.Yes, serverSeam.capability.value.watchesPath, "the loom was given an observer")
+                    assertIs<Claim.No>(clientSeam.capability.value.watchesPath, "the loom was given none")
+                },
+                { assertIs<Claim.No>(clientSeam.capability.value.encrypted, "dialled as ws, which encrypts nothing") },
             )
 
             clientSeam.close(CloseReason.Normal)

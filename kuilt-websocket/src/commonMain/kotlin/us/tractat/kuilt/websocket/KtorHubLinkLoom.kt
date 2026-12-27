@@ -14,7 +14,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.DerivedIdScope
-import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
@@ -22,6 +21,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.Weft
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 
@@ -126,12 +126,10 @@ public class KtorHubLinkLoom(
      * proves.
      */
     override fun capability(): TransportCapability =
-        TransportCapability(
+        webSocketCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
-            availability = FabricAvailability.Available,
-            keyedPeerIds = keyedHub,
-            derivedIdScope = derivedIdScope,
-        )
+            watchesPath = Claim.No("this loom takes no connectivity observer"),
+        ).copy(keyedPeerIds = keyedHub, derivedIdScope = derivedIdScope)
 
     /**
      * Dials one hub link: [Rendezvous.Existing] with a [WebSocketAdvertisement] only.

@@ -21,9 +21,11 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
@@ -31,7 +33,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushWithin
-import us.tractat.kuilt.core.internal.StaticUnknownCapability
+import us.tractat.kuilt.core.internal.MappedStateFlow
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
@@ -103,8 +105,7 @@ internal class LinkSeam(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     private val _peers = MutableStateFlow(setOf(selfId, remoteId))
-    override val relaysBroadcasts: Boolean get() = false
-    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
+    override val capability: StateFlow<TransportCapability> = conn.traits.asCapability()
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     private val stateGate = SeamStateGate(SeamState.Woven)
@@ -372,5 +373,23 @@ internal class LinkSeam(
         torn.complete(Unit)
         outbox.close()
         inbox.close()
+    }
+}
+
+/** What a seam over this one link says: the link's own claims, and its path where it watches one. */
+private fun LinkTraits.asCapability(): StateFlow<TransportCapability> {
+    fun with(availability: FabricAvailability) = TransportCapability(
+        roles = emptySet(),
+        availability = availability,
+        encrypted = encrypted,
+        confirmsFlush = flush.claim,
+        watchesPath = path.claim,
+        reach = Reach.DIRECT,
+    )
+    return when (val path = path) {
+        is Path.No -> MutableStateFlow(with(FabricAvailability.Unknown("no live path observer on this fabric"))).asStateFlow()
+        is Path.Watched -> MappedStateFlow(path.usable) { usable ->
+            with(if (usable) FabricAvailability.Available else FabricAvailability.Unavailable("the path under this link is out"))
+        }
     }
 }

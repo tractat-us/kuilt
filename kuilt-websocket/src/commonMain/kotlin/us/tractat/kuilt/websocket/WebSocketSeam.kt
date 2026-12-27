@@ -6,10 +6,13 @@ import io.ktor.websocket.DefaultWebSocketSession
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.StateFlow
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.identified
 import kotlin.coroutines.CoroutineContext
 
@@ -58,10 +61,29 @@ internal fun WebSocketSeam(
     roles: Set<TransportRole>,
     connectivity: ConnectivityObserver,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Seam = ObservedCapabilitySeam(
-    inner = identified(WebSocketConnection(session), selfId, remoteId, dispatcher, policy),
-    capability = ReachabilityCapability(connectivity.reachability, roles),
-)
+): Seam {
+    val link = identified(WebSocketConnection(session), selfId, remoteId, dispatcher, policy)
+    // A link's own claims are fixed for its life, so one reading of them does.
+    val said = link.capability.value.copy(roles = roles, watchesPath = connectivity.watchesPath())
+    return ObservedCapabilitySeam(link, ReachabilityCapability(connectivity.reachability, said))
+}
+
+/**
+ * What a WebSocket loom says before it has a session to ask. The two claims it cannot make for every session are
+ * a no here, and a session's own answer may be better.
+ */
+internal fun webSocketCapability(roles: Set<TransportRole>, watchesPath: Claim): TransportCapability =
+    TransportCapability(
+        roles = roles,
+        availability = FabricAvailability.Available,
+        encrypted = Claim.No("only the address that the client dials says whether a link is encrypted"),
+        confirmsFlush = Claim.No("that depends on the HTTP engine under the session"),
+        watchesPath = watchesPath,
+        reach = Reach.DIRECT,
+    )
+
+internal fun ConnectivityObserver.watchesPath(): Claim =
+    if (this === UnobservedConnectivity) Claim.No("the loom was given no connectivity observer") else Claim.Yes
 
 /**
  * The [identified] 2-peer seam with one member replaced: a live [capability] driven by a platform
@@ -76,8 +98,8 @@ private class ObservedCapabilitySeam(
 ) : Seam by inner
 
 /**
- * A scope-free view of [source] as the seam's [TransportCapability] — the fabric's static [roles]
- * with the observer's latest reading folded into the availability half.
+ * A scope-free view of [source] as the seam's [TransportCapability] — what the link [said]
+ * with the observer's latest reading as the availability.
  *
  * Scope-free is the point: a seam that owned a coroutine to pump this would have to cancel it on
  * tear, and a missed cancellation would freeze `capability` at a stale value forever (the class of
@@ -90,11 +112,11 @@ private class ObservedCapabilitySeam(
  */
 private class ReachabilityCapability(
     private val source: StateFlow<NetworkReachability?>,
-    private val roles: Set<TransportRole>,
+    private val said: TransportCapability,
 ) : StateFlow<TransportCapability> {
 
     private fun capabilityOf(reachability: NetworkReachability?): TransportCapability =
-        TransportCapability(roles = roles, availability = reachability.toAvailability())
+        said.copy(availability = reachability.toAvailability())
 
     override val value: TransportCapability get() = capabilityOf(source.value)
 

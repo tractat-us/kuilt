@@ -21,7 +21,9 @@ Different transports fail in different ways. The contract keeps those difference
 | `Tag` | Discovery handle for joining a session (`WebSocketAdvertisement`, `MDNSAdvertisement`, …) |
 | `PeerId` | Stable identifier for a peer within a session |
 | `FabricAvailability` | `Available`, `Unavailable(reason)`, or `Unknown(reason)` (no ground truth yet) |
-| `TransportCapability` | A fabric's self-report: the `roles` it plays plus its `FabricAvailability` |
+| `TransportCapability` | A fabric's self-report: its `roles`, its `FabricAvailability`, what it promises, and its `Reach` |
+| `Claim` | `Yes`, or `No(why)` |
+| `Reach` | `DIRECT`, `ROUTED` or `FLOODED`: how frames get to the peers |
 | `TransportRole` | What a transport does — e.g. `Data`, `Discovery`, `WifiLan`, `WifiDirect`, `Bluetooth`, `WebRtc`, `ServerRelay` |
 
 ## Loom
@@ -40,11 +42,11 @@ suspend fun host(pattern: Pattern): Seam = weave(Rendezvous.New(pattern))
 suspend fun join(tag: Tag): Seam = weave(Rendezvous.Existing(tag))
 ```
 
-Before you connect, a fabric can tell you two things: *what it is* and *whether
-it can run right now*. Both come from one method, `capability()`:
+Before you connect, a fabric can tell you *what it is*, *whether it can run right
+now* and *what it promises*. All of it comes from one method, `capability()`:
 
 ```kotlin
-fun capability(): TransportCapability   // roles + availability
+fun capability(): TransportCapability
 ```
 
 - **Roles** describe what the transport does — carrying data, discovering peers,
@@ -64,6 +66,14 @@ fun capability(): TransportCapability   // roles + availability
   ships a placeholder you *can* construct: `kuilt-nw` does exactly that on a
   desktop JVM that cannot load its macOS library, so you really do hold one
   there, and it answers `Unavailable` rather than pretending.
+- **What it promises** is three claims, and each no says why. `encrypted`: nobody
+  on the way can read or change what is sent. `confirmsFlush`: a `flush` can tell
+  you that a close will lose nothing. `watchesPath`: availability follows the
+  device's network. Before you connect these are a floor, and a live `Seam`'s own
+  `capability` may say more.
+- **Reach** says how frames get to the peers. `DIRECT` is over a link to each.
+  `ROUTED` means some go through another peer. `FLOODED` means peers pass a
+  broadcast on, so it gets further than a `sendTo`.
 
 `availability()` is a convenience shortcut for the availability half of
 `capability()`; fabric authors override `capability()`, never `availability()`.

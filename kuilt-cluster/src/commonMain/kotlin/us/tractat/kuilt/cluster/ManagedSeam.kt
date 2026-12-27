@@ -16,10 +16,12 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.time.Duration
 
@@ -89,8 +91,6 @@ internal class ManagedSeam(
     // the reason it exists. Constant Woven.
     // ALLOW-bareSeamState: a constant — nothing retains a handle to the flow, so it has no writer at all.
     override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
-
-    override val relaysBroadcasts: Boolean get() = lock.withLock { current }?.relaysBroadcasts ?: false
 
     // Follows the backing seam under [lock], as [peers] does.
     private val _capability = MutableStateFlow(NO_LINK)
@@ -255,6 +255,13 @@ internal class ManagedSeam(
     }
 
     private companion object {
-        val NO_LINK = TransportCapability(emptySet(), FabricAvailability.Unknown("no link yet"))
+        val NO_LINK = TransportCapability(
+            roles = emptySet(),
+            availability = FabricAvailability.Unknown("no link yet"),
+            encrypted = Claim.No("no link yet"),
+            confirmsFlush = Claim.No("no link yet"),
+            watchesPath = Claim.No("no link yet"),
+            reach = Reach.DIRECT,
+        )
     }
 }

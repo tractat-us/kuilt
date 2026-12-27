@@ -22,6 +22,7 @@ import kotlin.test.assertIsNot
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Both public muxers share one `MuxBase.ChannelView`, so both must mirror their base's
@@ -94,13 +95,13 @@ class MuxCapabilityPassthroughTest {
 
     private companion object {
         /** A base reporting confidently — the state the floor cannot represent. */
-        val WIFI_LAN_UP = TransportCapability(
+        val WIFI_LAN_UP = testCapability(
             roles = setOf(TransportRole.Data, TransportRole.WifiLan),
             availability = FabricAvailability.Available,
         )
 
         /** A different confident verdict, applied after the view exists. */
-        val RELAY_DOWN = TransportCapability(
+        val RELAY_DOWN = testCapability(
             roles = setOf(TransportRole.ServerRelay),
             availability = FabricAvailability.Unavailable("radio off"),
         )

@@ -12,13 +12,16 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -31,6 +34,16 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FaultySeamTest {
+    @Test
+    fun aFaultyFabricConfirmsNoFlush() = runTest {
+        val sure = object : Loom by InMemoryLoom() {
+            override fun capability(): TransportCapability = testCapability(confirmsFlush = Claim.Yes)
+        }
+        val loom = FaultyLoom(sure, backgroundScope)
+        assertIs<Claim.No>(loom.capability().confirmsFlush)
+        assertIs<Claim.No>(loom.host(Pattern("faulty")).capability.value.confirmsFlush)
+    }
+
     // ── A self-send is refused under EVERY fault profile (#2428) ──────────────
 
     /**
@@ -980,7 +993,7 @@ class FaultySeamTest {
     @Test
     fun `FaultyLoom capability forwards the delegate's established verdict`() =
         runTest {
-            val declared = TransportCapability(
+            val declared = testCapability(
                 roles = setOf(TransportRole.Discovery, TransportRole.WifiLan),
                 availability = FabricAvailability.Unavailable("delegate fabric unusable on this runtime"),
             )
@@ -988,7 +1001,13 @@ class FaultySeamTest {
             val loom = FaultyLoom(delegate, backgroundScope)
 
             assertAll(
-                { assertEquals(declared, loom.capability(), "FaultyLoom must forward its delegate's capability()") },
+                {
+                    assertEquals(
+                        declared,
+                        loom.capability().copy(confirmsFlush = declared.confirmsFlush),
+                        "FaultyLoom must forward its delegate's capability(), but for the flush",
+                    )
+                },
                 {
                     assertEquals(
                         declared.availability,
@@ -1007,13 +1026,17 @@ class FaultySeamTest {
     @Test
     fun `FaultyLoom capability is unaffected by the injected fault profile`() =
         runTest {
-            val declared = TransportCapability(
+            val declared = testCapability(
                 roles = setOf(TransportRole.Data),
                 availability = FabricAvailability.Available,
             )
             val loom = FaultyLoom(FixedCapabilityLoom(declared), backgroundScope, FaultProfile.DropAll())
 
-            assertEquals(declared, loom.capability(), "a FaultProfile describes link behaviour, not fabric availability")
+            assertEquals(
+                declared.availability,
+                loom.availability(),
+                "a FaultProfile describes link behaviour, not fabric availability",
+            )
         }
 }
 
@@ -1036,4 +1059,3 @@ private suspend fun droppedIndexesForSeed(
     }
     return dropped
 }
-

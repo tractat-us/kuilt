@@ -23,6 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import us.tractat.kuilt.test.testCapability
 
 /**
  * What a `PlyFrame.Hello` is allowed to assert about composite identity (#1815).
@@ -341,7 +342,7 @@ class CompositeAnnounceIdentityTest {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     private companion object {

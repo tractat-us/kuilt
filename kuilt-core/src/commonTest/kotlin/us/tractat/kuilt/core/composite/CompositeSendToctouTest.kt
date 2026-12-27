@@ -157,7 +157,7 @@ class CompositeSendToctouTest {
             ReachablePlySeam(label, transportPeer, advertises, failOnSend, recorder).also { seam = it }
 
         override fun capability(): TransportCapability =
-            TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+            testCapability(roles = emptySet(), availability = FabricAvailability.Available)
     }
 
     /**
@@ -209,7 +209,7 @@ class CompositeSendToctouTest {
     private class TearOnSendLoom : Loom {
         override suspend fun weave(rendezvous: Rendezvous): Seam = TearOnSendSeam()
         override fun capability(): TransportCapability =
-            TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+            testCapability(roles = emptySet(), availability = FabricAvailability.Available)
     }
 
     private class TearOnSendSeam : Seam {

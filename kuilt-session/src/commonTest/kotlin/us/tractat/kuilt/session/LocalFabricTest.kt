@@ -44,6 +44,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.identity.HostMemberNotice
 import us.tractat.kuilt.identity.HostRosterEntryV2
 import us.tractat.kuilt.identity.test.fakeDeviceKey
+import us.tractat.kuilt.test.testCapability
 
 /** The room's injected clock is fixed: these tests assert on transitions, never on elapsed time. */
 private val AT = Instant.fromEpochMilliseconds(1_000L)
@@ -76,16 +77,16 @@ class LocalFabricTest {
     fun availableToUnavailableToAvailableDrivesLevelAndEdges() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = roomOverCapability(capability)
             val seen = mutableListOf<MembershipEvent>()
             backgroundScope.launch { room.events.collect { seen += it } }
             runCurrent()
 
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             runCurrent()
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Available)
+            capability.value = testCapability(emptySet(), FabricAvailability.Available)
             runCurrent()
 
             val lost = seen.filterIsInstance<MembershipEvent.LocalFabricLost>()
@@ -104,7 +105,7 @@ class LocalFabricTest {
     fun levelIsVisibleFromInsideTheEdgeCollector() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = roomOverCapability(capability)
             var levelAtEdge: FabricAvailability? = null
@@ -114,7 +115,7 @@ class LocalFabricTest {
             }
             runCurrent()
 
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             runCurrent()
 
             assertIs<FabricAvailability.Unavailable>(levelAtEdge)
@@ -136,12 +137,12 @@ class LocalFabricTest {
     fun levelTracksTheSeamWithNoDispatchInBetween() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = roomOverCapability(capability)
             runCurrent()
 
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
 
             assertIs<FabricAvailability.Unavailable>(room.localFabric.value)
         }
@@ -157,14 +158,14 @@ class LocalFabricTest {
     fun aRoleOnlyChangeIsNotAnEmission() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = roomOverCapability(capability)
             val levels = mutableListOf<FabricAvailability>()
             backgroundScope.launch { room.localFabric.collect { levels += it } }
             runCurrent()
 
-            capability.value = TransportCapability(setOf(TransportRole.WifiLan), FabricAvailability.Available)
+            capability.value = testCapability(setOf(TransportRole.WifiLan), FabricAvailability.Available)
             runCurrent()
 
             assertEquals(listOf<FabricAvailability>(FabricAvailability.Available), levels)
@@ -175,14 +176,14 @@ class LocalFabricTest {
     fun unknownEmitsNoEdge() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = roomOverCapability(capability)
             val seen = mutableListOf<MembershipEvent>()
             backgroundScope.launch { room.events.collect { seen += it } }
             runCurrent()
 
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unknown("observer gone"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unknown("observer gone"))
             runCurrent()
 
             assertAll(
@@ -205,18 +206,18 @@ class LocalFabricTest {
     fun unavailableThroughUnknownToAvailableStillRestores() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = roomOverCapability(capability)
             val seen = mutableListOf<MembershipEvent>()
             backgroundScope.launch { room.events.collect { seen += it } }
             runCurrent()
 
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             runCurrent()
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unknown("observer gone"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unknown("observer gone"))
             runCurrent()
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Available)
+            capability.value = testCapability(emptySet(), FabricAvailability.Available)
             runCurrent()
 
             assertEquals(1, seen.filterIsInstance<MembershipEvent.LocalFabricRestored>().size, "$seen")
@@ -274,16 +275,16 @@ class LocalFabricTest {
     fun aJoinerGetsItsOwnFabricEdgesToo() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = roomOverCapability(capability, role = SessionRole.Joiner)
             val seen = mutableListOf<MembershipEvent>()
             backgroundScope.launch { room.events.collect { seen += it } }
             runCurrent()
 
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             runCurrent()
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Available)
+            capability.value = testCapability(emptySet(), FabricAvailability.Available)
             runCurrent()
 
             assertEquals<List<MembershipEvent>>(
@@ -307,7 +308,7 @@ class LocalFabricTest {
     fun aDropBeforeTheLoopStartsStillReportsLost() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val room = SeamRoom(
                 seam = CapabilitySeam(FakeSeam(PeerId("self")), capability),
@@ -320,7 +321,7 @@ class LocalFabricTest {
                 heartbeatConfig = HeartbeatConfig(),
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
             )
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             room.start()
 
             val seen = mutableListOf<MembershipEvent>()
@@ -354,7 +355,7 @@ class LocalFabricTest {
             device(0).host(Pattern("Table"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
 
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val radio = FaultySeam(loom.join(InMemoryTag("Table")), backgroundScope)
             val joiner = device(1).adopt(CapabilitySeam(radio, capability), AdoptRole.Joiner)
@@ -366,7 +367,7 @@ class LocalFabricTest {
 
             // Airplane mode: frames stop flowing AND the platform reports our own path down.
             radio.partition()
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             testScheduler.advanceTimeBy(
                 dropConfig.timeout + dropConfig.reconnectWindow + dropConfig.interval * 6,
             )
@@ -405,7 +406,7 @@ class LocalFabricTest {
             fun device(index: Int) = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(index), actAs = { ActAs.Device }, deviceId = { "device-$index" }, dropConfig)
 
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val host = device(0).adopt(
                 CapabilitySeam(loom.host(Pattern("Table")), capability),
@@ -458,7 +459,7 @@ class LocalFabricTest {
             val hostLink = loom.host(Pattern("Table"))
             device(0).adopt(hostLink, AdoptRole.Host(HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())))
             val capability = MutableStateFlow(
-                TransportCapability(emptySet(), FabricAvailability.Available),
+                testCapability(emptySet(), FabricAvailability.Available),
             )
             val heard = mutableListOf<AdmitMessage.Welcome>()
             val self = device(1).adopt(
@@ -482,7 +483,7 @@ class LocalFabricTest {
                 self.selfId,
                 AdmitMessage.encode(away),
             )
-            capability.value = TransportCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
+            capability.value = testCapability(emptySet(), FabricAvailability.Unavailable("radio off"))
             runCurrent()
 
             assertIs<FabricAvailability.Unavailable>(

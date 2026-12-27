@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.onEach
 import us.tractat.kuilt.core.internal.FoldedStateFlow
 import us.tractat.kuilt.core.internal.best
 import kotlin.time.Duration
+import us.tractat.kuilt.core.internal.least
 
 /**
  * Bond a **local-tier** and a **peer-tier** [Seam] — two views of the *same* node onto
@@ -158,17 +159,23 @@ internal class TieredSeam(
     override val maxPayloadBytes: Int?
         get() = listOfNotNull(localTier.maxPayloadBytes, peerTier.maxPayloadBytes).minOrNull()
 
-    override val relaysBroadcasts: Boolean get() = localTier.relaysBroadcasts || peerTier.relaysBroadcasts
-
-    /** Both tiers' roles, and the better of what they say about being usable: one good path is enough. */
+    /**
+     * What the tiers that are not [SeamState.Torn] say, since those are the ones in use. The roles of both, and the
+     * better of what they say about being usable, since one good path is enough. For the rest, the lesser.
+     */
     override val capability: StateFlow<TransportCapability> =
-        FoldedStateFlow(localTier.capability, peerTier.capability) { local, peer ->
+        FoldedStateFlow(localTier.sayingWhileUp(), peerTier.sayingWhileUp()) { local, peer ->
+            val up = listOfNotNull(local, peer)
             TransportCapability(
-                roles = local.roles + peer.roles,
-                availability = listOf(local.availability, peer.availability).best(
+                roles = up.flatMap { it.roles }.toSet(),
+                availability = up.map { it.availability }.best(
                     unknown = "neither tier says it is available, and one cannot tell",
                     none = "neither tier is available",
                 ),
+                encrypted = up.map { it.encrypted }.least(NO_TIER),
+                confirmsFlush = up.map { it.confirmsFlush }.least(NO_TIER),
+                watchesPath = up.map { it.watchesPath }.least(NO_TIER),
+                reach = up.maxOfOrNull { it.reach } ?: Reach.DIRECT,
             )
         }
 
@@ -318,3 +325,9 @@ internal class TieredSeam(
             }
     }
 }
+
+private const val NO_TIER = "neither tier is up"
+
+/** This tier's capability, or `null` once it is [SeamState.Torn]. */
+private fun Seam.sayingWhileUp(): StateFlow<TransportCapability?> =
+    FoldedStateFlow(capability, state) { says, state -> says.takeUnless { state is SeamState.Torn } }

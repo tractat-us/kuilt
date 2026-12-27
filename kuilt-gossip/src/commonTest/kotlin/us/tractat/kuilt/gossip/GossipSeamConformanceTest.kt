@@ -28,6 +28,7 @@ import kotlin.random.Random
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Verifies [GossipSeam] satisfies the shared [SeamConformanceSuite]: it is a
@@ -286,7 +287,7 @@ internal class GossipLoom(
      * it here would be a false negative, not caution.
      */
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        testCapability(roles = emptySet(), availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val scope = testScope ?: error("GossipLoom.weave needs a TestScope — use newLoomPair(testScope)")

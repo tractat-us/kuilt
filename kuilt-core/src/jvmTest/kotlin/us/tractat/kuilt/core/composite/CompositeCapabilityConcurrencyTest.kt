@@ -23,6 +23,7 @@ import us.tractat.kuilt.test.FakeSeam
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import us.tractat.kuilt.test.runConcurrencyStress
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Real-threaded stress probe for [CompositeSeam]'s capability rollup (#1712).
@@ -158,7 +159,7 @@ class CompositeCapabilityConcurrencyTest {
     private class FlippableLoom(name: String) : Loom {
         val seam = FlippableSeam(name)
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
-        override fun capability() = TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+        override fun capability() = testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     /** A permanently-[us.tractat.kuilt.core.SeamState.Woven] seam whose live capability the probe flips. */
@@ -167,11 +168,11 @@ class CompositeCapabilityConcurrencyTest {
         private val delegate: FakeSeam = FakeSeam(selfId = PeerId("flip-ply-$name")),
     ) : Seam by delegate {
         private val _capability =
-            MutableStateFlow(TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available))
+            MutableStateFlow(testCapability(setOf(TransportRole.Data), FabricAvailability.Available))
         override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
 
         fun publish(availability: FabricAvailability) {
-            _capability.value = TransportCapability(_capability.value.roles, availability)
+            _capability.value = testCapability(_capability.value.roles, availability)
         }
     }
 }

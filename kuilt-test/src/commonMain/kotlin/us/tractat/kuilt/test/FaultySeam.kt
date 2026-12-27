@@ -27,6 +27,8 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
 import kotlin.time.Duration
+import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.mapCapability
 
 /**
  * A [Seam] wrapper that injects configurable faults for use in tests.
@@ -171,22 +173,22 @@ public class FaultySeam(
     }
 
     /**
+     * Waits for the wrapped seam, and never says [FlushOutcome.Drained]: a [FaultProfile] may have dropped a frame,
+     * or be holding one in a reorder window.
+     */
+    override suspend fun flush(timeout: Duration): FlushOutcome =
+        delegate.flush(timeout).takeUnless { it == FlushOutcome.Drained } ?: FlushOutcome.Unsupported
+
+    /** The wrapped seam's, except that no [flush] here is confirmed. */
+    override val capability: StateFlow<TransportCapability> = delegate.capability.mapCapability { it.withFaults() }
+
+    /**
      * Close the link, applying the active [TeardownFault].
      *
      * [FaultProfile] is deliberately **not** consulted here — it describes frame handling, and a
      * teardown has no frame and no [Direction]. With the default [TeardownFault.None] this is the
      * unconditional passthrough it has always been.
      */
-    /**
-     * Waits for the wrapped seam, and never says [FlushOutcome.Drained]: a [FaultProfile] may have dropped a frame,
-     * or be holding one in a reorder window.
-     */
-    override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
-    override val capability: StateFlow<TransportCapability> get() = delegate.capability
-
-    override suspend fun flush(timeout: Duration): FlushOutcome =
-        delegate.flush(timeout).takeUnless { it == FlushOutcome.Drained } ?: FlushOutcome.Unsupported
-
     override suspend fun close(reason: CloseReason) {
         // Frames still in a reorder window are lost with the link (#2882). Counted before the
         // teardown arm runs, so a Slow or Fails close cannot leave them uncounted.
@@ -367,7 +369,8 @@ public class FaultyLoom(
     override suspend fun join(tag: Tag): FaultySeam = wrap(delegate.join(tag))
 
     /**
-     * The [delegate]'s verdict, verbatim — including when a [defaultProfile] partitions every link.
+     * The [delegate]'s verdict, including when a [defaultProfile] partitions every link, except that no flush is
+     * confirmed ([FaultySeam.flush]).
      *
      * A [FaultProfile] describes **link behaviour** (delay, drop, partition) on a link the delegate's
      * fabric already carries; [us.tractat.kuilt.core.FabricAvailability] answers the different,
@@ -376,7 +379,7 @@ public class FaultyLoom(
      * would only discard the delegate's established verdict (#1936). A simulated partition belongs
      * on the seam's live surface, not in a claim that the fabric does not exist here.
      */
-    override fun capability(): TransportCapability = delegate.capability()
+    override fun capability(): TransportCapability = delegate.capability().withFaults()
 
     /** Apply [profile] to every link the factory has created so far. */
     public fun setFaultProfileOnAll(profile: FaultProfile) {
@@ -394,3 +397,6 @@ public class FaultyLoom(
         return link
     }
 }
+
+private fun TransportCapability.withFaults(): TransportCapability =
+    copy(confirmsFlush = Claim.No("a fault may have dropped the frame, and the flush would not know"))

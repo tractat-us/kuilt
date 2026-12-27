@@ -4,7 +4,6 @@ import io.ktor.server.application.Application
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -84,10 +83,7 @@ public class MDNSPeerLinkFactory(
     private var advertiser: MDNSServiceAdvertiser? = null
 
     override fun capability(): TransportCapability =
-        TransportCapability(
-            roles = setOf(TransportRole.Discovery, TransportRole.WifiLan),
-            availability = FabricAvailability.Available,
-        )
+        serverFactory.capability().copy(roles = setOf(TransportRole.Discovery, TransportRole.WifiLan))
 
     /**
      * Establishes a [Seam], presenting [Rendezvous.selfId] when the rendezvous chooses one and

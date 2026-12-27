@@ -60,9 +60,17 @@ is told about the path under it. There are no defaults. A "no" does not come wit
 or a path carries the call or the signal itself. `Connection.abort` has no default either, because a wrapper that
 forgot it closed politely where it should cut.
 
-**Above the link the declaration is still in four places:** `TransportCapability`; `Seam.flush`,
-which has no default; `Seam.relaysBroadcasts`, with a source scan for seams that forget it; and `SeamCapabilities` with
-`capabilityGaps()`, which only tests can read. No real seam in the repository sets five of its nine flags to `false`.
+**Above the link there is one declaration too, `TransportCapability`.** `Seam.capability` and `Loom.capability()` give it,
+and neither has a default, so a seam over another seam cannot forget to pass it on. Its fields are all required:
+
+| Field | Says | Took the place of |
+|---|---|---|
+| `encrypted`, `confirmsFlush`, `watchesPath` | the least that any link claims | nothing yet. `SeamCapabilities` still has `securesTransport` and `reportsLiveCapability`. |
+| `reach` | `DIRECT`; `ROUTED`, where some peers have no link to each other, so a third passes frames on; or `FLOODED`, where a broadcast also gets further than a `sendTo` | `Seam.relaysBroadcasts` and its source scan |
+
+A loom's claims are a floor: it says yes only where every seam it weaves will, once that seam has a link.
+`SeamCapabilities` and `capabilityGaps()`, which only tests can read, still say some of it again. No real seam in the
+repository sets five of their nine flags to `false`.
 
 **A fix that did not travel.** `:kuilt-nw` learned to let a woken phone back in (#4372). `MeshSeam` still picks
 between two links by the nonce alone, which is the rule that kept the phone out. So a mesh over TCP or
@@ -79,20 +87,17 @@ of features that a transport has by itself.
 - **A feature** takes both ends, and the shared layer supplies it. `native` is for a transport
   that has it whatever program is at the far end, as TLS has encryption. No fabric here does.
 
-**Above the link there is one declaration, `TransportCapability`.** It gains `encrypted`, `confirmsFlush`,
-`watchesPath`, `reach` and `features`, all required. The shared layer works them out from the links, and no
-fabric on it writes them by hand.
+`TransportCapability` gains `features` with part 2. The shared layer works out every field from the links, and no
+fabric on it writes them by hand. Today nw, Nearby and WebRTC still do.
 
 | Field | Says | Takes the place of |
 |---|---|---|
-| the three claims | the least that any link claims | `securesTransport`, `reportsLiveCapability` |
-| `reach` | `DIRECT`; `ROUTED`, where some frames go through another peer; or `FLOODED`, where a broadcast also gets further than a `sendTo` | `meshDelivery`, `relaysBroadcasts` |
+| the three claims (built) | as above | `securesTransport`, `reportsLiveCapability` |
+| `reach` (built) | as above | `meshDelivery` |
 | `features` | for each feature: `Native`, `Shared` or `None(why)` | nothing. It is what an end *offers*. |
 
-- A loom's value is a floor, and the suite checks that a seam never says less than its loom.
+- The suite checks that a seam with a link never says less than its loom.
 - `Seam.maxPayloadBytes` stays. It moves as links come and go, so it is a reading. `Seam.flush` stays as the call.
-- `Seam.capability`, `Loom.capability()` and `Seam.flush` have no default. `verifySeamRelayDecision` goes with
-  `relaysBroadcasts`.
 - `SeamCapabilities` and `capabilityGaps()` go. The tests behind the five unused flags become ones that nothing
   can switch off. `reportsPeerLoss` becomes an `ObligationDeclaration` of the two mux harnesses.
 
@@ -309,14 +314,14 @@ new link carries data.
 
 One minor release takes all of it, with #4277 and #3048.
 
-- *Kotlin:* `Connection.traits` and `abort` (done), `Seam.flush` (done), `Seam.capability` and
-  `Loom.capability()` become required.
-  `Connection`'s three members (done) and `Seam.relaysBroadcasts` go. `TransportCapability` gets five required fields.
+- *Kotlin:* `Connection.traits` and `abort`, `Seam.flush`, `Seam.capability` and `Loom.capability()` became
+  required. `Connection`'s three members and `Seam.relaysBroadcasts` went. `TransportCapability` has four new required
+  fields, and `features` is to come.
   `SeamCapabilities` and `capabilityGaps()` go. `Seam.peers` changes type.
 - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.
 
-The header of `verifySeamRelayDecision` rejects a required member, because it would break every consumer's
-`Seam` for one rare answer. Here one member answers for everything, in a release that breaks them anyway.
+The scan that `reach` replaced had ruled out a required member, because it would break every consumer's `Seam` for one
+rare answer. Here one member answers for everything, in a release that breaks them anyway.
 
 ## Settled — don't reopen
 

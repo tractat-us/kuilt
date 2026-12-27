@@ -25,8 +25,8 @@ The seam that joins the paths is `CompositeSeam`, in `:kuilt-core`. Each path is
    `PlyLinkTableCountTest`.
 6. **A stalled ply holds up nobody that another ply reaches,** until its queue is full. Enforcer: tests,
    `CompositeStalledPlyTest`.
-7. **No ply relays broadcasts.** Enforcer: `CompositeLoom` and `CompositeSeam` refuse one that says it does, and the root
-   guard `verifySeamRelayDecision` makes every `Seam` in the tree say.
+7. **No ply relays broadcasts.** Enforcer: `CompositeLoom` and `CompositeSeam` refuse one whose `reach` is `FLOODED`, and
+   `Seam.capability`, which carries it, has no default.
 8. **An end uses a link, and lists its peer, only once the peer has said the end's own name for it back.** Enforcer:
    tests, `PlyLinkTableTest`.
 
@@ -177,8 +177,8 @@ neither appears in the other's `peers`. So a join times out, and `:kuilt-session
   reaches. `:kuilt-webrtc` used to list a made-up id until it heard the real one (#2618).
 
 **So a ply that relays is refused.** `GossipSeam` passes a broadcast from device to device, but its `sendTo` reaches only
-direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. `Seam.relaysBroadcasts` is `false` by default.
-`GossipSeam` answers `true`, and a decorator passes on what it wraps. A composite reads it when a ply is attached.
+direct links, and under `RelayPolicy.NewestPerAuthor` it always throws. So the `reach` in
+`GossipSeam`'s capability is `FLOODED`, and a decorator passes on what it wraps. A composite reads it when a ply is attached.
 `weave` throws `IllegalArgumentException`, and a ply added later is reported through `onPlyFailure`. Relay belongs above:
 a `GossipSeam` over a composite works.
 

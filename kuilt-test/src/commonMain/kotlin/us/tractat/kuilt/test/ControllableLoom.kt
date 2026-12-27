@@ -69,7 +69,7 @@ public class ControllableLoom(
         mutex.withLock { newSeam(peerId(rendezvous)) }
 
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        testCapability(availability = FabricAvailability.Available)
 
     // ── Control surface ───────────────────────────────────────────────────────
     // holdDelivery and bufferedCount are synchronous — they only touch the hold
@@ -219,7 +219,6 @@ public class ControllableSeam internal constructor(
     private val closed = MutableStateFlow(false)
     private var sequenceCounter = 0L
 
-    override val relaysBroadcasts: Boolean get() = false
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
 
     /**

@@ -20,6 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.test.testCapability
 
 /**
  * A malformed frame from a peer must not **terminate the process** (#1788).
@@ -103,7 +104,7 @@ class CompositeMalformedFrameProcessSurvivalTest {
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
 
         override fun capability(): TransportCapability =
-            TransportCapability(setOf(TransportRole.Data), FabricAvailability.Available)
+            testCapability(setOf(TransportRole.Data), FabricAvailability.Available)
     }
 
     private companion object {

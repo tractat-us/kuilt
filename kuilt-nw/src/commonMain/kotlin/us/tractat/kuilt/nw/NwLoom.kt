@@ -26,6 +26,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.Loom
@@ -34,6 +35,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -456,7 +458,11 @@ public class NwLoom @NwInternalApi public constructor(
     }
 
     override fun capability(): TransportCapability =
-        TransportCapability(roles = NW_ROLES, availability = if (isClosed()) CLOSED else api.availability())
+        nwCapability(
+            roles = NW_ROLES,
+            availability = if (isClosed()) CLOSED else api.availability(),
+            watchesPath = Claim.No("not every binding has a path monitor: a session says so once one has reported"),
+        )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         // A binding that knows it cannot work here says so before anything listens: the JVM bridge off macOS
@@ -1597,3 +1603,18 @@ private class RedialCoordinator(
         }
     }
 }
+
+/** What every seam and loom of this fabric says, whatever its binding. */
+internal fun nwCapability(
+    roles: Set<TransportRole>,
+    availability: FabricAvailability,
+    watchesPath: Claim,
+): TransportCapability = TransportCapability(
+    roles = roles,
+    availability = availability,
+    // Every binding opens its connections under TLS, with a key made from the room's secret ([NwPsk]).
+    encrypted = Claim.Yes,
+    confirmsFlush = Claim.No("the transport does not say whether a disconnect throws away what it has taken"),
+    watchesPath = watchesPath,
+    reach = Reach.DIRECT,
+)

@@ -84,7 +84,8 @@ class NearbyConformanceTest : SeamConformanceSuite() {
     }
 
     /**
-     * Every capability honoured — Nearby Connections encrypts every connection unconditionally;
+     * Every capability honoured. Nearby Connections encrypts every connection, though kuilt checks no token, so
+     * the loom itself claims no `encrypted`;
      * meshDelivery vacuously true (NearbyLoom currently weaves one 2-peer link per session —
      * Task 1.8 / #1408 meshEvidence: 2-peer vacuity).
      *

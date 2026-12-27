@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.handshaking
 import us.tractat.kuilt.core.fabric.identified
 import kotlin.coroutines.ContinuationInterceptor
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Two Connections whose sends cross to each other's `incoming`. In-memory, no network.
@@ -144,7 +145,7 @@ private class ConnectionLoom(
 ) : Loom {
     /** Established by construction — the [Connection] is already live (#1746). */
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        testCapability(availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val chosen = rendezvous.selfId
@@ -189,7 +190,7 @@ public fun handshakingLoomPair(link: Pair<Connection, Connection>): Pair<Loom, L
 private class HandshakeLoom(private val self: PeerId, private val conn: Connection) : Loom {
     /** Established by construction — the [Connection] is already live (#1746). */
     override fun capability(): TransportCapability =
-        TransportCapability(roles = emptySet(), availability = FabricAvailability.Available)
+        testCapability(availability = FabricAvailability.Available)
 
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         handshaking(conn, rendezvous.selfId ?: self, requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {

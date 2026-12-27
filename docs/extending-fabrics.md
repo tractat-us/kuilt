@@ -169,12 +169,20 @@ that is refused as `HelloBadMagicException`.
 
 A `Loom` has two abstract methods. `weave(Rendezvous): Seam` dials or accepts,
 depending on the rendezvous variant. `capability()` says what the fabric is and
-whether it can be tried here:
+whether it can be tried here, and what it promises:
 
 ```kotlin
 class MyRpcLoom(private val selfId: PeerId, private val dispatcher: CoroutineContext) : Loom {
     override fun capability(): TransportCapability =
-        TransportCapability(setOf(TransportRole.Data), FabricAvailability.Unknown("nobody has checked for a network"))
+        TransportCapability(
+            roles = setOf(TransportRole.Data),
+            availability = FabricAvailability.Unknown("nobody has checked for a network"),
+            // Say yes only where every seam you weave will. A no carries its reason.
+            encrypted = Claim.No("my RPC runs in the clear"),
+            confirmsFlush = Claim.No("my RPC does not say when its queue is empty"),
+            watchesPath = Claim.No("my RPC is not told when the network goes"),
+            reach = Reach.DIRECT,
+        )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val session = when (rendezvous) {
