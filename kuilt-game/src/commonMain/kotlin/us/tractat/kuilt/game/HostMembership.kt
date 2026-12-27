@@ -21,13 +21,15 @@ import us.tractat.kuilt.raft.changeMembershipWithRetry
  * voter admitted after a spectator committed a config with no learners at all, and the spectator
  * stopped receiving the log (#3135). Here every change is a transform of
  * [RaftNode.membership] read under one [Mutex], and the [voters] and [spectators] snapshots the
- * loops read are updated under the same lock, after the change commits.
+ * loops read are updated under the same lock. A change that commits updates them once it has. After
+ * one that failed, [reread] takes the voters from the node, whose config may not be committed: a
+ * later leader can still undo it, and these snapshots do not follow that.
  *
  * ## Why resending a target on retry is safe here
  *
  * [changeMembershipWithRetry] resends the same absolute target after a
  * `MembershipChangeInProgressException`, and with a second writer that target can be stale (#3128).
- * Under this lock there is no second writer on this node, and each change returns only once it has
+ * Under this lock there is no second writer on this node, and each change that returns has
  * committed, so the only refusal left is an uncommitted config this node inherited on winning an
  * election. [RaftNode.membership] adopts a config on append, so the target was computed from that
  * inherited entry, and committing it changes nothing the target depends on.
@@ -41,7 +43,10 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
 
     private val _voters = MutableStateFlow(setOf(self))
 
-    /** The voters this host has admitted, self included; updated once each change commits. */
+    /**
+     * The voters this host has admitted, self included; updated once each change commits, and by
+     * [reread] after one that failed.
+     */
     val voters: StateFlow<Set<NodeId>> = _voters.asStateFlow()
 
     private val _spectators = MutableStateFlow(emptySet<NodeId>())
@@ -74,6 +79,19 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     suspend fun evict(voter: NodeId): Unit = lock.withLock {
         commit { it.copy(voters = it.voters - voter) }
         _voters.update { it - voter }
+    }
+
+    /**
+     * Take [voters] from the node after a change failed with its outcome unknown, so that a voter the
+     * change did add is one this host knows about.
+     *
+     * [inDoubt] is kept if it is still in [voters], which means its own [evict] is what failed. The node
+     * adopts a config on append, so its membership can already lack a voter whose removal a later
+     * leader then undoes. Kept, it can be evicted again: if the removal stood, that commits nothing,
+     * and the caller goes on to refill the seat.
+     */
+    suspend fun reread(inDoubt: NodeId): Unit = lock.withLock {
+        _voters.update { known -> node.membership.value.voters + known.filter { it == inDoubt } }
     }
 
     /** Commit [delta] applied to the current membership; a delta that changes nothing commits nothing. */
