@@ -40,7 +40,7 @@ import kotlin.time.Instant
  *
  * Xavier's link drops for longer than the reconnect window, so the host evicts him. His link comes
  * back while the host is still filling seats ([ReturnPolicy.Quorum]), so he is admitted again, and a
- * new detector watches him once Yasmin joins. A loss his old detector reported then reaches the
+ * new detector watches him. A loss his old detector reported then reaches the
  * eviction loop. Acted on, it takes the seat of a voter whose link is healthy, and the host never
  * seats him again.
  *
@@ -51,11 +51,10 @@ import kotlin.time.Instant
  * loss carries, the voter and the old detector's job, so the test reaches it on every target, in
  * virtual time. The control is the same loss from the current detector.
  *
- * **The rig stands on #3139's re-admission bugs.** Xavier gets a second detector only because the
- * latecomer loop re-seats a voter the eviction loop has just evicted, and because the eviction loop
- * then gives its replacement's detector to the first new voter it sees, Xavier, rather than to
- * Yasmin. When #3139 is fixed, neither happens, and [rejoinedOnce] has to be rebuilt through a seam
- * that registers a second detector for the same voter.
+ * **The rig stands on #3139's re-admission bug.** Xavier gets a second detector only because the
+ * latecomer loop re-seats a voter the eviction loop has just evicted. When #3139 is fixed that no
+ * longer happens, and [rejoinedOnce] has to be rebuilt through a seam that registers a second detector
+ * for the same voter.
  *
  * Every wait is bounded in virtual time ([WAIT_BOUND]), so a wedge fails as the step that stopped.
  */
@@ -263,8 +262,8 @@ class StaleDetectorEvictionTest {
 
     /**
      * A quorum-mode host of four seats with three admitted. Xavier is lost and evicted, the latecomer
-     * loop readmits him while it still fills seats, and once Yasmin takes the fourth seat a new
-     * detector watches him. See the class KDoc for the bugs this path rests on.
+     * loop readmits him while it still fills seats, a new detector watches him, and Yasmin takes the
+     * fourth seat. See the class KDoc for the bug this path rests on.
      */
     private suspend fun TestScope.rejoinedOnce(): Rejoined {
         val loom = InMemoryLoom()
@@ -305,9 +304,8 @@ class StaleDetectorEvictionTest {
         within("Xavier is evicted once lost") { evicted.await() }
         x.heal()
 
-        // The latecomer loop readmits Xavier at once, with no detector, and the eviction loop is still
-        // waiting for a replacement of its own. When Yasmin joins it wakes and gives its new detector
-        // to the first voter it did not have before, which is Xavier (#3139).
+        // The latecomer loop readmits Xavier at once (#3139), and a new detector watches him from then
+        // (#3114). The eviction loop is still waiting for a replacement of its own, and Yasmin ends that.
         within("the latecomer loop readmits Xavier") { host.node.membership.first { voter in it.voters } }
         val yRaw = loom.join(InMemoryTag("yasmin"))
         backgroundScope.launch { backgroundScope.gameJoin(yRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L)) }

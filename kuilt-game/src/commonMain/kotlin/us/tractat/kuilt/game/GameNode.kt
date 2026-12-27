@@ -537,8 +537,10 @@ public suspend fun CoroutineScope.gameHost(
 
     // The one membership writer the admission, spectator and eviction loops share (#3135).
     val membership = HostMembership(node, self)
-    admitToReturnPolicy(seam, membership, peerCount, presence, returnAt)
-    launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators)
+    val admissionLoops = listOfNotNull(
+        admitToReturnPolicy(seam, membership, peerCount, presence, returnAt),
+        launchSpectatorManagement(seam, membership, presence, allowSpectators, maxSpectators),
+    )
 
     // Voter liveness monitoring — optional; enabled when the caller supplies a [livenessConfig].
     // The leader observes PeerLost events and evicts the dead voter, then re-opens the admission
@@ -547,7 +549,7 @@ public suspend fun CoroutineScope.gameHost(
         VoterLivenessMonitor(this, node, seam, mux, membership, peerCount, presence, it, clock).also { monitor -> monitor.start() }
     }
 
-    return GameSession(node, seam, appMux, presence, livenessMonitor)
+    return GameSession(node, seam, appMux, presence, livenessMonitor, admissionLoops)
 }
 
 /**
@@ -1002,9 +1004,13 @@ private val DEFAULT_SPECTATE_ADMISSION_TIMEOUT = 10.seconds
  * The background loop (Quorum mode) runs on `this` (the caller's scope), so it stays alive until
  * the roster reaches [peerCount] or the scope is cancelled at session end — the admission door
  * does not close on a timer, so a latecomer is admitted whenever it connects, however late. A
- * give-up failure propagates to the caller (fail-loud, no swallow); cancellation tears admission
- * down. Every membership change goes through [membership], which the spectator and eviction
- * loops share.
+ * leadership lost while it seats one ends that attempt, and it goes on once this host leads again
+ * ([HostMembership.keepAdmitting], #3114). Before the watermark there is no session yet, so there the
+ * same failure is thrown to [gameHost]'s caller. Any other failure, a give-up included, propagates
+ * (fail-loud, no swallow); cancellation tears admission down. Every membership change goes through
+ * [membership], which the spectator and eviction loops share.
+ *
+ * @return the background loop's job, or null if the roster is already full.
  */
 private suspend fun CoroutineScope.admitToReturnPolicy(
     seam: Seam,
@@ -1012,7 +1018,7 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
     peerCount: Int,
     presence: GamePresence,
     returnAt: ReturnPolicy,
-) {
+): Job? {
     val returnThreshold = when (returnAt) {
         ReturnPolicy.FullMembership -> peerCount
         ReturnPolicy.Quorum -> peerCount / 2 + 1
@@ -1020,8 +1026,8 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
     admitVotersUntil(seam, membership, target = returnThreshold, presence)
 
     if (membership.voters.value.size < peerCount) {
-        launch {
-            admitVotersUntil(seam, membership, target = peerCount, presence)
+        return launch {
+            membership.keepAdmitting { admitVotersUntil(seam, membership, target = peerCount, presence) }
             presence.declareAdmissionClosed(membership.voters.value)
         }
     } else {
@@ -1029,6 +1035,7 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
         // Publish the signal synchronously so any joiner that arrives after this point can
         // detect the full roster immediately without waiting for the background loop.
         presence.declareAdmissionClosed(membership.voters.value)
+        return null
     }
 }
 
@@ -1050,20 +1057,19 @@ private fun CoroutineScope.launchSpectatorManagement(
     presence: GamePresence,
     allowSpectators: Boolean,
     maxSpectators: Int,
-) {
+): Job =
     launch {
-        var admitted = membership.spectators.value.size
-        while (true) {
-            val spectatorId = nextSpectatorPeer(presence, seam, membership.spectators)
-            if (!allowSpectators || admitted >= maxSpectators) {
-                presence.declareSpectatorsClosed()
-                break
+        membership.keepAdmitting {
+            while (true) {
+                val spectatorId = nextSpectatorPeer(presence, seam, membership.spectators)
+                if (!allowSpectators || membership.spectators.value.size >= maxSpectators) {
+                    presence.declareSpectatorsClosed()
+                    break
+                }
+                membership.admitSpectator(spectatorId)
             }
-            membership.admitSpectator(spectatorId)
-            admitted++
         }
     }
-}
 
 /**
  * Admit connecting voter peers as learner→voter until the cluster reaches [target] voters.

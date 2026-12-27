@@ -19,6 +19,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
+/** Past the host's pause before it tries again, and then a whole window. */
+private val PAST_THE_RETRY = 1.seconds + PAST_THE_WINDOW
+
 /**
  * A host that returned at a quorum ([ReturnPolicy.Quorum]) goes on seating latecomers in the
  * background. Each one it seats must be watched like the voters it returned with, and a leadership it
@@ -28,8 +31,8 @@ import kotlin.time.Duration.Companion.seconds
 class HostAdmissionTest {
 
     /** Three seats, with the host and one live player in two of them, and the last one open. */
-    private suspend fun TestScope.shortTable(maxSpectators: Int = 0): RiggedTable =
-        riggedTable(seatCount = 3, seated = 2, ReturnPolicy.Quorum, maxSpectators) { raw, seed -> livePeer(raw, seed) }
+    private suspend fun TestScope.shortTable(): RiggedTable =
+        riggedTable(seatCount = 3, seated = 2, ReturnPolicy.Quorum) { raw, seed -> livePeer(raw, seed) }
 
     private suspend fun RiggedTable.connect(name: String): Seam = loom.join(InMemoryTag(name))
 
@@ -67,7 +70,7 @@ class HostAdmissionTest {
             table.hostScope.assertSurvived()
 
             table.node.setRole(RaftRole.Leader)
-            advance(PAST_THE_WINDOW)
+            advance(PAST_THE_RETRY)
 
             val voters = table.node.membership.value.voters
             assertAll(
@@ -103,7 +106,7 @@ class HostAdmissionTest {
             advance(FRAME_TIME)
 
             table.node.setRole(RaftRole.Leader)
-            advance(PAST_THE_WINDOW)
+            advance(PAST_THE_RETRY)
 
             assertAll(
                 { assertTrue(latecomer !in table.node.membership.value.voters, "its seat came free") },
@@ -114,7 +117,10 @@ class HostAdmissionTest {
     @Test
     fun `the host survives losing its leadership while it admits a spectator`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val table = shortTable(maxSpectators = 1)
+            // Every seat is taken, so the latecomer loop cannot pick the spectator before it declares.
+            val table = riggedTable(seatCount = 2, seated = 2, ReturnPolicy.FullMembership, maxSpectators = 1) { raw, seed ->
+                livePeer(raw, seed)
+            }
             table.node.loseTheLeadOnNextChange(LeadershipLostException())
             val spectator = spectatingPeer(table.connect("spectator"), seed = 9L)
             advance(PAST_THE_WINDOW)
@@ -122,7 +128,7 @@ class HostAdmissionTest {
             table.hostScope.assertSurvived()
 
             table.node.setRole(RaftRole.Leader)
-            advance(PAST_THE_WINDOW)
+            advance(PAST_THE_RETRY)
 
             assertAll(
                 { assertEquals(setOf(spectator), table.node.membership.value.learners, "the spectator is in the gallery") },
