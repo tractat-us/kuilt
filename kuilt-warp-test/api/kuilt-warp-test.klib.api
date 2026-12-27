@@ -11,6 +11,7 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
     constructor <init>() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.<init>|<init>(){}[0]
 
     abstract fun newRuntime(us.tractat.kuilt.warp/WasmSandboxConfig): us.tractat.kuilt.warp/WasmRuntime // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.newRuntime|newRuntime(us.tractat.kuilt.warp.WasmSandboxConfig){}[0]
+    final fun loadRejectsEmptyBytes() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsEmptyBytes|loadRejectsEmptyBytes(){}[0]
     final fun loadRejectsMalformedBytes() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsMalformedBytes|loadRejectsMalformedBytes(){}[0]
     final fun loadRejectsMemory64MaxPastThe32BitRange() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsMemory64MaxPastThe32BitRange|loadRejectsMemory64MaxPastThe32BitRange(){}[0]
     final fun loadRejectsModuleDeclaringASecondMemory() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsModuleDeclaringASecondMemory|loadRejectsModuleDeclaringASecondMemory(){}[0]
@@ -21,6 +22,7 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
     final fun loadRejectsModuleWithNoMaxAndOversizeInitialMemory() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsModuleWithNoMaxAndOversizeInitialMemory|loadRejectsModuleWithNoMaxAndOversizeInitialMemory(){}[0]
     final fun loadRejectsModuleWithOversizeDeclaredMax() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsModuleWithOversizeDeclaredMax|loadRejectsModuleWithOversizeDeclaredMax(){}[0]
     final fun loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap|loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap(){}[0]
+    final fun loadRejectsSectionSizePastTheSigned32BitRange() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsSectionSizePastTheSigned32BitRange|loadRejectsSectionSizePastTheSigned32BitRange(){}[0]
 
     // Targets: [apple]
     final fun allocPointerWithHighBitSetIsBounded() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.allocPointerWithHighBitSetIsBounded|allocPointerWithHighBitSetIsBounded(){}[0]
@@ -224,6 +226,8 @@ final object us.tractat.kuilt.warp.test/WasmKernelFixtures { // us.tractat.kuilt
         final fun <get-REVERSE>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.REVERSE.<get-REVERSE>|<get-REVERSE>(){}[0]
     final val SECOND_MEMORY_NO_MAX // us.tractat.kuilt.warp.test/WasmKernelFixtures.SECOND_MEMORY_NO_MAX|{}SECOND_MEMORY_NO_MAX[0]
         final fun <get-SECOND_MEMORY_NO_MAX>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.SECOND_MEMORY_NO_MAX.<get-SECOND_MEMORY_NO_MAX>|<get-SECOND_MEMORY_NO_MAX>(){}[0]
+    final val SECTION_SIZE_2_POW_31 // us.tractat.kuilt.warp.test/WasmKernelFixtures.SECTION_SIZE_2_POW_31|{}SECTION_SIZE_2_POW_31[0]
+        final fun <get-SECTION_SIZE_2_POW_31>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.SECTION_SIZE_2_POW_31.<get-SECTION_SIZE_2_POW_31>|<get-SECTION_SIZE_2_POW_31>(){}[0]
     final val START_CPU_BOMB // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_CPU_BOMB|{}START_CPU_BOMB[0]
         final fun <get-START_CPU_BOMB>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_CPU_BOMB.<get-START_CPU_BOMB>|<get-START_CPU_BOMB>(){}[0]
     final val TRAP // us.tractat.kuilt.warp.test/WasmKernelFixtures.TRAP|{}TRAP[0]
