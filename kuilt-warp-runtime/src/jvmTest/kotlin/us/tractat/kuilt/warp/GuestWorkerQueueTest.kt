@@ -1,16 +1,22 @@
 package us.tractat.kuilt.warp
 
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.warp.test.WasmKernelFixtures
+import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -38,7 +44,7 @@ class GuestWorkerQueueTest {
     @Test
     fun aModuleLoadsAfterWaitingLongerThanItsBudget() {
         val budget = 2.seconds
-        val worker = GuestWorker(drainGrace = WEDGE_BACKSTOP)
+        val worker = GuestWorker(drainGrace = WEDGE_BACKSTOP, queueLimit = WEDGE_BACKSTOP)
         val runtime = ChicoryWasmRuntime(WasmSandboxConfig(executionTimeout = budget), timedRunner = worker)
         val running = CountDownLatch(1)
         val loadEnded = CountDownLatch(1)
@@ -69,7 +75,7 @@ class GuestWorkerQueueTest {
      */
     @Test
     fun aTimeoutDoesNotWaitForTheCallBehindIt() {
-        val worker = GuestWorker(drainGrace = 2.seconds)
+        val worker = GuestWorker(drainGrace = 2.seconds, queueLimit = WEDGE_BACKSTOP)
         val running = CountDownLatch(1)
         val firstAnswered = CountDownLatch(1)
         worker.use {
@@ -90,6 +96,84 @@ class GuestWorkerQueueTest {
             }
             assertContentEquals(byteArrayOf(7), next, "the next call was not interrupted")
             assertIs<TimeoutException>(assertFailsWith<ExecutionException> { first.get() }.cause)
+        }
+    }
+
+    /**
+     * A module that never got its turn is refused, and not as a [WasmException], which would fail its
+     * task for good. It does not run later either, and the worker is left to the call that holds it.
+     */
+    @Test
+    fun aModuleThatNeverGetsItsTurnIsRefusedForNow() {
+        val worker = GuestWorker(drainGrace = WEDGE_BACKSTOP, queueLimit = 50.milliseconds)
+        val runtime = ChicoryWasmRuntime(timedRunner = worker)
+        val running = CountDownLatch(1)
+        val refused = CountDownLatch(1)
+        val refusedTaskRan = AtomicBoolean()
+        worker.use {
+            val other = callers.submit<ByteArray> {
+                worker.run(WEDGE_BACKSTOP) {
+                    running.countDown()
+                    refused.await()
+                    byteArrayOf(1)
+                }
+            }
+            running.await()
+            val load = runCatching { runtime.load(WasmKernelFixtures.REVERSE) }
+            val task = runCatching {
+                worker.run(WEDGE_BACKSTOP) {
+                    refusedTaskRan.set(true)
+                    ByteArray(0)
+                }
+            }
+            refused.countDown()
+            val otherResult = other.get()
+            // One thread, in order: had the refused task stayed queued, it would have run before this one.
+            val next = worker.run(WEDGE_BACKSTOP) { byteArrayOf(2) }
+            assertAll(
+                { assertIs<RejectedExecutionException>(load.exceptionOrNull()) },
+                { assertIs<RejectedExecutionException>(task.exceptionOrNull()) },
+                { assertContentEquals(byteArrayOf(1), otherResult, "the call in front was not interrupted") },
+                { assertContentEquals(byteArrayOf(2), next, "the worker still serves") },
+                { assertFalse(refusedTaskRan.get(), "a refused task never runs") },
+            )
+        }
+    }
+
+    /**
+     * A caller interrupted while its task is queued takes the task with it, and leaves the worker to
+     * the call that holds it. That call ends only once the interrupted caller has its answer.
+     */
+    @Test
+    fun anInterruptWhileQueuedLeavesTheCallInFrontAlone() {
+        val queued = CountDownLatch(2)
+        val worker = GuestWorker(drainGrace = 2.seconds, queueLimit = WEDGE_BACKSTOP) {
+            val real = realGuestExecutor()
+            object : GuestExecutor by real {
+                override fun submit(task: Callable<ByteArray>) = real.submit(task).also { queued.countDown() }
+            }
+        }
+        val running = CountDownLatch(1)
+        val interruptedCallerAnswered = CountDownLatch(1)
+        val outcome = AtomicReference<Throwable>()
+        worker.use {
+            val front = callers.submit<ByteArray> {
+                worker.run(WEDGE_BACKSTOP) {
+                    running.countDown()
+                    interruptedCallerAnswered.await()
+                    byteArrayOf(1)
+                }
+            }
+            running.await()
+            val behind = Thread {
+                outcome.set(runCatching { worker.run(WEDGE_BACKSTOP) { ByteArray(0) } }.exceptionOrNull())
+                interruptedCallerAnswered.countDown()
+            }.apply { start() }
+            queued.await()
+            behind.interrupt()
+
+            assertContentEquals(byteArrayOf(1), front.get(), "the call in front was not interrupted")
+            assertIs<InterruptedException>(outcome.get())
         }
     }
 

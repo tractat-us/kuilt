@@ -58,7 +58,8 @@ import java.util.concurrent.TimeoutException
  * - *What stays retryable* — a failure of this host rather than of the module, in `load` and in an
  *   invocation alike. It keeps its own type, because a [WasmException] would fail a good task on
  *   every peer for good:
- *     - [java.util.concurrent.RejectedExecutionException]: the runtime was closed before the guest ran;
+ *     - [java.util.concurrent.RejectedExecutionException]: the guest never ran, because the runtime was
+ *       closed first or other guest calls kept the worker busy for too long;
  *     - [ChicoryInterruptedException]: [close] interrupted the guest while it ran;
  *     - [InterruptedException]: the calling thread was interrupted while it waited for the guest.
  *
@@ -126,10 +127,16 @@ public class ChicoryWasmRuntime(
      * worst case it admits is one extra budget of latency on the op that timed out — bounded, and
      * the same order as the unbounded skew it removes.
      *
+     * **Why the queue limit is two budgets.** That is the longest one guest call can hold the worker:
+     * its budget, then the grace. So a load behind a single call always gets its turn.
+     *
      * Owned unconditionally, and shut down by [close], whether or not a test injected a
      * [timedRunner] over it.
      */
-    private val guestWorker = GuestWorker(drainGrace = config.executionTimeout)
+    private val guestWorker = GuestWorker(
+        drainGrace = config.executionTimeout,
+        queueLimit = config.executionTimeout * QUEUE_LIMIT_IN_BUDGETS,
+    )
 
     /**
      * The strategy for running a task under a timeout. Defaults to [guestWorker], the real
@@ -141,21 +148,22 @@ public class ChicoryWasmRuntime(
 
     /**
      * Serializes the timed submit+get of every guest invocation. One worker serves all loaded
-     * ops, and a [WarpNode] runs owned tasks concurrently over one shared runtime, so without this
-     * an op submitted while the worker is busy would have its [WasmSandboxConfig.executionTimeout]
-     * clock consumed by *queue wait* — a concurrent innocent task could be cancelled before it ever
-     * ran, recording a spurious terminal failure. Holding this for the whole submit+get makes the
-     * timeout measure actual execution, not queueing: a waiting op gets its full budget from the
-     * moment it starts.
+     * ops, and a [WarpNode] runs owned tasks concurrently over one shared runtime. An op that waits
+     * here suspends for as long as it takes, and its [WasmSandboxConfig.executionTimeout] starts only
+     * once it has its turn. On the worker's own queue it would block a thread, and be refused after
+     * the queue limit.
      *
-     * **That last sentence needs the drain to be true, and until #1802 it was not.** The mutex only
+     * [load] is a plain blocking call and does not take this mutex, so an op that holds it can still
+     * find the worker busy with a load. [guestWorker] keeps that wait out of the op's budget (#4649).
+     *
+     * **Taking turns needs the drain, and until #1802 it did not have it.** The mutex only
      * guarantees a free worker if it is held until the previous task has actually left the worker.
      * Across a *completing* predecessor it is: `Future.get` returns only once the task is done. But
      * across a *timed-out* one it was not — `Future.cancel(true)` merely sets the interrupt flag and
      * returns, so the mutex was released over a still-running runaway and the next op was charged
      * for the wait behind it, relocating the very skew this mutex removed from the completion edge
      * to the timeout edge. What makes the claim hold on both edges is [guestWorker]: on a timeout it
-     * proves the worker free with a bounded barrier, or discards it and spawns a fresh one, before
+     * proves the worker free of that task, or discards it and spawns a fresh one, before
      * returning — so `withLock` never spans a task the caller is no longer waiting for.
      *
      * (Latency-serialized per runtime; guest calls are short by design. A future perf step could
@@ -321,10 +329,10 @@ public class ChicoryWasmRuntime(
      * the runaway at the next backward branch / call entry) and `load` fails terminally with a
      * [WasmLoadException] naming the exceeded budget.
      *
-     * The budget here includes any queue wait behind a concurrent invocation on the shared
-     * worker — `load` is a plain blocking call, not serialized by the (suspending) invoke
-     * mutex. Guest calls are short by design, so the skew is bounded; the failure mode is a
-     * spurious terminal rejection, never a hang.
+     * `load` is a plain blocking call, not serialized by the (suspending) invoke mutex, so it may
+     * have to queue behind another guest call. That wait is not part of the budget. It has its own
+     * bound, and a load that reaches it fails with a
+     * [java.util.concurrent.RejectedExecutionException], which is retried (#4649).
      */
     private fun buildInstance(module: WasmModule): Instance {
         var built: Instance? = null
@@ -385,6 +393,9 @@ public class ChicoryWasmRuntime(
     private companion object {
         /** Sentinel for a timed task run for its side effect (instantiation), not for bytes. */
         val NO_RESULT: ByteArray = ByteArray(0)
+
+        /** One budget for the call in front to run, and one for it to be stopped. */
+        const val QUEUE_LIMIT_IN_BUDGETS = 2
     }
 
     /**

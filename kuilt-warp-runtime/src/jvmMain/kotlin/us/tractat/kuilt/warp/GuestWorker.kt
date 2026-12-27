@@ -2,13 +2,15 @@ package us.tractat.kuilt.warp
 
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -17,16 +19,41 @@ import kotlin.time.Duration
 /**
  * The single-thread worker every guest call of one [ChicoryWasmRuntime] is confined to.
  *
- * Narrower than [ExecutorService] on purpose: these two operations are the whole dependency
- * [GuestWorker] has on real threads, so a test can supply a fake that models a worker which never
- * answers — the state the drain exists to detect — with no thread and no wall clock anywhere.
+ * With [GuestTask], this is the whole dependency [GuestWorker] has on real threads, so a test can
+ * supply a fake that models a worker which never answers — the state the drain exists to detect —
+ * with no thread and no wall clock anywhere.
  */
 internal interface GuestExecutor {
     /** Queues [task] on the worker thread. */
-    fun submit(task: Callable<ByteArray>): Future<ByteArray>
+    fun submit(task: Callable<ByteArray>): GuestTask
 
     /** Interrupts the worker and cancels anything still queued. The executor is unusable after. */
     fun shutdownNow()
+}
+
+/** One task on a [GuestExecutor], from the queue to its end. */
+internal interface GuestTask {
+    /**
+     * Waits up to [limit] for the task to leave the queue: it started, or a shutdown cancelled it.
+     * `false` if it is still queued.
+     */
+    fun awaitStart(limit: Duration): Boolean
+
+    /** Takes the task out of the queue, so that it never runs. `false` if it has left the queue already. */
+    fun withdraw(): Boolean
+
+    /**
+     * Waits up to [limit] for the result. Throws what a [java.util.concurrent.Future] does:
+     * [TimeoutException], [ExecutionException] round the task's own failure, and
+     * [CancellationException] if a shutdown cancelled the task.
+     */
+    fun result(limit: Duration): ByteArray
+
+    /** Interrupts the task, which has started. Returns at once; [awaitEnd] says when it is over. */
+    fun interrupt()
+
+    /** Waits up to [limit] until the worker thread is done with the task. `false` if it is still on it. */
+    fun awaitEnd(limit: Duration): Boolean
 }
 
 /** Numbers the guest threads, so an abandoned runaway is identifiable in a thread dump. */
@@ -39,17 +66,68 @@ internal fun realGuestExecutor(): GuestExecutor = object : GuestExecutor {
             .apply { isDaemon = true }
     }
 
-    override fun submit(task: Callable<ByteArray>): Future<ByteArray> = delegate.submit(task)
+    override fun submit(task: Callable<ByteArray>): GuestTask = RealGuestTask(task).also(delegate::execute)
 
     override fun shutdownNow() {
         // It hands back the tasks that never started, and nothing else would ever complete them.
-        delegate.shutdownNow().forEach { neverStarted -> (neverStarted as? Future<*>)?.cancel(false) }
+        delegate.shutdownNow().forEach { neverStarted -> (neverStarted as RealGuestTask).withdraw() }
     }
+}
+
+/** A [GuestTask] that is also what the executor runs. */
+private class RealGuestTask(task: Callable<ByteArray>) : GuestTask, Runnable {
+    private val future = FutureTask(task)
+
+    /** Set by whichever comes first, the start or the withdrawal, so that a task is never both. */
+    private val leftQueue = AtomicBoolean()
+    private val outOfQueue = CountDownLatch(1)
+    private val ended = CountDownLatch(1)
+
+    override fun run() {
+        if (!leftQueue.compareAndSet(false, true)) return
+        outOfQueue.countDown()
+        // FutureTask.run holds the thread until a concurrent cancel has delivered its interrupt, so
+        // once `ended` is open no interrupt meant for this task can reach the next one.
+        try {
+            future.run()
+        } finally {
+            ended.countDown()
+        }
+    }
+
+    override fun awaitStart(limit: Duration): Boolean =
+        outOfQueue.await(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+
+    override fun withdraw(): Boolean {
+        if (!leftQueue.compareAndSet(false, true)) return false
+        future.cancel(false)
+        outOfQueue.countDown()
+        ended.countDown()
+        return true
+    }
+
+    override fun result(limit: Duration): ByteArray =
+        future.get(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+
+    override fun interrupt() {
+        future.cancel(true)
+    }
+
+    override fun awaitEnd(limit: Duration): Boolean =
+        ended.await(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS)
 }
 
 /**
  * [ChicoryWasmRuntime]'s production [TimedGuestRunner]: submits a guest task to the runtime's
  * single-thread worker and bounds it by the caller's wall-clock budget.
+ *
+ * ## The budget starts when the task does (#4649)
+ *
+ * [ChicoryWasmRuntime.load] does not wait for `invokeMutex`, so a task can find the worker busy. The
+ * time it then spends in the queue is not its own, and is not taken from its budget: that would fail a
+ * good module for good because of its neighbour. The wait has its own bound, [queueLimit]. A task that
+ * reaches it is withdrawn and refused with a [RejectedExecutionException], which is retried, because
+ * the guest never ran. A guest that does run always ends within its own budget, or fails for good.
  *
  * ## The post-timeout drain (#1802)
  *
@@ -63,13 +141,19 @@ internal fun realGuestExecutor(): GuestExecutor = object : GuestExecutor {
  * which under CPU starvation records a spurious terminal [WasmExecutionException] on a perfectly
  * good kernel; terminal failures are not retried.
  *
- * So before returning, the runner **proves the worker is free**: it queues a no-op barrier behind
- * the cancelled task and waits [drainGrace] for it. The barrier can only run once the worker has
- * finished the runaway, so completing it is direct evidence rather than an inference. If the grace
- * expires the worker is **discarded** — shut down and replaced — and the next op gets a fresh one.
+ * So before returning, the runner **proves the worker is free**: it waits up to [drainGrace] for the
+ * cancelled task to report that it has left the worker thread. That is direct evidence rather than an
+ * inference. If the grace expires the worker is **discarded** — shut down and replaced — and the next
+ * op gets a fresh one.
+ *
+ * It waits for that task and nothing else. A barrier queued behind it would also wait for any task
+ * already queued in between, and that one now has a full budget of its own. The grace would run out
+ * first, and the discard would interrupt a guest that had done nothing wrong. An interrupted guest is
+ * retried, so a peer could have an endless one retried forever.
  *
  * An interrupt of the thread that called [run] leaves the worker in the same state, so it cancels the
- * task and drains in the same way before the [InterruptedException] goes on (#4631).
+ * task and drains in the same way before the [InterruptedException] goes on (#4631). If the task was
+ * still queued it is withdrawn instead, and the worker is left to whoever is using it.
  *
  * An unbounded wait was rejected as worse than the bug: a guest that never honours its interrupt
  * would hold the mutex forever, turning a spurious rejection into a hang.
@@ -92,20 +176,20 @@ internal fun realGuestExecutor(): GuestExecutor = object : GuestExecutor {
  * ## What the caller sees when the guest is not at fault
  *
  * None of these is a [TimeoutException], which means the task used up its budget (#4631):
- * - [RejectedExecutionException]: the worker was shut down before the task started.
+ * - [RejectedExecutionException]: the task never started. The worker was shut down first, or the task
+ *   was still queued after [queueLimit].
  * - [InterruptedException]: the calling thread was interrupted while it waited.
  *
  * A task that was running when the worker was shut down fails with whatever it throws on an interrupt.
  *
  * @param drainGrace How long a cancelled task is given to actually terminate before its worker is
  *   discarded. Derived by [ChicoryWasmRuntime] from the guest budget — see its `guestWorker` field.
- *   **Never make it shorter than that budget.** A discard interrupts whatever the worker runs next, and
- *   an interrupted task is retried. At the full budget, an endless guest queued behind the cancelled one
- *   uses up its own time first, so it fails for good. With less, a peer could have it retried forever.
+ * @param queueLimit How long a task may wait for the worker before it is refused.
  * @param newExecutor Spawns a worker. Injected so tests can drive drain and discard deterministically.
  */
 internal class GuestWorker(
     private val drainGrace: Duration,
+    private val queueLimit: Duration,
     private val newExecutor: () -> GuestExecutor = ::realGuestExecutor,
 ) : TimedGuestRunner, AutoCloseable {
 
@@ -119,17 +203,20 @@ internal class GuestWorker(
 
     override fun run(timeout: Duration, task: Callable<ByteArray>): ByteArray {
         val executor = lock.withLock { current }
-        val future = executor.submit(task)
+        val guest = executor.submit(task)
         try {
-            return future.get(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+            if (!guest.awaitStart(queueLimit) && guest.withdraw()) {
+                throw RejectedExecutionException("the guest worker was still busy after $queueLimit")
+            }
+            return guest.result(timeout)
         } catch (e: TimeoutException) {
-            stop(future, executor)
+            stop(guest, executor)
             throw e
         } catch (e: InterruptedException) {
-            stop(future, executor)
+            if (!guest.withdraw()) stop(guest, executor)
             throw e
         } catch (e: CancellationException) {
-            // Only a shutdown cancels a future that this method is still waiting for. The type must not
+            // Only a shutdown cancels a task that this method is still waiting for. The type must not
             // escape: it is also a coroutine's cancellation, and the coroutine that called is not cancelled.
             throw RejectedExecutionException("the guest worker was shut down before the task started", e)
         } catch (e: ExecutionException) {
@@ -139,50 +226,34 @@ internal class GuestWorker(
     }
 
     /**
-     * Ends the task behind [future], which the caller has stopped waiting for, and returns once its
-     * worker is free or has been discarded.
+     * Ends [guest], which has started and which the caller has stopped waiting for. Returns once it has
+     * left its worker, or the worker has been discarded.
      */
-    private fun stop(future: Future<ByteArray>, executor: GuestExecutor) {
+    private fun stop(guest: GuestTask, executor: GuestExecutor) {
         // Interrupt the worker; Chicory's interpreter throws ChicoryInterruptedException at
         // the next call entry / backward branch, terminating the runaway guest.
-        future.cancel(true)
+        guest.interrupt()
         // Do NOT return while the runaway may still hold the worker: the caller is about to
-        // release invokeMutex, and the next op would be charged for the wait behind it (#1802).
-        if (!awaitFreeWorker(executor)) discard(executor)
+        // release invokeMutex, and the next op would have to wait behind it (#1802).
+        if (!hasEnded(guest)) discard(executor)
     }
 
     /**
-     * Waits up to [drainGrace] for evidence that [poisoned]'s worker has finished the cancelled
-     * task. A no-op barrier queued behind it can only run once the worker is free, so the barrier
-     * completing *is* the evidence — nothing here infers freedom from elapsed time.
+     * Waits up to [drainGrace] for [guest] to leave the worker. `false` if it is still there, or if
+     * this thread was interrupted before it could tell.
      *
-     * Returns `true` when the worker answered, or when it can no longer accept a task at all;
-     * `false` only when the grace expired with the barrier still stuck behind a guest that is
-     * ignoring its interrupt. Total by construction: this runs on the throw path of a
-     * [TimeoutException] or [InterruptedException] the caller must still see, so nothing may escape it.
+     * Total by construction: this runs on the throw path of a [TimeoutException] or
+     * [InterruptedException] the caller must still see, so nothing may escape it.
      */
-    private fun awaitFreeWorker(poisoned: GuestExecutor): Boolean =
+    private fun hasEnded(guest: GuestTask): Boolean =
         try {
-            poisoned.submit(BARRIER).get(drainGrace.inWholeMilliseconds, TimeUnit.MILLISECONDS)
-            true
-        } catch (_: TimeoutException) {
-            false
+            guest.awaitEnd(drainGrace)
         } catch (_: InterruptedException) {
             // Our own waiting thread was interrupted, so we learned nothing about the worker.
             // Restore the flag for whoever interrupted us and take the safe branch: never reuse a
             // worker that has not been proven free.
             Thread.currentThread().interrupt()
             false
-        } catch (_: RejectedExecutionException) {
-            // Already shut down by a concurrent close: there is no worker left to discard.
-            true
-        } catch (_: Exception) {
-            // The barrier came back some other way — an ExecutionException, or a
-            // java.util.concurrent.CancellationException from a concurrent shutdownNow. Either the
-            // worker dequeued it (so it is free) or the executor is already gone. This is a plain
-            // blocking method, not a suspend one, so there is no coroutine job here whose
-            // cancellation could be swallowed.
-            true
         }
 
     /**
@@ -209,10 +280,5 @@ internal class GuestWorker(
             current
         }
         doomed.shutdownNow()
-    }
-
-    private companion object {
-        /** Queued behind a cancelled task purely to observe when the worker gets to it. */
-        val BARRIER: Callable<ByteArray> = Callable { ByteArray(0) }
     }
 }
