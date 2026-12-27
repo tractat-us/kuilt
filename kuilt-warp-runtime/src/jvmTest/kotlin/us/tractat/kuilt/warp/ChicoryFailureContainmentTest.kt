@@ -21,7 +21,8 @@ import kotlin.test.assertIs
  * failure the module caused has to be a [WasmException], whatever Chicory threw, and a failure
  * this process caused must not be one.
  *
- * Each module here makes Chicory 1.7.5 throw something that is not its own `ChicoryException`. Some use proposals the other engines do not parse, so they cannot be in the shared conformance suite.
+ * Each module here makes Chicory 1.7.5 throw something that is not its own `ChicoryException`. Some
+ * use proposals the other engines do not parse, so they cannot be in the shared conformance suite.
  */
 class ChicoryFailureContainmentTest {
 
