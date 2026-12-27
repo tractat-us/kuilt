@@ -3,10 +3,15 @@ package us.tractat.kuilt.examples
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -14,8 +19,13 @@ import us.tractat.kuilt.cluster.ClusterClient
 import us.tractat.kuilt.cluster.ClusterEndpoints
 import us.tractat.kuilt.cluster.clusterClient
 import us.tractat.kuilt.cluster.serverCluster
-import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
@@ -30,6 +40,7 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.RealThreadTestScope
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.closingAll
 import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.KtorClientLoom
@@ -38,6 +49,9 @@ import us.tractat.kuilt.websocket.WebSocketAdvertisement
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -54,31 +68,29 @@ import kotlin.time.Duration.Companion.seconds
  * **one shared M=3 voter mesh** + one [us.tractat.kuilt.cluster.ServerCluster] /
  * `RaftRelayHub`. A production [clusterClient] with a pinned `selfPeerId`:
  *
- * 1. Connects to relay A → proposes → commits.
- * 2. Relay A is killed (its accept-loop scope is cancelled — its rooms tear; the **voter
- *    mesh and relay B keep running**).
- * 3. The client's reconnect loop rotates to relay B and re-admits **keeping the same
+ * 1. Connects to a relay → proposes → commits. This is relay A, unless the first admit there fails
+ *    and the client rotates to B.
+ * 2. The relay it is on is killed (that relay's accept-loop scope is cancelled — its rooms tear; the
+ *    **voter mesh and the other relay keep running**).
+ * 3. The client's reconnect loop rotates to the other relay and re-admits **keeping the same
  *    `clientNodeId`**.
  * 4. A subsequent propose commits — on the **same Raft log** (the new entry's index is later
  *    than the pre-failover entry's, and both replicate to the voters).
  *
- * That is what a healthy run of the plain test does, not a sequence either test guarantees. If the
- * first admit on relay A fails, the client rotates to B and leg 1's retry commits there, so the kill
- * in step 2 tears nothing the client uses, step 4 can commit first try, and every assertion passes.
- * So a regression where relay A always fails admission once the client has learned the leader, which
- * reds at leg 1 without the retry, can go green here with only the printed try count hinting at it.
- * The forced test kills A before leg 1 and has the same gap: a client that has already left A is
- * untouched by that kill, and leg 1 commits first try.
+ * [DialRecordingLoom] is the witness for steps 2 and 3 (#3056). [ClusterClient] does not say which
+ * relay it is on, so the test reads it from the client's own dials: the last one names the relay, and
+ * its seam must be up when that relay is killed, torn afterwards, and followed by a dial to the other.
+ * The kill follows the client rather than always hitting A, because one failed first admit is not a
+ * defect. A relay that never admits the client still reds, whichever it is: the other is killed, and
+ * nothing is left to commit through.
  *
- * Two things still hold. A healthy run exercises the kill: the first leg-2 try was lost in 12 of 12
- * measured runs. A client that cannot rotate still reds, at [leg2Backstop] on the plain path. Pinning
- * the sequence needs a witness that the client was on A when A died, and [ClusterClient] exposes none.
+ * The forced test does the same with the kill before leg 1.
  *
  * ## Why this needs the single-relay-peer addressing fix (#544)
  *
  * Leadership is **not** moved on failover: it stays on whichever voter the election picked
- * (a still-alive voter — only relay A's *host* died, not a voter). The client re-admitted on
- * relay B forwards proposals to the leader through relay B, even though relay B's
+ * (a still-alive voter — only a relay's *host* died, not a voter). The client re-admitted on
+ * the surviving relay forwards proposals to the leader through it, even though that relay's
  * `serverPeerId` need not align with the leader voter. That works because the client's
  * player relay transport (over its swappable `ManagedSeam`) wraps every send as
  * `RaftRelay(dest = leader)` addressed to its single relay peer, and the shared
@@ -140,7 +152,7 @@ class ClusterClientFailoverE2ETest {
 
     /**
      * Backstop for leg 2, retries included. The plain scenario measured 3003–3012 ms, always 2 tries.
-     * No number was recorded for the forced scenario, whose relay A is already gone by then.
+     * No number was recorded for the forced scenario, whose first relay is already gone by then.
      */
     private val leg2Backstop = 40.seconds
 
@@ -216,9 +228,11 @@ class ClusterClientFailoverE2ETest {
 
             // Pin the loom's selfPeerId to clientNodeId so the client keeps a stable wire
             // identity across the failover reconnect (the #544 prerequisite).
-            val clientLoom = KtorClientLoom(
-                httpClient = createClient { install(WebSockets) },
-                selfPeerId = PeerId(clientNodeId.value),
+            val clientLoom = DialRecordingLoom(
+                KtorClientLoom(
+                    httpClient = createClient { install(WebSockets) },
+                    selfPeerId = PeerId(clientNodeId.value),
+                ),
             )
             val advA = WebSocketAdvertisement("ws://localhost$pathA", serverPeerIdA, "client")
             val advB = WebSocketAdvertisement("ws://localhost$pathB", serverPeerIdB, "client")
@@ -282,27 +296,40 @@ class ClusterClientFailoverE2ETest {
                     clock = { Clock.System.now() },
                 )
 
+                val relayScopes = mapOf<Tag, CoroutineScope>(advA to relayScopeA, advB to relayScopeB)
+
+                fun killTheRelayTheClientIsOn(): DialRecordingLoom.Dial {
+                    val dial = clientLoom.dials.value.last()
+                    assertEquals(SeamState.Woven, dial.seam.state.value, "the client is on the relay about to be killed")
+                    relayScopes.getValue(dial.tag).cancel()
+                    return dial
+                }
+
+                fun assertFailedOverFrom(killed: DialRecordingLoom.Dial) = assertAll(
+                    { assertIs<SeamState.Torn>(killed.seam.state.value, "the kill tore the client's own link") },
+                    { assertNotEquals(killed.tag, clientLoom.dials.value.last().tag, "and the client is on the other relay") },
+                )
+
+                var killed: DialRecordingLoom.Dial? = null
                 if (loseFirstProposal) {
                     // A committed entry from the leader means the client knows who leads, so the
                     // proposal below is forwarded into the gap rather than queued for want of one.
                     withTimeout(leaderBackstop) { client.committed.first { it is Committed.Internal } }
-                    relayScopeA.cancel()
+                    killed = killTheRelayTheClientIsOn()
                 }
 
                 // ── Leg 1: propose → commit ───────────────────────────────────────────
-                // Through relay A when the client's first admit held and A is alive. Otherwise
-                // through relay B, as in the forced scenario, which has already killed A.
+                // Through the relay the client was first admitted on. In the forced scenario that one is
+                // already dead, so through the other.
                 val cmd1 = "action:before-failover".encodeToByteArray()
                 val entry1 = proposeUntilCommitted(client, "leg-1", cmd1, preFailoverRequestId, leg1Backstop)
                 assertContentEquals(cmd1, entry1.command, "leg-1 commit payload")
 
-                // ── Kill relay A: cancel its scope → rooms tear → client seam tears ───
-                // Only if the client is still on A. Nothing here can tell, see the class KDoc. In
-                // the forced scenario A is already dead and this does nothing.
-                relayScopeA.cancel()
+                // ── Kill the client's relay: cancel its scope → rooms tear → client seam tears ──
+                // The forced scenario has already done this, and leg 1 was its failover.
+                val failedOver = killed ?: killTheRelayTheClientIsOn()
 
-                // ── Leg 2: client rotates to relay B, re-admits, proposes → commit ────
-                // A client already on B skips the rotation and can commit first try.
+                // ── Leg 2: client rotates to the other relay, re-admits, proposes → commit ──
                 // A propose issued during the reconnect gap forwards to a torn seam and is
                 // lost (the engine does not auto-resend a forward it believed delivered).
                 // This test RETRIES with the same requestId until it lands on the surviving
@@ -312,11 +339,12 @@ class ClusterClientFailoverE2ETest {
                 val cmd2 = "action:after-failover".encodeToByteArray()
                 val entry2 = proposeUntilCommitted(client, "leg-2", cmd2, failoverRequestId, leg2Backstop)
                 assertContentEquals(cmd2, entry2.command, "leg-2 commit payload")
+                assertFailedOverFrom(failedOver)
 
                 // Same shared log: leg 2 began only after entry1 committed, so a leader appends
                 // cmd2 above it whichever copy entry1 names if leg 1 retried. This is later, not
-                // next: when A dies after leg 1 the re-admit's config entry sits between them. When
-                // A died before leg 1 that entry is not between them, and nothing else need be.
+                // next: when the relay dies after leg 1 the re-admit's config entry sits between them. When
+                // it died before leg 1 that entry is not between them, and nothing else need be.
                 assertTrue(
                     entry2.index > entry1.index,
                     "post-failover commit (${entry2.index}) extends the same log past ${entry1.index}",
@@ -334,4 +362,23 @@ class ClusterClientFailoverE2ETest {
                 relayScopeB.cancel()
             } }
         }
+}
+
+/** Remembers every link the client dialled and which relay it dialled, in order. */
+private class DialRecordingLoom(private val inner: Loom) : Loom by inner {
+    class Dial(val tag: Tag, val seam: Seam)
+
+    private val _dials = MutableStateFlow(emptyList<Dial>())
+    val dials: StateFlow<List<Dial>> = _dials.asStateFlow()
+
+    override suspend fun weave(rendezvous: Rendezvous): Seam {
+        val seam = inner.weave(rendezvous)
+        if (rendezvous is Rendezvous.Existing) _dials.update { it + Dial(rendezvous.tag, seam) }
+        return seam
+    }
+
+    // Delegation would forward these to [inner]'s own, past [weave].
+    override suspend fun host(pattern: Pattern): Seam = weave(Rendezvous.New(pattern))
+
+    override suspend fun join(tag: Tag): Seam = weave(Rendezvous.Existing(tag))
 }
