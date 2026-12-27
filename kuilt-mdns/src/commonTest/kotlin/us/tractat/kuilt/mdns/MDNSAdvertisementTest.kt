@@ -21,6 +21,30 @@ class MDNSAdvertisementTest {
         assertEquals("ws://192.168.1.42:9000/peer", ad.wsUrl)
     }
 
+    /**
+     * An IPv6 address is written in one pair of brackets (#4623). Without them the last group reads as
+     * the port, and Ktor refuses the URL. A link-local address keeps its interface as it is: Ktor's CIO
+     * engine dials `%en0` and not `%25en0`.
+     */
+    @Test
+    fun `wsUrl puts an IPv6 host in one pair of brackets`() {
+        val urls =
+            linkedMapOf(
+                "::1" to "ws://[::1]:8080/peer",
+                "2001:db8:0:0:0:0:0:1" to "ws://[2001:db8:0:0:0:0:0:1]:8080/peer",
+                "[::1]" to "ws://[::1]:8080/peer",
+                "fe80::1%en0" to "ws://[fe80::1%en0]:8080/peer",
+                "[fe80::1%en0]" to "ws://[fe80::1%en0]:8080/peer",
+                "192.168.1.42" to "ws://192.168.1.42:8080/peer",
+                "laptop.local." to "ws://laptop.local.:8080/peer",
+            )
+
+        assertEquals(
+            urls,
+            urls.mapValues { (host, _) -> MDNSAdvertisement(host, 8080, PeerId("p"), "Alice").wsUrl },
+        )
+    }
+
     @Test
     fun `default wsPath is DEFAULT_WS_PATH`() {
         val ad =
