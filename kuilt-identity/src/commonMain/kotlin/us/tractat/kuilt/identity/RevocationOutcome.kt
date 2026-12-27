@@ -25,7 +25,8 @@ public sealed interface RevocationOutcome {
      *
      * It can also name one host too many. When another persona's key does not read back on this device,
      * a pass to a key both personas' graphs name may be that other persona's, and its host is named
-     * anyway. Rejoining there shows it a persona it never let in.
+     * anyway. Rejoining there shows it a persona it never let in, and tells it that both personas are on one
+     * device. An app that must keep them apart asks the person before rejoining.
      */
     public class Revoked internal constructor(
         /** The revocation, as signed. Send it to the persona's other devices. */

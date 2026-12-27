@@ -649,7 +649,8 @@ public class PersonaStore private constructor(
      *
      * Done on this device alone, with no host reachable: the retirement is signed, kept here as
      * [merge] keeps one, and the passes naming the persona or one of its keys are erased from the key
-     * store, but not those naming a key this device uses for another persona. The persona stays held,
+     * store, but not those naming a key this device uses for another persona that is neither retired nor
+     * being forgotten. The persona stays held,
      * retired, so a room acting as it still shows hosts the retirement;
      * [forget] it afterwards to keep only its [tombstone]. The [Retired][RetirementOutcome.Retired]
      * answer names the hosts to tell, read from the passes before they are erased, and the recovery
@@ -989,7 +990,8 @@ public class PersonaStore private constructor(
      * for it with its head, any key no persona names whose last statement is about it, every pass naming
      * it or one of its keys ([DeviceKeyStore.forgetGrants]), its graph, its
      * [StoredPersona.localDeviceId] and its recovery index. A key this device uses for another persona
-     * is not one of its keys, even when its graph endorses it: that persona's passes stay.
+     * is not one of its keys, even when its graph endorses it: that persona's passes stay, unless it is
+     * itself retired or being forgotten.
      * Other devices and hosts are not told; a persona this device should stop speaking for is revoked or retired first.
      *
      * A retired persona leaves its [tombstone], so this device can still show the retirement.
@@ -1130,7 +1132,8 @@ public class PersonaStore private constructor(
      * When the persona is retired after the merge, every pass naming it or one of its keys is erased
      * from the key store ([DeviceKeyStore.forgetGrants]), since a retirement voids them all. A key this
      * device uses for another persona is not one of its keys, even when its graph endorses it: anyone who
-     * knows a key can endorse it, so that persona's passes stay. The erase follows the write here, so a
+     * knows a key can endorse it, so that persona's passes stay, unless it is itself retired or being
+     * forgotten. The erase follows the write here, so a
      * crash between the two leaves the passes until the next [open], which erases them.
      * The erase does not say which hosts the passes came from: to retire a persona from this device,
      * call [retire] or [retireAsRecovery], which read them first.
