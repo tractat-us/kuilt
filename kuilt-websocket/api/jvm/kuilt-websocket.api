@@ -231,6 +231,7 @@ public final class us/tractat/kuilt/websocket/WebSocketConnection : us/tractat/k
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public fun getMaxFrameBytes ()Ljava/lang/Integer;
+	public fun getMaxReceivedFrameBytes ()Ljava/lang/Integer;
 	public fun send ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

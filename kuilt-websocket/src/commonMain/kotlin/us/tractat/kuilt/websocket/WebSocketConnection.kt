@@ -88,6 +88,13 @@ public class WebSocketConnection(
 
     private val closed: Boolean get() = closedHere || session.outgoing.isClosedForSend
 
+    /**
+     * The session's own `maxFrameSize`, which bounds what Ktor reads here and which the far end is never told.
+     * `null` when the session sets none, as Ktor does by default.
+     */
+    override val maxReceivedFrameBytes: Int? get() =
+        session.maxFrameSize.takeIf { it in 0..Int.MAX_VALUE.toLong() }?.toInt()
+
     override suspend fun send(frame: ByteArray) {
         // An OkHttp session goes on taking frames after it is cancelled.
         if (closedHere) throw IOException("the WebSocket session is closed")

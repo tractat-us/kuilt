@@ -200,6 +200,17 @@ internal class LinkPace(
         }
     }
 
+    /**
+     * The far end's stream has ended, or this end has closed. No report can come, so the clock no longer waits for
+     * one. It still runs while a hand-over is out.
+     */
+    fun noMoreReports(now: Duration): Unit = lock.withLock {
+        passTo(now)
+        reported = offered
+        unreported.clear()
+        unreportedWeight = 0
+    }
+
     /** Move the clock to [now] and read it. */
     fun clock(now: Duration): StallClock = lock.withLock {
         passTo(now)

@@ -202,6 +202,8 @@ final class us.tractat.kuilt.test.fabric/HoldableConnection : us.tractat.kuilt.c
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.test.fabric/HoldableConnection.incoming.<get-incoming>|<get-incoming>(){}[0]
     final val maxFrameBytes // us.tractat.kuilt.test.fabric/HoldableConnection.maxFrameBytes|{}maxFrameBytes[0]
         final fun <get-maxFrameBytes>(): kotlin/Int? // us.tractat.kuilt.test.fabric/HoldableConnection.maxFrameBytes.<get-maxFrameBytes>|<get-maxFrameBytes>(){}[0]
+    final val maxReceivedFrameBytes // us.tractat.kuilt.test.fabric/HoldableConnection.maxReceivedFrameBytes|{}maxReceivedFrameBytes[0]
+        final fun <get-maxReceivedFrameBytes>(): kotlin/Int? // us.tractat.kuilt.test.fabric/HoldableConnection.maxReceivedFrameBytes.<get-maxReceivedFrameBytes>|<get-maxReceivedFrameBytes>(){}[0]
     final val parkedSends // us.tractat.kuilt.test.fabric/HoldableConnection.parkedSends|{}parkedSends[0]
         final fun <get-parkedSends>(): kotlin/Int // us.tractat.kuilt.test.fabric/HoldableConnection.parkedSends.<get-parkedSends>|<get-parkedSends>(){}[0]
 

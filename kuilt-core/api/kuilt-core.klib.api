@@ -89,6 +89,8 @@ abstract interface us.tractat.kuilt.core.fabric/Connection { // us.tractat.kuilt
         abstract fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.core.fabric/Connection.incoming.<get-incoming>|<get-incoming>(){}[0]
     open val maxFrameBytes // us.tractat.kuilt.core.fabric/Connection.maxFrameBytes|{}maxFrameBytes[0]
         open fun <get-maxFrameBytes>(): kotlin/Int? // us.tractat.kuilt.core.fabric/Connection.maxFrameBytes.<get-maxFrameBytes>|<get-maxFrameBytes>(){}[0]
+    open val maxReceivedFrameBytes // us.tractat.kuilt.core.fabric/Connection.maxReceivedFrameBytes|{}maxReceivedFrameBytes[0]
+        open fun <get-maxReceivedFrameBytes>(): kotlin/Int? // us.tractat.kuilt.core.fabric/Connection.maxReceivedFrameBytes.<get-maxReceivedFrameBytes>|<get-maxReceivedFrameBytes>(){}[0]
 
     abstract suspend fun close() // us.tractat.kuilt.core.fabric/Connection.close|close(){}[0]
     abstract suspend fun send(kotlin/ByteArray) // us.tractat.kuilt.core.fabric/Connection.send|send(kotlin.ByteArray){}[0]

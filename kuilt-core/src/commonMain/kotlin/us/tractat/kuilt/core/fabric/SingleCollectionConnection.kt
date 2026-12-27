@@ -91,6 +91,8 @@ private class SingleCollectionConnection(
     // passes through unchanged.
     override val maxFrameBytes: Int? get() = delegate.maxFrameBytes
 
+    override val maxReceivedFrameBytes: Int? get() = delegate.maxReceivedFrameBytes
+
     // No outbound queue here: `send` is a direct call, so the delegate's answer is the whole answer.
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
