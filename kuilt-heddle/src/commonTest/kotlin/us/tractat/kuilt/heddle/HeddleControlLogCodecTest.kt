@@ -111,6 +111,15 @@ class HeddleControlLogCodecTest {
         assertEquals(null, assertIs<ControlEntry.Unreadable>(decoded).version)
     }
 
+    /** The control plane logs [ControlEntry.Unreadable.failure] as it is, and the entry is another member's text (#4628). */
+    @Test
+    fun aHugeCommandNameHoldingALineBreakLeavesAShortFailure() {
+        val envelope = byteArrayOf(0xA2.toByte(), 0x6A) + "requestKey".encodeToByteArray() + byteArrayOf(0x61, 0x6B, 0x67) +
+            "command".encodeToByteArray() + hostileTypeNameFrame() // {"requestKey": "k", "command": <hostile>}
+
+        assertShortAndOnOneLine(assertIs<ControlEntry.Unreadable>(ControlLogCodec.decode(envelope)).failure)
+    }
+
     @Test
     fun anUntaggedActThatNoLongerDecodesIsUnreadable() {
         val truncated = ControlLogVectors.bodies.getValue("Enroll").dropLast(4).hexToByteArray()

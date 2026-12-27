@@ -91,6 +91,26 @@ class DealSessionBadFrameAttributionTest {
         }
     }
 
+    /** The exception's message quotes the peer's own text, so the lines hold a short, escaped piece of it (#4628). */
+    @Test
+    fun aHugeTypeNameHoldingALineBreakLeavesShortLines() = runTest {
+        val bob = PeerId("hostile-bob")
+        dealing(setOf(bob)) { seam, _, log ->
+            repeat(2) { seam.deliver(bob, hostileOp()) }
+            runCurrent()
+            assertAll(
+                { assertCounts(log, bob, warns = 1, debugs = 1) },
+                { assertShortAndOnOneLine(log.namingIn(Level.WARN, bob).first()) },
+                { assertShortAndOnOneLine(log.namingIn(Level.DEBUG, bob).first()) },
+            )
+        }
+    }
+
+    /** `{"cardIndex": 0, "op": <hostile>}`: the sealed type sits inside the frame here. */
+    private fun hostileOp(): ByteArray =
+        byteArrayOf(0xA2.toByte(), 0x69) + "cardIndex".encodeToByteArray() + 0 + byteArrayOf(0x62) + "op".encodeToByteArray() +
+            hostileTypeNameFrame()
+
     private fun assertCounts(log: ListAppender<ILoggingEvent>, sender: PeerId, warns: Int, debugs: Int) = assertAll(
         { assertEquals(warns, log.namingIn(Level.WARN, sender).size, "WARN lines naming '${sender.value}': ${log.dump()}") },
         { assertEquals(debugs, log.namingIn(Level.DEBUG, sender).size, "DEBUG lines naming '${sender.value}': ${log.dump()}") },

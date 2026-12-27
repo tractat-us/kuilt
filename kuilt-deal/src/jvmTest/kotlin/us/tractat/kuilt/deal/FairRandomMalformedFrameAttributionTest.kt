@@ -143,6 +143,24 @@ class FairRandomMalformedFrameAttributionTest {
         }
     }
 
+    /** The exception's message quotes the peer's own text, so the lines hold a short, escaped piece of it (#4628). */
+    @Test
+    fun aHugeTypeNameHoldingALineBreakLeavesShortLines() = runTest {
+        val alice = PeerId("hostile-alice")
+        val preimage = ByteArray(48) { (it + 3).toByte() }
+
+        withDealLogCapture { appender ->
+            bobRolls(alice, commitFor(preimage), List(2) { hostileTypeNameFrame() } + honestReveal(preimage))
+            val warns = appender.namingIn(Level.WARN, alice)
+            val debugs = appender.namingIn(Level.DEBUG, alice)
+            assertAll(
+                { assertEquals(1 to 1, warns.size to debugs.size, "one WARN, and the rest at DEBUG") },
+                { assertShortAndOnOneLine(warns.first()) },
+                { assertShortAndOnOneLine(debugs.first()) },
+            )
+        }
+    }
+
     // ── rig ─────────────────────────────────────────────────────────────────────
 
     private fun commitFor(preimage: ByteArray): ByteArray =
