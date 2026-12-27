@@ -21,6 +21,7 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
     final fun loadRejectsModuleWithImports() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsModuleWithImports|loadRejectsModuleWithImports(){}[0]
     final fun loadRejectsModuleWithNoMaxAndOversizeInitialMemory() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsModuleWithNoMaxAndOversizeInitialMemory|loadRejectsModuleWithNoMaxAndOversizeInitialMemory(){}[0]
     final fun loadRejectsModuleWithOversizeDeclaredMax() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsModuleWithOversizeDeclaredMax|loadRejectsModuleWithOversizeDeclaredMax(){}[0]
+    final fun loadRejectsNameLengthPastTheEndOfTheModule() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsNameLengthPastTheEndOfTheModule|loadRejectsNameLengthPastTheEndOfTheModule(){}[0]
     final fun loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap|loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap(){}[0]
     final fun loadRejectsSectionSizePastTheSigned32BitRange() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsSectionSizePastTheSigned32BitRange|loadRejectsSectionSizePastTheSigned32BitRange(){}[0]
 
@@ -56,6 +57,9 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
 
     // Targets: [apple]
     final fun startSectionCpuBombIsBoundedNotHung() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.startSectionCpuBombIsBoundedNotHung|startSectionCpuBombIsBoundedNotHung(){}[0]
+
+    // Targets: [apple]
+    final fun startSectionFailureIsTerminal() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.startSectionFailureIsTerminal|startSectionFailureIsTerminal(){}[0]
 
     // Targets: [apple]
     final fun timeoutDoesNotPoisonSubsequentInvokes() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.timeoutDoesNotPoisonSubsequentInvokes|timeoutDoesNotPoisonSubsequentInvokes(){}[0]
@@ -98,6 +102,9 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
 
     // Targets: [wasmJs]
     final fun startSectionCpuBombIsBoundedNotHung(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.startSectionCpuBombIsBoundedNotHung|startSectionCpuBombIsBoundedNotHung(){}[0]
+
+    // Targets: [wasmJs]
+    final fun startSectionFailureIsTerminal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.startSectionFailureIsTerminal|startSectionFailureIsTerminal(){}[0]
 
     // Targets: [wasmJs]
     final fun timeoutDoesNotPoisonSubsequentInvokes(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.timeoutDoesNotPoisonSubsequentInvokes|timeoutDoesNotPoisonSubsequentInvokes(){}[0]
@@ -214,6 +221,8 @@ final object us.tractat.kuilt.warp.test/WasmKernelFixtures { // us.tractat.kuilt
         final fun <get-MISSING_ABI_EXPORTS>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.MISSING_ABI_EXPORTS.<get-MISSING_ABI_EXPORTS>|<get-MISSING_ABI_EXPORTS>(){}[0]
     final val MISSING_MEMORY // us.tractat.kuilt.warp.test/WasmKernelFixtures.MISSING_MEMORY|{}MISSING_MEMORY[0]
         final fun <get-MISSING_MEMORY>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.MISSING_MEMORY.<get-MISSING_MEMORY>|<get-MISSING_MEMORY>(){}[0]
+    final val NAME_LENGTH_2_POW_31_MINUS_1 // us.tractat.kuilt.warp.test/WasmKernelFixtures.NAME_LENGTH_2_POW_31_MINUS_1|{}NAME_LENGTH_2_POW_31_MINUS_1[0]
+        final fun <get-NAME_LENGTH_2_POW_31_MINUS_1>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.NAME_LENGTH_2_POW_31_MINUS_1.<get-NAME_LENGTH_2_POW_31_MINUS_1>|<get-NAME_LENGTH_2_POW_31_MINUS_1>(){}[0]
     final val NO_MAX_MEMORY // us.tractat.kuilt.warp.test/WasmKernelFixtures.NO_MAX_MEMORY|{}NO_MAX_MEMORY[0]
         final fun <get-NO_MAX_MEMORY>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.NO_MAX_MEMORY.<get-NO_MAX_MEMORY>|<get-NO_MAX_MEMORY>(){}[0]
     final val OOB_IN_RANGE_RESULT // us.tractat.kuilt.warp.test/WasmKernelFixtures.OOB_IN_RANGE_RESULT|{}OOB_IN_RANGE_RESULT[0]
@@ -230,6 +239,8 @@ final object us.tractat.kuilt.warp.test/WasmKernelFixtures { // us.tractat.kuilt
         final fun <get-SECTION_SIZE_2_POW_31>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.SECTION_SIZE_2_POW_31.<get-SECTION_SIZE_2_POW_31>|<get-SECTION_SIZE_2_POW_31>(){}[0]
     final val START_CPU_BOMB // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_CPU_BOMB|{}START_CPU_BOMB[0]
         final fun <get-START_CPU_BOMB>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_CPU_BOMB.<get-START_CPU_BOMB>|<get-START_CPU_BOMB>(){}[0]
+    final val START_FILL_PAST_MEMORY // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_FILL_PAST_MEMORY|{}START_FILL_PAST_MEMORY[0]
+        final fun <get-START_FILL_PAST_MEMORY>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_FILL_PAST_MEMORY.<get-START_FILL_PAST_MEMORY>|<get-START_FILL_PAST_MEMORY>(){}[0]
     final val TRAP // us.tractat.kuilt.warp.test/WasmKernelFixtures.TRAP|{}TRAP[0]
         final fun <get-TRAP>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TRAP.<get-TRAP>|<get-TRAP>(){}[0]
 }
