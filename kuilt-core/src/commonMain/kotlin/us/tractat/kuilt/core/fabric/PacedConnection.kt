@@ -5,6 +5,7 @@ import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -120,8 +121,7 @@ internal class PacedConnection(
     private val room = Channel<PacedFrame.Piece>(Channel.UNLIMITED)
     private val writerWake = Channel<Unit>(Channel.CONFLATED)
     private val tickerWake = Channel<Unit>(Channel.CONFLATED)
-    // Not a `finally` in `read`: a link closed before its reader has run once has to end its room as well.
-    private val reader: Job = scope.launch { read() }.also { it.invokeOnCompletion { streamEnded() } }
+    private val reader: Job
     private var writer: Job? = null
 
     /** Send [mine] in the clear and return the far end's first frame. */
@@ -415,5 +415,13 @@ internal class PacedConnection(
             // The caller's own cancellation still counts. Anything else is the transport's trouble.
             currentCoroutineContext().ensureActive()
         }
+    }
+
+    // Last in the class, so that the reader finds every property set. It starts once `reader` is set too.
+    init {
+        reader = scope.launch(start = CoroutineStart.LAZY) { read() }
+        // Not a `finally` in `read`: a link closed before its reader has run once has to end its room as well.
+        reader.invokeOnCompletion { streamEnded() }
+        reader.start()
     }
 }
