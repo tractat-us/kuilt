@@ -126,6 +126,7 @@ for a refusal, for the limit, and for a caller that is cancelled. Each refusal h
 | a feature that is needed and not offered, or offered and native here | `LinkFeatureException`, with the feature |
 | the admission says no | `LinkRejectedException` |
 | an `Open` of another length, or with a bad setting | `LinkOpenFormatException` |
+| a cancellation that is not the caller's, such as the admission's own time limit | `LinkGreetingException` |
 
 **Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
 byte, which says data or goodbye, as `MeshWire` has now. A feature across links may put bytes in front of data,

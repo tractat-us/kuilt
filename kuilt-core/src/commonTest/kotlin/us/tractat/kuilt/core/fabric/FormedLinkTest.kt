@@ -9,6 +9,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -19,6 +20,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.withPrincipal
@@ -237,6 +239,44 @@ class FormedLinkTest {
         }
     }
 
+    /** Two steps that end in time leave the third only what is left. */
+    @Test
+    fun theLimitDoesNotStartAgainAtEachStep(): TestResult = far { far ->
+        val greeted = far.greets(settings(BOTH)) { _, _ -> delay(3.seconds).let { true } }
+        advanceTimeBy(6.seconds)
+        far.says(hello(0x0003))
+        advanceTimeBy(4.seconds)
+        val early = greeted.isCompleted
+        advanceTimeBy(1.milliseconds)
+        assertAll(
+            { assertEquals(false, early, "not before the limit") },
+            { assertTrue(greeted.isCompleted, "at the limit, counted from the start") },
+            { assertTrue(Wait.THEIR_OPEN.says in assertIs<HelloAbsentException>(far.outcome).message.orEmpty()) },
+        )
+        greeted.cancel()
+    }
+
+    /**
+     * An admission with a limit of its own, or a transport that ends with a cancellation, throws one that is not the
+     * caller's. Passed on, it would end the caller's coroutine without a word.
+     */
+    @Test
+    fun aCancellationThatIsNotTheCallersIsAFailure(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val hasty = Far(this, emptySet())
+        val hastyGreets = hasty.greets(settings(BOTH)) { _, _ -> withTimeout(1.seconds) { awaitCancellation() } }
+        hasty.says(hello(0x0003))
+        advanceTimeBy(1.seconds + 1.milliseconds)
+        val broken = Far(this, emptySet(), sendThrows = CancellationException("the socket's own"))
+        val brokenGreets = broken.greets(settings(BOTH))
+        runCurrent()
+        assertAll(
+            { assertTrue(hastyGreets.isCompleted && brokenGreets.isCompleted) },
+            { assertTrue("this end to decide" in assertIs<LinkGreetingException>(hasty.outcome).message.orEmpty(), "${hasty.outcome}") },
+            { assertTrue("take this end's Hello" in assertIs<LinkGreetingException>(broken.outcome).message.orEmpty(), "${broken.outcome}") },
+            { assertTrue(hasty.near.aborts > 0 && broken.near.aborts > 0, "cut") },
+        )
+    }
+
     @Test
     fun aCallerThatIsCancelledPartWayLetsTheLinkGo(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         Wait.entries.forEach { wait ->
@@ -276,7 +316,7 @@ class FormedLinkTest {
      * This end's transport. It counts how it is let go, and from its [stuckFrom]th frame a write waits as a TCP write
      * does: for a cut of the link, and for nothing else.
      */
-    private class Near(private val delegate: Connection, native: Set<LinkFeature>, private val stuckFrom: Int) : Connection by delegate {
+    private class Near(private val delegate: Connection, native: Set<LinkFeature>, private val stuckFrom: Int, private val sendThrows: Throwable?) : Connection by delegate {
         var aborts = 0
         var closes = 0
         var stuck = 0
@@ -285,6 +325,7 @@ class FormedLinkTest {
         override val traits: LinkTraits = delegate.traits.copy(native = native)
 
         override suspend fun send(frame: ByteArray) {
+            sendThrows?.let { throw it }
             if (sends++ < stuckFrom) return delegate.send(frame)
             stuck++
             withContext(NonCancellable) { cut.await() }
@@ -305,10 +346,10 @@ class FormedLinkTest {
     }
 
     /** The far end, played frame by frame in hex, and Ann's end of the same link. */
-    private class Far(private val scope: TestScope, native: Set<LinkFeature>, stuckFrom: Int = Int.MAX_VALUE) {
+    private class Far(private val scope: TestScope, native: Set<LinkFeature>, stuckFrom: Int = Int.MAX_VALUE, sendThrows: Throwable? = null) {
         private val pair = connectionPair()
         val raw = pair.second
-        val near = Near(pair.first, native, stuckFrom)
+        val near = Near(pair.first, native, stuckFrom, sendThrows)
         private val heard = mutableListOf<String>()
 
         /** What Ann's greeting threw, a cancellation included. */

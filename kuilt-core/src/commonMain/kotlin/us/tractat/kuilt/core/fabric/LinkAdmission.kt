@@ -67,8 +67,8 @@ public fun interface LinkAdmission {
  * itself, which may be sensitive and does not belong in logs.
  */
 public class LinkRejectedException(
-    /** The peer id the rejected link claimed in its `MeshHello` preamble. */
+    /** The peer id the rejected link claimed in its Hello. */
     public val remoteId: PeerId,
     /** Whether the rejected link carried a verified principal. */
     public val attested: Boolean,
-) : Exception("mesh link claiming $remoteId rejected by admission policy (attested=$attested)")
+) : Exception("link claiming $remoteId rejected by admission policy (attested=$attested)")

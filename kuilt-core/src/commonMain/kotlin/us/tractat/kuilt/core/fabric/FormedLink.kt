@@ -1,10 +1,13 @@
 package us.tractat.kuilt.core.fabric
 
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
@@ -96,6 +99,7 @@ internal class FormedLink private constructor(
          *   this end's transport has by itself.
          * @throws LinkRejectedException for a far end that [admission] turns away.
          * @throws LinkOpenFormatException for a bad `Open`.
+         * @throws LinkGreetingException for a cancellation that is not the caller's, such as [admission]'s own time limit.
          */
         suspend fun greet(
             conn: Connection,
@@ -169,7 +173,11 @@ private class Greeting(
                 }
         } catch (failure: Throwable) {
             link.cut()
-            throw failure
+            // The caller's own cancellation goes on up. One that the admission or the transport made up must not: the
+            // caller is alive, and its coroutine would end without a word.
+            currentCoroutineContext().ensureActive()
+            if (failure !is CancellationException) throw failure
+            throw LinkGreetingException("the greeting was broken off while it waited for ${waitingFor.value}", failure)
         }
     }
 
@@ -227,3 +235,6 @@ private suspend fun Connection.cut() = withContext(NonCancellable) {
 
 /** The two ends do not agree on [feature], and this end will not do without that. It costs the link. */
 internal class LinkFeatureException(val feature: LinkFeature, message: String) : IllegalStateException(message)
+
+/** The greeting was broken off by a cancellation that was not its caller's: [LinkAdmission]'s, or the transport's. */
+internal class LinkGreetingException(message: String, cause: Throwable) : IllegalStateException(message, cause)
