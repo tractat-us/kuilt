@@ -297,6 +297,10 @@ public class WarpLogRecordExporter(
     /**
      * The exporter with a [mintLease] other than [MINT_LEASE], so a test can drive the claim's
      * renewal across a run of a few hundred records rather than tens of thousands.
+     *
+     * [beforeMaterialise] runs as recovery starts to build the loaded log's entries. A test throws
+     * from it to reach [adoptNumberingOnly], which nothing a store does can reach: a store failure
+     * is handled where the call is made (#2181).
      */
     internal constructor(
         replica: ReplicaId,
@@ -306,13 +310,18 @@ public class WarpLogRecordExporter(
         segmentOps: Int,
         appliedOps: AppliedOpSink,
         mintLease: Long,
+        beforeMaterialise: () -> Unit = {},
     ) : this(replica, store, maxRecords, bufferPolicy, segmentOps, appliedOps) {
         require(mintLease >= 2L) { "mintLease must be at least 2; got $mintLease" }
         this.mintLease = mintLease
+        this.beforeMaterialise = beforeMaterialise
     }
 
     /** How far a claim reaches past a turn's mints; see [MINT_LEASE]. Set once, at construction. */
     private var mintLease: Long = MINT_LEASE
+
+    /** Does nothing outside a test; see the internal constructor. Set once, at construction. */
+    private var beforeMaterialise: () -> Unit = {}
 
     // The lock guards 'log' and every derived field below. No suspend calls are
     // made inside the locked section — Cbor encode/decode and the CRDT mutations
@@ -1229,6 +1238,7 @@ public class WarpLogRecordExporter(
             // Raising past seqs the loaded log lacks leaves a hole, which the window's floor
             // crosses (windowPass); see LogSegmentIndex.seqHighWater.
             val raised = recovered.log.advanceClock(replica, recovered.lamportHighWater, recovered.seqHighWater)
+            beforeMaterialise()
             val entries = raised.entries()
             val suppression = Suppression.of(raised)
             lock.withLock { install(recovered, raised, entries, suppression) }
