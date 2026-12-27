@@ -130,6 +130,24 @@ class MDNSIosDepartureRigTest {
         assertEquals(listOf("laptop.local."), found.map { it.host })
     }
 
+    /** The `wsPath` is the peer's own text (#4650). One that would send the dial elsewhere is skipped, and the feed goes on. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun aPathThatWouldChangeTheDialIsSkippedAndTheFeedGoesOn() = runTest {
+        val browser = RegistryBonjourBrowser()
+        val discoverer = MDNSServiceDiscoverer(CONFORMANCE_SERVICE_TYPE, browser, EmptyCoroutineContext)
+        val found = mutableListOf<MDNSAdvertisement>()
+        backgroundScope.launch { discoverer.discoveries().collect { found += it } }
+        runCurrent()
+
+        (PATHS_NOT_TO_DIAL + "/peer").forEachIndexed { i, path ->
+            browser.register("service-$i", "peer-$i", ARRIVING_PORT, "laptop.local.", path)
+        }
+        runCurrent()
+
+        assertEquals(listOf("ws://laptop.local.:$ARRIVING_PORT/peer"), found.map { it.wsUrl })
+    }
+
     // ── the fake is honest about what a removal carries ──────────────────────
 
     /**
@@ -597,6 +615,7 @@ internal class RegistryBonjourBrowser : BonjourBrowser {
         peerId: String,
         port: Int,
         host: String,
+        wsPath: String = MDNSAdvertisement.DEFAULT_WS_PATH,
     ) {
         registered += serviceName
         val record =
@@ -607,7 +626,7 @@ internal class RegistryBonjourBrowser : BonjourBrowser {
                 txt =
                     mapOf(
                         MDNSAdvertisement.TXT_KEY_PEER_ID to peerId,
-                        MDNSAdvertisement.TXT_KEY_WS_PATH to MDNSAdvertisement.DEFAULT_WS_PATH,
+                        MDNSAdvertisement.TXT_KEY_WS_PATH to wsPath,
                     ),
             )
         sinks.toList().forEach { sink -> sink.onFound(serviceName) { sink.onResolved(record) } }
