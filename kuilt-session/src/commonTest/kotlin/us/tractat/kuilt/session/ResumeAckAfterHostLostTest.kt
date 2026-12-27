@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
@@ -535,6 +536,53 @@ class ResumeAckAfterHostLostTest {
         }
 
     /**
+     * An app leaves as it hears its room resumed (#3430). The host's `Welcome` has settled the reconnect's
+     * attempt by then, and the reconnect has not yet run on to restore the host's detector. `leave()` closes the
+     * room, takes the detectors there are, and waits while its goodbye is sent; the reconnect runs in that wait.
+     * A detector it started there would be one `leave()` never took, and would run until the room's scope ended.
+     *
+     * The goodbye is held until the reconnect has ended, so the order does not rest on how a link times its sends.
+     */
+    @Test
+    fun `leaving as the room resumes leaves no host detector running`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val seam = ScriptedSeam(joinerId, hostId)
+            val roomJob = Job(backgroundScope.coroutineContext[Job])
+            val room = admittedJoiner(seam, scope = CoroutineScope(backgroundScope.coroutineContext + roomJob))
+            seam.deliver(AdmitMessage.Welcome(assignedPeerId = hostId.value, displayName = "host", sessionId = hostId.value, key = TEST_KEY_B))
+            runCurrent()
+            val monitoredAtStart = room.hasDetector(hostId)
+            var undecidedAtGoodbye: Boolean? = null
+            val goodbyeSent = CompletableDeferred<Unit>()
+            seam.onGoodbye = {
+                undecidedAtGoodbye = room.hasReconnectInFlight()
+                goodbyeSent.await()
+            }
+            var leaving: Job? = null
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                room.events.collect { if (it is MembershipEvent.Resumed) leaving = backgroundScope.launch { room.leave() } }
+            }
+
+            seam.tear()
+            runCurrent()
+            challengeReHello(seam)
+            seam.deliver(restoredWelcome(seam))
+            runCurrent()
+            val decidedInTheWait = !room.hasReconnectInFlight() && leaving?.isActive == true
+            goodbyeSent.complete(Unit)
+            runCurrent()
+
+            assertAll(
+                { assertTrue(monitoredAtStart, "precondition: the joiner monitors its host") },
+                { assertEquals(true, undecidedAtGoodbye, "precondition: the room closed before the reconnect was decided") },
+                { assertTrue(decidedInTheWait, "precondition: the reconnect ended while the goodbye was being sent") },
+                { assertEquals(true, leaving?.isCompleted, "precondition: the leave finished") },
+                { assertFalse(room.hasDetector(hostId), "a closed room monitors nobody") },
+                { assertEquals(0, roomJob.children.count { it.isActive }, "nothing the room started outlives its leave()") },
+            )
+        }
+
+    /**
      * Episode one: the link to the host tears, the joiner says Hello again, the host challenges it,
      * and its restored `Welcome` closes the episode.
      */
@@ -576,11 +624,12 @@ class ResumeAckAfterHostLostTest {
     }
 
     /**
-     * A joiner the scripted host has admitted. [onClock] runs on every clock read,
+     * A joiner the scripted host has admitted, on [scope]. [onClock] runs on every clock read,
      * and [onReweave] at the start of every re-weave.
      */
     private suspend fun TestScope.admittedJoiner(
         seam: ScriptedSeam,
+        scope: CoroutineScope = backgroundScope,
         onReweave: suspend () -> Unit = {},
         onClock: () -> Unit = {},
     ): SeamRoom {
@@ -588,7 +637,7 @@ class ResumeAckAfterHostLostTest {
             seam = seam,
             role = SessionRole.Joiner,
             memberName = "joiner",
-            scope = backgroundScope,
+            scope = scope,
             clock = {
                 onClock()
                 Instant.fromEpochMilliseconds(testScheduler.currentTime)
@@ -756,6 +805,9 @@ private class ScriptedSeam(
         _peers.value = setOf(selfId, hostId)
     }
 
+    /** Runs as the joiner sends its goodbye, which goes out once this returns. */
+    var onGoodbye: suspend () -> Unit = {}
+
     /** The joiner's latest Hello, which a hand-built challenge must echo (#3211). */
     var hello: AdmitMessage.Hello? = null
         private set
@@ -767,6 +819,7 @@ private class ScriptedSeam(
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         val decoded = AdmitMessage.decode(payload)
         if (peer == hostId && decoded is AdmitMessage.Proof) proofsSent++
+        if (decoded is AdmitMessage.Goodbye) onGoodbye()
         val hello = decoded as? AdmitMessage.Hello ?: return
         if (peer == hostId) {
             this.hello = hello

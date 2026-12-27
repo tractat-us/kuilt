@@ -5607,6 +5607,10 @@ internal class SeamRoom(
      * Callers must hold [lock] when invoking this method.
      */
     private fun startDetector(member: Member) {
+        // [leave] sets `closed` and takes every detector there is in one critical section, so one started after
+        // it would be nobody's to stop, and would run until the room's scope ended. A reconnect the host has
+        // answered gets here then, since [leave] cancels it only once the goodbye has gone (#3430).
+        if (closed) return
         if (member.id in detectors) return // steady-state re-evaluation — already monitored, silent
         if (member.id !in seam.peers.value) {
             // #1618 route-gate (#1576) diagnostic: this member is admitted to the roster but the fabric
