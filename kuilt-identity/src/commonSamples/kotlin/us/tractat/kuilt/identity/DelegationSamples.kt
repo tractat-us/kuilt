@@ -1,5 +1,8 @@
 package us.tractat.kuilt.identity
 
+import us.tractat.kuilt.store.DurableStore
+import us.tractat.kuilt.store.StoreKey
+
 /** @suppress — sample only */
 internal suspend fun sampleReadDelegation(wire: ByteArray, person: PersonaId): Boolean {
     // The bytes an agent showed you as its authority. A pass, or anything else, decodes to null.
@@ -85,4 +88,36 @@ internal suspend fun samplePublishRevocations(personas: PersonaStore, me: Stored
     // The whole list, signed by this device's key for the person. kuilt sends it nowhere: carry the bytes
     // to every server the agent acts on, after each revocation and whenever you like.
     return personas.publishRevocations(me.id, me.key).wire
+}
+
+/** @suppress — sample only */
+internal suspend fun sampleHoldAgents(store: DurableStore, agentKeys: DeviceKeyStore): PersonaStore =
+    // A server holding personas for agents that have no machine of their own. agentKeys is a key store for
+    // agents alone, under its own name: DeviceKeyStore.platform("board-agents", directory), say, beside
+    // the server's own "board". Two persona stores over one key store take each other's personas when they
+    // open, and forgetPersonas in either erases the other's keys. The store key is the agents' own too.
+    PersonaStore.open(store, agentKeys, StoreKey("board.agents"))
+
+/** @suppress — sample only */
+internal suspend fun sampleHeldAgentMayWrite(
+    agents: PersonaStore,
+    people: PersonaCache,
+    agent: PersonaId,
+    delegationWire: ByteArray,
+    personWires: List<ByteArray>,
+    now: Long,
+): Boolean {
+    // The agent signed in with the app's own token, which told the server which held persona it is. The
+    // server has that persona's key, so it is the one presenting it. One it has forgotten can do nothing.
+    val held = agents.personas().find { it.id == agent } ?: return false
+    val agentStatements = agents.graph(agent)?.statements ?: return false
+    // What the person's page sent when it delegated: the app keeps both with the agent.
+    val delegation = Delegation.decode(delegationWire) ?: return false
+    val personStatements = personWires.mapNotNull(PersonaStatement::decode)
+    // Asked at each action, never remembered, so a revocation the server has heard stops the next one.
+    val presenter = GrantPresenter.PersonaKey(held.key.id, held.id)
+    val verdict = DelegationTrust(people).verify(delegation, presenter, personStatements, agentStatements, setOf(DelegatedScope("board:write")), now)
+    if (verdict !is DelegationVerdict.Valid) return false
+    people.recordDelegationFrom(verdict.person, delegation.notAfter, now)
+    return true
 }

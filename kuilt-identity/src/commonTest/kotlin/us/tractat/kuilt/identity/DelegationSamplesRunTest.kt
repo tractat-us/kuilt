@@ -163,6 +163,52 @@ class DelegationSamplesRunTest {
     }
 
     /**
+     * The held-agent samples, as a server with agents of its own to hold: it mints one, the person's page
+     * delegates to it, and it may write once the server heard the person, across a restart. It may not
+     * once the person revoked it, and neither may an agent with no delegation or one the server forgot.
+     */
+    @Test
+    fun heldAgentSamplesRun(): TestResult = runTest {
+        val people = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
+        val me = people.mint(Random(4264))
+        val durable = InMemoryDurableStore()
+        val agentKeys = InMemoryDeviceKeyStore()
+        val agents = sampleHoldAgents(durable, agentKeys)
+        val agent = agents.mint(Random(4265)).id
+        val undelegated = agents.mint(Random(4266)).id
+        val forgotten = agents.mint(Random(4267)).id
+        val origin = object : RequestOrigin {
+            override val description: String = "an agent held by this board"
+        }
+        val token = assertNotNull(sampleDelegateUntilRevoked(people, me, agent, origin), "the person delegated")
+        val toForgotten = assertNotNull(sampleDelegateUntilRevoked(people, me, forgotten, origin), "and to another")
+        val personWires = assertNotNull(people.graph(me.id)).statements.map { it.wire }
+        val server = PersonaCache.inMemory(bound = 8)
+        val now = Clock.System.now().toEpochMilliseconds()
+
+        val unheard = sampleHeldAgentMayWrite(agents, server, agent, token, personWires, now)
+        val heard = sampleHearRevocations(server, people.publishRevocations(me.id, me.key).wire, me.key.id, personWires, now)
+        val good = sampleHeldAgentMayWrite(agents, server, agent, token, personWires, now)
+        val withAnothers = sampleHeldAgentMayWrite(agents, server, undelegated, token, personWires, now)
+        val beforeForget = sampleHeldAgentMayWrite(agents, server, forgotten, toForgotten, personWires, now)
+        agents.forget(forgotten)
+        val afterForget = sampleHeldAgentMayWrite(agents, server, forgotten, toForgotten, personWires, now)
+        val afterRestart = sampleHeldAgentMayWrite(sampleHoldAgents(durable, agentKeys), server, agent, token, personWires, now)
+        sampleHearRevocations(server, samplePublishRevocations(people, me, agent), me.key.id, personWires, now)
+        val revoked = sampleHeldAgentMayWrite(agents, server, agent, token, personWires, now)
+        assertAll(
+            { assertFalse(unheard, "before the server heard the person") },
+            { assertTrue(heard, "the person's page showed its list") },
+            { assertTrue(good, "control: the agent the person delegated to") },
+            { assertFalse(withAnothers, "another held agent, on that delegation") },
+            { assertTrue(beforeForget, "control: the second agent, before the server forgot it") },
+            { assertFalse(afterForget, "and after") },
+            { assertTrue(afterRestart, "the agent and its key survive a restart") },
+            { assertFalse(revoked, "once the person revoked it") },
+        )
+    }
+
+    /**
      * The publishing sample: the bytes it returns are the person's list, signed by its device, naming
      * the agent with a cutoff past now, and the store keeps the cutoff.
      */
