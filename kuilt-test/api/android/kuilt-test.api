@@ -426,7 +426,7 @@ public final class us/tractat/kuilt/test/fabric/SteppedConnectionKt {
 }
 
 public final class us/tractat/kuilt/test/fabric/TestLinkTraitsKt {
-	public static final fun testLinkTraits (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;)Lus/tractat/kuilt/core/fabric/LinkTraits;
-	public static synthetic fun testLinkTraits$default (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/LinkTraits;
+	public static final fun testLinkTraits (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;Ljava/util/Set;)Lus/tractat/kuilt/core/fabric/LinkTraits;
+	public static synthetic fun testLinkTraits$default (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;Ljava/util/Set;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/LinkTraits;
 }
 

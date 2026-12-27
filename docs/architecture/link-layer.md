@@ -7,7 +7,7 @@ has to update on the same day. This page ends both. A fabric brings a raw link a
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
 > **Status: accepted 2026-12-27, and steps 1 and 2 are under way.** A link declares
-> what it can do, and the features and their bytes are in `:kuilt-core`. No fabric uses those yet. *Future* is the design to build from, and *Settled*
+> what it can do. The features and the greeting are in `:kuilt-core`, and no fabric uses those yet. *Future* is the design to build from, and *Settled*
 > holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
 > goes* places every piece of both.
 
@@ -55,8 +55,8 @@ Read in the code at `6f41006`.
 use them. `WebRTCPeerLink` (246 lines), `NearbySeam` (504) and `NwSeam` (3,263) have their own lifecycle.
 
 **What a link can do is said once, by `Connection.traits`.** Whoever makes a link writes a `LinkTraits`: the
-largest frame it sends and takes in, whether it is encrypted, whether it can answer a flush, and whether it
-is told about the path under it. There are no defaults. A "no" does not come without its reason, and a "yes" to a flush
+largest frame it sends and takes in, whether it is encrypted, whether it can answer a flush, whether it
+is told about the path under it, and which features it has by itself. No fabric here has one. There are no defaults. A "no" does not come without its reason, and a "yes" to a flush
 or a path carries the call or the signal itself. `Connection.abort` has no default either, because a wrapper that
 forgot it closed politely where it should cut.
 
@@ -79,7 +79,53 @@ A loom's claims are a floor: it says yes only where every seam it weaves will, o
 | `Replaceable` (`REPLACEABLE` below) | `AcrossLinks`: the mesh applies it, and reads its settings | Two links may join the same two peers, and both ends keep the same one ([`nw-rejoin.md`](nw-rejoin.md)). The rule itself comes with step 3. |
 
 `Hello` carries the flags of what its sender offers. `AgreedFeatures` is made from two Hellos, and writes and reads
-`Open`, whose layout is in *The greeting* below. `LinkWireVectorsTest` pins every frame, as hex written by hand.
+`Open`, whose layout is below. `LinkWireVectorsTest` pins every frame, as hex written by hand.
+
+**One greeting, `FormedLink.greet`.** Two frames from each end.
+
+```
+Ann                                Bob
+ Hello: who I am, what I offer  →
+                                ←  Hello: who I am, what I offer
+ Open: I let you in, and my     →
+   settings for what is on
+                                ←  Open
+ data                           ↔  data
+```
+
+**`Hello` is the one TCP has, byte for byte** ([`docs/tcp-wire.md`](../tcp-wire.md)). Its 16 flags are the feature
+list. That page already gives the rule: ignore a bit you do not know, and a capability is on only when both
+Hellos carry it. **TCP wire version 1 does not break.** An end that sets a flag sends no data until it has
+read the far Hello.
+
+| Bit | Feature | Its settings in `Open` |
+|---|---|---|
+| `0x0001` | `PACED` | window, 4 bytes, at least 65,536 |
+| `0x0002` | `REPLACEABLE` | nonce, 16 bytes; drop count, 8; highest count heard from you, 8 |
+
+**`Open` is `0x11`, then the settings of each feature that is on, lowest bit first.** The agreed set gives the exact
+length, and any other length ends the link. It has no version byte: a new
+layout is a new bit. With no feature on, there is no `Open`, and each body is one message as over TCP today.
+
+**`Open` says:** "I have let you in, and I read this link." The greeting takes the `LinkAdmission` that
+decides, and between two peers, taking the link is letting it in. A link is used once both `Open`s are
+through. One limit of 10 s covers it all, this end's own decision included. What
+comes out is a `FormedLink`: the far id, the agreed set with both ends' settings, and the principal, which is read off the
+raw connection before anything wraps it.
+
+**A native feature sets no bit.** An end whose link has it, and who sees the bit, refuses by name: the two ends
+disagree about what the link is.
+
+**A link that does not form is cut,** with `abort` and never `close`, which could wait for a far end that does not read. That holds
+for a refusal, for the limit, and for a caller that is cancelled. Each refusal has a name:
+
+| What is wrong | What is thrown |
+|---|---|
+| no Hello or no `Open`, by the limit or by the end of the link | `HelloAbsentException`, which says what was waited for |
+| a bad Hello, or this end's own id | as over TCP today |
+| a feature that is needed and not offered, or offered and native here | `LinkFeatureException`, with the feature |
+| the admission says no | `LinkRejectedException` |
+| an `Open` of another length, or with a bad setting | `LinkOpenFormatException` |
 
 **Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
 byte, which says data or goodbye, as `MeshWire` has now. A feature across links may put bytes in front of data,
@@ -94,8 +140,8 @@ WebSocket should have the same fault. That was read and not run.
 
 ### 1. The declaration
 
-`LinkTraits` is built, and *Current design* says what it holds. It gains one field with part 2: `native`, the set
-of features that a transport has by itself.
+`LinkTraits` is built, and *Current design* says what it holds. Its `native` is the set of features that a transport has by
+itself.
 
 - **A fact** concerns one end, and the shared layer cannot supply it. Nothing makes a plain socket encrypted.
 - **A feature** takes both ends, and the shared layer supplies it. `native` is for a transport
@@ -140,45 +186,12 @@ links. Only the mesh sees more than one, so it has to live there.
 
 ### 3. The greeting
 
-Two frames from each end.
-
-```
-Ann                                Bob
- Hello: who I am, what I offer  →
-                                ←  Hello: who I am, what I offer
- Open: I let you in, and my     →
-   settings for what is on
-                                ←  Open
- data                           ↔  data
-```
-
-**`Hello` is the one TCP has, byte for byte** ([`docs/tcp-wire.md`](../tcp-wire.md)). Its 16 flags are the feature
-list. That page already gives the rule: ignore a bit you do not know, and a capability is on only when both
-Hellos carry it. **TCP wire version 1 does not break.** An end that sets a flag sends no data until it has
-read the far Hello.
-
-| Bit | Feature | Its settings in `Open` |
-|---|---|---|
-| `0x0001` | `PACED` | window, 4 bytes, at least 65,536 |
-| `0x0002` | `REPLACEABLE` | nonce, 16 bytes; drop count, 8; highest count heard from you, 8 |
-
-**`Open` is `0x11`, then the settings of each feature that is on, lowest bit first.** The agreed set gives the exact
-length, and any other length ends the link. The version byte that `link-stall.md` gave `Open` goes: a new
-layout is a new bit. With no feature on, there is no `Open`, and each body is one message as over TCP today.
-
-**`Open` keeps its meaning:** "I have let you in, and I read this link." The greeting takes the `LinkAdmission` that
-decides, and between two peers, taking the link is letting it in. A link is used once both `Open`s are
-through. One limit of 10 s covers it all, in place of `handshakeTimeout` and the planned `helloBound`. What
-comes out is a `FormedLink`: the far id, the agreed set with both ends' settings, and the principal. Today a cast on the raw
-connection finds the principal, and a wrapper can hide it.
+Built, but for the seams that use it: see *One greeting* above.
 
 **What a seam needs.** A two-peer link needs nothing: it offers `PACED` and runs without. A mesh needs these two, and
 refuses by name a Hello without one that its own link does not have natively. It needs no later one. So **one mesh runs links with different agreed
 sets,** and the code for "this link lacks it" stays until the floor is raised. An app may ask for more,
 since somebody in the middle of a plain socket can clear a flag.
-
-**A native feature sets no bit.** An end whose link has it, and who sees the bit, refuses by name: the two ends
-disagree about what the link is.
 
 **What it replaces, and what each move breaks:**
 

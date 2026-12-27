@@ -1,0 +1,229 @@
+package us.tractat.kuilt.core.fabric
+
+import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.core.PrincipalAttested
+import kotlin.coroutines.CoroutineContext
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * What one end wants of its links.
+ *
+ * @property offers the features it says it can do, less those its transport has by itself.
+ * @property needs those it turns a peer away for lacking. Each has to be offered too, or no link could have it.
+ * @property window how much it takes in on one link before the far end has to wait.
+ * @property stallBound how long a far end that takes nothing is waited for, once the link is formed.
+ * @property greetingBound how long the whole greeting may take, this end's own [LinkAdmission] included.
+ */
+internal class LinkSettings(
+    val offers: Set<LinkFeature>,
+    val needs: Set<LinkFeature>,
+    val window: LinkWindow = LinkWindow.DEFAULT,
+    val stallBound: Duration = 10.seconds,
+    val greetingBound: Duration = 10.seconds,
+) {
+    init {
+        require(offers.containsAll(needs)) { "a feature that is needed has to be offered: ${needs - offers}" }
+        require(stallBound.isPositive() && greetingBound.isPositive()) { "a limit has to be longer than nothing" }
+    }
+}
+
+/** What a seam remembers of its peers, for [Replaceable] to tell the far end. */
+internal interface LinkMemory {
+    /** How many times the seam has dropped a peer, whoever it was. */
+    val drops: Long
+
+    /** The highest [drops] that [peer] has told this seam, or 0. */
+    fun heardFrom(peer: PeerId): Long
+
+    /** For a seam of one link, which never drops a peer and goes on. */
+    object None : LinkMemory {
+        override val drops: Long get() = 0
+        override fun heardFrom(peer: PeerId): Long = 0
+    }
+}
+
+/** What the two ends said about one feature that is on. */
+internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
+
+/**
+ * A link that is ready for use: who is at the far end, and what the two ends agreed on.
+ *
+ * Only [greet] makes one, so there is one greeting for a link. [ungreeted] is the one way round it.
+ *
+ * @property connection the link with every agreed feature on it. It carries what the seam above sends.
+ * @property agreed the features that both ends offered, with what each said.
+ * @property principal who the transport says is at the far end, where it says so. It is read off the raw link, so no
+ *   wrapper can hide it.
+ * @property lost completes when a feature finds that the link is lost. The app may have stopped reading by then, and
+ *   nothing else would say so.
+ */
+internal class FormedLink private constructor(
+    val connection: Connection,
+    val remoteId: PeerId,
+    val agreed: Map<LinkFeature, BothEnds>,
+    val principal: Principal?,
+    val lost: Deferred<LinkLoss>,
+) {
+    companion object {
+        /** A link with no greeting and so with no feature: for tests, and for a fabric that knows both ids already. */
+        fun ungreeted(conn: Connection, remoteId: PeerId): FormedLink =
+            FormedLink(conn, remoteId, emptyMap(), conn.attested(), CompletableDeferred())
+
+        /**
+         * Open [conn] with the far end. Each end says who it is and what it offers ([Hello]), and then, if any
+         * feature is on, that it has let the other in and reads the link (`Open`). It returns once both are through.
+         *
+         * **Every exit without a link cuts [conn]**, cancellation included, with [Connection.abort]: a far end that
+         * does not read could hold up a close.
+         *
+         * @param admission decides whether the far end is let in, before this end's `Open`. The far end waits.
+         * @param random draws the link's nonce.
+         * @throws HelloFormatException for a far end that says no Hello, a bad one, or nothing within the limit.
+         * @throws HelloSelfConnectionException for a far end with this end's own id.
+         * @throws LinkFeatureException for a far end that lacks a feature this end needs, or that offers to share one
+         *   this end's transport has by itself.
+         * @throws LinkRejectedException for a far end that [admission] turns away.
+         * @throws LinkOpenFormatException for a bad `Open`.
+         */
+        suspend fun greet(
+            conn: Connection,
+            selfId: PeerId,
+            settings: LinkSettings,
+            memory: LinkMemory,
+            admission: LinkAdmission,
+            dispatcher: CoroutineContext,
+            random: Random = Random.Default,
+        ): FormedLink {
+            // Read now and not when `Open` is written. A count that rose in between could rank this link above a
+            // newer one.
+            val drops = memory.drops
+            val single = conn.singleCollection(dispatcher)
+            val greeting = Greeting(single, selfId, settings, conn.attested(), admission) { remoteId ->
+                val nonce = random.nextBytes(ReplaceableSettings.NONCE_BYTES)
+                OwnEnd(settings.window, ReplaceableSettings(nonce, drops, memory.heardFrom(remoteId)))
+            }
+            try {
+                val greeted = greeting.runWithin(settings.greetingBound)
+                // Nothing suspends from here on, so nobody can be cancelled with the wrappers half made.
+                val lost = CompletableDeferred<LinkLoss>()
+                val run = LinkRun(dispatcher, settings.stallBound) { lost.complete(it) }
+                val featured = greeted.agreed.entries.fold(single) { link, (feature, said) ->
+                    when (feature) {
+                        is OnOneLink -> feature.over(link, said.mine, said.theirs, run)
+                        is AcrossLinks -> link
+                    }
+                }
+                return FormedLink(featured, greeted.remoteId, greeted.agreed, conn.attested(), lost)
+            } catch (failure: Throwable) {
+                single.cut()
+                throw failure
+            }
+        }
+    }
+}
+
+private fun Connection.attested(): Principal? = (this as? PrincipalAttested)?.principal
+
+/** What the two ends have said, before any feature is put on the link. [agreed] is in the order of `Open`. */
+private class Greeted(val remoteId: PeerId, val agreed: Map<LinkFeature, BothEnds>)
+
+/** One end's half of one greeting. */
+private class Greeting(
+    private val link: Connection,
+    private val selfId: PeerId,
+    private val settings: LinkSettings,
+    private val principal: Principal?,
+    private val admission: LinkAdmission,
+    private val ownEnd: (remoteId: PeerId) -> OwnEnd,
+) {
+    private val native = link.traits.native
+
+    /** What is waited for, for whoever reads that the time ran out. */
+    private val waitingFor = atomic("the transport to take this end's Hello")
+
+    /**
+     * [exchange], for no longer than [limit].
+     *
+     * In a coroutine of its own. A TCP write that waits for a peer that does not read hears no cancellation, only a
+     * cut of the socket. So the link is cut first and the coroutine waited for second. What the cut makes that write
+     * throw is no news, so the scope is a supervisor's.
+     */
+    suspend fun runWithin(limit: Duration): Greeted = supervisorScope {
+        val exchange = async { exchange() }
+        try {
+            withTimeoutOrNull(limit) { exchange.await() }
+                ?: throw HelloAbsentException("the greeting did not end within $limit: it waited for ${waitingFor.value}").also {
+                    exchange.cancel()
+                }
+        } catch (failure: Throwable) {
+            link.cut()
+            throw failure
+        }
+    }
+
+    private suspend fun exchange(): Greeted {
+        val mine = LinkHello(selfId, settings.offers - native)
+        link.send(Hello.encode(mine))
+        waitingFor.value = "the far end's Hello"
+        val theirs = Hello.read(link.incoming.firstOrNull() ?: throw HelloAbsentException())
+        val agreed = AgreedFeatures(mine, theirs)
+        refuse(theirs, agreed)
+        waitingFor.value = "this end to decide whether to let ${theirs.peerId} in"
+        if (!admission.admit(principal, theirs.peerId)) {
+            throw LinkRejectedException(theirs.peerId, attested = principal != null)
+        }
+        return Greeted(theirs.peerId, open(theirs.peerId, agreed))
+    }
+
+    private fun refuse(theirs: LinkHello, agreed: AgreedFeatures) {
+        if (theirs.peerId == selfId) throw HelloSelfConnectionException(selfId)
+        linkFeatures.forEach { feature ->
+            if (feature in native && theirs.offers(feature)) {
+                throw LinkFeatureException(feature, "${theirs.peerId} offers to share $feature, which this end's transport says it has by itself")
+            }
+            if (feature in settings.needs && feature !in native && feature !in agreed.features) {
+                throw LinkFeatureException(feature, "${theirs.peerId} does not offer $feature, which this end needs")
+            }
+        }
+    }
+
+    /** Swap the `Open`s, if any feature is on. */
+    private suspend fun open(remoteId: PeerId, agreed: AgreedFeatures): Map<LinkFeature, BothEnds> {
+        val ours = agreed.open(ownEnd(remoteId)) ?: return emptyMap()
+        waitingFor.value = "the transport to take this end's Open"
+        link.send(ours)
+        waitingFor.value = "$remoteId to let this end in"
+        val theirs = agreed.read(
+            link.incoming.firstOrNull() ?: throw HelloAbsentException("$remoteId closed the link and did not let this end in"),
+        )
+        val mine = agreed.read(ours)
+        return agreed.features.associateWith { BothEnds(mine.getValue(it), theirs.getValue(it)) }
+    }
+}
+
+/**
+ * Cut a link that will not be used. Shielded, since the reason may be a cancellation. So a cancellation in here is one
+ * that the link's own abort made up, and it must not hide the reason either.
+ */
+private suspend fun Connection.cut() = withContext(NonCancellable) {
+    try {
+        abort()
+    } catch (_: Throwable) {
+        // The link is given up whether or not its transport manages to say so.
+    }
+}
+
+/** The two ends do not agree on [feature], and this end will not do without that. It costs the link. */
+internal class LinkFeatureException(val feature: LinkFeature, message: String) : IllegalStateException(message)

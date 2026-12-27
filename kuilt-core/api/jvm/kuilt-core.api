@@ -922,7 +922,6 @@ public final class us/tractat/kuilt/core/fabric/Hello {
 }
 
 public final class us/tractat/kuilt/core/fabric/HelloAbsentException : us/tractat/kuilt/core/fabric/HelloFormatException {
-	public fun <init> ()V
 }
 
 public final class us/tractat/kuilt/core/fabric/HelloBadMagicException : us/tractat/kuilt/core/fabric/HelloFormatException {
@@ -993,11 +992,12 @@ public final class us/tractat/kuilt/core/fabric/LinkSeamKt {
 }
 
 public final class us/tractat/kuilt/core/fabric/LinkTraits {
-	public fun <init> (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;)V
-	public final fun copy (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;)Lus/tractat/kuilt/core/fabric/LinkTraits;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/LinkTraits;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/LinkTraits;
+	public fun <init> (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;Ljava/util/Set;)V
+	public final fun copy (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;Ljava/util/Set;)Lus/tractat/kuilt/core/fabric/LinkTraits;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/LinkTraits;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;Ljava/util/Set;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/LinkTraits;
 	public final fun getEncrypted ()Lus/tractat/kuilt/core/fabric/Claim;
 	public final fun getFlush ()Lus/tractat/kuilt/core/fabric/Flush;
+	public final fun getNative ()Ljava/util/Set;
 	public final fun getPath ()Lus/tractat/kuilt/core/fabric/Path;
 	public final fun getReceives ()Lus/tractat/kuilt/core/fabric/FrameLimit;
 	public final fun getSends ()Lus/tractat/kuilt/core/fabric/FrameLimit;

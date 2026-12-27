@@ -212,8 +212,14 @@ public class HelloEmptyIdException : HelloFormatException("malformed Hello: the 
 public class HelloInvalidUtf8Exception(cause: Throwable) :
     HelloFormatException("malformed Hello: the PeerId is not valid UTF-8", cause)
 
-/** The link ended before the remote sent any frame, so there was no hello to read. */
-public class HelloAbsentException : HelloFormatException("the link closed before the remote sent its Hello")
+/**
+ * The remote did not say its part of the greeting: the link ended first, or the time for it ran out. The message says
+ * which, and what was still missing.
+ */
+public class HelloAbsentException internal constructor(message: String) : HelloFormatException(message) {
+    /** The link ended before the remote sent any frame, so there was no hello to read. */
+    public constructor() : this("the link closed before the remote sent its Hello")
+}
 
 /**
  * The remote's hello claims this peer's own id — typically a peer that dialed its own advertised

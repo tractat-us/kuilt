@@ -80,6 +80,7 @@ private class FramedConnection(
             if (closed) FlushOutcome.Failed(IOException("the stream is closed")) else FlushOutcome.Drained
         },
         path = Path.No("a stream says nothing about the network under it"),
+        native = emptySet(),
     )
 
     override suspend fun send(frame: ByteArray) {

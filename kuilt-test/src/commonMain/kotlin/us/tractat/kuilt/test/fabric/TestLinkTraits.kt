@@ -3,6 +3,7 @@ package us.tractat.kuilt.test.fabric
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Flush
 import us.tractat.kuilt.core.fabric.FrameLimit
+import us.tractat.kuilt.core.fabric.LinkFeature
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Path
 
@@ -17,7 +18,8 @@ public fun testLinkTraits(
     encrypted: Claim = Claim.No(REASON),
     flush: Flush = Flush.No(REASON),
     path: Path = Path.No(REASON),
-): LinkTraits = LinkTraits(sends, receives, encrypted, flush, path)
+    native: Set<LinkFeature> = emptySet(),
+): LinkTraits = LinkTraits(sends, receives, encrypted, flush, path, native)
 
 private const val REASON = "a test link, and the test does not say"
 
