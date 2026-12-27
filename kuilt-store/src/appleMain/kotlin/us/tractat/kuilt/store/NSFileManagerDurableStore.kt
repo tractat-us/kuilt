@@ -14,6 +14,9 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import kotlinx.atomicfu.locks.ReentrantLock
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 import platform.Foundation.NSError
 import platform.Foundation.NSFileManager
 import platform.posix.EFBIG
@@ -54,7 +57,8 @@ import platform.posix.unlink
  *
  * The destination path therefore always names *some* complete record: the previous
  * one until the rename commits, the new one after. A crash before step 3 leaves
- * only the `.tmp` file, which nothing reads; a write or rename that fails unlinks it.
+ * only the `.tmp` file, which nothing reads; a write or rename that fails unlinks it, and
+ * so does a [delete] of the key.
  *
  * ## What survives what
  *
@@ -147,9 +151,16 @@ import platform.posix.unlink
  * ## Thread safety
  *
  * `NSFileManager.defaultManager` operations are documented thread-safe on Apple
- * platforms, and every other path holds nothing outside its own call — each read
- * and write opens its own descriptor, and `errno` is per-thread. No additional
- * locking is needed.
+ * platforms, each read and write opens its own descriptor, and `errno` is
+ * per-thread. A key's temp file is the one thing two calls share, so [write] and
+ * [delete] hold a lock on the entry's path for the whole call: a [delete] that took
+ * the temp file between a write's flush and its rename would fail that write
+ * (#3873). [read] needs no lock, since the rename is atomic.
+ *
+ * The lock is shared by every store in this process that names the directory by the
+ * same path. A store in another process, or one that reaches the directory through a
+ * symbolic link, is not held by it, so a [delete] there can make a [write] here
+ * throw.
  *
  * Every method **throws [IllegalArgumentException] if the key's name is not
  * well-formed text** — an unpaired surrogate has no UTF-8 encoding and so no
@@ -161,8 +172,15 @@ import platform.posix.unlink
  *
  * @param directory Absolute path to the directory where files are stored.
  *   A trailing slash is accepted; the implementation normalises it.
+ * @param beforeRename called by each [write] once its temp file is flushed and before it is renamed,
+ *   under the entry's lock: a test's way into that window.
  */
-public class NSFileManagerDurableStore(private val directory: String) : DurableStore {
+public class NSFileManagerDurableStore internal constructor(
+    private val directory: String,
+    private val beforeRename: () -> Unit,
+) : DurableStore {
+
+    public constructor(directory: String) : this(directory, beforeRename = {})
 
     /**
      * The bytes under [key], or `null` when **its file does not exist** — `open(2)` failing with
@@ -194,9 +212,13 @@ public class NSFileManagerDurableStore(private val directory: String) : DurableS
     }
 
     override suspend fun write(key: StoreKey, bytes: ByteArray) {
-        val directoryError = ensureDirectoryExists()
         val dest = filePath(key)
-        val tmp = "$dest.tmp"
+        lockFor(dest).withLock { writeAtomically(key, dest, bytes) }
+    }
+
+    private fun writeAtomically(key: StoreKey, dest: String, bytes: ByteArray) {
+        val directoryError = ensureDirectoryExists()
+        val tmp = tempPath(dest)
         memScoped {
             // Steps 1 and 2: write the temp file through a POSIX descriptor and flush it to
             // stable storage BEFORE the rename can publish it (#2141). Nothing here suspends,
@@ -219,6 +241,7 @@ public class NSFileManagerDurableStore(private val directory: String) : DurableS
             // it, and that unlink lost every committed record whenever the move
             // then failed (#2120). On failure the destination is untouched and the
             // temp file is unlinked.
+            beforeRename()
             if (rename(tmp, dest) != 0) {
                 val code = errno
                 unlink(tmp)
@@ -234,7 +257,7 @@ public class NSFileManagerDurableStore(private val directory: String) : DurableS
     }
 
     /**
-     * Unlink [key]'s file. A file that is not there (`ENOENT`) is the contract's no-op; any other
+     * Unlink [key]'s file, and the temp file a crash may have left beside it. A file that is not there (`ENOENT`) is the contract's no-op; any other
      * failure throws [IllegalStateException] naming the `errno`.
      *
      * This used to be `removeItemAtPath(…, error = null)`, which threw nothing away but the reason:
@@ -245,6 +268,13 @@ public class NSFileManagerDurableStore(private val directory: String) : DurableS
      */
     override suspend fun delete(key: StoreKey) {
         val path = filePath(key)
+        lockFor(path).withLock {
+            unlinkIfThere(key, path)
+            unlinkIfThere(key, tempPath(path))
+        }
+    }
+
+    private fun unlinkIfThere(key: StoreKey, path: String) {
         if (unlink(path) == 0) return
         val code = errno
         if (code == ENOENT) return
@@ -260,6 +290,9 @@ public class NSFileManagerDurableStore(private val directory: String) : DurableS
 
     private fun filePath(key: StoreKey): String =
         normalizedDirectory() + key.filename
+
+    /** The file a [write] of the entry at [path] stages its bytes in, beside it. */
+    private fun tempPath(path: String): String = "$path.tmp"
 
     private fun normalizedDirectory(): String =
         if (directory.endsWith("/")) directory else "$directory/"
@@ -301,6 +334,15 @@ private fun NSError?.describe(): String =
     } else {
         "NSError(domain=$domain, code=$code, desc=${localizedDescription})"
     }
+
+/**
+ * The lock [NSFileManagerDurableStore] holds while it writes or deletes the entry at [path], the same
+ * one for every store in this process. A fixed set shared out by hash rather than one per path, so a
+ * caller with ever-new keys grows nothing; two paths that share a lock only wait for each other.
+ */
+private fun lockFor(path: String): ReentrantLock = ENTRY_LOCKS[path.hashCode().mod(ENTRY_LOCKS.size)]
+
+private val ENTRY_LOCKS: List<ReentrantLock> = List(64) { reentrantLock() }
 
 /** The system call that failed while writing a temp file, and the `errno` it left. */
 private class PosixFailure(val step: String, val errno: Int)

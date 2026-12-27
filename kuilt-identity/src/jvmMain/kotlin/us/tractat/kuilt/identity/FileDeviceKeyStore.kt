@@ -150,7 +150,7 @@ public class FileDeviceKeyStore internal constructor(
 
     /**
      * Under the lock: rewrites the grants record to the passes [keep] keeps, or deletes it when none is
-     * kept, and deletes the temporary copy a crash in its write can leave; then deletes every persona key
+     * kept, which takes the temporary copy a crash in its write can leave with it; then deletes every persona key
      * file not kept with any temporary file a crash left for one, each under its handle's lock, then
      * every refused key set aside and every temporary key file a crash left, then `device-key.jwk`, and
      * forces the directory; then drops the key this store read. A refused key is a key too, and would tie
@@ -164,7 +164,6 @@ public class FileDeviceKeyStore internal constructor(
         exclusively {
             val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
             if (kept.isEmpty) grantStore.delete(GRANTS) else grantStore.write(GRANTS, kept.encode())
-            Files.deleteIfExists(directory.resolve(GRANTS_TEMP_FILE))
             personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
             Files.newDirectoryStream(directory, "$KEY_FILE.*").use { leftovers -> leftovers.forEach(Files::deleteIfExists) }
             Files.deleteIfExists(keyFile)
@@ -328,12 +327,6 @@ public class FileDeviceKeyStore internal constructor(
 
         /** The [StoreKey] the grants record is kept under. */
         val GRANTS: StoreKey = StoreKey("grants")
-
-        /**
-         * Where [FileChannelDurableStore] writes the grants record before renaming it into place: a crash
-         * between the two leaves grants here, so a forget deletes it too.
-         */
-        const val GRANTS_TEMP_FILE: String = "grants.tmp"
 
         private val ON_WINDOWS = System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true)
 
