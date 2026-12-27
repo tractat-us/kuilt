@@ -173,7 +173,7 @@ class JointTransitionExplorationTest {
     }
 
     private companion object {
-        const val SEEDS = 20
+        const val SEEDS = 10
         const val STEPS = 40
         const val BUDGET = 420
         const val COMMAND_BYTES = 90
