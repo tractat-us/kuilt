@@ -168,6 +168,42 @@ class MacosFileDeviceKeyStoreTest {
         )
     }
 
+    /**
+     * A forget leaves only the lock file: no key, no refused key set aside, no temporary key or grants
+     * file a crash left. Each of those holds the old key or a grant naming it. The leftovers are planted
+     * by hand and the precondition asserts they were there. `grants.tmp` is the grants store's own name
+     * for its temporary file, written out here so a store that renames it reds this test. The iOS store
+     * erases its grants through the same code.
+     */
+    @Test
+    fun forgetLeavesOnlyTheLockFile() = runTest {
+        val directory = freshDirectory("kuilt-device-key")
+        val store = fileDeviceKeyStore(directory) {}
+        val me = store.deviceKey().id
+        store.keepGrant(Grant.issue(DeviceKey.generate(), me, GrantScope.AnyRoomOfIssuer, issuedAt = 1_000, notAfter = 2_000))
+        val planted = listOf("device-key.jwk.refused-1", "device-key.jwk.Ab12Cd.tmp", "grants.tmp")
+        planted.forEach { writeFile("$directory/$it", byteArrayOf(1, 2, 3)) }
+        val before = filesIn(directory)
+
+        store.forget()
+
+        val after = filesIn(directory)
+        assertAll(
+            {
+                assertEquals(
+                    setOf(FileKeyMedium.KEY_FILE, FileKeyMedium.LOCK_FILE, "grants") + planted,
+                    before,
+                    "precondition: the key, the grants and every leftover were there",
+                )
+            },
+            { assertEquals(setOf(FileKeyMedium.LOCK_FILE), after, "only the lock file is left") },
+        )
+    }
+
+    private fun filesIn(directory: String): Set<String> =
+        checkNotNull(NSFileManager.defaultManager.contentsOfDirectoryAtPath(directory, error = null)) { "rig: could not list $directory" }
+            .map { it as String }
+            .toSet()
 
     private fun modeOf(path: String): Int = memScoped {
         val info = alloc<stat>()

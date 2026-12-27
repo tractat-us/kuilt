@@ -78,7 +78,12 @@ public interface DurableStore {
     public suspend fun write(key: StoreKey, bytes: ByteArray)
 
     /**
-     * Remove the entry for [key]. No-op if the key is absent.
+     * Remove the entry for [key], with anything a [write] of it that was cut short left on the medium.
+     * No-op if there is neither.
+     *
+     * A caller that deletes an entry to erase it need not look for temporary files: a store that stages
+     * a write in one removes it here, since only the store knows its name. Whether a delete that
+     * returned survives a power cut is each store's to say; not every one makes it do so.
      *
      * A delete the medium refuses throws an [Exception]; it does not return as the absent case
      * does, or the caller would believe the entry gone while it is still there.

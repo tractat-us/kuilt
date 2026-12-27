@@ -1,11 +1,21 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(
+    kotlinx.cinterop.ExperimentalForeignApi::class,
+    kotlinx.coroutines.ExperimentalCoroutinesApi::class,
+    kotlinx.coroutines.DelicateCoroutinesApi::class,
+)
 
 package us.tractat.kuilt.store
 
 import kotlinx.cinterop.convert
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.newSingleThreadContext
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import platform.Foundation.NSFileManager
 import platform.posix.X_OK
 import platform.posix.access
@@ -14,14 +24,18 @@ import us.tractat.kuilt.conformance.DurableStoreConformanceSuite
 import us.tractat.kuilt.conformance.DurableStoreFilenameConformanceSuite
 import us.tractat.kuilt.conformance.MediumFault
 import us.tractat.kuilt.conformance.RestartFixture
+import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Verifies [NSFileManagerDurableStore] satisfies the whole [DurableStoreConformanceSuite], and keeps
@@ -222,6 +236,52 @@ class NSFileManagerDurableStoreTest : DurableStoreConformanceSuite() {
     }
 
     /**
+     * A delete arriving between a write's flush and its rename waits for the write, so it never takes
+     * the temp file the rename is about to move (#3873). The delete starts inside that window, on a
+     * thread of its own, and through a second store over the directory, as an app that opens two would.
+     *
+     * Kotlin/Native cannot say that a thread is blocked, so the window stays open for up to
+     * [DELETE_WINDOW] or until the delete returns. A delete that does not wait returns in far less, so
+     * a missing lock fails here. A machine too loaded to run the delete in time could pass wrongly, and
+     * never fail wrongly.
+     */
+    @Test
+    fun aDeleteOfAKeyBeingWrittenWaitsForTheWrite() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val dir = freshTempDir()
+        val key = StoreKey("grants")
+        val second = NSFileManagerDurableStore(dir)
+        newSingleThreadContext("deleter").use { thread ->
+            RealThreadTestScope(thread).use { scope ->
+                val started = CompletableDeferred<Unit>()
+                var deleter: Job? = null
+                var returnedInTheWindow: Boolean? = null
+                val store = NSFileManagerDurableStore(dir, beforeRename = {
+                    val job = scope.launch {
+                        started.complete(Unit)
+                        second.delete(key)
+                    }
+                    deleter = job
+                    returnedInTheWindow = runBlocking {
+                        started.await()
+                        withTimeoutOrNull(DELETE_WINDOW) { job.join() } != null
+                    }
+                })
+
+                val failure = store.writeFailure(key, byteArrayOf(1))
+                deleter?.join()
+
+                val after = store.read(key)
+                assertAll(
+                    { assertEquals(false, returnedInTheWindow, "the delete waits while the write is under way") },
+                    { assertNull(failure, "the write commits") },
+                    { assertNull(after, "and the delete then removes what it wrote") },
+                    { scope.assertNoneEscaped() },
+                )
+            }
+        }
+    }
+
+    /**
      * A write that cannot even create its temp file leaves nothing behind and still throws the same
      * [IllegalStateException] (#2141).
      *
@@ -248,6 +308,9 @@ class NSFileManagerDurableStoreTest : DurableStoreConformanceSuite() {
         }
     }
 }
+
+/** How long a write is held open for a delete that should be waiting for it. */
+private val DELETE_WINDOW = 200.milliseconds
 
 /** `r-x------`: the owner may list and traverse the directory but not create entries in it. */
 private const val READ_AND_TRAVERSE_ONLY = 0x140

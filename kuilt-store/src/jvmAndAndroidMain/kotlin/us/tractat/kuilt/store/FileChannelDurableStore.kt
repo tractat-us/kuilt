@@ -17,15 +17,17 @@ import java.nio.file.NoSuchFileException
  *    `AtomicMoveNotSupportedException`, and so does [write]: there is no copying fallback.
  * 3. Force the directory, so the rename itself is on the device before [write] returns.
  *
- * [delete] removes the file with `Files.deleteIfExists` (a file that is present and cannot be
- * removed throws) and then forces the directory the same way. Creating [dir] forces each newly
+ * [delete] removes the file, and the `.tmp` file a crash may have left beside it, with
+ * `Files.deleteIfExists` (a file that is present and cannot be removed throws) and then forces the
+ * directory the same way. Creating [dir] forces each newly
  * created directory's parent, outermost first, so a store whose directory did not exist yet cannot
  * lose that directory, and everything in it, to a power cut after its first [write] returns.
  *
  * ## What survives what
  *
  * **Process** death cannot lose a committed record: the kernel's buffer cache outlives the process.
- * A crash before step 2 completes leaves only the `.tmp` file, which nothing reads. The destination
+ * A crash before step 2 completes leaves only the `.tmp` file, which nothing reads, and which the
+ * next [write] or [delete] of that key replaces or removes. The destination
  * always names *some* complete record: the previous one until the rename, the new one after.
  *
  * **Power loss on Linux, macOS and Android:** once [write] returns, the new record is the one that
@@ -55,7 +57,9 @@ import java.nio.file.NoSuchFileException
  * Thread-safe: each call acquires a per-key lock via `synchronized` on a
  * canonical key string — `read` and `write` for different keys never block each
  * other. An explicit per-key lock is used (not `limitedParallelism(1)` —
- * confinement-as-mutex is banned by kuilt policy).
+ * confinement-as-mutex is banned by kuilt policy). The lock is this process's alone. When another
+ * process deletes a key this one is writing, it can take the temp file before the rename, and then
+ * the [write] throws; the record is never torn.
  *
  * Needs Android API 26. Core-library desugaring of `java.nio.file` is **not** supported: its
  * provider cannot open a directory as a channel, and its move and delete ignore the
@@ -109,6 +113,7 @@ public class FileChannelDurableStore internal constructor(
         val file = fileFor(key)
         synchronized(lockFor(key)) {
             fs.deleteIfExists(file)
+            fs.deleteIfExists(tmpFileFor(key))
             // Even when nothing was there: an earlier delete may have unlinked and then failed to
             // sync, and this call returning promises that the absence is durable.
             directorySync.after(fs, dir)

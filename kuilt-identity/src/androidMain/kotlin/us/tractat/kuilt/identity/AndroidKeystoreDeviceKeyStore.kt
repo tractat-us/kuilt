@@ -213,7 +213,7 @@ internal class AndroidKeystoreDeviceKeyStore(
 
     /**
      * Under both locks: rewrites the grants record to the passes [keep] keeps, or deletes it when none is
-     * kept, and deletes the temporary copy a crash in its write can leave; then erases every persona key
+     * kept, which takes the temporary copy a crash in its write can leave with it; then erases every persona key
      * not kept ([AndroidKeystorePersonaKeys.forgetEveryPersonaKey]: every head file, marker and Keystore
      * alias a persona key was made under), then the failing-since time and the marker an earlier kuilt
      * wrote ([LEGACY_KEY_MADE]), then the Keystore entry; then drops the key this store read.
@@ -227,7 +227,6 @@ internal class AndroidKeystoreDeviceKeyStore(
         exclusively {
             val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
             if (kept.isEmpty) store.delete(GRANTS) else store.write(GRANTS, kept.encode())
-            File(directory, GRANTS_TEMP_FILE).let { temp -> check(!temp.exists() || temp.delete()) { "kuilt-identity: could not delete $temp" } }
             personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
             store.delete(FAILING_SINCE)
             store.delete(LEGACY_KEY_MADE)
@@ -434,12 +433,6 @@ internal class AndroidKeystoreDeviceKeyStore(
 
         /** The [StoreKey] the grants record is kept under. */
         val GRANTS: StoreKey = StoreKey("grants")
-
-        /**
-         * Where [FileChannelDurableStore] writes the grants record before renaming it into place: a crash
-         * between the two leaves grants here, so a forget deletes it too.
-         */
-        const val GRANTS_TEMP_FILE: String = "grants.tmp"
 
         /** The [StoreKey] of the start of the current run of failures, 8 bytes of epoch milliseconds. */
         val FAILING_SINCE: StoreKey = StoreKey("keystore-failing-since")

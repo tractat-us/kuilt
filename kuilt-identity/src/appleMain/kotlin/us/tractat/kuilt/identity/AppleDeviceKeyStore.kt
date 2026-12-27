@@ -7,7 +7,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
-import platform.posix.ENOENT
 import platform.posix.F_FULLFSYNC
 import platform.posix.O_CLOEXEC
 import platform.posix.O_RDONLY
@@ -16,7 +15,6 @@ import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.fsync
 import platform.posix.open
-import platform.posix.unlink
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 
@@ -61,7 +59,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.AppleDevice
  *
  * Safe under a multi-threaded dispatcher. Medium and file I/O run on the caller's dispatcher.
  *
- * @param grantsDirectory the directory [grantStore] writes in, where a crash can leave its temporary copy.
+ * @param grantsDirectory the directory [grantStore] writes in, which a [forget] flushes.
  * @param mediumId names the medium for the in-process mutex: two stores with one id take turns.
  * @param beforeKeyIsMade called each time this store is about to make a key, and at no other time:
  *   the conformance suite's gate.
@@ -95,8 +93,8 @@ internal class AppleDeviceKeyStore(
     override suspend fun grants(): List<Grant> = exclusively { readGrants().grants }
 
     /**
-     * Rewrites the grants record to the passes [keep] keeps, or deletes it when none is kept, deletes the
-     * temporary copy a crash in its write can leave, flushes the grants directory, erases every persona
+     * Rewrites the grants record to the passes [keep] keeps, or deletes it when none is kept, which takes
+     * the temporary copy a crash in its write can leave with it, flushes the grants directory, erases every persona
      * key not kept ([PersonaKeyRecords.forgetEveryPersonaKey], each under its handle's lock), then erases
      * the key and whatever the medium set aside ([KeyMedium.erase]); then drops the key this store read.
      * Which passes name the device key is read from the medium afresh: a key that fails its read-back
@@ -111,11 +109,6 @@ internal class AppleDeviceKeyStore(
     override suspend fun forget(keep: Set<KeptPersona>): Unit = exclusively {
         val kept = if (keep.isEmpty()) StoredGrants.EMPTY else readGrants().keptThrough(keep, erasedKey())
         if (kept.isEmpty) grantStore.delete(GRANTS) else grantStore.write(GRANTS, kept.encode())
-        val temp = "$grantsDirectory/$GRANTS_TEMP_FILE"
-        if (unlink(temp) != 0) {
-            val code = errno
-            check(code == ENOENT) { "kuilt-identity: could not delete $temp (errno=$code)" }
-        }
         flushDirectory(grantsDirectory)
         personaKeys.forgetEveryPersonaKey(keep.flatMap { it.handles }.toSet())
         medium.erase()
@@ -204,12 +197,6 @@ internal class AppleDeviceKeyStore(
     internal companion object {
         /** The [StoreKey] the grants record is kept under. */
         val GRANTS: StoreKey = StoreKey("grants")
-
-        /**
-         * Where the grants store writes the grants record before renaming it into place: a crash between
-         * the two leaves grants here, so a forget deletes it too.
-         */
-        const val GRANTS_TEMP_FILE: String = "grants.tmp"
 
         private val registryLock = reentrantLock()
 

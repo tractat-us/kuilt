@@ -8,13 +8,15 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * The contract every **file-backed** [DurableStore] must satisfy about the filenames it addresses
- * entries by. Subclass and implement [newDirectory], [newStore] and [plantRawFile].
+ * entries by. Subclass and implement [newDirectory], [newStore], [plantRawFile],
+ * [plantInterruptedWrite] and [rawFileNames].
  *
  * ```kotlin
  * class SqliteFileStoreFilenameTest : DurableStoreFilenameConformanceSuite<File>() {
@@ -22,6 +24,9 @@ import kotlin.test.assertTrue
  *     override suspend fun newStore(dir: File): DurableStore = SqliteFileStore(dir)
  *     override fun plantRawFile(dir: File, name: String, bytes: ByteArray) =
  *         File(dir, name).writeBytes(bytes)
+ *     override fun plantInterruptedWrite(dir: File, name: String, bytes: ByteArray) =
+ *         File(dir, "$name.tmp").writeBytes(bytes)
+ *     override fun rawFileNames(dir: File): Set<String> = dir.list().orEmpty().toSet()
  * }
  * ```
  *
@@ -125,7 +130,8 @@ import kotlin.test.assertTrue
  * ## Mutation receipts
  *
  * Measured over `:kuilt-store:jvmTest --tests "*Filename*"` (21 tests: this suite's 7 bound by
- * `FileChannelDurableStoreFilenameTest`, plus `StoreKeyFilenameTest`'s 14 encoder guards), with
+ * `FileChannelDurableStoreFilenameTest`, plus `StoreKeyFilenameTest`'s 14 encoder guards; an eighth,
+ * [aDeletedEntryLeavesNothingOfAnInterruptedWrite], came later and is in the last row alone), with
  * `--no-build-cache`, the results XML deleted before every run and the log grepped for compile
  * errors — a mutation that does not compile leaves Gradle serving the previous run's XML, which
  * reads as a verdict and is stale. Each applied alone and reverted, the revert verified with
@@ -152,6 +158,7 @@ import kotlin.test.assertTrue
  * | **Fixture:** [newDirectory] hands back one directory shared by every property | **nothing.** See below |
  * | **Fixture (positive control):** [newDirectory] hands back a directory a previous run left entries in | [keysThatFoldedOntoOneFilenameAddressDistinctEntries], [keysDifferingOnlyInANonAsciiLetterAddressDistinctEntries], [keysDifferingOnlyInCaseAddressDistinctEntries] and [anEntryNeverLandsOnAnotherEntrysTempSidecar], each on its own freshness precondition, each naming its own key |
  * | **Suite:** flip the measured case-folding branch | [theLegacyOverlapACaseFoldingFilesystemExposesIsExactlyTheDocumentedOne] on **the arm only** — confirming which arm a given box takes rather than leaving it inferred. This row is also what found the precondition bug it now cannot reproduce: written as `caseFolding || …` the guard reported *"read back 102, which is neither planted value"* about a byte that **is** a planted value, because it was guarding the branch with the branch. Re-derived from `probe` it reds one honest assertion instead of two, one of which lied |
+ * | **either backend's `delete`:** leave the temporary file where it is (#3873) | [aDeletedEntryLeavesNothingOfAnInterruptedWrite], both its absence assertions |
  *
  * **The row that reds nothing is the one worth reading.** A fixture handing back one shared
  * directory for every property moves no assertion at all, and the two rows below it are why that is
@@ -232,6 +239,21 @@ public abstract class DurableStoreFilenameConformanceSuite<DIR> {
      *   emit; a subclass must not sanitise, escape or otherwise reinterpret them.
      */
     protected abstract fun plantRawFile(dir: DIR, name: String, bytes: ByteArray)
+
+    /**
+     * Leave in [dir] the file a [DurableStore.write] leaves when the process dies before it commits:
+     * [bytes], in whatever temporary file this backend stages the entry filed under [name] in.
+     *
+     * A hook because only the backend knows that name, and no call sequence on [DurableStore] reaches
+     * the state on every backend: a write that returns has renamed the file, and one that fails may have
+     * removed it. Not nullable for [plantRawFile]'s reason: a backend that stages in no file at all is
+     * one this suite does not describe, and [aDeletedEntryLeavesNothingOfAnInterruptedWrite] fails on
+     * it by name.
+     */
+    protected abstract fun plantInterruptedWrite(dir: DIR, name: String, bytes: ByteArray)
+
+    /** The raw name of every file directly inside [dir], read from the file system and not the store. */
+    protected abstract fun rawFileNames(dir: DIR): Set<String>
 
     // ── A key is stored losslessly: distinct keys are distinct entries (#2506) ───────────────
 
@@ -440,6 +462,49 @@ public abstract class DurableStoreFilenameConformanceSuite<DIR> {
             { assertFreshDirectory(beforeAnything, "x") },
             { assertContentEquals(byteArrayOf(3), first, "key \"x\"") },
             { assertContentEquals(byteArrayOf(2), second, "key \"x.tmp\" survived x's write") },
+        )
+    }
+
+    /**
+     * A delete takes the entry's temporary file with it (#3873).
+     *
+     * A write cut short leaves the bytes it was committing in a file beside the entry. Nothing reads
+     * it, so [DurableStore.read] cannot show it, and a caller that deletes an entry to erase it cannot
+     * know the file is there or what it is called. The store named the file, so its delete removes it:
+     * both beside a committed entry and when the first write of a key is the one cut short.
+     *
+     * The other key is the control: its entry and its own temporary file both stay.
+     */
+    @Test
+    public fun aDeletedEntryLeavesNothingOfAnInterruptedWrite(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val dir = newDirectory()
+        val before = rawFileNames(dir)
+        val store = newStore(dir)
+        store.write(StoreKey("kept"), byteArrayOf(1))
+        plantInterruptedWrite(dir, "kept", byteArrayOf(2))
+        val untouched = rawFileNames(dir)
+
+        store.write(StoreKey("committed"), byteArrayOf(3))
+        val committedAlone = rawFileNames(dir)
+        plantInterruptedWrite(dir, "committed", byteArrayOf(4))
+        val committedWithLeftover = rawFileNames(dir)
+        store.delete(StoreKey("committed"))
+        val afterCommitted = rawFileNames(dir)
+
+        plantInterruptedWrite(dir, "never", byteArrayOf(5))
+        val leftoverAlone = rawFileNames(dir)
+        store.delete(StoreKey("never"))
+        val afterNever = rawFileNames(dir)
+
+        val kept = newStore(dir).read(StoreKey("kept"))
+        assertAll(
+            { assertEquals(emptySet(), before, "PRECONDITION: newDirectory() must return an EMPTY directory") },
+            { assertEquals(2, untouched.size, "PRECONDITION: an entry and its leftover are two files: $untouched") },
+            { assertEquals(committedAlone.size + 1, committedWithLeftover.size, "PRECONDITION: plantInterruptedWrite left a file") },
+            { assertEquals(afterCommitted.size + 1, leftoverAlone.size, "PRECONDITION: and one for a key never committed") },
+            { assertEquals(untouched, afterCommitted, "deleting a committed entry removes its file and the leftover, and nothing else") },
+            { assertEquals(untouched, afterNever, "deleting a key with no entry removes the leftover") },
+            { assertContentEquals(byteArrayOf(1), kept, "the other key's entry") },
         )
     }
 

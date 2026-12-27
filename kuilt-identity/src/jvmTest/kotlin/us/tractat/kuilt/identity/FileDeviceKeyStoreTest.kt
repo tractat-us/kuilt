@@ -268,7 +268,8 @@ class FileDeviceKeyStoreTest {
     /**
      * A forget leaves only the lock file: no key, no refused key set aside, no temporary key or grants
      * file a crash left. Each of those holds the old key or a grant naming it. The leftovers are planted
-     * by hand and the precondition asserts they were there.
+     * by hand and the precondition asserts they were there. `grants.tmp` is the grants store's own
+     * name for its temporary file, written out here so a store that renames it reds this test.
      */
     @Test
     fun forgetLeavesOnlyTheLockFile() = runTest {
@@ -277,7 +278,7 @@ class FileDeviceKeyStoreTest {
         val me = store.deviceKey().id
         val host = DeviceKey.generate()
         store.keepGrant(Grant.issue(host, me, GrantScope.AnyRoomOfIssuer, issuedAt = 1_000, notAfter = 2_000))
-        val planted = listOf("device-key.jwk.refused-1", "device-key.jwk.1234.tmp", FileDeviceKeyStore.GRANTS_TEMP_FILE)
+        val planted = listOf("device-key.jwk.refused-1", "device-key.jwk.1234.tmp", "grants.tmp")
         planted.forEach { directory.resolve(it).writeBytes(byteArrayOf(1, 2, 3)) }
         val before = Files.list(directory).use { files -> files.map { it.fileName.toString() }.toList() }.toSet()
 

@@ -31,4 +31,9 @@ class FileChannelDurableStoreFilenameTest : DurableStoreFilenameConformanceSuite
     override fun plantRawFile(dir: File, name: String, bytes: ByteArray) {
         File(dir, name).writeBytes(bytes)
     }
+
+    /** What a crash between the temp file's flush and its rename leaves. */
+    override fun plantInterruptedWrite(dir: File, name: String, bytes: ByteArray) = plantRawFile(dir, "$name.tmp", bytes)
+
+    override fun rawFileNames(dir: File): Set<String> = checkNotNull(dir.list()) { "rig: could not list $dir" }.toSet()
 }
