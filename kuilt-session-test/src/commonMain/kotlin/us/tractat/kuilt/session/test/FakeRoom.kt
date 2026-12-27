@@ -378,10 +378,10 @@ public class FakeRoom(
     /** Channel views keyed by channel id. Created on demand and cached via [channel]. */
     private val channelViews = mutableMapOf<String, Seam>()
 
-    /** Accepted raw and channel broadcast payloads, in call order. */
+    /** Accepted raw and channel broadcast payloads, in call order, each copied as it was sent. */
     public val broadcasts: List<ByteArray> get() = _broadcasts.toList()
 
-    /** Accepted raw and channel (peer, payload) pairs, in call order. */
+    /** Accepted raw and channel (peer, payload) pairs, in call order, each payload copied as it was sent. */
     public val directed: List<Pair<PeerId, ByteArray>> get() = _directed.toList()
 
     /**
@@ -413,13 +413,14 @@ public class FakeRoom(
     // the raw Room prefix guard. Keep the terminal no-op and delivery hook shared with raw sends.
     private suspend fun recordBroadcast(bytes: ByteArray) {
         if (left.value) return
-        _broadcasts.add(bytes)
-        onBroadcast?.invoke(bytes)
+        val sent = bytes.copyOf()
+        _broadcasts.add(sent)
+        onBroadcast?.invoke(sent)
     }
 
     private fun recordSendTo(peer: PeerId, bytes: ByteArray) {
         if (left.value) return
-        _directed.add(peer to bytes)
+        _directed.add(peer to bytes.copyOf())
     }
 
     /**
@@ -595,6 +596,7 @@ public class FakeRoom(
 
     /**
      * Push [payload] from [from] into [incoming] as a [RoomFrame].
+     * [payload] is copied, so a later change to the caller's array does not reach the frame.
      *
      * ```kotlin
      * room.deliver(PeerId("alice"), byteArrayOf(1, 2, 3))
@@ -602,7 +604,7 @@ public class FakeRoom(
      * ```
      */
     public suspend fun deliver(from: PeerId, payload: ByteArray) {
-        val frame = RoomFrame(sender = from, payload = payload)
+        val frame = RoomFrame(sender = from, payload = payload.copyOf())
         incomingChannel.send(frame)
         inboxLock.withLock { memberInboxes[from] }?.offer(frame)
     }
@@ -698,9 +700,9 @@ public class FakeRoom(
         /** No-op — [FakeRoom] owns the lifecycle. */
         override suspend fun close(reason: CloseReason): Unit = Unit
 
-        /** Push [payload] from [sender] into this channel's [incoming]. */
+        /** Push a copy of [payload] from [sender] into this channel's [incoming]. */
         public suspend fun deliver(sender: PeerId, payload: ByteArray) {
-            spool.deliver(Swatch(payload = payload, sender = sender, sequence = 0L))
+            spool.deliver(Swatch(payload = payload.copyOf(), sender = sender, sequence = 0L))
         }
     }
 }
