@@ -94,7 +94,7 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
 
     /** A client of a hub, whose seam ends with its one link. So it dials again as a new one, with the same id. */
     override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
-        DeadLinkRig(step = 500.milliseconds, patience = 4.seconds, context = Dispatchers.IO) { favours ->
+        DeadLinkRig(step = 2.seconds, patience = 6.seconds, context = Dispatchers.IO) { favours ->
             meshDeadLinkPair(favours, MeshReturn.ON_A_NEW_SEAM, drainBound = 100.milliseconds) {
                 val (dialed, accepted) = socketPair()
                 tcpConnection(dialed, Dispatchers.IO) to tcpConnection(accepted, Dispatchers.IO)

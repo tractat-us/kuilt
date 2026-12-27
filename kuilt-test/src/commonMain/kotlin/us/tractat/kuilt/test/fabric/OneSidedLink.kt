@@ -2,6 +2,8 @@ package us.tractat.kuilt.test.fabric
 
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.filterNot
@@ -44,7 +46,14 @@ public class OneSidedLink(awake: Connection, asleep: Connection) {
             .onCompletion { failure -> if (failure == null && dead.value) awaitCancellation() }
 
         override suspend fun send(frame: ByteArray) {
-            if (!dead.value) delegate.send(frame)
+            if (dead.value) return
+            try {
+                delegate.send(frame)
+            } catch (failure: Throwable) {
+                currentCoroutineContext().ensureActive()
+                // It was under way when the link died, and this end is not to know.
+                if (!dead.value) throw failure
+            }
         }
     }
 }

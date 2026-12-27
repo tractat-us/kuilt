@@ -162,7 +162,8 @@ works already. So a new feature never changes the bytes of an older one. The pri
 between two links by the nonce alone, which is the rule that kept the phone out. So a mesh over TCP or
 WebSocket has the same fault: the peer stays out for as long as the draw favours the dead link.
 `MeshConformanceSuite.aLinkThatOneEndKnowsIsDead` stages it (#4543), with the draw going each way and the other end
-silent or talking. Each mesh harness says what its fabric does, and an answer that is no longer true fails:
+silent or talking. Each mesh harness says what its fabric does. The first two answers below are run, and fail once they are
+no longer true. For the last two nothing is run:
 
 | Harness | Its answer |
 |---|---|

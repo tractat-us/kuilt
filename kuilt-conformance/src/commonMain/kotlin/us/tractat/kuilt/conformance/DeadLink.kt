@@ -12,7 +12,8 @@ import kotlin.time.Duration
  *
  * The rule is that the pair is soon back together, on one link, and stays so. A fabric that lets a random draw choose
  * between the two links breaks it whenever the dead one wins. [MeshConformanceSuite.aLinkThatOneEndKnowsIsDead] runs
- * it with the draw going each way, and takes no arm on trust.
+ * it with the draw going each way, and holds [LetsThePeerBack] and [KeepsThePeerOut] to what is seen. For
+ * [NeverTwoLinks] and [CannotStage] nothing is run: their reason is taken on trust.
  */
 public sealed interface DeadLink {
 
@@ -32,7 +33,7 @@ public sealed interface DeadLink {
     }
 
     /**
-     * No two links of this fabric ever join the same two peers, so there is nothing to choose.
+     * No two links of this fabric ever join the same two peers, so there is nothing to choose. Nothing is run.
      *
      * @property reason why that cannot happen.
      */

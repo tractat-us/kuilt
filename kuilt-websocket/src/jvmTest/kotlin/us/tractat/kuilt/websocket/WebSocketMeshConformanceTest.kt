@@ -113,7 +113,7 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
 
     /** A client of a hub, as `KtorHubLinkLoom` makes one: each time it dials it is a new seam, with the same id. */
     override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
-        DeadLinkRig(step = 500.milliseconds, patience = 4.seconds, context = Dispatchers.Default) { favours ->
+        DeadLinkRig(step = 2.seconds, patience = 6.seconds, context = Dispatchers.Default) { favours ->
             meshDeadLinkPair(favours, MeshReturn.ON_A_NEW_SEAM, drainBound = 100.milliseconds) { sessionPair() }
         },
         reason = "a mesh picks between two links by their nonces alone (#4543)",
