@@ -77,8 +77,8 @@ class TieredSeamConformanceTest : SeamConformanceSuite() {
      * but the flag asks whether every peer in `peers` is directly reachable from every other, and
      * across a tier boundary they are not.) By design, not a defect.
      *
-     * `reportsLiveCapability = false`: the union wires no OS path observer, so it inherits the
-     * honest `Unknown` floor — the same position [CompositeConformanceTest] is in (#1712/#1545).
+     * `reportsLiveCapability = false`: neither tier here watches a path, so the union says
+     * `Unknown` — the same position [CompositeConformanceTest] is in (#1712/#1545).
      *
      * `collapsesPeersOnTear = true` is the obligation this whole harness exists to pin: it was
      * `false` in fact (not in declaration — nothing declared it at all) until #1869.

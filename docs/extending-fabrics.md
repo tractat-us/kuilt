@@ -167,11 +167,15 @@ that is refused as `HelloBadMagicException`.
 
 ### Step 3 — write a `Loom`
 
-A `Loom` has one abstract method: `weave(Rendezvous): Seam`. Implement it to
-dial or accept depending on the rendezvous variant:
+A `Loom` has two abstract methods. `weave(Rendezvous): Seam` dials or accepts,
+depending on the rendezvous variant. `capability()` says what the fabric is and
+whether it can be tried here:
 
 ```kotlin
 class MyRpcLoom(private val selfId: PeerId, private val dispatcher: CoroutineContext) : Loom {
+    override fun capability(): TransportCapability =
+        TransportCapability(setOf(TransportRole.Data), FabricAvailability.Unknown("nobody has checked for a network"))
+
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val session = when (rendezvous) {
             is Rendezvous.New      -> MyRpcServer.accept()       // host role

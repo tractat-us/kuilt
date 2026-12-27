@@ -253,11 +253,10 @@ sealed interface Rendezvous {
 data class ChosenHostId(val id: PeerId, val oldClients: OldClients)   // OldClients = Refuse(payload) | TellNothing
 
 interface Loom {
-    suspend fun weave(rendezvous: Rendezvous): Seam           // the ONE abstract method
+    suspend fun weave(rendezvous: Rendezvous): Seam           // dials or accepts
     suspend fun host(pattern: Pattern): Seam = weave(Rendezvous.New(pattern))
     suspend fun join(tag: Tag): Seam = weave(Rendezvous.Existing(tag))
-    fun capability(): TransportCapability =                   // the capability primitive
-        TransportCapability(emptySet(), FabricAvailability.Unknown("…"))
+    fun capability(): TransportCapability                     // what it is, and whether it can be tried here
     fun availability(): FabricAvailability = capability().availability   // derived
 }
 

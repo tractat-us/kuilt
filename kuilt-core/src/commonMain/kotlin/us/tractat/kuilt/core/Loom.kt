@@ -5,7 +5,7 @@ package us.tractat.kuilt.core
  * joiner or a new-session opener. The factory hides discovery (mDNS,
  * Network.framework browsing, WebSocket URL).
  *
- * The single abstract method is [weave]; [host] and [join] are default
+ * [weave] makes every session; [host] and [join] are default
  * wrappers. ADR-002.
  *
  * ## Per-dial data

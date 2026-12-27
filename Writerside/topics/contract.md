@@ -27,7 +27,7 @@ Different transports fail in different ways. The contract keeps those difference
 ## Loom
 
 `Loom` is where sessions come from: host a new one or join an existing one.
-Formally, its single abstract method is:
+Formally, it is this method:
 
 ```kotlin
 suspend fun weave(rendezvous: Rendezvous): Seam
@@ -55,10 +55,9 @@ fun capability(): TransportCapability   // roles + availability
     - `Unavailable(reason)` — a capability that exists in principle but is
       missing *right now* (for example, Play Services absent on an AOSP build).
     - `Unknown(reason)` — nobody has established the answer up front, so the
-      only way to find out is to try. This is what a fabric says by default,
-      and the `reason` tells you what was never checked (a permission that was
-      not asked for, a radio nobody read). A fabric only claims `Available`
-      once it can back the claim up.
+      only way to find out is to try. The `reason` tells you what was
+      never checked (a permission that was not asked for, a radio nobody read).
+      A fabric only claims `Available` once it can back the claim up.
 
   A fabric that is genuinely *absent* on a platform — no class to construct at
   all — simply is not on the classpath. That is different from a fabric that
