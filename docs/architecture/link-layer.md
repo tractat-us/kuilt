@@ -160,7 +160,18 @@ works already. So a new feature never changes the bytes of an older one. The pri
 
 **A fix that did not travel.** `:kuilt-nw` learned to let a woken phone back in (#4372). `MeshSeam` still picks
 between two links by the nonce alone, which is the rule that kept the phone out. So a mesh over TCP or
-WebSocket should have the same fault. That was read and not run.
+WebSocket has the same fault: the peer stays out for as long as the draw favours the dead link.
+`MeshConformanceSuite.aLinkThatOneEndKnowsIsDead` stages it (#4543), with the draw going each way and the other end
+silent or talking. Each mesh harness says what its fabric does, and an answer that is no longer true fails:
+
+| Harness | Its answer |
+|---|---|
+| `:kuilt-nw` | lets the peer back |
+| TCP, WebSocket, gossip, `MeshSeam` in memory | keeps it out, until step 3 of [the order](#6-the-order) |
+| `InMemoryLoom`, `CompositeLoom` | never has two links between the same two peers |
+| `:kuilt-nw-sockets` | cannot kill a link at one end only, so nothing is checked |
+
+Nearby and WebRTC have no mesh suite, and so no answer yet.
 
 ## Future
 
@@ -253,7 +264,7 @@ Each case comes with a rig that must fail it:
 | `PACED`: a slow reader is kept | today's rule, a clock on each send |
 | `PACED`: a stopped reader is let go | a layer that never lets go |
 | `REPLACEABLE`: a double dial leaves one link, the same at both ends | each end keeps its own first link |
-| `REPLACEABLE`: a link that only one end knows is dead (#4543) | the choice by nonce alone. That is `MeshSeam` today. |
+| `REPLACEABLE`: a link that only one end knows is dead (#4543) | the choice by nonce alone. That is `MeshSeam` today, and the case is [built](#current-design). |
 | one end lacks it, and the seam can do without: each frame arrives once, in order, both ways | a layer that turns a feature on when only one end offers it |
 | one end lacks it, and the seam needs it: neither lists the other, and the refusal names the feature | a layer that skips the check |
 | a mesh of three, where one link lacks a feature the mesh can do without (`PACED`, which the test makes optional) | a mesh that keeps one agreed set for all its links |
@@ -382,7 +393,11 @@ rare answer. Here one member answers for everything, in a release that breaks th
 
 ## Open
 
-- **Whether a mesh over TCP really has the fault of #4372.** Step 3's test shows it, red before the fix.
+- **Where the count lives for a peer that comes back on a new seam.** The count is ruled to be one for the seam. A peer
+  mesh ends with its last link, so a client of a hub dials again on a new seam, whose count starts at nothing. The
+  hub dropped nobody either, so the old link and the new one tie, and the nonce decides as it does today. In a
+  throwaway prototype, a count held by the seam still kept such a peer out, and a count that outlived the seam let it
+  back. A peer that dials again on the same seam came back with either.
 - **A shared flush.** With `PACED`, a report says that the far end has a frame. So the shared layer could answer
   `Drained` where a transport cannot.
 - **Whether `PACED`'s report should name #4481's frame number,** as `link-stall.md` suggests. That changes a feature's

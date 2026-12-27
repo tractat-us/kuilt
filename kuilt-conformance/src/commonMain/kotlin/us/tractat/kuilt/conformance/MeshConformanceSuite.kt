@@ -557,7 +557,6 @@ public abstract class MeshConformanceSuite {
         }
     }
 
-    /** Runs [body] on a new mesh of [n], and closes it after: a seam's timers would otherwise keep the test from ending. */
     // ── (8) a link that only one end knows is dead keeps nobody out (#4543) ──
 
     /**
@@ -678,6 +677,7 @@ public abstract class MeshConformanceSuite {
         failure
     }
 
+    /** Runs [body] on a new mesh of [n], and closes it after: a seam's timers would otherwise keep the test from ending. */
     private fun onMeshOf(n: Int, body: suspend (List<Seam>) -> Unit): TestResult = runTest {
         val seams = newMeshOfSize(n)
         try {
