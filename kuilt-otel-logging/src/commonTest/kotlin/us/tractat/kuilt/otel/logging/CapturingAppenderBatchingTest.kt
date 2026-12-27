@@ -264,7 +264,7 @@ class CapturingAppenderBatchingTest {
         /** Deep enough that the burst below never overflows — drops are the other suite's subject. */
         private const val QUEUE = 128
 
-        /** Small enough for wasmJs (#2183); large enough that per-event writes are obvious. */
+        /** Large enough that per-event writes are obvious, and under [QUEUE] so none is dropped. */
         private const val BURST = 40
 
         /** Small enough that a [BURST]-record turn is split, so the turn-splitting path runs. */

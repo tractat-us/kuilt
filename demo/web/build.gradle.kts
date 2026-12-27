@@ -22,7 +22,8 @@ kotlin {
             }
             // The wasm MAIN compilation runs in `build` (the page must keep
             // compiling), but test *execution* is disabled for the same reason
-            // as :demo-shared: the Karma timeout config and the build-wide
+            // as :demo-shared: the Karma timeout config, the line reporter with its
+            // result-count check (#3605), and the build-wide
             // browser-test serializer (Chrome-startup mutex) are private to the
             // `kuilt.kmp-library` convention plugin, and an unserialized Karma
             // task would reintroduce the startup races that infra exists to

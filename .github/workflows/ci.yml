@@ -691,7 +691,8 @@ jobs:
   #
   # `verifyTestResultParity` compares, per module, which commonTest classes produced results on
   # each target — a class present on one and silently absent from another is the quiet form of
-  # #2183's message-size ceiling, where the harness drops a class's results and exits 0. But the
+  # #2183's output ceiling, where the harness dropped a class's results and exited 0. On wasm the
+  # per-task result count (#3605) is now the first line against that, and this is the second. But the
   # comparison needs both halves of the matrix, and the job split above puts them on two runners:
   # build-jvm excludes every wasm/native test execution, and build-native never invokes `check`.
   # Wiring the task into `check` alone therefore leaves it comparing JVM against Android in one

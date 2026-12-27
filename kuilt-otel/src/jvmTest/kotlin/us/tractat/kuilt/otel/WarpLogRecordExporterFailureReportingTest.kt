@@ -31,10 +31,10 @@ import kotlin.test.assertTrue
  *   `macosArm64` inside a `runTest` body that performs no real I/O at all — against the bare
  *   `runTest` 60 s default, a 5× margin that a contended box crosses (#2237). Dropping the
  *   throwable from the single sweep line took that case to **0.0 s** with nothing else changed.
- * - On `wasmJsBrowserTest` the same class emitted 841 of these lines into one teamcity service
- *   message. Past 1 MB the harness drops the class's results **and exits 0**, so a failure in the
- *   segment-retirement guards — the code path that deletes a user's persisted telemetry — would go
- *   unnoticed (#2185, and #2183 for its loud form).
+ * - On `wasmJsBrowserTest` the same class emitted 841 of these lines. A whole wasm run then shared
+ *   one 1 MB ceiling, past which the harness dropped results **and exited 0**, so a failure in the
+ *   segment-retirement guards — the code path that deletes a user's persisted telemetry — would have
+ *   gone unnoticed (#2185, and #2183 for its loud form). The ceiling is per message since #3605.
  *
  * ## Why this class is `jvmTest` rather than `commonTest`
  *
@@ -436,7 +436,7 @@ class WarpLogRecordExporterFailureReportingTest {
         /**
          * Exports per phase. Only has to be comfortably more than one window's worth: the claim is
          * that the report count does **not** track it, so a larger number only makes a regression
-         * louder — and past ~1,200 it is what overruns the wasm harness's message ceiling.
+         * louder.
          */
         const val EXPORTS = 300
 

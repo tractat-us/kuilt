@@ -20,7 +20,8 @@ kotlin {
         browser {
             // The wasm MAIN + TEST compilations run in `build` (proving the shared
             // core stays wasm-compatible for :demo-web), but test *execution* is
-            // JVM-only for now: the Karma timeout config and the build-wide
+            // JVM-only for now: the Karma timeout config, the line reporter with its
+            // result-count check (#3605), and the build-wide
             // browser-test serializer (Chrome-startup mutex) are private to the
             // `kuilt.kmp-library` convention plugin, and an unserialized Karma task
             // would reintroduce the startup races that infra exists to prevent.
