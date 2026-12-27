@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -58,6 +59,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -467,5 +469,7 @@ class HeddleAdmissionControlTest {
         }
         override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
         fun framesOn(tag: Byte): Int = lock.withLock { counts[tag] ?: 0 }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

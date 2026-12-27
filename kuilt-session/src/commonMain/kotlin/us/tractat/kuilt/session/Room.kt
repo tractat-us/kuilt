@@ -494,7 +494,7 @@ public interface Room {
      * - [us.tractat.kuilt.core.FlushOutcome.Failed]: the room had already left or lost its host, or the
      *   fabric tore.
      *
-     * The interface default is `Unsupported`, for the reason [us.tractat.kuilt.core.Seam.flush] gives.
+     * The interface default is `Unsupported`, so that a room that never looked does not claim a drain.
      *
      * Does not cover the farewell a later [leave] sends: that frame does not exist yet.
      *

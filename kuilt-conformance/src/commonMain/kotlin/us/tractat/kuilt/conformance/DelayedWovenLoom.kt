@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.update
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -20,6 +21,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
+import kotlin.time.Duration
 
 /**
  * A test [Loom] whose [Seam]s start in [SeamState.Weaving] and only transition
@@ -104,7 +106,6 @@ public class DelayedWovenLoom(
  * `InMemoryLoom` — so backpressure and overflow behaviour follow the loom's
  * [DeliveryPolicy].
  */
-// ALLOW-unsupportedFlush: a test seam for the Weaving state, with nothing to say about sends.
 public class DelayedWovenSeam internal constructor(
     override val selfId: PeerId,
     private val loom: DelayedWovenLoom,
@@ -164,4 +165,7 @@ public class DelayedWovenSeam internal constructor(
     private fun checkNotClosed() {
         check(_state.value !is SeamState.Torn) { "DelayedWovenSeam for $selfId is closed" }
     }
+
+    // A test seam for the Weaving state, with nothing to say about sends.
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

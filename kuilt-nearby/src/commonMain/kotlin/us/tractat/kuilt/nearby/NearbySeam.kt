@@ -3,6 +3,8 @@ package us.tractat.kuilt.nearby
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
+import us.tractat.kuilt.core.FlushOutcome
+import kotlin.time.Duration
 import kotlinx.atomicfu.locks.withLock as withReentrantLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -84,7 +86,6 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbySeam")
  * @param advertiserRetired   Completes once this seam's advertising has stopped — see [close]. Only a
  *                            hosting seam has any; the default is already complete.
  */
-// ALLOW-unsupportedFlush: NearbyApi does not say when a payload has left, nor what a disconnect does to it.
 internal class NearbySeam(
     override val selfId: PeerId,
     private val endpointPeers: MutableMap<String, PeerId>,
@@ -492,6 +493,9 @@ internal class NearbySeam(
     private fun checkNotClosed() {
         check(!closed.value) { "NearbySeam for $selfId is closed" }
     }
+
+    // NearbyApi does not say when a payload has left, nor what a disconnect does to it.
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
 /** What a seam with no advertising of its own waits for on [NearbySeam.close]: nothing. */

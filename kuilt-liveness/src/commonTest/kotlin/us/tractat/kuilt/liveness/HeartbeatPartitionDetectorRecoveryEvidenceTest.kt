@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -27,6 +28,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -89,6 +91,8 @@ class HeartbeatPartitionDetectorRecoveryEvidenceTest {
         fun restoreTarget() = mutablePeers.update { it + target }
 
         suspend fun deliverFromTarget(payload: ByteArray) = mutableIncoming.emit(Swatch(payload))
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     /** Reads virtual time, so `silenceMs` tracks `advanceTimeBy` exactly. */

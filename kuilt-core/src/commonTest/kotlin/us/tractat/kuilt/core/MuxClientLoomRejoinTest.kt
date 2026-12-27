@@ -34,6 +34,7 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * Leaving a channel of a [MuxClientLoom] and weaving its name again (#3046), against a real
@@ -398,6 +399,8 @@ class MuxClientLoomRejoinTest {
         override suspend fun close(reason: CloseReason) {
             lifecycle.value = SeamState.Torn(reason)
         }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     /** One room at the hub, and every payload it has heard. */

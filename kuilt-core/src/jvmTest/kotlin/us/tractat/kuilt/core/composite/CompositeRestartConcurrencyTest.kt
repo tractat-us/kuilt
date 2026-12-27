@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -33,6 +34,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration
 
 /**
  * A phone restarts under one id and one transport id, and the host's plies never say so. The host also sends to Ann, so its
@@ -145,6 +147,8 @@ class CompositeRestartConcurrencyTest {
                 // That alone would leave a sender who waits for room there waiting for good.
                 while (inbox.tryReceive().isSuccess) Unit
             }
+
+            override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
         }
     }
 

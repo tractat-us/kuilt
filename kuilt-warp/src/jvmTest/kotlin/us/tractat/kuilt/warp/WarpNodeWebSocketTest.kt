@@ -8,6 +8,8 @@ package us.tractat.kuilt.warp
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import us.tractat.kuilt.core.FlushOutcome
+import kotlin.time.Duration
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
@@ -708,5 +710,7 @@ class WarpNodeWebSocketTest {
             spool.close()
             arms.forEach { arm -> runCatchingCancellable { arm.close(reason) } }
         }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

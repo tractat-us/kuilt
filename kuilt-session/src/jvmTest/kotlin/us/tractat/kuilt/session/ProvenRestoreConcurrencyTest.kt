@@ -1171,6 +1171,8 @@ class ProvenRestoreConcurrencyTest {
                 }
             }
             override suspend fun close(reason: CloseReason) = Unit
+
+            override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
         }
 
         val room = SeamRoom(
@@ -1354,6 +1356,8 @@ class ProvenRestoreConcurrencyTest {
                 }
             }
             override suspend fun close(reason: CloseReason) = Unit
+
+            override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
         }
 
         val room = SeamRoom(

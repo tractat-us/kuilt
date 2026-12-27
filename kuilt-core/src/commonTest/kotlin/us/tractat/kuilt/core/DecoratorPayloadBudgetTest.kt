@@ -23,6 +23,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * A [Seam] decorator publishes the budget it can derive from what it wraps, less its own framing
@@ -439,6 +440,8 @@ private class BudgetedSeam(
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
 
     override suspend fun close(reason: CloseReason) = Unit
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
 /** A [Loom] handing back one fixed [seam], so [MuxClientLoom] has a base to wrap. */

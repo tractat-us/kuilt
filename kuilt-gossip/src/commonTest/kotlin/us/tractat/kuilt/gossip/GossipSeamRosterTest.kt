@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -12,6 +13,7 @@ import us.tractat.kuilt.core.Swatch
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -39,5 +41,7 @@ class GossipSeamRosterTest {
         override suspend fun broadcast(payload: ByteArray) = Unit
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
         override suspend fun close(reason: CloseReason) = Unit
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

@@ -408,9 +408,8 @@ public interface Seam {
      * - [FlushOutcome.Drained]: a [close] after this goes out behind those frames, so it cannot be what
      *   throws them away here. **Never a statement about the remote peer**, and it has limits worth
      *   reading: [FlushOutcome.Drained] lists them.
-     * - [FlushOutcome.Unsupported]: this seam cannot tell. **The interface default**, so a seam
-     *   implemented member by member before this method existed answers honestly rather than claiming a
-     *   drain it never looked for.
+     * - [FlushOutcome.Unsupported]: this seam cannot tell. The answer to give, rather than claim a drain that
+     *   nobody looked for. Say in a comment why it cannot.
      * - [FlushOutcome.TimedOut]: not confirmed in time. A stalled writer ends up here: the seam stays up,
      *   no frame is dropped, the writer stays where it is, and the next flush starts a new wait. Calling
      *   [close] is what unsticks the writer.
@@ -424,8 +423,8 @@ public interface Seam {
      * orders a barrier through it, then asks whatever it wrote to: `LinkSeam` is the pattern, and
      * [flushWithin] is the timeout-and-cancellation half of it.
      *
-     * **A decorator that inherits the default loses frames.** It answers at once, so the caller closes while the
-     * seam below still holds the last ones (#4368).
+     * **There is no default, because a decorator that forgot to pass the call on lost frames.** It answered at once,
+     * so the caller closed while the seam below still held the last ones (#4368).
      *
      * A decorator adding **no queue of its own** delegates; class delegation (`Seam by inner`) already
      * does. A decorator that **does** queue must not rely on that, because the delegate's answer says
@@ -442,5 +441,5 @@ public interface Seam {
      *   ends only when the barrier is reached, the seam tears, or the caller is cancelled. Zero or less
      *   does not wait.
      */
-    public suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
+    public suspend fun flush(timeout: Duration): FlushOutcome
 }

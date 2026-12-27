@@ -273,6 +273,7 @@ final class us.tractat.kuilt.test/ControllableSeam : us.tractat.kuilt.core/Seam 
 
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.test/ControllableSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.test/ControllableSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
+    final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.test/ControllableSeam.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun sendTo(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.test/ControllableSeam.sendTo|sendTo(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
 }
 
@@ -309,6 +310,7 @@ final class us.tractat.kuilt.test/FakeSeam : us.tractat.kuilt.core/Seam { // us.
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.test/FakeSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
     final suspend fun deliver(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.test/FakeSeam.deliver|deliver(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
     final suspend fun deliver(us.tractat.kuilt.core/Swatch) // us.tractat.kuilt.test/FakeSeam.deliver|deliver(us.tractat.kuilt.core.Swatch){}[0]
+    final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.test/FakeSeam.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun sendTo(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.test/FakeSeam.sendTo|sendTo(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
 }
 

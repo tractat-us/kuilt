@@ -132,7 +132,7 @@ class FlushFixtureRigTest {
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Drained
     }
 
-    /** Every seam it weaves was written before `flush` existed, so it inherits the default. */
+    /** Every seam it weaves says that it cannot tell, whatever the one below would answer. */
     private class UnawareLoom(private val inner: Loom) : Loom {
         override fun capability(): TransportCapability = inner.capability()
         override suspend fun weave(rendezvous: Rendezvous): Seam = UnawareSeam(inner.weave(rendezvous))
@@ -146,5 +146,7 @@ class FlushFixtureRigTest {
         override suspend fun broadcast(payload: ByteArray) = inner.broadcast(payload)
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = inner.sendTo(peer, payload)
         override suspend fun close(reason: CloseReason) = inner.close(reason)
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

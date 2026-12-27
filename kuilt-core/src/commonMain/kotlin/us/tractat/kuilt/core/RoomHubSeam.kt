@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlin.time.Duration
 
 /**
  * Outbound delivery handle for one registered connection in a room — the server's way to send
@@ -173,7 +174,6 @@ internal sealed interface SpokeWire {
  *   fresh room rather than this closed one (#3041). It must tolerate repeat calls. A hub built
  *   through the public constructor has no owner, so nothing is told.
  */
-// ALLOW-unsupportedFlush: a spoke is an OutboundSender, which cannot be asked. Closing the hub closes no spoke's link.
 public class RoomHubSeam internal constructor(
     private val roomId: HubControl.RoomId,
     private val linkId: PeerId,
@@ -526,4 +526,7 @@ public class RoomHubSeam internal constructor(
     private fun checkOpen() {
         check(state.value !is SeamState.Torn) { "RoomHubSeam for '$channelName' is closed" }
     }
+
+    // A spoke is an OutboundSender, which cannot be asked. Closing the hub closes no spoke's link.
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

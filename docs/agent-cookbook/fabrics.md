@@ -212,7 +212,7 @@ file on every target, so the vectors cannot drift from what a kuilt peer actuall
 ### Telling a caller the frames have left
 
 **Intent:** your fabric queues frames, or your transport does, and a caller wants to send and then close without losing them. You are about to add a drain to `close`, or leave a seam that reports success for a queue it never looked at.
-**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which defaults to `FlushOutcome.Unsupported`. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `identified()` and `handshaking()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`.
+**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which has no default either. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `identified()` and `handshaking()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`.
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/AgentCookbookSamples.kt#flushWithinSample -->
 ```kotlin

@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.core.FlushOutcome
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -38,6 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import us.tractat.kuilt.identity.HostMemberNotice.News
 
@@ -171,6 +173,8 @@ class SupersededAfterAdmissionFailureTest {
         override suspend fun close(reason: CloseReason) {
             closing.value = true
         }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     private companion object {

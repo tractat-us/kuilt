@@ -544,7 +544,7 @@ public abstract interface class us/tractat/kuilt/core/Seam {
 	public abstract fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun close$default (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getCapability ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
@@ -558,7 +558,6 @@ public abstract interface class us/tractat/kuilt/core/Seam {
 
 public final class us/tractat/kuilt/core/Seam$DefaultImpls {
 	public static synthetic fun close$default (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static fun flush-VtjQ1oo (Lus/tractat/kuilt/core/Seam;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun getCapability (Lus/tractat/kuilt/core/Seam;)Lkotlinx/coroutines/flow/StateFlow;
 	public static fun getMaxPayloadBytes (Lus/tractat/kuilt/core/Seam;)Ljava/lang/Integer;
 	public static fun getPlies (Lus/tractat/kuilt/core/Seam;)Lkotlinx/coroutines/flow/StateFlow;
@@ -973,7 +972,6 @@ public abstract interface class us/tractat/kuilt/core/fabric/Mesh : us/tractat/k
 }
 
 public final class us/tractat/kuilt/core/fabric/Mesh$DefaultImpls {
-	public static fun flush-VtjQ1oo (Lus/tractat/kuilt/core/fabric/Mesh;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun getCapability (Lus/tractat/kuilt/core/fabric/Mesh;)Lkotlinx/coroutines/flow/StateFlow;
 	public static fun getMaxPayloadBytes (Lus/tractat/kuilt/core/fabric/Mesh;)Ljava/lang/Integer;
 	public static fun getPlies (Lus/tractat/kuilt/core/fabric/Mesh;)Lkotlinx/coroutines/flow/StateFlow;

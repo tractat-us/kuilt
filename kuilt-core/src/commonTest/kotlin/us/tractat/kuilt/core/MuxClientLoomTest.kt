@@ -31,6 +31,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 class MuxClientLoomTest {
@@ -404,5 +405,7 @@ class MuxClientLoomTest {
         override suspend fun broadcast(payload: ByteArray) {}
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {}
         override suspend fun close(reason: CloseReason) { stateFlow.value = SeamState.Torn(reason) }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

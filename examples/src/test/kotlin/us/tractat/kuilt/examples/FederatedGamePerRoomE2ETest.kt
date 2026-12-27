@@ -27,6 +27,7 @@ import us.tractat.kuilt.cluster.OverlayServer
 import us.tractat.kuilt.cluster.attachConnections
 import us.tractat.kuilt.cluster.attachmentDirectory
 import us.tractat.kuilt.cluster.overlayServer
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -72,6 +73,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 
@@ -850,6 +852,8 @@ private class TappingSeam(
     override suspend fun broadcast(payload: ByteArray) = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = delegate.sendTo(peer, payload)
     override suspend fun close(reason: us.tractat.kuilt.core.CloseReason) = delegate.close(reason)
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
 /** The below-overlay relay (tag 5) and roster (tag 6) mux tags — the kuilt-game consts are module-internal. */

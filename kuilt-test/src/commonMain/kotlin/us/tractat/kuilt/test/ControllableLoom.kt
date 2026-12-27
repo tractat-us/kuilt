@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
@@ -20,6 +21,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.latchingTo
+import kotlin.time.Duration
 
 /**
  * A drop-in replacement for [us.tractat.kuilt.core.InMemoryLoom] with
@@ -203,7 +205,6 @@ public class ControllableLoom(
  * A [Seam] produced by [ControllableLoom]. Delivery is controlled by the parent loom;
  * callers interact with it identically to any other [Seam].
  */
-// ALLOW-unsupportedFlush: the test decides when a frame is delivered, so none has left until it says so.
 public class ControllableSeam internal constructor(
     override val selfId: PeerId,
     private val loom: ControllableLoom,
@@ -277,4 +278,7 @@ public class ControllableSeam internal constructor(
     private fun checkNotClosed() {
         check(_state.value !is SeamState.Torn) { "Seam for $selfId is closed" }
     }
+
+    // The test decides when a frame is delivered, so none has left until it says so.
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

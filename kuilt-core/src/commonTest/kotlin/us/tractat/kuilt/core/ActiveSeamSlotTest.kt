@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.time.Duration
 
 /**
  * Unit coverage for [ActiveSeamSlot] — the Torn-aware single-active guard that
@@ -129,5 +130,7 @@ class ActiveSeamSlotTest {
         override suspend fun close(reason: CloseReason) {
             _state.value = SeamState.Torn(reason)
         }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

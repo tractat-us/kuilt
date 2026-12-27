@@ -509,19 +509,17 @@ A send that returned has only been accepted. The frame may still be queued on
 this device, and a close right after it can throw it away. `Seam.flush` is how a
 caller waits for that queue to pass what it already sent.
 
-A fabric that cannot tell answers `FlushOutcome.Unsupported`, which is also what
-`Seam` does by default. A `Connection` has no default: it says in its `LinkTraits`
-whether it can answer, and a no carries its reason. That answer proves nothing and claims
+A fabric that cannot tell answers `FlushOutcome.Unsupported`. A `Connection` says
+in its `LinkTraits` whether it can answer, and a no carries its reason. That answer proves nothing and claims
 nothing, so a caller knows to fall back on an acknowledgement of its own. A
 fabric confirms a drain by implementing `flush` and picking a `FlushFixture` arm
 in its harness, and the suite checks the arm against what the seam says.
 
-A seam built over other seams has to ask them. If it keeps the default, it
-answers at once, its caller closes, and the seam below loses what it still held.
-So `verifySeamFlushDecision` fails the build when a production `Seam` neither
-overrides `flush`, nor delegates to another seam as a whole, nor says why its
-callers get `Unsupported`. `verifySeamRelayDecision` does the same for
-`relaysBroadcasts`, where a decorator that keeps the default hides a relay from
+A seam built over other seams has to ask them. If it forgot, it would answer at
+once, its caller would close, and the seam below would lose what it still held.
+So `Seam.flush` has no default, and a seam that leaves it out does not compile.
+`verifySeamRelayDecision` fails the build for a production `Seam` that does not
+decide `relaysBroadcasts`, where a decorator that keeps the default hides a relay from
 `CompositeLoom`.
 
 ### midSessionDeath — harnesses that cannot kill the transport

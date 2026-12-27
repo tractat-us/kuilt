@@ -5,10 +5,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import kotlin.time.Duration
 
 /**
  * A [Seam] view that exposes only frames from [filteredSender].
@@ -43,4 +45,6 @@ internal class FilteredSeam(
     ) = delegate.sendTo(peer, payload)
 
     override suspend fun close(reason: CloseReason) = delegate.close(reason)
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
