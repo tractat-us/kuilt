@@ -1235,6 +1235,19 @@ final class us.tractat.kuilt.raft/MembershipChangeInProgressException : kotlin/E
         final fun <get-reason>(): us.tractat.kuilt.raft/MembershipRefusal? // us.tractat.kuilt.raft/MembershipChangeInProgressException.reason.<get-reason>|<get-reason>(){}[0]
 }
 
+final class us.tractat.kuilt.raft/NoPeerRaftTransport : us.tractat.kuilt.raft/RaftTransport { // us.tractat.kuilt.raft/NoPeerRaftTransport|null[0]
+    constructor <init>(us.tractat.kuilt.raft/NodeId) // us.tractat.kuilt.raft/NoPeerRaftTransport.<init>|<init>(us.tractat.kuilt.raft.NodeId){}[0]
+
+    final val incoming // us.tractat.kuilt.raft/NoPeerRaftTransport.incoming|{}incoming[0]
+        final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.raft/RaftEnvelope> // us.tractat.kuilt.raft/NoPeerRaftTransport.incoming.<get-incoming>|<get-incoming>(){}[0]
+    final val peers // us.tractat.kuilt.raft/NoPeerRaftTransport.peers|{}peers[0]
+        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.raft/NodeId>> // us.tractat.kuilt.raft/NoPeerRaftTransport.peers.<get-peers>|<get-peers>(){}[0]
+    final val selfId // us.tractat.kuilt.raft/NoPeerRaftTransport.selfId|{}selfId[0]
+        final fun <get-selfId>(): us.tractat.kuilt.raft/NodeId // us.tractat.kuilt.raft/NoPeerRaftTransport.selfId.<get-selfId>|<get-selfId>(){}[0]
+
+    final suspend fun sendTo(us.tractat.kuilt.raft/NodeId, kotlin/ByteArray) // us.tractat.kuilt.raft/NoPeerRaftTransport.sendTo|sendTo(us.tractat.kuilt.raft.NodeId;kotlin.ByteArray){}[0]
+}
+
 final class us.tractat.kuilt.raft/NotLeaderException : kotlin/Exception { // us.tractat.kuilt.raft/NotLeaderException|null[0]
     constructor <init>(kotlin/String = ...) // us.tractat.kuilt.raft/NotLeaderException.<init>|<init>(kotlin.String){}[0]
 }
