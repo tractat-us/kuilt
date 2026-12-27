@@ -1,5 +1,6 @@
 package us.tractat.kuilt.mdns
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -112,6 +113,7 @@ class MDNSIosDepartureRigTest {
      * Bonjour's host name is the peer's own text (#4623). One that no URL can hold is skipped, and the
      * peer after it is still discovered. An empty one counts: Ktor dials `localhost` for it.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun aHostNameThatNoUrlCanHoldIsSkippedAndTheFeedGoesOn() = runTest {
         val browser = RegistryBonjourBrowser()

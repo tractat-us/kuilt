@@ -584,7 +584,7 @@ internal class RegistryNsdBrowser : NsdBrowser {
             NsdRecord(
                 serviceName = serviceName,
                 port = port,
-                host = host,
+                hosts = listOf(host),
                 attributes =
                     mapOf(
                         MDNSAdvertisement.TXT_KEY_PEER_ID to peerId,

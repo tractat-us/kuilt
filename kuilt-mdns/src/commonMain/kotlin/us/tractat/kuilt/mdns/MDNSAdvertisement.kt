@@ -54,8 +54,15 @@ public data class MDNSAdvertisement(
     /** The server's stable peer ID — unique across all mDNS advertisements. */
     override val peerKey: String get() = serverPeerId.value
 
-    /** WebSocket URL derived from host, port, and path. */
-    val wsUrl: String get() = "ws://$host:$port$wsPath"
+    /**
+     * WebSocket URL derived from host, port, and path, an IPv6 [host] in one pair of brackets.
+     *
+     * A link-local IPv6 address keeps the interface it is reached through, as `ws://[fe80::1%en0]:8080/peer`.
+     * Ktor's CIO and Darwin engines dial that. Its OkHttp engine refuses any URL that names an interface,
+     * with an `IllegalArgumentException`. So a discoverer gives such an address only for a service that has
+     * no other, and a client on OkHttp cannot join that service.
+     */
+    val wsUrl: String get() = "ws://${host.asUrlHost()}:$port$wsPath"
 
     /** Host OS families that can appear in [TXT_KEY_HOST_OS]. */
     public enum class HostOs(

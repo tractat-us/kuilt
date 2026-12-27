@@ -266,7 +266,7 @@ class NsdManagerBrowserTest {
             platform.fail(NsdManager.FAILURE_ALREADY_ACTIVE)
             advanceTimeBy(1_000)
             runCurrent()
-            old.onResolved(NsdRecord("stale", 1234, "127.0.0.1", emptyMap()))
+            old.onResolved(NsdRecord("stale", 1234, listOf("127.0.0.1"), emptyMap()))
             assertTrue(sink.resolved.isEmpty(), "old attempt must not complete a newer attempt")
             platform.succeed()
             platform.found(0, "service")
@@ -371,6 +371,34 @@ class NsdManagerBrowserTest {
             { assertEquals(emptyList(), lines.filter { PERSONS_NAME in it }, "lines printing the service's name") },
         )
     }
+
+    /** Android names the interface of a link-local address, and its usual client, OkHttp, dials no URL that does (#4623). */
+    @Test
+    fun aLinkLocalAddressIsDialledOnlyWhenTheServiceHasNoOther() = runTest {
+        val platform = FakeNsdPlatform()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val discoverer = MDNSServiceDiscoverer(MDNSServiceType("_test._tcp"), NsdManagerBrowser(platform, dispatcher))
+        val found = mutableListOf<MDNSAdvertisement>()
+        backgroundScope.launch { discoverer.discoveries().collect { found += it } }
+        runCurrent()
+        val advertised = listOf(
+            listOf("fe80::1%wlan0", "192.168.1.5"),
+            listOf("fe80::1%wlan0", "2001:db8::5"),
+            listOf("fe80::1%wlan0"),
+            emptyList(),
+        )
+
+        advertised.forEachIndexed { i, addresses ->
+            platform.found(0, "service-$i")
+            platform.succeed(mapOf(MDNSAdvertisement.TXT_KEY_PEER_ID to "peer-$i"), addresses)
+        }
+        runCurrent()
+
+        assertEquals(
+            listOf("ws://192.168.1.5:1234/peer", "ws://[2001:db8::5]:1234/peer", "ws://[fe80::1%wlan0]:1234/peer"),
+            found.map { it.wsUrl },
+        )
+    }
 }
 
 private const val PERSONS_NAME = "Bob-the-display-name"
@@ -434,9 +462,9 @@ private class FakeNsdPlatform(private val now: () -> Long = { 0L }) : NsdPlatfor
         listener.onFailed(code)
     }
 
-    fun succeed(attributes: Map<String, String> = emptyMap()) {
+    fun succeed(attributes: Map<String, String> = emptyMap(), addresses: List<String> = listOf("127.0.0.1")) {
         val (name, listener) = checkNotNull(active) { "rig has no outstanding resolution" }
         active = null
-        listener.onResolved(NsdRecord(name, 1234, "127.0.0.1", attributes))
+        listener.onResolved(NsdRecord(name, 1234, addresses, attributes))
     }
 }

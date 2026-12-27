@@ -2,6 +2,7 @@ package us.tractat.kuilt.mdns
 
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.net.InetAddress
 import kotlin.random.Random
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.mdns.NsdManagerBrowser")
@@ -22,15 +24,15 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.mdns.NsdManagerBrows
  * [attributes] is the advertised TXT map with its byte values decoded, and with any key whose value
  * was null dropped — so `attributes[k]` is exactly the old `attrs[k]?.decodeToString()`.
  *
- * [host] is nullable because resolution can succeed while producing no address. A record like that
- * cannot become an [MDNSAdvertisement] (there is nowhere to dial), but it *can* still teach
- * `departures()` which peer id the service name belongs to, which is why the nullability lives here
+ * [hosts] are its addresses, and may be empty because resolution can succeed while producing none. A
+ * record like that cannot become an [MDNSAdvertisement] (there is nowhere to dial), but it *can* still teach
+ * `departures()` which peer id the service name belongs to, which is why the empty list lives here
  * rather than being filtered out at the seam.
  */
 internal class NsdRecord(
     val serviceName: String,
     val port: Int,
-    val host: String?,
+    val hosts: List<String>,
     val attributes: Map<String, String>,
 )
 
@@ -314,12 +316,21 @@ private fun NsdServiceInfo.toRecord(): NsdRecord =
     NsdRecord(
         serviceName = serviceName,
         port = port,
-        host = host?.hostAddress,
+        hosts = everyAddress().mapNotNull { it.hostAddress },
         attributes =
             attributes
                 .mapNotNull { (key, value) -> value?.decodeToString()?.let { key to it } }
                 .toMap(),
     )
+
+/** Only Android 14 and later give a service's every address. Before that there is one. */
+private fun NsdServiceInfo.everyAddress(): List<InetAddress> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        hostAddresses
+    } else {
+        @Suppress("DEPRECATION")
+        listOfNotNull(host)
+    }
 
 /** Platform calls only; queueing, retry and lifetime decisions belong to [NsdManagerBrowser]. */
 internal fun interface NsdPlatform {
