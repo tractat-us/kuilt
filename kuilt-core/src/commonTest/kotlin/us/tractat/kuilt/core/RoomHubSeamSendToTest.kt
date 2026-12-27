@@ -7,6 +7,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -215,7 +217,8 @@ class RoomHubSeamSendToTest {
         override suspend fun send(frame: ByteArray) {
             try {
                 onSend()
-            } catch (failure: IllegalStateException) {
+            } catch (failure: Throwable) {
+                currentCoroutineContext().ensureActive()
                 refused++
                 throw failure
             }
