@@ -411,6 +411,7 @@ class MyFabricLoom : Loom {
         confirmsFlush = Claim.No("my radio does not say when its queue is empty"),
         watchesPath = Claim.No("nothing here watches the radio once a session is up"),
         reach = Reach.DIRECT,
+        features = LinkFeatures.none("my fabric opens its own links"),
     )
 }
 

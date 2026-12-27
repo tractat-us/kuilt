@@ -29,6 +29,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
@@ -466,6 +467,7 @@ private class PeerlessSeam(override val selfId: PeerId) : Seam {
             confirmsFlush = Claim.No("a placeholder: it carries nothing"),
             watchesPath = Claim.No("a placeholder: it carries nothing"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("a placeholder: it carries nothing"),
         ),
     )
     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))

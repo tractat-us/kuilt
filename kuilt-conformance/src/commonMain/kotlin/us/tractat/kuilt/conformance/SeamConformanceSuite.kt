@@ -43,6 +43,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.SendHold
@@ -1236,6 +1237,10 @@ public abstract class SeamConformanceSuite {
             kept("encrypted") { it.encrypted },
             kept("confirmsFlush") { it.confirmsFlush },
             kept("watchesPath") { it.watchesPath },
+            {
+                val lost = loom.features.support.filterValues { it !is FeatureSupport.None }.keys.filter { seam.features[it] is FeatureSupport.None }
+                assertTrue(lost.isEmpty(), "the $end's loom promised $lost, and its seam does not have it")
+            },
             { assertTrue(seam.reach <= loom.reach, "the $end's loom said ${loom.reach}, and its seam says ${seam.reach}") },
         )
     }

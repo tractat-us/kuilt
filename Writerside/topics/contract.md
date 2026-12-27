@@ -21,7 +21,7 @@ Different transports fail in different ways. The contract keeps those difference
 | `Tag` | Discovery handle for joining a session (`WebSocketAdvertisement`, `MDNSAdvertisement`, …) |
 | `PeerId` | Stable identifier for a peer within a session |
 | `FabricAvailability` | `Available`, `Unavailable(reason)`, or `Unknown(reason)` (no ground truth yet) |
-| `TransportCapability` | A fabric's self-report: its `roles`, its `FabricAvailability`, what it promises, and its `Reach` |
+| `TransportCapability` | A fabric's self-report: its `roles`, its `FabricAvailability`, what it promises, its `Reach`, and its link features |
 | `Claim` | `Yes`, or `No(why)` |
 | `Reach` | `DIRECT`, `ROUTED` or `FLOODED`: how frames get to the peers |
 | `TransportRole` | What a transport does — e.g. `Data`, `Discovery`, `WifiLan`, `WifiDirect`, `Bluetooth`, `WebRtc`, `ServerRelay` |
@@ -74,6 +74,9 @@ fun capability(): TransportCapability
 - **Reach** says how frames get to the peers. `DIRECT` is over a link to each.
   `ROUTED` means some go through another peer. `FLOODED` means peers pass a
   broadcast on, so it gets further than a `sendTo`.
+- **Features** are what kuilt's shared link layer can add to a fabric, such as keeping
+  a slow reader and letting a stopped one go. For each, a fabric says `Native`,
+  `Shared`, or `None` with a reason. No fabric has one yet.
 
 `availability()` is a convenience shortcut for the availability half of
 `capability()`; fabric authors override `capability()`, never `availability()`.

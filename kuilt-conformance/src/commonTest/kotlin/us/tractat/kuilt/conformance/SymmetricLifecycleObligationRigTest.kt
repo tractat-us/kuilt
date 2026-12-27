@@ -25,6 +25,8 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -223,6 +225,7 @@ class SymmetricLifecycleObligationRigTest {
             "encrypted" to { it.copy(encrypted = Claim.No("plain")) },
             "confirmsFlush" to { it.copy(confirmsFlush = Claim.No("queued")) },
             "watchesPath" to { it.copy(watchesPath = Claim.No("deaf")) },
+            "PACED" to { it.copy(features = LinkFeatures.none("not offered")) },
             "ROUTED" to { it.copy(reach = Reach.ROUTED) },
         )
         for ((name, breaks) in broken) {
@@ -251,7 +254,7 @@ class SymmetricLifecycleObligationRigTest {
         host: (TransportCapability) -> TransportCapability = { it },
         joiner: (TransportCapability) -> TransportCapability = { it },
     ): SeamConformanceSuite {
-        val all = testCapability(encrypted = Claim.Yes, confirmsFlush = Claim.Yes, watchesPath = Claim.Yes)
+        val all = testCapability(encrypted = Claim.Yes, confirmsFlush = Claim.Yes, watchesPath = Claim.Yes, features = LinkFeatures.of { FeatureSupport.Shared })
         val inner = InMemoryLoom()
         return harnessOver(object : Loom {
             override fun capability(): TransportCapability = all

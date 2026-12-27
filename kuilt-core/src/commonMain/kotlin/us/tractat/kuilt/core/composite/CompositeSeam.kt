@@ -1654,4 +1654,5 @@ private fun leastOf(
     confirmsFlush = confirmsFlush,
     watchesPath = plies.map { it.watchesPath }.least(NO_PLY),
     reach = Reach.DIRECT,
+    features = plies.map { it.features }.least(NO_PLY),
 )

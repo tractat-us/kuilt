@@ -874,6 +874,7 @@ private class MeshSeam(
         confirmsFlush = Claim.No("a mesh does not wait for what its links still hold"),
         watchesPath = Claim.No("a mesh does not follow its links' paths"),
         reach = Reach.DIRECT,
+        features = LinkFeatures.none("a mesh does not open its links with the shared layer (#4572)"),
     )
 
     /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */

@@ -7,7 +7,8 @@ has to update on the same day. This page ends both. A fabric brings a raw link a
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
 > **Status: accepted 2026-12-27, and steps 1 and 2 are under way.** A link declares
-> what it can do. The features and the greeting are in `:kuilt-core`, and no fabric uses those yet. *Future* is the design to build from, and *Settled*
+> what it can do. The features, the greeting and a two-peer seam over them are in `:kuilt-core`, and no fabric uses those
+> yet. *Future* is the design to build from, and *Settled*
 > holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
 > goes* places every piece of both.
 
@@ -66,12 +67,15 @@ and neither has a default, so a seam over another seam cannot forget to pass it 
 | Field | Says | Took the place of |
 |---|---|---|
 | `encrypted`, `confirmsFlush`, `watchesPath` | the least that any link claims | two flags that only tests could read |
+| `features` | for each feature: `Native`, `Shared` or `None(why)`. It is what an end *offers*. | nothing |
 | `reach` | `DIRECT`; `ROUTED`, where some peers have no link to each other, so a third passes frames on; or `FLOODED`, where a broadcast also gets further than a `sendTo` | `Seam.relaysBroadcasts` and its source scan, and a third such flag |
 
 A loom's claims are a floor: it says yes only where every seam it weaves will, once that seam has a link.
 `SeamConformanceSuite` holds each seam to that, and reads these values rather than flags of its own.
 
 **A feature is one object, `LinkFeature`.** It holds the feature's flag, its bytes and what it does. No fabric uses one yet.
+
+So every fabric here says `None` to both for now, and why.
 
 | Object | Kind | What it does |
 |---|---|---|
@@ -128,6 +132,12 @@ for a refusal, for the limit, and for a caller that is cancelled. Each refusal h
 | an `Open` of another length, or with a bad setting | `LinkOpenFormatException` |
 | a cancellation that is not the caller's, such as the admission's own time limit | `LinkGreetingException` |
 
+**A seam of two runs over what comes out.** `LinkSeam` takes a `FormedLink` and nothing else, and works out its whole
+`capability` from it. `identified` hands it one that nobody greeted, with no feature on. A link that `PACED` finds lost
+ends the seam at once, even while the app reads nothing: with `CloseReason.Error` where the far end stopped or broke
+the rules, and as any far end that went where the transport refused a piece. `GreetedLinkSeamTest` runs the whole suite
+with `PACED` at both ends, at the host only and at the joiner only.
+
 **Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
 byte, which says data or goodbye, as `MeshWire` has now. A feature across links may put bytes in front of data,
 behind that byte, and never touches a goodbye. To `PACED` all of that is just bytes, which is how `PacedConnection`
@@ -148,16 +158,12 @@ itself.
 - **A feature** takes both ends, and the shared layer supplies it. `native` is for a transport
   that has it whatever program is at the far end, as TLS has encryption. No fabric here does.
 
-`TransportCapability` gains `features` with part 2. The shared layer works out every field from the links, and no
+The shared layer works out every field of `TransportCapability` from the links, and no
 fabric on it writes them by hand. Today nw, Nearby and WebRTC still do.
-
-| Field | Says |
-|---|---|
-| `features` | for each feature: `Native`, `Shared` or `None(why)`. It is what an end *offers*. |
 
 - `Seam.maxPayloadBytes` stays. It moves as links come and go, so it is a reading. `Seam.flush` stays as the call.
 
-What each would say:
+What each will say:
 
 | Loom | `reach` | Slow reader (`PACED`) | Two links (`REPLACEABLE`) |
 |---|---|---|---|
@@ -187,7 +193,7 @@ links. Only the mesh sees more than one, so it has to live there.
 
 ### 3. The greeting
 
-Built, but for the seams that use it: see *One greeting* above.
+Built, but for the mesh and the fabrics that will use it: see *One greeting* above.
 
 **What a seam needs.** A two-peer link needs nothing: it offers `PACED` and runs without. A mesh needs these two, and
 refuses by name a Hello without one that its own link does not have natively. It needs no later one. So **one mesh runs links with different agreed
@@ -317,8 +323,8 @@ new link carries data.
 One minor release takes all of it, with #4277 and #3048.
 
 - *Kotlin:* `Connection.traits` and `abort`, `Seam.flush`, `Seam.capability` and `Loom.capability()` became
-  required. `Connection`'s three members and `Seam.relaysBroadcasts` went. `TransportCapability` has four new required
-  fields, and `features` is to come.
+  required. `Connection`'s three members and `Seam.relaysBroadcasts` went. `TransportCapability` has five new required
+  fields.
   The suite's `SeamCapabilities` and `capabilityGaps()` went. `Seam.peers` changes type.
 - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.
 

@@ -183,6 +183,7 @@ class MyRpcLoom(private val selfId: PeerId, private val dispatcher: CoroutineCon
             confirmsFlush = Claim.No("my RPC does not say when its queue is empty"),
             watchesPath = Claim.No("my RPC is not told when the network goes"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("my fabric opens its own links"),
         )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {

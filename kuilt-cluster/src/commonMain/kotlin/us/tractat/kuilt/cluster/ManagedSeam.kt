@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.time.Duration
 
@@ -265,6 +266,7 @@ internal class ManagedSeam(
             confirmsFlush = Claim.No("no link yet"),
             watchesPath = Claim.No("no link yet"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("no link yet"),
         )
     }
 }

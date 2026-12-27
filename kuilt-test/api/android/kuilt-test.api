@@ -351,8 +351,8 @@ public final class us/tractat/kuilt/test/TeardownFault$Slow : us/tractat/kuilt/t
 }
 
 public final class us/tractat/kuilt/test/TestCapabilityKt {
-	public static final fun testCapability (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;)Lus/tractat/kuilt/core/TransportCapability;
-	public static synthetic fun testCapability$default (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
+	public static final fun testCapability (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;)Lus/tractat/kuilt/core/TransportCapability;
+	public static synthetic fun testCapability$default (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
 	public static final fun testCapabilityFlow (Lus/tractat/kuilt/core/TransportCapability;)Lkotlinx/coroutines/flow/StateFlow;
 	public static synthetic fun testCapabilityFlow$default (Lus/tractat/kuilt/core/TransportCapability;ILjava/lang/Object;)Lkotlinx/coroutines/flow/StateFlow;
 }

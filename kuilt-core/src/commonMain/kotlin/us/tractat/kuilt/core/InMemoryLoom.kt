@@ -11,6 +11,7 @@ import us.tractat.kuilt.core.SeamState.Torn
 import us.tractat.kuilt.core.SeamState.Woven
 import kotlin.time.Duration
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 
 /**
  * In-memory implementation of [Loom] for use in tests and
@@ -108,6 +109,7 @@ public class InMemoryLoom(
             confirmsFlush = Claim.Yes,
             watchesPath = Claim.No("in memory: there is no path to watch"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("in memory: there is no link"),
         )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam =
@@ -246,6 +248,7 @@ private class InMemorySeam(
             confirmsFlush = Claim.Yes,
             watchesPath = Claim.No("in memory: there is no path to watch"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("in memory: there is no link"),
         ),
     ).asStateFlow()
 

@@ -93,19 +93,26 @@ public fun identified(
     remoteId: PeerId,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Seam = LinkSeam(conn, selfId, remoteId, dispatcher, policy)
+): Seam = LinkSeam(FormedLink.ungreeted(conn, remoteId), selfId, dispatcher, policy)
 
+/**
+ * What [identified] and the greeting both weave: a session of two over a [FormedLink].
+ *
+ * A link that a feature finds lost ends the seam at once ([FormedLink.lost]). The read loop would not notice while the
+ * app is not collecting. A far end that has stopped or broken the rules tears it with [CloseReason.Error].
+ */
 internal class LinkSeam(
-    private val conn: Connection,
+    private val link: FormedLink,
     override val selfId: PeerId,
-    private val remoteId: PeerId,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
 ) : Seam {
+    private val conn: Connection = link.connection
+    private val remoteId: PeerId = link.remoteId
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     private val _peers = MutableStateFlow(setOf(selfId, remoteId))
-    override val capability: StateFlow<TransportCapability> = conn.traits.asCapability()
+    override val capability: StateFlow<TransportCapability> = link.asCapability()
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     private val stateGate = SeamStateGate(SeamState.Woven)
@@ -170,6 +177,7 @@ internal class LinkSeam(
             torn.complete(Unit)
         }
         scope.launch { readLoop() }
+        if (link.agreed.isNotEmpty()) scope.launch { endWhenLost() }
     }
 
     private val closedMessage get() = "Seam for $selfId is closed"
@@ -324,7 +332,8 @@ internal class LinkSeam(
                     val sent = runCatchingCancellable { conn.send(item.bytes) }
                     if (sent.isFailure) {
                         writeFailure.value = sent.exceptionOrNull()
-                        tearDown(CloseReason.RemoteRequested)
+                        // A stall fails the send in hand before `lost` is heard of. The reason has to be the same.
+                        tearDown((sent.exceptionOrNull() as? PacedLinkException)?.loss.asCloseReason())
                         closeConnOnce()
                         return
                     }
@@ -360,6 +369,15 @@ internal class LinkSeam(
         }
     }
 
+    private suspend fun endWhenLost() {
+        val loss = select<LinkLoss?> {
+            torn.onAwait { null }
+            link.lost.onAwait { it }
+        } ?: return
+        tearDown(loss.asCloseReason())
+        closeConnOnce()
+    }
+
     // Collapse the roster BEFORE publishing Torn (peers-before-state: a consumer observing Torn must
     // already see the collapsed roster). The `_peers.update` is idempotent (always setOf(selfId)), so
     // running it on a losing caller is harmless; `stateGate.tear` is the single-shot latch that gates
@@ -376,17 +394,38 @@ internal class LinkSeam(
     }
 }
 
+/** Why a seam ends with its link. A send that merely failed, with no loss or a refused piece, is a far end that went. */
+private fun LinkLoss?.asCloseReason(): CloseReason = when (this) {
+    null, is LinkLoss.SendFailed -> CloseReason.RemoteRequested
+    LinkLoss.Stalled, is LinkLoss.BrokenRules -> CloseReason.Error(PacedLinkException("the link is lost: $this", loss = this))
+}
+
+/** What a seam of two has of each feature over this link. */
+private fun FormedLink.features(): LinkFeatures = LinkFeatures.of { feature ->
+    when (feature) {
+        is AcrossLinks -> FeatureSupport.None("a session of two has one link")
+        is OnOneLink -> when (feature) {
+            in connection.traits.native -> FeatureSupport.Native
+            in offered -> FeatureSupport.Shared
+            else -> FeatureSupport.None("this end did not offer it when the link opened")
+        }
+    }
+}
+
 /** What a seam over this one link says: the link's own claims, and its path where it watches one. */
-private fun LinkTraits.asCapability(): StateFlow<TransportCapability> {
+private fun FormedLink.asCapability(): StateFlow<TransportCapability> {
+    val traits = connection.traits
+    val features = features()
     fun with(availability: FabricAvailability) = TransportCapability(
         roles = emptySet(),
         availability = availability,
-        encrypted = encrypted,
-        confirmsFlush = flush.claim,
-        watchesPath = path.claim,
+        encrypted = traits.encrypted,
+        confirmsFlush = traits.flush.claim,
+        watchesPath = traits.path.claim,
         reach = Reach.DIRECT,
+        features = features,
     )
-    return when (val path = path) {
+    return when (val path = traits.path) {
         is Path.No -> MutableStateFlow(with(FabricAvailability.Unknown("no live path observer on this fabric"))).asStateFlow()
         is Path.Watched -> MappedStateFlow(path.usable) { usable ->
             with(if (usable) FabricAvailability.Available else FabricAvailability.Unavailable("the path under this link is out"))

@@ -30,6 +30,7 @@ import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.LeaveReason
 import us.tractat.kuilt.session.FramesLost
@@ -180,6 +181,7 @@ public class FakeRoom(
             confirmsFlush = Claim.Yes,
             watchesPath = Claim.No("a fake room carries nothing"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("a fake room carries nothing"),
         ),
     )
 
