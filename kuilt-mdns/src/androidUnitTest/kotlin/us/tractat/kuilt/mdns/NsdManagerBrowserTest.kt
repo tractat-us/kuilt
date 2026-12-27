@@ -2,6 +2,7 @@ package us.tractat.kuilt.mdns
 
 import android.net.nsd.NsdManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -12,6 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.test.assertAll
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -300,7 +302,78 @@ class NsdManagerBrowserTest {
         }
     }
 
+    /** An app chooses a service's name, and it can be a person's (#4554). */
+    @Test
+    fun aFailedResolutionIsLoggedWithoutTheServicesName() = runTest {
+        val platform = FakeNsdPlatform()
+        val lines = capturingMdnsLogs {
+            val handle = NsdManagerBrowser(platform, StandardTestDispatcher(testScheduler))
+                .browse("_test._tcp.", RecordingNsdSink())
+            platform.found(0, PERSONS_NAME)
+            platform.fail(NsdManager.FAILURE_INTERNAL_ERROR)
+            platform.found(0, PERSONS_NAME)
+            platform.fail(NsdManager.FAILURE_ALREADY_ACTIVE)
+            platform.throwNames += PERSONS_NAME
+            advanceTimeBy(1_000)
+            runCurrent()
+            handle.stop()
+        }
+        val stoodIn = "nameLength=${PERSONS_NAME.length}"
+        val failed = lines.filter { it.startsWith("NSD resolution failed") }
+        val notStarted = lines.filter { it.startsWith("NSD resolution could not be started") }
+        assertAll(
+            { assertEquals(1, platform.throws, "the rig: the platform threw, quoting the name") },
+            { assertEquals(2, failed.size, "the rig: both error codes were logged: $lines") },
+            { assertEquals(1, notStarted.size, "the rig: the throw was logged: $lines") },
+            { assertEquals(emptyList(), lines.filter { PERSONS_NAME in it }, "lines printing the service's name") },
+            { assertTrue("errorCode=${NsdManager.FAILURE_INTERNAL_ERROR}" in failed.first(), failed.first()) },
+            { assertTrue("errorCode=${NsdManager.FAILURE_ALREADY_ACTIVE}" in failed.last(), failed.last()) },
+            { assertTrue((failed + notStarted).all { stoodIn in it }, "each line has a stand-in for the name: $lines") },
+            {
+                assertTrue(
+                    UnsupportedOperationException::class.java.name in notStarted.single() &&
+                        "FakeNsdPlatform" in notStarted.single(),
+                    "the throwable's type and trace are kept: $notStarted",
+                )
+            },
+        )
+    }
+
+    /** The whole of a peer's visit, through both of the discoverer's feeds, with the name in its TXT record as well. */
+    @Test
+    fun discoveringAndLosingAPeerLogsNoName() = runTest {
+        val platform = FakeNsdPlatform()
+        platform.throwOnStop = true
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val discoverer = MDNSServiceDiscoverer(MDNSServiceType("_test._tcp"), NsdManagerBrowser(platform, dispatcher))
+        val found = mutableListOf<Tag>()
+        val departed = mutableListOf<String>()
+        val lines = capturingMdnsLogs {
+            val feeds = listOf(
+                launch { discoverer.discoveries().collect { found += it } },
+                launch { discoverer.departures().collect { departed += it } },
+            )
+            runCurrent()
+            repeat(2) { registration ->
+                platform.found(registration, PERSONS_NAME)
+                platform.succeed(mapOf(MDNSAdvertisement.TXT_KEY_PEER_ID to "peer-1", "host" to PERSONS_NAME))
+            }
+            runCurrent()
+            platform.listeners.forEach { it.onLost(PERSONS_NAME) }
+            runCurrent()
+            feeds.forEach { it.cancel() }
+            runCurrent()
+        }
+        assertAll(
+            { assertEquals(1, found.size, "the rig: the peer was discovered") },
+            { assertEquals(listOf("peer-1"), departed, "the rig: the peer departed") },
+            { assertEquals(2, lines.count { it.startsWith("stopping NSD discovery failed") }, "the rig: each feed logged its stop: $lines") },
+            { assertEquals(emptyList(), lines.filter { PERSONS_NAME in it }, "lines printing the service's name") },
+        )
+    }
 }
+
+private const val PERSONS_NAME = "Bob-the-display-name"
 
 private class RecordingNsdSink : NsdBrowseSink {
     val resolved = mutableListOf<String>()
@@ -341,7 +414,7 @@ private class FakeNsdPlatform(private val now: () -> Long = { 0L }) : NsdPlatfor
                 times += now()
                 if (name in throwNames) {
                     throws++
-                    throw UnsupportedOperationException("resolve failed")
+                    throw UnsupportedOperationException("resolve failed for $name")
                 }
                 if (alwaysContend || active != null) {
                     contentions++
@@ -361,9 +434,9 @@ private class FakeNsdPlatform(private val now: () -> Long = { 0L }) : NsdPlatfor
         listener.onFailed(code)
     }
 
-    fun succeed() {
+    fun succeed(attributes: Map<String, String> = emptyMap()) {
         val (name, listener) = checkNotNull(active) { "rig has no outstanding resolution" }
         active = null
-        listener.onResolved(NsdRecord(name, 1234, "127.0.0.1", emptyMap()))
+        listener.onResolved(NsdRecord(name, 1234, "127.0.0.1", attributes))
     }
 }

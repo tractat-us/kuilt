@@ -129,13 +129,13 @@ kotlin {
         // It runs as a plain JVM unit test against a fake NsdBrowser — NsdManager is a final class
         // with a package-private constructor, so the seam is the only way to reach this code at all.
         //
-        // Logback prints the discoverer's log lines for whoever reads the test output. Without it they
-        // go to SLF4J's no-op logger, and the tests run the same (#3765).
+        // Logback is on the compile classpath because NsdManagerBrowserTest reads the log lines through a
+        // ListAppender, to check that none of them prints a service's name (#4554).
         androidUnitTest.dependencies {
             implementation(project(":kuilt-conformance"))
             implementation(libs.kotlin.testJunit)
             implementation(libs.kotlinx.coroutines.test)
-            runtimeOnly(libs.logback)
+            implementation(libs.logback)
         }
         iosMain.dependencies {
             implementation(libs.kotlin.logging)
