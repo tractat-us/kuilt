@@ -239,7 +239,8 @@ public fun <T> Draft<T>.fuseAdjacent(): Draft<T> {
  * replaced by a single new [DraftStage.BatchedEmbroider] node whose predecessors are the
  * union of the fused nodes' predecessors outside the fused set. Successors of the fused
  * nodes are rewired to the new node. All non-coordinated structure and all edges are
- * preserved.
+ * preserved. The nodes are then put back in topological order and renumbered, so a [NodeId]
+ * from the receiver does not name the same node in the result.
  *
  * **Idempotent:** a second call produces the same result as the first — a lone
  * [DraftStage.BatchedEmbroider] at some level is the only coordinated node at that level
@@ -278,7 +279,7 @@ public fun <T> Draft<T>.consolidateEmbroideries(): Draft<T> {
         current = contractFusedLevel(current, fusedIds, newId, batchedNode)
     }
 
-    return Draft(current)
+    return Draft(current.inTopologicalOrder())
 }
 
 /**
@@ -306,6 +307,35 @@ private fun contractFusedLevel(
         }
     }
     return result
+}
+
+/**
+ * These nodes with every predecessor before its dependents, renumbered `0, 1, 2, …` as [Draft]
+ * requires. A contraction needs both: it leaves gaps in the ids, and it puts the fused node in the
+ * last fused slot, which can be after a node that now depends on it.
+ *
+ * Each pass places every node whose predecessors are already placed, in list order, so a list that
+ * is already in order keeps it.
+ */
+private fun List<DraftNode>.inTopologicalOrder(): List<DraftNode> {
+    val newIds = mutableMapOf<NodeId, NodeId>()
+    val ordered = mutableListOf<DraftNode>()
+    var waiting = this
+    while (waiting.isNotEmpty()) {
+        val blocked = waiting.filterNot { node ->
+            val predecessors = node.predecessors.mapNotNull { newIds[it] }.toSet()
+            val ready = predecessors.size == node.predecessors.size
+            if (ready) {
+                val newId = NodeId(ordered.size)
+                newIds[node.id] = newId
+                ordered.add(node.copy(id = newId, predecessors = predecessors))
+            }
+            ready
+        }
+        check(blocked.size < waiting.size) { "contracted draft has a cycle or a missing predecessor: $blocked" }
+        waiting = blocked
+    }
+    return ordered
 }
 
 /** Replaces any predecessor id in [fusedIds] with [newId]. */
