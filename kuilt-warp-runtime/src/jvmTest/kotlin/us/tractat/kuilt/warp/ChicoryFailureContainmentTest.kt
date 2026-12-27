@@ -59,7 +59,8 @@ class ChicoryFailureContainmentTest {
         ChicoryWasmRuntime().use { runtime ->
             val op = runtime.load(heapExhaustingRun)
             val failure = assertFailsWith<WasmExecutionException> { op.invoke(ByteArray(0)) }
-            assertIs<OutOfMemoryError>(failure.cause)
+            // Coroutines copy an exception that crosses a dispatcher and make the original its cause.
+            assertIs<OutOfMemoryError>(generateSequence<Throwable>(failure) { it.cause }.last())
         }
     }
 

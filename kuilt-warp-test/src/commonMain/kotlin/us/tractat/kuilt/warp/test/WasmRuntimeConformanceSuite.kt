@@ -46,7 +46,8 @@ import kotlin.time.Duration.Companion.seconds
  *   that reaches the other one);
  * - a second linear memory, which the cap does not cover (see
  *   [loadRejectsModuleDeclaringASecondMemory]);
- * - malformed bytes; missing `warp_alloc`/`warp_run` ABI exports; no linear memory at all.
+ * - malformed bytes, whatever error they provoke in the engine; missing `warp_alloc`/`warp_run` ABI
+ *   exports; no linear memory at all.
  *
  * **Run-time guards** — each fault is a [WasmExecutionException], never a hang or a raw error:
  * - a CPU-bomb kernel (infinite `loop`/`br`) is terminated near

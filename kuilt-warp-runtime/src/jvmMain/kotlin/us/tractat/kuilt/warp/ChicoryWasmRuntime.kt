@@ -1,5 +1,6 @@
 package us.tractat.kuilt.warp
 
+import com.dylibso.chicory.runtime.ChicoryInterruptedException
 import com.dylibso.chicory.runtime.ExportFunction
 import com.dylibso.chicory.runtime.Instance
 import com.dylibso.chicory.runtime.Memory
@@ -44,12 +45,16 @@ import java.util.concurrent.TimeoutException
  *   the same timed guest executor as every invocation, bounded by
  *   [WasmSandboxConfig.executionTimeout]; a CPU-bomb `(start)` is interrupted and surfaces as a
  *   terminal [WasmLoadException] naming the exceeded budget, never a hung `load()`.
- * - *Total load-failure containment* — **every** exception from the parser, whatever its type, and
- *   every [ChicoryException] after it is converted to a [WasmLoadException]: build-time validation / trapping-`(start)` failures, a module that
- *   exports no memory, and a missing `warp_alloc`/`warp_run` ABI export (Chicory's
- *   `InvalidException`). A raw `ChicoryException` is **not** a [WasmException], so any that
- *   escaped `load` would bypass the executor's terminal-error handling and trigger an
- *   anti-entropy retry storm on a verified-but-broken kernel (a remotely-triggerable DoS).
+ * - *Total load-failure containment* — whatever the module makes the parser or the build throw is
+ *   a [WasmLoadException]: Chicory's own [ChicoryException], the JDK exceptions it lets out of a
+ *   `(start)` function or a malformed section, and an [OutOfMemoryError] (see [refusingModule]).
+ *   So are a module that exports no memory and a missing `warp_alloc`/`warp_run` ABI export.
+ *   Anything else that escaped `load` would bypass the executor's terminal-error handling and
+ *   trigger an anti-entropy retry storm on a verified-but-broken kernel (a remotely-triggerable DoS).
+ * - *What stays retryable* — a failure of this runtime rather than of the module: a closed runtime's
+ *   [java.util.concurrent.RejectedExecutionException], and the [ChicoryInterruptedException] of a
+ *   `(start)` function that [close] interrupted. Recording either as a load failure would fail a
+ *   good module on every peer for good.
  *
  * *Run-time (Task 4) — the CPU-bomb defense:*
  * - Every guest interaction (alloc, memory write, `warp_run`, result read) runs on a dedicated
@@ -65,7 +70,8 @@ import java.util.concurrent.TimeoutException
  *   recursion (straight-line code over a finite code section always terminates), and those are
  *   exactly the checked sites, the interrupt fully bounds the threat.
  * - Any [ChicoryException] from a guest call (trap, `unreachable`, OOB memory, bad packed result,
- *   or the interrupt itself) surfaces as [WasmExecutionException], preserving the cause.
+ *   or the interrupt itself), and an [OutOfMemoryError] from the guest's own allocations, surfaces as
+ *   [WasmExecutionException], preserving the cause.
  *
  * **Deterministic testing via [TimedGuestRunner]:**
  * The [timedRunner] seam replaces the real [GuestWorker] so tests can drive timeout/success
@@ -173,20 +179,41 @@ public class ChicoryWasmRuntime(
         guestWorker.close()
     }
 
-    /**
-     * Parses [bytes], converting **every** exception into a terminal [WasmLoadException]. The catch is
-     * wider than [ChicoryException] because Chicory's parser also fails with the JDK's own types: a
-     * section size of 2^31 makes it set a negative buffer position, an [IllegalArgumentException]
-     * (#3035). The bytes are the parser's only input, so any exception from it is about the bytes and
-     * a retry cannot help. An [Error] is about this process, and still propagates.
-     */
     private fun parseModule(bytes: ByteArray): WasmModule =
+        refusingModule("malformed WASM module") { Parser.parse(bytes) }
+
+    /**
+     * Runs [block], whose only input is the module, and converts what the module made it throw into a
+     * terminal [WasmLoadException] that starts with [stage].
+     *
+     * The catch is wider than [ChicoryException] because Chicory also fails with the JDK's own types:
+     * a section size of 2^31 sets a negative buffer position (#3035), and a `(start)` function that
+     * fills past the end of memory reads a null page (#4600).
+     *
+     * **An [OutOfMemoryError] is about the module too.** Chicory allocates what the bytes ask for
+     * before it checks them: a 15-byte module whose section name claims 2^31 - 1 bytes throws one from
+     * the parser, and `array.new_default` throws one from `(start)`. A retry asks for the same memory
+     * again, on every peer in turn. The cost is that a good module loaded while this host is out of
+     * memory for some other reason fails that one task, visibly. Any other [Error] still propagates.
+     *
+     * A [ChicoryInterruptedException] is about this runtime: only the host interrupts the guest thread.
+     *
+     * Keep [block] to Chicory calls. Wrapped around [timedRunner] it would also catch a closed
+     * runtime's [java.util.concurrent.RejectedExecutionException] and fail a good module for good.
+     */
+    private inline fun <T> refusingModule(stage: String, block: () -> T): T =
         try {
-            Parser.parse(bytes)
+            block()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: ChicoryInterruptedException) {
+            throw e
+        } catch (e: UnlinkableException) {
+            throw WasmLoadException("module capability violation (imports not allowed): ${e.message}", e)
         } catch (e: Exception) {
-            throw WasmLoadException("malformed WASM module: ${e.message}", e)
+            throw WasmLoadException("$stage: $e", e)
+        } catch (e: OutOfMemoryError) {
+            throw WasmLoadException("$stage: $e", e)
         }
 
     /**
@@ -259,24 +286,16 @@ public class ChicoryWasmRuntime(
             timedRunner.run(
                 config.executionTimeout,
                 Callable {
-                    built = Instance.builder(module).build()
+                    // Inside the task, so only the build's own failures are the module's fault.
+                    built = refusingModule("module failed to instantiate") { Instance.builder(module).build() }
                     NO_RESULT
                 },
             )
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: TimeoutException) {
             throw WasmLoadException(
                 "module instantiation exceeded ${config.executionTimeout} ((start)-section execution budget)",
                 e,
             )
-        } catch (e: UnlinkableException) {
-            throw WasmLoadException("module capability violation (imports not allowed): ${e.message}", e)
-        } catch (e: ChicoryException) {
-            // Any other build-time failure — validation (InvalidException), a trapping (start)
-            // function (UninstantiableException), etc. — is also a terminal load failure, never a
-            // raw ChicoryException that escapes the executor's WasmException handling.
-            throw WasmLoadException("module failed to instantiate: ${e.message}", e)
         }
         return checkNotNull(built) { "timed runner returned without building an instance" }
     }
@@ -306,7 +325,7 @@ public class ChicoryWasmRuntime(
         // (see invokeMutex KDoc). withLock is cancellation-cooperative.
         invokeMutex.withLock {
             try {
-                timedRunner.run(config.executionTimeout, Callable { runAbi(memory, allocFn, runFn, args) })
+                timedRunner.run(config.executionTimeout, Callable { runGuest(memory, allocFn, runFn, args) })
             } catch (e: CancellationException) {
                 // Structured-concurrency cancellation must propagate, never be swallowed into a
                 // WasmExecutionException (the same guard BrowserWasmRuntime's
@@ -332,6 +351,18 @@ public class ChicoryWasmRuntime(
         /** Sentinel for a timed task run for its side effect (instantiation), not for bytes. */
         val NO_RESULT: ByteArray = ByteArray(0)
     }
+
+    /**
+     * [runAbi] on the guest thread, with an [OutOfMemoryError] the guest caused made terminal for the
+     * reason [refusingModule] gives. It is caught here and not around [timedRunner], where one would
+     * also mean that the host could not start the guest thread.
+     */
+    private fun runGuest(memory: Memory, allocFn: ExportFunction, runFn: ExportFunction, args: ByteArray): ByteArray =
+        try {
+            runAbi(memory, allocFn, runFn, args)
+        } catch (e: OutOfMemoryError) {
+            throw WasmExecutionException("WASM kernel ran out of host memory: ${e.message}", e)
+        }
 
     /**
      * The ABI marshalling, executed entirely on [guestWorker]'s thread so all guest access is bounded.
