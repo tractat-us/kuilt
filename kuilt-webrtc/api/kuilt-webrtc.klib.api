@@ -231,6 +231,11 @@ final class us.tractat.kuilt.webrtc/WebRTCPeerLinkFactory : us.tractat.kuilt.cor
 }
 
 // Targets: [wasmJs]
+final class us.tractat.kuilt.webrtc/WebRTCUnreachableException : kotlin/Exception { // us.tractat.kuilt.webrtc/WebRTCUnreachableException|null[0]
+    constructor <init>(kotlin/String) // us.tractat.kuilt.webrtc/WebRTCUnreachableException.<init>|<init>(kotlin.String){}[0]
+}
+
+// Targets: [wasmJs]
 final class us.tractat.kuilt.webrtc/WebSocketSignalingChannel : us.tractat.kuilt.webrtc/SignalingChannel { // us.tractat.kuilt.webrtc/WebSocketSignalingChannel|null[0]
     constructor <init>(kotlin/String, kotlin.coroutines/SuspendFunction0<kotlin.collections/Map<kotlin/String, kotlin/String>> = ...) // us.tractat.kuilt.webrtc/WebSocketSignalingChannel.<init>|<init>(kotlin.String;kotlin.coroutines.SuspendFunction0<kotlin.collections.Map<kotlin.String,kotlin.String>>){}[0]
 

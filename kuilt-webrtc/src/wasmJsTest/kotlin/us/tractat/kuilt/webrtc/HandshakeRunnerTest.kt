@@ -1,6 +1,5 @@
 package us.tractat.kuilt.webrtc
 
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
@@ -100,7 +99,7 @@ class HandshakeRunnerTest {
 
             // Neither opens nor fails — the overall handshake deadline must fire
             // rather than suspend forever. runTest auto-advances virtual time.
-            assertFailsWith<TimeoutCancellationException> {
+            assertFailsWith<WebRTCUnreachableException> {
                 HandshakeRunner.runHost(
                     facade = NeverOpensFacade(),
                     signaling = hostSig.open("test-room"),
@@ -127,7 +126,7 @@ class HandshakeRunnerTest {
             val (hostSig, _) = PairedSignalingChannels.pair()
 
             // 1 ms timeout — must fire before the default 30 s would elapse.
-            assertFailsWith<TimeoutCancellationException> {
+            assertFailsWith<WebRTCUnreachableException> {
                 HandshakeRunner.runHost(
                     facade = NeverOpensFacade(),
                     signaling = hostSig.open("test-room"),
@@ -145,7 +144,7 @@ class HandshakeRunnerTest {
         runTest {
             val (_, joinerSig) = PairedSignalingChannels.pair()
 
-            assertFailsWith<TimeoutCancellationException> {
+            assertFailsWith<WebRTCUnreachableException> {
                 HandshakeRunner.runJoiner(
                     facade = NeverOpensFacade(),
                     signaling = joinerSig.open("test-room"),
@@ -245,5 +244,10 @@ internal class NeverOpensFacade(
 
     override suspend fun sendBytes(bytes: ByteArray) = Unit
 
-    override suspend fun close() = Unit
+    var closed: Boolean = false
+        private set
+
+    override suspend fun close() {
+        closed = true
+    }
 }

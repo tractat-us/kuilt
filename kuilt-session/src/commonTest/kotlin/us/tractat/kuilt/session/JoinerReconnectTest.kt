@@ -2,47 +2,6 @@
 
 package us.tractat.kuilt.session
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.identity.RevocationList
-import us.tractat.kuilt.identity.test.fakeKeyStore
-import us.tractat.kuilt.identity.test.fakePersonaCache
-import us.tractat.kuilt.session.admit.AdmissionPolicy
-import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.test.FlakyLifecycleLoom
-import us.tractat.kuilt.test.FlakyLifecycleSeam
-import us.tractat.kuilt.core.InMemoryLoom
-import us.tractat.kuilt.core.InMemoryTag
-import us.tractat.kuilt.core.Loom
-import us.tractat.kuilt.core.MuxClientLoom
-import us.tractat.kuilt.core.MuxServerLoom
-import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.Rendezvous
-import us.tractat.kuilt.core.RoomAuthorizer
-import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.fabric.hubMesh
-import us.tractat.kuilt.liveness.HeartbeatConfig
-import us.tractat.kuilt.liveness.PartitionEvent
-import us.tractat.kuilt.test.assertAll
-import us.tractat.kuilt.session.partition.ResumeResult
-import us.tractat.kuilt.session.partition.RoomId
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
-import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
-import us.tractat.kuilt.test.fabric.connectionPair
-import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -55,6 +14,49 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.MuxClientLoom
+import us.tractat.kuilt.core.MuxServerLoom
+import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.RoomAuthorizer
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.test.fakeKeyStore
+import us.tractat.kuilt.identity.test.fakePersonaCache
+import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.session.admit.AdmissionPolicy
+import us.tractat.kuilt.session.admit.HostAdmission
+import us.tractat.kuilt.session.partition.ResumeResult
+import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.test.FlakyLifecycleLoom
+import us.tractat.kuilt.test.FlakyLifecycleSeam
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
+import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Acceptance tests for #1037 — the **joiner** auto-resumes over a resumable base
@@ -165,6 +167,21 @@ class JoinerReconnectTest {
 
     @Test
     fun `joiner falls to HostLost when the base cannot re-weave within the window`() =
+        hostLostWhenEveryReweave { throw RuntimeException("base weave fails on reconnect") }
+
+    @Test
+    fun `joiner falls to HostLost when every re-weave fails late`() =
+        hostLostWhenEveryReweave {
+            delay(200.milliseconds)
+            throw RuntimeException("nobody answered")
+        }
+
+    /** The loom breaks `Loom.weave`'s rule here: its own timeout comes out as a cancellation, though nobody cancelled. */
+    @Test
+    fun `joiner falls to HostLost when a re-weave reports its own timeout as a cancellation`() =
+        hostLostWhenEveryReweave { withTimeout(200.milliseconds) { awaitCancellation() } }
+
+    private fun hostLostWhenEveryReweave(fail: suspend () -> Nothing) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = coroutineContext[ContinuationInterceptor]!!
             var clockMs = 0L
@@ -199,7 +216,7 @@ class JoinerReconnectTest {
                 override fun capability(): TransportCapability = testCapability()
 
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
-                    if (seed > 1) throw RuntimeException("base weave fails on reconnect")
+                    if (seed > 1) fail()
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
                     return hubMesh(clientId, listOf(clientConn), dispatcher, Random((seed++).toLong()))

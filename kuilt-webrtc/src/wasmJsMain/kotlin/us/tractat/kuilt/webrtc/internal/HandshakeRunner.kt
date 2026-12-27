@@ -1,13 +1,16 @@
 package us.tractat.kuilt.webrtc.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.webrtc.SignalingMessage
 import us.tractat.kuilt.webrtc.SignalingSession
+import us.tractat.kuilt.webrtc.WebRTCUnreachableException
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.HandshakeRunner")
 
@@ -145,16 +148,16 @@ internal object HandshakeRunner {
                     }
                 }
 
-            // Role-specific setup that must run before inbound collection begins
-            // (the host creates and sends its offer here).
-            preamble()
-
-            // Process inbound signaling until the data channel opens.
-            launch {
-                signaling.incoming.collect { message -> inbound(message) }
-            }
-
             try {
+                // Role-specific setup that must run before inbound collection begins
+                // (the host creates and sends its offer here).
+                preamble()
+
+                // Process inbound signaling until the data channel opens.
+                launch {
+                    signaling.incoming.collect { message -> inbound(message) }
+                }
+
                 log.debug { "handshake $role: awaiting data channel open" }
                 awaitConnected(facade, handshakeTimeoutMs)
                 log.info { "handshake $role: data channel OPEN — closing signaling" }
@@ -168,7 +171,10 @@ internal object HandshakeRunner {
                 // ClosedReceiveChannelException is not a CancellationException, coroutineScope
                 // propagates it as a real failure, surfacing as 'Channel was closed' in the
                 // transport layer and triggering a spurious reconnect attempt.
-                signaling.close()
+                //
+                // On every way out, a cancelled one too: the relay has room for two, so a session left
+                // open can keep the next attempt out.
+                withContext(NonCancellable) { signaling.close() }
             }
             facade
         }
@@ -181,13 +187,13 @@ internal object HandshakeRunner {
      * and [RtcPeerConnectionFacade.awaitConnectionFailure]; awaiting only the
      * former would hang forever on the common ICE-failure path (e.g. STUN-only
      * behind symmetric NAT). Whichever resolves first wins: open → return,
-     * failure → throw, neither within the deadline → [kotlinx.coroutines.TimeoutCancellationException].
+     * failure → throw, neither within the deadline → [WebRTCUnreachableException].
      */
     private suspend fun awaitConnected(
         facade: RtcPeerConnectionFacade,
         handshakeTimeoutMs: Long,
     ) {
-        withTimeout(handshakeTimeoutMs) {
+        withTimeoutOrNull(handshakeTimeoutMs) {
             coroutineScope {
                 val opened = async { facade.awaitDataChannelOpen() }
                 val failed = async { facade.awaitConnectionFailure() }
@@ -201,6 +207,6 @@ internal object HandshakeRunner {
                     failed.cancel()
                 }
             }
-        }
+        } ?: throw WebRTCUnreachableException("no data channel opened within $handshakeTimeoutMs ms")
     }
 }

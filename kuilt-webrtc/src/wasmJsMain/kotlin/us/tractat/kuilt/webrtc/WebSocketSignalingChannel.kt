@@ -4,9 +4,11 @@ package us.tractat.kuilt.webrtc
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.JsFun
@@ -62,7 +64,14 @@ public class WebSocketSignalingChannel(
                 }
         }
 
-        openDeferred.await()
+        try {
+            openDeferred.await()
+        } catch (failure: Throwable) {
+            // Nobody else can: a dial that is cancelled goes on, and then holds a place in the room.
+            wsClose(ws)
+            incoming.close()
+            throw failure
+        }
         log.debug { "signaling open complete room=$room" }
         return BrowserWebSocketSession(ws, incoming)
     }
@@ -85,8 +94,13 @@ public class WebSocketSignalingChannel(
         val session = open(room) as BrowserWebSocketSession
         log.debug { "signaling openWithRole room=$room — awaiting Role frame via receive()" }
         val role =
-            (session.inboundChannel.receive() as? SignalingMessage.Role)
-                ?: error("Expected Role frame as first message from signaling relay")
+            try {
+                (session.inboundChannel.receive() as? SignalingMessage.Role)
+                    ?: error("Expected Role frame as first message from signaling relay")
+            } catch (failure: Throwable) {
+                withContext(NonCancellable) { session.close() }
+                throw failure
+            }
         log.debug { "signaling openWithRole room=$room — Role received isHost=${role.host}" }
         return role.host to session
     }

@@ -1,7 +1,6 @@
 package us.tractat.kuilt.webrtc
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,7 +31,7 @@ import kotlin.time.Duration.Companion.seconds
  * Every arm weaves against a [NeverOpensFacade] and no partner, so the data channel neither opens nor
  * fails and the only way `weave` can finish is the deadline. Each arm then pins the instant it
  * finishes: still pending one millisecond before the expected bound, finished at it, and finished by
- * a [TimeoutCancellationException]. The fixture's knobs, and what each switches off:
+ * a [WebRTCUnreachableException], which a caller cannot take for its own cancellation. The fixture's knobs, and what each switches off:
  * - the configured duration — omitted, the arm pins the 30 s default instead;
  * - `signalingDelayMs` — 0 except in the two arms that pin the clock's scope, where a 45 s relay dial
  *   would exhaust a 2 s deadline many times over if `signaling.open` were inside it.
@@ -155,12 +154,12 @@ class WebRTCHandshakeTimeoutTest {
                     },
                 )
             }
-        var expiry: TimeoutCancellationException? = null
+        var expiry: WebRTCUnreachableException? = null
         val pending =
             launch {
                 try {
                     factory.weave(rendezvous).close()
-                } catch (timeout: TimeoutCancellationException) {
+                } catch (timeout: WebRTCUnreachableException) {
                     expiry = timeout
                 }
             }

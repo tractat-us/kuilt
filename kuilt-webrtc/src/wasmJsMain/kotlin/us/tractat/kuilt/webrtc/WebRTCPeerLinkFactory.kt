@@ -1,13 +1,12 @@
 package us.tractat.kuilt.webrtc
 
-import us.tractat.kuilt.webrtc.internal.BrowserRtcFacadeFactory
-import us.tractat.kuilt.webrtc.internal.DEFAULT_HANDSHAKE_TIMEOUT_MS
-import us.tractat.kuilt.webrtc.internal.HandshakeRunner
-import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacade
-import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacadeFactory
-import us.tractat.kuilt.webrtc.internal.WebRTCPeerLink
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
@@ -17,9 +16,12 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.TransportCapability
-import kotlin.random.Random
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
+import us.tractat.kuilt.webrtc.internal.BrowserRtcFacadeFactory
+import us.tractat.kuilt.webrtc.internal.DEFAULT_HANDSHAKE_TIMEOUT_MS
+import us.tractat.kuilt.webrtc.internal.HandshakeRunner
+import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacade
+import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacadeFactory
+import us.tractat.kuilt.webrtc.internal.WebRTCPeerLink
 import us.tractat.kuilt.webrtc.internal.webRtcCapability
 
 /**
@@ -139,6 +141,8 @@ public class WebRTCPeerLinkFactory
          * [selfId], which the id frame then carries to the far end. The session source differs by caller — [weave] opens a fresh
          * `signaling.open(room)` per branch, while [openWithServerRoleResult] reuses the
          * single role-assigning session — so it is acquired by the caller, not here.
+         *
+         * A connect that fails or is cancelled leaves neither the session nor a peer connection open.
          */
         private suspend fun connect(
             isHost: Boolean,
@@ -146,11 +150,21 @@ public class WebRTCPeerLinkFactory
             session: SignalingSession,
             handshakeTimeoutMs: Long,
         ): Seam {
-            val facade = facadeFactory.create(iceConfig, hostInitiated = isHost)
-            if (isHost) {
-                HandshakeRunner.runHost(facade, session, handshakeTimeoutMs)
-            } else {
-                HandshakeRunner.runJoiner(facade, session, handshakeTimeoutMs)
+            val facade = try {
+                facadeFactory.create(iceConfig, hostInitiated = isHost)
+            } catch (failure: Throwable) {
+                withContext(NonCancellable) { session.close() }
+                throw failure
+            }
+            try {
+                if (isHost) {
+                    HandshakeRunner.runHost(facade, session, handshakeTimeoutMs)
+                } else {
+                    HandshakeRunner.runJoiner(facade, session, handshakeTimeoutMs)
+                }
+            } catch (failure: Throwable) {
+                withContext(NonCancellable) { facade.close() }
+                throw failure
             }
             return buildLink(selfId, facade, handshakeTimeoutMs.milliseconds)
         }
