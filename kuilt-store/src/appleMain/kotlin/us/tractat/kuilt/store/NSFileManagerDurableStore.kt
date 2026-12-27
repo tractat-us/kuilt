@@ -83,6 +83,8 @@ import platform.posix.unlink
  * and Android, so there a returned write cannot be undone. Only on Windows, where
  * the JVM cannot open a directory to force it, does it make this store's trade.
  *
+ * A [delete] is not flushed either, so a power cut just after it returns may bring the entry back.
+ *
  * The flush has a cost on every write, which matters because this store sits on a
  * telemetry exporter's per-export path (#1860, #2126). Measured on a Mac's internal
  * SSD (`NSFileManagerDurableStoreFlushCostProbe`, opt-in): about 5 ms median and

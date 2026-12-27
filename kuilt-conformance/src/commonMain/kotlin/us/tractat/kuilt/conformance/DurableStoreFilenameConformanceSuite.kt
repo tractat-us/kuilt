@@ -245,9 +245,10 @@ public abstract class DurableStoreFilenameConformanceSuite<DIR> {
      * [bytes], in whatever temporary file this backend stages the entry filed under [name] in.
      *
      * A hook because only the backend knows that name, and no call sequence on [DurableStore] reaches
-     * the state: a write that returns, or fails, has already renamed or removed the file. Not nullable
-     * for [plantRawFile]'s reason: a backend that stages in no file at all is one this suite does not
-     * describe, and [aDeletedEntryLeavesNothingOfAnInterruptedWrite] fails on it by name.
+     * the state on every backend: a write that returns has renamed the file, and one that fails may have
+     * removed it. Not nullable for [plantRawFile]'s reason: a backend that stages in no file at all is
+     * one this suite does not describe, and [aDeletedEntryLeavesNothingOfAnInterruptedWrite] fails on
+     * it by name.
      */
     protected abstract fun plantInterruptedWrite(dir: DIR, name: String, bytes: ByteArray)
 
