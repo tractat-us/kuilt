@@ -108,9 +108,10 @@ public class SeamRaftTransport(private val seam: Seam) : RaftTransport {
             //     bound no longer does — it measures the envelope around this node's own `ClientId`
             //     (#2156) — and neither does `chunkBytes`, which measures the `InstallSnapshot`
             //     envelope around the snapshot's own `ConfigPayload` and refuses outright when the
-            //     budget cannot carry it (#2720). But `boundedBatch`'s always-send-at-least-one
-            //     clause can still meet a `ConfigPayload` no gate refuses (#2721), and that one
-            //     arrives here.
+            //     budget cannot carry it (#2720). `boundedBatch` still does, and it sends the first
+            //     entry of a batch whatever that costs. An entry is measured before it is appended,
+            //     a config entry included (#2721), so one arrives here only when the budget it is
+            //     sent under is smaller than the one it was admitted under.
             //
             // Dropped, therefore, but loudly: unlike a partition this is a misconfiguration, not
             // weather. The engine will retry the frame forever and never make progress on that

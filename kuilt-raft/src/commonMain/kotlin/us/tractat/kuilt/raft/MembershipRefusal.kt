@@ -7,7 +7,7 @@ package us.tractat.kuilt.raft
  * The command-side counterpart of [RefusalGate], which does the same job for an inbound *frame*
  * (#1989 / #1998). A frame refusal's only observable is the absence of a state change; a command
  * refusal's is an exception, which looks like attribution but is not one as soon as two guards throw
- * the same type. `RaftEngine.onChangeMembership` refuses for six distinct reasons and three of them
+ * the same type. `RaftEngine.onChangeMembership` refuses for seven distinct reasons and three of them
  * are spelled [MembershipChangeInProgressException], so before this enum a caller — and a test —
  * could see only *that* the change was refused (#2032).
  *
@@ -28,9 +28,10 @@ package us.tractat.kuilt.raft
  *
  * ### Only the ambiguous refusals are named here
  *
- * `onChangeMembership`'s other three refusals are already discriminated **by exception type** —
+ * `onChangeMembership`'s other four refusals are already discriminated **by exception type** —
  * not-leader and transfer-in-flight throw [NotLeaderException], an empty target voter set throws
- * `IllegalArgumentException` — so giving them values here would add a vocabulary without adding a
+ * `IllegalArgumentException`, a config entry over the transport's budget throws its subtype
+ * `PayloadTooLarge` — so giving them values here would add a vocabulary without adding a
  * distinction. (The first two share a type and differ only in their message text, which is the same
  * class of gap one type-level down; it is not closed here because neither shadows the other, so both
  * remain individually measurable from their state effects.)

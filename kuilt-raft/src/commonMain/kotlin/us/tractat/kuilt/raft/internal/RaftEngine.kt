@@ -2368,9 +2368,11 @@ internal class RaftEngine(
      * **Always at least one entry.** A single entry that cannot fit is sent anyway, alone, and dropped
      * loudly at the transport. Emitting zero would be worse: the frame degrades into a heartbeat the
      * follower *acks*, so the leader would spin forever with no log line naming why. Refusing such an
-     * entry before it can reach the log is [checkProposeFitsTransport]'s job; the residual case — the
-     * budget shrinking after the entry was already committed — has no fix at either site and is
-     * exactly what the drop-with-`warn` in `SeamRaftTransport.sendTo` exists to name.
+     * entry before it can reach the log is [checkProposeFitsTransport]'s job for a command and
+     * [configRefusal]'s for a membership change (#2721). The residual case is an entry admitted under
+     * a larger budget than the one it is sent under: this node's budget shrank, or it leads a term
+     * after a leader whose budget was larger. No gate can close that, and it is exactly what the
+     * drop-with-`warn` in `SeamRaftTransport.sendTo` exists to name.
      *
      * **Cost.** [encodedSize] is called until the budget is exceeded, so at most one entry more than
      * fits — bounded by the budget, not by the tail. In steady state the tail is one entry or none.
@@ -3795,7 +3797,7 @@ internal class RaftEngine(
      *
      * **What this does not bound.** The *aggregate*: N individually-legal entries can still sum past
      * the budget, which is [boundedBatch]'s job, not this one's. And it covers the **propose** lane
-     * only — an internally-minted config entry never passes through here (#2721). The snapshot lane
+     * only: a membership change is measured by [configRefusal] instead (#2721). The snapshot lane
      * had the same exposure through a `ConfigPayload` this measurement cannot see, and now takes this
      * gate's shape for itself in [chunkBytes] / [snapshotChunkReserve] (#2720); note the reserve
      * differs there by the payload array's own header, for the reason [snapshotChunkReserve] gives.
@@ -4075,7 +4077,8 @@ internal class RaftEngine(
      * quorum shift, so no joint phase. A voter-set change appends a `Joint(old, new)` entry and
      * transitions through §6 joint consensus: dual majorities for commit/election until C_new commits,
      * at which point [onConfigCommitted] appends `Simple(new)` and completes the change. Rejected when
-     * not leader, when a change is already in progress, or when the target voter set is empty.
+     * not leader, when a change is already in progress, when the target voter set is empty, or when the
+     * config entry cannot fit the transport ([configRefusal]).
      */
     private suspend fun onChangeMembership(target: ClusterConfig, deferred: CompletableDeferred<ClusterConfig>) {
         if (_role.value !is RaftRole.Leader) {
@@ -4127,18 +4130,57 @@ internal class RaftEngine(
             deferred.completeExceptionally(MembershipChangeInProgressException(MembershipRefusal.UnsettledJointConfig))
             return
         }
-        pendingConfigChange = deferred
-        if (target.voters != current.config.voters) {
-            // Voter-set change → §6 joint consensus. Append Joint(old=current, new=target); on its
-            // commit, onConfigCommitted appends Simple(C_new) and the transition completes when that
-            // entry commits. Commit and election require dual majorities throughout the joint phase.
-            debug { "onChangeMembership: accepted — voter-set change to $target via joint consensus (old=${current.config})" }
-            appendConfigEntry(ConfigPayload(old = current.config, new = target))
-        } else {
-            // Learner-set-only change: append a Simple(target) entry, no joint phase needed.
-            debug { "onChangeMembership: accepted — learner-set-only change to $target" }
-            appendConfigEntry(ConfigPayload(old = null, new = target))
+        // Voter-set change → §6 joint consensus. Append Joint(old=current, new=target); on its
+        // commit, onConfigCommitted appends Simple(C_new) and the transition completes when that
+        // entry commits. Commit and election require dual majorities throughout the joint phase.
+        // Learner-set-only change: append a Simple(target) entry, no joint phase needed.
+        val old = current.config.takeIf { target.voters != it.voters }
+        val payload = ConfigPayload(old = old, new = target)
+        val tooLarge = configRefusal(payload)
+        if (tooLarge != null) {
+            debug { "onChangeMembership: rejected — config entry over budget (${tooLarge.message})" }
+            deferred.completeExceptionally(tooLarge)
+            return
         }
+        pendingConfigChange = deferred
+        debug { "onChangeMembership: accepted — $target, joint=${old != null} (old=${current.config})" }
+        appendConfigEntry(payload)
+    }
+
+    /**
+     * The refusal for a membership change that starts by appending [payload], or `null` when it fits
+     * (or the transport names no budget) — [proposeRefusal]'s counterpart for a config entry (#2721).
+     *
+     * This is the last point at which the caller can be told. Once appended, an entry no frame can
+     * carry is dropped at the transport on every heartbeat, and everything behind it in the log
+     * waits with it.
+     *
+     * **One measurement covers the whole change.** [payload] is its largest entry: a joint change
+     * closes with `Simple(new)`, which is this payload without its `old`.
+     *
+     * **The frame is measured whole, at the widest values the engine admits**, for the reason
+     * [proposeEnvelopeBytes] gives: the entry is re-sent for as long as any follower lacks it, under
+     * terms and indices that only grow. [HEADER_BUDGET] is not a floor here, because no caller was
+     * ever promised a config limit, and flooring would refuse changes that fit.
+     *
+     * It reads this node's budget now. A budget that shrinks later, or a new leader with a tighter
+     * one, can still meet an entry it cannot carry; that residue is [boundedBatch]'s.
+     */
+    private fun configRefusal(payload: ConfigPayload): PayloadTooLarge? {
+        val budget = transport.maxPayloadBytes ?: return null
+        val widest: RaftMessage = RaftMessage.AppendEntries(
+            term = MAX_PLAUSIBLE_TERM,
+            prevLogIndex = MAX_PLAUSIBLE_INDEX,
+            prevLogTerm = MAX_PLAUSIBLE_TERM,
+            entries = listOf(LogEntry(MAX_PLAUSIBLE_INDEX, MAX_PLAUSIBLE_TERM, byteArrayOf(), config = payload)),
+            leaderCommit = MAX_PLAUSIBLE_INDEX,
+            round = Long.MAX_VALUE,
+        )
+        val frameBytes = raftCbor.encodeToByteArray(widest).size
+        if (frameBytes <= budget) return null
+        val payloadBytes = raftCbor.encodeToByteArray(payload).size
+        val reserved = frameBytes - payloadBytes
+        return PayloadTooLarge(payloadBytes, (budget - reserved).coerceAtLeast(0), reserved)
     }
 
     /**
@@ -4931,9 +4973,9 @@ internal class RaftEngine(
          * already past 256 B for six voters with twenty-character ids, so it enforces against
          * [snapshotChunkReserve] and keeps this as the floor (#2720).
          *
-         * [boundedBatch] is the one site that still spends it flat, and is **not** covered by either:
-         * its always-send-at-least-one clause can meet the same `ConfigPayload` as a config entry, and
-         * no gate refuses one (#2721).
+         * [boundedBatch] is the one site that still spends it flat. That sizes a *batch*, whose first
+         * entry is sent whatever it costs; that entry's own fit was checked before it was appended, by
+         * [checkProposeFitsTransport] or, for a membership change, [configRefusal] (#2721).
          */
         const val HEADER_BUDGET = 256
 
