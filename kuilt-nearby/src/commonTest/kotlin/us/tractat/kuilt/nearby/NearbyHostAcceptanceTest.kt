@@ -394,6 +394,64 @@ class NearbyHostAcceptanceTest {
             )
         }
 
+    // ── a peer that vanishes mid-handshake (#3072) ────────────────────────────────────────────────
+
+    /**
+     * The radio says the joiner has gone, so the host has nothing left to wait for. It used to wait out
+     * the whole [TIMEOUT] all the same, and it accepts nobody while it does. No time passes here.
+     */
+    @Test
+    fun aJoinerThatVanishesOnceConnectedLeavesTheHostAcceptingAtOnce() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+
+            api.connInit.emit(ConnectionInitiated(FIRST_ENDPOINT, "joiner"))
+            runCurrent()
+            api.connResult.emit(ConnectionResult(FIRST_ENDPOINT, success = true))
+            runCurrent()
+            api.disconnects.emit(EndpointDisconnected(FIRST_ENDPOINT))
+            runCurrent()
+
+            assertHostSurvives(api, host, FIRST_ENDPOINT)
+            assertEquals(0, currentTime, "rig: the host moved on without waiting for its clock")
+        }
+
+    @Test
+    fun aJoinWhoseHostVanishesMidHandshakeFailsAtOnce() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi(far = FarDevice.STALLS)
+            val joining = async {
+                assertFailsWith<ConnectionFailedException> {
+                    NearbyLoom(api, handshakeTimeout = TIMEOUT).joinFar()
+                }
+            }
+            runCurrent()
+            assertEquals(listOf(FAR_ENDPOINT), api.accepted, "rig: the handshake is under way")
+
+            api.disconnects.emit(EndpointDisconnected(FAR_ENDPOINT))
+            joining.await()
+
+            assertEquals(0, currentTime, "the join must fail when the radio says so, not when its clock does")
+        }
+
+    /** The control: every weave on a radio hears every disconnect, so only this endpoint's may count. */
+    @Test
+    fun anotherEndpointsDisconnectDoesNotEndAHandshake() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            val joiner = PeerId("joiner")
+
+            api.connInit.emit(ConnectionInitiated(FIRST_ENDPOINT, "joiner"))
+            runCurrent()
+            api.disconnects.emit(EndpointDisconnected(SECOND_ENDPOINT))
+            runCurrent()
+            admitJoiner(api, FIRST_ENDPOINT, joiner)
+
+            assertTrue(joiner in host.peers.value, "the joiner being served must still get in")
+        }
+
     // ── the bound did not vanish ──────────────────────────────────────────────────────────────────
 
     /**
