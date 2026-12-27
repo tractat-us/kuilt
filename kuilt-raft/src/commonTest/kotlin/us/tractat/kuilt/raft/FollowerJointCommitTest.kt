@@ -33,12 +33,16 @@ class FollowerJointCommitTest {
     /** `a` led term 1 and was removing itself, so `f` and `b` are a majority of both sides without it. */
     private val new = ClusterConfig(voters = setOf(f, b))
 
+    /** Here `a` stays, so `f` goes on accepting its frames whatever configuration `f` is in. */
+    private val leaderStays = ClusterConfig(voters = setOf(f, a))
+
     private val noOp = LogEntry(1L, term = 1L, command = byteArrayOf(), isNoOp = true)
-    private val joint = LogEntry(JOINT, term = 1L, command = byteArrayOf(), config = ConfigPayload(old, new))
+    private val joint = jointTo(new)
     private val command = LogEntry(JOINT + 1L, term = 1L, command = byteArrayOf(7))
 
     @Test
     fun aFollowerThatCommitsTheJointFirstKeepsTheLeadersNextEntry() = raftRunTest {
+        val joint = jointTo(leaderStays)
         val sim = RaftSimulation(listOf(f), this, backgroundScope) { _, transport, storage, nodeScope ->
             nodeScope.raftNode(old, transport, storage, fastRaftConfig().copy(electionTimeoutMin = 1.seconds, electionTimeoutMax = 2.seconds))
         }
@@ -126,6 +130,9 @@ class FollowerJointCommitTest {
             { assertEquals(setOf(a), further.learners, "and the next change is accepted") },
         )
     }
+
+    private fun jointTo(target: ClusterConfig) =
+        LogEntry(JOINT, term = 1L, command = byteArrayOf(), config = ConfigPayload(old, target))
 
     private companion object {
         /** The index of the joint entry. */
