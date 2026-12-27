@@ -433,6 +433,51 @@ class DeviceProofGateTest {
         )
     }
 
+    /**
+     * A graph stores one signature a copy, and a proof sends what a graph stores, so a copy carrying more
+     * is no honest device's: each extra one its proposer lists is one more signature the merge checks (#4149).
+     */
+    @Test
+    fun aCopyCarryingMoreThanOneSignatureIsUnprovenWithNoneChecked() = runTest {
+        val rig = rig()
+        val world = rig.personaWorld()
+        fun padded(statement: PersonaStatement): PersonaStatement {
+            val genuine = statement.signatures.single()
+            // A merge drops repeats and tries the smallest value first, so each is its own and sorts before the good one.
+            val broken = List(EXTRA_SIGNATURES) { i ->
+                StatementSignature(genuine.signer, genuine.kind, genuine.value.copyOf().also { it[0] = 0; it[1] = i.toByte() })
+            }
+            return Graphs.relisted(statement, broken + genuine)
+        }
+        val before = rig.proofChecks
+        rig.personas.merge(world.b.persona, listOf(world.b.inception, padded(world.b.endorsement)), presenterAdmitted = true, now = 0)
+        val mergeChecks = rig.proofChecks - before
+
+        suspend fun judged(presented: List<PersonaStatement>): Pair<PersonaVerdict, Int> {
+            val proven = assertIs<DeviceProofVerdict.Proven>(rig.verify(rig.proof(persona = world.g.persona)), "the rig: the key is proven")
+            val start = rig.proofChecks
+            return rig.gate.judgePersona(proven, presented, rig.now()) to rig.proofChecks - start
+        }
+        val unproven = PersonaVerdict.Unproven(DEVICE_KEY, world.g.persona)
+        val endorsement = judged(listOf(world.g.inception, padded(world.g.endorsement)))
+        val inception = judged(listOf(padded(world.g.inception), world.g.endorsement))
+        val besideAGoodCopy = judged(world.g.all + padded(world.g.endorsement))
+        val ofAnotherPersona = judged(world.g.all + padded(world.b.endorsement))
+        val single = judged(world.g.all)
+        rig.admit(world.g)
+        val whenHeld = judged(listOf(padded(world.g.endorsement)))
+        assertAll(
+            { assertTrue(mergeChecks > EXTRA_SIGNATURES, "the rig: a merge checks each extra signature, $mergeChecks in all") },
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), single.first, "the control: one signature a copy") },
+            { assertTrue(single.second > 0, "the control: its signatures were checked") },
+            { assertEquals(unproven to 0, endorsement, "the endorsement") },
+            { assertEquals(unproven to 0, inception, "the inception") },
+            { assertEquals(unproven to 0, besideAGoodCopy, "beside a good copy of the same statement") },
+            { assertEquals(unproven to 0, ofAnotherPersona, "a statement about another persona") },
+            { assertEquals(unproven to 0, whenHeld, "for a persona the server holds") },
+        )
+    }
+
     @Test
     fun v1DeviceProofIsRefused() = runTest {
         // A version 1 proof as builds before protocol 17 wrote it, encoded here by hand: this build
@@ -510,7 +555,7 @@ class DeviceProofGateTest {
         val wall: Clock,
         private val counter: IntArray,
     ) {
-        /** How many times the gate has checked a proof's signature. */
+        /** How many signatures have been checked, the server's own passes aside: the proofs', and those of any statement merged. */
         val proofChecks: Int get() = counter[0]
 
         fun now(): Long = wall.now().toEpochMilliseconds()
@@ -631,6 +676,9 @@ class DeviceProofGateTest {
         const val A_FIRST = 41
         const val ROOM = "board-1"
         const val SIGNATURE_SIZE = 64
+
+        /** How many signatures that fail a padded copy lists ahead of the good one. */
+        const val EXTRA_SIGNATURES = 40
         val TTL: Duration = 1.seconds
 
         /** The wall clock's reading at virtual time zero, in epoch milliseconds. */
