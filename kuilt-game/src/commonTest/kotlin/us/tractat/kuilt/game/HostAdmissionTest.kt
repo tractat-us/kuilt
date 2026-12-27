@@ -2,6 +2,10 @@
 
 package us.tractat.kuilt.game
 
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -151,26 +155,45 @@ class HostAdmissionTest {
 
     /**
      * A closed node keeps the role it had, so one closed while leading refuses every change and still
-     * says it leads. The host must not spin on that, and closing the session ends the trying.
+     * says it leads. The host must not spin on that.
      */
     @Test
-    fun `a node that refuses while it says it leads is asked slowly and not after the close`() =
+    fun `a node that refuses while it says it leads is asked slowly`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val table = shortTable()
             // Bounded, so that a host that spins fails this test instead of hanging it.
             table.node.onChange = { if (table.node.attempts.size < 1_000) throw NotLeaderException() }
-            livePeer(table.connect("latecomer"), seed = 9L)
-            advance(2.seconds)
-            val whileOpen = table.node.attempts.size
-            var attemptsAtNodeClose = 0
-            table.node.onClose = { attemptsAtNodeClose = table.node.attempts.size }
 
-            table.session.close()
+            livePeer(table.connect("latecomer"), seed = 9L)
             advance(2.seconds)
 
             assertAll(
-                { assertTrue(whileOpen in 2..20, "it goes on trying, and slowly: $whileOpen tries in two seconds") },
-                { assertEquals(attemptsAtNodeClose, table.node.attempts.size, "and stops when the session closes") },
+                { assertTrue(table.node.attempts.size in 2..20, "in two seconds: ${table.node.attempts.size} tries") },
+                { table.hostScope.assertSurvived() },
+            )
+        }
+
+    /** The session's scope is the caller's, and closing does not end it, so nothing else would stop these. */
+    @Test
+    fun `closing the host ends its admission before its node`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val table = shortTable()
+            var admitting: Job? = null
+            table.node.onChange = {
+                admitting = currentCoroutineContext().job
+                awaitCancellation()
+            }
+            livePeer(table.connect("latecomer"), seed = 9L)
+            advance(FRAME_TIME)
+            assertEquals(true, admitting?.isActive, "rig: a latecomer is being seated as the host closes")
+            var endedAtNodeClose: Boolean? = null
+            table.node.onClose = { endedAtNodeClose = admitting?.isCancelled }
+
+            table.session.close()
+            advance(FRAME_TIME)
+
+            assertAll(
+                { assertEquals(true, endedAtNodeClose, "the loop was ended before the node closed") },
                 { table.hostScope.assertSurvived() },
             )
         }
