@@ -2479,8 +2479,6 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
 
     open val framingBytes // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.framingBytes|{}framingBytes[0]
         open fun <get-framingBytes>(): kotlin/Int // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.framingBytes.<get-framingBytes>|<get-framingBytes>(){}[0]
-    open val heldBackBytes // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.heldBackBytes|{}heldBackBytes[0]
-        open fun <get-heldBackBytes>(): kotlin/Int // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.heldBackBytes.<get-heldBackBytes>|<get-heldBackBytes>(){}[0]
 
     abstract suspend fun wrap(us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/PeerId, kotlinx.coroutines.test/TestScope): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.wrap|wrap(us.tractat.kuilt.core.Seam;us.tractat.kuilt.core.PeerId;kotlinx.coroutines.test.TestScope){}[0]
     open fun absentPeerDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.absentPeerDeclaration|absentPeerDeclaration(){}[0]

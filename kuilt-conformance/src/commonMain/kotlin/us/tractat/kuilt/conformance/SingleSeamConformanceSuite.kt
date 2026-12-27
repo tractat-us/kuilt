@@ -54,8 +54,8 @@ public abstract class SingleSeamConformanceSuite {
     public abstract suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam
 
     /**
-     * Both ends, for a wrapper whose two ends differ. The suite tests the first. The second must be over [far], and is
-     * only sent to and listened on.
+     * Both ends, for a wrapper whose two ends differ. The suite tests the first. The second must be over [far]. It is
+     * sent to, listened on, and closed when the other end is to leave.
      */
     public open suspend fun wrapBoth(near: Seam, far: Seam, scope: TestScope): Pair<Seam, Seam> =
         wrap(near, far.selfId, scope) to wrap(far, near.selfId, scope)
@@ -63,25 +63,21 @@ public abstract class SingleSeamConformanceSuite {
     /** What the wrapper puts around each payload, in bytes. It has to be missing from [Seam.maxPayloadBytes]. */
     public open val framingBytes: Int = 0
 
-    /**
-     * What the wrapper also holds back from [Seam.maxPayloadBytes], but does not need for an addressed send on this
-     * link: a header that only some routes pay for. An addressed payload this much over the published number is carried.
-     */
-    public open val heldBackBytes: Int = 0
-
-    /** `close` ends the wrapper: [SeamState.Torn] with the reason, and nobody left in `peers` but itself. */
+    /** `close` ends the wrapper: [SeamState.Torn] with the reason, and nobody left in `peers` but itself. One that differs does
+     * not tear. */
     public open fun closeDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     /** Once the wrapper is closed, [Seam.incoming] completes. */
     public open fun incomingEndDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /** When the seam underneath tears, so does the wrapper, and nobody is left in `peers` but itself. */
+    /** When the seam underneath tears, so does the wrapper, and nobody is left in `peers` but itself. One that
+     * differs does not tear. */
     public open fun tearDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /** An addressed send to a peer that isn't there is reported, with [PeerNotConnected]. */
+    /** An addressed send to a peer that isn't there is reported, with [PeerNotConnected]. One that differs drops it. */
     public open fun absentPeerDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /** An addressed payload that is too large is reported, with [PayloadTooLarge]. */
+    /** An addressed payload that is too large is reported, with [PayloadTooLarge]. One that differs drops it. */
     public open fun oversizeDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     // ── peers ─────────────────────────────────────────────────────────────────
@@ -148,7 +144,7 @@ public abstract class SingleSeamConformanceSuite {
     internal suspend fun runASendToAnAbsentPeerIsReported(scope: TestScope): Unit = scope.overOneLink { ends ->
         ends.nearListsFar()
         val failure = failureOf { ends.near.sendTo(PeerId("nobody-by-this-name"), PAYLOAD) }
-        absentPeerDeclaration().check("a send to an absent peer throws PeerNotConnected", failure is PeerNotConnected) {
+        absentPeerDeclaration().check("a send to an absent peer throws PeerNotConnected", failure is PeerNotConnected, differs = failure == null) {
             "got ${failure ?: "no exception"}"
         }
     }
@@ -163,9 +159,9 @@ public abstract class SingleSeamConformanceSuite {
         ends.nearListsFar()
         val under = checkNotNull(ends.underNear.maxPayloadBytes) { "rig: the seam underneath names a limit" }
         assertEquals(
-            under - framingBytes - heldBackBytes,
+            under - framingBytes,
             ends.near.maxPayloadBytes,
-            "maxPayloadBytes must be the wrapped seam's $under less framingBytes ($framingBytes) and heldBackBytes ($heldBackBytes)",
+            "maxPayloadBytes must be the wrapped seam's $under less framingBytes ($framingBytes)",
         )
     }
 
@@ -195,7 +191,7 @@ public abstract class SingleSeamConformanceSuite {
         ends.nearListsFar()
         val most = ends.mostCarried()
         val failure = failureOf { ends.near.sendTo(ends.far.selfId, ByteArray(most + 1)) }
-        oversizeDeclaration().check("a payload over the limit throws PayloadTooLarge", failure is PayloadTooLarge) {
+        oversizeDeclaration().check("a payload over the limit throws PayloadTooLarge", failure is PayloadTooLarge, differs = failure == null) {
             "got ${failure ?: "no exception"}"
         }
         if (failure is PayloadTooLarge) {
@@ -229,7 +225,7 @@ public abstract class SingleSeamConformanceSuite {
         ends.nearListsFar()
         ends.near.close(CloseReason.Normal)
         val ended = settles { ends.near.awaitEnd() }
-        closeDeclaration().check("close() leaves the seam Torn(Normal), with only itself in peers", ended) { ends.near.describe() }
+        closeDeclaration().check("close() leaves the seam Torn(Normal), with only itself in peers", ended, ends.near.isUp()) { ends.near.describe() }
     }
 
     /** See [incomingEndDeclaration]. */
@@ -240,7 +236,7 @@ public abstract class SingleSeamConformanceSuite {
         ends.nearListsFar()
         ends.near.close(CloseReason.Normal)
         val completed = settles { ends.near.incoming.collect() }
-        incomingEndDeclaration().check("incoming completes once the seam is closed", completed) { ends.near.describe() }
+        incomingEndDeclaration().check("incoming completes once the seam is closed", completed, differs = !completed) { ends.near.describe() }
     }
 
     /** See [tearDeclaration]. */
@@ -251,7 +247,7 @@ public abstract class SingleSeamConformanceSuite {
         ends.nearListsFar()
         ends.underNear.close(CloseReason.Normal)
         val torn = settles { ends.near.awaitEnd() }
-        tearDeclaration().check("a tear underneath leaves the seam Torn(Normal), with only itself in peers", torn) { ends.near.describe() }
+        tearDeclaration().check("a tear underneath leaves the seam Torn(Normal), with only itself in peers", torn, ends.near.isUp()) { ends.near.describe() }
     }
 
     // ── how it is done ────────────────────────────────────────────────────────
@@ -269,6 +265,8 @@ public abstract class SingleSeamConformanceSuite {
         state.first { it == SeamState.Torn(CloseReason.Normal) }
         peers.first { it == setOf(selfId) }
     }
+
+    private fun Seam.isUp() = state.value !is SeamState.Torn
 
     private fun Seam.describe() = "state ${state.value}, peers ${peers.value.map { it.value }}"
 
@@ -307,9 +305,10 @@ public abstract class SingleSeamConformanceSuite {
 
     /**
      * Holds this declaration against what was seen. The suite makes the event happen itself, so every arm is checked, and
-     * [ObligationDeclaration.NotApplicable.NotConstructible] is never true.
+     * [ObligationDeclaration.NotApplicable.NotConstructible] is never true. [differs] is the one other answer a wrapper may
+     * give on purpose, so that a declared difference can't hide a fault.
      */
-    private fun ObligationDeclaration.check(obligation: String, held: Boolean, saw: () -> String) {
+    private fun ObligationDeclaration.check(obligation: String, held: Boolean, differs: Boolean, saw: () -> String) {
         when (this) {
             is ObligationDeclaration.Proven -> assertTrue(held, "$obligation: ${saw()}")
             is ObligationDeclaration.Gap -> {
@@ -319,6 +318,7 @@ public abstract class SingleSeamConformanceSuite {
             is ObligationDeclaration.NotApplicable.ContractDiffers -> {
                 assertFalse(reason.isBlank(), "ContractDiffers must say why")
                 assertFalse(held, "$obligation, and the declaration says it does not (\"$reason\"). ${saw()}")
+                assertTrue(differs, "$obligation, or the wrapper does as declared (\"$reason\"), and this is neither: ${saw()}")
             }
             is ObligationDeclaration.NotApplicable.NotConstructible ->
                 throw AssertionError("this suite makes the event happen, so NotConstructible (\"$reason\") can't be true")

@@ -1066,7 +1066,6 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 	public final fun closeEndsTheSeam ()V
 	public final fun closeMayBeCalledTwice ()V
 	public fun getFramingBytes ()I
-	public fun getHeldBackBytes ()I
 	public final fun incomingCompletesAfterClose ()V
 	public fun incomingEndDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public fun oversizeDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;

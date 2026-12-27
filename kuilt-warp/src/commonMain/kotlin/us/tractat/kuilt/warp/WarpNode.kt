@@ -1802,6 +1802,7 @@ internal class RawIncomingProxy(
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
     override suspend fun broadcast(payload: ByteArray) = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = delegate.sendTo(peer, payload)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)

@@ -1,4 +1,4 @@
-package us.tractat.kuilt.session
+package us.tractat.kuilt.gossip
 
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -10,11 +10,11 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 
 /** The view of one peer that a heartbeat detector is given. */
-class PerPeerSeamSingleSeamConformanceTest : SingleSeamConformanceSuite() {
+class GossipPerPeerSeamSingleSeamConformanceTest : SingleSeamConformanceSuite() {
     override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam {
         val frames = MutableSharedFlow<Swatch>(replay = 16)
         scope.backgroundScope.launch { under.incoming.collect(frames) }
-        return PerPeerSeam(SendOnlySeam(under), far, frames)
+        return PerPeerSeam(under, far, frames)
     }
 
     override fun closeDeclaration() = NOT_ITS_SEAM

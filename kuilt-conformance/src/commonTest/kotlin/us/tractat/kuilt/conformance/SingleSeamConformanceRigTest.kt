@@ -178,6 +178,20 @@ class SingleSeamConformanceRigTest {
         reds("the declaration says it does not", { runCloseEndsTheSeam(it) }, differs) { under, _ -> object : Seam by under {} }
 
     @Test
+    fun aDeclaredDropThatThrowsIsCaught() = reds("this is neither", { runASendToAnAbsentPeerIsReported(it) }, differs) { under, _ ->
+        object : Seam by under {
+            override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = error("the wrong exception")
+        }
+    }
+
+    @Test
+    fun aDeclaredOpenViewThatTearsWithItsPeersIsCaught() = reds("this is neither", { runCloseEndsTheSeam(it) }, differs) { under, _ ->
+        object : Seam by under {
+            override val peers = MutableStateFlow(under.peers.value + PeerId("far"))
+        }
+    }
+
+    @Test
     fun aGapThatHasClosedIsCaught() =
         reds("Declare it Proven", { runCloseEndsTheSeam(it) }, ObligationDeclaration.Gap("#1")) { under, _ -> object : Seam by under {} }
 
