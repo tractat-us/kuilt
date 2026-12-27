@@ -661,6 +661,9 @@ for ever.
 
 ### The order to build it in
 
+> **Proposed change:** [`link-layer.md`](link-layer.md) keeps this page's rule, numbers and tests. It would replace steps 2b
+> to 5 below, the version byte in `Open`, and the first item under *Open*.
+
 Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and `NW_WIRE_VERSION` is 2.
 
 | Step | What | Wire |
