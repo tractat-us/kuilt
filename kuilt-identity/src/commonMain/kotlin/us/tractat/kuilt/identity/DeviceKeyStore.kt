@@ -114,7 +114,10 @@ public interface DeviceKeyStore : PersonaKeyStore {
      * ([GrantSubject.Key]), and those issued in its name ([GrantAuthority.Persona]) or signed by one of
      * its keys as itself ([GrantAuthority.Key]). Every other grant stays. A retirement voids every pass
      * the persona issued or holds (spec Decided 23), and [PersonaStore] calls this when one of its
-     * personas is retired, with every key the persona's statements name.
+     * personas is retired or forgotten, with every key the persona's statements name but those this
+     * device uses for another persona: anyone who knows a key can endorse it into a persona of their
+     * own, so an endorsement does not make a pass that persona's. This call erases whatever [keys] says,
+     * so a caller leaves those out itself.
      *
      * The keys are needed because a room acting as a persona today keeps the pass its host issues to
      * the persona's key on this device, which names no persona at all.

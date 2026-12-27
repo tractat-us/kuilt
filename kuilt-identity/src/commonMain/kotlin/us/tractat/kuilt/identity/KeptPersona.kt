@@ -14,7 +14,9 @@ package us.tractat.kuilt.identity
  * @property handles this device's keys for [persona], each generation's. A handle the store does not
  *   hold is ignored.
  * @property keys every device key [persona] has had, as its graph names them: the keys a pass to or
- *   from it can name ([PersonaStore] passes the same set to [DeviceKeyStore.forgetGrants]).
+ *   from it can name. One of them can be a key this device uses for another persona, since anyone who
+ *   knows a key can endorse it: [PersonaStore] leaves such a key out of the erase of a persona's passes
+ *   ([DeviceKeyStore.forgetGrants]) but names it here, where a key too many keeps a pass, never loses one.
  */
 public class KeptPersona(
     public val persona: PersonaId,

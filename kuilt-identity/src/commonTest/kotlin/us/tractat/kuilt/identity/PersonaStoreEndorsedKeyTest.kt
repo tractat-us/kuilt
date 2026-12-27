@@ -225,6 +225,35 @@ class PersonaStoreEndorsedKeyTest {
         }
     }
 
+    /**
+     * A key both graphs name that this device uses for neither, while the other persona has had two keys
+     * here, both of which read back at the reopen. So the store can tell the key is neither, and its pass goes.
+     */
+    @Test
+    fun aKeyBothPersonasEndorseAndNeitherUsesLosesItsPass() = runTest {
+        val first = open()
+        val staying = first.mint(Random(2))
+        val second = keys.newPersonaKey()
+        written(first.endorse(staying.id, staying.key, second.id, second.sealingKey, DeviceRank.Trusted))
+        val regenerated = assertNotNull(first.adopt(second, assertNotNull(first.graph(staying.id))))
+        val forgotten = first.mint(Random(3))
+        val shared = scheme.generate().id
+        written(first.endorse(staying.id, staying.key, shared, newSealingKey(), DeviceRank.Ordinary))
+        written(first.endorse(forgotten.id, forgotten.key, shared, newSealingKey(), DeviceRank.Ordinary))
+        keys.keepGrant(passFrom(scheme.generate(), GrantSubject.Key(shared)))
+        val before = keys.grants().size
+
+        val store = open()
+        store.forget(forgotten.id)
+
+        val after = keys.grants()
+        assertAll(
+            { assertEquals(2, regenerated.generation, "rig: the staying persona has a former key") },
+            { assertEquals(1, before, "rig: the pass was held") },
+            { assertEquals(emptyList(), after, "the forgotten persona's endorsed key loses its pass") },
+        )
+    }
+
     /** Forgetting every persona leaves no pass behind for want of another persona to erase it. */
     @Test
     fun forgetPersonasErasesThePassesOfBoth() = runTest {
