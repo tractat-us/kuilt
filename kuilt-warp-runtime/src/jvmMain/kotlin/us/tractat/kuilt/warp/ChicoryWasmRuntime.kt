@@ -128,7 +128,8 @@ public class ChicoryWasmRuntime(
      * the same order as the unbounded skew it removes.
      *
      * **Why the queue limit is two budgets.** That is the longest one guest call can hold the worker:
-     * its budget, then the grace. So a load behind a single call always gets its turn.
+     * its budget, then the grace. So a load behind a single call gets its turn, unless that call ignored
+     * its interrupt: then the worker is discarded, and the load is refused, which is retried.
      *
      * Owned unconditionally, and shut down by [close], whether or not a test injected a
      * [timedRunner] over it.

@@ -18,6 +18,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -56,7 +57,7 @@ class GuestWorkerQueueTest {
                     byteArrayOf(1)
                 }
             }
-            running.await()
+            running.awaitOrFail()
             try {
                 runtime.load(WasmKernelFixtures.REVERSE)
             } finally {
@@ -89,7 +90,7 @@ class GuestWorkerQueueTest {
                     firstAnswered.countDown()
                 }
             }
-            running.await()
+            running.awaitOrFail()
             val next = worker.run(WEDGE_BACKSTOP) {
                 firstAnswered.await()
                 byteArrayOf(7)
@@ -102,10 +103,25 @@ class GuestWorkerQueueTest {
     /**
      * A module that never got its turn is refused, and not as a [WasmException], which would fail its
      * task for good. It does not run later either, and the worker is left to the call that holds it.
+     *
+     * Only the two calls that must be refused get a short wait. The others need the worker thread to start
+     * or to come free, which a loaded machine can take a while over.
      */
     @Test
     fun aModuleThatNeverGetsItsTurnIsRefusedForNow() {
-        val worker = GuestWorker(drainGrace = WEDGE_BACKSTOP, queueLimit = 50.milliseconds)
+        val impatient = AtomicBoolean()
+        val worker = GuestWorker(drainGrace = WEDGE_BACKSTOP, queueLimit = WEDGE_BACKSTOP) {
+            val real = realGuestExecutor()
+            object : GuestExecutor by real {
+                override fun submit(task: Callable<ByteArray>): GuestTask {
+                    val guest = real.submit(task)
+                    return object : GuestTask by guest {
+                        override fun awaitStart(limit: Duration) =
+                            guest.awaitStart(if (impatient.get()) 50.milliseconds else limit)
+                    }
+                }
+            }
+        }
         val runtime = ChicoryWasmRuntime(timedRunner = worker)
         val running = CountDownLatch(1)
         val refused = CountDownLatch(1)
@@ -118,7 +134,8 @@ class GuestWorkerQueueTest {
                     byteArrayOf(1)
                 }
             }
-            running.await()
+            running.awaitOrFail()
+            impatient.set(true)
             assertFailsWith<RejectedExecutionException> { runtime.load(WasmKernelFixtures.REVERSE) }
             assertFailsWith<RejectedExecutionException> {
                 worker.run(WEDGE_BACKSTOP) {
@@ -126,6 +143,7 @@ class GuestWorkerQueueTest {
                     ByteArray(0)
                 }
             }
+            impatient.set(false)
             refused.countDown()
             val otherResult = other.get()
             // One thread, in order: had the refused task stayed queued, it would have run before this one.
@@ -162,7 +180,7 @@ class GuestWorkerQueueTest {
                     byteArrayOf(1)
                 }
             }
-            running.await()
+            running.awaitOrFail()
             val behind = Thread {
                 try {
                     worker.run(WEDGE_BACKSTOP) { ByteArray(0) }
@@ -172,7 +190,7 @@ class GuestWorkerQueueTest {
                     interruptedCallerAnswered.countDown()
                 }
             }.apply { start() }
-            queued.await()
+            queued.awaitOrFail()
             behind.interrupt()
 
             assertContentEquals(byteArrayOf(1), front.get(), "the call in front was not interrupted")
@@ -191,5 +209,8 @@ private fun endless(): ByteArray {
     CountDownLatch(1).await()
     return ByteArray(0)
 }
+
+/** A call that never got going fails the test here, rather than leaving it waiting for good. */
+private fun CountDownLatch.awaitOrFail() = assertTrue(await(60.seconds), "nothing arrived within the backstop")
 
 private fun CountDownLatch.await(limit: Duration): Boolean = await(limit.inWholeMilliseconds, TimeUnit.MILLISECONDS)
