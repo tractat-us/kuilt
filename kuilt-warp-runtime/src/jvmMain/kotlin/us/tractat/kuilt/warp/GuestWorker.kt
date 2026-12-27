@@ -99,6 +99,9 @@ internal fun realGuestExecutor(): GuestExecutor = object : GuestExecutor {
  *
  * @param drainGrace How long a cancelled task is given to actually terminate before its worker is
  *   discarded. Derived by [ChicoryWasmRuntime] from the guest budget — see its `guestWorker` field.
+ *   **Never make it shorter than that budget.** A discard interrupts whatever the worker runs next, and
+ *   an interrupted task is retried. At the full budget, an endless guest queued behind the cancelled one
+ *   uses up its own time first, so it fails for good. With less, a peer could have it retried forever.
  * @param newExecutor Spawns a worker. Injected so tests can drive drain and discard deterministically.
  */
 internal class GuestWorker(
