@@ -299,7 +299,7 @@ public class NearbyLoom(
                     serviceId = serviceId,
                     handshakeTimeout = handshakeTimeout,
                     registry = registry,
-                    mayClaim = attempt::tryClaim,
+                    mayClaim = { endpoint -> attempt.tryClaim(endpoint).also { if (it) seam.handshakeStarted(endpoint) } },
                 ).run(this) {} // already advertising, so no kickoff
                 admitOrRelease(seam, link)
                 return
@@ -307,6 +307,7 @@ public class NearbyLoom(
                 throw lost
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
+                seam.handshakeFailed()
                 log.info { "nearby.host.attempt-failed self=${peerId.value} failure=$failure — still accepting" }
             } finally {
                 attempt.finish()
@@ -383,6 +384,7 @@ public class NearbyLoom(
                 registry = registry,
             )
 
+            seam.handshakeStarted(hostEndpointId)
             // run() subscribes the handshake collectors before triggering requestConnection.
             val joinLink = handshakes.dialling(hostEndpointId) {
                 machine.run(seamScope) {

@@ -166,6 +166,14 @@ internal class NearbySeam(
     private val reassemblers = mutableMapOf<String, ChunkCodec.Reassembler>()
     private val sequences = mutableMapOf<String, Long>()
 
+    // What the endpoint now shaking hands with this weave has sent, kept until it is a peer (#3072).
+    // Its own lock, because [handshakeStarted] is called where nothing may suspend.
+    private val earlyLock = reentrantLock()
+    private var early: EarlyPayloads? = null
+
+    // Held from taking payloads to delivering their frames, so that two takers cannot swap the order.
+    private val deliveryMutex = Mutex()
+
     // UNDISPATCHED so both loops subscribe to their event flows synchronously at
     // construction — before any handshake/data events can be emitted.
     private val receiveJob: Job = receiveLoop()
@@ -309,22 +317,83 @@ internal class NearbySeam(
             // after this: the seam it hands back must already carry the peer and already be Woven,
             // and a flow write alone leaves both owing a dispatch.
             admitRemote(link.remotePeerId)
+            // Not inline: a full spool suspends, and nobody can read it before `join` has returned.
+            scope.launch { deliverFrom(link.endpointId) }
             true
         }
+
+    /**
+     * Keep what [endpointId] sends from here on, until [admitEndpoint] makes it a peer (#3072).
+     *
+     * The far end is done once it has sent its id and heard ours. This end also waits for the radio to
+     * report its own send finished, so the far end's first frames can arrive before this end has
+     * resolved. Dropping them would break [DeliveryPolicy.Reliable] with neither side told.
+     *
+     * Called before this side accepts the connection, so nothing from [endpointId] can come first. What
+     * is kept lasts no longer than one handshake, which has a time limit. A new one replaces it.
+     */
+    internal fun handshakeStarted(endpointId: String) {
+        earlyLock.withReentrantLock { early = EarlyPayloads(endpointId) }
+    }
+
+    /** The handshake failed, so its endpoint was never a peer and what it sent is nobody's. */
+    internal fun handshakeFailed() {
+        earlyLock.withReentrantLock { early = null }
+    }
+
+    /** Payloads from an endpoint that is not a peer yet. Its first is its id, which is not a frame. */
+    private class EarlyPayloads(val endpointId: String) {
+        private val frames = mutableListOf<ByteArray>()
+        var identitySeen = false
+            private set
+
+        fun add(bytes: ByteArray) {
+            if (identitySeen) frames += bytes else identitySeen = true
+        }
+
+        fun drain(): List<ByteArray> = frames.toList().also { frames.clear() }
+    }
 
     // ── receive ───────────────────────────────────────────────────────────────
 
     private fun receiveLoop(): Job =
-        api.payloadReceived.pumpOrTear("payload") { event ->
-            // Snapshot (swatch) under the lock, then deliver OUTSIDE it so that a
+        api.payloadReceived.pumpOrTear("payload") { event -> deliverFrom(event.endpointId, event.bytes) }
+
+    /** Deliver what is ready from [endpointId]: whatever was kept during its handshake, then [arrived]. */
+    private suspend fun deliverFrom(endpointId: String, arrived: ByteArray? = null) {
+        deliveryMutex.withLock {
+            // Snapshot the frames under the lock, then deliver OUTSIDE it so that a
             // SUSPEND-policy backpressure stall never holds endpointPeersMutex.
-            val frame = endpointPeersMutex.withLock {
-                if (closed.value) return@pumpOrTear
-                // Ignore payloads from unknown endpoints (e.g. not yet connected).
-                val remotePeerId = endpointPeers[event.endpointId] ?: return@pumpOrTear
-                assembleFrame(event.endpointId, event.bytes, remotePeerId)
-            } ?: return@pumpOrTear
-            spool.deliver(frame)
+            val frames = endpointPeersMutex.withLock {
+                if (closed.value) return
+                val remotePeerId = endpointPeers[endpointId]
+                if (remotePeerId == null) {
+                    keepIfShakingHands(endpointId, arrived)
+                    return
+                }
+                takeReady(endpointId, arrived).mapNotNull { assembleFrame(endpointId, it, remotePeerId) }
+            }
+            frames.forEach { spool.deliver(it) }
+        }
+    }
+
+    /** Payloads from any other unknown endpoint are ignored: this weave never dealt with it. */
+    private fun keepIfShakingHands(endpointId: String, arrived: ByteArray?) {
+        if (arrived == null) return
+        earlyLock.withReentrantLock { early?.takeIf { it.endpointId == endpointId }?.add(arrived) }
+    }
+
+    /**
+     * What to assemble now that [endpointId] is a peer. The record outlives the admission until the id
+     * has been through it, because this loop and the handshake read the radio separately and this one can
+     * be behind.
+     */
+    private fun takeReady(endpointId: String, arrived: ByteArray?): List<ByteArray> =
+        earlyLock.withReentrantLock {
+            val kept = early?.takeIf { it.endpointId == endpointId } ?: return listOfNotNull(arrived)
+            arrived?.let(kept::add)
+            if (kept.identitySeen) early = null
+            kept.drain()
         }
 
     /**
