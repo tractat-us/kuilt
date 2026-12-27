@@ -10486,7 +10486,6 @@ val forbidBareLaunchIn by tasks.registering {
         "demo/shared/src/commonMain/kotlin/us/tractat/kuilt/demo/PatchworkSession.kt" to 1,
         "kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/TieredSeam.kt" to 4,
         "kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/composite/CompositeSeam.kt" to 1,
-        "kuilt-deal/src/commonMain/kotlin/us/tractat/kuilt/deal/DealSession.kt" to 1,
         "kuilt-quilter/src/commonMain/kotlin/us/tractat/kuilt/quilter/FugueGcCoordinator.kt" to 1,
         "kuilt-quilter/src/commonMain/kotlin/us/tractat/kuilt/quilter/MovableTreeGcCoordinator.kt" to 1,
         "kuilt-quilter/src/commonMain/kotlin/us/tractat/kuilt/quilter/Quilter.kt" to 2,
