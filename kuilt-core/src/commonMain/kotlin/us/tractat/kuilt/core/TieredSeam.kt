@@ -1,16 +1,12 @@
 package us.tractat.kuilt.core
 
 import kotlinx.atomicfu.atomic
-import kotlinx.atomicfu.locks.reentrantLock
-import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onCompletion
@@ -71,12 +67,8 @@ import us.tractat.kuilt.core.internal.least
  * confinement. [state] runs through a [SeamStateGate]: the `combine` state pump publishes via
  * `update()` (a no-op once torn) and [close] latches `Torn` via `tear()`, so no in-flight pump write
  * can overwrite the terminal state and `tear()`'s single-shot return subsumes the old close latch.
- * [peers] is written from a single `combine` collector, but that write races [collapseRoster], so both
- * are guarded by a small [reentrantLock] with the collapse *marker* folded into the same critical
- * section — a post-collapse peers emission cannot resurrect the roster. The marker rather than a read
- * of `state` is load-bearing: [Seam.peers] requires the collapse to be published **before** the `Torn`
- * latch, so mid-close there is an instant at which the roster is collapsed and `state` is not yet
- * terminal. [incoming] flows through a bounded [Spool].
+ * [peers] runs through a [RosterGate], torn first: an emission that comes after the close is refused, and
+ * whoever sees `Torn` finds the roster empty. [incoming] flows through a bounded [Spool].
  *
  * @param scope **required** parent scope for the union/incoming pumps — no real-dispatcher
  *   default (a default would silently decouple the pumps from a test's virtual clock). The
@@ -115,24 +107,9 @@ internal class TieredSeam(
 
     override val selfId: PeerId = localTier.selfId
 
-    // Guards the _peers write (combine collector) against the roster collapse, with the collapse
-    // marker folded into the same critical section so a post-collapse emission cannot resurrect it.
-    private val peersLock = reentrantLock()
-
-    // Set by [collapseRoster], read by the union pump — both under [peersLock], never apart. It is
-    // NOT a second lifecycle latch ([stateGate] is still the single-shot close gate); it exists
-    // because the collapse must be published BEFORE `Torn` becomes observable, so the pump can no
-    // longer key its guard on `state`: in the window between the collapse and the latch this seam is
-    // not yet Torn, and a union emission landing there would republish the roster PERMANENTLY (the
-    // pump's next trigger is another tier edge, and a torn tier has none). Guarding on a marker set
-    // in the same critical section as the collapse makes that window unrepresentable rather than
-    // narrow — check-and-write are one atomic step, not the check-then-set [SeamStateGate] bans.
-    private var collapsed = false
-
-    // Union roster. Written by the single combine-collector below and by [collapseRoster], both
-    // under peersLock.
-    private val _peers = MutableStateFlow(localTier.peers.value + peerTier.peers.value)
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    // Only its roster is used: this seam's state is its two tiers', and not that of who is there.
+    private val roster = RosterGate(selfId, EmptyRoster.SaysNothing, localTier.peers.value + peerTier.peers.value)
+    override val peers: StateFlow<Set<PeerId>> = roster.peers
 
     // Composed lifecycle, terminal-latched. The state pump feeds recoverable rollups (Woven/Weaving)
     // through update(); a both-tiers-torn rollup and close() both latch the terminal Torn via tear()
@@ -189,10 +166,8 @@ internal class TieredSeam(
     private val liveIncoming = atomic(2)
 
     init {
-        // Union roster pump: one collector. The write + collapse-check are one critical section under
-        // peersLock, so a roster collapse is never overwritten — see [collapsed].
         combine(localTier.peers, peerTier.peers) { a, b -> a + b }
-            .onEach { union -> peersLock.withLock { if (!collapsed) _peers.value = union } }
+            .onEach { union -> roster.update { union } }
             .launchIn(scope)
 
         // Composed lifecycle pump. A recoverable rollup (Woven/Weaving) is a derived write via
@@ -209,7 +184,7 @@ internal class TieredSeam(
         combine(localTier.state, peerTier.state) { l, p -> rollup(l, p) }
             .onEach { s ->
                 if (s is SeamState.Torn) {
-                    collapseRoster()
+                    roster.tear(s.reason)
                     stateGate.tear(s.reason)
                 } else {
                     stateGate.update(s)
@@ -230,22 +205,6 @@ internal class TieredSeam(
             .onEach { spool.deliver(it) }
             .onCompletion { closeSpoolIfBothDone() }
             .launchIn(scope)
-    }
-
-    /**
-     * Collapse [peers] to `{ selfId }` and shut the union pump out of it, as one critical section.
-     *
-     * [Seam.peers] requires a `Torn` seam's roster to be exactly `{ selfId }` — **not** `emptySet()`:
-     * `peers` always includes this peer's own id, so collapsing to empty overshoots the contract in
-     * the other direction. And it requires the collapse to be published *before* the terminal latch,
-     * which is why every caller runs this **ahead of** [SeamStateGate.tear] rather than after it.
-     *
-     * Idempotent, so both call sites — [close] (including a losing second one) and the state pump's
-     * self-driven terminal branch — may run it freely.
-     */
-    private fun collapseRoster() = peersLock.withLock {
-        collapsed = true
-        _peers.value = setOf(selfId)
     }
 
     private fun closeSpoolIfBothDone() {
@@ -288,21 +247,11 @@ internal class TieredSeam(
     }
 
     override suspend fun close(reason: CloseReason) {
-        // Collapse the roster to { selfId } BEFORE latching Torn: [Seam.peers] makes that an ORDERED
-        // obligation, so a consumer woken by the terminal state already observes the collapse. The
-        // resurrection hazard the old latch-first order guarded against is handled by [collapsed]
-        // instead, which is strictly stronger — it closes the window rather than relying on the pump
-        // reading a `state` that, mid-close, has not been latched yet.
+        // The roster first: [Seam.peers] has to be this peer alone by the time anybody sees `Torn`. A losing second
+        // close costs nothing here, and stops at the state's gate.
         //
-        // Still single-shot via the gate: tear() returns false for a loser. The collapse ahead of it
-        // is idempotent, so an unwinnable second close costs one identical write. Correctness does
-        // not depend on cancelling the pumps first — the gate makes a late update() a harmless no-op
-        // — so the scope is cancelled last, purely to release the pump coroutines.
-        //
-        // [peersLock] is deliberately NOT held across `tear`: that write resumes `state` collectors,
-        // which can run consumer code inline and re-enter this seam. Holding peersLock across it
-        // would invert the lock order against the union pump.
-        collapseRoster()
+        // The scope is cancelled last, only to let the pumps go. Neither gate takes a late write from them.
+        roster.tear(reason)
         if (!stateGate.tear(reason)) return
         spool.close()
         localTier.close(reason)
