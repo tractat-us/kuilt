@@ -43,9 +43,8 @@ internal class PacedLinkException(message: String, cause: Throwable? = null) : I
  * A [Connection] on which each end tells the other how much it has read, so that a slow far end is kept and a
  * stopped one is let go (#4546). `docs/architecture/link-stall.md` has the design. [LinkPace] keeps the counts.
  *
- * **Forming a link** takes two calls, in order: [greet] swaps the first frames in the clear, then [open] says that
- * this end reads the link and waits for the far end to say the same. Neither has a time limit, and the caller
- * closes the link if it gives up. [send] and [incoming] work after both.
+ * **It wraps a link that both ends have opened.** Each has read the other's `Open`, which named the windows
+ * ([Paced]). So the first frame here may already be data.
  *
  * **It cuts each frame into pieces,** and a report can go out between two of them. One coroutine writes, and one
  * reads into room of one [ownWindow]. The one that reads never waits for the app, so a report is never stuck behind
@@ -69,14 +68,17 @@ internal class PacedLinkException(message: String, cause: Throwable? = null) : I
  * - A host that sets that limit below one full piece and its tag, 65,473 bytes, has a transport that refuses the
  *   piece itself. Ktor then closes the link with code 1009 at the first larger piece.
  *
+ * @param farWindow what the far end has room for.
+ * @param ownWindow what this end told the far end it has room for.
  * @param dispatcher where the link's own coroutines run.
  * @param onLost must not suspend, and is not called after [close] or [abort].
  */
 internal class PacedConnection(
     private val delegate: Connection,
+    farWindow: LinkWindow,
+    ownWindow: LinkWindow,
     dispatcher: CoroutineContext,
-    private val stallBound: Duration,
-    private val ownWindow: LinkWindow = LinkWindow.DEFAULT,
+    stallBound: Duration,
     private val onLost: (LinkLoss) -> Unit,
 ) : Connection {
     init {
@@ -111,8 +113,7 @@ internal class PacedConnection(
 
     private val lock = reentrantLock()
     private val outbox = ArrayDeque<Outgoing>()
-    private var pace: LinkPace? = null
-    private var openSent = false
+    private val pace = LinkPace(farWindow, ownWindow, stallBound)
 
     /** Why nothing more can be sent, once that is so. */
     private var sendsOver: PacedLinkException? = null
@@ -121,44 +122,18 @@ internal class PacedConnection(
     private var closed = false
     private var reportTimerSet = false
 
-    private val hello = CompletableDeferred<ByteArray>()
-    private val farOpen = CompletableDeferred<Unit>()
-
     /** What has arrived and is not counted. [LinkPace] refuses more than a window, so it needs no limit of its own. */
     private val room = Channel<PacedFrame.Piece>(Channel.UNLIMITED)
     private val writerWake = Channel<Unit>(Channel.CONFLATED)
     private val tickerWake = Channel<Unit>(Channel.CONFLATED)
     private val reader: Job
-    private var writer: Job? = null
-
-    /** Send [mine] in the clear and return the far end's first frame. */
-    suspend fun greet(mine: ByteArray): ByteArray {
-        delegate.send(mine)
-        return hello.await()
-    }
-
-    /**
-     * Say that this end has let the link in, and wait until the far end says so.
-     *
-     * @throws PacedLinkException when the far end closes the link in place of opening it.
-     */
-    suspend fun open() {
-        lock.withLock { openSent = true }
-        delegate.send(PacedFrame.open(ownWindow))
-        farOpen.await()
-        lock.withLock {
-            if (closed || writer != null) return@withLock
-            writer = scope.launch { write() }
-            scope.launch { watchClock() }
-        }
-    }
+    private val writer: Job
 
     override suspend fun send(frame: ByteArray) {
         require(frame.size <= maxFrameBytes) { "a frame of ${frame.size} bytes is over this link's $maxFrameBytes" }
         val outgoing = Outgoing(frame)
         lock.withLock {
             sendsOver?.let { throw PacedLinkException(it.message.orEmpty(), it.cause) }
-            check(pace != null) { "the link is not open yet" }
             outbox.addLast(outgoing)
         }
         writerWake.trySend(Unit)
@@ -209,13 +184,9 @@ internal class PacedConnection(
     private suspend fun read() {
         try {
             delegate.incoming.collect { bytes ->
-                if (!hello.isCompleted) {
-                    hello.complete(bytes)
-                } else {
-                    take(PacedFrame.decode(bytes))?.let { reason ->
-                        lose(LinkLoss.BrokenRules(reason))
-                        throw PacedLinkException("the far end broke the rules of the link: $reason")
-                    }
+                take(PacedFrame.decode(bytes))?.let { reason ->
+                    lose(LinkLoss.BrokenRules(reason))
+                    throw PacedLinkException("the far end broke the rules of the link: $reason")
                 }
             }
         } catch (cause: CancellationException) {
@@ -228,30 +199,17 @@ internal class PacedConnection(
     }
 
     /** Act on one frame. Returns what was wrong with it, or null. */
-    private fun take(frame: PacedFrame): String? {
-        val known = lock.withLock { pace }
-        return when (frame) {
-            is PacedFrame.Refused -> frame.reason
-            is PacedFrame.Open -> {
-                if (known != null) return "a second Open"
-                lock.withLock { pace = LinkPace(frame.window, ownWindow, stallBound) }
-                farOpen.complete(Unit)
-                null
-            }
-            is PacedFrame.Piece -> {
-                if (known == null || !lock.withLock { openSent }) return "data before both ends were open"
-                known.pieceArrived(frame.payload.size, time.now())?.toString() ?: run {
-                    room.trySend(frame)
-                    null
-                }
-            }
-            is PacedFrame.Report -> {
-                if (known == null) return "a report before its Open"
-                val fault = known.reportArrived(frame.count, time.now())
-                writerWake.trySend(Unit)
-                tickerWake.trySend(Unit)
-                fault?.toString()
-            }
+    private fun take(frame: PacedFrame): String? = when (frame) {
+        is PacedFrame.Refused -> frame.reason
+        is PacedFrame.Piece -> pace.pieceArrived(frame.payload.size, time.now())?.toString() ?: run {
+            room.trySend(frame)
+            null
+        }
+        is PacedFrame.Report -> {
+            val fault = pace.reportArrived(frame.count, time.now())
+            writerWake.trySend(Unit)
+            tickerWake.trySend(Unit)
+            fault?.toString()
         }
     }
 
@@ -260,23 +218,18 @@ internal class PacedConnection(
      * send. What is in the room is still the app's to read.
      */
     private fun streamEnded() {
-        val ended = readFailure()
-        val gone = ended ?: PacedLinkException("the link ended before the far end opened it")
-        hello.completeExceptionally(gone)
-        farOpen.completeExceptionally(gone)
-        endSends(PacedLinkException("the far end's stream has ended", ended))
+        endSends(PacedLinkException("the far end's stream has ended", readFailure()))
         room.close()
     }
 
     private fun counted() {
-        val pace = lock.withLock { pace } ?: return
         pace.pieceCounted(time.now())
-        remindToReport(pace)
+        remindToReport()
         writerWake.trySend(Unit)
     }
 
     /** Wake the writer when the report that is now owed falls due. One timer at a time. */
-    private fun remindToReport(pace: LinkPace) {
+    private fun remindToReport() {
         val due = pace.reportDueIn(time.now()) ?: return
         val mine = due > ZERO && lock.withLock { !reportTimerSet.also { reportTimerSet = true } }
         if (!mine) return
@@ -289,38 +242,37 @@ internal class PacedConnection(
 
     // ── writing ────────────────────────────────────────────────────────────
 
-    /** The one coroutine that gives the transport anything once the link is open. */
+    /** The one coroutine that gives the transport anything. */
     private suspend fun write() {
-        val pace = lock.withLock { pace } ?: return
         while (true) {
-            if (reportIsDue(pace)) {
-                report(pace)
+            if (reportIsDue()) {
+                report()
                 continue
             }
-            if (!sendNextPiece(pace)) {
+            if (!sendNextPiece()) {
                 if (lock.withLock { closed }) return
                 // The timer that woke this may have been set for a report that has gone out since.
-                remindToReport(pace)
+                remindToReport()
                 // It may have fallen due since it was looked at above. Then no timer was set, and nothing would wake this.
-                if (!reportIsDue(pace)) writerWake.receive()
+                if (!reportIsDue()) writerWake.receive()
             }
         }
     }
 
-    private fun reportIsDue(pace: LinkPace): Boolean =
+    private fun reportIsDue(): Boolean =
         !lock.withLock { reportsOver } && pace.reportDueIn(time.now()) == ZERO
 
-    private suspend fun report(pace: LinkPace) {
+    private suspend fun report() {
         val report = PacedFrame.report(pace.offerReport(time.now()))
-        val refusal = handOver(pace, report)
+        val refusal = handOver(report)
         // Not a lost link: the far end may have sent all it had and closed, and its last frames are in the room.
         if (refusal != null) lock.withLock { reportsOver = true }
         // Pieces counted while it went out are owed a report of their own.
-        remindToReport(pace)
+        remindToReport()
     }
 
     /** Hand over the next piece, if there is one and the window has room. Returns whether it did. */
-    private suspend fun sendNextPiece(pace: LinkPace): Boolean {
+    private suspend fun sendNextPiece(): Boolean {
         var from = 0
         var to = 0
         val outgoing = lock.withLock {
@@ -332,7 +284,7 @@ internal class PacedConnection(
             head.next = to
             head
         } ?: return false
-        val refusal = handOver(pace, PacedFrame.piece(outgoing.frame, from, to))
+        val refusal = handOver(PacedFrame.piece(outgoing.frame, from, to))
         when {
             refusal != null -> lose(LinkLoss.SendFailed(refusal))
             to == outgoing.frame.size -> {
@@ -344,7 +296,7 @@ internal class PacedConnection(
     }
 
     /** Give the transport [bytes], which [pace] knows of. Returns why it did not take them, or null. */
-    private suspend fun handOver(pace: LinkPace, bytes: ByteArray): Throwable? {
+    private suspend fun handOver(bytes: ByteArray): Throwable? {
         tickerWake.trySend(Unit)
         return try {
             delegate.send(bytes)
@@ -360,7 +312,6 @@ internal class PacedConnection(
     // ── the clock, and the end ─────────────────────────────────────────────
 
     private suspend fun watchClock() {
-        val pace = lock.withLock { pace } ?: return
         while (true) {
             when (val clock = pace.clock(time.now())) {
                 StallClock.Still -> {
@@ -387,7 +338,7 @@ internal class PacedConnection(
             // Its own coroutine: nobody is to wait for whatever this transport does in `abort`. First, so that a
             // write stuck on another thread is freed too.
             scope.launch { bestEffort { delegate.abort() } }
-            lock.withLock { writer }?.cancel()
+            writer.cancel()
             reader.cancel()
         }
         if (news) onLost(loss)
@@ -398,7 +349,7 @@ internal class PacedConnection(
         val waiting = lock.withLock {
             if (sendsOver == null) sendsOver = why
             reportsOver = true
-            pace?.noMoreReports(time.now())
+            pace.noMoreReports(time.now())
             outbox.toList().also { outbox.clear() }
         }
         waiting.forEach { it.done.completeExceptionally(why) }
@@ -422,11 +373,14 @@ internal class PacedConnection(
         }
     }
 
-    // Last in the class, so that the reader finds every property set. It starts once `reader` is set too.
+    // Last in the class, so that they find every property set. They start once each of the two jobs is set as well.
     init {
         reader = scope.launch(start = CoroutineStart.LAZY) { read() }
+        writer = scope.launch(start = CoroutineStart.LAZY) { write() }
         // Not a `finally` in `read`: a link closed before its reader has run once has to end its room as well.
         reader.invokeOnCompletion { streamEnded() }
         reader.start()
+        writer.start()
+        scope.launch { watchClock() }
     }
 }

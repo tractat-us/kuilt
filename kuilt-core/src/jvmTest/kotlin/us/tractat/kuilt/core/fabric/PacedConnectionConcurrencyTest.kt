@@ -30,11 +30,7 @@ class PacedConnectionConcurrencyTest {
         frame.size == HEADER + frame.readInt(8) && (HEADER until frame.size).all { frame[it] == frame.readInt(0).toByte() }
 
     private fun links(losses: MutableCollection<LinkLoss>): List<PacedConnection> =
-        connectionPair().toList().map { raw -> PacedConnection(raw, Dispatchers.Default, 5.minutes) { losses += it } }
-
-    private suspend fun open(links: List<PacedConnection>) = coroutineScope {
-        links.forEach { launch { it.greet(byteArrayOf(1)); it.open() } }
-    }
+        connectionPair().toList().map { raw -> PacedConnection(raw, LinkWindow.DEFAULT, LinkWindow.DEFAULT, Dispatchers.Default, 5.minutes) { losses += it } }
 
     @Test
     fun everyFrameArrivesOnceAndWholeWhileCallersGiveUp() = runConcurrencyStress { stage ->
@@ -42,7 +38,6 @@ class PacedConnectionConcurrencyTest {
             stage.at("round $round")
             val losses = ConcurrentLinkedQueue<LinkLoss>()
             val links = links(losses)
-            open(links)
             val returned = links.map { ConcurrentHashMap.newKeySet<Pair<Int, Int>>() }
             val got = links.map { ConcurrentLinkedQueue<ByteArray>() }
             coroutineScope {
@@ -95,7 +90,6 @@ class PacedConnectionConcurrencyTest {
         repeat(ROUNDS * 5) { round ->
             stage.at("round $round")
             val links = links(ConcurrentLinkedQueue())
-            open(links)
             val failures = ConcurrentLinkedQueue<Throwable>()
             coroutineScope {
                 links.forEach { link ->

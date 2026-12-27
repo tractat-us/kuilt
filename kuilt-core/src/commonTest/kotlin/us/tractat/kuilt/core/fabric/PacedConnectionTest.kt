@@ -40,94 +40,40 @@ private val BOUND = 10.seconds
 /** The page's row names are kept where a test is one of the model's rows. */
 class PacedConnectionTest {
 
-    // ── forming ────────────────────────────────────────────────────────────
-
-    @Test
-    fun theHelloGoesInTheClearAndTheOpenNext(): TestResult = link { near, far ->
-        val greeted = async { near.link.greet(byteArrayOf(1, 2)) }
-        runCurrent()
-        val seenBeforeOurs = far.frames.toList()
-        far.raw.send(byteArrayOf(3))
-        runCurrent()
-        val theirs = greeted.await()
-        val opened = async { near.link.open() }
-        runCurrent()
-        val waited = opened.isActive
-        far.raw.send(PacedFrame.open(LinkWindow.DEFAULT))
-        runCurrent()
-        assertAll(
-            { assertContentEquals(byteArrayOf(1, 2), seenBeforeOurs.single()) },
-            { assertContentEquals(byteArrayOf(3), theirs) },
-            { assertContentEquals(byteArrayOf(0x11, 1, 0, 4, 0, 0), far.frames.last()) },
-            { assertTrue(waited, "it waits for the far Open") },
-            { assertTrue(opened.isCompleted) },
-        )
-    }
-
-    @Test
-    fun aFarEndThatClosesInPlaceOfOpeningFailsTheOpen(): TestResult = link { near, far ->
-        val greeted = async { near.link.greet(byteArrayOf(1)) }
-        far.raw.send(byteArrayOf(3))
-        greeted.await()
-        val opened = async { runCatchingCancellable { near.link.open() } }
-        runCurrent()
-        far.raw.close()
-        runCurrent()
-        val failure = opened.await().exceptionOrNull()
-        assertAll({ assertIs<PacedLinkException>(failure) }, { assertEquals(emptyList(), near.losses) })
-    }
+    // ── the rules ──────────────────────────────────────────────────────────
 
     /** Closed before any of its coroutines has run. */
     @Test
-    fun aLinkClosedAtOnceEndsWhoeverWaitsOnIt(): TestResult = link { near, _ ->
+    fun aLinkClosedAtOnceEndsWhoeverReadsIt(): TestResult = link { near, _ ->
         near.link.close()
         near.read()
-        val greeted = async { runCatchingCancellable { near.link.greet(byteArrayOf(1)) } }
         runCurrent()
-        assertAll({ assertTrue(greeted.isCompleted) }, { assertTrue(near.readEnded?.isSuccess == true) })
+        assertTrue(near.readEnded?.isSuccess == true)
     }
 
-    @Test
-    fun nothingIsSentBeforeTheLinkIsOpen(): TestResult = link { near, _ ->
-        assertFailsWith<IllegalStateException> { near.link.send(byteArrayOf(1)) }
-    }
-
-    /** Each of these ends the link by name, however much of the handshake is through. */
+    /** Each of these ends the link by name. */
     @Test
     fun aFarEndThatBreaksTheRulesCostsItsLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val open = PacedFrame.open(LinkWindow.DEFAULT)
-        val whole = PacedFrame.piece(ByteArray(3), 0, 3)
         val full = PacedFrame.piece(ByteArray(MAX_PIECE_BYTES), 0, MAX_PIECE_BYTES)
         val bad = mapOf(
-            "an unknown tag" to listOf(open, byteArrayOf(0x15)),
-            "an empty frame" to listOf(open, ByteArray(0)),
-            "an Open of another version" to listOf(open.copyOf().also { it[1] = 2 }),
-            "a short Open" to listOf(open.copyOf(5)),
-            "a window under one piece" to listOf(open.copyOf().also { it.writeInt(65_535, 2) }),
-            "a second Open" to listOf(open, open),
-            "data before the Open" to listOf(whole),
-            "a report before the Open" to listOf(PacedFrame.report(0)),
-            "a report of more than was sent" to listOf(open, PacedFrame.report(1)),
-            "a report below zero" to listOf(open, PacedFrame.report(-1)),
-            "a short report" to listOf(open, PacedFrame.report(0).copyOf(8)),
-            "an empty piece with more to come" to listOf(open, byteArrayOf(0x14)),
-            "a piece too large" to listOf(open, ByteArray(MAX_PIECE_BYTES + 2).also { it[0] = 0x12 }),
-            "more than the window" to listOf(open) + List(5) { full },
+            "an unknown tag" to listOf(byteArrayOf(0x15)),
+            "an empty frame" to listOf(ByteArray(0)),
+            "a second Open" to listOf(byteArrayOf(0x11, 0, 4, 0, 0)),
+            "a report of more than was sent" to listOf(PacedFrame.report(1)),
+            "a report below zero" to listOf(PacedFrame.report(-1)),
+            "a short report" to listOf(PacedFrame.report(0).copyOf(8)),
+            "an empty piece with more to come" to listOf(byteArrayOf(0x14)),
+            "a piece too large" to listOf(ByteArray(MAX_PIECE_BYTES + 2).also { it[0] = 0x12 }),
+            "more than the window" to List(5) { full },
         )
         val outcomes = bad.mapValues { (_, frames) ->
             val (nearRaw, farRaw) = steppedConnectionPair(roomBytes = 1024 * KIB)
             val far = Far(farRaw).also { it.collectIn(this) }
             val near = Near(this, nearRaw)
-            val greeted = async { near.link.greet(byteArrayOf(1)) }
-            farRaw.send(byteArrayOf(3))
-            greeted.await()
-            val opened = async { runCatchingCancellable { near.link.open() } }
-            runCurrent()
             // The app takes one frame and no more. The joiner has to run for two of these cases.
             near.read { awaitCancellation() }
             frames.forEach { farRaw.send(it) }
             runCurrent()
-            opened.await()
             near.losses.singleOrNull() to far.ended
         }
         assertAll(
@@ -135,12 +81,6 @@ class PacedConnectionTest {
                 { assertTrue(outcome.first is LinkLoss.BrokenRules && outcome.second, "$name: $outcome") }
             }.toTypedArray(),
         )
-    }
-
-    @Test
-    fun aWindowOfTwoGigabytesOrMoreIsReadAsAVeryLargeOne() {
-        val open = PacedFrame.open(LinkWindow.DEFAULT).also { it.writeInt(-1, 2) }
-        assertEquals(PacedFrame.Open(LinkWindow(Int.MAX_VALUE)), PacedFrame.decode(open))
     }
 
     @Test
@@ -185,7 +125,6 @@ class PacedConnectionTest {
     /** A transport with a small limit gets smaller pieces, and the caller is told the limit of the whole. */
     @Test
     fun aSmallTransportLimitMakesSmallerPieces(): TestResult = link(maxFrameBytes = 100) { near, far ->
-        far.opens(near)
         launch { near.link.send(ByteArray(100)) }
         runCurrent()
         val pieces = far.pieces()
@@ -215,7 +154,6 @@ class PacedConnectionTest {
         val unlimited = Near(this, steppedConnectionPair(ROOM).first).link
         val near = Near(this, limited)
         val far = Far(farRaw).also { it.collectIn(this) }
-        far.opens(near)
         near.read()
         launch { far.sendFrame(ByteArray(100 * KIB)) }
         runCurrent()
@@ -237,7 +175,6 @@ class PacedConnectionTest {
     /** The last piece of a frame counts when the collector has returned from it, and the ones before when joined. */
     @Test
     fun aPieceIsCountedWhenItIsJoinedAndTheLastWhenTheFrameIsTaken(): TestResult = link { near, far ->
-        far.opens(near)
         val hold = CompletableDeferred<Unit>()
         near.read { hold.await() }
         far.sendFrame(ByteArray(2 * MAX_PIECE_BYTES + 1))
@@ -250,7 +187,6 @@ class PacedConnectionTest {
 
     @Test
     fun aLoneFrameIsReportedAfterTheDelayAndNotBefore(): TestResult = link { near, far ->
-        far.opens(near)
         near.read()
         far.sendFrame(ByteArray(1))
         advanceTimeBy(90.milliseconds)
@@ -262,7 +198,6 @@ class PacedConnectionTest {
     /** The first frame's delay is running when a full piece is reported at once. The third frame gets its own delay. */
     @Test
     fun aReportOwedWhileAnEarlierDelayRunsIsNotForgotten(): TestResult = link(room = 4 * ROOM) { near, far ->
-        far.opens(near)
         near.read()
         far.sendFrame(ByteArray(1))
         advanceTimeBy(50.milliseconds)
@@ -278,7 +213,6 @@ class PacedConnectionTest {
     /** `bigBoth`: a report does not wait for the end of a large frame going the other way. */
     @Test
     fun aReportGoesBetweenTwoPiecesOfALargeFrame(): TestResult = link(room = 4 * ROOM) { near, far ->
-        far.opens(near)
         near.read()
         // Never reported by this far end, so the link ends long after the assertions.
         launch { runCatchingCancellable { near.link.send(ByteArray(8 * MAX_PIECE_BYTES)) } }
@@ -344,7 +278,6 @@ class PacedConnectionTest {
         }
         val near = Near(this, stuck)
         val far = Far(farRaw).also { it.collectIn(this) }
-        far.opens(near)
         far.sendFrame(ByteArray(1))
         var inApp = false
         near.read { inApp = true; awaitCancellation() }
@@ -410,7 +343,6 @@ class PacedConnectionTest {
     /** The one at the head waits for room in the window. The one behind it fits. */
     @Test
     fun aSendWithdrawnFromAFullWindowLetsASmallerOneGo(): TestResult = link(room = 1024 * KIB) { near, far ->
-        far.opens(near)
         repeat(4) { near.link.send(ByteArray(MAX_PIECE_BYTES - 100)) }
         val large = launch { near.link.send(ByteArray(MAX_PIECE_BYTES)) }
         runCurrent()
@@ -465,7 +397,6 @@ class PacedConnectionTest {
     /** What is in the room is read at the app's own pace, and the clock does not run over it. */
     @Test
     fun aFarStreamThatEndsFailsTheSendsAndKeepsItsFrames(): TestResult = link(room = 1024 * KIB) { near, far ->
-        far.opens(near)
         repeat(4) { near.link.send(ByteArray(MAX_PIECE_BYTES)) }
         val waiting = async { runCatchingCancellable { near.link.send(ByteArray(1)) } }
         near.read { delay(9.seconds) }
@@ -490,7 +421,6 @@ class PacedConnectionTest {
 
     @Test
     fun aStreamCutOffBetweenTwoPiecesIsNotACleanEnd(): TestResult = link { near, far ->
-        far.opens(near)
         near.read()
         far.raw.send(PacedFrame.piece(ByteArray(10), 0, 5))
         far.raw.close()
@@ -513,7 +443,7 @@ class PacedConnectionTest {
             }
         }
         val near = Near(this, raw)
-        Far(farRaw).also { it.collectIn(this) }.opens(near)
+        Far(farRaw).collectIn(this)
         held.hold()
         val send = async { runCatchingCancellable { near.link.send(ByteArray(1)) } }
         runCurrent()
@@ -588,7 +518,7 @@ class PacedConnectionTest {
         var lostAt: Duration? = null
         val got = mutableListOf<ByteArray>()
         var readEnded: Result<Unit>? = null
-        val link = PacedConnection(raw, StandardTestDispatcher(scope.testScheduler), BOUND) {
+        val link = PacedConnection(raw, LinkWindow.DEFAULT, LinkWindow.DEFAULT, StandardTestDispatcher(scope.testScheduler), BOUND) {
             losses += it
             lostAt = scope.now()
         }
@@ -618,13 +548,6 @@ class PacedConnectionTest {
             }
         }
 
-        suspend fun opens(near: Near) {
-            raw.send(HELLO)
-            raw.send(PacedFrame.open(LinkWindow.DEFAULT))
-            near.link.greet(HELLO)
-            near.link.open()
-        }
-
         suspend fun sendFrame(frame: ByteArray) {
             var from = 0
             do {
@@ -636,7 +559,7 @@ class PacedConnectionTest {
 
         suspend fun report(count: Long) = raw.send(PacedFrame.report(count))
 
-        private fun paced() = frames.drop(1).map { PacedFrame.decode(it) }
+        private fun paced() = frames.map { PacedFrame.decode(it) }
         fun pieces() = paced().filterIsInstance<PacedFrame.Piece>()
         fun reports() = paced().filterIsInstance<PacedFrame.Report>().map { it.count }
         fun wholeFrames(): List<Int> {
@@ -661,7 +584,6 @@ class PacedConnectionTest {
             val held = HoldableConnection(nearRaw)
             val near = Near(this, held)
             val far = Far(farRaw).also { it.collectIn(this) }
-            far.opens(near)
             body(near, far, held)
         }
 
@@ -678,20 +600,13 @@ class PacedConnectionTest {
             }
             val near = Near(this, raw)
             val far = Far(farRaw).also { it.collectIn(this) }
-            far.opens(near)
             body(near, far) { refuses = true }
         }
 
-    /** Two paced ends, both open. */
+    /** Two paced ends. */
     private fun pair(body: suspend TestScope.(Near, Near) -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val (left, right) = steppedConnectionPair(ROOM)
         val ends = listOf(left, right).map { raw: SteppedConnection -> Near(this, raw) }
-        ends.map { end ->
-            async {
-                end.link.greet(HELLO)
-                end.link.open()
-            }
-        }.forEach { it.await() }
         body(ends[0], ends[1])
         ends.forEach { it.link.abort() }
     }
@@ -704,7 +619,6 @@ class PacedConnectionTest {
     }
 
     private companion object {
-        val HELLO = byteArrayOf(9, 9)
         val GOODBYE = byteArrayOf(0x03)
     }
 }

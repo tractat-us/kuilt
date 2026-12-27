@@ -31,3 +31,10 @@ internal fun ByteArray.writeUnsignedBe(value: Long, offset: Int, width: Int) {
 /** Read [width] bytes at [offset] as an unsigned big-endian value; [width] is 1..7, so it never goes negative. */
 internal fun ByteArray.readUnsignedBe(offset: Int, width: Int): Long =
     (0 until width).fold(0L) { acc, i -> (acc shl 8) or (this[offset + i].toLong() and 0xff) }
+
+/** Write [value] as an 8-byte big-endian integer into [this] at [offset]. */
+internal fun ByteArray.writeLong(value: Long, offset: Int) = writeUnsignedBe(value, offset, Long.SIZE_BYTES)
+
+/** Read an 8-byte big-endian integer from [this] at [offset], as a signed [Long]. */
+internal fun ByteArray.readLong(offset: Int): Long =
+    (readInt(offset).toLong() shl Int.SIZE_BITS) or (readInt(offset + Int.SIZE_BYTES).toLong() and 0xffff_ffffL)

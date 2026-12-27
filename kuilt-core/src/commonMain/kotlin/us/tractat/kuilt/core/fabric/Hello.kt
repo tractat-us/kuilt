@@ -14,15 +14,16 @@ import us.tractat.kuilt.core.PeerId
  * |---------|--------------------------------------------------------|
  * | 4       | magic `0x6B 0x75 0x69 0x6C` (ASCII `kuil`)             |
  * | 1       | version, `u8`, `0x01`                                  |
- * | 2       | flags, `u16` big-endian — v1 sends `0x0000`            |
+ * | 2       | flags, `u16` big-endian — `0x0000` offers nothing      |
  * | 2       | `idLen`, `u16` big-endian, 1..65535                    |
  * | `idLen` | the [PeerId], UTF-8                                    |
  *
  * The header before the id is 9 bytes. v1 is **strict** about length: `idLen` must equal the bytes
  * left after the header exactly, so a body carrying trailing bytes is refused rather than read past.
  *
- * **Flags are must-ignore.** A v1 sender writes `0x0000`; a v1 receiver ignores every bit, set or
- * not. That is what lets a later build add an optional capability without a version bump: an older
+ * **Flags are must-ignore.** Each says that its sender offers one [LinkFeature], which is on only when
+ * both ends offer it. A sender that offers none writes `0x0000`, and [encode] always does. A receiver
+ * ignores a bit it does not know. That is what lets a later build add an optional capability without a version bump: an older
  * peer skips the bit instead of refusing the link. Anything an older peer must *not* ignore needs a
  * new version instead.
  *
@@ -52,9 +53,12 @@ public object Hello {
      * @throws IllegalArgumentException if the id's UTF-8 form is empty or longer than 65535 bytes —
      *   neither fits a v1 `idLen`, and [decode] refuses an empty id.
      */
-    public fun encode(selfId: PeerId): ByteArray {
+    public fun encode(selfId: PeerId): ByteArray = encode(LinkHello(selfId, HELLO_V1_FLAGS))
+
+    /** [hello] as a preamble body. With no flag set it is exactly what [encode] writes for the bare id. */
+    internal fun encode(hello: LinkHello): ByteArray {
         val idBytes = try {
-            selfId.value.encodeToByteArray(throwOnInvalidSequence = true)
+            hello.peerId.value.encodeToByteArray(throwOnInvalidSequence = true)
         } catch (e: CharacterCodingException) {
             throw HelloUnencodableIdException(e)
         }
@@ -64,7 +68,7 @@ public object Hello {
         return ByteArray(HELLO_HEADER_BYTES + idBytes.size).also { buf ->
             HELLO_MAGIC.copyInto(buf)
             buf.writeUnsignedBe(HELLO_WIRE_VERSION.toLong(), HELLO_VERSION_OFFSET, HELLO_VERSION_BYTES)
-            buf.writeUnsignedBe(HELLO_V1_FLAGS.toLong(), HELLO_FLAGS_OFFSET, HELLO_FLAGS_BYTES)
+            buf.writeUnsignedBe(hello.flags.toLong(), HELLO_FLAGS_OFFSET, HELLO_FLAGS_BYTES)
             buf.writeUnsignedBe(idBytes.size.toLong(), HELLO_ID_LENGTH_OFFSET, HELLO_ID_LENGTH_BYTES)
             idBytes.copyInto(buf, destinationOffset = HELLO_HEADER_BYTES)
         }
@@ -78,9 +82,12 @@ public object Hello {
      * foreign frame is still named as foreign), a body too short to hold the version, the version, a
      * body too short for the header, `idLen` against the remaining body, an empty id, and finally a
      * **strict** UTF-8 decode — an invalid sequence is refused, never folded onto U+FFFD, since two
-     * distinct byte strings must not resolve to one id. The flags field is read past, never checked.
+     * distinct byte strings must not resolve to one id. The flags field is never checked.
      */
-    public fun decode(frame: ByteArray): PeerId {
+    public fun decode(frame: ByteArray): PeerId = read(frame).peerId
+
+    /** As [decode], with the flags. */
+    internal fun read(frame: ByteArray): LinkHello {
         val magicSeen = minOf(frame.size, HELLO_MAGIC_BYTES)
         if ((0 until magicSeen).any { frame[it] != HELLO_MAGIC[it] }) {
             throw HelloBadMagicException(frame.copyOf(magicSeen).toHexString())
@@ -89,7 +96,8 @@ public object Hello {
         val version = frame.readUnsignedBe(HELLO_VERSION_OFFSET, HELLO_VERSION_BYTES).toInt()
         if (version != HELLO_WIRE_VERSION) throw HelloUnsupportedVersionException(version, HELLO_WIRE_VERSION)
         if (frame.size < HELLO_HEADER_BYTES) throw HelloTruncatedException(frame.size)
-        // Flags (HELLO_FLAGS_OFFSET) are must-ignore in v1: deliberately not read.
+        // Never checked: a flag that this build does not know is ignored.
+        val flags = frame.readUnsignedBe(HELLO_FLAGS_OFFSET, HELLO_FLAGS_BYTES).toInt()
         val idLen = frame.readUnsignedBe(HELLO_ID_LENGTH_OFFSET, HELLO_ID_LENGTH_BYTES).toInt()
         val remaining = frame.size - HELLO_HEADER_BYTES
         if (idLen != remaining) throw HelloIdLengthMismatchException(idLen, remaining)
@@ -99,7 +107,7 @@ public object Hello {
         } catch (e: CharacterCodingException) {
             throw HelloInvalidUtf8Exception(e)
         }
-        return PeerId(id)
+        return LinkHello(PeerId(id), flags)
     }
 }
 
@@ -133,7 +141,7 @@ internal const val HELLO_HEADER_BYTES: Int = HELLO_ID_LENGTH_OFFSET + HELLO_ID_L
 /** The largest id an `idLen` field of [HELLO_ID_LENGTH_BYTES] can declare. */
 internal const val HELLO_MAX_ID_BYTES: Int = (1 shl (8 * HELLO_ID_LENGTH_BYTES)) - 1
 
-/** The flags a v1 sender writes. A v1 receiver ignores whatever arrives. */
+/** The flags of a sender that offers no [LinkFeature]. */
 internal const val HELLO_V1_FLAGS: Int = 0
 
 /**

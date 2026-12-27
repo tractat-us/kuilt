@@ -1,0 +1,139 @@
+package us.tractat.kuilt.core.fabric
+
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The bytes of the greeting and of a paced link, frame by frame. The hex was written by hand from
+ * `docs/architecture/link-layer.md` and `docs/tcp-wire.md`, and never by the code it checks.
+ */
+class LinkWireVectorsTest {
+    private val nonce = "000102030405060708090a0b0c0d0e0f"
+    private val end = OwnEnd(LinkWindow.DEFAULT, ReplaceableSettings(nonce.hexToByteArray(), drops = 3, heard = 0x1_0000_0002))
+
+    private val hellos = mapOf(
+        emptySet<LinkFeature>() to "6b75696c0100000005616c696365",
+        setOf(Paced) to "6b75696c0100010005616c696365",
+        setOf(Replaceable) to "6b75696c0100020005616c696365",
+        setOf(Paced, Replaceable) to "6b75696c0100030005616c696365",
+    )
+
+    /** `11`, then the window, then the nonce, the drop count and the highest count heard. */
+    private val opens = mapOf(
+        setOf(Paced) to "1100040000",
+        setOf(Replaceable) to "11${nonce}00000000000000030000000100000002",
+        setOf(Paced, Replaceable) to "1100040000${nonce}00000000000000030000000100000002",
+    )
+
+    private fun hello(flags: Int) = LinkHello(PeerId("alice"), flags)
+    private fun agreed(on: Set<LinkFeature>) = AgreedFeatures(LinkHello(PeerId("alice"), on), LinkHello(PeerId("bob"), on))
+
+    @Test
+    fun everyFeatureHasABitOfItsOwn() {
+        // No `else`: a new feature does not compile here until it has said its bit.
+        fun bitOf(feature: LinkFeature) = when (feature) {
+            Paced -> 0x0001
+            Replaceable -> 0x0002
+        }
+        assertEquals(listOf(0x0001, 0x0002), linkFeatures.map { it.bit })
+        assertEquals(linkFeatures.map(::bitOf), linkFeatures.map { it.bit })
+    }
+
+    @Test
+    fun aHelloCarriesWhatItsSenderOffers() = assertAll(
+        *hellos.map { (offers, hex) ->
+            {
+                val said = LinkHello(PeerId("alice"), offers)
+                assertEquals(hex, Hello.encode(said).toHexString(), "$offers")
+                assertEquals(said, Hello.read(hex.hexToByteArray()), "$offers")
+            }
+        }.toTypedArray(),
+        { assertContentEquals(hellos.getValue(emptySet()).hexToByteArray(), Hello.encode(PeerId("alice")), "TCP's own Hello") },
+    )
+
+    @Test
+    fun aFlagThisBuildDoesNotKnowTurnsNothingOn() {
+        val theirs = Hello.read("6b75696c01fffd0005616c696365".hexToByteArray())
+        assertAll(
+            { assertEquals(0xfffd, theirs.flags, "rig: every flag but REPLACEABLE") },
+            { assertEquals(listOf<LinkFeature>(Paced), AgreedFeatures(hello(0x0003), theirs).features) },
+            { assertEquals(emptyList(), AgreedFeatures(hello(0x0003), hello(0x8000)).features) },
+        )
+    }
+
+    @Test
+    fun anOpenCarriesTheSettingsOfWhatIsOnLowestBitFirst() = assertAll(
+        *opens.map { (on, hex) ->
+            {
+                assertEquals(hex, agreed(on).open(end)?.toHexString(), "$on")
+                val read = agreed(on).read(hex.hexToByteArray())
+                assertEquals(on, read.keys)
+                read[Paced]?.let { assertEquals(LinkWindow.DEFAULT, Paced.settings.read(it)) }
+                read[Replaceable]?.let { bytes ->
+                    val settings = Replaceable.settings.read(bytes)
+                    assertEquals(nonce, settings.nonce.toHexString())
+                    assertEquals(3L to 0x1_0000_0002L, settings.drops to settings.heard)
+                }
+                Unit
+            }
+        }.toTypedArray(),
+        { assertNull(agreed(emptySet()).open(end), "no Open with no feature on") },
+    )
+
+    @Test
+    fun anOpenOfAnyOtherLengthOrWithABadSettingIsRefused() {
+        val both = agreed(setOf(Paced, Replaceable))
+        val whole = opens.getValue(setOf(Paced, Replaceable))
+        val bad = mapOf(
+            "" to "starts with",
+            "1200040000" to "starts with 12",
+            "110100040000" to "6 bytes",
+            whole.dropLast(2) to "36 bytes",
+            whole + "00" to "38 bytes",
+            opens.getValue(setOf(Paced)) to "5 bytes",
+            whole.replaceRange(2, 10, "0000ffff") to "PACED",
+            whole.replaceRange(42, 44, "80") to "REPLACEABLE",
+            whole.replaceRange(58, 60, "80") to "REPLACEABLE",
+        )
+        assertAll(
+            { assertEquals(37, both.read(whole.hexToByteArray()).values.sumOf { it.size } + 1, "rig") },
+            *bad.map { (hex, says) ->
+                {
+                    val refusal = assertFailsWith<LinkOpenFormatException>(hex) { both.read(hex.hexToByteArray()) }
+                    assertTrue(says in refusal.message.orEmpty(), "$hex: ${refusal.message}")
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    @Test
+    fun aWindowOfTwoGigabytesOrMoreIsReadAsAVeryLargeOne() =
+        assertEquals(LinkWindow(Int.MAX_VALUE), Paced.settings.read("ffffffff".hexToByteArray()))
+
+    /** A nonce is an identity: one of another width is refused where it is made, and never cut to fit. */
+    @Test
+    fun aNonceOfAnotherWidthIsRefused() = listOf(0, 15, 17).forEach { width ->
+        assertFailsWith<IllegalArgumentException>("$width") { ReplaceableSettings(ByteArray(width), 0, 0) }
+    }
+
+    @Test
+    fun aPacedLinksFrames() {
+        val frame = "aabbcc".hexToByteArray()
+        assertAll(
+            { assertEquals("12aabbcc", PacedFrame.piece(frame, 0, 3).toHexString(), "Data") },
+            { assertEquals("12", PacedFrame.piece(ByteArray(0), 0, 0).toHexString(), "an empty message") },
+            { assertEquals("14aabb", PacedFrame.piece(frame, 0, 2).toHexString(), "More") },
+            { assertEquals("130000000100000002", PacedFrame.report(0x1_0000_0002).toHexString(), "Report") },
+            { assertEquals(PacedFrame.Report(0x1_0000_0002), PacedFrame.decode("130000000100000002".hexToByteArray())) },
+            { assertEquals(true, assertIs<PacedFrame.Piece>(PacedFrame.decode("14aabb".hexToByteArray())).more) },
+            { assertEquals(false, assertIs<PacedFrame.Piece>(PacedFrame.decode("12aabb".hexToByteArray())).more) },
+        )
+    }
+}
