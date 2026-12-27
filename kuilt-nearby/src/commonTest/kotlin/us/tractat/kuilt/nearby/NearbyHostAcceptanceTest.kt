@@ -1028,6 +1028,157 @@ class NearbyHostAcceptanceTest {
             )
         }
 
+    // ── a peer that leaves before its link is on the seam (#3072) ─────────────────────────────────
+
+    /**
+     * Take a joiner to where one event is left to finish its handshake, then have [last] emit that event
+     * and the joiner's disconnect with no dispatch between them. The disconnect then reaches the seam
+     * before the link does. The host used to ignore it, admit the joiner, and list it for good, since a
+     * radio reports a disconnect once.
+     */
+    private fun assertHostRefusesAJoinerThatLeft(last: suspend TestScope.(ScriptedNearbyApi, ByteArray, () -> Unit) -> Unit) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            val joiner = PeerId("joiner")
+            val identity = joiner.value.encodeToByteArray()
+            api.connInit.emit(ConnectionInitiated(FIRST_ENDPOINT, "joiner"))
+            runCurrent()
+            api.connResult.emit(ConnectionResult(FIRST_ENDPOINT, success = true))
+            runCurrent()
+
+            last(api, identity) { gate.complete(Unit) }
+            runCurrent()
+            assertAll(
+                { assertEquals(1, api.identitySendsFinished, "rig: nothing else was left to wait for") },
+                { assertIs<SeamState.Weaving>(host.state.value, "it is not linked to anybody") },
+                { assertEquals(setOf(host.selfId), host.peers.value, "and lists nobody") },
+                { assertTrue(api.advertising, "so it must still be accepting") },
+                { assertEquals(0, currentTime, "and at once") },
+            )
+
+            // The same id, so this also shows that the refusal gave it back.
+            admitJoiner(api, SECOND_ENDPOINT, joiner)
+            assertEquals(setOf(host.selfId, joiner), host.peers.value)
+        }
+
+    @Test
+    fun aJoinerWhoseIdIsItsLastWordIsNotAdmitted() =
+        assertHostRefusesAJoinerThatLeft { api, identity, reportOurSend ->
+            reportOurSend()
+            runCurrent()
+            api.payloads.emit(PayloadReceived(FIRST_ENDPOINT, identity))
+            api.disconnects.emit(EndpointDisconnected(FIRST_ENDPOINT))
+        }
+
+    /** The two streams are read separately, so the disconnect may be seen first. */
+    @Test
+    fun aJoinerSeenLeavingBeforeItsIdIsNotAdmitted() =
+        assertHostRefusesAJoinerThatLeft { api, identity, reportOurSend ->
+            reportOurSend()
+            runCurrent()
+            api.disconnects.emit(EndpointDisconnected(FIRST_ENDPOINT))
+            api.payloads.emit(PayloadReceived(FIRST_ENDPOINT, identity))
+        }
+
+    @Test
+    fun aJoinerThatLeavesAsOurIdGoesOutIsNotAdmitted() =
+        assertHostRefusesAJoinerThatLeft { api, identity, reportOurSend ->
+            api.payloads.emit(PayloadReceived(FIRST_ENDPOINT, identity))
+            runCurrent()
+            reportOurSend()
+            api.disconnects.emit(EndpointDisconnected(FIRST_ENDPOINT))
+        }
+
+    /** The joiner's half: a `join` must not hand back a seam to a host that has already gone. */
+    private fun assertJoinFailsWhenTheHostLeft(last: suspend TestScope.(ScriptedNearbyApi, ByteArray, () -> Unit) -> Unit) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi(far = FarDevice.STALLS)
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val joining = async {
+                assertFailsWith<ConnectionFailedException> { NearbyLoom(api, handshakeTimeout = TIMEOUT).joinFar() }
+            }
+            runCurrent()
+            api.connResult.emit(ConnectionResult(FAR_ENDPOINT, success = true))
+            runCurrent()
+
+            last(api, FAR_PEER.value.encodeToByteArray()) { gate.complete(Unit) }
+            joining.await()
+            runCurrent()
+
+            assertAll(
+                { assertEquals(1, api.identitySendsFinished, "rig: nothing else was left to wait for") },
+                { assertEquals(0, currentTime, "it fails at once") },
+                { assertEquals(0, api.payloads.subscriptionCount.value, "and nothing is left listening") },
+            )
+        }
+
+    @Test
+    fun aJoinWhoseHostLeavesRightAfterItsIdFails() =
+        assertJoinFailsWhenTheHostLeft { api, identity, reportOurSend ->
+            reportOurSend()
+            runCurrent()
+            api.payloads.emit(PayloadReceived(FAR_ENDPOINT, identity))
+            api.disconnects.emit(EndpointDisconnected(FAR_ENDPOINT))
+        }
+
+    @Test
+    fun aJoinWhoseHostIsSeenLeavingBeforeItsIdFails() =
+        assertJoinFailsWhenTheHostLeft { api, identity, reportOurSend ->
+            reportOurSend()
+            runCurrent()
+            api.disconnects.emit(EndpointDisconnected(FAR_ENDPOINT))
+            api.payloads.emit(PayloadReceived(FAR_ENDPOINT, identity))
+        }
+
+    @Test
+    fun aJoinWhoseHostLeavesAsOurIdGoesOutFails() =
+        assertJoinFailsWhenTheHostLeft { api, identity, reportOurSend ->
+            api.payloads.emit(PayloadReceived(FAR_ENDPOINT, identity))
+            runCurrent()
+            reportOurSend()
+            api.disconnects.emit(EndpointDisconnected(FAR_ENDPOINT))
+        }
+
+    /** The other side of the line: a disconnect once the link is on the seam ends the seam, as ever. */
+    @Test
+    fun aJoinerThatLeavesOnceAdmittedTearsTheSeam() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            admitJoiner(api, FIRST_ENDPOINT, PeerId("joiner"))
+            assertIs<SeamState.Woven>(host.state.value, "rig: the link is on the seam")
+
+            api.disconnects.emit(EndpointDisconnected(FIRST_ENDPOINT))
+            runCurrent()
+
+            assertIs<SeamState.Torn>(host.state.value)
+        }
+
+    /** The radio may give a device the same endpoint id again, and it has not left this time. */
+    @Test
+    fun aJoinerThatComesBackOnTheSameEndpointIsAdmitted() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            val joiner = PeerId("joiner")
+            api.connInit.emit(ConnectionInitiated(FIRST_ENDPOINT, "joiner"))
+            runCurrent()
+            api.connResult.emit(ConnectionResult(FIRST_ENDPOINT, success = true))
+            runCurrent()
+            api.payloads.emit(PayloadReceived(FIRST_ENDPOINT, joiner.value.encodeToByteArray()))
+            api.disconnects.emit(EndpointDisconnected(FIRST_ENDPOINT))
+            runCurrent()
+            assertEquals(setOf(host.selfId), host.peers.value, "rig: the first visit ended before it was a peer")
+
+            admitJoiner(api, FIRST_ENDPOINT, joiner)
+
+            assertEquals(setOf(host.selfId, joiner), host.peers.value)
+        }
+
     // ── the advertiser's lifetime ─────────────────────────────────────────────────────────────────
 
     /** Accepting and advertising end together, or a closed host stays visible to every joiner. */
