@@ -267,8 +267,6 @@ class SymmetricSelfDialObligationRigTest {
         onInject: () -> Unit = {},
     ): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
 
         override fun selfDialDeclaration(): ObligationDeclaration =

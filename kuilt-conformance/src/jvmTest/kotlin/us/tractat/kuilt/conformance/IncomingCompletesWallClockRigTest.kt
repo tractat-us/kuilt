@@ -137,11 +137,6 @@ class IncomingCompletesWallClockRigTest {
         val harness: SeamConformanceSuite = object : SeamConformanceSuite() {
             override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
 
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(reportsLiveCapability = false)
-
-            override fun capabilityGaps(): Map<String, String> =
-                mapOf("reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY)
-
             override fun joinerRosterOrigin(): JoinerRosterOrigin =
                 JoinerRosterOrigin.FilledByConstruction("a rig over one InMemoryLoom (#3519 positive control)")
         }

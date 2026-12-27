@@ -39,7 +39,7 @@ class MuxChannelViewOwnLifecycleTest {
     // ── close() drives the VIEW to Torn, and leaves the base Woven ───────────
 
     /**
-     * The ungated-core obligation `SeamConformanceSuite.closeDrivesStateTornNormal`, asserted
+     * The core obligation `SeamConformanceSuite.closeDrivesStateTornNormal`, asserted
      * directly on a channel view. The `Woven` half of the assertion is what stops this from being a
      * restatement of #949's `baseSeamRemainsLiveAfterChannelClose`: a fix that tore the base would
      * satisfy the first arm and fail the second.

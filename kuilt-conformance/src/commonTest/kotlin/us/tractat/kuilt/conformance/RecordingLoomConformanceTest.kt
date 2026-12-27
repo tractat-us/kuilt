@@ -29,17 +29,6 @@ class RecordingLoomConformanceTest : SeamConformanceSuite() {
             "before sendTo returns, so there is no accepted-but-not-left state to hold",
     )
 
-    override fun capabilities() =
-        SeamCapabilities.FULL.copy(
-            securesTransport = false,
-            reportsLiveCapability = false,
-        )
-
-    override fun capabilityGaps() = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
-
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.FilledByConstruction(
             "a shared roster: one InMemoryLoom under the wrapper, whose registry every seam observes, so " +

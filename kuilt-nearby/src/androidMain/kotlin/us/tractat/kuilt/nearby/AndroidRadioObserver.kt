@@ -97,7 +97,7 @@ internal class AndroidRadioObserver(private val appContext: Context) {
         // ACTION_STATE_CHANGED while WIFI_STATE_CHANGED_ACTION (from system_server) kept arriving.
         // That asymmetry is invisible to casual testing and would freeze `Seam.capability` at a
         // stale `Available` after the user switches Bluetooth off — precisely the fabricated verdict
-        // #1712 exists to prevent, and one this fabric's `reportsLiveCapability = true` now vouches
+        // #1712 exists to prevent, and one this fabric's `watchesPath = Claim.Yes` vouches
         // for. Receiving all system broadcasts requires the flag to be absent or EXPORTED.
         try {
             appContext.registerReceiver(receiver, filter)

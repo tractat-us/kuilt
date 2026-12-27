@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
  * connect at all would look like a successful demonstration.
  *
  * Driving the `internal` obligation body ([SeamConformanceSuite.runPeersReportsSelfIdAndAtLeastTwo])
- * rather than the inherited `@Test` wrapper follows [SeamConformanceUngatedCoreTest]: it composes
+ * rather than the inherited `@Test` wrapper lets it compose
  * inside one `runTest`, which is what wasmJs/JS needs (a bare nested `runTest` returns an un-awaited
  * Promise), and the harnesses are **anonymous** objects because a named concrete subclass would be
  * collected by the JUnit4 (Android) runner as its own test class.
@@ -137,8 +137,6 @@ class JoinerRosterObligationRigTest {
 
     private fun harnessOver(loom: Loom): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin =
             JoinerRosterOrigin.FilledByConstruction("a rig over one InMemoryLoom (#2591 positive control)")
     }
@@ -147,8 +145,6 @@ class JoinerRosterObligationRigTest {
         object : SeamConformanceSuite() {
             private val loom = InMemoryLoom()
             override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-            override fun capabilityGaps(): Map<String, String> = emptyMap()
             override fun joinerRosterOrigin(): JoinerRosterOrigin = origin
         }
 

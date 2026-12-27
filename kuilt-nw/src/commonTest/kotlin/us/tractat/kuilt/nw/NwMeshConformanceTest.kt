@@ -14,7 +14,7 @@ import kotlin.random.Random
 
 /**
  * Verifies that a full mesh of [NwLoom]s satisfies every invariant in [MeshConformanceSuite] —
- * the REAL N-peer evidence that earns `meshDelivery = true` in [NwConformanceTest] (not a vacuous
+ * the REAL N-peer evidence that earns `reach = DIRECT` (not a vacuous
  * 2-peer claim). Absorbs the old "3-loom smoke" into the shared TCK.
  *
  * ## How the mesh forms

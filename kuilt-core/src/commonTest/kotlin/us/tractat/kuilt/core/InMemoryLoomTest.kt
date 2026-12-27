@@ -412,7 +412,7 @@ class InMemoryLoomTest {
      * that is what "removed from the peers set" means here. The **closed seam itself** must not: its
      * roster collapses to exactly `{ selfId }` (`Seam.peers`, #1816). Until #1849 this asserted
      * `assertFalse(b.selfId in b.peers.value)` — i.e. that the torn seam dropped its own id, which is
-     * the collapse going *too far* and one of the two deviations `collapsesPeersOnTear` names.
+     * the collapse going *too far* and one of the two deviations `peersCollapseToSelfIdWhenTorn` names.
      */
     @Test
     fun `closed peer is removed from peers set atomically`() =

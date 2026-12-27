@@ -71,8 +71,6 @@ class ChosenSelfIdObligationRigTest {
 
     private fun harness(loom: Loom): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin =
             JoinerRosterOrigin.FilledByConstruction("a rig over one InMemoryLoom (#4194 positive control)")
     }

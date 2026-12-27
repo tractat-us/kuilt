@@ -44,15 +44,6 @@ class HandshakingConformanceTest : SeamConformanceSuite() {
         return FlushFixture.Holdable(hostEnd, joinerEnd)
     }
 
-    /** `meshDelivery = true` is vacuous here: `handshaking` is a strictly 2-peer primitive, so there's no third peer to relay to. */
-    override fun capabilities() =
-        SeamCapabilities.FULL.copy(securesTransport = false, reportsLiveCapability = false)
-
-    override fun capabilityGaps() = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
-
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(

@@ -74,7 +74,7 @@ import kotlin.time.Duration.Companion.seconds
  * pass. What they cannot make it is a *named* red; that limit is recorded on each obligation.
  *
  * Driving the `internal` obligation bodies rather than the inherited `@Test` wrappers follows
- * [SeamConformanceUngatedCoreTest] and [JoinerRosterObligationRigTest]: it composes inside one
+ * [JoinerRosterObligationRigTest]: it composes inside one
  * `runTest`, which is what wasmJs/JS needs (a bare nested `runTest` returns an un-awaited Promise),
  * and the harnesses are **anonymous** objects because a named concrete subclass would be collected
  * by the JUnit4 (Android) runner as its own test class.
@@ -211,23 +211,6 @@ class SymmetricDeliveryObligationRigTest {
         }
     }
 
-    /**
-     * The gate is inside `runSendToDeliversToNamedPeer`, so a harness that does not support directed
-     * addressing must run **nothing** — including the joiner arms this slice added. Without this, a
-     * future edit hoisting the gate into the `@Test` wrapper would leave the body running against a
-     * fabric that had opted out, and the two rig arms above would still be green.
-     */
-    @Test
-    fun theDirectedSendObligationIsGatedInsideItsBody(): TestResult = runTest {
-        val loom = DecoratingJoinerLoom(InMemoryLoom(), ::SeamWhoseSendToCorruptsThePayload)
-        object : SeamConformanceSuite() {
-            override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(supportsSendTo = false)
-            override fun capabilityGaps(): Map<String, String> = mapOf("supportsSendTo" to GAP_URL)
-            override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
-        }.runSendToDeliversToNamedPeer(this)
-    }
-
     // ── the escape hatch the three rows opened ───────────────────────────────
 
     /**
@@ -247,8 +230,6 @@ class SymmetricDeliveryObligationRigTest {
         val loom = InMemoryLoom()
         val overDeclaring = object : SeamConformanceSuite() {
             override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-            override fun capabilityGaps(): Map<String, String> = emptyMap()
             override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
             override fun joinHandshakeFramesAtHost(): Int = 1
         }
@@ -310,8 +291,6 @@ class SymmetricDeliveryObligationRigTest {
 
     private fun harnessOver(loom: Loom): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
     }
 
@@ -371,7 +350,6 @@ class SymmetricDeliveryObligationRigTest {
     }
 
     private companion object {
-        private const val GAP_URL = "https://github.com/tractat-us/kuilt/issues/2601"
         private const val CORRUPTION: Byte = 0x7F
         private val PROBE = byteArrayOf(1, 2, 3)
         private val TRUNCATED_PROBE = byteArrayOf(1, 2)

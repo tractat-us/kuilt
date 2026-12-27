@@ -96,7 +96,7 @@ class WebRTCPeerLinkCapabilityTest {
      *
      * This is also what makes [WebRTCConformanceTest]'s `emitIceConnectionState` call load-bearing
      * rather than decorative: absent it, a seam sits here forever and the suite's
-     * `reportsLiveCapability` branch would await a verdict that never arrives.
+     * `watchesPath` branch would await a verdict that never arrives.
      */
     @Test
     fun anUnobservedIceStateYieldsTheStaticRolesWithUnknownAvailability() = runTest {
@@ -145,7 +145,7 @@ class WebRTCPeerLinkCapabilityTest {
     /**
      * A waiter on the flow is actually woken — the property the conformance suite depends on.
      *
-     * `wovenSeamCapabilityIsHonest`'s `reportsLiveCapability` branch blocks on
+     * `wovenSeamCapabilityIsHonest`'s `watchesPath` branch blocks on
      * `capability.first { it.availability !is Unknown }`, so the seam owes a genuine *emission*,
      * not merely a `value` that reads differently on the next poll. The await is started BEFORE the
      * ICE state moves, so a capability that only recomputed on read would leave it suspended.

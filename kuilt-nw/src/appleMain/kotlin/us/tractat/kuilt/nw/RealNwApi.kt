@@ -198,8 +198,7 @@ internal data class NwConnectionFailure(
  * second **loopback** mode ([NwLoopbackConfig], non-null [loopback]) binds a direct **ephemeral**
  * `127.0.0.1` listener and dials the host's REAL bound port (discovered via an in-process
  * [NwLoopbackRendezvous]) instead of discovering over Bonjour — the CI-runnable path that lets
- * `NwLoopbackConformanceTest` prove the TLS-PSK link on the macOS runner (closes the
- * `securesTransport` gap for this fabric). Only [secureParams],
+ * `NwLoopbackConformanceTest` prove the TLS-PSK link on the macOS runner. Only [secureParams],
  * [startListening], and [startBrowsing] branch on the mode; the connection lifecycle
  * ([connect]/[retainAndStart]/[onState]/…) is shared verbatim — loopback just stores a host
  * endpoint in [endpointsById] and emits the matching [NwEndpoint], so [connect] dials it

@@ -38,14 +38,11 @@ import kotlin.time.Instant
  * methods return `TestResult`, which is a `typealias` for `Unit` on JVM and Kotlin/Native but a
  * `Promise` on JS/wasm — so on a browser target the call would return a pending promise, the body
  * would not have run yet, and [assertFailsWith] would pass by observing no exception. That is a
- * vacuously-green shape, so the file lives where the typealias makes the check real. The sibling
- * [SeamConformanceGapDeclarationTest] is in `commonTest` only because the single method it drives
- * (`everyFalseCapabilityDeclaresAGap`) is an ordinary function rather than a `runTest`.
+ * vacuously-green shape, so the file lives where the typealias makes the check real.
  *
  * The harness is an **anonymous** [RoomConformanceSuite] built by a factory, not a named subclass —
  * a named concrete subclass inherits the suite's `@Test` methods and the JUnit4 runner would try to
- * run the whole suite against it, which is not what is under test here. Same reasoning as
- * [SeamConformanceGapDeclarationTest].
+ * run the whole suite against it, which is not what is under test here.
  */
 class RoomConformanceGapDeclarationTest {
 

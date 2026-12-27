@@ -355,14 +355,15 @@ the cold-`Connection` pump gotcha, and a `SeamConformanceSuite` subclass templat
 
 ## Capability gaps by design
 
-Not every fabric can promise everything. A fabric declares what it can and
-can't do (its `SeamCapabilities`), and the first two gaps below are permanent
+Not every fabric can promise everything. Each says what it can and can't do in its
+`TransportCapability`, where every no carries its reason, and an app reads the same
+answer that the conformance suite does. The first two sections below are permanent
 properties of *how the fabric works*, not bugs waiting on a fix — they are
 recorded here so a reader hits the explanation once, rather than re-deriving
-it every time a new fabric declares the same honest limitation. The last two are
+it every time a new fabric gives the same honest answer. The rest are
 a different shape: an honest "not wired yet" that closes fabric by fabric.
 
-### securesTransport — fabrics without wire encryption
+### encrypted — fabrics without wire encryption
 
 Some fabrics send frames in the clear, on purpose. An in-memory/loopback
 fabric never leaves the process, so there is no wire to secure; a plain
@@ -371,31 +372,26 @@ wrapped in transport encryption by whoever deploys it — the same way a plain
 HTTP server expects TLS termination in front of it in production, not baked
 into the server itself. kuilt keeps that choice at the deployment layer
 (e.g. `wss://`) instead of forcing every fabric to carry its own crypto, so a
-fabric that is honestly unencrypted declares `securesTransport = false`
+fabric that is honestly unencrypted says `encrypted = Claim.No(why)`
 rather than claiming a guarantee it doesn't provide.
 
-### meshDelivery — relay and multi-hop fabrics
+### reach — relay and multi-hop fabrics
 
 Some fabrics move a frame through other peers before it reaches its
-destination, instead of sending it directly. The websocket and mdns fabrics
-are hub-mediated: every message passes through a relay server, even between
-two peers sitting side by side. The gossip overlay deliberately goes further
+destination, instead of sending it directly. In a room behind a server, every
+message between two guests passes through that server, even when they sit side by
+side: such a session says `ROUTED`. The gossip overlay deliberately goes further
 and floods a message across several hops (see
 [`docs/gossip-mesh-design.md`](gossip-mesh-design.md)), trading direct
 delivery for the ability to scale a large room without every peer dialing
-every other peer. Declaring `meshDelivery = false` (or `true` vacuously, on a
-strictly 2-peer fabric with no third peer to relay through) records honestly
-that the frame did not travel peer-to-peer.
+every other peer. It says `FLOODED`, and a protocol that relays for itself must
+not run over it.
 
-A third shape also declares `false`, for a different reason: a seam that bonds
-two separate transports into one roster — `TieredSeam`, whose members are this
-server's own room *plus* the other servers — adds no hop of its own, but two of
-its members can be on different transports, in which case they cannot reach each
-other through it at all. `true` there would tell a reader that any member
-reaches any other directly, which is the one thing that is not true, so `false`
-is the honest value even though nothing is relaying.
+A fabric that says `DIRECT` has a link to each peer it lists. The suite runs two
+looms and cannot see a third peer, so what shows it is a `MeshConformanceSuite`
+run, unless the fabric never has more than two.
 
-### reportsLiveCapability — fabrics without a path observer
+### watchesPath — fabrics without a path observer
 
 Ask a device "is the network up?" and there are three honest answers: yes, no,
 and *I don't know*. Most fabrics can only give the third one. A connection that
@@ -422,8 +418,8 @@ landing on *I don't know* instead. A weaker observer buys a narrower answer, not
 a louder one.
 
 So `Seam.capability` starts at "I don't know" and a fabric has to earn anything
-stronger. A fabric with no observer declares `reportsLiveCapability = false`
-and keeps reporting `Unknown`; one with a real observer declares `true` and its
+stronger. A fabric with no observer says `watchesPath = Claim.No(why)`
+and keeps reporting `Unknown`; one with a real observer says `Claim.Yes` and its
 `FabricAvailability` moves with the device. The alternative — every fabric
 asserting `Available` because a seam exists — is worse than saying nothing: a
 consumer that surfaces it to a user would confidently claim the network is fine
@@ -431,7 +427,7 @@ while the phone sits on a dead radio. Silence is recoverable; a false all-clear
 is not.
 
 Unlike the two gaps above, this one is not permanent. Each fabric's observer is
-wired one lane at a time, and a lane flips its flag to `true` in the same change
+wired one lane at a time, and a lane says `Claim.Yes` in the same change
 that lands the observer and a test proving the value actually moves.
 
 ### payloadBudget — fabrics that name no frame ceiling
@@ -572,16 +568,6 @@ have nowhere to plug in a third. Where that is a fixed property of the harness,
 it says so in a declaration with its reason rather than pointing here. This
 section is for the other case — a harness that could stage the announcement but
 has not been taught to yet.
-
-### Not every flag describes a design choice
-
-One flag is different in kind and is deliberately not explained here:
-`collapsesPeersOnTear` says whether a disconnected seam still lists the peers it
-could reach before it died. It always should — a dead connection reaches nobody —
-so there is no honest reason to answer "no". Every fabric that currently answers
-"no" is doing so because of a bug, and each one links to the issue tracking its
-fix rather than to this page. Treat a `false` there as a countdown, not a
-characteristic.
 
 ## Consensus and leader election
 

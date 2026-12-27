@@ -12,7 +12,6 @@ import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
@@ -290,20 +289,6 @@ class MDNSConformanceTest : SeamConformanceSuite() {
 
     /** Proven: this harness cuts the transport and stops the server, so no gap (#1442). */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
-
-    // identical byte path to websocket — plaintext ws:// to a host-peer hub;
-    // joiner↔joiner frames traverse the host; no path observer either (#1712).
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(
-        securesTransport = false,
-        meshDelivery = false,
-        reportsLiveCapability = false,
-    )
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "meshDelivery" to CapabilityGaps.MESH_DELIVERY,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
 
     /**
      * #2591/#2605: the joiner's roster is filled before a byte moves, so the joiner arm cannot fail

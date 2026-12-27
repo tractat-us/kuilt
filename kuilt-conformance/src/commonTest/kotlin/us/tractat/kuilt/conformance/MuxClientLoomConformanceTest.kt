@@ -22,14 +22,14 @@ import us.tractat.kuilt.core.TransportCapability
  * A channel view had been reachable from this suite since #1937, but only ever as the **joiner**:
  * [MuxServerLoomConformanceTest] hands one back as `.second`, and every core close obligation closes
  * the **host**. So `close()` was never called on a channel view *and then looked at*, and the view
- * went on reporting the base's `Woven` and the base's roster forever — an ungated-core violation
+ * went on reporting the base's `Woven` and the base's roster forever — a violation of the core
  * (`closeDrivesStateTornNormal`) that a coverage table listing `ChannelView` as bound reported as
  * covered. Same shape as #1869/#1871: the matrix enumerates harnesses, not positions.
  *
  * This harness puts a channel view on **both** ends, so every host-side obligation lands on one.
  * `docs/seam-harness-coverage.md`'s `ResumableChannel` row was `none` for the same reason — #2441
- * built this harness, measured it red on six rows, and left it unlanded because no capability flag
- * may excuse an ungated obligation. #2372's fix is what makes it landable.
+ * built this harness, measured it red on six rows, and left it unlanded because nothing
+ * may excuse a core obligation. #2372's fix is what makes it landable.
  *
  * ## Shape of the harness
  *
@@ -66,39 +66,9 @@ class MuxClientLoomConformanceTest : SeamConformanceSuite() {
     override fun newLoomPair(testScope: TestScope): Pair<Loom, Loom> =
         MuxClientLoomPair(testScope).also { pair = it }.let { it.hostLoom to it.joinerLoom }
 
-    /**
-     * `securesTransport = false`: the base is an in-process mesh — nothing is on a wire.
-     *
-     * `reportsLiveCapability = false`: a channel view forwards its base's live verdict verbatim
-     * (#1546), and [InMemoryLoom] wires no OS path observer, so what is forwarded is the honest
-     * `Unknown` floor. The flag describes this harness's *base*, not the mux — a mux over an
-     * observing fabric reports that fabric's verdict.
-     *
-     * `meshDelivery` stays `true`, inherited from [SeamCapabilities.FULL]. Multiplexing adds no hop:
-     * a frame leaves this view, is tagged, and is carried by the base mesh directly to the peer that
-     * holds the same channel name. So the claim reduces to [InMemoryLoom]'s, which
-     * [InMemoryLoomMeshConformanceTest] proves against the shared `MeshConformanceSuite`.
-     *
-     * `reportsPeerLoss = false` is the one real shortfall, and it is **not** #2372's: a closed view
-     * now latches its own `Torn` and collapses its own roster, so the obligation's precondition
-     * passes. What it cannot do is make the *survivor* notice — a per-channel close has no wire
-     * representation, so the peer on the other end of the channel keeps advertising a view it can no
-     * longer deliver to. Measured on [MuxServerLoomConformanceTest] (30 of 31 green, this obligation
-     * wedging), tracked as #2665, and the same defect here for the same reason.
-     */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(
-        securesTransport = false,
-        reportsLiveCapability = false,
-        reportsPeerLoss = false,
-    )
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-        // A *fabric's own* blocking issue at the declaration site, which is what `CapabilityGaps`'
-        // KDoc asks for; the shared constants stay docs anchors.
-        "reportsPeerLoss" to "https://github.com/tractat-us/kuilt/issues/2665",
-    )
+    /** Closing one channel sends nothing, so the peer at the other end is never told and goes on listing it. */
+    override fun peerLossDeclaration(): ObligationDeclaration =
+        ObligationDeclaration.Gap("https://github.com/tractat-us/kuilt/issues/2665")
 
     /** #2591: one shared [InMemoryLoom] registry fills both ends, so the joiner arm cannot fail here. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =

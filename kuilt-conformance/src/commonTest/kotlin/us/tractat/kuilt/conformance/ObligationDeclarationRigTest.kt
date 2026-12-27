@@ -45,7 +45,7 @@ import kotlin.time.Duration.Companion.seconds
  * control, a rig that simply failed to connect would look like a successful demonstration.
  *
  * Driving the `internal` body ([SeamConformanceSuite.runMidSessionDeathDeclarationIsHonest]) rather
- * than the inherited `@Test` wrapper follows [SeamConformanceUngatedCoreTest] and
+ * than the inherited `@Test` wrapper follows
  * [JoinerRosterObligationRigTest]: it composes inside one `runTest`, which is what wasmJs/JS needs (a
  * bare nested `runTest` returns an un-awaited Promise), and the harnesses are **anonymous** objects
  * because a named concrete subclass would be collected by the JUnit4 (Android) runner as its own test
@@ -257,8 +257,6 @@ class ObligationDeclarationRigTest {
     private fun harness(loom: Loom, declaration: ObligationDeclaration): SeamConformanceSuite =
         object : SeamConformanceSuite() {
             override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-            override fun capabilityGaps(): Map<String, String> = emptyMap()
             override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
             override fun midSessionDeathDeclaration(): ObligationDeclaration = declaration
         }
@@ -273,8 +271,6 @@ class ObligationDeclarationRigTest {
         object : SeamConformanceSuite() {
             private val loom = InMemoryLoom()
             override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-            override fun capabilityGaps(): Map<String, String> = emptyMap()
             override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
             override fun midSessionDeathDeclaration(): ObligationDeclaration = declaration
 
@@ -289,8 +285,6 @@ class ObligationDeclarationRigTest {
         injects: Boolean = true,
     ): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = rig.loomPair()
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
         override fun midSessionDeathDeclaration(): ObligationDeclaration = declaration
         override suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean {
@@ -316,8 +310,6 @@ class ObligationDeclarationRigTest {
             return RecoverableLoom(h) to RecoverableLoom(j)
         }
 
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
         override fun midSessionDeathDeclaration(): ObligationDeclaration = declaration
         override suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean {

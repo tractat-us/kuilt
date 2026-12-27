@@ -72,7 +72,7 @@ import kotlin.test.assertNull
  * defect the count says two, and the reason is stated at that test rather than rounded off.
  *
  * Driving the `internal` obligation bodies rather than the inherited `@Test` wrappers follows
- * [SeamConformanceUngatedCoreTest] and [JoinerRosterObligationRigTest]: it composes inside one
+ * [JoinerRosterObligationRigTest]: it composes inside one
  * `runTest`, which is what wasmJs/JS needs (a bare nested `runTest` returns an un-awaited Promise),
  * and the harnesses are **anonymous** objects because a named concrete subclass would be collected
  * by the JUnit4 (Android) runner as its own test class.
@@ -196,25 +196,6 @@ class SymmetricRefusalObligationRigTest {
         reference().runSendOnTornSeamThrows(this)
     }
 
-    /**
-     * The gate is inside the body, so a fabric declaring `throwsOnSendToTorn = false` must run
-     * **nothing** — including the joiner arms this slice added. Without this, a future edit hoisting
-     * the gate back into the `@Test` wrapper would leave the body running against a fabric that had
-     * opted out, and the two rig arms above would still be green.
-     */
-    @Test
-    fun theTornSendObligationIsGatedInsideItsBody(): TestResult = runTest {
-        val loom = DecoratingJoinerLoom(InMemoryLoom(), ::SeamThatWarnDropsWhenTorn)
-        object : SeamConformanceSuite() {
-            override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-            override fun capabilities(): SeamCapabilities =
-                SeamCapabilities.FULL.copy(throwsOnSendToTorn = false)
-
-            override fun capabilityGaps(): Map<String, String> = mapOf("throwsOnSendToTorn" to GAP_URL)
-            override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
-        }.runSendOnTornSeamThrows(this)
-    }
-
     // ── (3) payloadOfExactlyTheBudgetIsCarried ───────────────────────────────
 
     /**
@@ -329,22 +310,6 @@ class SymmetricRefusalObligationRigTest {
         budgetedReference().runOverBudgetAddressedSendIsRefused(this)
     }
 
-    /**
-     * The gate is inside the body, as for the torn-send row: a fabric that does not support directed
-     * addressing must run nothing here, joiner arms included.
-     */
-    @Test
-    fun theOverBudgetRefusalObligationIsGatedInsideItsBody(): TestResult = runTest {
-        val loom = DecoratingJoinerLoom(BudgetedLoom(InMemoryLoom()), ::SeamThatAcceptsAnOverBudgetSend)
-        object : SeamConformanceSuite() {
-            override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(supportsSendTo = false)
-            override fun capabilityGaps(): Map<String, String> = mapOf("supportsSendTo" to GAP_URL)
-            override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
-            override fun payloadBudgetGap(): String? = null
-        }.runOverBudgetAddressedSendIsRefused(this)
-    }
-
     // ── the rig's own premise ────────────────────────────────────────────────
 
     /**
@@ -397,16 +362,12 @@ class SymmetricRefusalObligationRigTest {
 
     private fun harnessOver(loom: Loom): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
     }
 
     /** As [harnessOver], plus the `payloadBudgetGap()` clearance a fabric that publishes a budget owes. */
     private fun budgetedHarnessOver(loom: Loom): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-        override fun capabilityGaps(): Map<String, String> = emptyMap()
         override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
         override fun payloadBudgetGap(): String? = null
     }
@@ -505,8 +466,6 @@ class SymmetricRefusalObligationRigTest {
     }
 
     private companion object {
-        private const val GAP_URL = "https://github.com/tractat-us/kuilt/issues/2601"
-
         /**
          * The rig's published ceiling. Small, and chosen so the at-budget payload's **last** byte is
          * non-zero under `SeamConformanceSuite`'s non-uniform fill (`(BUDGET - 1) % 251 != 0`) —

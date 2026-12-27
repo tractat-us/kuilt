@@ -11,7 +11,6 @@ import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
@@ -90,18 +89,6 @@ class TcpConformanceTest : SeamConformanceSuite() {
     override fun flushFixture(): FlushFixture = FlushFixture.CannotHold(
         "a real loopback socket leaves no test-side hook between the seam and the kernel. The burst is " +
             "what runs here, over the real close; HandshakingConformanceTest holds a send on the same seam.",
-    )
-
-    /**
-     * meshDelivery vacuously true — strictly 2-peer direct socket (Task 1.8 / #1408
-     * meshEvidence: 2-peer vacuity). Raw bytes, no wire encryption, and no path observer (#1712).
-     */
-    override fun capabilities(): SeamCapabilities =
-        SeamCapabilities.FULL.copy(securesTransport = false, reportsLiveCapability = false)
-
-    override fun capabilityGaps(): Map<String, String> = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
     )
 
     /**

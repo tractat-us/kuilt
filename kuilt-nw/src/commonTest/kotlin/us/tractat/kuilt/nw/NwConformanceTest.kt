@@ -3,7 +3,6 @@ package us.tractat.kuilt.nw
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -23,23 +22,12 @@ import kotlin.random.Random
  * a distinct UUID [NwLoom.selfId] (default [us.tractat.kuilt.core.freshPeerId]), so no single instance ever sees both ends
  * of a link — cross-device roster/identity/dedup bugs surface on the JVM exactly as across two phones.
  *
- * ## Capabilities & the securesTransport gap
- * This JVM harness runs over the in-memory [FakeNwApi], which carries NO wire encryption — so it
- * declares `securesTransport = false`. This is **not** a gap in the fabric: the real Apple transport
- * ([RealNwApi]) IS encrypted, proven over a real `127.0.0.1` TLS-PSK link by
- * `NwLoopbackConformanceTest` (`appleTest`, macOS runner), which declares
- * `securesTransport = true`. The flag is `false` here only because the *fake* is a plaintext
- * in-memory double — the by-design in-memory case of [CapabilityGaps.SECURES_TRANSPORT], not the
- * temporal Phase-3 gap it once was. Every other flag is honoured: real direct-mesh delivery
- * (`meshDelivery = true`, earned by [NwMeshConformanceTest]) and real directed send
- * (`supportsSendTo = true`).
- *
- * `reportsLiveCapability = true`: [NwSeam] drives its [us.tractat.kuilt.core.Seam.capability] from
- * [NwApi.pathState] (#1541), so kuilt-nw is the one fabric off the
- * [us.tractat.kuilt.core.FabricAvailability.Unknown] floor (#1712).
+ * ## What this run does not prove
+ * [FakeNwApi] is in memory, with no wire and no encryption. `NwLoopbackConformanceTest` (`appleTest`, a macOS
+ * runner) proves that, over a real `127.0.0.1` TLS-PSK link. [NwMeshConformanceTest] runs three peers and more.
  *
  * **The [SATISFIED_WIFI_PATH] emissions in [newLoomPair] are load-bearing — do not delete them.** The
- * flag selects the AWAITING branch of [SeamConformanceSuite.wovenSeamCapabilityIsHonest], which blocks on
+ * seam says it `watchesPath`, which selects the AWAITING branch of [SeamConformanceSuite.wovenSeamCapabilityIsHonest], which blocks on
  * `capability.first { it.availability !is Unknown }`; and since #1712 the path observer is the ONLY thing
  * that can satisfy it — there is no static availability seed left ([NwLoom]'s static report supplies the
  * ROLES only). [FakeNwApi] starts from a `null` path, so an unseeded [NwSeam] publishes `Unknown`
@@ -95,7 +83,7 @@ class NwConformanceTest : SeamConformanceSuite() {
         val hostApi = FakeNwApi(r, deviceId = HOST_DEVICE, serviceName = "host")
         val joinerApi = FakeNwApi(r, deviceId = JOINER_DEVICE, serviceName = JOINER_DEVICE)
         // LOAD-BEARING (#1712): the path observer is the only source of a non-Unknown availability, and
-        // the suite's reportsLiveCapability branch AWAITS one. Delete these and the suite hangs to timeout.
+        // the suite's watchesPath branch AWAITS one. Delete these and the suite hangs to timeout.
         hostApi.emitPathState(SATISFIED_WIFI_PATH)
         joinerApi.emitPathState(SATISFIED_WIFI_PATH)
         val host = NwLoom(hostApi, serviceType = SERVICE_TYPE, random = Random(0))
@@ -180,13 +168,6 @@ class NwConformanceTest : SeamConformanceSuite() {
 
     /** Session name matches `Pattern("host")`; discovery is by [SERVICE_TYPE] so this only satisfies join()'s signature. */
     override fun joinTag(): Tag = InMemoryTag(sessionName = "host", peerKey = "nw-joiner")
-
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(securesTransport = false)
-
-    // The fake is a plaintext in-memory double (by-design); the real transport's encryption is
-    // proven by NwLoopbackConformanceTest. Points at the by-design in-memory anchor, not #1412.
-    override fun capabilityGaps(): Map<String, String> =
-        mapOf("securesTransport" to CapabilityGaps.SECURES_TRANSPORT)
 
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =

@@ -17,12 +17,14 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -83,7 +85,7 @@ import us.tractat.kuilt.test.testCapability
  * aborts it, so the message alone carries the shape.
  *
  * Driving the `internal` obligation bodies rather than the inherited `@Test` wrappers follows
- * [SeamConformanceUngatedCoreTest] and [JoinerRosterObligationRigTest]: it composes inside one
+ * [JoinerRosterObligationRigTest]: it composes inside one
  * `runTest`, which is what wasmJs/JS needs (a bare nested `runTest` returns an un-awaited Promise),
  * and the harnesses are **anonymous** objects because a named concrete subclass would be collected
  * by the JUnit4 (Android) runner as its own test class.
@@ -204,15 +206,58 @@ class SymmetricLifecycleObligationRigTest {
             harnessOver(DecoratingJoinerLoom(InMemoryLoom(), ::SeamFabricatingAvailability))
                 .runWovenSeamCapabilityIsHonest(this)
         }
-        assertAll(
-            { assertRedOn("the JOINER of a fabric with no live path observer", failure) },
-            { assertArmCount(1, failure) },
-        )
+        assertRedOn("the JOINER watches no path", failure)
     }
 
     @Test
     fun aJoinerReportingUnknownPassesTheHonestyObligation(): TestResult = runTest {
         reference().runWovenSeamCapabilityIsHonest(this)
+    }
+
+    // ── (4b) wovenSeamSaysNoLessThanItsLoom ──────────────────────────────────
+
+    /** One promise broken at a time, and once at each end, so each claim and each end has its own red. */
+    @Test
+    fun aSeamThatSaysLessThanItsLoomFails(): TestResult = runTest {
+        val broken = mapOf<String, (TransportCapability) -> TransportCapability>(
+            "encrypted" to { it.copy(encrypted = Claim.No("plain")) },
+            "confirmsFlush" to { it.copy(confirmsFlush = Claim.No("queued")) },
+            "watchesPath" to { it.copy(watchesPath = Claim.No("deaf")) },
+            "ROUTED" to { it.copy(reach = Reach.ROUTED) },
+        )
+        for ((name, breaks) in broken) {
+            for (end in listOf("HOST", "JOINER")) {
+                val failure = assertFailsWith<AssertionError>("the $end breaks $name") {
+                    promising(host = { if (end == "HOST") breaks(it) else it }, joiner = { if (end == "JOINER") breaks(it) else it })
+                        .runWovenSeamSaysNoLessThanItsLoom(this)
+                }
+                assertAll(
+                    { assertRedOn("the $end's loom", failure) },
+                    { assertRedOn(name, failure) },
+                    { assertArmCount(1, failure) },
+                )
+            }
+        }
+    }
+
+    @Test
+    fun aSeamThatSaysAsMuchAsItsLoomOrMorePasses(): TestResult = runTest {
+        promising().runWovenSeamSaysNoLessThanItsLoom(this)
+        reference().runWovenSeamSaysNoLessThanItsLoom(this)
+    }
+
+    /** A harness whose loom promises everything, and whose seams keep it as [host] and [joiner] change it. */
+    private fun promising(
+        host: (TransportCapability) -> TransportCapability = { it },
+        joiner: (TransportCapability) -> TransportCapability = { it },
+    ): SeamConformanceSuite {
+        val all = testCapability(encrypted = Claim.Yes, confirmsFlush = Claim.Yes, watchesPath = Claim.Yes)
+        val inner = InMemoryLoom()
+        return harnessOver(object : Loom {
+            override fun capability(): TransportCapability = all
+            override suspend fun weave(rendezvous: Rendezvous): Seam =
+                SeamSaying(inner.weave(rendezvous), if (rendezvous is Rendezvous.New) host(all) else joiner(all))
+        })
     }
 
     // ── (5) closeDrivesStateTornNormal ───────────────────────────────────────
@@ -411,14 +456,6 @@ class SymmetricLifecycleObligationRigTest {
     private fun harnessOver(loom: Loom): SeamConformanceSuite = object : SeamConformanceSuite() {
         override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
 
-        // `reportsLiveCapability = false` on purpose: it selects the branch of
-        // `wovenSeamCapabilityIsHonest` that SAMPLES (and so can red on a fabricated verdict). The
-        // `true` branch AWAITS a non-Unknown verdict unbounded by design, and an InMemoryLoom seam
-        // never publishes one — the rig would hang rather than assert.
-        override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL.copy(reportsLiveCapability = false)
-
-        override fun capabilityGaps(): Map<String, String> = mapOf("reportsLiveCapability" to GAP_URL)
-
         override fun joinerRosterOrigin(): JoinerRosterOrigin =
             JoinerRosterOrigin.FilledByConstruction("a rig over one InMemoryLoom (#2601 positive control)")
     }
@@ -491,6 +528,10 @@ class SymmetricLifecycleObligationRigTest {
         }
 
         override fun capability(): TransportCapability = inner.capability()
+    }
+
+    private class SeamSaying(delegate: Seam, says: TransportCapability) : Seam by delegate {
+        override val capability: StateFlow<TransportCapability> = MutableStateFlow(says)
     }
 
     /** A joiner with no live path observer reporting a confident verdict anyway. */
@@ -611,7 +652,6 @@ class SymmetricLifecycleObligationRigTest {
     // `JoinerRigSupport.kt` for what each one is guarding against.
 
     private companion object {
-        private const val GAP_URL = "https://github.com/tractat-us/kuilt/issues/2601"
         private const val SECOND_CLOSE_THREW = "rig: this joiner's second close() throws"
 
         /**

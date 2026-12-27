@@ -98,9 +98,7 @@ public interface Seam {
      * dead transport. Before this was stated, what closed that gap was a *convention* every in-tree
      * fabric happened to follow rather than a rule an implementor could read (#1816).
      *
-     * Asserted by `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn`, gated on the
-     * `collapsesPeersOnTear` capability so a fabric that does not honour it yet declares a **tracked**
-     * gap rather than passing silently.
+     * Asserted by `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn`, which no fabric can switch off.
      *
      * **What the TCK can and cannot see.** It asserts the terminal *value* — a `Torn` seam's `peers` is
      * `{ selfId }` — and not the *ordering*, because it must work against a fabric whose seams it drives
@@ -208,9 +206,8 @@ public interface Seam {
      * What the fabric carrying this session is, whether it is usable right now, and what it
      * promises. Updates as links, radios, permissions and network paths change.
      *
-     * A fabric that watches its path keeps this current, and declares `reportsLiveCapability = true`
-     * in its `SeamCapabilities`. One that does not watch it says [FabricAvailability.Unknown], and
-     * never a confident `Available`.
+     * A fabric that watches its path keeps this current, and says so in [TransportCapability.watchesPath].
+     * One that does not watch it says [FabricAvailability.Unknown], and never a confident `Available`.
      *
      * A seam over another seam gives the answer of the one it wraps, through [mapCapability] if it
      * changes any of it. `Seam by inner` already does.
@@ -263,7 +260,7 @@ public interface Seam {
      * and it keeps this refusal orthogonal to lifecycle: `sendTo(selfId)` on a live seam is an
      * [IllegalArgumentException], on a torn one an [IllegalStateException], on every fabric.
      *
-     * Held by `SeamConformanceSuite.sendToSelfIsRefused` as an **ungated core** obligation, on both
+     * Held by `SeamConformanceSuite.sendToSelfIsRefused` for every fabric, on both
      * ends of a role-split pair. It is ungated deliberately (#2428): the check reads two ids the seam
      * already holds and never touches the wire, so no transport can be unable to honour it, and a
      * capability flag would be an opt-out from a universal contract — which is exactly how the
@@ -302,7 +299,7 @@ public interface Seam {
      *   this seam, and reporting it as an absent peer sends the caller re-resolving the roster and
      *   retrying against a fabric that can no longer carry anything. So the [SeamState.Torn] check
      *   comes ahead of the roster lookup, and `SeamConformanceSuite.sendOnTornSeamThrows` holds every
-     *   fabric **declaring `throwsOnSendToTorn`** to the distinction. (Placing it ahead of the
+     *   fabric to the distinction. (Placing it ahead of the
      *   self-send guard too is the in-tree convention, but no suite property pins that ordering: the
      *   torn case is only ever exercised with a *remote* addressee, and the self-send obligation
      *   asserts a `Woven` precondition precisely because a torn seam's refusal would satisfy nothing

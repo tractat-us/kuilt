@@ -44,15 +44,6 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
         return PeerMeshLoom(PeerId("host"), h) to PeerMeshLoom(PeerId("joiner"), j)
     }
 
-    /** In-memory: not a secured transport, and no path observer — mirrors [InMemoryLoomConformanceTest]. */
-    override fun capabilities() =
-        SeamCapabilities.FULL.copy(securesTransport = false, reportsLiveCapability = false)
-
-    override fun capabilityGaps() = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
-
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(

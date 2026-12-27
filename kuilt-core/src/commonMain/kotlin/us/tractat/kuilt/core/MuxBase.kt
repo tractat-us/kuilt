@@ -232,7 +232,7 @@ internal class MuxBase<K>(
      * question. The **view's** is what the caller ends when it calls [close] on this seam, and it is
      * what every `Seam` consumer reads [state] to learn. Delegating both left a closed view reporting
      * the base's `Woven` forever, and advertising a roster of peers it would never deliver to again —
-     * the lie [Seam.peers]' KDoc forbids, and a straight contradiction of the ungated-core
+     * the lie [Seam.peers]' KDoc forbids, and a straight contradiction of the core
      * `SeamConformanceSuite.closeDrivesStateTornNormal`.
      *
      * So this view keeps its own [SeamStateGate] and its own roster, mirroring the base until one of

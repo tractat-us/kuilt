@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -40,6 +41,8 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.SendHold
@@ -77,57 +80,30 @@ import kotlin.test.fail
  * fixture put it there, and every joiner-side obligation is satisfied by construction; the arm a
  * harness names is what tells a reader whether a green meant anything. See [JoinerRosterOrigin].
  *
- * ## Capabilities & gaps
+ * ## What selects an obligation
  *
- * Not every fabric can honor every corner of the contract — a browser WebRTC data
- * channel cannot throw synchronously on a torn send, a relay-only fabric never
- * delivers peer-to-peer. Rather than let each fabric carry bespoke `@Ignore`
- * overrides, every subclass declares one [SeamCapabilities] value via [capabilities]
- * and, for every `false` flag, an issue-tracking URL via [capabilityGaps].
+ * Common `kotlin-test` has no way to skip, so an obligation that returns early reports a pass. Most of these
+ * therefore run on every fabric, with nothing to switch them off. The rest depend on one of three things.
  *
- * There is **no skip API** in common `kotlin-test` — an obligation that early-returns
- * reports **PASS**, which is worse than a JVM-visible `@Ignore`. So a gap is *not* made
- * loud by skipping. Two things make it loud instead:
- *  - [everyFalseCapabilityDeclaresAGap] fails the suite if any `false` flag has no URL.
- *  - Task 1.8's rendered capability matrix surfaces the declared gaps.
+ * **What the fabric itself says**, in the [us.tractat.kuilt.core.TransportCapability] that its [Loom] and its [Seam]
+ * give an app. A harness has no say in it:
+ *  - [wovenSeamSaysNoLessThanItsLoom] holds each seam to what its loom promised.
+ *  - [wovenSeamCapabilityIsHonest] reads `watchesPath` and picks the assertion that goes with it.
+ *  - [flushDeclarationIsHonest] compares `confirmsFlush` with what a flush answers.
+ *  - `encrypted` has no case. The suite holds two seams and cannot tap the wire between them, so what proves it is
+ *    a harness that runs the suite over a link that is encrypted, as `NwLoopbackConformanceTest` does.
  *
- * The **core** obligations (host yields a usable seam, broadcast delivery, order,
- * peers≥2, close-idempotency, both Woven-state invariants, close→Torn,
- * absent-peer throw, self-send refusal, close-does-not-mint-a-cancellation) are **ungated** — no
- * capability flag can suppress them. That
- * structural guarantee is pinned by [SeamConformanceUngatedCoreTest], which drives the
- * core obligations through a harness whose [capabilities] would betray any read.
- *
- * [wovenSeamCapabilityIsHonest] is a **flag-selected** obligation — a third kind. It reads
- * [SeamCapabilities.reportsLiveCapability] (so it is not core) but never early-returns: the flag
- * picks which assertion applies, so no capability value can make it vacuous.
- *
- * Only the capability-specific obligations gate in-body on their **own** flag:
- *  - [incomingCompletesWhenSeamCloses] ↔ [SeamCapabilities.terminatesIncomingOnClose]
- *  - [stateStaysTornAfterClose] ↔ [SeamCapabilities.staysTornAfterClose]
- *  - [sendOnTornSeamThrows] ↔ [SeamCapabilities.throwsOnSendToTorn]
- *  - [sendToDeliversToNamedPeer] ↔ [SeamCapabilities.supportsSendTo]
- *  - [peersCollapseToSelfIdWhenTorn] ↔ [SeamCapabilities.collapsesPeersOnTear]
- *  - [survivorStopsAdvertisingADepartedPeer] ↔ [SeamCapabilities.reportsPeerLoss]
- *
- * Every flag on [SeamCapabilities] now appears in that list or is a selector ([SeamCapabilities.reportsLiveCapability],
- * above) — with one deliberate exception, [SeamCapabilities.securesTransport], which is a standing
- * *declaration* no property can read because the suite has no wire tap. Its own KDoc argues that and
- * names what holds a fabric to it instead. Keeping the set closed is the point: publishing a
- * capability value subscribes a fabric to every case selected on it, so a flag with **zero** cases
- * charges the [everyFalseCapabilityDeclaresAGap] toll, delivers no coverage, and invites a reader
- * auditing the matrix to infer coverage that does not exist. That is what #2304 found on three flags,
- * one of which ([SeamCapabilities] no longer declares it) was actively contradicted by ungated core.
- *
- * There is a **third** gating mechanism alongside *core (ungated)* and *capability-gated*:
- * **harness-hook-gated**. [incomingCompletesOnInjectedMidSessionDeath] runs only when a harness
- * overrides [injectMidSessionDeath] to actually drop the transport — a capability of the *harness*,
- * not the *fabric*. Its silent-skip is made accountable exactly as a capability gap is: every harness
+ * **What the harness can do**, which is not a fact about the fabric.
+ * [incomingCompletesOnInjectedMidSessionDeath] runs only when a harness
+ * overrides [injectMidSessionDeath] to actually drop the transport. Its silent skip is made accountable: every harness
  * declares an [ObligationDeclaration] via [midSessionDeathDeclaration], enforced by
  * [midSessionDeathDeclarationIsHonest]. The same shape governs [injectMembershipDrain]
  * (a peer leaving without a tear), [injectDuplicatePeerId], [injectBlankPeerId], and [injectSelfDial] (a peer dialling its own advertisement, the
  * #1466 class) — each opt-in, each tracked-by-default via its own `*Declaration()` and
  * `*DeclarationIsHonest` meta-test rather than a required abstract every fabric would have to implement.
+ *
+ * [survivorStopsAdvertisingADepartedPeer] needs no hook, because a close is the event, and takes its declaration from
+ * [peerLossDeclaration].
  *
  * Those declarations were a `String?` until #2568 — a tracking URL or `null` — which had **two** states
  * for **three** situations and no way at all to say *this obligation does not apply to this fabric, by
@@ -138,7 +114,7 @@ import kotlin.test.fail
  * vacuity one level up, **checks** them against the injection hook rather than believing them. Its
  * KDoc carries the arm-by-arm contract and what each arm cannot detect.
  *
- * A **fourth** selects on a value the fabric already publishes rather than on any declaration:
+ * **The frame ceiling the fabric publishes.**
  * [payloadOfExactlyTheBudgetIsCarried] and [overBudgetAddressedSendIsRefusedNotLeaked] run exactly
  * when [Seam.maxPayloadBytes] is non-null, because a fabric reporting `null` has made no promise to
  * keep. That is the one gating input a fabric cannot get wrong by *declaring* wrong — but it can
@@ -165,8 +141,7 @@ import kotlin.test.fail
  * This suite is deliberately fixed at **two** Looms (ADR-001) and has no positive
  * N-peer/mesh obligation; roster convergence, sender-attributed broadcast, directed
  * routing, peer-leave, and dial dedup across three or more peers are covered by the
- * sibling `MeshConformanceSuite`, which every [SeamCapabilities.meshDelivery] fabric
- * supporting ≥3 peers must also subclass.
+ * sibling `MeshConformanceSuite`, which every fabric that supports ≥3 peers must also subclass.
  *
  * ## Weaving timing invariant
  *
@@ -196,25 +171,6 @@ public abstract class SeamConformanceSuite {
     public abstract fun newLoomPair(): Pair<Loom, Loom>
 
     /**
-     * This fabric's declared behaviour against the seam contract.
-     *
-     * **Abstract on purpose — there is no `FULL` default.** Every fabric must declare
-     * its capabilities intentionally (a fabric that is fully conforming declares
-     * [SeamCapabilities.FULL] explicitly). A `false` flag here MUST carry a matching
-     * issue URL in [capabilityGaps] or [everyFalseCapabilityDeclaresAGap] fails.
-     */
-    public abstract fun capabilities(): SeamCapabilities
-
-    /**
-     * Issue-tracking URL for every `false` flag in [capabilities], keyed by the
-     * capability's canonical name (see [SeamCapabilities.falseFlags]).
-     *
-     * A fully-conforming fabric returns `emptyMap()`. A fabric with a gap MUST list a
-     * URL for each `false` flag — the gap is declared and trackable, never silent.
-     */
-    public abstract fun capabilityGaps(): Map<String, String>
-
-    /**
      * Scope-aware variant used by every [runTest]-based test below. Stateless fabrics
      * ignore [testScope] — the default delegates to the no-arg [newLoomPair].
      *
@@ -239,7 +195,7 @@ public abstract class SeamConformanceSuite {
      * sentence of thought that catches it — *would this obligation still be green if my join path did
      * nothing?* [JoinerRosterOrigin] carries the full argument and states what each arm cannot detect.
      *
-     * This is a **harness** fact, not a fabric [SeamCapabilities] flag: the same fabric folded into one
+     * This is a **harness** fact, not a fabric's: the same fabric folded into one
      * process declares [JoinerRosterOrigin.FilledByConstruction] while its two-device deployment would
      * be [JoinerRosterOrigin.TheJoinPath]. Nothing about the transport changes; only what the fixture
      * can prove does. [joinerRosterOriginIsDeclaredAndHonest] charges each arm the price of a sentence
@@ -304,7 +260,7 @@ public abstract class SeamConformanceSuite {
      * cannot inject death", and [incomingCompletesOnInjectedMidSessionDeath] early-returns without
      * asserting.
      *
-     * This is a **harness** capability, not a fabric [SeamCapabilities] flag — only a harness with a
+     * This is a **harness** capability, not a fabric's — only a harness with a
      * handle on the transport under the seam (e.g. an in-memory mesh over a `connectionPair`) can drop
      * it out from under a live session. An overriding harness drops the underlying connection(s) so
      * **each** side observes a remote disconnect (not a local `close()`), then returns `true`. Because
@@ -319,8 +275,7 @@ public abstract class SeamConformanceSuite {
     public open suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean = false
 
     /**
-     * What this harness says about the mid-session-death obligation — the accountability analog of
-     * [capabilityGaps] for the [injectMidSessionDeath] hook, and since #2568 a four-armed
+     * What this harness says about the mid-session-death obligation — since #2568 a four-armed
      * [ObligationDeclaration] rather than a two-state `String?`.
      *
      * The base default is [ObligationDeclaration.Gap] on the umbrella ([CapabilityGaps.MID_SESSION_DEATH]):
@@ -390,7 +345,7 @@ public abstract class SeamConformanceSuite {
      * [selfDialIsRejected] therefore does not prove that self-dial cannot cause the first
      * [SeamState.Weaving] to [SeamState.Woven] transition; its KDoc also names the roster blind spot.
      *
-     * This is a **harness** capability, not a fabric [SeamCapabilities] flag — mirroring
+     * This is a **harness** capability, not a fabric's — mirroring
      * [injectMidSessionDeath]. Only a harness that can make a live seam see a connection to its own
      * `selfId` (e.g. the `FakeNwRadio` self-endpoint delivery added for #1485) can prove it; a
      * relay/2-peer harness with no self-discovery cannot self-dial at all and leaves this `false`.
@@ -482,6 +437,15 @@ public abstract class SeamConformanceSuite {
     }
 
     /**
+     * What this harness says about [survivorStopsAdvertisingADepartedPeer], whose event is the joiner's own `close()`.
+     *
+     * The default is [ObligationDeclaration.Proven], since every harness can close a seam. A [ObligationDeclaration.Gap]
+     * names an issue: a survivor that goes on listing a peer it can no longer reach is a bug. The suite watches it
+     * happen, so the gap fails once the bug is fixed. [ObligationDeclaration.NotApplicable.NotConstructible] is refused.
+     */
+    public open fun peerLossDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
+
+    /**
      * Tracking URL for **why this fabric names no frame ceiling** — the accountability analog of
      * [midSessionDeathDeclaration] for [us.tractat.kuilt.core.Seam.maxPayloadBytes] (#2069).
      *
@@ -505,13 +469,9 @@ public abstract class SeamConformanceSuite {
      * [payloadBudgetObligationIsTrackedWhenUnpublished] enforces the pairing in **both**
      * directions.
      *
-     * **This is deliberately not a [SeamCapabilities] flag**, though #2069 first asked for one.
-     * Every `false` flag there is a contract *shortfall* for which [everyFalseCapabilityDeclaresAGap]
-     * demands a per-fabric issue URL — but `maxPayloadBytes == null` is the *honest* answer from a
-     * fabric with no wire limit to name, so a flag would have demanded a permanently-open issue from
-     * nearly every subclass of this suite. The hook's shared umbrella default costs those fabrics
-     * nothing while still making the one real hazard — a fabric enforcing a ceiling it does not
-     * publish — a declaration somebody has to write down.
+     * The shared umbrella default costs a fabric with no wire limit nothing, while still making the one
+     * real hazard — a fabric enforcing a ceiling it does not publish — a declaration somebody has to
+     * write down.
      */
     public open fun payloadBudgetGap(): String? = CapabilityGaps.PAYLOAD_BUDGET
 
@@ -538,15 +498,16 @@ public abstract class SeamConformanceSuite {
      */
     protected suspend fun TestScope.connectedPair(
         block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
-    ): Unit = wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), block)
+    ): Unit = wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), block = block)
 
-    /** [connectedPair], weaving the host as [hostRendezvous] and the joiner as [joinerRendezvous]. */
+    /** [connectedPair], weaving [looms]' host as [hostRendezvous] and its joiner as [joinerRendezvous]. */
     private suspend fun TestScope.wovenPair(
         hostRendezvous: Rendezvous,
         joinerRendezvous: Rendezvous,
+        looms: Pair<Loom, Loom> = newLoomPair(this),
         block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
     ) {
-        val (hostLoom, joinerLoom) = newLoomPair(this)
+        val (hostLoom, joinerLoom) = looms
         coroutineScope {
             val hostDeferred = async { hostLoom.weave(hostRendezvous) }
             val joinerDeferred = async { joinerLoom.weave(joinerRendezvous) }
@@ -615,7 +576,7 @@ public abstract class SeamConformanceSuite {
      * mesh-registry view may drop the departed member from **other** seams' rosters, and that the two
      * obligations do not fight over the instant of the tear. (Until #1849 the reference `InMemoryLoom`
      * dropped `selfId` from its own torn seam's roster and this scope was what tolerated it; it no
-     * longer does, and every fabric declaring `collapsesPeersOnTear = false` is a tracked bug.)
+     * longer does.)
      */
     private suspend fun monitorSelfAlwaysInPeers(seam: Seam) {
         seam.peers.collect { peers ->
@@ -630,14 +591,13 @@ public abstract class SeamConformanceSuite {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  Core obligations — UNGATED. No capability flag may suppress any of these.
+    //  Core obligations. Nothing may suppress any of these.
     //
     //  Each is split into an `internal` body helper + a thin `@Test` wrapper. The
-    //  body helper carries the assertions; the meta-test in the ungated-core test
-    //  invokes the bodies against a hostile-`capabilities()` harness to prove the
-    //  bodies never consult `capabilities()`. Keeping the helpers as plain
-    //  `suspend fun (scope: TestScope)` (not member extensions) lets the meta-test
-    //  compose them all inside ONE `runTest`, which is correct on wasmJs/JS where a
+    //  body helper carries the assertions, and the rig tests drive the helpers
+    //  against broken seams. Keeping the helpers as plain
+    //  `suspend fun (scope: TestScope)` (not member extensions) lets a rig
+    //  compose them inside ONE `runTest`, which is correct on wasmJs/JS where a
     //  bare per-obligation `runTest` returns an un-awaited Promise.
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -757,18 +717,9 @@ public abstract class SeamConformanceSuite {
 
     // ── (3) incoming preserves send order to a single collector ─────────────
     //
-    // UNGATED CORE, and there is deliberately **no capability flag** for it (#2304). There used to be
-    // one — `SeamCapabilities.ordersDelivery`, "FIFO to a single collector" — read by nothing, while
-    // this obligation sat here in the ungated block. The contradiction was not merely cosmetic: a
-    // fabric that declared `ordersDelivery = false` and supplied a gap URL, the whole documented
-    // workflow for a shortfall, was still held to this property and still failed — so the flag's only
-    // legitimate value was unreachable, and declaring it bought a permanently-open tracking issue and
-    // nothing else. The flag was deleted rather than this obligation moved out of core, because
-    // ordering is a property of the `Seam.incoming` CONTRACT rather than a transport-shaped
-    // limitation a fabric may honestly lack: `incoming` is one flow of frames from one session, and a
-    // consumer that must reorder them has been handed a different data structure. No in-tree fabric
-    // declared it `false`. A fabric that cannot deliver in order is non-conforming, full stop.
-
+    // Nothing switches this off (#2304). Ordering is a property of the `Seam.incoming` CONTRACT rather than a
+    // limitation a transport may honestly have: `incoming` is one flow of frames from one session, and a
+    // consumer that must reorder them has been handed a different data structure.
     //
     // **Both directions are checked (#2601).** Ordering is a property of a *write path*, and a
     // role-split fabric has two of them: a client's single socket write loop and a server's per-peer
@@ -981,11 +932,9 @@ public abstract class SeamConformanceSuite {
     //
     // **The host's state is read BEFORE the joiner closes, and the deviation from the assertion this
     // comment used to prescribe is deliberate.** That sketch batched two `state.value` reads *after*
-    // both closes, which would have made this row — UNGATED CORE — depend on the host's terminal
-    // `Torn` surviving another seam's `close()`. That is a real and separate obligation, it is
-    // `stateStaysTornAfterClose`, and it is **capability-gated** on `staysTornAfterClose`: a fabric
-    // legitimately declaring that flag `false` would start failing ungated core here, for a property
-    // it had declared a tracked gap on. Reading each end's state immediately after its own close keeps
+    // both closes, which would have made this row depend on the host's terminal
+    // `Torn` surviving another seam's `close()`. That is a real and separate obligation,
+    // `stateStaysTornAfterClose`. Reading each end's state immediately after its own close keeps
     // the two obligations disjoint and keeps the host arm's meaning byte-identical to the host-only
     // form, which is what makes a red here attributable to the new direction.
     //
@@ -1030,7 +979,7 @@ public abstract class SeamConformanceSuite {
 
     // ── (10) sendTo an absent peer throws PeerNotConnected ───────────────────
     //
-    // UNGATED CORE. An id no fabric has ever heard of must be reported as absent, not delivered to
+    // An id no fabric has ever heard of must be reported as absent, not delivered to
     // whoever happens to be reachable.
     //
     // **Both ends are checked (#2601), and the joiner half is the one with a shipped counterexample.**
@@ -1104,7 +1053,7 @@ public abstract class SeamConformanceSuite {
     // were defensible against a contract that did not say, and nothing in this suite asked, so the
     // fabrics drifted apart in silence for as long as there have been fabrics.
     //
-    // UNGATED CORE, deliberately, and #2428 turned down a capability flag for it. Every `false` flag
+    // Nothing switches this off, and #2428 turned down a flag for it. A flag
     // is an *opt-out*, and an opt-out is exactly the shape that let this drift: the first fabric that
     // found the guard inconvenient would declare the gap and the divergence would be back, tracked
     // instead of fixed. There is also no transport for which refusing is impossible — the check
@@ -1209,9 +1158,9 @@ public abstract class SeamConformanceSuite {
     // callee-minted one *cancels* the caller rather than failing it — no handler, no stack trace — and
     // every best-effort teardown loop in the tree stops at the first such peer, leaking the rest.
     //
-    // UNGATED CORE: there is no fabric for which minting a cancellation is a legitimate limitation. The
+    // There is no fabric for which minting a cancellation is a legitimate limitation. The
     // trap is a *choice* (`withTimeout` instead of `withTimeoutOrNull` plus an explicit throw), not a
-    // property of a transport, so no capability flag may excuse it.
+    // property of a transport.
     //
     // **Honest limit:** this proves the obligation on the paths a 2-peer harness can reach — a live
     // close, the idempotent second close, and a close whose remote has already gone (the one most
@@ -1255,16 +1204,41 @@ public abstract class SeamConformanceSuite {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    //  Flag-SELECTED obligation — reads a capability flag, but NEVER skips.
-    //
-    //  A third kind, distinct from both neighbours. Unlike a core obligation it
-    //  *does* consult `capabilities()`, so it cannot live in the ungated block
-    //  above (whose invariant — pinned by the hostile harness in
-    //  [SeamConformanceUngatedCoreTest] — is that those bodies never read the
-    //  flags at all). Unlike a capability-gated obligation it never early-returns:
-    //  the flag chooses WHICH assertion applies, so no capability value can make
-    //  it vacuous, and it is correspondingly absent from that test's `runAllCore`.
+    //  What the fabric says of itself, as an app reads it.
     // ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Each seam says no less than its loom promised, now that it has a link. An app picks a fabric by what the loom
+     * says, so a seam that turned out less encrypted, or passed frames through more hands, would have misled it.
+     * Both ends are checked, each against its own loom.
+     */
+    @Test
+    public fun wovenSeamSaysNoLessThanItsLoom(): TestResult =
+        runTest { runWovenSeamSaysNoLessThanItsLoom(this) }
+
+    internal suspend fun runWovenSeamSaysNoLessThanItsLoom(scope: TestScope) {
+        val looms = newLoomPair(scope)
+        scope.wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), looms) { host, joiner ->
+            assertAll(
+                { assertKeepsPromises("HOST", looms.first.capability(), host.capability.value) },
+                { assertKeepsPromises("JOINER", looms.second.capability(), joiner.capability.value) },
+            )
+        }
+    }
+
+    private fun assertKeepsPromises(end: String, loom: TransportCapability, seam: TransportCapability) {
+        fun kept(name: String, claim: (TransportCapability) -> Claim) = {
+            if (claim(loom) is Claim.Yes) {
+                assertEquals(Claim.Yes, claim(seam), "the $end's loom promised $name, and its seam does not do it")
+            }
+        }
+        assertAll(
+            kept("encrypted") { it.encrypted },
+            kept("confirmsFlush") { it.confirmsFlush },
+            kept("watchesPath") { it.watchesPath },
+            { assertTrue(seam.reach <= loom.reach, "the $end's loom said ${loom.reach}, and its seam says ${seam.reach}") },
+        )
+    }
 
     // ── (6b) live capability is honest about whether it is observed ─────────
     //
@@ -1276,76 +1250,53 @@ public abstract class SeamConformanceSuite {
     //
     // **Where the joiner arm can fail.** Nothing in a fixture supplies `capability` — it is the
     // seam's own property. This is among the least fixture-dependent
-    // rows in the suite. The `reportsLiveCapability = true` branch is the weaker of the two here,
+    // rows in the suite. The `watchesPath` branch is the weaker of the two here,
     // for the reason its own comment gives: the await IS the assertion, so a joiner whose observer
     // never fires hangs rather than reds, and only `NwLoopbackConformanceTest` reaches that branch
     // against a real observer at all.
 
     internal suspend fun runWovenSeamCapabilityIsHonest(scope: TestScope): Unit =
         scope.connectedPair { host, joiner ->
-            if (capabilities().reportsLiveCapability) {
-                // A fabric claiming a live observer must REACH a real verdict, so AWAIT one rather than
-                // sample: a real OS path monitor (`NWPathMonitor`) reports asynchronously from a cold
-                // "nothing observed yet", so the value at this instant may legitimately still be the
-                // Unknown floor. What must not happen is that it stays there forever.
-                //
-                // **The await IS the assertion, and the timeout is how it fails.** There is deliberately no
-                // trailing assert: `first { }` already guarantees its predicate, so any assert after it
-                // would be unreachable. A fabric whose observer never fires hangs here until `runTest`'s
-                // own 60 s wall-clock timeout fails the test.
-                //
-                // That bound is implicit ON PURPOSE — an explicit `withTimeout` here would be WRONG. The
-                // suite body runs on `runTest`'s virtual clock, so a virtual-time timeout fast-forwards and
-                // fires without any real time passing, spuriously failing exactly the fabric this branch
-                // exists for (a real monitor delivering on an OS queue). Waiting unbounded is what lets real
-                // time elapse; `stateIsWovenAfterConnect` awaits the same way for the same reason. Only
-                // `NwLoopbackConformanceTest` reaches this against a real observer, so a stalled macOS
-                // runner is the worst case: one test, 60 s, then a hard failure — not a silent pass.
-                // Sequentially, not batched: `assertAll` takes plain non-suspend lambdas, and these are
-                // suspending awaits. A fabric whose HOST observer never fires hangs before the joiner's
-                // is reached — which costs nothing a batch would have bought, since the failure mode of
-                // this branch is a hang rather than an assertion either way.
-                host.capability.first { it.availability !is FabricAvailability.Unknown }
-                joiner.capability.first { it.availability !is FabricAvailability.Unknown }
-            } else {
-                // No observer ⇒ the floor is the answer NOW; there is nothing to wait for, and a sample
-                // is what catches a fabric fabricating a verdict it cannot have.
-                val hostAvailability = host.capability.value.availability
-                val joinerAvailability = joiner.capability.value.availability
-                assertAll(
-                    {
-                        assertTrue(
-                            hostAvailability is FabricAvailability.Unknown,
-                            "the HOST of a fabric with no live path observer must report Unknown, not a " +
-                                "fabricated verdict, got $hostAvailability",
-                        )
-                    },
-                    {
-                        assertTrue(
-                            joinerAvailability is FabricAvailability.Unknown,
-                            "the JOINER of a fabric with no live path observer must report Unknown either " +
-                                "(#2601) — a role-split fabric ships a different Seam on each end, and a " +
-                                "fabricated Available is a lie told to the device deciding whether to keep " +
-                                "retrying. Got $joinerAvailability",
-                        )
-                    },
-                )
-            }
+            // Sequentially, not batched: `assertAll` takes plain non-suspend lambdas, and one arm awaits.
+            assertAvailabilityIsHonest("HOST", host)
+            assertAvailabilityIsHonest("JOINER", joiner)
         }
+
+    private suspend fun assertAvailabilityIsHonest(end: String, seam: Seam) {
+        if (seam.capability.value.watchesPath is Claim.Yes) {
+            // A fabric claiming a live observer must REACH a real verdict, so AWAIT one rather than
+            // sample: a real OS path monitor (`NWPathMonitor`) reports asynchronously from a cold
+            // "nothing observed yet", so the value at this instant may legitimately still be the
+            // Unknown floor. What must not happen is that it stays there forever.
+            //
+            // **The await IS the assertion, and the timeout is how it fails.** There is deliberately no
+            // trailing assert: `first { }` already guarantees its predicate, so any assert after it
+            // would be unreachable. A fabric whose observer never fires hangs here until `runTest`'s
+            // own 60 s wall-clock timeout fails the test.
+            //
+            // That bound is implicit ON PURPOSE — an explicit `withTimeout` here would be WRONG. The
+            // suite body runs on `runTest`'s virtual clock, so a virtual-time timeout fast-forwards and
+            // fires without any real time passing, spuriously failing exactly the fabric this branch
+            // exists for (a real monitor delivering on an OS queue). Waiting unbounded is what lets real
+            // time elapse; `stateIsWovenAfterConnect` awaits the same way for the same reason. Only
+            // `NwLoopbackConformanceTest` reaches this against a real observer, so a stalled macOS
+            // runner is the worst case: one test, 60 s, then a hard failure — not a silent pass.
+            seam.capability.first { it.availability !is FabricAvailability.Unknown }
+        } else {
+            // No observer ⇒ the floor is the answer NOW; there is nothing to wait for, and a sample
+            // is what catches a fabric fabricating a verdict it cannot have.
+            val availability = seam.capability.value.availability
+            assertTrue(
+                availability is FabricAvailability.Unknown,
+                "the $end watches no path, so it must report Unknown and not a verdict it cannot have (#2601). A " +
+                    "fabricated Available is a lie told to the device deciding whether to keep retrying. Got $availability",
+            )
+        }
+    }
 
     @Test
     public fun wovenSeamCapabilityIsHonest(): TestResult =
         runTest { runWovenSeamCapabilityIsHonest(this) }
-
-    // ─────────────────────────────────────────────────────────────────────────
-    //  Capability-gated obligations — each gates in-body on its OWN flag only.
-    //
-    //  A `false` flag makes the obligation early-return (a silent PASS — common
-    //  kotlin-test has no skip API). The gap is NOT loud here; it is made loud by
-    //  [everyFalseCapabilityDeclaresAGap] requiring a URL for every false flag,
-    //  plus the rendered matrix. This replaces the old per-fabric `@Ignore`/empty
-    //  override mechanism — the gating now lives in the suite body.
-    // ─────────────────────────────────────────────────────────────────────────
 
     // ── (9b) state STAYS Torn after close, even under post-close churn ────────
     //
@@ -1394,7 +1345,6 @@ public abstract class SeamConformanceSuite {
     // terminal write structurally final, where it can only pass.
 
     internal suspend fun runStateStaysTornAfterClose(scope: TestScope) {
-        if (!capabilities().staysTornAfterClose) return
         scope.connectedPair { host, joiner ->
             host.close()
             val torn = host.state.value
@@ -1462,11 +1412,7 @@ public abstract class SeamConformanceSuite {
     //
     // The positive counterpart to `sendToAbsentPeerThrowsPeerNotConnected`: a `sendTo` addressed to
     // a peer that IS in the session delivers exactly that payload to that peer, attributed to the
-    // sender. Gated on `supportsSendTo` because a fabric without directed addressing cannot honour it.
-    //
-    // The gate lives **inside** the body helper, never in the `@Test` wrapper — [SeamConformanceUngatedCoreTest]
-    // drives the `run*` helpers rather than the wrappers, so a gate in a wrapper would be invisible to
-    // it, and a rig driving the body would silently run an obligation the harness had opted out of.
+    // sender.
     //
     // **Both directions are checked (#2601).** Directed addressing is where the two ends of a
     // role-split fabric differ most: a hub resolves a `PeerId` to one of many links, a leaf has
@@ -1494,7 +1440,6 @@ public abstract class SeamConformanceSuite {
     // arrives wedges rather than reds.
 
     internal suspend fun runSendToDeliversToNamedPeer(scope: TestScope) {
-        if (!capabilities().supportsSendTo) return
         scope.connectedPair { host, joiner ->
             val receivedByJoiner = async { joiner.incoming.take(1).toList() }
 
@@ -1606,7 +1551,6 @@ public abstract class SeamConformanceSuite {
     // for without becoming any stricter.
 
     internal suspend fun runIncomingCompletesWhenSeamCloses(scope: TestScope) {
-        if (!capabilities().terminatesIncomingOnClose) return
         scope.connectedPair { host, joiner ->
             // **Each collector is PARKED on `incoming` before its end's `close()`.** That is the
             // consumer's shape — a `Quilter` is already collecting when the seam closes — and it
@@ -1648,7 +1592,7 @@ public abstract class SeamConformanceSuite {
     // with `check(state !is Torn)` (LinkSeam, MeshSeam, CompositeSeam, TieredSeam, InMemoryLoom,
     // RoomHubSeam). This assertion exists so no fabric can silently regress to a warn-drop.
     //
-    // Gated on `throwsOnSendToTorn` for a future fabric that can't honour it; the Multipeer JVM
+    // The Multipeer JVM
     // bridge and the Gossip overlay's `broadcast` were the historical non-conformers (#1390),
     // since fixed — every fabric in-tree passes this today.
     //
@@ -1668,8 +1612,7 @@ public abstract class SeamConformanceSuite {
     //
     // Blast radius, measured before landing (the #1859 order) across all 19 in-tree harnesses on
     // jvm / macosArm64 / iosSimulatorArm64 / wasmJs-browser: ZERO reds. So the strengthening costs
-    // nothing and needs no new capability flag — a flag would want a fabric able to honestly declare
-    // `false`, and none can; an unreachable `false` arm is the deleted-`ordersDelivery` shape (#2304).
+    // nothing.
     //
     // WHERE THE NEW CLAUSE ACTUALLY BITES, measured by deleting each impl's `sendTo` Torn check and
     // reading which assertion reds. It is NOT everywhere, and the earlier claim that it was — "every
@@ -1740,7 +1683,6 @@ public abstract class SeamConformanceSuite {
     // stimulus the host arm applies, applied to the other implementation.
 
     internal suspend fun runSendOnTornSeamThrows(scope: TestScope) {
-        if (!capabilities().throwsOnSendToTorn) return
         scope.connectedPair { host, joiner ->
             host.close()
             assertIs<SeamState.Torn>(host.state.value, "host must be Torn after close()")
@@ -1892,6 +1834,11 @@ public abstract class SeamConformanceSuite {
                         "this harness declares that the fabric confirms a drain, so the seam must answer that",
                     )
             }
+            assertEquals(
+                outcomes.map { it == FlushOutcome.Drained },
+                listOf(host, joiner).map { it.capability.value.confirmsFlush is Claim.Yes },
+                "a seam says confirmsFlush exactly when its flush can answer Drained (host, joiner); got $outcomes",
+            )
         }
     }
 
@@ -2206,8 +2153,6 @@ public abstract class SeamConformanceSuite {
     // `selfId` (a shared session registry the closing seam removes itself from, or a collapse to
     // `emptySet()`). A single set-equality assertion would report both as one opaque mismatch.
     //
-    // Gated on `collapsesPeersOnTear`; every `false` is a tracked bug, not a by-design gap.
-    //
     // **Both ends are checked (#2601), and this row is what measured the SECOND half of #2372.**
     // `Seam.peers` is symmetric — that is the whole argument #2591 turned on — and the consumer this
     // protects, `CompositeSeam`'s reachability fold, folds whichever seam it was given: a joiner
@@ -2259,7 +2204,6 @@ public abstract class SeamConformanceSuite {
     // the assertion reads is the terminal roster, which is the same value either way.
 
     internal suspend fun runPeersCollapseToSelfIdWhenTorn(scope: TestScope) {
-        if (!capabilities().collapsesPeersOnTear) return
         scope.connectedPair { host, joiner ->
             assertTrue(host.peers.value.size >= 2, "precondition: the pair must be connected before the tear")
             assertTrue(
@@ -2327,9 +2271,7 @@ public abstract class SeamConformanceSuite {
 
     // ── (13f) a survivor stops advertising a peer that has departed ──────────
     //
-    // The obligation `SeamCapabilities.reportsPeerLoss` names ("peer-drop reflected in peers/state"),
-    // which until #2303/#2304 no property read — the flag was a free declaration every fabric set
-    // `true` while nothing held anyone to it. It is also the one departure event **every** harness can
+    // A peer that goes shows in `peers` or in `state` (#2303/#2304). It is the one departure event **every** harness can
     // reach with no injection at all: `peersDrainWithoutTearOnInjectedMembershipDrain` needs the
     // `injectMembershipDrain` hook, and that hook's own KDoc names who can honour it — only an N-peer
     // harness whose shared roster survives one peer leaving. A strictly-2-peer role-split fabric
@@ -2402,8 +2344,9 @@ public abstract class SeamConformanceSuite {
     //    STABLE satisfying value (the two mesh shapes drop the peer, the 2-peer shape latches Torn), so
     //    the `combine` below cannot lose the verdict to StateFlow conflation either.
     //
-    // Gated on `reportsPeerLoss`; every `false` is a tracked bug, not a by-design gap — a fabric that
-    // keeps a departed peer reachable-looking is lying to every consumer that reads `peers`.
+    // A harness whose survivor does not notice says so in `peerLossDeclaration()`, and this property then
+    // checks that it really does not. That is a tracked bug: a fabric that keeps a departed peer
+    // reachable-looking is lying to every consumer that reads `peers`.
     //
     // ## Mutation receipt (#2304)
     //
@@ -2418,7 +2361,7 @@ public abstract class SeamConformanceSuite {
     // | 2 | `BridgePeerLink` keeps the peer on `.notConnected` | real (fabric) | RED — multipeer | RED — 4 × `MultipeerPeerLinkFactoryJvmTerminalDropTest` |
     // | 3 | the multipeer fake's `mc_session_close` back to `= Unit` (its pre-#2304 body) | real (harness) | **RED — multipeer, 1 of 67** | **green — all 66** |
     // | 4 | `MeshSeam.publishRosters` makes `peers` grow-only | real (fabric) | **green** | RED — 12 across `:kuilt-core` + `:kuilt-conformance` |
-    // | 5 | the mux-hub harness un-declares its `reportsPeerLoss` gap | rig | RED in 0.004 s — the Torn precondition, naming the cause | green |
+    // | 5 | the mux-hub harness un-declares its peer-loss gap | rig | RED in 0.004 s — the Torn precondition, naming the cause | green |
     // | 6 | roster arm deleted from the disjunction | rig | RED — in-memory, tiered, composite, gossip | green |
     // | 7 | state arm deleted from the disjunction | rig | **green everywhere** | green |
     //
@@ -2431,9 +2374,8 @@ public abstract class SeamConformanceSuite {
     // state arm never carries a verdict in tree (row 7), because every in-tree fabric that tears on
     // peer loss also collapses its roster — so a roster-only defect on a *tearing* fabric is invisible
     // here (row 4). That is correct rather than a shortfall: a survivor that latches Torn while
-    // freezing its pre-tear roster is exactly `SeamCapabilities.collapsesPeersOnTear`'s shortfall, and
-    // dropping the arm would make this obligation red for a gap another flag already owns and another
-    // property (`peersCollapseToSelfIdWhenTorn`) already asserts. N-peer roster shrinkage is
+    // freezing its pre-tear roster is exactly what another property (`peersCollapseToSelfIdWhenTorn`)
+    // already asserts. N-peer roster shrinkage is
     // `MeshConformanceSuite`'s, which row 4 shows holding.
     //
     // Two more assertions have no red in any row: the two "before" preconditions. That is correct and
@@ -2443,65 +2385,88 @@ public abstract class SeamConformanceSuite {
 
     @Test
     public fun survivorStopsAdvertisingADepartedPeer(): TestResult =
-        runTest {
-            if (!capabilities().reportsPeerLoss) return@runTest
-            connectedPair { host, joiner ->
-                val remotesBefore = host.peers.value - host.selfId
-                assertAll(
-                    {
-                        assertTrue(
-                            remotesBefore.isNotEmpty(),
-                            "precondition: the survivor must advertise a remote peer BEFORE the departure, " +
-                                "or the roster arm below is satisfied from the first instant and asserts " +
-                                "nothing (host peers: ${host.peers.value.map { it.value }}, " +
-                                "host selfId: ${host.selfId.value})",
-                        )
-                    },
-                    {
-                        assertIs<SeamState.Woven>(
-                            host.state.value,
-                            "precondition: the survivor must be Woven BEFORE the departure, or the state arm " +
-                                "below is satisfied from the first instant and asserts nothing",
-                        )
-                    },
-                )
+        runTest { runSurvivorStopsAdvertisingADepartedPeer(this) }
 
-                joiner.close()
+    internal suspend fun runSurvivorStopsAdvertisingADepartedPeer(scope: TestScope): Unit =
+        scope.connectedPair { host, joiner ->
+            val remotesBefore = host.peers.value - host.selfId
+            assertAll(
+                {
+                    assertTrue(
+                        remotesBefore.isNotEmpty(),
+                        "precondition: the survivor must advertise a remote peer BEFORE the departure, " +
+                            "or the roster arm below is satisfied from the first instant and asserts " +
+                            "nothing (host peers: ${host.peers.value.map { it.value }}, " +
+                            "host selfId: ${host.selfId.value})",
+                    )
+                },
+                {
+                    assertIs<SeamState.Woven>(
+                        host.state.value,
+                        "precondition: the survivor must be Woven BEFORE the departure, or the state arm " +
+                            "below is satisfied from the first instant and asserts nothing",
+                    )
+                },
+            )
 
-                // The THIRD precondition, and the one that turns this obligation's worst red — an
-                // unbounded wedge — into a named diagnosis. The two above establish the survivor's
-                // starting state; this establishes that the event under test actually happened. A seam
-                // whose `close()` is a purely local unsubscribe never reaches the transport, so no peer
-                // departs, and the survivor is then *correctly* still advertising it — the await below
-                // would hang to `runTest`'s ceiling reporting nothing but a timeout. A mux CHANNEL VIEW
-                // is exactly that seam (`MuxBase.ChannelView.close` closes its own spool while `state`
-                // and `peers` keep delegating to the live base), which is why the mux-hub harness
-                // declares this obligation a gap rather than passing it.
-                //
-                // It is an assertion rather than an early-return on purpose: "did the joiner tear?" is
-                // precisely the condition a fabric could use to opt out of the whole property, and
-                // `closeDrivesStateTornNormal` already makes it UNGATED CORE — so a joiner that does not
-                // latch Torn here is non-conforming twice over, not exempt.
-                assertIs<SeamState.Torn>(
-                    joiner.state.value,
-                    "precondition: the departing peer must genuinely have left — close() latches Torn " +
-                        "(ungated core, closeDrivesStateTornNormal). This joiner did not, so its close() " +
-                        "was a local unsubscribe the survivor could never observe and nothing below " +
-                        "would be testing the survivor's reaction to a departure",
-                )
+            joiner.close()
 
-                // `{joiner.selfId}` when the survivor names the departing peer by that id, otherwise
-                // every remote it was advertising — see the block comment: the conditional takes the
-                // weaker target only where the stronger one is unstatable, so it can never loosen the
-                // obligation for a fabric that could have met the stronger one.
-                val mustLeave =
-                    if (joiner.selfId in remotesBefore) setOf(joiner.selfId) else remotesBefore
+            // The THIRD precondition, and the one that turns this obligation's worst red — an
+            // unbounded wedge — into a named diagnosis. The two above establish the survivor's
+            // starting state; this establishes that the event under test actually happened. A seam
+            // whose `close()` is a purely local unsubscribe never reaches the transport, so no peer
+            // departs, and the survivor is then *correctly* still advertising it — the await below
+            // would hang to `runTest`'s ceiling reporting nothing but a timeout. A mux CHANNEL VIEW
+            // is exactly that seam (`MuxBase.ChannelView.close` closes its own spool while `state`
+            // and `peers` keep delegating to the live base), which is why the mux-hub harness
+            // declares this obligation a gap rather than passing it.
+            //
+            // It is an assertion rather than an early-return on purpose: "did the joiner tear?" is
+            // precisely the condition a fabric could use to opt out of the whole property, and
+            // `closeDrivesStateTornNormal` already requires it of every fabric — so a joiner that does not
+            // latch Torn here is non-conforming twice over, not exempt.
+            assertIs<SeamState.Torn>(
+                joiner.state.value,
+                "precondition: the departing peer must genuinely have left — close() latches Torn " +
+                    "(closeDrivesStateTornNormal). This joiner did not, so its close() " +
+                    "was a local unsubscribe the survivor could never observe and nothing below " +
+                    "would be testing the survivor's reaction to a departure",
+            )
 
-                host.peers.combine(host.state) { peers, state ->
-                    mustLeave.any { it !in peers } || state !is SeamState.Woven
-                }.first { it }
+            // `{joiner.selfId}` when the survivor names the departing peer by that id, otherwise
+            // every remote it was advertising — see the block comment: the conditional takes the
+            // weaker target only where the stronger one is unstatable, so it can never loosen the
+            // obligation for a fabric that could have met the stronger one.
+            val mustLeave =
+                if (joiner.selfId in remotesBefore) setOf(joiner.selfId) else remotesBefore
+
+            val noticed = host.peers.combine(host.state) { peers, state ->
+                mustLeave.any { it !in peers } || state !is SeamState.Woven
+            }
+            when (val declared = peerLossDeclaration()) {
+                ObligationDeclaration.Proven -> noticed.first { it }
+
+                is ObligationDeclaration.Gap -> {
+                    assertTrue(declared.trackingUrl.isNotBlank(), GAP_NEEDS_A_URL)
+                    assertNeverNoticed(noticed)
+                }
+
+                is ObligationDeclaration.NotApplicable.ContractDiffers -> {
+                    assertTrue(declared.reason.isNotBlank(), NOT_APPLICABLE_NEEDS_A_REASON)
+                    assertNeverNoticed(noticed)
+                }
+
+                is ObligationDeclaration.NotApplicable.NotConstructible ->
+                    fail("every harness can close a seam, so a peer that leaves is always constructible")
             }
         }
+
+    /** Bounded in virtual time, so it is weak over real sockets, where the news may still be on its way. */
+    private suspend fun assertNeverNoticed(noticed: Flow<Boolean>) =
+        assertNull(
+            withTimeoutOrNull(DEVIATION_WINDOW) { noticed.first { it } },
+            "this survivor did notice that its peer had gone, so there is nothing to declare: declare Proven",
+        )
 
     // ── (14) send while Weaving is best-effort — never throws ────────────────
     //
@@ -2538,7 +2503,7 @@ public abstract class SeamConformanceSuite {
     // session, with no local close() call. A conforming fabric must latch Torn AND complete `incoming`
     // atomically (never state-terminal-but-incoming-open).
     //
-    // Gated on a HARNESS hook, not a SeamCapabilities flag: only a harness with a handle on the
+    // Gated on a HARNESS hook: only a harness with a handle on the
     // transport under the seam can inject death. The default `injectMidSessionDeath` returns false, so
     // every fabric whose harness cannot inject death early-returns (a silent skip); only a harness that
     // overrides the hook to actually kill the transport runs the assertion.
@@ -2594,7 +2559,7 @@ public abstract class SeamConformanceSuite {
     // a drain — invisible to every suite obligation. This makes the drain a first-class injectable
     // event so a survivor-side obligation can assert on it.
     //
-    // Gated on a HARNESS hook, not a SeamCapabilities flag: only an N-peer harness whose shared
+    // Gated on a HARNESS hook: only an N-peer harness whose shared
     // roster survives one peer leaving (e.g. InMemoryLoom) can inject a drain-without-tear; a
     // strictly-2-peer mesh must tear when its only link drops. The default `injectMembershipDrain`
     // returns false, so such harnesses early-return (a silent skip declared via `membershipDrainDeclaration`).
@@ -2652,7 +2617,7 @@ public abstract class SeamConformanceSuite {
     // surfaces as shape (b).) The state assertions backstop both by sampling Woven at the end;
     // they cannot rule out an earlier transition that has already returned to Woven.
     //
-    // Gated on a HARNESS hook, not a SeamCapabilities flag: only a harness that can make a live seam see
+    // Gated on a HARNESS hook: only a harness that can make a live seam see
     // a connection to its own `selfId` (e.g. the `FakeNwRadio` self-endpoint path, #1485) can inject it.
     // The default [injectSelfDial] returns false, so harnesses that cannot self-dial early-return (a
     // silent skip declared via [selfDialDeclaration]). `incoming` is single-collection (ADR-034) and [connectedPair]
@@ -2898,26 +2863,9 @@ public abstract class SeamConformanceSuite {
         return frame != null && frame.sender == from.selfId && frame.toByteArray().contentEquals(payload)
     }
 
-    // ── (15) every `false` capability declares a gap URL ─────────────────────
-    //
-    // Inherited by every fabric. A fully-conforming fabric declares no false flags and passes
-    // vacuously; the instant a fabric flips a flag off without recording an issue URL, this fails.
-    // This is the loud-gap guarantee: a capability gap can never be silent.
-
-    @Test
-    public fun everyFalseCapabilityDeclaresAGap() {
-        val gaps = capabilityGaps()
-        val undeclared = capabilities().falseFlags().filter { gaps[it].isNullOrBlank() }
-        assertTrue(
-            undeclared.isEmpty(),
-            "every false capability must declare a non-blank gap URL in capabilityGaps(); undeclared: $undeclared",
-        )
-    }
-
     // ── (15b) the joiner-roster fixture is declared, and the declaration is not contradicted ──
     //
-    // The accountability half of #2591, and the analog of [everyFalseCapabilityDeclaresAGap] for a
-    // fixture fact rather than a capability flag. Adding `joiner.peers ≥ 2` to the core obligation
+    // The accountability half of #2591. Adding `joiner.peers ≥ 2` to the core obligation
     // closes the hole only where the assertion can fail; on a harness whose two ends share one backend
     // it is satisfied by construction, and a suite that did not say so would have swapped an invisible
     // gap for an invisible green. So each harness names its arm and this test audits the naming.
@@ -2929,8 +2877,7 @@ public abstract class SeamConformanceSuite {
     // independent rosters), while `IdentifiedConformanceTest` and `WebRTCConformanceTest` return
     // DISTINCT looms and are maximally vacuous (`setOf(selfId, remoteId)` is a constructor literal, and
     // no identity test sees an id passed as an argument). What decides reachability is who owns the
-    // roster, which is not observable from outside a `Seam` — so this charges the same toll
-    // [everyFalseCapabilityDeclaresAGap] charges instead: whichever arm a harness picks costs a
+    // roster, which is not observable from outside a `Seam` — so this charges a toll instead: whichever arm a harness picks costs a
     // sentence naming a mechanism a reviewer can go and read. A check that fires on the wrong
     // harnesses would be worse than none, because a reader stops looking.
     //
@@ -2965,7 +2912,7 @@ public abstract class SeamConformanceSuite {
 
     // ── (16) the mid-session-death declaration is honest ─────────────────────
     //
-    // The harness-hook analog of [everyFalseCapabilityDeclaresAGap], widened by #2568 from "an
+    // Widened by #2568 from "an
     // un-proven obligation is tracked" to "whichever of the four arms you declare, the suite checks
     // it". [injectMidSessionDeath]'s own return value is the cross-check the harness cannot fake
     // without actually injecting; [ObligationDeclaration]'s KDoc carries the arm-by-arm contract and
@@ -3213,15 +3160,14 @@ public abstract class SeamConformanceSuite {
 
     // ── (19) a published payload budget is a promise, and it is kept at BOTH edges ──
     //
-    // Value-selected, not capability-gated: the selector is `maxPayloadBytes` itself. A fabric that
+    // Value-selected: the selector is `maxPayloadBytes` itself. A fabric that
     // reports `null` has made no promise, so there is nothing here to assert — its accountability is
     // [payloadBudgetGap], below. A fabric that reports a number is held to it exactly, on both sides
     // of the edge, because each side catches a different lie: too-large-a-number is caught by the
     // at-budget send, and published-but-unenforced by the over-budget one (#2069).
 
     /**
-     * A payload of **exactly** [Seam.maxPayloadBytes] crosses. Sent with `broadcast` so the
-     * obligation does not also depend on [SeamCapabilities.supportsSendTo].
+     * A payload of **exactly** [Seam.maxPayloadBytes] crosses.
      *
      * This is the edge a fabric gets wrong by publishing a number bigger than its wire really takes
      * — the frame is then refused by the fabric's own machinery, at a limit the caller could not see
@@ -3346,8 +3292,8 @@ public abstract class SeamConformanceSuite {
      * way to read — and, in the two in-tree fabric seams before #2069, arrived only *after* the send
      * had reported success, having torn the seam down or evicted a healthy peer on the way.
      *
-     * Gated on [SeamCapabilities.supportsSendTo]: `broadcast` is best-effort and *drops* an
-     * over-budget payload by contract, so only the addressed send has a refusal to observe.
+     * `broadcast` is best-effort and *drops* an over-budget payload by contract, so only the addressed
+     * send has a refusal to observe.
      *
      * **Both ends are checked (#2601), each against its OWN published number**, for the reason
      * [payloadOfExactlyTheBudgetIsCarried] gives: `maxPayloadBytes` is a `Seam` member, so a
@@ -3368,7 +3314,6 @@ public abstract class SeamConformanceSuite {
     internal suspend fun runOverBudgetAddressedSendIsRefused(scope: TestScope): Unit =
         scope.connectedPair { host, joiner ->
             val budget = host.maxPayloadBytes ?: return@connectedPair
-            if (!capabilities().supportsSendTo) return@connectedPair
             // A budget at Int.MAX_VALUE has no representable "one byte over" to test.
             if (budget == Int.MAX_VALUE) return@connectedPair
 
@@ -3548,7 +3493,7 @@ public abstract class SeamConformanceSuite {
                 "Either the fabric regressed into satisfying it (for kuilt-nw that means tear-on-peer-loss " +
                 "is back and #1513's redial is broken), or this harness should declare Proven"
 
-        /** The toll an [ObligationDeclaration.Gap] pays — same shape [everyFalseCapabilityDeclaresAGap] charges. */
+        /** The toll an [ObligationDeclaration.Gap] pays. */
         const val GAP_NEEDS_A_URL =
             "a Gap must carry a non-blank tracking URL — a blank one is a silent skip wearing a declaration"
 

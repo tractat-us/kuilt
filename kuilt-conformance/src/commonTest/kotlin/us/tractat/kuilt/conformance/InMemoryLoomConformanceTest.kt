@@ -42,22 +42,6 @@ class InMemoryLoomConformanceTest : SeamConformanceSuite() {
             "returns, so there is no accepted-but-not-left state to hold. IdentifiedConformanceTest holds one.",
     )
 
-    /**
-     * `meshDelivery = true` here is genuine, not vacuous: [InMemoryLoom] is an
-     * N-peer shared mesh, proven against the shared [MeshConformanceSuite] by
-     * [InMemoryLoomMeshConformanceTest] (#1408, Task 1.8).
-     */
-    override fun capabilities() =
-        SeamCapabilities.FULL.copy(
-            securesTransport = false,
-            reportsLiveCapability = false,
-        )
-
-    override fun capabilityGaps() = mapOf(
-        "securesTransport" to CapabilityGaps.SECURES_TRANSPORT,
-        "reportsLiveCapability" to CapabilityGaps.LIVE_CAPABILITY,
-    )
-
     /** #2591: this fixture fills the joiner's roster itself, so the joiner arm cannot fail here. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.FilledByConstruction(

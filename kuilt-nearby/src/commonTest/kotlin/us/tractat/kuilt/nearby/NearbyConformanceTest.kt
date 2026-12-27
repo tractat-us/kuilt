@@ -3,7 +3,6 @@ package us.tractat.kuilt.nearby
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
-import us.tractat.kuilt.conformance.SeamCapabilities
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Seam
@@ -31,7 +30,7 @@ import us.tractat.kuilt.core.SeamState
  * future symmetric advertise+browse rework of [NearbyLoom] would revisit this.)
  *
  * **The [BOTH_RADIOS_ON] emission in [newLoomPair] is load-bearing — do not delete it.** The
- * `reportsLiveCapability = true` flag selects the AWAITING branch of
+ * seam says it `watchesPath`, which selects the AWAITING branch of
  * [SeamConformanceSuite.wovenSeamCapabilityIsHonest], which blocks on
  * `capability.first { it.availability !is Unknown }`; and since #1712 the radio observer is the ONLY
  * thing that can satisfy it — there is no static availability seed left ([NearbyLoom]'s static
@@ -77,28 +76,11 @@ class NearbyConformanceTest : SeamConformanceSuite() {
         val api = FakeNearbyApi(FakeNearbyRadio())
         this.api = api
         // LOAD-BEARING (#1543/#1712): the radio observer is the only source of a non-Unknown
-        // availability, and the suite's reportsLiveCapability branch AWAITS one. Delete this and the
+        // availability, and the suite's watchesPath branch AWAITS one. Delete this and the
         // suite hangs to timeout.
         api.emitRadioState(BOTH_RADIOS_ON)
         return NearbyLoom(api).let { it to it }
     }
-
-    /**
-     * Every capability honoured. Nearby Connections encrypts every connection, though kuilt checks no token, so
-     * the loom itself claims no `encrypted`;
-     * meshDelivery vacuously true (NearbyLoom currently weaves one 2-peer link per session —
-     * Task 1.8 / #1408 meshEvidence: 2-peer vacuity).
-     *
-     * `reportsLiveCapability = true` (#1543): [NearbySeam] drives its
-     * [us.tractat.kuilt.core.Seam.capability] from [NearbyApi.radioState], whose Android binding is
-     * a real Bluetooth/Wi-Fi state observer in `GmsNearbyApi` — so this fabric is off the
-     * [us.tractat.kuilt.core.FabricAvailability.Unknown] floor. What this harness proves is the
-     * seam's *reaction* to a signal; that the Android runtime actually *emits* one is provable only
-     * on a device.
-     */
-    override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-
-    override fun capabilityGaps(): Map<String, String> = emptyMap()
 
     /**
      * Kill the transport under both seams with no `close()` anywhere: the fake radio fires

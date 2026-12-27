@@ -8,7 +8,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * N-peer mesh evidence for [InMemoryLoom] (#1408, Task 1.8): the reference in-memory
- * fabric declares `meshDelivery = true` in [InMemoryLoomConformanceTest] and supports ≥3
+ * fabric says `reach = DIRECT` and supports ≥3
  * peers, so that claim is earned here against the shared [MeshConformanceSuite] rather than
  * left as a 2-peer vacuity note.
  *

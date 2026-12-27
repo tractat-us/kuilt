@@ -85,8 +85,6 @@ class IdentityObligationRigTest {
 
     private fun harness(dropJoinerBroadcast: Boolean = false): SeamConformanceSuite =
         object : SeamConformanceSuite() {
-            override fun capabilities(): SeamCapabilities = SeamCapabilities.FULL
-            override fun capabilityGaps(): Map<String, String> = emptyMap()
             override fun joinerRosterOrigin(): JoinerRosterOrigin =
                 JoinerRosterOrigin.FilledByConstruction("shared in-memory roster in this control")
 
