@@ -27,8 +27,8 @@ import kotlin.test.assertTrue
  * volume for a condition that never changes. It also had two measured consequences on the sibling
  * that read as test-infrastructure problems rather than as this defect: on Apple targets each trace
  * is symbolicated, and a `runTest` body performing no real I/O burned ~11 s materialising them; on
- * wasm the volume walked a class's results toward the harness's 1 MB-per-service-message ceiling,
- * past which it drops the class and **exits 0** (#2185, #2183).
+ * wasm the volume used up the 1 MB a whole run then shared, past which the harness dropped results
+ * and **exited 0** (#2185, #2183). That ceiling is per message since #3605.
  *
  * See [capturingLogsOf] for why this class is `jvmTest` while the code it pins is `commonMain`.
  */

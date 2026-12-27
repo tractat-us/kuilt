@@ -53,19 +53,11 @@ class NwCloseCollapseOrderTest {
 
     private companion object {
         /**
-         * Enough that a partial rate would be visible, and **capped by the wasm harness, not by time**.
-         *
-         * An iteration is cheap in virtual time and expensive in *log volume*: it builds two `NwSeam`s,
-         * each of which logs its formation and its tear at INFO. `wasmJsBrowserTest` carries a class's
-         * output as Karma service messages, and a class that emits more than the harness will carry has
-         * its results **silently dropped** — exit 0, no verdict, and `verifyTestResultParity` is the only
-         * thing that notices (#2183/#2185).
-         *
-         * Measured on this branch: at 200 iterations `:kuilt-nw:wasmJsBrowserTest` still exited 0 while
-         * writing results for **9** classes instead of 27 — this class took ~18 unrelated classes'
-         * wasm verdicts down with it. At 20 it writes 28, this class included. So the number is a
-         * budget: raising it buys nothing (the defect is deterministic, see above) and silently spends
-         * other tests' coverage.
+         * Enough that a partial rate would be visible, and no more, because more buys nothing. The defect
+         * is an ordering on a virtual clock: every iteration walks the same steps, so the pre-fix seam
+         * fails all of them. Raising it costs time and log volume, since each iteration builds two
+         * `NwSeam`s that log their formation and their tear. At 200 iterations the test took 0.8 s on
+         * macosArm64 against 0.08 s at 20.
          */
         const val ITERATIONS = 20
 

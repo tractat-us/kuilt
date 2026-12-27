@@ -86,10 +86,10 @@ class WarpLogRecordExporterRetirementTest {
         const val EARLY_MARK = 100
 
         /**
-         * Where they take the second. Deliberately not larger: the exporter logs a line per
-         * eviction, and one test emitting ~10,000 of them overruns the wasm test harness's
-         * 1 MB-per-service-message ceiling and fails `wasmJsBrowserTest` with a message about
-         * discovering no tests. The claim does not need the extra decade — see the assertions.
+         * Where they take the second. Deliberately not larger, because the claim does not need the
+         * extra decade: a store that kept every record would gain 1,100 records' worth of bytes
+         * between the marks, and the assertions allow two. At 10,000 each byte test took 1.7 s on
+         * macosArm64 against 0.2 s here, for the same verdict.
          */
         const val LATE_MARK = 1_200
 

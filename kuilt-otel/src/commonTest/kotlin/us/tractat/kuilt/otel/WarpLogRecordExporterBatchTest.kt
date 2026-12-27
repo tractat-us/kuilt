@@ -392,7 +392,7 @@ class WarpLogRecordExporterBatchTest {
     private companion object {
         private const val RECORD_ID_BYTES = 8
 
-        /** Small enough for wasmJs (#2183 — never thousands of exports in this module). */
+        /** Two full segments and part of a third at [SEGMENT_OPS]. */
         private const val BATCH = 40
 
         /** Two segments' worth at [SEGMENT_OPS], so the split path runs. */
@@ -404,8 +404,7 @@ class WarpLogRecordExporterBatchTest {
         private const val EXTRA = 5
 
         /**
-         * A cap several times an eviction run, so a head/tail confusion shows — and still
-         * small enough for wasmJs (#2183: never thousands of exports in this module).
+         * A cap several times an eviction run, so a head/tail confusion shows.
          */
         private const val WIDE_CAP = 64
 

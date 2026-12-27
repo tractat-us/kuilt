@@ -2612,8 +2612,8 @@ public class WarpLogRecordExporter(
      * the failure is routine (the KDoc above names the store that does it), it is retried, and the
      * throwable's type and message are the whole diagnosis. The trace is what it cost — on Apple
      * targets each one materialises a symbolicated stack, which is how a `runTest` body doing no
-     * real I/O at all came to burn 11 s of wall clock, and on wasm it is what pushed the class past
-     * the harness's 1 MB-per-message ceiling and silently dropped its results (#2185).
+     * real I/O at all came to burn 11 s of wall clock. On wasm it pushed the test run past the 1 MB
+     * ceiling a whole run then shared, which silently dropped the class's results (#2185).
      *
      * ## What "once" is scoped to, and what that leaves unpinned
      *
