@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -188,7 +189,7 @@ internal class TokenGatedSeam(
             }
             is TapAdmitMessage.Challenge -> if (role is GateRole.Prover) respondToChallenge(sender, admit)
             is TapAdmitMessage.Proof -> if (role is GateRole.Verifier) verify(sender, admit)
-            is TapAdmitMessage.Reject -> logger.debug { "admission refused by $sender: ${admit.reason}" }
+            is TapAdmitMessage.Reject -> logger.debug { "admission refused by $sender: ${admit.reason.describeForLog()}" }
         }
     }
 

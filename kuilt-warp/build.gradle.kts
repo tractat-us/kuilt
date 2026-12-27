@@ -19,6 +19,7 @@ kotlin {
     // `current` and `publish`, which :kuilt-quilter gates behind @QuilterInternalApi.
     compilerOptions {
         optIn.add("us.tractat.kuilt.quilter.QuilterInternalApi")
+        optIn.add("us.tractat.kuilt.core.CoreInternalApi") // describeTraceForLog
     }
     sourceSets {
         commonMain.dependencies {
