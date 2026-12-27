@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
@@ -10,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A membership change whose config entry cannot fit the transport is refused before it reaches the
@@ -21,10 +24,8 @@ import kotlin.test.assertTrue
  */
 class ConfigEntryBudgetTest {
 
-    private val v1 = NodeId("v1")
-    private val v2 = NodeId("v2")
-    private val v3 = NodeId("v3")
-    private val present = listOf(v1, v2, v3)
+    /** Ids long enough that a joint entry, which names these voters twice, is well over its closing one. */
+    private val present = listOf("v1", "v2", "v3").map { NodeId(it.padEnd(60, '-')) }
     private val current = ClusterConfig(voters = present.toSet())
 
     /** A voter that never runs. Its long id is what makes the config entry large. */
@@ -33,22 +34,30 @@ class ConfigEntryBudgetTest {
     private val votersAfter = ClusterConfig(voters = present.toSet() + wide)
     private val learnersAfter = ClusterConfig(voters = present.toSet(), learners = setOf(wide))
 
-    /**
-     * The widest frame that can carry one entry holding [payload]: every number in it at the
-     * engine's plausibility ceiling. Built here rather than read from the engine.
-     */
-    private fun widestFrame(payload: ConfigPayload): Int {
-        val ceiling = 1L shl 60
-        val entry = LogEntry(ceiling, ceiling, byteArrayOf(), config = payload)
+    /** The frame carrying one entry that holds [payload], with every number in it at [number]. */
+    private fun frame(payload: ConfigPayload, number: Long, round: Long = number): Int {
         val frame: RaftMessage = RaftMessage.AppendEntries(
-            term = ceiling,
-            prevLogIndex = ceiling,
-            prevLogTerm = ceiling,
-            entries = listOf(entry),
-            leaderCommit = ceiling,
-            round = Long.MAX_VALUE,
+            term = number,
+            prevLogIndex = number,
+            prevLogTerm = number,
+            entries = listOf(LogEntry(number, number, byteArrayOf(), config = payload)),
+            leaderCommit = number,
+            round = round,
         )
         return raftCbor.encodeToByteArray(RaftMessage.serializer(), frame).size
+    }
+
+    /** The widest frame [payload] can ever need: every number at the engine's plausibility ceiling. */
+    private fun widestFrame(payload: ConfigPayload): Int = frame(payload, 1L shl 60, round = Long.MAX_VALUE)
+
+    /** The narrowest it can need, on a log that has barely started. A budget below this can never carry it. */
+    private fun narrowestFrame(payload: ConfigPayload): Int = frame(payload, 1L)
+
+    private fun TestScope.simWithBudget(budget: Int): RaftSimulation {
+        val config = fastRaftConfig()
+        return RaftSimulation(present, this, backgroundScope, budget) { _, transport, storage, nodeScope ->
+            nodeScope.raftNode(current, transport, storage, config)
+        }
     }
 
     private fun joint(target: ClusterConfig) = ConfigPayload(old = current, new = target)
@@ -61,7 +70,8 @@ class ConfigEntryBudgetTest {
         leader.propose(byteArrayOf(1))
         val logBefore = sim.storages.getValue(leaderId).entries(0L)
 
-        val refusal = assertFailsWith<PayloadTooLarge> { leader.changeMembership(target) }
+        // Bounded in virtual time: an accepted change that cannot be delivered never returns.
+        val refusal = assertFailsWith<PayloadTooLarge> { withTimeout(5.seconds) { leader.changeMembership(target) } }
 
         // The refusal withholds this change only: the log still commits, and a change that fits lands.
         val after = leader.propose(byteArrayOf(2))
@@ -83,26 +93,33 @@ class ConfigEntryBudgetTest {
     /** The closing entry fits this budget and the joint one does not, so the joint one must be what is checked. */
     @Test
     fun aVoterChangeWhoseJointEntryDoesNotFitIsRefused() = raftRunTest {
-        val budget = widestFrame(joint(votersAfter)) - 1
+        val budget = narrowestFrame(joint(votersAfter)) - 1
         assertTrue(widestFrame(simple(votersAfter)) <= budget, "premise: the closing Simple entry alone would fit")
-        val sim = raftSim(this, backgroundScope, n = 3, maxPayloadBytes = budget)
+        val sim = simWithBudget(budget)
         assertRefusedLeavingNothing(sim, votersAfter, budget)
     }
 
     @Test
     fun aLearnerChangeWhoseEntryDoesNotFitIsRefused() = raftRunTest {
-        val budget = widestFrame(simple(learnersAfter)) - 1
-        val sim = raftSim(this, backgroundScope, n = 3, maxPayloadBytes = budget)
+        val budget = narrowestFrame(simple(learnersAfter)) - 1
+        val sim = simWithBudget(budget)
         assertRefusedLeavingNothing(sim, learnersAfter, budget)
     }
 
-    /** At exactly the budget the change commits, and neither the joint nor the closing entry is dropped. */
+    /**
+     * The limit is the widest frame the entry can need, exactly: one byte less is refused, and at it
+     * the change commits with neither the joint nor the closing entry dropped.
+     */
     @Test
     fun aVoterChangeThatJustFitsCommitsWithoutADroppedFrame() = raftRunTest {
         val budget = widestFrame(joint(votersAfter))
-        val sim = raftSim(this, backgroundScope, n = 3, maxPayloadBytes = budget)
-        val committed = sim.awaitLeader().changeMembership(votersAfter)
+        val sim = simWithBudget(budget - 1)
+        val leader = sim.awaitLeader()
+        val refusal = assertFailsWith<PayloadTooLarge> { leader.changeMembership(votersAfter) }
+        sim.network.maxPayloadBytes = budget
+        val committed = leader.changeMembership(votersAfter)
         assertAll(
+            { assertEquals(1, refusal.payloadBytes - refusal.budgetBytes, "one byte short of the budget is refused") },
             { assertEquals(votersAfter, committed) },
             { assertEquals(emptyList(), sim.network.overBudget, "every config frame fits") },
         )
