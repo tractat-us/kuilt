@@ -267,7 +267,9 @@ public class DelegationTrust internal constructor(
         val base = cached
             ?: own.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
             ?: return null
-        return if (own.isEmpty()) base else base.merge(own, scheme).graph
+        // An inception adds nothing to a graph that has one, and merging it would check it a second time.
+        val rest = own.filterNot { it is Inception }
+        return if (rest.isEmpty()) base else base.merge(rest, scheme).graph
     }
 
     /**

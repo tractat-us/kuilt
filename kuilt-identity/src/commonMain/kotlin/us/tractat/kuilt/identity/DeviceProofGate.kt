@@ -180,7 +180,9 @@ public class DeviceProofGate(
         val base = personas.graph(persona)
             ?: own.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
             ?: return false
-        val judged = if (own.isEmpty()) base else base.merge(own, scheme).graph
+        // An inception adds nothing to a graph that has one, and merging it would check it a second time.
+        val rest = own.filterNot { it is Inception }
+        val judged = if (rest.isEmpty()) base else base.merge(rest, scheme).graph
         return judged.isValid(key)
     }
 

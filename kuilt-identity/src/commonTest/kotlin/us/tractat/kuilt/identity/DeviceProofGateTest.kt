@@ -478,6 +478,29 @@ class DeviceProofGateTest {
         )
     }
 
+    /** The graph is built from the first inception that verifies, so merging the rest would check each one twice. */
+    @Test
+    fun eachInceptionPresentedIsCheckedOnce() = runTest {
+        val rig = rig()
+        val world = rig.personaWorld()
+        val genuine = world.g.inception.signatures.single()
+        val broken = List(EXTRA_SIGNATURES) { i ->
+            val value = genuine.value.copyOf().also { it[0] = 0; it[1] = i.toByte() }
+            Graphs.relisted(world.g.inception, listOf(StatementSignature(genuine.signer, genuine.kind, value)))
+        }
+        suspend fun judged(presented: List<PersonaStatement>): Pair<PersonaVerdict, Int> {
+            val proven = assertIs<DeviceProofVerdict.Proven>(rig.verify(rig.proof(persona = world.g.persona)), "the rig: the key is proven")
+            val start = rig.proofChecks
+            return rig.gate.judgePersona(proven, presented, rig.now()) to rig.proofChecks - start
+        }
+        val alone = judged(world.g.all)
+        val behindBroken = judged(broken + world.g.all)
+        assertAll(
+            { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), behindBroken.first, "the good inception still counts") },
+            { assertEquals(EXTRA_SIGNATURES, behindBroken.second - alone.second, "one check for each broken inception") },
+        )
+    }
+
     @Test
     fun v1DeviceProofIsRefused() = runTest {
         // A version 1 proof as builds before protocol 17 wrote it, encoded here by hand: this build
