@@ -45,6 +45,11 @@ import kotlin.test.assertTrue
  */
 internal class VacuityFloorSelfTest {
 
+    private companion object {
+        /** Half a percentage point: the most that rounding a `maxNoOpSteps` to a whole percent can add. */
+        const val ROUNDING = 0.005
+    }
+
     /** The same window [LatticeLawSuite.generatorIsNotVacuous] uses, so both arms describe that pool. */
     private val seeds = 0L..15L
 
@@ -267,6 +272,42 @@ internal class VacuityFloorSelfTest {
                         "the harness must ENFORCE it, not merely measure it",
                     ) { crippled.checkVacuityFloors(seeds) }
                     Unit
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * **Each ceiling keeps its distance from the crippled rate**, not merely below it.
+     *
+     * The test above stays green until the last tenth of a point, and then a generator edit that
+     * lowers the crippled rate leaves the ceiling catching nothing. `LWWRegister` got to 2.9 points
+     * that way: #2087 took its healthy rate to zero and nobody re-centred the ceiling (#2730).
+     *
+     * So this holds every binding to the rule [VacuityFloors] states. A ceiling belongs at the
+     * midpoint of the healthy and the lowest rate it must catch, so it can never sit nearer the
+     * crippled rate than the healthy one. It may sit lower, when the leading-assert pin is the lower
+     * of the two. [ROUNDING] allows for constants being whole percents.
+     */
+    @Test
+    fun noCeilingSitsNearerTheCrippledRateThanTheHealthyOne() {
+        assertAll(
+            *bindingsWhoseCeilingCatchesDeadRetirement().map { (name, harness) ->
+                {
+                    val healthy = harness.measureVacuity(seeds)
+                    val crippled = retirementDeadOffReplicaZero(harness).measureVacuity(seeds)
+                    val midpoint = (healthy.noOpRate + crippled.noOpRate) / 2
+                    val ceiling = harness.floors.maxNoOpSteps
+                    println(
+                        "$name no-op steps: healthy ${healthy.noOpSteps}/${healthy.steps}, " +
+                            "crippled ${crippled.noOpSteps}/${crippled.steps}, ceiling $ceiling",
+                    )
+                    assertTrue(
+                        ceiling <= midpoint + ROUNDING,
+                        "$name's no-op ceiling $ceiling is nearer its crippled rate ${crippled.noOpRate} than " +
+                            "its healthy rate ${healthy.noOpRate}, so a small generator edit could leave it " +
+                            "catching nothing. Lower `maxNoOpSteps` to their midpoint, $midpoint.",
+                    )
                 }
             }.toTypedArray(),
         )
