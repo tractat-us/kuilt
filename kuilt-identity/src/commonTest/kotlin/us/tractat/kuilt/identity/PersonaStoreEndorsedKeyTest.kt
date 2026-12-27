@@ -181,7 +181,7 @@ class PersonaStoreEndorsedKeyTest {
         val theirs = joinPersonaEndorsing(first, mine.key.id)
         val passes = keepPasses(mine.key.id, theirs)
 
-        keys.unreadable = mine.key.handle
+        keys.unreadable = setOf(mine.key.handle)
         val store = open()
         val hidden = store.personas().map { it.id }
         store.forget(theirs.id)
@@ -201,7 +201,7 @@ class PersonaStoreEndorsedKeyTest {
     @Test
     fun anEndorsementByAnotherPersonaDoesNotKeepAForgottenPersonasPasses() = runTest {
         for (readsBack in listOf(true, false)) {
-            keys.unreadable = null
+            keys.unreadable = emptySet()
             val first = open()
             val staying = first.mint(Random(if (readsBack) 2 else 3))
             val forgotten = first.mint(Random(if (readsBack) 4 else 5))
@@ -211,7 +211,7 @@ class PersonaStoreEndorsedKeyTest {
             val toForgotten = passFrom(host, GrantSubject.Key(forgotten.key.id))
             listOf(toStaying, toForgotten).forEach { keys.keepGrant(it) }
 
-            if (!readsBack) keys.unreadable = staying.key.handle
+            if (!readsBack) keys.unreadable = setOf(staying.key.handle)
             val store = open()
             val stayingRead = store.personas().any { it.id == staying.id }
             store.forget(forgotten.id)
@@ -298,13 +298,134 @@ class PersonaStoreEndorsedKeyTest {
         )
     }
 
-    /** A key store that refuses to read the [unreadable] key, and whose next [forgetGrants], once armed, throws and erases nothing. */
+    /** A persona this device has had two keys for, the [former] one of which does not read back. */
+    private class HalfRead(val id: PersonaId, val former: DidKey)
+
+    /**
+     * A persona minted in [store], endorsing [alsoEndorsed], then moved to a second key. The first stops
+     * reading back at the next [open], so the store cannot tell which key its graph names is the first.
+     */
+    private suspend fun halfRead(store: PersonaStore, seed: Int, alsoEndorsed: DidKey? = null): HalfRead {
+        val minted = store.mint(Random(seed))
+        if (alsoEndorsed != null) written(store.endorse(minted.id, minted.key, alsoEndorsed, newSealingKey(), DeviceRank.Ordinary))
+        val second = keys.newPersonaKey()
+        written(store.endorse(minted.id, minted.key, second.id, second.sealingKey, DeviceRank.Trusted))
+        val moved = assertNotNull(store.adopt(second, assertNotNull(store.graph(minted.id))))
+        check(moved.key.id == second.id) { "rig: the second key is the current one" }
+        keys.unreadable += minted.key.handle
+        return HalfRead(minted.id, minted.key.id)
+    }
+
+    /** This device's current key for [persona], which reads back. */
+    private fun PersonaStore.keyFor(persona: HalfRead): PersonaDeviceKey = personas().single { it.id == persona.id }.key
+
+    /**
+     * Neither the former key of `mine` nor one of `theirs` reads back, and `theirs` endorses the former
+     * key of `mine` (#4581). Whose it is cannot be told, so its host is named: one never told goes on
+     * admitting the key until the pass runs out.
+     */
+    @Test
+    fun aHostKnownOnlyFromAKeyAnotherPersonaMayUseIsToldOfARevocation() = runTest {
+        val first = open()
+        val mine = halfRead(first, seed = 2)
+        halfRead(first, seed = 3, mine.former)
+        val host = scheme.generate()
+        keys.keepGrant(passFrom(host, GrantSubject.Key(mine.former)))
+
+        val store = open()
+        val by = store.keyFor(mine)
+        val revoked = assertIs<RevocationOutcome.Revoked>(store.revoke(mine.id, by, mine.former, keep = setOf(by.id)))
+
+        assertEquals(listOf<GrantAuthority>(GrantAuthority.Key(host.id)), revoked.hostsToTell)
+    }
+
+    /** As the revocation, but the pass itself stays: it may be the other persona's, and an erased one never comes back. */
+    @Test
+    fun aHostKnownOnlyFromAKeyAnotherPersonaMayUseIsToldOfARetirement() = runTest {
+        val first = open()
+        val mine = halfRead(first, seed = 2)
+        halfRead(first, seed = 3, mine.former)
+        val host = scheme.generate()
+        val pass = passFrom(host, GrantSubject.Key(mine.former))
+        keys.keepGrant(pass)
+
+        val store = open()
+        val retired = assertIs<RetirementOutcome.Retired>(store.retire(mine.id, store.keyFor(mine)))
+
+        val after = keys.grants()
+        assertAll(
+            { assertEquals(listOf<GrantAuthority>(GrantAuthority.Key(host.id)), retired.hostsToTell, "its host is named") },
+            { assertEquals(listOf(pass), after, "and the pass stays, since the other persona may use the key") },
+        )
+    }
+
+    /**
+     * Two personas that each may use one key. The first to retire leaves the key's pass to the other; the
+     * second erases it, since a retired persona has no pass to keep.
+     */
+    @Test
+    fun theSecondOfTwoRetirementsErasesThePassBothMayHold() = runTest {
+        val first = open()
+        val shared = scheme.generate().id
+        val one = halfRead(first, seed = 2, shared)
+        val other = halfRead(first, seed = 3, shared)
+        val pass = passFrom(scheme.generate(), GrantSubject.Key(shared))
+        keys.keepGrant(pass)
+
+        val store = open()
+        assertIs<RetirementOutcome.Retired>(store.retire(one.id, store.keyFor(one)))
+        val between = keys.grants()
+        assertIs<RetirementOutcome.Retired>(store.retire(other.id, store.keyFor(other)))
+
+        val after = keys.grants()
+        assertAll(
+            { assertEquals(listOf(pass), between, "the live persona's pass stays") },
+            { assertEquals(emptyList(), after, "and goes when that one retires too") },
+        )
+    }
+
+    /** As the two retirements, for two forgets that overlap: the second runs whole between the first's mark and its erase. */
+    @Test
+    fun ofTwoOverlappingForgetsOneErasesThePassBothMayHold() = runTest {
+        val first = open()
+        val shared = scheme.generate().id
+        val one = halfRead(first, seed = 2, shared)
+        val other = halfRead(first, seed = 3, shared)
+        keys.keepGrant(passFrom(scheme.generate(), GrantSubject.Key(shared)))
+
+        val store = open()
+        var overlapped = 0
+        keys.beforeListing = {
+            keys.beforeListing = null
+            overlapped++
+            assertEquals(listOf(other.id), store.personas().map { it.id }, "rig: the first forget has marked, and the other persona is still held")
+            store.forget(other.id)
+        }
+        store.forget(one.id)
+
+        val after = keys.grants()
+        assertAll(
+            { assertEquals(1, overlapped, "rig: the second forget ran inside the first") },
+            { assertEquals(emptyList(), store.personas(), "rig: both are forgotten") },
+            { assertEquals(emptyList(), after, "one of them erased the pass") },
+        )
+    }
+
+    /** A key store that refuses to read the [unreadable] keys, and whose next [forgetGrants], once armed, throws and erases nothing. */
     private class Rigged(private val inner: DeviceKeyStore) : DeviceKeyStore by inner {
-        var unreadable: PersonaKeyHandle? = null
+        var unreadable: Set<PersonaKeyHandle> = emptySet()
         var failNextForgetGrants = false
 
+        /** Runs before the keys are listed, which a forget does between its mark and its erase. */
+        var beforeListing: (suspend () -> Unit)? = null
+
+        override suspend fun personaKeyHandles(): List<PersonaKeyHandle> {
+            beforeListing?.invoke()
+            return inner.personaKeyHandles()
+        }
+
         override suspend fun personaKey(handle: PersonaKeyHandle): PersonaDeviceKey? {
-            check(handle != unreadable) { "the record under ${handle.value} is damaged" }
+            check(handle !in unreadable) { "the record under ${handle.value} is damaged" }
             return inner.personaKey(handle)
         }
 

@@ -22,7 +22,9 @@ public sealed interface RetirementOutcome {
      * retirement even when it refuses the room that showed it.
      *
      * Read once, at the call: [hostsToTell] names passes the retirement then erases, so nothing on
-     * the device can answer it again. Keep it until each host has been told.
+     * the device can answer it again. Keep it until each host has been told. It can name one host too
+     * many, as [RevocationOutcome.Revoked] says. The pass that named it may then be another persona's,
+     * and stays.
      *
      * **When the retirement is kept and the call then throws, there is no [Retired], and the hosts
      * are lost**: the erase fails or the process dies, a second call is [Refused] because the persona

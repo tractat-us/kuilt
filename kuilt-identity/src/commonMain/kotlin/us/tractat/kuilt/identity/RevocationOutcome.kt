@@ -22,6 +22,11 @@ public sealed interface RevocationOutcome {
      * [hostsToTell] can name only the hosts this device holds passes from. A host that only the
      * revoked device visited is not among them, since its pass lives on that device (a lost phone's,
      * say); nothing on this device can name it, and there the pass lifetime is the only bound.
+     *
+     * It can also name one host too many. When another persona's key does not read back on this device,
+     * a pass to a key both personas' graphs name may be that other persona's, and its host is named
+     * anyway. Rejoining there shows it a persona it never let in, and tells it that both personas are on one
+     * device. An app that must keep them apart asks the person before rejoining.
      */
     public class Revoked internal constructor(
         /** The revocation, as signed. Send it to the persona's other devices. */
