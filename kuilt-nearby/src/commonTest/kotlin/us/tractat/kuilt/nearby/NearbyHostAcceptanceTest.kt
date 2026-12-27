@@ -24,6 +24,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FrameOverflow
+import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -909,6 +911,123 @@ class NearbyHostAcceptanceTest {
             assertEquals(listOf("fresh"), frames.texts())
         }
 
+    /**
+     * A kept frame that will not fit the buffer ends the seam exactly as one arriving later would. The
+     * policy is the consumer's, and [Overflow.FAIL][us.tractat.kuilt.core.Overflow.FAIL] is a promise to tell them.
+     */
+    @Test
+    fun aKeptFrameThatOverflowsAFailingBufferTearsTheSeam() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val policy = DeliveryPolicy(capacity = 1, overflow = Overflow.FAIL)
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT, policy = policy).host(Pattern("device"))
+
+            admitJoiner(api, FIRST_ENDPOINT, PeerId("joiner"))
+            repeat(3) { api.receiveFrame(FIRST_ENDPOINT, "frame $it", msgId = it) }
+            runCurrent()
+            assertIs<SeamState.Weaving>(host.state.value, "rig: the frames are early")
+            gate.complete(Unit)
+            runCurrent()
+
+            val torn = assertIs<SeamState.Torn>(host.state.value, "nobody was told that a frame was lost")
+            assertAll(
+                { assertIs<FrameOverflow>(assertIs<CloseReason.Error>(torn.reason).throwable) },
+                { assertEquals(listOf(FIRST_ENDPOINT), api.disconnected, "and the link comes down with it") },
+            )
+        }
+
+    /** [count] application frames from [endpoint], each as large as one payload can be. */
+    private suspend fun ScriptedNearbyApi.receiveFullFrames(endpoint: String, count: Int) {
+        val payload = ChunkCodec.encode(ByteArray(ChunkCodec.MAX_CHUNK_PAYLOAD), msgId = 1).single()
+        repeat(count) { payloads.emit(PayloadReceived(endpoint, payload)) }
+    }
+
+    /**
+     * The limit must not cost an honest peer anything. A linked seam nobody reads holds this much at the
+     * default settings: a full buffer, and the radio's own 64 events behind it.
+     */
+    @Test
+    fun asManyEarlyFramesAsALinkedSeamCouldHoldAreAllDelivered() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            var delivered = 0
+            backgroundScope.launch { host.incoming.collect { delivered++ } }
+
+            admitJoiner(api, FIRST_ENDPOINT, PeerId("joiner"))
+            api.receiveFullFrames(FIRST_ENDPOINT, DeliveryPolicy.DEFAULT_CAPACITY + RADIO_BUFFER)
+            runCurrent()
+            assertIs<SeamState.Weaving>(host.state.value, "rig: the frames are early")
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(DeliveryPolicy.DEFAULT_CAPACITY + RADIO_BUFFER, delivered)
+        }
+
+    /** Any device may dial a host, so what one can make it hold has to have a limit. */
+    @Test
+    fun aJoinerThatFloodsItsHandshakeIsRefusedAndTheHostGoesOnAccepting() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi()
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            val frames = framesOf(host)
+            val joiner = PeerId("joiner")
+
+            admitJoiner(api, FIRST_ENDPOINT, joiner)
+            api.receiveFullFrames(FIRST_ENDPOINT, FLOOD)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+            assertAll(
+                { assertIs<SeamState.Weaving>(host.state.value, "the flooder must not become a peer") },
+                { assertEquals(setOf(host.selfId), host.peers.value) },
+                { assertEquals(listOf(FIRST_ENDPOINT), api.disconnected, "it is told by losing its link") },
+                { assertEquals(0, frames.size, "and none of its frames are delivered") },
+                { assertTrue(api.advertising, "the host still accepts") },
+            )
+
+            // The same id, so this also shows that the refusal gave it back.
+            admitJoiner(api, SECOND_ENDPOINT, joiner)
+            api.receiveFrame(SECOND_ENDPOINT, "hello", msgId = 1)
+            runCurrent()
+
+            assertAll(
+                { assertEquals(setOf(host.selfId, joiner), host.peers.value) },
+                { assertEquals(listOf("hello"), frames.texts()) },
+            )
+        }
+
+    @Test
+    fun aJoinWhoseHostFloodsTheHandshakeFailsAndSaysWhy() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val api = ScriptedNearbyApi(far = FarDevice.STALLS)
+            val gate = CompletableDeferred<Unit>()
+            api.identitySendGate = gate
+            val joining = async {
+                assertFailsWith<ConnectionFailedException> { NearbyLoom(api, handshakeTimeout = TIMEOUT).joinFar() }
+            }
+            runCurrent()
+            api.connResult.emit(ConnectionResult(FAR_ENDPOINT, success = true))
+            api.payloads.emit(PayloadReceived(FAR_ENDPOINT, FAR_PEER.value.encodeToByteArray()))
+            api.receiveFullFrames(FAR_ENDPOINT, FLOOD)
+            runCurrent()
+            gate.complete(Unit)
+            val failure = joining.await()
+            runCurrent()
+
+            assertAll(
+                { assertTrue("before its handshake finished" in failure.message.orEmpty(), "was: ${failure.message}") },
+                { assertEquals(listOf(FAR_ENDPOINT), api.disconnected, "the link is released") },
+                { assertEquals(0, api.payloads.subscriptionCount.value, "and nothing is left listening") },
+            )
+        }
+
     // ── the advertiser's lifetime ─────────────────────────────────────────────────────────────────
 
     /** Accepting and advertising end together, or a closed host stays visible to every joiner. */
@@ -1115,6 +1234,12 @@ class NearbyHostAcceptanceTest {
         val FAR_PEER = PeerId("far-host")
         const val FIRST_ENDPOINT = "ep-first"
         const val SECOND_ENDPOINT = "ep-second"
+
+        /** What `GmsNearbyApi` holds for a collector that has fallen behind. */
+        const val RADIO_BUFFER = 64
+
+        /** More full payloads than the seam's early-frame limit, which is 16 MiB. */
+        const val FLOOD = 16 * 1024 * 1024 / (32 * 1024) + 1
 
         const val ADVERTISING_STARTED = "advertising started"
         const val ADVERTISING_REFUSED = "advertising refused"
