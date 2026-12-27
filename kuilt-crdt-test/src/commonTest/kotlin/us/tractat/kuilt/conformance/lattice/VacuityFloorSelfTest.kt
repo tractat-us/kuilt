@@ -46,8 +46,8 @@ import kotlin.test.assertTrue
 internal class VacuityFloorSelfTest {
 
     private companion object {
-        /** One percentage point: every `maxNoOpSteps` is rounded to a whole percent. */
-        const val ROUNDING = 0.01
+        /** Half a percentage point: the most that rounding a `maxNoOpSteps` to a whole percent can add. */
+        const val ROUNDING = 0.005
     }
 
     /** The same window [LatticeLawSuite.generatorIsNotVacuous] uses, so both arms describe that pool. */

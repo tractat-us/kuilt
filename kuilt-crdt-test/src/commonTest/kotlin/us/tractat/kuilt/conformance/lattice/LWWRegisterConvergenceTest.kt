@@ -123,14 +123,17 @@ internal class LWWRegisterConvergenceTest : LatticeLawSuite<LWWRegister<String>>
         //    `nextRoundBase(state.timestamp)` or above, which strictly dominates, so the join can
         //    never discard one.
         //  - retirement dead off replica 0 (#2158's shape): **15.9%** (29 of 182).
-        // The midpoint is 8%, which reds that shape by 7.9 points. It sat at 13% until #2730, set
-        // before #2087 took the healthy rate from 6.6% to zero, and by then red it by only 2.9.
+        // That 15.9% is this window's figure, and a high one. On the JVM, the 20 windows of 16 seeds in
+        // `0..319` average about 11.7% and go as low as 6.95%, while the healthy rate is zero in all of
+        // them. So the ceiling is 6%, half the average, and not the 8% that `0..15` alone would give: it
+        // reds the shape in every one of those windows. It sat at 13% until #2730, set before #2087 took
+        // the healthy rate from 6.6% to zero.
         // `VacuityFloorSelfTest` holds the ceiling to the midpoint, so it cannot drift back unseen.
         //
         // It does NOT catch the leading assert being removed: without it this binding still reads
         // 0.0%, its own healthy rate, so no ceiling can see that.
         // Effective retires read 28.0%, against the 10% floor.
-        floors = VacuityFloors(totalOrder = true, maxNoOpSteps = 0.08),
+        floors = VacuityFloors(totalOrder = true, maxNoOpSteps = 0.06),
         serializer = LWWRegister.serializer(String.serializer()),
         replicaCount = 3,
         opsPerReplica = 8,
