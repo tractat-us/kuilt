@@ -11,6 +11,7 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
     constructor <init>() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.<init>|<init>(){}[0]
 
     abstract fun newRuntime(us.tractat.kuilt.warp/WasmSandboxConfig): us.tractat.kuilt.warp/WasmRuntime // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.newRuntime|newRuntime(us.tractat.kuilt.warp.WasmSandboxConfig){}[0]
+    final fun loadRejectsAModuleThatImportsATable() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsAModuleThatImportsATable|loadRejectsAModuleThatImportsATable(){}[0]
     final fun loadRejectsEmptyBytes() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsEmptyBytes|loadRejectsEmptyBytes(){}[0]
     final fun loadRejectsMalformedBytes() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsMalformedBytes|loadRejectsMalformedBytes(){}[0]
     final fun loadRejectsMemory64MaxPastThe32BitRange() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsMemory64MaxPastThe32BitRange|loadRejectsMemory64MaxPastThe32BitRange(){}[0]
@@ -258,6 +259,8 @@ final object us.tractat.kuilt.warp.test/WasmKernelFixtures { // us.tractat.kuilt
         final fun <get-TABLES_OVER_LIMIT_TOGETHER>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLES_OVER_LIMIT_TOGETHER.<get-TABLES_OVER_LIMIT_TOGETHER>|<get-TABLES_OVER_LIMIT_TOGETHER>(){}[0]
     final val TABLE_GROWS_PAST_MAX // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_GROWS_PAST_MAX|{}TABLE_GROWS_PAST_MAX[0]
         final fun <get-TABLE_GROWS_PAST_MAX>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_GROWS_PAST_MAX.<get-TABLE_GROWS_PAST_MAX>|<get-TABLE_GROWS_PAST_MAX>(){}[0]
+    final val TABLE_IMPORT // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_IMPORT|{}TABLE_IMPORT[0]
+        final fun <get-TABLE_IMPORT>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_IMPORT.<get-TABLE_IMPORT>|<get-TABLE_IMPORT>(){}[0]
     final val TABLE_MAX_AT_LIMIT // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_MAX_AT_LIMIT|{}TABLE_MAX_AT_LIMIT[0]
         final fun <get-TABLE_MAX_AT_LIMIT>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_MAX_AT_LIMIT.<get-TABLE_MAX_AT_LIMIT>|<get-TABLE_MAX_AT_LIMIT>(){}[0]
     final val TABLE_MAX_OVER_LIMIT // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_MAX_OVER_LIMIT|{}TABLE_MAX_OVER_LIMIT[0]

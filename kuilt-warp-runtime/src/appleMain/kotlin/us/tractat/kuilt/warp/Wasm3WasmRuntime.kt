@@ -59,7 +59,8 @@ import wasm3.warp_set_execution_deadline_ns
  * - *Import rejection* — wasm3 links imports lazily (a missing import only errors when the
  *   importing function is compiled/called), so this cannot rely on `m3_LoadModule` failing. The
  *   parsed module's declared shape is inspected up front: any imported function, imported global,
- *   or imported memory is a capability violation → [WasmLoadException].
+ *   or imported memory is a capability violation → [WasmLoadException]. wasm3 does not report an
+ *   imported table, so the import section is read too, and any entry in it is refused.
  * - *Memory ceiling* — a declared initial or maximum linear-memory page count exceeding
  *   [WasmSandboxConfig.maxMemoryPages] → [WasmLoadException]. A module declaring memory with **no
  *   explicit max** is also rejected: wasm3 defaults the runtime ceiling to 65536 pages (~4 GiB) for
@@ -144,6 +145,7 @@ public class Wasm3WasmRuntime(
         // Pre-instantiation guards: the module is standalone, so free it (not a runtime) on reject.
         val runtime = try {
             rejectCapabilityViolations(module)
+            rejectAnyOtherImport(bytes)
             rejectOversizeMemory(module)
             rejectTablesPastTheEntryLimit(declaredTableLimits(bytes))
             checkNotNull(m3_NewRuntime(environment, RUNTIME_STACK_BYTES, null)) {
@@ -210,6 +212,17 @@ public class Wasm3WasmRuntime(
                 "module capability violation (imports not allowed): " +
                     "$funcImports function, $globalImports global imports, memoryImported=$memoryImported",
             )
+        }
+    }
+
+    /**
+     * Refuses an import of a kind [rejectCapabilityViolations] cannot see. wasm3 accepts an imported
+     * table and reports nothing of it (#4663), so this asks the import section itself how many it holds.
+     */
+    private fun rejectAnyOtherImport(bytes: ByteArray) {
+        val imports = wasmSection(bytes, WASM_IMPORT_SECTION_ID)?.leb() ?: return
+        if (imports > 0) {
+            throw WasmLoadException("module capability violation (imports not allowed): $imports imports")
         }
     }
 
@@ -376,6 +389,8 @@ public class Wasm3WasmRuntime(
     private companion object {
         /** wasm3 operand-stack size (bytes) = 64 KiB. Independent of the linear-memory page cap. */
         private const val RUNTIME_STACK_BYTES: UInt = 65536u
+
+        private const val WASM_IMPORT_SECTION_ID: Int = 2
 
         /**
          * The exact `M3Result` text the patched interpreter's deadline check traps with — must
