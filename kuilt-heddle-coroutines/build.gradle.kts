@@ -61,6 +61,7 @@ tasks.withType<AbstractTestTask>().configureEach {
 // classes: it cannot run the engine as one step, takes the engine's loops for a livelock while the
 // pool's lock is held, and reports every run as hung. A `Test` task registered here gets no agent.
 // `check` runs it, so CI's `build` does too.
+// Its results directory holds one class, so verifyTestResultParity lists it as a single-suite run.
 val lincheckClass = "us.tractat.kuilt.heddle.FairSharePoolLincheckTest"
 val jvmTestTask = tasks.named<Test>("jvmTest") {
     filter.excludeTestsMatching(lincheckClass)
