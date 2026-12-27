@@ -29,14 +29,17 @@
  * Abstractions, every one of which only widens what the thief can do:
  *  - no dots, prev chains, forks or holding: a statement's causal past is its `ctx`, any set
  *    closed under contexts, so the thief may leave out its own earlier statements;
- *  - a thief statement may name any context in which its signer has authority (a statement with
- *    none never stands, makes nothing late and adds no witness, so leaving it out loses nothing);
+ *  - a thief statement may name any context in which its signer has authority;
  *  - a thief revocation may keep any thief key its context mentions;
  *  - the honest witness receipts at the current time, but the network, which is the thief's,
  *    decides when it is shown each statement, the owner's included, or whether it ever is;
  *  - a witness the thief added (Wx) is the thief's: it receipts anything, at any time it likes;
  *  - what the owner has seen when it answers is any context-closed set the thief allows.
  * Narrowings, stated rather than hidden:
+ *  - the thief signs nothing its signer has no authority for. Such a statement can stand later,
+ *    since rule 8 is not monotone: a late answer can give the signer its authority back. With this
+ *    restriction removed, P10Window still held at O; 2 thief statements; 1 answer, and
+ *    P10WindowButG1 at O; 2; 2. The larger bounds were not checked that way;
  *  - every device is trusted: an ordinary key signs nothing (P2), so it gives the thief nothing;
  *  - the owner's history before the theft is fixed: inc(O), O->T, and O->O2 when SecondOwner;
  *  - the thief holds T and may mint one key, T2; there is one honest witness, W;

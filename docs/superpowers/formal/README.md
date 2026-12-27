@@ -603,8 +603,10 @@ takes about 17 minutes with 3 workers on a busy laptop.
   `Wx`, receipts anything at any time.
 - **Abstractions,** each widening the thief: no dots, `prev` or holding, so a context is any set
   closed under contexts; the thief picks any context its signer has authority in; the thief picks
-  what the owner has seen. The narrowings are in the header: every device trusted, a fixed owner
-  history, two thief keys, one honest witness.
+  what the owner has seen. The narrowings are in the header: the thief signs only where its signer
+  has authority, every device is trusted, a fixed owner history, two thief keys, one honest witness.
+  The first can hide a statement that stands later, so the smaller bounds were also checked without
+  it, and held.
 - **Constants:** `SecondOwner`, `IncWit` (the inception's witnesses), `AmendWitness` (`TRUE` is F3's
   rule before the ruling: an amendment's witness counts, unjudged), `G` (the grace window), and the
   bounds `MaxTime`, `MaxThief`, `MaxAnswers`.
@@ -618,7 +620,7 @@ reaches. Rule 8 is unchanged in the spec (§ Phase 4), and still has no engine.
 
 | Invariant | Says |
 |---|---|
-| `P10Window` | if the owner revoked `T` inside the window, no thief key is valid. *Inside the window*: every inception witness that receipted a standing revocation of the answering key, one the answer was concurrent with, also receipted the answer, at most `G` later |
+| `P10Window` | if the owner revoked `T` inside the window, no thief key is valid. *Inside the window*: every inception witness that receipted a revocation, signed with authority, of the answering key, one the answer was concurrent with, also receipted the answer, at most `G` later |
 | `P10Receipted` | if every inception witness receipted the owner's answer, at any time, no thief key is valid (N3 says not) |
 | `P10WindowButG1` | as `P10Window`, except where finding G1 explains the failure: an answer to `T`, inside the window, whose signer had authority when it signed and has none in the answer's own context now |
 | `NoRace` | non-vacuity: no state has the thief's revocation of the answering key standing, receipted first, and the owner's answer receipted later inside the window. `violated` is the wanted verdict |
