@@ -145,16 +145,18 @@ public class DefaultJoinerReconnectController(
                 logger.debug { "window.open.stale peer=${peerId.value} at=$at held=${existing.detectedAt}" }
                 return
             }
-            // Cancel any in-flight timer for this peer (e.g. a refreshed window).
+            // Cancel any in-flight timer for this peer (e.g. a refreshed window). This only saves the
+            // wait: a timer that has run out already is past cancelling, and [expireOnTime] is what
+            // keeps it from touching the window stored below.
             existing?.timerJob?.cancel()
-            // Launched inside the section, which is safe: the timer reaches `windows` only through
-            // this mutex, so it sees the window stored below, and a later replacement cancels it
-            // under the same mutex before it can act.
-            val timer = scope.launch { runTimer(peerId, expiresAt) }
             // `detectedAt` is stored, not re-read later: it is this episode's identity, and
-            // `forceExpire` has to echo the same value onto `WindowExpired` however it is reached
+            // `announceExpiry` has to echo the same value onto `WindowExpired` however it is reached
             // (timer or explicit `expire`). See [JoinerReconnectEvent.WindowExpired.detectedAt].
-            windows[peerId] = WindowState(timerJob = timer, detectedAt = at)
+            val window = WindowState(detectedAt = at)
+            windows[peerId] = window
+            // Launched inside the section, which is safe: the timer reaches `windows` only through
+            // this mutex, so it sees the window just stored, its `timerJob` set.
+            window.timerJob = scope.launch { runTimer(peerId, window, expiresAt) }
         }
         // `detectedAt` is the `at` this controller was handed, echoed unchanged — NOT `clock()`.
         // The whole point is to name the episode this window belongs to, and a clock read here
@@ -205,33 +207,54 @@ public class DefaultJoinerReconnectController(
 
     private suspend fun runTimer(
         peerId: PeerId,
+        window: WindowState,
         expiresAt: Long,
     ) {
         val remaining = (expiresAt - clock()).coerceAtLeast(0L)
         delay(remaining)
-        forceExpire(peerId, clock())
+        expireOnTime(peerId, window, clock())
     }
 
+    /**
+     * [window]'s own timer ran out: expires it, if it is still the one held for [peerId] and still live.
+     *
+     * Cancelling a timer is not enough to stop it (#2815). Once its delay has ended it has nothing left to
+     * suspend on, and an uncontended [mutex] is taken without a look at cancellation. So a timer that ran out
+     * just as its window was replaced, or its peer recovered, still gets here, and what it may expire is
+     * decided by the window it was started for, never by whichever window it finds.
+     */
+    private suspend fun expireOnTime(
+        peerId: PeerId,
+        window: WindowState,
+        at: Long,
+    ) {
+        mutex.withLock {
+            if (windows[peerId] !== window || !window.isLive) return
+            window.expiredAt = at
+        }
+        announceExpiry(peerId, window, at)
+    }
+
+    /** [expire]: ends whichever window is held for [peerId], one disarmed by a recovery included. */
     private suspend fun forceExpire(
         peerId: PeerId,
         at: Long,
     ) {
-        val detectedAt =
+        val window =
             mutex.withLock {
-                val state = windows[peerId]
-                if (state != null && !state.consumed && state.expiredAt == null) {
-                    state.timerJob.cancel()
-                    state.expiredAt = at
-                    state.detectedAt
-                } else {
-                    null
-                }
+                val held = windows[peerId]
+                if (held == null || held.consumed || held.expiredAt != null) return
+                held.timerJob.cancel()
+                held.expiredAt = at
+                held
             }
-        if (detectedAt != null) {
-            _events.emit(
-                JoinerReconnectEvent.WindowExpired(peerId = peerId, at = at, detectedAt = detectedAt),
-            )
-        }
+        announceExpiry(peerId, window, at)
+    }
+
+    private suspend fun announceExpiry(peerId: PeerId, window: WindowState, at: Long) {
+        _events.emit(
+            JoinerReconnectEvent.WindowExpired(peerId = peerId, at = at, detectedAt = window.detectedAt),
+        )
     }
 
     public companion object {
@@ -241,10 +264,12 @@ public class DefaultJoinerReconnectController(
 }
 
 private class WindowState(
-    val timerJob: Job,
     /** The `at` this window was opened from — the partition episode's identity (#1781, #2556). */
     val detectedAt: Long,
 ) {
+    /** Runs this window out. Set as the window is stored, in the same section, so nobody finds it unset. */
+    lateinit var timerJob: Job
+
     var consumed: Boolean = false
     var expiredAt: Long? = null
 
