@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.game
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
@@ -24,6 +25,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
@@ -134,10 +136,10 @@ class StaleDetectorEvictionTest {
      * A vacate queued while the eviction loop is busy counts only if the voter is still vacating
      * when the loop acts on it (#3684).
      *
-     * The loop evicts Ada and waits for someone to take her seat. Meanwhile Xavier says he is
-     * leaving, and his vacate is queued behind that wait. Then he says he is present again. When
-     * Yasmin takes Ada's seat, the loop reaches Xavier's vacate, which no longer holds: he keeps his
-     * seat, and a detector watches him again.
+     * The host is evicting Ada, and the change has not committed. Meanwhile Xavier says he is leaving,
+     * and his vacate is queued behind it. Then he says he is present again. When Ada's eviction commits,
+     * the loop reaches Xavier's vacate, which no longer holds: he keeps his seat, and a detector watches
+     * him again.
      *
      * The watcher stops a vacater's detector when it sees the vacate, so the test stops it too.
      * Xavier says he is present again on the same presence instance, which keeps his leave latch, so
@@ -147,53 +149,52 @@ class StaleDetectorEvictionTest {
     @Test
     fun `a vacate the voter took back before the loop reached it keeps him seated`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val t = threeSeated()
-            val ada = NodeId(t.aRaw.selfId.value)
+            val boards = mutableListOf<GamePresence>()
+            val table = riggedTable(seatCount = 3, seated = 3, ReturnPolicy.FullMembership) { raw, seed ->
+                boards += liveBoard(raw, seed)
+                NodeId(raw.selfId.value)
+            }
+            val (ada, xavier) = table.peers
+            val board = boards.last()
+            val monitor = assertNotNull(table.session.livenessMonitor, "rig: the host monitors its voters")
+            val hostPresence = assertNotNull(table.session.lobbyPresence, "rig: the host has a lobby presence")
+            fun vacating() = xavier.value in hostPresence.vacaters().map { it.value }
 
-            // Ada's loss sends the loop into its wait for a replacement.
-            val adaDetector = assertNotNull(t.monitor.detectorJobForTest(ada), "rig: a detector watches Ada")
-            t.monitor.requestEvictionForTest(EvictionRequest.Lost(ada, adaDetector))
-            within("Ada is evicted") { t.host.node.membership.first { ada !in it.voters } }
+            // Ada's eviction is held before it commits.
+            val commit = CompletableDeferred<Unit>()
+            table.node.onChange = { commit.await() }
+            table.session.lose(ada)
+            advance(FRAME_TIME)
+            assertEquals(1, table.node.attempts.size, "rig: Ada's eviction is in flight")
 
             // Xavier leaves, and the watcher's two steps follow: his detector stops, his vacate is queued.
-            val xDetector = assertNotNull(t.monitor.detectorJobForTest(t.xavier), "rig: a detector watches Xavier")
-            t.xSession.leave()
-            awaitVacating(t, vacating = true)
-            xDetector.cancel()
-            val vacatingWhenQueued = t.xavier.value in t.hostPresence.vacaters().map { it.value }
-            t.monitor.requestEvictionForTest(EvictionRequest.Vacated(t.xavier))
+            val stopped = assertNotNull(monitor.detectorJobForTest(xavier), "rig: a detector watches Xavier")
+            board.declareVacate()
+            advance(FRAME_TIME)
+            val vacatingWhenQueued = vacating()
+            stopped.cancel()
+            monitor.requestEvictionForTest(EvictionRequest.Vacated(xavier))
 
             // He takes it back before the loop reaches it.
-            assertNotNull(t.xSession.lobbyPresence, "rig: Xavier has a lobby presence").declarePresent()
-            awaitVacating(t, vacating = false)
-            val vacatingWhenActedOn = t.xavier.value in t.hostPresence.vacaters().map { it.value }
+            board.declarePresent()
+            advance(FRAME_TIME)
+            val vacatingWhenActedOn = vacating()
 
-            var leftSeat = false
-            val seatWatcher = backgroundScope.launch {
-                t.host.node.membership.collect { if (t.xavier !in it.voters) leftSeat = true }
-            }
-            runCurrent()
-
-            // Yasmin takes Ada's seat, so the loop moves on to Xavier's vacate.
-            val yRaw = t.loom.join(InMemoryTag("yasmin"))
-            val yasmin = NodeId(yRaw.selfId.value)
-            backgroundScope.launch { backgroundScope.gameJoin(yRaw, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L)) }
-            within("Yasmin takes Ada's seat") { t.host.node.membership.first { yasmin in it.voters } }
-            var rewatched: Job? = null
-            repeat(REGISTRATION_STEPS) {
-                if (rewatched == null && !leftSeat) {
-                    rewatched = t.monitor.detectorJobForTest(t.xavier)?.takeIf { it !== xDetector }
-                    if (rewatched == null) advanceTimeBy(1L)
-                }
-            }
-            val seatedWhenActedOn = !leftSeat && t.xavier in t.host.node.membership.value.voters
-            seatWatcher.cancel()
+            commit.complete(Unit)
+            advance(FRAME_TIME)
+            val rewatched = monitor.detectorJobForTest(xavier)
 
             assertAll(
                 { assertTrue(vacatingWhenQueued, "rig: Xavier was vacating when his vacate was queued") },
                 { assertFalse(vacatingWhenActedOn, "rig: and was not once he said he was present") },
-                { assertTrue(seatedWhenActedOn, "a vacate he took back keeps him seated") },
-                { assertNotNull(rewatched, "and the loop starts a detector for him again") },
+                {
+                    assertEquals(
+                        setOf(table.hostId, xavier),
+                        table.node.membership.value.voters,
+                        "a vacate he took back keeps him seated, and Ada is gone",
+                    )
+                },
+                { assertNotSame(stopped, rewatched, "and the loop starts a detector for him again") },
                 { assertTrue(rewatched?.isActive == true, "which is running") },
             )
         }

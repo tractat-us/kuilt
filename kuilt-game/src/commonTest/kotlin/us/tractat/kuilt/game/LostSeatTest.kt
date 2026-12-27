@@ -96,6 +96,37 @@ class LostSeatTest {
             )
         }
 
+    /**
+     * The host leads long enough to open the seat, then loses the lead again, and the leader in between
+     * undoes the removal. The table is full again though nobody was seated.
+     */
+    @Test
+    fun `a removal undone after the seat was opened closes it again`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val table = liveTable(seatCount = 3)
+            val before = table.node.membership.value
+            table.node.loseTheLeadOnNextChange(LeadershipLostException(), landing = true)
+            table.session.lose(table.peers.first())
+            advance(FRAME_TIME)
+            table.node.setRole(RaftRole.Leader)
+            advance(FRAME_TIME)
+            assertNull(table.admissionClosed, "rig: the host opened the seat")
+
+            table.node.setRole(RaftRole.Follower)
+            table.node.setMembership(before)
+            advance(FRAME_TIME)
+            table.node.setRole(RaftRole.Leader)
+            advance(FRAME_TIME)
+            livePeer(table.connect("newcomer"), seed = 9L)
+            advance(PAST_THE_RETRY)
+
+            assertAll(
+                { assertEquals(before.voters, table.voters, "the newcomer is not seated") },
+                { assertEquals(before.voters, table.admissionClosed, "and admission is closed") },
+                { table.hostScope.assertSurvived() },
+            )
+        }
+
     @Test
     fun `a replacement whose seating failed is seated once the host leads again`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
