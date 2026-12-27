@@ -224,6 +224,96 @@ class DrainingGenerationReconnectTest {
             assertIs<MembershipEvent.Resumed>(resumed.await())
         }
 
+    /**
+     * The same tear one step earlier (#3156): the handle already reads `Torn` when the re-weave
+     * returns it. It is still our handle, so the generation died rather than the loom having minted an
+     * unrelated seam, and the episode dials again instead of ending `HostLost(Unrecoverable)`.
+     */
+    @Test
+    fun `a generation that tears before the re-weave returns is dialled again at once`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val h = harness(releaseTornOnFirstReweave = true, returnOnlyOnceTorn = true)
+
+            h.hostRoom.roster.first { it.size == 1 }
+            h.joinerRoom.roster.first { it.isNotEmpty() }
+            assertNotNull(h.joinerRoom.roomId.value)
+
+            val ended = async {
+                h.joinerRoom.events.first { it is MembershipEvent.Resumed || it is MembershipEvent.HostLost }
+            }
+
+            h.cutFirstLink()
+            runCurrent()
+
+            assertEquals(1, h.returnedTorn(), "the rig must have returned the first re-weave's handle already Torn")
+            assertTrue(ended.isCompleted, "no virtual time is needed to dial again")
+            assertIs<MembershipEvent.Resumed>(ended.await())
+            assertAll(
+                { assertEquals(2, h.reweaves(), "the torn generation's re-weave, then one that dials") },
+                { assertEquals(2, h.dials(), "one dial to join, one to resume") },
+            )
+        }
+
+    /** The retry above is under the same bound: never two in a row without an interval between. */
+    @Test
+    fun `generations that all tear before the re-weave returns are not dialled in a tight loop`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val h = harness(
+                releaseTornOnFirstReweave = true,
+                killFreshGenerationsThrough = KILLED_GENERATIONS,
+                returnOnlyOnceTorn = true,
+            )
+
+            h.hostRoom.roster.first { it.size == 1 }
+            h.joinerRoom.roster.first { it.isNotEmpty() }
+            assertNotNull(h.joinerRoom.roomId.value)
+
+            val ended = async {
+                h.joinerRoom.events.first { it is MembershipEvent.Resumed || it is MembershipEvent.HostLost }
+            }
+
+            h.cutFirstLink()
+            runCurrent()
+
+            assertFalse(ended.isCompleted, "every generation so far has died, and the window is open")
+            assertEquals(2, h.reweaves(), "with no virtual time passed, only one immediate retry may have run")
+
+            repeat(KILLED_GENERATIONS) { advanceTimeBy(config.interval.inWholeMilliseconds) }
+            runCurrent()
+            assertEquals(KILLED_GENERATIONS, h.returnedTorn(), "the rig must have returned every killed handle Torn")
+            assertIs<MembershipEvent.Resumed>(ended.await())
+        }
+
+    /**
+     * A re-weave that throws waits an interval, and that wait re-arms the immediate retry (#3151): a
+     * generation that tears right after it is dialled again at once, not a second interval later.
+     */
+    @Test
+    fun `the interval waited after a failed re-weave re-arms the immediate retry`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            // Re-weave 1 tears and is retried at once, 2 throws, 3 dials a generation that dies, 4 survives.
+            val h = harness(releaseTornOnFirstReweave = true, killFreshGenerationsThrough = 3, failingReweave = 2)
+
+            h.hostRoom.roster.first { it.size == 1 }
+            h.joinerRoom.roster.first { it.isNotEmpty() }
+            assertNotNull(h.joinerRoom.roomId.value)
+
+            val ended = async {
+                h.joinerRoom.events.first { it is MembershipEvent.Resumed || it is MembershipEvent.HostLost }
+            }
+
+            h.cutFirstLink()
+            runCurrent()
+            assertEquals(2, h.reweaves(), "the immediate retry must have run, and thrown")
+
+            advanceTimeBy(config.interval.inWholeMilliseconds)
+            runCurrent()
+
+            assertEquals(4, h.reweaves(), "one interval on: the killed generation, then an immediate retry")
+            assertTrue(ended.isCompleted, "the fourth re-weave's generation survives")
+            assertIs<MembershipEvent.Resumed>(ended.await())
+        }
+
     // ── Harness ──────────────────────────────────────────────────────────────
 
     private class Harness(
@@ -231,6 +321,7 @@ class DrainingGenerationReconnectTest {
         val joinerRoom: SeamRoom,
         val dials: () -> Int,
         val reweaves: () -> Int,
+        val returnedTorn: () -> Int,
         val firstBase: () -> DrainingSeam,
         val cutFirstLink: suspend () -> Unit,
     )
@@ -246,10 +337,15 @@ class DrainingGenerationReconnectTest {
      * @param killFreshGenerationsThrough cut the link of every base a re-weave dials, up to and
      *   including this re-weave number, so each fresh generation dies as soon as it is handed back.
      *   Zero (the default) leaves every fresh generation alone.
+     * @param returnOnlyOnceTorn hold each re-weave whose generation this harness kills until the
+     *   handle it returns reads `Torn`, so the machine never sees that generation in any other state.
+     * @param failingReweave the re-weave number that throws instead of weaving; `null` for none.
      */
     private suspend fun TestScope.harness(
         releaseTornOnFirstReweave: Boolean = false,
         killFreshGenerationsThrough: Int = 0,
+        returnOnlyOnceTorn: Boolean = false,
+        failingReweave: Int? = null,
     ): Harness {
         val dispatcher = coroutineContext[ContinuationInterceptor]
         checkNotNull(dispatcher) { "the test dispatcher must be present in the test coroutine context" }
@@ -296,6 +392,7 @@ class DrainingGenerationReconnectTest {
         val muxClient = MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope, nameOf)
         val tag = InMemoryTag("table-7")
         var reweaves = 0
+        var returnedTorn = 0
         val joinerRoom = SeamRoom(
             seam = muxClient.join(tag),
             role = SessionRole.Joiner,
@@ -307,13 +404,20 @@ class DrainingGenerationReconnectTest {
             roomId = null,
             reweave = {
                 reweaves++
+                if (reweaves == failingReweave) error("the base is not back yet")
                 val dialsBefore = dials
-                muxClient.join(tag).also {
-                    if (releaseTornOnFirstReweave && reweaves == 1) checkNotNull(first).releaseTorn()
-                    if (dials > dialsBefore && reweaves <= killFreshGenerationsThrough) {
+                muxClient.join(tag).also { handle ->
+                    val tearsFirst = releaseTornOnFirstReweave && reweaves == 1
+                    val killsFresh = dials > dialsBefore && reweaves <= killFreshGenerationsThrough
+                    if (tearsFirst) checkNotNull(first).releaseTorn()
+                    if (killsFresh) {
                         val (serverConn, clientConn) = checkNotNull(latestLink)
                         serverConn.close()
                         clientConn.close()
+                    }
+                    if (returnOnlyOnceTorn && (tearsFirst || killsFresh)) {
+                        handle.state.first { it is SeamState.Torn }
+                        returnedTorn++
                     }
                 }
             },
@@ -324,6 +428,7 @@ class DrainingGenerationReconnectTest {
             joinerRoom = joinerRoom,
             dials = { dials },
             reweaves = { reweaves },
+            returnedTorn = { returnedTorn },
             firstBase = { checkNotNull(first) { "the first base has not been dialled" } },
             cutFirstLink = {
                 val (serverConn, clientConn) = checkNotNull(firstLink) { "the first base has not been dialled" }
