@@ -356,8 +356,8 @@ internal class NearbySeam(
     }
 
     /**
-     * Payloads from an endpoint that is not a peer yet. Its first is its id, which is not a frame. Not
-     * thread-safe: every use is under [earlyLock].
+     * What an endpoint that is not a peer yet has sent, and whether it may still become one. Its first
+     * payload is its id, which is not a frame. Not thread-safe: every use is under [earlyLock].
      */
     private class EarlyPayloads(val endpointId: String) {
         private val kept = mutableListOf<ByteArray>()
@@ -385,10 +385,15 @@ internal class NearbySeam(
                 kept += bytes
                 return
             }
-            kept.clear()
             val reason = "it sent more than $MAX_EARLY_BYTES bytes before its handshake finished"
             log.warn { "nearby.seam.early-payloads-refused endpoint=$endpointId reason=$reason" }
-            refusal = reason
+            refuse(reason)
+        }
+
+        /** The first [reason] stands. Nothing kept can be delivered now, so it is let go. */
+        fun refuse(reason: String) {
+            kept.clear()
+            if (refusal == null) refusal = reason
         }
     }
 
@@ -462,7 +467,11 @@ internal class NearbySeam(
         api.endpointDisconnected.pumpOrTear("disconnected") { event ->
             endpointPeersMutex.withLock {
                 if (closed.value) return@pumpOrTear
-                val peerId = endpointPeers.remove(event.endpointId) ?: return@pumpOrTear
+                val peerId = endpointPeers.remove(event.endpointId)
+                if (peerId == null) {
+                    refuseIfShakingHands(event.endpointId)
+                    return@pumpOrTear
+                }
                 reassemblers.remove(event.endpointId)?.reset()
                 sequences.remove(event.endpointId)
                 // Identity-scoped: the loom-wide eviction happens only if THIS endpoint is the one
@@ -482,6 +491,20 @@ internal class NearbySeam(
                 }
             }
         }
+
+    /**
+     * [endpointId] has gone before it was a peer, so it must not become one (#3072). The radio says this
+     * once, and a handshake that is already complete no longer listens, so without this note
+     * [admitEndpoint] would list a peer that nothing could ever remove.
+     *
+     * Called with [endpointPeersMutex] held, as [admitEndpoint] holds it: a disconnect is seen either
+     * before the admission, which then refuses, or after it, when the endpoint is a peer and is evicted.
+     */
+    private fun refuseIfShakingHands(endpointId: String) {
+        earlyLock.withReentrantLock {
+            early?.takeIf { it.endpointId == endpointId }?.refuse("it disconnected before its link was on the seam")
+        }
+    }
 
     // ── live capability — the #1543 reactive-capability driver ────────────────
 
