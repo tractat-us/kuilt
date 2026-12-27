@@ -56,7 +56,19 @@ kotlin {
         macosArm64()
 
         @OptIn(ExperimentalWasmDsl::class)
-        wasmJs { browser() }
+        wasmJs {
+            browser()
+            // KGP lands a wasm compilation in the npm package `<root>-<project>`, plus `-test` for a
+            // test compilation. A test-support module `:x-test` would then share a package with
+            // `:x`'s own tests: the two overwrite each other's package.json, and one side's npm
+            // dependencies drop out of the yarn lock with an error that names only the lock task
+            // (#3304). So `:x-test` lands in `x-testsupport`. The name stays inside the build:
+            // Maven coordinates and the klib's unique name come from the project's name.
+            val supported = project.name.removeSuffix("-test")
+            if (supported != project.name && rootProject.findProject(":$supported") != null) {
+                outputModuleName.set("$supported-testsupport")
+            }
+        }
 
         // Symbolize Kotlin/Native stack traces in-process rather than through Apple's
         // CoreSymbolication service (the Apple-target default for debug binaries).
