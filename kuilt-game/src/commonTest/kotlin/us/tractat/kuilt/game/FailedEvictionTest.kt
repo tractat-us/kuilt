@@ -90,6 +90,9 @@ private fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(t
 
 private fun TestScope.monotonic() = MonotonicMillis { testScheduler.currentTime }
 
+/** Every coroutine under this job, at any depth. */
+private fun Job.descendantCount(): Int = children.sumOf { 1 + it.descendantCount() }
+
 /** The host's liveness monitor is asked for [voter]'s seat, as [voter]'s own detector would ask. */
 private fun GameSession.lose(voter: NodeId) {
     val monitor = assertNotNull(livenessMonitor, "rig: the host monitors its voters")
@@ -182,6 +185,8 @@ private class RiggedNode(private val fake: FakeRaftNode) : RaftNode by fake {
     var onClose: () -> Unit = {}
 
     fun setMembership(config: ClusterConfig) = fake.setMembership(config)
+
+    fun setRole(role: RaftRole) = fake.setRole(role)
 
     override suspend fun changeMembership(target: ClusterConfig): ClusterConfig {
         attempts += target
@@ -439,6 +444,70 @@ class FailedEvictionTest {
                 { assertTrue(monitor.detectorJobForTest(stopped)?.isActive == true, "by one that is running") },
                 { assertTrue(monitor.detectorJobForTest(running) === runningDetector, "the running one is kept") },
                 { assertTrue(runningDetector.isActive, "and still runs") },
+            )
+        }
+
+    /**
+     * Three voters die at once. The first eviction costs the host its leadership, so it is not leading
+     * when it reads the other two losses, and their detectors have finished. It leads again soon after,
+     * and by then nothing but a new detector can report either of them (#3027).
+     */
+    @Test
+    fun `voters lost while the host was not leading come free once it leads again`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val table = riggedTable(seatCount = 4)
+            table.node.onChange = {
+                table.node.onChange = {}
+                table.node.setRole(RaftRole.Follower)
+                throw LeadershipLostException()
+            }
+            advance(PAST_THE_WINDOW)
+            assertEquals(1, table.node.attempts.size, "rig: one eviction was tried, and failed")
+            assertEquals(4, table.node.membership.value.voters.size, "rig: every seat is still taken")
+
+            table.node.setRole(RaftRole.Leader)
+            // Each eviction waits for its replacement, so there is one for every seat.
+            val replacements = (1..3).map { i ->
+                silentPeer(table.loom.join(InMemoryTag("replacement-$i")), seed = 9L + i)
+            }
+            advance(PAST_THE_WINDOW)
+
+            assertAll(
+                {
+                    assertEquals(
+                        emptySet(),
+                        table.node.membership.value.voters intersect table.peers.toSet(),
+                        "every dead voter's seat came free",
+                    )
+                },
+                { assertEquals(3, replacements.count { r -> table.node.attempts.any { r in it.voters } }, "and was refilled") },
+                { table.hostScope.assertSurvived() },
+            )
+        }
+
+    /** A host that never leads again goes on watching its dead voters, with one detector each. */
+    @Test
+    fun `a host that never leads again keeps one detector for each dead voter`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val table = riggedTable(seatCount = 4)
+            val monitor = assertNotNull(table.session.livenessMonitor)
+            fun detectors() = table.peers.map { assertNotNull(monitor.detectorJobForTest(it)) }
+            val hostJob = assertNotNull(table.hostScope.scope.coroutineContext[Job])
+            table.node.setRole(RaftRole.Follower)
+            val coroutinesAtFirst = hostJob.descendantCount()
+            val seen = detectors().toMutableSet()
+
+            repeat(10) {
+                advance(PAST_THE_WINDOW)
+                seen += detectors()
+            }
+
+            assertAll(
+                { assertTrue(seen.size > 2 * table.peers.size, "rig: detectors were replaced: ${seen.size}") },
+                { assertEquals(detectors().toSet(), seen.filter { it.isActive }.toSet(), "only the current ones run") },
+                { assertEquals(coroutinesAtFirst, hostJob.descendantCount(), "and nothing is left behind") },
+                { assertEquals(emptyList(), table.node.attempts, "it changed no membership") },
+                { table.hostScope.assertSurvived() },
             )
         }
 
