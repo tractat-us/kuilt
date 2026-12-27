@@ -10,9 +10,8 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)
         }
-        // StarHarness drives the gossip star (GossipSeam/HostedOverlay), whose file-level
-        // KotlinLogging loggers bind to SLF4J on JVM — supply a backend so class-init doesn't
-        // NoClassDefFoundError on org.slf4j.LoggerFactory. Mirrors kuilt-gossip/kuilt-quilter.
+        // Logback prints what the gossip star StarHarness drives (GossipSeam/HostedOverlay) logs, for
+        // whoever reads the test output. Without it those lines go to SLF4J's no-op logger (#3765).
         jvmTest.dependencies {
             runtimeOnly(libs.logback)
         }

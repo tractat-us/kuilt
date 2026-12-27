@@ -24,7 +24,8 @@ kotlin {
         jvmTest.dependencies {
             implementation(libs.logback)
         }
-        // The SLF4J backend kotlin-logging needs on the Android unit-test variant.
+        // Prints the pool's log lines for whoever reads the Android unit-test output. Without it they go
+        // to SLF4J's no-op logger (#3765).
         androidUnitTest.dependencies {
             runtimeOnly(libs.logback)
         }

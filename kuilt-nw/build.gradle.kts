@@ -147,10 +147,8 @@ kotlin {
             // NwLinkOrderLincheckTest: Lincheck runs NwLinkOrder through its interleavings (#4369).
             implementation(libs.lincheck)
         }
-        // kotlin-logging needs an SLF4J backend on the Android unit-test variant too — otherwise the
-        // first actual logger USE (now on the happy path, not just error paths) throws
-        // NoClassDefFoundError: org/slf4j/impl/StaticLoggerBinder via ExceptionInInitializerError and
-        // poisons every NwSeam test. Mirrors kuilt-session's runtimeOnly(logback) for both variants.
+        // Prints the fabric's log lines for whoever reads the Android unit-test output. Without it they
+        // go to SLF4J's no-op logger (#3765). The JVM tests above also read lines back through Logback.
         androidUnitTest.dependencies {
             runtimeOnly(libs.logback)
         }

@@ -13,8 +13,8 @@ import kotlin.test.assertTrue
  * logger factory.**
  *
  * Why 17 sibling test classes never noticed it was broken: on the JVM `kotlin-logging` resolves a
- * logger through an slf4j-backed factory, and slf4j-api was on neither `commonMain` nor `jvmTest`'s
- * runtime classpath. Every existing test either drives [LogCapture] / [CapturingAppender] directly,
+ * logger through an slf4j-backed factory, and slf4j-api was then on neither the module's own nor
+ * `jvmTest`'s runtime classpath. Every existing test either drives [LogCapture] / [CapturingAppender] directly,
  * never asking for a logger at all, or asks for one *inside* an active [installLogCapture] — which
  * has already swapped in [DirectLoggerFactory] and so never touches slf4j. `GateResolvesAtEdgeTest`
  * is the second shape: it does call `KotlinLogging.logger("com.example.Edge")`, but under an
@@ -22,8 +22,10 @@ import kotlin.test.assertTrue
  * for a logger with no capture installed, exactly as a consumer's own code does — died on its first
  * line with `NoClassDefFoundError: org/slf4j/LoggerFactory`.
  *
- * This is a JVM test because the missing binding is JVM-only; the fix is `runtimeOnly(libs.logback)`
- * on `jvmTest`/`androidUnitTest`, matching every sibling module in the repo.
+ * The module now ships slf4j-api beside `kotlin-logging` on the JVM and Android (#3765), so that
+ * error is gone with or without a backend: with none, a logger is SLF4J's no-op one and the caller
+ * keeps running. `jvmTest` has Logback so that this class can check the other half, that a real
+ * backend is reached. It is a JVM test because SLF4J is only there and on Android.
  */
 class DefaultLoggerFactoryReachableTest {
 
@@ -47,9 +49,9 @@ class DefaultLoggerFactoryReachableTest {
 
     /**
      * The gap itself: resolve a logger the way a consumer does — no capture installed — and emit a
-     * line. Without an slf4j binding on the test runtime this throws
-     * `NoClassDefFoundError: org/slf4j/LoggerFactory`, which is precisely how `sampleWithActiveTrace`
-     * failed.
+     * line. Without slf4j-api on the runtime classpath this throws
+     * `NoClassDefFoundError: org/slf4j/LoggerFactory`, which is how `sampleWithActiveTrace` failed.
+     * With slf4j-api but no backend the line is dropped, and the INFO check below fails.
      */
     @Test
     fun consumerEntryPointResolvesAndLogsWithNoCaptureInstalled() {

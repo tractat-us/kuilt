@@ -65,7 +65,8 @@ kotlin {
         }
         androidUnitTest.dependencies {
             implementation(libs.kotlin.testJunit)
-            // kotlin-logging needs an SLF4J backend on this variant too, or the first log line throws.
+            // Prints the fabric's log lines for whoever reads the test output. Without it they go to
+            // SLF4J's no-op logger (#3765).
             runtimeOnly(libs.logback)
         }
         // The real NsdManager, and everything the unit tests do once more, because those run on the host's JDK:

@@ -207,9 +207,8 @@ kotlin {
             // AndroidKeystoreDeviceKeyStore's tests build a real KeyGenParameterSpec and throw a real
             // KeyPermanentlyInvalidatedException; android.jar's stubs throw "Stub!" for both.
             implementation(libs.robolectric)
-            // Compile scope: kotlin-logging needs an SLF4J backend on the Android unit-test variant, as in
-            // :kuilt-session, and AndroidKeystoreDeviceKeyStoreTest reads the replacement warning off a
-            // Logback ListAppender, as FileDeviceKeyStoreTest does.
+            // Compile scope: AndroidKeystoreDeviceKeyStoreTest reads the replacement warning off a Logback
+            // ListAppender, as FileDeviceKeyStoreTest does.
             implementation(libs.logback)
         }
         // The Android Keystore store against a REAL `AndroidKeyStore` provider, on a device or an emulator
