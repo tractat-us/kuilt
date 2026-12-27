@@ -89,10 +89,15 @@ public abstract class LatticeLawSuite<S : Quilted<S>> {
      * It is cheap for the same reason it is shallow — it only proves the laws over words of a few
      * ops, which is why it does not replace the seed-ranged pair. Neither subsumes the other: this
      * one is exhaustive but small, those are deep but sampled.
+     *
+     * It also fails when L is too short to spell the binding's longest critical shape, since the
+     * search would then pass without looking. The failure says what to declare.
      */
     @Test
     public fun associativeJoinLawsHoldOverEveryShortWord() {
-        newHarness().runExhaustiveSmall()
+        val harness = newHarness()
+        println("${this::class.simpleName} — exhaustive search\n  ${harness.describeExhaustiveBound()}")
+        harness.runExhaustiveSmall()
     }
 
     /**

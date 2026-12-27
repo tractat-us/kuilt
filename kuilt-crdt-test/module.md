@@ -24,6 +24,12 @@ the type, so a binding whose operations mostly do nothing fails instead of passi
 type that can forget history it no longer needs subclasses `CompactableLatticeLawSuite` and
 supplies a `CrdtCompactor`.
 
+The kit also tries every short sequence of your operations, so a failure there is the shortest one.
+The more operations you declare, the shorter those sequences get. If they become too short to
+contain a critical shape (a sequence the type must survive, such as add, remove, add), the test
+fails. Allow a longer search with `exhaustiveTripleBudget`, or record why it stops early with
+`exhaustiveSearchStopsShort`.
+
 <!-- verbatim from kuilt-crdt-test/src/commonTest/kotlin/us/tractat/kuilt/conformance/lattice/GCounterConvergenceTest.kt#GCounterConvergenceTest -->
 ```kotlin
 internal class GCounterConvergenceTest : LatticeLawSuite<GCounter>() {

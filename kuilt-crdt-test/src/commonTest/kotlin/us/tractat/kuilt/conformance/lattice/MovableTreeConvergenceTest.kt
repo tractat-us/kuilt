@@ -66,6 +66,9 @@ internal class MovableTreeConvergenceTest : CompactableLatticeLawSuite<MovableTr
                     listOf("add-under-root", "add-under-root", "move-last-under-first", "add-under-root"),
                 ),
             )
+            // The shared 15,000 stops at three-step words over four ops, one short of the shape above.
+            // Four steps is 340 words and 36,560 triples (#2151).
+            exhaustiveTripleBudget(36_560)
         },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the
         // window `generatorIsNotVacuous` runs — this binding reads **9.2%**; the ceiling sits at

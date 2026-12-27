@@ -237,6 +237,12 @@ public class LatticeLawHarness<S : Quilted<S>> private constructor(
      */
     public val criticalShapes: List<List<String>> = declared.builtShapes()
 
+    /** Most ordered triples [runExhaustiveSmall] may check: the binding's own, or the shared default. */
+    internal val exhaustiveTripleBudget: Int = declared.builtTripleBudget() ?: EXHAUSTIVE_TRIPLE_BUDGET
+
+    /** Why the binding accepts a search shorter than its longest critical shape, or null if it does not. */
+    private val shortBoundReason: String? = declared.builtShortBoundReason()
+
     /**
      * The alphabet as a uniform random draw — the shape the pool builder consumes.
      *
@@ -575,10 +581,17 @@ public class LatticeLawHarness<S : Quilted<S>> private constructor(
      * fails to be a join, and a chain `i ≤ s₁ ≤ … ≤ sₙ` is where that shows most legibly, because
      * a correct lattice makes every join on it trivially the later operand.
      *
-     * **The bound is `EXHAUSTIVE_WORD_LENGTH`, capped by `EXHAUSTIVE_TRIPLE_BUDGET`** — read both
-     * before changing either.
+     * **The bound is `EXHAUSTIVE_WORD_LENGTH`, or the longest critical shape if that is longer,
+     * capped by a triple budget** — `EXHAUSTIVE_TRIPLE_BUDGET`, or the binding's own from
+     * [LatticeAlphabet.exhaustiveTripleBudget].
+     *
+     * **It fails before searching when the bound is shorter than a critical shape** (#2151). A wider
+     * alphabet lowers the bound, and a search too short to spell the shape would pass, and pass
+     * faster. The binding must raise its budget, narrow its alphabet, or accept the gap out loud with
+     * [LatticeAlphabet.exhaustiveSearchStopsShort].
      */
     public fun runExhaustiveSmall(): Int {
+        checkBoundReachesCriticalShapes()
         var searched = 0
         for (length in 1..exhaustiveWordLength) {
             forEachWordOfLength(length) { word ->
@@ -593,6 +606,36 @@ public class LatticeLawHarness<S : Quilted<S>> private constructor(
         }
         return searched
     }
+
+    /** One line on how far [runExhaustiveSmall] searches, and the declared exception if there is one. */
+    internal fun describeExhaustiveBound(): String =
+        "every word of length 1..$exhaustiveWordLength over ${alphabet.size} ops, " +
+            "${triplesUpTo(exhaustiveWordLength)} triples of $exhaustiveTripleBudget" +
+            shortBoundReason?.let { "\n  DECLARED EXCEPTION: stops short of $longestCriticalShape — $it" }.orEmpty()
+
+    private fun checkBoundReachesCriticalShapes() {
+        val reaches = longestCriticalShape.size <= exhaustiveWordLength
+        if (shortBoundReason == null) {
+            check(reaches) { boundTooShortFailure() }
+        } else {
+            check(!reaches) {
+                "exhaustiveSearchStopsShort is declared ('$shortBoundReason'), but the search reaches words of " +
+                    "length $exhaustiveWordLength and the longest critical shape is $longestCriticalShape. " +
+                    "Delete the declaration."
+            }
+        }
+    }
+
+    private fun boundTooShortFailure(): String =
+        "The exhaustive search cannot spell critical shape $longestCriticalShape.\n" +
+            "  shape length    ${longestCriticalShape.size}\n" +
+            "  search bound    $exhaustiveWordLength\n" +
+            "  alphabet        ${alphabet.size} ops\n" +
+            "  triple budget   $exhaustiveTripleBudget\n" +
+            "  triples needed  ${triplesUpTo(longestCriticalShape.size)}\n" +
+            "  A search shorter than the shape passes whatever the shape would show. Declare " +
+            "exhaustiveTripleBudget(...) with the triples needed and time it on Kotlin/Native, or narrow " +
+            "the alphabet, or accept the gap with exhaustiveSearchStopsShort(\"why\")."
 
     /**
      * Assert associativity, and then canonicality on the pairs that were equal, over every ordered
@@ -1012,33 +1055,45 @@ public class LatticeLawHarness<S : Quilted<S>> private constructor(
     }
 
     /** Words of length `1..length` over this alphabet: `Σ |A|ⁿ`. */
-    private fun wordsUpTo(length: Int): Int =
-        (1..length).sumOf { n -> intPow(alphabet.size, n) }
+    private fun wordsUpTo(length: Int): Long =
+        (1..length).sumOf(::wordsOf)
 
     /**
      * Ordered triples the exhaustive pass would check at bound [length] — the real cost unit, since
      * a word of length `n` yields a pool of `n + 1` states and therefore `(n + 1)³` triples.
      */
     private fun triplesUpTo(length: Int): Long =
-        (1..length).sumOf { n -> intPow(alphabet.size, n).toLong() * (n + 1) * (n + 1) * (n + 1) }
+        (1..length).sumOf { n -> triplesOf(wordsOf(n), n) }
 
-    private fun intPow(base: Int, exponent: Int): Int {
-        var result = 1
-        repeat(exponent) { result *= base }
-        return result
-    }
+    private fun triplesOf(words: Long, length: Int): Long = words * (length + 1) * (length + 1) * (length + 1)
+
+    private fun wordsOf(length: Int): Long = (1..length).fold(1L) { words, _ -> words * alphabet.size }
+
+    private val longestCriticalShape: List<String> = criticalShapes.maxByOrNull { it.size }.orEmpty()
 
     /**
-     * The bound [runExhaustiveSmall] actually uses: [EXHAUSTIVE_WORD_LENGTH], reduced to the
-     * largest **complete** length this alphabet can afford under [EXHAUSTIVE_TRIPLE_BUDGET].
+     * The bound [runExhaustiveSmall] actually uses: [EXHAUSTIVE_WORD_LENGTH], or the longest critical
+     * shape if that is longer, reduced to the largest **complete** length this alphabet can afford
+     * under [exhaustiveTripleBudget].
      *
      * Reduced by whole lengths, never truncated part-way through one. A partial length would
      * silently weaken the minimality claim to "shortest among the words we happened to reach",
      * which is the kind of caveat nobody carries forward; a complete length keeps it exact —
      * *shortest, full stop, up to this length*.
      */
-    private val exhaustiveWordLength: Int =
-        (EXHAUSTIVE_WORD_LENGTH downTo 2).firstOrNull { triplesUpTo(it) <= EXHAUSTIVE_TRIPLE_BUDGET } ?: 1
+    private val exhaustiveWordLength: Int = longestAffordableWord(maxOf(EXHAUSTIVE_WORD_LENGTH, longestCriticalShape.size))
+
+    /** Counts up and stops at the first length over budget, so a long shape cannot overflow the count. */
+    private fun longestAffordableWord(limit: Int): Int {
+        var words = 1L
+        var triples = 0L
+        for (length in 1..limit) {
+            words *= alphabet.size
+            triples += triplesOf(words, length)
+            if (triples > exhaustiveTripleBudget) return maxOf(length - 1, 1)
+        }
+        return limit
+    }
 
     /** One pool state, plus the word that built it. */
     private class Tracked<S>(val state: S, val provenance: String)
@@ -1463,11 +1518,12 @@ public class LatticeLawHarness<S : Quilted<S>> private constructor(
          *
          * The value is the `|A| = 3, L = 4` cost — the configuration the table above was taken on —
          * rounded up: a three-op alphabet gets the full bound, and a wider one drops to the longest
-         * length it can still enumerate *completely*. Every live alphabet keeps `L ≥ 3`, which is
-         * the length the assert/retire/re-assert shape needs, so no binding loses the shape it
-         * exists to catch.
+         * length it can still enumerate *completely*. A binding whose critical shape is longer than
+         * that fails [runExhaustiveSmall] until it raises its own budget with
+         * [LatticeAlphabet.exhaustiveTripleBudget] or declares the gap; `MovableTree`, whose shape is
+         * four ops over `|A| = 4`, raises it.
          */
-        const val EXHAUSTIVE_TRIPLE_BUDGET = 15_000L
+        const val EXHAUSTIVE_TRIPLE_BUDGET = 15_000
 
         /**
          * The one seed every exhaustive word is walked under.
