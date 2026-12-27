@@ -124,8 +124,11 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         // Android's MDNSServiceDiscoverer is bound to DiscoverySourceConformanceSuite here (#1903).
-        // It runs as a plain JVM unit test against a fake NsdBrowser — NsdManager is a final class
-        // with a package-private constructor, so the seam is the only way to reach this code at all.
+        // It runs as a plain JVM unit test against a fake NsdBrowser: NsdManager is a final class
+        // with a package-private constructor, and android.jar's copy throws "Stub!".
+        //
+        // Robolectric supplies a working NsdManager and NsdServiceInfo to AndroidNsdPlatformTest,
+        // the one test that runs the real listener wiring (#2407).
         //
         // Logback is on the compile classpath because NsdManagerBrowserTest reads the log lines through a
         // ListAppender, to check that none of them prints a service's name (#4554).
@@ -134,6 +137,7 @@ kotlin {
             implementation(libs.kotlin.testJunit)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.logback)
+            implementation(libs.robolectric)
         }
         iosMain.dependencies {
             // Real mutual exclusion for ServiceDelegate's attachment bookkeeping and departures()'

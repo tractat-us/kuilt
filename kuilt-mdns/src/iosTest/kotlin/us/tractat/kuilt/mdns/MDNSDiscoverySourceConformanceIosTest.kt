@@ -50,9 +50,9 @@ private const val ARRIVING_HOST = "192.168.9.9"
  * collection, the name→peerId map, the key that gets emitted, the teardown — is production code.
  *
  * **What this harness cannot see.** `NetServiceBonjourBrowser` and its `ServiceDelegate` — the real
- * Bonjour callbacks, the resolve request, the run-loop scheduling — are not exercised here. That
- * path is covered, at the level of `discoveries()` only, by the `-P`-gated
- * [MDNSServiceDiscovererIosTest] against live Bonjour; nothing yet drives a real `didRemoveService`.
+ * Bonjour callbacks, the resolve request, the run-loop scheduling — are not exercised here.
+ * [NetServiceBonjourBrowserTest] runs that code with a recording browser, and the `-P`-gated
+ * [MDNSServiceDiscovererIosTest] runs it against live Bonjour.
  *
  * The fake delivers every callback synchronously on the calling thread, so the suite keeps its
  * **virtual** [awaitBudget].

@@ -99,8 +99,9 @@ internal interface NsdBrowseSink {
  * The seam is drawn **below** the decision to resolve, not above it: [browse] reports a bare name
  * and hands back a request, so "each feed asks for its own resolutions" stays a property of
  * [MDNSServiceDiscoverer], where the conformance suite can see it fail. [NsdPlatform] provides a
- * second, lower boundary for exercising [NsdManagerBrowser]'s queue and retry lifecycle. Unit tests
- * still do not drive Android's NSD stack or establish its contention scope.
+ * second, lower boundary for exercising [NsdManagerBrowser]'s queue and retry lifecycle, and
+ * `AndroidNsdPlatformTest` runs the listener wiring below that against a shadowed [NsdManager]. No
+ * unit test drives Android's NSD stack itself or establishes its contention scope.
  */
 internal fun interface NsdBrowser {
 
@@ -354,7 +355,8 @@ internal interface NsdResolutionListener {
     fun onResolved(record: NsdRecord)
 }
 
-private class AndroidNsdPlatform(private val manager: NsdManager) : NsdPlatform {
+/** The real [NsdPlatform]: forwards to [NsdManager] and translates its listeners. Holds no state. */
+internal class AndroidNsdPlatform(private val manager: NsdManager) : NsdPlatform {
     override fun discover(serviceType: String, listener: NsdPlatform.Listener): NsdBrowseHandle {
         val discovery = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(type: String) = Unit

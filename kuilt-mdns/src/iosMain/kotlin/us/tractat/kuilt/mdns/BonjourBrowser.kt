@@ -105,10 +105,9 @@ internal interface BonjourBrowseSink {
  *
  * The seam is drawn **below** the decision to resolve, not above it: [browse] reports a bare name
  * and hands back a request, so "each feed asks for its own resolutions" stays a property of
- * [MDNSServiceDiscoverer], where the conformance suite can see it fail. What remains untested is
- * only what any seam leaves untested — that [NetServiceBonjourBrowser] itself honours this contract
- * against live Bonjour. The `-P`-gated [MDNSServiceDiscovererIosTest] covers `discoveries()` only,
- * and nothing yet drives a real `didRemoveService`; **#2407** tracks closing that.
+ * [MDNSServiceDiscoverer], where the conformance suite can see it fail. That
+ * [NetServiceBonjourBrowser] itself honours this contract is `NetServiceBonjourBrowserTest`'s job,
+ * with a recording browser in place of the live one.
  */
 internal fun interface BonjourBrowser {
 
@@ -131,8 +130,13 @@ internal fun interface BonjourBrowser {
  *
  * All state is local to a [browse] call — one browser, one delegate — so two sessions never share a
  * resolution, which is what makes two concurrently-collected feeds independent.
+ *
+ * @param newBrowser makes the platform browser for one session. A test passes a recording subclass,
+ *   so the wiring here runs with no Bonjour behind it.
  */
-internal object NetServiceBonjourBrowser : BonjourBrowser {
+internal class NetServiceBonjourBrowser(
+    private val newBrowser: () -> NSNetServiceBrowser = { NSNetServiceBrowser() },
+) : BonjourBrowser {
 
     override fun browse(
         serviceType: String,
@@ -142,17 +146,17 @@ internal object NetServiceBonjourBrowser : BonjourBrowser {
         // catches: the real browser with a non-main `browseContext`. Foundation's browser and
         // services are not documented thread-safe and their callbacks are delivered on the main run
         // loop, so driving them from elsewhere is API misuse rather than a data race this module can
-        // lock its way out of. The likely author is a #2407 test — MDNSServiceDiscoverer's own KDoc
+        // lock its way out of. The likely author is a test — MDNSServiceDiscoverer's own KDoc
         // records that Dispatchers.Main deadlocks under runTest on K/N, which pushes exactly that
         // person toward exactly this mistake. Loud here beats subtle later.
         check(NSThread.isMainThread()) {
             "NetServiceBonjourBrowser must be driven from the main run loop, but browse() ran on " +
                 "${NSThread.currentThread}. MDNSServiceDiscoverer's public constructor pairs this " +
-                "browser with Dispatchers.Main; the internal constructor's browseContext exists for " +
-                "tests, which must supply a fake browser rather than this one."
+                "browser with Dispatchers.Main; a test using the internal constructor must stay on " +
+                "the main thread or supply a fake browser."
         }
         val delegate = ServiceDelegate(sink)
-        val browser = NSNetServiceBrowser()
+        val browser = newBrowser()
         browser.setDelegate(delegate)
         browser.scheduleInRunLoop(NSRunLoop.mainRunLoop(), forMode = NSRunLoopCommonModes)
         browser.searchForServicesOfType(serviceType, inDomain = "local.")
@@ -177,10 +181,9 @@ internal object NetServiceBonjourBrowser : BonjourBrowser {
  * delegate and no resolution is still in flight — so nothing can call back into it after it becomes
  * collectable.
  *
- * No conformance test here can show any of this: those drive a fake browser, so the real delegate is
- * never constructed. The reachability half rests on Kotlin/Native's interop rules rather than on a
- * green suite; the detach half is pinned directly by `BonjourServiceDetachTest`, which drives this
- * delegate with synthetic services.
+ * The reachability half rests on Kotlin/Native's interop rules rather than on a green suite: no test
+ * can force the collection. The detach half is pinned by `BonjourServiceDetachTest`, which drives
+ * the delegate with synthetic services, and by `NetServiceBonjourBrowserTest`, which stops a session.
  */
 private class NetServiceBrowseSession(
     private val browser: NSNetServiceBrowser,

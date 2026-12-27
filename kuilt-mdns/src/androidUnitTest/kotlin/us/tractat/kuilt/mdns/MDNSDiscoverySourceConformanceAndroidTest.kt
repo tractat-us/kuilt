@@ -42,8 +42,9 @@ private const val ARRIVING_HOST = "192.168.9.9"
  * production is the only way an Android unit test reaches this code at all — see [NsdBrowser].
  *
  * **What this harness cannot see.** [NsdManagerBrowser]'s queue and retry lifecycle are exercised
- * separately by [NsdManagerBrowserTest] through [NsdPlatform]. Neither harness drives the Android
- * framework itself; listener wiring and the platform's contention scope still need device coverage.
+ * separately by [NsdManagerBrowserTest] through [NsdPlatform], and the listener wiring by
+ * [AndroidNsdPlatformTest] over a shadowed `NsdManager`. None of them drives Android's NSD stack; the
+ * platform's contention scope still needs device coverage.
  *
  * The fake delivers every callback synchronously on the calling thread, so the suite keeps its
  * **virtual** [awaitBudget].
