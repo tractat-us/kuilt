@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -236,9 +237,10 @@ private val seamMonotonicMillis: () -> Long = kotlin.time.TimeSource.Monotonic.m
  * [SeamState.Weaving] and resets [peers] to `{selfId}`, keeping [incoming] open and waiting for a peer
  * to (re)connect (`NwLoom` redials — #1513). `SeamState` blesses `Woven → Weaving` as the recoverable
  * "re-forming" transition; a later peer add flips it back to [SeamState.Woven] via [addRemotePeer].
- * [SeamState.Torn] latches on ONLY three paths — an explicit consumer [close], the initial
- * `NwLoom.weave` timeout (which routes through [close] as [CloseReason.Unreachable]), and the byte stream
- * itself failing (`onBytesPumpFailure`, [CloseReason.Error]); it is never a consequence of peer loss.
+ * [SeamState.Torn] latches on ONLY four paths — an explicit consumer [close], the initial
+ * `NwLoom.weave` timeout (which routes through [close] as [CloseReason.Unreachable]), the byte stream
+ * itself failing (`onBytesPumpFailure`, [CloseReason.Error]), and the delivery buffer refusing a frame
+ * (`onDeliveryFailure`, [CloseReason.Error]); it is never a consequence of peer loss.
  *
  * ## The wedge watchdog — diagnostics for a formation that fails SILENTLY (#2420)
  * This fabric's characteristic failure is silence: a seam that has resolved a peer and cannot move a byte
@@ -1145,8 +1147,7 @@ internal class NwSeam(
      * The stream's own failure costs it its hearing for good. An item's failure means [receiveChunk] could not
      * even evict the link it failed on, so that link may be live with its framer out of step, and carrying on
      * would read the next chunk's bytes as a length prefix. A seam that is deaf or misparsing and not `Torn` is
-     * the one state nothing above it can see, so it tears, carrying the cause. That is the third and last way
-     * this seam reaches [SeamState.Torn], and like the other two it goes through [close].
+     * the one state nothing above it can see, so it tears, carrying the cause ([tearCarrying]).
      *
      * The tear sits in a `finally` because [pumpIn] reads a throw from here as `CONTINUE`: a logger that throws
      * must not be what keeps a broken pump running.
@@ -1160,18 +1161,23 @@ internal class NwSeam(
                     log.error(cause) { "nw.seam.bytes.stream-failed self=${selfId.value} peers=${peers.value.map { it.value }} → tearing" }
             }
         } finally {
-            // `close` cancels `scope`, which is what this coroutine runs on, and has work to do after that.
-            scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                withContext(NonCancellable) {
-                    try {
-                        close(CloseReason.Error(cause))
-                    } catch (closeFailure: Throwable) {
-                        log.debug { "nw.seam.bytes.tear-failed self=${selfId.value}: $closeFailure" }
-                    }
+            tearCarrying(cause)
+        }
+        return PumpVerdict.STOP
+    }
+
+    /** Closes this seam from one of its own pumps, whose [cause] leaves it unable to hear or to deliver. */
+    private fun tearCarrying(cause: Throwable) {
+        // `close` cancels `scope`, which is what this coroutine runs on, and has work to do after that.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                try {
+                    close(CloseReason.Error(cause))
+                } catch (closeFailure: Throwable) {
+                    log.debug { "nw.seam.tear-failed self=${selfId.value}: $closeFailure" }
                 }
             }
         }
-        return PumpVerdict.STOP
     }
 
     /**
@@ -1241,10 +1247,25 @@ internal class NwSeam(
      * loop; a [Spool.deliver] suspended on a full-and-closing spool unwinds on cancellation (or the spool's
      * own [Spool.deliver] drop when [Spool.close] races it).
      */
-    private suspend fun deliveryDrainLoop() {
-        for (swatch in deliveryStage) {
-            spool.deliver(swatch)
+    private fun deliveryDrainLoop(): Job = deliveryStage.receiveAsFlow().pumpIn(
+        scope = scope,
+        onFailure = ::onDeliveryFailure,
+        name = "nw-seam-delivery[${selfId.value}]",
+        start = CoroutineStart.UNDISPATCHED,
+    ) { swatch -> spool.deliver(swatch) }
+
+    /**
+     * What a refused delivery costs: the seam (#2817). Under `Overflow.FAIL` a full [spool] refuses the frame, and
+     * going on past it would leave a hole in [incoming] that nothing reports. So the seam tears with the refusal as
+     * its cause, as a seam over one link does. What the [spool] already held can still be read.
+     */
+    private fun onDeliveryFailure(failure: PumpFailure, cause: Throwable): PumpVerdict {
+        try {
+            log.error(cause) { "nw.seam.delivery-failed half=$failure self=${selfId.value} peers=${peers.value.map { it.value }} → tearing" }
+        } finally {
+            tearCarrying(cause)
         }
+        return PumpVerdict.STOP
     }
 
     /**
@@ -3067,8 +3088,8 @@ internal class NwSeam(
      * Terminal teardown, latched exactly once via [closed]. Publishes [SeamState.Torn], completes
      * [incoming] by closing the [spool], and cancels [scope] (stopping all collectors). Returns `false`
      * if teardown already ran. Since #1513 its ONLY caller is [close] — an explicit consumer close, the
-     * `NwLoom.weave` timeout (which routes through [close] as [CloseReason.Unreachable]), or a failed byte
-     * stream. Peer loss no longer tears (it re-forms to [SeamState.Weaving] via [evictPeerLocked]).
+     * `NwLoom.weave` timeout (which routes through [close] as [CloseReason.Unreachable]), a failed byte
+     * stream, or a refused delivery. Peer loss no longer tears (it re-forms to [SeamState.Weaving] via [evictPeerLocked]).
      *
      * The terminal [NwMembership.Torn] write is taken UNDER [lock] so it serializes against the locked
      * live writer ([publishLiveLocked], which carries [evictPeerLocked]'s `Woven → Weaving` and
@@ -3154,7 +3175,7 @@ internal class NwSeam(
         // The single dedicated reader draining [deliveryStage] into the [spool] (#1415). Cancelled with
         // [scope] at teardown. It is the ONLY caller of [Spool.deliver], so the (possibly-suspending)
         // delivery backpressure lives here, off the shared demux loop.
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { deliveryDrainLoop() }
+        deliveryDrainLoop()
         // #1541: fold the live network-path state into [capability]. Mirrors the other collectors —
         // UNDISPATCHED so it subscribes (and reads the current path value) synchronously at construction,
         // and cancelled with [scope] on [close]/[latchTorn].
