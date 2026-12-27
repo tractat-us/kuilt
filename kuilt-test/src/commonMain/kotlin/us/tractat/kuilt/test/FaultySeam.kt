@@ -182,6 +182,7 @@ public class FaultySeam(
      * or be holding one in a reorder window.
      */
     override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
 
     override suspend fun flush(timeout: Duration): FlushOutcome =
         delegate.flush(timeout).takeUnless { it == FlushOutcome.Drained } ?: FlushOutcome.Unsupported

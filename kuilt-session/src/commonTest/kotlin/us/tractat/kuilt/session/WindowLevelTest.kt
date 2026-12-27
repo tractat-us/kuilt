@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -32,6 +33,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -913,6 +915,8 @@ class WindowLevelTest {
         val clientId = PeerId("client")
         var seed = 1
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 val (serverConn, clientConn) = connectionPair()
                 source.offer(serverConn)

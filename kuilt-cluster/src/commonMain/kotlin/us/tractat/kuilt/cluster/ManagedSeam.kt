@@ -13,11 +13,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.time.Duration
 
@@ -90,6 +92,10 @@ internal class ManagedSeam(
 
     override val relaysBroadcasts: Boolean get() = lock.withLock { current }?.relaysBroadcasts ?: false
 
+    // Follows the backing seam under [lock], as [peers] does.
+    private val _capability = MutableStateFlow(NO_LINK)
+    override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
+
     private val _incoming: MutableSharedFlow<Swatch> =
         MutableSharedFlow(extraBufferCapacity = Int.MAX_VALUE)
     override val incoming: Flow<Swatch> = _incoming
@@ -139,6 +145,7 @@ internal class ManagedSeam(
         lock.withLock {
             current = newSeam
             _peers.value = reattributed(newSeam.peers.value, newSeam.selfId)
+            _capability.value = newSeam.capability.value
         }
         startRelay(newSeam)
     }
@@ -173,6 +180,13 @@ internal class ManagedSeam(
         }
     }
 
+    /** Only while [seam] is still the backing seam, for the reason [publishRoster] gives. */
+    private fun publishCapability(seam: Seam, capability: TransportCapability) {
+        lock.withLock {
+            if (current === seam) _capability.value = capability
+        }
+    }
+
     /**
      * The roster this seam publishes for a backing seam: that seam's **remotes**, under **this**
      * seam's identity.
@@ -202,6 +216,7 @@ internal class ManagedSeam(
             // Re-attributed on every emission, not only at swap — the backing roster
             // moves as peers come and go, and each move is a fresh chance to drop selfId.
             launch { seam.peers.collect { publishRoster(seam, it) } }
+            launch { seam.capability.collect { publishCapability(seam, it) } }
             runCatchingCancellable {
                 seam.incoming.collect { _incoming.emit(it) }
             }.onFailure { log.debug { "managed-seam: $selfId relay ended: ${it.message}" } }
@@ -231,10 +246,15 @@ internal class ManagedSeam(
             val s = current
             current = null
             _peers.value = setOf(selfId)
+            _capability.value = NO_LINK
             s
         }
         // Still cancelled, to stop the pump rather than to order the write.
         relayJob.value?.cancel()
         runCatchingCancellable { seam?.close(reason) }
+    }
+
+    private companion object {
+        val NO_LINK = TransportCapability(emptySet(), FabricAvailability.Unknown("no link yet"))
     }
 }

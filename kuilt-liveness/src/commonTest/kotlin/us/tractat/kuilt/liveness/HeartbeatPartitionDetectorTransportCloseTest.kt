@@ -19,7 +19,9 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration
@@ -40,6 +42,7 @@ class HeartbeatPartitionDetectorTransportCloseTest {
         private val target: PeerId,
     ) : Seam {
         private val _peers = MutableStateFlow(setOf(selfId, target))
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val state: StateFlow<SeamState> = _state.asStateFlow()

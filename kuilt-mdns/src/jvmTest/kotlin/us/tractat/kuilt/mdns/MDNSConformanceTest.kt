@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.Tag
 import kotlin.test.AfterTest
@@ -334,6 +335,8 @@ class MDNSConformanceTest : SeamConformanceSuite() {
      * in [openSeams] so [tearDown] can close it gracefully.
      */
     private inner class TrackingLoom(private val delegate: Loom) : Loom {
+        override fun capability(): TransportCapability = delegate.capability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             delegate.weave(rendezvous)
                 .also { openSeams += it }

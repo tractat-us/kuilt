@@ -195,12 +195,11 @@ public class MuxClientLoom(
      * link — not which medium carries it, nor whether that medium is usable on this runtime — so the
      * base's capability *is* this loom's capability, in both halves.
      *
-     * Inheriting [Loom]'s default would be strictly worse than an un-established guess: it would
-     * discard a verdict already established one layer down. A base that knows its dylib will not
+     * An answer of this loom's own would discard a verdict already established one layer down. A base that knows its dylib will not
      * load reports [FabricAvailability.Unavailable], and wrapping it must not launder that into a
      * confident `Available`. The [TransportCapability.roles] half matters just as much — it is read
      * pre-weave by `CompositeLoom.weave` and `CompositeSeam.attachDesiredPly` and captured onto the
-     * ply for the composite's role rollup, so a muxed ply defaulting to `emptySet()` silently
+     * ply for the composite's role rollup, so a muxed ply that says `emptySet()` silently
      * under-reports what the composite can do (#1936).
      *
      * Deliberately **not** generation-aware: [Loom.capability] is the pre-connect surface, answered
@@ -346,6 +345,9 @@ public class MuxClientLoom(
         override val maxPayloadBytes: Int? get() = current().maxPayloadBytes
 
         override val relaysBroadcasts: Boolean get() = current().relaysBroadcasts
+
+        /** The current generation's, following a heal as [state] does. */
+        override val capability: StateFlow<TransportCapability> = FollowingStateFlow { it.capability }
 
         /**
          * Binds to the current generation **at collection start** and completes when *that*

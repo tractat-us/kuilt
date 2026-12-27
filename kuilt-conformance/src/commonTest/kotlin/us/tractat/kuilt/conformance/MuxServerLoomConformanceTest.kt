@@ -13,12 +13,14 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.FrameLimit
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 
@@ -260,11 +262,15 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
         private set
 
     val serverLoom: Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             server().weave(rendezvous).also { hosted[rendezvousName(rendezvous)] = it }
     }
 
     val clientLoom: Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val scope = requireNotNull(testScope) {
                 "RoomHubLoomPair.weave needs a TestScope — use newLoomPair(testScope)"
@@ -278,6 +284,8 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
             // A MuxClientLoom over this one link, as a real client of the hub is: its mux reads the
             // id a room hosted as a chosen id presents as, which a plain NamedMux does not.
             val link = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam =
                     dial(clientId, dispatcherOf(scope)).also { clientBase = it }
             }

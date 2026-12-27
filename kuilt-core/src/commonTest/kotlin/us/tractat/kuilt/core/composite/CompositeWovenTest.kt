@@ -19,8 +19,10 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -175,6 +177,8 @@ class CompositeWovenTest {
     }
 
     private class OneSeamLoom(private val seam: Seam) : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
     }
 

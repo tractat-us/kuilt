@@ -2,6 +2,9 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1150,6 +1153,7 @@ class ProvenRestoreConcurrencyTest {
         private val ticks = AtomicLong(1_000_000)
 
         private val seam = object : Seam {
+            override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
             override val selfId = joiner
             override val peers = MutableStateFlow(setOf(joiner, host))
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)
@@ -1340,6 +1344,7 @@ class ProvenRestoreConcurrencyTest {
         private val ticks = AtomicLong(1_000_000)
 
         private val seam = object : Seam {
+            override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
             override val selfId = host
             override val peers = this@Rig.peers
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)

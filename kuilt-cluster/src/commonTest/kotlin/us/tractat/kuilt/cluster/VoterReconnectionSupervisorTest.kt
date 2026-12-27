@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Mesh
@@ -31,6 +32,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
 import us.tractat.kuilt.test.fabric.testLinkTraits
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -322,6 +324,7 @@ private class FakeMesh(
     private val addLinkFails: Boolean = false,
 ) : Mesh {
     private val _peers = MutableStateFlow(initialPeers + selfId)
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     private val _addLinkCount = atomic(0)

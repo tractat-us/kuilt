@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -24,6 +25,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -121,6 +123,8 @@ class LoomRoomHostTest {
 
     /** A [Loom] that hands out one prepared [Seam], however it is woven. */
     private class SoleSeamLoom(private val seam: Seam) : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam = seam
     }
 

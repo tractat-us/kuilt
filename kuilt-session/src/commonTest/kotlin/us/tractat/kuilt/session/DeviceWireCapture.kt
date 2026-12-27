@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -75,6 +76,8 @@ internal fun maskRandomBytes(runs: List<List<String>>): List<String> {
 
 /** A [Loom] whose seams record every payload they send into [frames], labelled by rendezvous. */
 private class RecordingLoom(private val inner: Loom, private val frames: MutableList<String>) : Loom {
+    override fun capability(): TransportCapability = inner.capability()
+
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val role = if (rendezvous is Rendezvous.New) "host" else "joiner"
         return RecordingSeam(inner.weave(rendezvous), role, frames)

@@ -40,6 +40,8 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.internal.StaticUnknownCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -858,6 +860,7 @@ private class MeshSeam(
 
     private val _peers = MutableStateFlow(setOf(selfId))
     override val relaysBroadcasts: Boolean get() = false
+    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */

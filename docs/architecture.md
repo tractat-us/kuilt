@@ -317,10 +317,10 @@ the type system won't catch:
   dylib, so a consumer really does hold a `Loom`
   there, and it answers `Unavailable`. `Unavailable(reason)` is likewise for a
   runtime capability that's missing *now* (Play Services absent on an AOSP build).
-- **`Unknown` is the `Loom` default, and a host must not filter it out.** A loom
-  that has established nothing reports `Unknown(reason)` rather than a confident
-  `Available` (#1746) — the same floor `Seam.capability` took in #1712, on the
-  surface a consuming app turns into pre-connect guidance. So compose with
+- **`Unknown` is an answer, and a host must not filter it out.** Neither `Loom.capability()`
+  nor `Seam.capability` has a default. A loom or seam that has established nothing says
+  `Unknown(reason)` and never a confident `Available` (#1712, #1746). A loom's answer is what
+  an app turns into pre-connect guidance. So compose with
   `looms.filterNot { it.availability() is Unavailable }`, not
   `filter { it is Available }`: the latter now silently drops every fabric that
   is merely unproven. `CompositeLoom`'s own fold takes the same line — any ply

@@ -65,7 +65,7 @@ internal fun WebSocketSeam(
 
 /**
  * The [identified] 2-peer seam with one member replaced: a live [capability] driven by a platform
- * connectivity observer instead of the roleless `Unknown` interface default (#1725).
+ * connectivity observer instead of the `Unknown` a bare link says (#1725).
  *
  * Delegation rather than a hand-written forwarder so that a member added to [Seam] later is carried
  * through automatically and cannot be silently dropped here.

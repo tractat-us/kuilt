@@ -29,6 +29,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.runConcurrencyStress
+import us.tractat.kuilt.test.testCapability
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
@@ -112,6 +113,8 @@ class CompositeRestartConcurrencyTest {
         fun cut() = carrying.cancel()
 
         fun loom(side: Int): Loom = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = End(side)
         }
 

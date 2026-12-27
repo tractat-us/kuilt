@@ -2,6 +2,9 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -182,6 +185,7 @@ class PausedFanOutOrderConcurrencyTest {
         private val challenges = listOf(BYSTANDER, MEMBER, LATECOMER).associateWith { Channel<AdmitMessage.Challenge>(Channel.UNLIMITED) }
         val policy = HoldPolicy()
         private val seam = object : Seam {
+            override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
             override val selfId = HOST
             override val peers = this@Rig.peers
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)

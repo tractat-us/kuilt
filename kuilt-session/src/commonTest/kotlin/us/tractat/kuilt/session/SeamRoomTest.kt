@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -25,6 +26,7 @@ import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -425,6 +427,8 @@ class SeamRoomTest {
 
 /** Test stub: [Loom] that always throws the given [error] from [weave]. */
 private class FailingLoom(private val error: Throwable) : Loom {
+    override fun capability(): TransportCapability = testCapability()
+
     override suspend fun weave(rendezvous: Rendezvous): Seam = throw error
 }
 

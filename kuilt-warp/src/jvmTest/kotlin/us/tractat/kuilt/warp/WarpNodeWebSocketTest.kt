@@ -9,6 +9,8 @@ package us.tractat.kuilt.warp
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.time.Duration
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.engine.EmbeddedServer
@@ -671,6 +673,7 @@ class WarpNodeWebSocketTest {
         private val seen = mutableSetOf<Pair<PeerId, Long>>() // dedup key: (sender, sequence)
 
         private val spool = Spool<Swatch>(DeliveryPolicy.Reliable)
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val incoming: Flow<Swatch> = spool.incoming
 
         private val _peers = MutableStateFlow<Set<PeerId>>(emptySet())

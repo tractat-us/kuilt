@@ -399,8 +399,8 @@ class MyFabricLoom : Loom {
         is Rendezvous.Existing -> TODO("join")
     }
     // Override capability(), never availability() — the latter is derived from it.
-    // The default is a roleless Unknown, so a fabric that has checked nothing says
-    // so rather than claiming Available on the surface an app turns into guidance.
+    // A fabric that has checked nothing says Unknown, with the reason, and never Available:
+    // an app turns this into guidance for the person holding the device.
     override fun capability(): TransportCapability = TransportCapability(
         roles = setOf(TransportRole.Data),
         availability =

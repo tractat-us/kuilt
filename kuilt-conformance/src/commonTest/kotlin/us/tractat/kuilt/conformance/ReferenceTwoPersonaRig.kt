@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.Grant
@@ -37,6 +38,7 @@ import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -226,6 +228,8 @@ private const val ROOM_TWO = "two-personas-two"
 
 /** The loom in [rooms] whose room a rendezvous names, for the device that joins both. */
 private class ByRoom(private val rooms: Map<String, Loom>) : Loom {
+    override fun capability(): TransportCapability = testCapability()
+
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val name = sessionNameOf(rendezvous)
         return checkNotNull(rooms[name]) { "rig: no room named $name" }.weave(rendezvous)
@@ -264,6 +268,8 @@ private class Link(
     private val weaves = atomic(0)
 
     private val base = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             check(!down.value) { "the reference two-persona rig holds this link down" }
             val id = checkNotNull(rendezvous.selfId) { "rig: every joiner room here presents an id of its own" }

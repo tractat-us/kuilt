@@ -12,7 +12,9 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.tieredSeam
+import us.tractat.kuilt.test.testCapability
 
 /**
  * Verifies the `TieredSeam` produced by [tieredSeam] satisfies the shared [SeamConformanceSuite].
@@ -167,6 +169,8 @@ internal class TieredLoomPair(private val testScope: TestScope?) {
     private val hostWoven = CompletableDeferred<Unit>()
 
     val hostLoom: Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val scope = pumpScope()
             // FIRST weave on each loom ⇒ both mint `peer-1` ⇒ the two tiers are the same node.
@@ -186,6 +190,8 @@ internal class TieredLoomPair(private val testScope: TestScope?) {
     }
 
     val joinerLoom: Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             hostWoven.await()
             return roomLoom.weave(rendezvous)

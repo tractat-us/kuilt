@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -25,6 +26,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -48,6 +50,8 @@ class ElectionPriorityTest {
         // `electLobby` weaves `New` on every peer, which a flat InMemoryLoom refuses twice, so every
         // lobby after the first weaves `Existing` in its place.
         val joinsExisting = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = loom.weave(Rendezvous.Existing(InMemoryTag("g")))
         }
         return priorities.mapIndexed { i, priority ->
@@ -287,6 +291,8 @@ class ElectionPriorityTest {
     fun negativePriorityIsRefused() = runTest {
         var weaves = 0
         val loom = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 weaves++
                 return InMemoryLoom().weave(rendezvous)
@@ -302,6 +308,8 @@ class ElectionPriorityTest {
     fun samplesElectThePeerThatAskedToHost() = runTest {
         val loom = InMemoryLoom()
         val joinsExisting = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = loom.weave(Rendezvous.Existing(InMemoryTag("table-7")))
         }
         fun factory(weaving: Loom, device: Int) =

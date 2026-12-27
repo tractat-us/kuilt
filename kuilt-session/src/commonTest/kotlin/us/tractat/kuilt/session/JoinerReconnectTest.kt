@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -41,6 +42,7 @@ import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -112,6 +114,8 @@ class JoinerReconnectTest {
             val clientId = PeerId("client")
             var seed = 1
             val base = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
@@ -192,6 +196,8 @@ class JoinerReconnectTest {
             var seed = 1
             // Base weaves once (admit) then fails every re-weave — the window can never heal.
             val base = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     if (seed > 1) throw RuntimeException("base weave fails on reconnect")
                     val (serverConn, clientConn) = connectionPair()
@@ -273,6 +279,8 @@ class JoinerReconnectTest {
             val clientId = PeerId("client")
             var seed = 1
             val base = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
@@ -690,6 +698,8 @@ class JoinerReconnectTest {
         val clientId = PeerId("client")
         var seed = 1
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 val (serverConn, clientConn) = connectionPair()
                 source.offer(serverConn)

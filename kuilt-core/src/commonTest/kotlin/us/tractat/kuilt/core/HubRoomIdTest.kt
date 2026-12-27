@@ -13,6 +13,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -68,6 +69,8 @@ class HubRoomIdTest {
     private fun TestScope.resumableClient(dial: () -> Hub): MuxClientLoom {
         var seed = 20L
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = dial().link(ADA, seed++)
         }
         return MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope) { rv ->

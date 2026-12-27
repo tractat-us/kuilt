@@ -209,13 +209,11 @@ public interface Seam {
      * whether it is usable right now. Updates as radios, permissions, and network
      * paths change.
      *
-     * Default: a roleless [FabricAvailability.Unknown] floor — a fabric with no live path
-     * observer reports "cannot tell", never a confident `Available`. Fabrics with real OS
-     * observers override this to make it reactive; a fabric that does so declares
-     * `reportsLiveCapability = true` in its `SeamCapabilities`.
+     * A fabric that watches its path keeps this current, and declares `reportsLiveCapability = true`
+     * in its `SeamCapabilities`. One that does not watch it says [FabricAvailability.Unknown], and
+     * never a confident `Available`. A seam over another seam gives the answer of the one it wraps.
      */
     public val capability: StateFlow<TransportCapability>
-        get() = us.tractat.kuilt.core.internal.StaticUnknownCapability
 
     /**
      * Whether a [broadcast] can reach a peer that [sendTo] cannot, because other peers pass it on.

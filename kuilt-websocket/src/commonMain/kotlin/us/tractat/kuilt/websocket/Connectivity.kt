@@ -63,7 +63,7 @@ public interface ConnectivityObserver {
 
 /**
  * The no-observer [ConnectivityObserver]: publishes `null` forever, so a seam built on it reports
- * the roleless-availability [FabricAvailability.Unknown] floor and never a fabricated verdict.
+ * [FabricAvailability.Unknown] and never a fabricated verdict.
  *
  * This is the **default** on every loom, so wiring nothing changes nothing — it is the identity
  * element of this feature, not a tuning knob that suppresses a working observer.

@@ -15,7 +15,9 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -149,6 +151,7 @@ class GossipPayloadBudgetTest {
  * value and every arm above would pass vacuously.
  */
 private class BudgetedSeam(initial: Int?) : Seam {
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val selfId: PeerId = PeerId("gossip-base")
     override val maxPayloadBytes: Int? = initial
     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))

@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
@@ -355,6 +356,7 @@ internal class PerPeerSeam(
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val relaysBroadcasts: Boolean get() = delegate.relaysBroadcasts
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
 
     /**
      * The delegate's budget, verbatim (#2058). This view re-filters an existing fan-out and both its

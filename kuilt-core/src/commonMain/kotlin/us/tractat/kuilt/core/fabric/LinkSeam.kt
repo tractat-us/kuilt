@@ -29,7 +29,9 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushWithin
+import us.tractat.kuilt.core.internal.StaticUnknownCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
@@ -102,6 +104,7 @@ internal class LinkSeam(
 
     private val _peers = MutableStateFlow(setOf(selfId, remoteId))
     override val relaysBroadcasts: Boolean get() = false
+    override val capability: StateFlow<TransportCapability> get() = StaticUnknownCapability
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     private val stateGate = SeamStateGate(SeamState.Woven)

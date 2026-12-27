@@ -11,7 +11,7 @@ import us.tractat.kuilt.core.TransportCapability
  * Stands in for a fabric that has *established* its verdict — a desktop JVM fabric reporting
  * [us.tractat.kuilt.core.FabricAvailability.Unavailable] because its native library will not load
  * — so a decorator wrapping it can be pinned to forwarding that verdict rather than substituting
- * [Loom]'s confident roleless default (#1936).
+ * one of its own (#1936).
  *
  * [weaveCount] pins the other half: [Loom.capability] is a **pre-connect** surface, read by
  * `CompositeLoom.weave` and `CompositeSeam.attachDesiredPly` *before* the delegate is woven, so a

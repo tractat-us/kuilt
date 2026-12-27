@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -40,6 +41,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.game.AuthoritySeating
@@ -65,6 +67,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
@@ -636,6 +639,8 @@ class FederatedGamePerRoomE2ETest {
         /** A client [Loom] wired to THIS server over one fresh in-memory connection. */
         fun clientLoom(peerId: PeerId, random: Random): Loom {
             val base = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
@@ -755,6 +760,8 @@ class FederatedGamePerRoomE2ETest {
         val loom = if (tap == null) fabric.clientLoom(playerId, Random(seed)) else {
             val inner = fabric.clientLoom(playerId, Random(seed))
             object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam = TappingSeam(inner.weave(rendezvous), tap)
             }
         }
@@ -843,6 +850,7 @@ private class TappingSeam(
     private val delegate: Seam,
     private val tap: MutableList<Swatch>,
 ) : Seam {
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
     override val peers get() = delegate.peers
     override val state get() = delegate.state

@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
+import us.tractat.kuilt.core.internal.FoldedStateFlow
+import us.tractat.kuilt.core.internal.best
 import kotlin.time.Duration
 
 /**
@@ -157,6 +159,18 @@ internal class TieredSeam(
         get() = listOfNotNull(localTier.maxPayloadBytes, peerTier.maxPayloadBytes).minOrNull()
 
     override val relaysBroadcasts: Boolean get() = localTier.relaysBroadcasts || peerTier.relaysBroadcasts
+
+    /** Both tiers' roles, and the better of what they say about being usable: one good path is enough. */
+    override val capability: StateFlow<TransportCapability> =
+        FoldedStateFlow(localTier.capability, peerTier.capability) { local, peer ->
+            TransportCapability(
+                roles = local.roles + peer.roles,
+                availability = listOf(local.availability, peer.availability).best(
+                    unknown = "neither tier says it is available, and one cannot tell",
+                    none = "neither tier is available",
+                ),
+            )
+        }
 
     // Merged inbound. This seam is the SOLE collector of both tiers' incoming; the merged stream
     // is itself single-collection (Spool). Closed when both tiers' incoming complete (below).

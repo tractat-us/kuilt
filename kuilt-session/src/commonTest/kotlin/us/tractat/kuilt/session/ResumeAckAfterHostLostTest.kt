@@ -3,6 +3,7 @@
 package us.tractat.kuilt.session
 
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import kotlinx.coroutines.CompletableDeferred
@@ -40,6 +41,7 @@ import us.tractat.kuilt.session.partition.JoinerOutcome
 import us.tractat.kuilt.session.partition.ResumeResult
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -742,6 +744,7 @@ private class ScriptedSeam(
 ) : Seam {
     private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
     var onStateCollectionEnded: (cancelled: Boolean) -> Unit = {}
+    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val state: StateFlow<SeamState> = EndHookedStateFlow(_state.asStateFlow()) { onStateCollectionEnded(it) }
     private val _peers = MutableStateFlow(setOf(selfId, hostId))
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()

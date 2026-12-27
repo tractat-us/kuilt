@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertIs
 import kotlin.time.Duration
@@ -46,6 +47,7 @@ class TieredSeamCloseTornConcurrencyTest {
     /** A seam whose `state` (and `peers`) the test drives directly, to churn the tiered rollup. */
     private class ControllableSeam(override val selfId: PeerId) : Seam {
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
+        override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val state: StateFlow<SeamState> get() = _state
         override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
 

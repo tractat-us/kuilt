@@ -223,8 +223,8 @@ class LocalFabricTest {
         }
 
     /**
-     * The floor case, and the one every fabric but `nw` reports today: a seam that never overrides
-     * [Seam.capability] inherits a roleless [FabricAvailability.Unknown], so the room's level is
+     * The floor case, and the one every fabric but `nw` reports today: a seam that watches no path
+     * says [FabricAvailability.Unknown], so the room's level is
      * `Unknown` and no edge is ever minted. "kuilt cannot tell" must stay visible as itself rather
      * than being coerced into either answer.
      */

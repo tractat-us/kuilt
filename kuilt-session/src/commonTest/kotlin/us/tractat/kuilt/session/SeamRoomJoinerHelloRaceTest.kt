@@ -16,10 +16,12 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -54,6 +56,7 @@ class SeamRoomJoinerHelloRaceTest {
 
             val fakeSeam =
                 object : Seam {
+                    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
                     override val selfId: PeerId = selfPeer
                     override val peers: StateFlow<Set<PeerId>> =
                         MutableStateFlow(setOf(selfPeer)).asStateFlow()

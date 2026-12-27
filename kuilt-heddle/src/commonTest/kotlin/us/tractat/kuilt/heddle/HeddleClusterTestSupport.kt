@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.math.plusOrNull
@@ -452,6 +453,7 @@ internal suspend fun TestScope.governedCluster(
 /** A togglable seam wrapper: when disconnected, incoming is filtered out and sends are dropped. */
 internal class GatedSeam(private val delegate: Seam) : Seam {
     val connected = MutableStateFlow(true)
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
@@ -469,6 +471,7 @@ internal class GatedSeam(private val delegate: Seam) : Seam {
 
 /** A seam wrapper that delivers every frame twice, in and out — a duplicating fabric (§10.7). */
 internal class DuplicatingSeam(private val delegate: Seam) : Seam {
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state

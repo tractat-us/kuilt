@@ -27,6 +27,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_STALL_BOUND
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -41,6 +42,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -382,6 +384,8 @@ class LeaveAlwaysFinishesTest {
             private set
 
         private val link = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 val (hubEnd, clientEnd) = connectionPair()
                 source.offer(hubEnd)
@@ -407,6 +411,8 @@ class LeaveAlwaysFinishesTest {
         }
 
         private val channels = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = Channel(mux.weave(rendezvous)).also { channel = it }
         }
 

@@ -1268,14 +1268,13 @@ public abstract class SeamConformanceSuite {
 
     // ── (6b) live capability is honest about whether it is observed ─────────
     //
-    // **Both ends are checked (#2601).** `Seam.capability`'s default is a roleless `Unknown` floor
-    // that an implementation overrides only when it has a real OS path observer — so "does this
-    // seam have an observer?" is a per-implementation fact, and a role-split fabric answers it
+    // **Both ends are checked (#2601).** A seam says `Unknown` unless it has a real OS path
+    // observer to answer from — so "does this seam have an observer?" is a per-implementation fact, and a role-split fabric answers it
     // twice. A joiner fabricating a confident `Available` it cannot have is a lie told to the
     // device that has to decide whether to keep retrying; the host's honesty says nothing about it.
     //
     // **Where the joiner arm can fail.** Nothing in a fixture supplies `capability` — it is the
-    // seam's own property, defaulted by the interface. This is among the least fixture-dependent
+    // seam's own property. This is among the least fixture-dependent
     // rows in the suite. The `reportsLiveCapability = true` branch is the weaker of the two here,
     // for the reason its own comment gives: the await IS the assertion, so a joiner whose observer
     // never fires hangs rather than reds, and only `NwLoopbackConformanceTest` reaches that branch

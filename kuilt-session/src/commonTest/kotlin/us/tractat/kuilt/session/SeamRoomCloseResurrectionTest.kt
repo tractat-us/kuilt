@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -30,6 +31,7 @@ import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -77,6 +79,7 @@ class SeamRoomCloseResurrectionTest {
             val challenges = mutableMapOf<PeerId, AdmitMessage.Challenge>()
             val fakeSeam =
                 object : Seam {
+                    override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
                     override val selfId: PeerId = hostId
                     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(hostId)).asStateFlow()
                     override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()

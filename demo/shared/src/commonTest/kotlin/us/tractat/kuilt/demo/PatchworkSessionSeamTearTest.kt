@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
@@ -114,6 +115,8 @@ class PatchworkSessionSeamTearTest {
  */
 private class TearableLoom(private val delegate: Loom) : Loom {
     private val seams = mutableListOf<TearableSeam>()
+
+    override fun capability(): TransportCapability = delegate.capability()
 
     override suspend fun weave(rendezvous: Rendezvous): Seam =
         TearableSeam(delegate.weave(rendezvous)).also { seams += it }

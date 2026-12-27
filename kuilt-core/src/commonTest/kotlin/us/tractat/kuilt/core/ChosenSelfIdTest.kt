@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -125,6 +126,8 @@ class ChosenSelfIdTest {
     /** A loom that records every rendezvous it weaves, then weaves it on a fresh in-memory mesh of its own. */
     private class RecordingLoom : Loom {
         val woven = mutableListOf<Rendezvous>()
+
+        override fun capability(): TransportCapability = testCapability()
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             woven += rendezvous

@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
@@ -30,6 +31,7 @@ import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -241,6 +243,8 @@ class PersonaInstanceTest {
     fun twoTabsElectALobbyAsTwoIds() = runTest {
         val loom = InMemoryLoom()
         val joinsExisting = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam = loom.weave(Rendezvous.Existing(InMemoryTag(ROOM), rendezvous.selfId))
         }
         val store = fakeKeyStore(9)
@@ -299,6 +303,8 @@ class PersonaInstanceTest {
         var seed = 1L
         fun tab(scope: CoroutineScope): Pair<MuxClientLoom, SeamRoomFactory> {
             val base = object : Loom {
+                override fun capability(): TransportCapability = testCapability()
+
                 override suspend fun weave(rendezvous: Rendezvous): Seam = fabric.clientSeam(rendezvous.selfId ?: PeerId("tab"), Random(seed++))
             }
             val mux = MuxClientLoom(base, Rendezvous.New(Pattern("base")), scope) { rv ->

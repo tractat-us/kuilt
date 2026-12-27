@@ -31,6 +31,7 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.identity.RevocationList
@@ -44,6 +45,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -278,6 +280,8 @@ class DrainingGenerationReconnectTest {
         var firstLink: Pair<Connection, Connection>? = null
         var latestLink: Pair<Connection, Connection>? = null
         val base = object : Loom {
+            override fun capability(): TransportCapability = testCapability()
+
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 dials++
                 val (serverConn, clientConn) = connectionPair()
@@ -369,6 +373,7 @@ private class DrainingSeam(
         delegate.state.value.let { if (it is SeamState.Torn) _state.value = it }
     }
 
+    override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
     override val state: StateFlow<SeamState> = _state.asStateFlow()

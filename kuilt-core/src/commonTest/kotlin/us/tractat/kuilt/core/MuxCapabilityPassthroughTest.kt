@@ -25,7 +25,7 @@ import kotlin.time.Duration
 
 /**
  * Both public muxers share one `MuxBase.ChannelView`, so both must mirror their base's
- * [Seam.capability]. A view that inherits the interface default reports a roleless
+ * [Seam.capability]. A view with an answer of its own could report
  * [FabricAvailability.Unknown] even when the base has a real OS path observer answering
  * confidently — discarding a verdict already established one layer down.
  *
@@ -110,7 +110,7 @@ class MuxCapabilityPassthroughTest {
 /**
  * A base [Seam] whose [capability] the test drives. Deliberately local rather than
  * `us.tractat.kuilt.test.FakeSeam`: the point of the fixture is a capability that moves, and the
- * shared fake inherits the static floor.
+ * shared fake's never does.
  */
 private class CapabilityReportingSeam(initial: TransportCapability) : Seam {
     private val _capability = MutableStateFlow(initial)

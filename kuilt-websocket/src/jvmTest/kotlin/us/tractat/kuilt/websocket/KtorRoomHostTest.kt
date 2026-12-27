@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
@@ -46,6 +47,7 @@ import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.closingAll
+import us.tractat.kuilt.test.testCapability
 import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.random.Random
 import kotlin.test.Test
@@ -412,6 +414,8 @@ class KtorRoomHostTest {
 
 /** Test stub: always throws [error] from [Loom.weave], simulating an accept-loop failure. */
 private class FailingLoom(private val error: Throwable) : Loom {
+    override fun capability(): TransportCapability = testCapability()
+
     override suspend fun weave(rendezvous: Rendezvous): Seam = throw error
 }
 
@@ -424,6 +428,8 @@ private class FailingLoom(private val error: Throwable) : Loom {
  */
 private class SoleSeamLoom(private val seam: Seam) : Loom {
     private var handedOut = false
+
+    override fun capability(): TransportCapability = testCapability()
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         if (handedOut) awaitCancellation()
