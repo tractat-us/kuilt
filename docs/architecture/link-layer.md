@@ -6,8 +6,8 @@ each has its own copy of the code. Then the fix changes what the phones say to e
 has to update on the same day. This page ends both. A fabric brings a raw link and says what it can do. One
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
-> **Status: accepted 2026-12-27, and step 1 is under way.** A link declares
-> what it can do, and nothing above it reads all of that yet. *Future* is the design to build from, and *Settled*
+> **Status: accepted 2026-12-27, and steps 1 and 2 are under way.** A link declares
+> what it can do, and the features and their bytes are in `:kuilt-core`. No fabric uses those yet. *Future* is the design to build from, and *Settled*
 > holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
 > goes* places every piece of both.
 
@@ -71,6 +71,21 @@ and neither has a default, so a seam over another seam cannot forget to pass it 
 A loom's claims are a floor: it says yes only where every seam it weaves will, once that seam has a link.
 `SeamConformanceSuite` holds each seam to that, and reads these values rather than flags of its own.
 
+**A feature is one object, `LinkFeature`.** It holds the feature's flag, its bytes and what it does. No fabric uses one yet.
+
+| Object | Kind | What it does |
+|---|---|---|
+| `Paced` (`PACED` below) | `OnOneLink`: it wraps a link | A slow reader is kept and a stopped one is let go ([`link-stall.md`](link-stall.md)). |
+| `Replaceable` (`REPLACEABLE` below) | `AcrossLinks`: the mesh applies it, and reads its settings | Two links may join the same two peers, and both ends keep the same one ([`nw-rejoin.md`](nw-rejoin.md)). The rule itself comes with step 3. |
+
+`Hello` carries the flags of what its sender offers. `AgreedFeatures` is made from two Hellos, and writes and reads
+`Open`, whose layout is in *The greeting* below. `LinkWireVectorsTest` pins every frame, as hex written by hand.
+
+**Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
+byte, which says data or goodbye, as `MeshWire` has now. A feature across links may put bytes in front of data,
+behind that byte, and never touches a goodbye. To `PACED` all of that is just bytes, which is how `PacedConnection`
+works already. So a new feature never changes the bytes of an older one. The price is a few bytes a frame.
+
 **A fix that did not travel.** `:kuilt-nw` learned to let a woken phone back in (#4372). `MeshSeam` still picks
 between two links by the nonce alone, which is the rule that kept the phone out. So a mesh over TCP or
 WebSocket should have the same fault. That was read and not run.
@@ -109,28 +124,7 @@ What each would say:
 
 ### 2. A feature is one object
 
-```text
-public sealed class LinkFeature {
-    internal abstract val bit: Int              // its flag in Hello
-    internal abstract val settings: Settings    // a fixed number of bytes in Open
-}
-public sealed class OnOneLink : LinkFeature() {
-    internal abstract fun over(link: Connection, mine: ByteArray, theirs: ByteArray): Connection
-}
-public sealed class AcrossLinks : LinkFeature()         // the mesh reads its settings off the FormedLink
-
-public object Paced : OnOneLink() { /* … */ }           // PACED below
-public object Replaceable : AcrossLinks() { /* … */ }   // REPLACEABLE below
-```
-
-- **`PACED` works on one link:** a slow reader is kept and a stopped one is let go ([`link-stall.md`](link-stall.md)).
-- **`REPLACEABLE` works across links:** two may join the same two peers, and both ends keep the same one
-  ([`nw-rejoin.md`](nw-rejoin.md)).
-
-**Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
-byte, which says data or goodbye, as `MeshWire` has now. A feature across links may put bytes in front of data,
-behind that byte, and never touches a goodbye. To `PACED` all of that is just bytes, which is how `PacedConnection`
-works already. So a new feature never changes the bytes of an older one. The price is a few bytes a frame.
+Built: see *Current design*. What is still to come is the first one after these two.
 
 **What adding one takes.** Take #4481, which would number every data frame:
 

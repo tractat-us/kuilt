@@ -494,7 +494,7 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 
 | Frame | Bytes | Sent |
 |---|---|---|
-| `Open` | `0x11`, a version (1), the window in bytes (4 bytes, at least 65,536) | first after the hello, each way, when this end starts to read the link |
+| `Open` | `0x11`, then the window in bytes (4 bytes, at least 65,536). With other features on, their settings follow: [`link-layer.md`](link-layer.md) has the layout. | first after the hello, each way, when this end starts to read the link |
 | `Data` | `0x12`, then up to 65,472 bytes of payload | a whole frame, or the last piece of one |
 | `Report` | `0x13`, then the count of pieces (8 bytes) | as above |
 | `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow |
@@ -616,6 +616,9 @@ reports, the end that kept it finds out 10 s after its next send, where today it
 rule that picks the survivor is still needed.
 
 ### What building `PacedConnection` settled
+
+`PacedConnection` starts on a link that both ends have opened, and is given both windows. The greeting of
+[`link-layer.md`](link-layer.md) swaps the Hellos and the `Open`s.
 
 The first six are gaps that a check of the page against the code found. The tests named are in
 `PacedConnectionTest`.

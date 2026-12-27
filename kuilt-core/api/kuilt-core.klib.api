@@ -1098,11 +1098,25 @@ final value class us.tractat.kuilt.core/Principal { // us.tractat.kuilt.core/Pri
     final fun toString(): kotlin/String // us.tractat.kuilt.core/Principal.toString|toString(){}[0]
 }
 
+sealed class us.tractat.kuilt.core.fabric/AcrossLinks : us.tractat.kuilt.core.fabric/LinkFeature // us.tractat.kuilt.core.fabric/AcrossLinks|null[0]
+
 sealed class us.tractat.kuilt.core.fabric/HelloFormatException : kotlin/IllegalArgumentException // us.tractat.kuilt.core.fabric/HelloFormatException|null[0]
+
+sealed class us.tractat.kuilt.core.fabric/LinkFeature // us.tractat.kuilt.core.fabric/LinkFeature|null[0]
+
+sealed class us.tractat.kuilt.core.fabric/OnOneLink : us.tractat.kuilt.core.fabric/LinkFeature // us.tractat.kuilt.core.fabric/OnOneLink|null[0]
 
 final object us.tractat.kuilt.core.fabric/Hello { // us.tractat.kuilt.core.fabric/Hello|null[0]
     final fun decode(kotlin/ByteArray): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/Hello.decode|decode(kotlin.ByteArray){}[0]
     final fun encode(us.tractat.kuilt.core/PeerId): kotlin/ByteArray // us.tractat.kuilt.core.fabric/Hello.encode|encode(us.tractat.kuilt.core.PeerId){}[0]
+}
+
+final object us.tractat.kuilt.core.fabric/Paced : us.tractat.kuilt.core.fabric/OnOneLink { // us.tractat.kuilt.core.fabric/Paced|null[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Paced.toString|toString(){}[0]
+}
+
+final object us.tractat.kuilt.core.fabric/Replaceable : us.tractat.kuilt.core.fabric/AcrossLinks { // us.tractat.kuilt.core.fabric/Replaceable|null[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Replaceable.toString|toString(){}[0]
 }
 
 final object us.tractat.kuilt.core/LoomDefaults { // us.tractat.kuilt.core/LoomDefaults|null[0]
