@@ -183,6 +183,9 @@ app's existing log output is preserved:
   a raw `%` in a line (e.g. `url=%20`, `100% done`) renders literally and can never
   trigger the printf-format-string crash class. The handle honours a configured
   `KotlinLoggingConfiguration.subsystem` / `.category` for filtered Console output.
+  A line at `INFO` or above is stored on disk, so a sysdiagnose or a later
+  `log collect` still has it. `DEBUG` and `TRACE` lines are seen only by someone
+  streaming the log at the time.
 
 ## When your app logs faster than the buffer takes them
 

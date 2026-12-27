@@ -9,6 +9,7 @@ import platform.OSLog.OSLogEntryLogLevel
 import platform.OSLog.OSLogStore
 import platform.OSLog.OSLogStoreCurrentProcessIdentifier
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -41,13 +42,20 @@ class OSLogLevelReadBackTest {
         )
     }
 
-    /** Logs one line per level through [appender], then looks each up; a level the store did not keep is absent. */
+    @Test
+    fun theMappingIsTheCallersToReplace() {
+        val levels = levelsWrittenBy(OSLogAppender { if (it == Level.INFO) OSLogType.INFO else null })
+        assertEquals(mapOf(Level.INFO to OSLogEntryLogLevel.OSLogEntryLogLevelInfo), levels)
+    }
+
+    /** Logs one line per level through [appender], then looks each up; a level it did not write is absent. */
     private fun levelsWrittenBy(appender: OSLogAppender): Map<Level, OSLogEntryLogLevel> {
         val sent = listOf(Level.INFO, Level.WARN, Level.ERROR)
-        sent.forEach { appender.log(event(it)) }
+        val run = Random.nextLong().toString()
+        sent.forEach { appender.log(event(it, run)) }
         val written = ownEntries()
         return sent.mapNotNull { level ->
-            written.lastOrNull { messageFor(level) in it.composedMessage }?.let { level to it.level }
+            written.lastOrNull { messageFor(level, run) in it.composedMessage }?.let { level to it.level }
         }.toMap()
     }
 
@@ -60,13 +68,13 @@ class OSLogLevelReadBackTest {
             .toList()
     }
 
-    private fun messageFor(level: Level) = "read-back probe ${level.name}"
+    private fun messageFor(level: Level, run: String) = "read-back probe $run ${level.name}"
 
-    private fun event(level: Level) = KLoggingEvent(
+    private fun event(level: Level, run: String) = KLoggingEvent(
         level = level,
         marker = null,
         loggerName = "com.example.OsLog",
-        message = messageFor(level),
+        message = messageFor(level, run),
         cause = null,
         payload = null,
         timestamp = 0L,
