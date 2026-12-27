@@ -126,6 +126,10 @@ class WarpLogRecordExporterSegmentNumberingTest {
 
         val again = exporter.merge(remote)
         val ownEcho = exporter.merge(exporter.snapshot())
+        // As a peer's log really arrives: decoded from bytes, so equal to what is held but built
+        // from the op-set rather than shared with it.
+        val decoded = legacyCbor.decodeFromByteArray(logSerializer, legacyCbor.encodeToByteArray(logSerializer, remote))
+        val offTheWire = exporter.merge(decoded)
         val afterRepeat = indexOf(store)
 
         assertAll(
@@ -135,6 +139,7 @@ class WarpLogRecordExporterSegmentNumberingTest {
             { assertTrue(afterFirst.sealedSegments.isNotEmpty(), "the first merge adopted nothing: $afterFirst") },
             { assertEquals(ExportResult.Success, again) },
             { assertEquals(ExportResult.Success, ownEcho) },
+            { assertEquals(ExportResult.Success, offTheWire) },
             { assertEquals(afterFirst.next, afterRepeat.next, "a no-op merge spent a segment number") },
             { assertEquals(keysAfterFirst, segmentKeys(store), "a no-op merge wrote a new segment key") },
             { assertEquals(writesAfterFirst, store.writes().size, "a no-op merge wrote to the store") },
@@ -231,6 +236,8 @@ class WarpLogRecordExporterSegmentNumberingTest {
             "active also sealed" to { LogSegmentIndex(listOf(1L, 2L), active = 2L, next = 3L) },
             "a sealed number at next" to { LogSegmentIndex(listOf(3L), active = 2L, next = 3L) },
             "a retired number at next" to { LogSegmentIndex(listOf(1L), active = 2L, next = 3L, retired = listOf(3L)) },
+            "a retired number still sealed" to { LogSegmentIndex(listOf(1L), active = 2L, next = 3L, retired = listOf(1L)) },
+            "a retired number still active" to { LogSegmentIndex(listOf(1L), active = 2L, next = 3L, retired = listOf(2L)) },
         )
         assertAll(
             // The control: a well-formed index constructs, so the refusals are not a constructor
@@ -311,6 +318,51 @@ class WarpLogRecordExporterSegmentNumberingTest {
         )
     }
 
+    /**
+     * A key both live and retired stays live. Recovery deletes every retired key before anything
+     * else can write it, so honouring the retirement deletes the records under a live one (#3423).
+     *
+     * The first index is the shape the builds before #3340 write, measured by running that commit's
+     * parent: past the `Int` wrap every roll seals and reopens `Int.MAX_VALUE`, so a `clear` retires
+     * the number the exporter goes on appending to, and a store that refuses the delete leaves both
+     * the key and the retirement in place. No build is known to write the second, a retired number
+     * still sealed and not active; the reader answers it the same way.
+     */
+    @Test
+    fun aSegmentBothLiveAndRetiredStaysLiveOnRead() = runTest {
+        val wrapped = Int.MAX_VALUE
+        val overlapping = mapOf(
+            "active" to IntShapedIndex(
+                sealedSegments = listOf(wrapped - 1, wrapped, wrapped),
+                active = wrapped,
+                next = Int.MIN_VALUE,
+                retired = listOf(wrapped - 2, wrapped),
+            ),
+            "sealed" to IntShapedIndex(listOf(wrapped), active = wrapped - 1, next = wrapped, retired = listOf(wrapped - 2, wrapped)),
+        )
+        for ((shape, index) in overlapping) {
+            val store = RecordingStore()
+            store.putRaw(INDEX_KEY_FOR_TEST, legacyCbor.encodeToByteArray(IntShapedIndex.serializer(), index))
+            val superseded = segmentKeyForTest(wrapped - 2L)
+            store.putRaw(StoreKey(superseded), segmentOf(ReplicaId("W"), listOf(record(99))))
+            store.putRaw(StoreKey(segmentKeyForTest(wrapped - 1L)), segmentOf(ReplicaId("X"), (0 until 2).map { record(it) }))
+            store.putRaw(StoreKey(segmentKeyForTest(wrapped.toLong())), segmentOf(ReplicaId("Y"), (2 until 4).map { record(it) }))
+
+            // Two starts with no export between them: the first reads the key before it deletes it,
+            // so only the second sees what the store was left holding.
+            exporterFor(store).recover()
+            val restarted = exporterFor(store).also { it.recover() }
+            val recovered = restarted.snapshot().toList().map { it.body }.toSet()
+
+            assertAll(
+                // The control: a retired number that is not live is still swept.
+                { assertTrue(superseded !in store.keys(), "$shape: the superseded segment was not swept") },
+                { assertTrue(segmentKeyForTest(wrapped.toLong()) in store.keys(), "$shape: recovery deleted a live segment") },
+                { assertEquals((0 until 4).map { "body-$it" }.toSet(), recovered, "$shape: a live segment's records were lost") },
+            )
+        }
+    }
+
     private fun segmentOf(author: ReplicaId, records: List<LogRecord>): ByteArray {
         var rga = Rga.empty<LogRecord>()
         var tail = RgaId.HEAD
@@ -319,7 +371,7 @@ class WarpLogRecordExporterSegmentNumberingTest {
             rga = next
             tail = op.id
         }
-        return legacyCbor.encodeToByteArray(Rga.wireSerializer(LogRecord.serializer()), rga)
+        return legacyCbor.encodeToByteArray(logSerializer, rga)
     }
 
     /** The index exactly as every build before #3317 wrote it: `Int` fields, same names. */
@@ -333,5 +385,6 @@ class WarpLogRecordExporterSegmentNumberingTest {
 
     private companion object {
         val legacyCbor = Cbor { alwaysUseByteString = true }
+        val logSerializer = Rga.wireSerializer(LogRecord.serializer())
     }
 }

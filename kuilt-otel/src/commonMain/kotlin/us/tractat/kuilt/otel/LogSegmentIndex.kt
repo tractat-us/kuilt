@@ -102,12 +102,15 @@ internal data class LogSegmentIndex(
 ) {
     /**
      * A segment number names a key, so an index that could hand one out twice is an index that
-     * overwrites a live segment. These are the three ways it could (#3317), refused at
+     * overwrites a live segment. Three checks refuse the ways it could (#3317), at
      * construction so the exporter cannot **write** one: it builds every index it writes
      * through this constructor, and a refusal fails the turn, so the export reports
      * [ExportResult.Failure] instead of `Success` over an overwritten key.
      *
-     * The last check is also what stops a wrap. The number is a `Long`, so a wrap is out of
+     * A [retired] number is deleted by the next start before anything else, so one that is also
+     * live would delete a live segment (#3423).
+     *
+     * The check on [next] is also what stops a wrap. The number is a `Long`, so a wrap is out of
      * reach in practice, but if one ever happened the roll that wrapped would open a segment
      * whose `next` lies below it, and this refuses that roll.
      */
@@ -116,6 +119,9 @@ internal data class LogSegmentIndex(
             "otel.logs: index seals a segment twice: $sealedSegments"
         }
         require(active !in sealedSegments) { "otel.logs: index names segment $active as both active and sealed" }
+        require(retired.none { it == active || it in sealedSegments }) {
+            "otel.logs: index names a live segment as retired: $this"
+        }
         require((sealedSegments + retired + active).all { it < next }) {
             "otel.logs: index would hand out $next again, but already names a segment at or past it: $this"
         }
@@ -155,6 +161,9 @@ private class StoredLogSegmentIndex(
  * - each sealed number once, and not the active one, since that key is read as the active segment;
  * - `next` raised past every number the index names, as `maxOf(next, active + 1)` in recovery
  *   used to do for `active` alone;
+ * - a number both live and retired read as live only. Past the wrap a `clear` retired
+ *   `Int.MAX_VALUE` while the exporter went on appending to it, and recovery deletes every retired
+ *   key (#3423). Keeping a superseded key costs bytes; deleting a live one costs records;
  * - a negative high-water read as `0`, which mints from what was read, as every index before #3410
  *   did.
  */
@@ -178,12 +187,13 @@ internal object LogSegmentIndexSerializer : KSerializer<LogSegmentIndex> {
     override fun deserialize(decoder: Decoder): LogSegmentIndex {
         val stored = decoder.decodeSerializableValue(StoredLogSegmentIndex.serializer())
         val sealed = stored.sealedSegments.distinct().filter { it != stored.active }
+        val retired = stored.retired.filter { it != stored.active && it !in sealed }
         val highest = (sealed + stored.retired + stored.active).max()
         return LogSegmentIndex(
             sealedSegments = sealed,
             active = stored.active,
             next = maxOf(stored.next, highest + 1),
-            retired = stored.retired,
+            retired = retired,
             lamportHighWater = stored.lamportHighWater.coerceAtLeast(0L),
             seqHighWater = stored.seqHighWater.coerceAtLeast(0L),
         )
