@@ -1590,7 +1590,8 @@ public class WarpLogRecordExporter(
         mintClaim = mintClaim.atLeast(MintClaim(recovered.seqHighWater, recovered.lamportHighWater))
         sealedSegments.clear()
         sealedSegments.addAll(recovered.sealedSegments)
-        if (recovered.activeNumber !in sealedSegments) sealedSegments += recovered.activeNumber
+        // Never already there: LogSegmentIndex refuses an active number that is also sealed.
+        sealedSegments += recovered.activeNumber
         // Records were NOT installed, so nothing is known about any segment's content and every
         // one of them is un-retirable for this run. Said as a map full of Pinned rather than as an
         // empty one: "absence is never a candidate" is a property of how retirableSegments happens
