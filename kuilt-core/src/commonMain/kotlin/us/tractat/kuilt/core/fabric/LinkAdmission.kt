@@ -59,9 +59,9 @@ public fun interface LinkAdmission {
  * **Non-fatal by design.** Rejection affects only the one link — it never tears down the seam or
  * any other admitted link. A hub accept-pump (`hostedOverlay`) absorbs this and debug-logs it, then
  * keeps serving; kuilt-core stays logger-free (its dependency contract), so the rejection is raised
- * here and logged by the pump, which owns a logger. `meshSeam` **construction** does not throw at
- * all: a rejected construction link is closed and dropped, and the mesh is built from the survivors
- * (reject-and-continue, no sibling teardown).
+ * here and logged by the pump, which owns a logger. `meshSeam` **construction** does not throw for
+ * it: a rejected construction link is closed and dropped, and the mesh is built from the survivors
+ * (reject-and-continue, no sibling teardown). The far end of a rejected link gets a [LinkNotOpenedException].
  *
  * The message deliberately reports only whether the link was attested — never the [Principal] value
  * itself, which may be sensitive and does not belong in logs.
@@ -72,3 +72,13 @@ public class LinkRejectedException(
     /** Whether the rejected link carried a verified principal. */
     public val attested: Boolean,
 ) : Exception("link claiming $remoteId rejected by admission policy (attested=$attested)")
+
+/**
+ * The far end said a good Hello, and the link did not open all the same. The far end did not let this end in, the
+ * link broke, the time ran out, or the two ends could not agree. The message says which.
+ *
+ * It costs that link and no other. A mesh given several links at the start goes on with the rest, and throws this only
+ * if none is left. A far end that turns this one away just closes the link, as [LinkAdmission] does here.
+ */
+public open class LinkNotOpenedException internal constructor(message: String, cause: Throwable? = null) :
+    IllegalStateException(message, cause)

@@ -60,4 +60,4 @@ internal class AgreedFeatures(mine: LinkHello, theirs: LinkHello) {
 }
 
 /** The far end's `Open` is not one, or does not fit the features that are on. It costs the link. */
-internal class LinkOpenFormatException(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
+internal class LinkOpenFormatException(message: String, cause: Throwable? = null) : LinkNotOpenedException(message, cause)

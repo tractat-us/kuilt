@@ -3,10 +3,13 @@
 package us.tractat.kuilt.core.fabric
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -36,6 +39,163 @@ class MeshLinkGreetingTest {
     private val me = PeerId("hub")
     private val a = PeerId("a")
     private val b = PeerId("b")
+    private val c = PeerId("c")
+
+    // ── several links at the start ──
+
+    /** How the far end of one link of three leaves this end without a link, though it said a good Hello. */
+    private enum class Failing { ENDS_IT, BREAKS_OUR_WRITE, BREAKS_OUR_READ, SAYS_NO_MORE, SAYS_A_BAD_OPEN, HAS_NO_SUCH_FEATURE }
+
+    private suspend fun failingLink(how: Failing): Watched {
+        val (mine, theirs) = connectionPair()
+        val (hello, open) = meshGreeting(b, WINS)
+        when (how) {
+            Failing.HAS_NO_SUCH_FEATURE -> theirs.send(Hello.encode(LinkHello(b, emptySet())))
+            else -> theirs.send(hello)
+        }
+        when (how) {
+            Failing.ENDS_IT -> theirs.close()
+            Failing.SAYS_A_BAD_OPEN -> theirs.send(open + 0)
+            else -> Unit
+        }
+        val broken = object : Connection by mine {
+            private var sent = 0
+            override suspend fun send(frame: ByteArray) {
+                if (how == Failing.BREAKS_OUR_WRITE && ++sent == 2) throw IllegalStateException("reset") else mine.send(frame)
+            }
+            override val incoming = if (how != Failing.BREAKS_OUR_READ) mine.incoming else flow {
+                emit(mine.incoming.first())
+                throw IllegalStateException("reset")
+            }
+        }
+        return Watched(broken, emptySet())
+    }
+
+    @Test
+    fun aFarEndThatDoesNotLetUsInCostsItsOwnLinkOnly(): TestResult = test {
+        Failing.entries.forEach { how ->
+            val memory = LinkMemory(me)
+            val (toA, a1) = watchedPair()
+            val (toC, c1) = watchedPair()
+            a1.greetMesh(a, WINS)
+            c1.greetMesh(c, WINS)
+            val refused = failingLink(how)
+            val mesh = peerMesh(memory, listOf(toA, refused, toC), dispatcher())
+            runCurrent()
+            assertAll(
+                { assertEquals(setOf(me, a, c), mesh.peers.value, "$how: the other two are in") },
+                { assertEquals(0 to 0, toA.gone to toC.gone, "$how: and their links are not touched") },
+                { assertEquals(1, refused.cuts, "$how") },
+                { assertEquals(0, memory.drops, "$how: nobody was in and then let go") },
+            )
+            mesh.close()
+        }
+    }
+
+    /** A dial that was turned away has to hear it, and so has one that turned the only other peer away itself. */
+    @Test
+    fun aMeshThatIsLeftWithNoLinkSaysWhy(): TestResult = test {
+        Failing.entries.forEach { how ->
+            val alone = runCatchingCancellable { peerMesh(LinkMemory(me), listOf(failingLink(how)), dispatcher()) }
+            val (mine, theirs) = watchedPair()
+            theirs.greetMesh(a, WINS)
+            val both = runCatchingCancellable {
+                peerMesh(LinkMemory(me), listOf(mine, failingLink(how)), dispatcher(), admission = { _, id -> id != a })
+            }
+            assertAll(
+                { assertIs<LinkNotOpenedException>(alone.exceptionOrNull(), "$how") },
+                { assertIs<LinkNotOpenedException>(both.exceptionOrNull(), "$how, and the other one turned away here") },
+            )
+        }
+    }
+
+    /** What sends no Hello may be no kuilt at all, so the caller hears of it whatever the others did. */
+    @Test
+    fun aFarEndThatSaysNoGoodHelloFailsTheWholeCall(): TestResult = test {
+        val strangers = mapOf<String, suspend (Connection) -> Unit>(
+            "leaves" to { it.close() },
+            "is silent" to {},
+            "says something else" to { it.send("GET / HTTP/1.1".encodeToByteArray()) },
+        )
+        strangers.forEach { (what, does) ->
+            val (toA, a1) = watchedPair()
+            val (mine, theirs) = watchedPair()
+            a1.greetMesh(a, WINS)
+            does(theirs)
+            val outcome = runCatchingCancellable { peerMesh(LinkMemory(me), listOf(toA, mine), dispatcher()) }
+            runCurrent()
+            assertAll(
+                { assertIs<HelloFormatException>(outcome.exceptionOrNull(), what) },
+                { assertEquals(1 to 1, toA.cuts to mine.cuts, "$what: both are cut") },
+            )
+        }
+    }
+
+    // ── a loser that cannot be closed at once ──
+
+    /** The end of a link whose transport has a full queue. Whatever is written waits, a close too, until the link is cut. */
+    private class Clogged(private val delegate: Connection) : Connection by delegate {
+        var full = false
+        var cuts = 0
+        private val cut = CompletableDeferred<Unit>()
+
+        private suspend fun queue() {
+            if (!full) return
+            cut.await()
+            throw IllegalStateException("cut")
+        }
+
+        override suspend fun send(frame: ByteArray) { queue(); delegate.send(frame) }
+        override suspend fun close() { queue(); delegate.close() }
+        override suspend fun abort() { cuts++; cut.complete(Unit); delegate.abort() }
+    }
+
+    /** [a] comes back on a second link. Returns the first, the far ends of both, and what the hub's app hears. */
+    private suspend fun TestScope.comesBack(hub: Mesh, fullFirst: Boolean): Triple<Clogged, Connection, MutableList<Int>> {
+        val (near, old) = connectionPair()
+        val first = Clogged(near)
+        old.greetMesh(a, LOSES)
+        hub.addLink(first)
+        val heard = mutableListOf<Int>()
+        backgroundScope.launch { hub.incoming.collect { heard += it.toByteArray().single().toInt() } }
+        first.full = fullFirst
+        val second = join(hub, a, WINS)
+        first.full = true
+        second.theirs.send(meshData(frame(7)))
+        runCurrent()
+        return Triple(first, old, heard)
+    }
+
+    /** Its far end is gone, so no goodbye comes and ours cannot be written. The bound cuts it, and the peer is heard. */
+    @Test
+    fun aDeadLinkThatLosesDoesNotHoldBackItsPeerPastTheBound(): TestResult = test {
+        val hub = hub()
+        val (first, _, heard) = comesBack(hub, fullFirst = true)
+        val before = heard.toList()
+        advanceTimeBy(DEFAULT_MESH_DRAIN_BOUND)
+        runCurrent()
+        assertAll(
+            { assertEquals(emptyList(), before, "rig: the new link's frame waits for the old one's tail") },
+            { assertEquals(listOf(7), heard, "at the bound, and not when the old link's own clock runs out") },
+            { assertEquals(1, first.cuts, "a close would wait behind the queue") },
+            { assertEquals(setOf(me, a), hub.peers.value) },
+        )
+    }
+
+    /** Both goodbyes are through, and then the far end reads no more. The close waits, and nobody waits for the close. */
+    @Test
+    fun aCloseThatWaitsDoesNotHoldBackThePeer(): TestResult = test {
+        val hub = hub()
+        val (first, old, heard) = comesBack(hub, fullFirst = false)
+        val before = heard.toList()
+        old.send(meshGoodbye())
+        runCurrent()
+        assertAll(
+            { assertEquals(emptyList(), before, "rig: the new link's frame waits for the old one's tail") },
+            { assertEquals(listOf(7), heard, "as soon as the tail is through") },
+            { assertEquals(0, first.cuts, "rig: it was closed, not cut") },
+        )
+    }
 
     // ── while a second link opens, the first goes on ──
 
@@ -56,7 +216,7 @@ class MeshLinkGreetingTest {
         assertAll(
             { assertEquals(listOf(1), first.heard, "the frame goes to the link that is open") },
             { assertFalse(before, "rig: the second link is still opening") },
-            { assertIs<HelloAbsentException>(adding.getCompleted().exceptionOrNull()) },
+            { assertIs<LinkNotOpenedException>(adding.getCompleted().exceptionOrNull()) },
             { assertEquals(1, mine.cuts, "the second link is cut at the limit") },
             { assertEquals(setOf(me, a), hub.peers.value) },
             { assertEquals(0, first.end.gone, "and the first is not touched") },

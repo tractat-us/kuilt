@@ -230,7 +230,7 @@ class FormedLinkTest {
         val afterHello = refusal(settings(BOTH), says = listOf(hello(0x0003)), leaves = true, frames = 2)
         assertAll(
             { assertIs<HelloAbsentException>(atOnce) },
-            { assertTrue("did not let this end in" in assertIs<HelloAbsentException>(afterHello).message.orEmpty()) },
+            { assertTrue("did not let this end in" in assertIs<LinkNotOpenedException>(afterHello).message.orEmpty()) },
         )
     }
 
@@ -265,7 +265,9 @@ class FormedLinkTest {
             val failure = greeted.await().exceptionOrNull()
             assertAll(
                 { assertEquals(false, early, "$wait: not before the limit") },
-                { assertTrue(wait.says in assertIs<HelloAbsentException>(failure, "$wait").message.orEmpty(), "$wait: $failure") },
+                { assertEquals(wait > Wait.THEIR_HELLO, failure is LinkNotOpenedException, "$wait: $failure") },
+                { assertEquals(wait <= Wait.THEIR_HELLO, failure is HelloAbsentException, "$wait: $failure") },
+                { assertTrue(wait.says in failure?.message.orEmpty(), "$wait: $failure") },
                 { assertTrue(far.near.aborts > 0, "$wait: cut") },
                 { assertEquals(0, far.near.closes, "$wait: a close could wait for a far end that does not read") },
                 { assertEquals(0, far.near.stuck, "$wait: no write is left behind") },
@@ -285,7 +287,7 @@ class FormedLinkTest {
         assertAll(
             { assertEquals(false, early, "not before the limit") },
             { assertTrue(greeted.isCompleted, "at the limit, counted from the start") },
-            { assertTrue(Wait.THEIR_OPEN.says in assertIs<HelloAbsentException>(far.outcome).message.orEmpty()) },
+            { assertTrue(Wait.THEIR_OPEN.says in assertIs<LinkNotOpenedException>(far.outcome).message.orEmpty()) },
         )
         greeted.cancel()
     }
