@@ -99,7 +99,9 @@ a bigger queue would only postpone the same loss while holding more of your memo
   (`os_log`), so filtering in Console.app by your app's subsystem and category
   keeps working. kuilt writes the message as an *argument*, never as the format
   string, so a stray `%` in a line (a URL with `%20`, "100% done") renders
-  literally and can never trigger the printf-format-string crash.
+  literally and can never trigger the printf-format-string crash. Lines at `INFO`
+  and above are stored on disk, so a sysdiagnose taken later still has them;
+  `DEBUG` and `TRACE` reach only someone streaming the log at the time.
 - **JVM.** Installing capture routes your `kotlin-logging` output through kuilt's
   appender, so while capture is on it no longer flows through SLF4J — your
   logback/log4j formatting and other libraries' raw SLF4J output aren't captured.
