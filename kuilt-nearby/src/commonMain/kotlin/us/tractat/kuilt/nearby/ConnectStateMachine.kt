@@ -219,6 +219,14 @@ internal class ConnectStateMachine(
                     admitAnnouncedIdentity(event, handshake, deferred)
                 }
             },
+            // The peer has gone, so there is nothing left for the clock to wait for (#3072).
+            api.endpointDisconnected.listen("disconnected") { event ->
+                if (!deferred.isCompleted && handshake.isOurEndpoint(event.endpointId)) {
+                    deferred.completeExceptionally(
+                        ConnectionFailedException(event.endpointId, "it disconnected during the handshake"),
+                    )
+                }
+            },
         )
     }
 
