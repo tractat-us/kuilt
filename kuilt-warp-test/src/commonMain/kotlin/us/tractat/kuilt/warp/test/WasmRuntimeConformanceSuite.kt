@@ -126,6 +126,17 @@ public abstract class WasmRuntimeConformanceSuite {
     }
 
     /**
+     * An imported table is an import like any other (#4663). It is the kind an engine is likeliest to
+     * leave out of what it reports: wasm3 counts imported functions, globals and memories, and loaded
+     * this module.
+     */
+    @Test
+    public fun loadRejectsAModuleThatImportsATable() {
+        val ex = assertFailsWith<WasmLoadException> { newRuntime().load(WasmKernelFixtures.TABLE_IMPORT) }
+        assertContains(ex.message ?: "", "capability violation")
+    }
+
+    /**
      * The unified no-max rule: a module declaring linear memory with NO explicit max is
      * rejected at load on EVERY target. It is the only memory ceiling enforceable identically
      * everywhere — the browser cannot clamp a compiled module's limits after the fact — and

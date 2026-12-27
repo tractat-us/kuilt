@@ -154,6 +154,15 @@ public object WasmKernelFixtures {
         0x00, 0x41, 0xe4, 0x00, 0x40, 0x01, 0xad, 0x0b,
     )
 
+    /**
+     * `(import "a" "b" (table 1 funcref))`: an import that is neither a function, a global nor a memory,
+     * so an engine that counts only those three lets it through (#4663). The import section (id `0x02`)
+     * sits after the types. The rest is [REVERSE], so the import is the only thing wrong.
+     */
+    public val TABLE_IMPORT: ByteArray = REVERSE.copyOfRange(0, 22) +
+        wasm(0x02, 0x09, 0x01, 0x01, 0x61, 0x01, 0x62, 0x01, 0x70, 0x00, 0x01) +
+        REVERSE.copyOfRange(22, REVERSE.size)
+
     /** [REVERSE] with a table section (id `0x04`) holding [payload], put where the format wants it: before memory. */
     private fun kernelWithTablePayload(vararg payload: Int): ByteArray =
         REVERSE.copyOfRange(0, 27) + wasm(0x04, payload.size, *payload) + REVERSE.copyOfRange(27, REVERSE.size)
