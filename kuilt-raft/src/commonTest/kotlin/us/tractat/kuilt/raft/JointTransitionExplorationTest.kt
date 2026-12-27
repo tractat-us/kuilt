@@ -23,9 +23,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * network heals, and the cluster must accept one more membership change. It can only do that once every
  * joint configuration a dead leader left behind has been finished by a later one.
  *
- * The voters go between all five nodes and four of them, one at a time. Wider moves let the ack of a
- * voter being removed be the one that commits the Joint, and that stops the leader's engine for a
- * reason of its own (#4662).
+ * Each change goes to a random two to five of the nodes, so it can drop several voters at once, swap
+ * some, and let the ack of a voter being removed commit the Joint (#4662). It never goes to one voter:
+ * a node cut off with an older configuration can then refuse the only leader for good, a known trade-off
+ * that `docs/raft-wedge-diagnosis-and-recovery.md` describes.
  *
  * `FollowerJointCommitTest` holds the same faults one frame at a time.
  */
@@ -94,9 +95,8 @@ class JointTransitionExplorationTest {
                 if (through > 0L && random.nextBoolean()) node.snapshots.value = Snapshot(through, byteArrayOf(1))
             }
             7, 8, 9 -> {
-                val dropped = ids.random(random)
+                val target = ClusterConfig(ids.shuffled(random).take(random.nextInt(2, ids.size + 1)).toSet())
                 leaders().forEach { leader ->
-                    val target = if (leader.membership.value == everyone) ClusterConfig(everyone.voters - dropped) else everyone
                     scope.launchIgnoringRefusal { leader.changeMembership(target) }
                     // Commands on the heels of the change are what sit above the Joint when it commits.
                     repeat(3) { n -> scope.launchIgnoringRefusal { leader.propose(command("$step/$n")) } }

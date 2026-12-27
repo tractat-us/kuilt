@@ -2129,12 +2129,16 @@ internal class RaftEngine(
 
     /**
      * §4.1 orphaned-Joint completion on election. The normal Joint→Simple(C_new) auto-append fires ONLY
-     * from [advanceCommit]'s commit-window scan (via [onConfigCommitted]). A newly-elected leader can
-     * inherit a Joint whose entry is ALREADY committed — commit was seeded DIRECTLY, bypassing any commit
-     * window: an InstallSnapshot cut at/after the Joint ([finalizeInstalledSnapshot]) or restart recovery
-     * from such a snapshot (`init`). No future commit window then contains the Joint entry, so
-     * `Simple(C_new)` is never appended and the cluster stays in Joint forever — every [onChangeMembership]
-     * rejected by the settled-Simple guard, the dual quorum persisting indefinitely.
+     * from [advanceCommit]'s commit-window scan (via [onConfigCommitted]), and only on a leader. A
+     * newly-elected leader can inherit a Joint whose entry is ALREADY committed, in either of two ways:
+     *  - The ordinary one: it learned of the commit as a follower, which appends nothing (#4654), and won
+     *    before the old leader's `Simple(C_new)` reached it.
+     *  - Its commit was seeded directly, by an InstallSnapshot cut at/after the Joint
+     *    ([finalizeInstalledSnapshot]) or restart recovery from such a snapshot (`init`).
+     *
+     * No later commit window on this node contains the Joint entry, so without this `Simple(C_new)` would
+     * never be appended and the cluster would stay in Joint forever — every [onChangeMembership] rejected
+     * by the settled-Simple guard, the dual quorum persisting indefinitely.
      *
      * When we become leader holding a committed Joint, append `Simple(C_new)` here — exactly what
      * [onConfigCommitted]'s Joint branch would have done — reusing [appendConfigEntry] so the behaviour
@@ -3402,9 +3406,11 @@ internal class RaftEngine(
             state.matchIndex[from] = maxOf(state.matchIndex[from] ?: 0L, minOf(m.matchIndex, state.lastLogIndex))
             state.nextIndex[from] = state.matchIndex.getValue(from) + 1L
             tryAdvanceLeaderCommit()
+            // The commit can finish a membership change that removed [from], and [prunePeerState] then
+            // drops its matchIndex. A removed peer counts as not caught up (#4662).
             // §3.10 step 2: if a transfer is in flight and the target's log now fully matches ours
             // (matchIndex == lastLogIndex, not merely commitIndex), send TimeoutNow.
-            if (transfer.isTargetCaughtUp(from, state.matchIndex.getValue(from), state.lastLogIndex)) sendTimeoutNow(from)
+            if (transfer.isTargetCaughtUp(from, state.matchIndex[from] ?: 0L, state.lastLogIndex)) sendTimeoutNow(from)
         } else {
             // §5.3 fast backup: jump nextIndex to reduce O(n) recovery to O(#terms)
             state.nextIndex[from] = nextIndexAfterFailure(state.nextIndex[from] ?: 1L, m, state.log)
@@ -4171,8 +4177,7 @@ internal class RaftEngine(
             // Simple(C_new) follows yet. No leader is known to reach the false branch: it appends C_new in
             // the same step that commits the Joint, and a new leader's no-op commits an inherited pair in
             // one window, of which [advanceCommit] passes on only the last. It stays because a second C_new
-            // would be wrong whoever wrote it. [finalizeInheritedCommittedJoint] covers a Joint that no
-            // commit window contains.
+            // would be wrong whoever wrote it.
             when {
                 _role.value !is RaftRole.Leader ->
                     debug { "onConfigCommitted: Joint committed — C_new is the leader's to append (role=${_role.value})" }
