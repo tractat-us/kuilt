@@ -4145,8 +4145,8 @@ internal class RaftEngine(
      * Called by [advanceCommit] after a config entry commits.
      *
      * Joint committed (`payload.old != null`): the C_{old,new} transition is now durable under both
-     * majorities — append `Simple(new)` to drive the cluster onto C_new alone. The deferred is NOT
-     * completed yet; it completes when that `Simple(new)` entry commits (the branch below).
+     * majorities — the leader appends `Simple(new)` to drive the cluster onto C_new alone, and nobody
+     * else does (#4654). The deferred is NOT completed yet; it completes when that `Simple(new)` entry commits (the branch below).
      *
      * Simple committed: the transition is complete — this branch only wakes the [changeMembership]
      * caller. A leader that is not a voter in C_new (removed-leader / leader-replace, §6.4.1) is stepped
@@ -4156,34 +4156,32 @@ internal class RaftEngine(
         val payload = entry.config ?: return
         debug { "onConfigCommitted: entry.index=${entry.index} payload=$payload" }
         if (payload.old != null) {
-            // Joint committed → append C_new (Simple) to complete the transition — but ONLY if no
-            // later config entry has already superseded the Joint. `membershipState` always reflects the
-            // last config entry in the log, so `membershipState is Joint` is exactly the condition "no
-            // Simple(C_new) follows the Joint yet." Appending a second C_new diverges from the existing
-            // one and wedges replication in an infinite AppendEntries backup loop. Skipping is safe —
-            // C_new already exists; the Simple branch completes the deferred when that existing C_new
-            // commits, and [advanceCommit] then steps a removed leader down.
+            // Finishing the transition is the LEADER's job, so a follower only notes the commit (#4654). A
+            // follower can get here with the Joint still last in its log: [boundedBatch] cuts a batch to
+            // the transport's budget, so one can end at the Joint while its `leaderCommit` already covers
+            // it. The leader may hold a client's command in the next slot. An entry minted here would share
+            // that command's index and term, so log matching (§5.3) could not tell them apart, and this
+            // node would commit it. `FollowerJointCommitTest` pins this line.
             //
-            // WHO actually reaches the false branch is a **follower**, on every ordinary voter-set
-            // change — not the new-leader-inherits-a-Joint case this comment used to name. That case is
-            // subsumed here (§5.4.2 makes a new leader commit an inherited Joint only via its own no-op,
-            // whose window then spans the trailing Simple too, and [advanceCommit] passes only the LAST
-            // config entry); it is covered instead by the sibling copy in
-            // [finalizeInheritedCommittedJoint], on the snapshot-restore path that bypasses
-            // [advanceCommit]. The two copies cover disjoint trajectories — neither is redundant. The
-            // follower path and the derivation are pinned and spelled out in `JointSupersessionTest`.
+            // The transition is still finished if that leader is lost. The next one either wins already
+            // knowing the Joint is committed, and [finalizeInheritedCommittedJoint] appends C_new, or
+            // commits the Joint under its own no-op and comes through here as leader.
             //
-            // That test exists because deleting this line reddens 12 tests without pinning it: all 12
-            // die of LeadershipLostException collateral, and the test whose name claims this contract
-            // ([LeaderInheritsCommittedJointTest]) is not among them (#2049). **A 🔴 is evidence only if
-            // the test that CLAIMS the guard is among the failures — read the failure set, not the
-            // count.** Note also that `_role.value is RaftRole.Leader` is measurably equivalent here on
-            // every reachable trajectory, so the deletion mutation alone does not discriminate the two.
-            if (state.membershipState is MembershipState.Joint) {
-                debug { "onConfigCommitted: Joint committed — appending Simple(C_new=${payload.new})" }
-                appendConfigEntry(ConfigPayload(old = null, new = payload.new))
-            } else {
-                debug { "onConfigCommitted: Joint committed but C_new already in log (membershipState=${state.membershipState}) — skip duplicate append" }
+            // `membershipState` reflects the last config entry in the log, so `is Joint` says no
+            // Simple(C_new) follows yet. No leader is known to reach the false branch: it appends C_new in
+            // the same step that commits the Joint, and a new leader's no-op commits an inherited pair in
+            // one window, of which [advanceCommit] passes on only the last. It stays because a second C_new
+            // would be wrong whoever wrote it. [finalizeInheritedCommittedJoint] covers a Joint that no
+            // commit window contains.
+            when {
+                _role.value !is RaftRole.Leader ->
+                    debug { "onConfigCommitted: Joint committed — C_new is the leader's to append (role=${_role.value})" }
+                state.membershipState is MembershipState.Joint -> {
+                    debug { "onConfigCommitted: Joint committed — appending Simple(C_new=${payload.new})" }
+                    appendConfigEntry(ConfigPayload(old = null, new = payload.new))
+                }
+                else ->
+                    debug { "onConfigCommitted: Joint committed but C_new already in log (membershipState=${state.membershipState}) — skip duplicate append" }
             }
         } else {
             // Simple committed → transition complete; wake the changeMembership caller.
