@@ -69,8 +69,11 @@ public object KtorDeviceProof {
      * one back, and a browser cannot read an upgrade's response headers. An app that lets in only
      * devices it knows answers `{ false }`.
      *
-     * Revocation is read at the upgrade. A link that is up when its key is revoked stays up; closing
-     * it is the app's call.
+     * Revocation is read once, at the call's first read of its proof with this [gate] and [clock].
+     * That is this extractor's own read, unless the app's gate called [deviceProof] before it. An app
+     * whose gate reads the proof and then waits before upgrading does not hear a revocation that
+     * lands in the wait. A link that is up when its key is revoked stays up; closing it is the app's
+     * call.
      *
      * @param gate the server's gate; pass its `revocations` the same list its rooms use
      *   (`HostAdmission.revocations`).
@@ -143,8 +146,8 @@ public object KtorDeviceProof {
      * A statement in the frame this build cannot decode is left out of the judgement, not refused:
      * it may be news the gate need not read.
      *
-     * The persona is proved for this link at its upgrade, as a pass is; a revocation heard later
-     * leaves the link up. `ProtocolVersion` gates nothing here: a hub link speaks no room admission
+     * The persona is proved for this link when its frame is judged; a revocation heard later leaves
+     * the link up. `ProtocolVersion` gates nothing here: a hub link speaks no room admission
      * protocol, and the only version on it is the mesh wire's own.
      *
      * @param gate the server's gate; its `personas` are the graphs a persona is judged against.
@@ -285,9 +288,15 @@ public fun Route.deviceProofNonce(gate: DeviceProofGate, path: String = KtorDevi
  * pass included, so a pass that is revoked or runs out while the call lasts does not change it.
  *
  * **It is one call's verdict, for one question.** A [DeviceProofVerdict.Proven] key spends its nonce,
- * so the same query on another call is [DeviceProofVerdict.Replayed]. So is a read of this call with
- * another [gate] on the same nonces, or another [clock]: each decides something the first verdict does
- * not say. Give every reader of a call the same gate and clock.
+ * so the same query on another call is [DeviceProofVerdict.Replayed]. A read of this call with another
+ * [gate] or [clock], or after the call's path is rewritten, asks something the first verdict does not
+ * say, so it is judged afresh. Once the nonce is spent such a read is never
+ * [DeviceProofVerdict.Proven]: it is [DeviceProofVerdict.Replayed], or the refusal of an earlier check,
+ * such as [DeviceProofVerdict.WrongAudience]. Give every reader of a call the same gate and clock.
+ *
+ * **A first read that does not finish leaves no verdict.** When it is cancelled, or throws, after it
+ * has spent the nonce, later reads of the call are [DeviceProofVerdict.Replayed]. They are refused,
+ * never let in, and the device dials again with a fresh proof.
  *
  * **A pass that does not decode is [DeviceProofVerdict.Malformed]**, not a missing one. Reading it
  * as absent would let the request through as a newcomer with a credential it presented that nobody
@@ -314,8 +323,8 @@ private val PROOF_VERDICTS = AttributeKey<ProofVerdicts>("kuilt-device-proof-ver
  * The first verdict on each question asked of one call's proof, kept in the call's attributes.
  *
  * The lock is held while a question is judged, so a read that overlaps the first waits for its
- * verdict rather than finding the nonce spent. A first read that is cancelled after the spend leaves
- * no verdict, and the next read is [DeviceProofVerdict.Replayed]: refused, never let in.
+ * verdict rather than finding the nonce spent. A first read that is cancelled or throws after the
+ * spend leaves no verdict, and the next read is [DeviceProofVerdict.Replayed]: refused, never let in.
  */
 private class ProofVerdicts {
     private val lock = Mutex()

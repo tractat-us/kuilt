@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
 import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.plugins.mutableOriginConnectionPoint
 import io.ktor.server.request.path
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
@@ -18,6 +19,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -51,6 +53,9 @@ import us.tractat.kuilt.test.withoutJobOrHandler
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PASS_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.PROOF_QUERY_PARAM
 import us.tractat.kuilt.websocket.DeviceProofDialer.Companion.WIRE_BASE64
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.Test
@@ -528,6 +533,81 @@ class KtorDeviceProofTest {
             assertEquals(listOf(proven, "Replayed", "WrongAudience", "Replayed", proven), reads.map { it.toString() })
         }
 
+    /**
+     * The path is part of the question too. An app can rewrite a call's URI between two reads, as a
+     * plugin that strips a proxy's prefix does. The proof was made out to [BOARD_PATH], so once the
+     * call is for `/admin` the kept `Proven` must not answer for it.
+     */
+    @Test
+    fun aReadAfterTheCallsPathIsRewrittenNeverHearsTheFirstVerdict() =
+        testApplication {
+            val server = Server.create()
+            val reads = mutableListOf<Pair<String, String>>()
+            routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) {
+                    for (uri in listOf(BOARD_PATH, "/admin", BOARD_PATH)) {
+                        call.mutableOriginConnectionPoint.uri = uri
+                        reads += call.request.path() to call.deviceProof(server.gate, server.wall).toString()
+                    }
+                    call.respondText("ok")
+                }
+            }
+            val device = DeviceKey.generate()
+
+            client.get(boardUrl(DeviceProof.sign(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)), server.passFor(device.id)))
+
+            val proven = "Proven(key=${device.id.value}, pass=Valid)"
+            assertEquals(listOf(BOARD_PATH to proven, "/admin" to "WrongAudience", BOARD_PATH to proven), reads)
+        }
+
+    /**
+     * Threads making one call's first read at the same instant all hear the one verdict. Ktor keeps a
+     * call's attributes in a plain `HashMap`, so reads that did not take turns on it could each make
+     * their own store of verdicts, and every one but the first to spend would hear `Replayed`.
+     *
+     * A probe, not a forced interleaving: the window is inside Ktor's own `computeIfAbsent`, where a
+     * test has no hook. A barrier lines the threads up on each of [RACED_CALLS] calls instead.
+     */
+    @Test
+    fun threadsMakingACallsFirstReadAtOnceAllHearOneVerdict() {
+        // ALLOW-realDispatcher: the race is between real threads, so each read needs a thread of its own.
+        Executors.newFixedThreadPool(RACING_READS).asCoroutineDispatcher().use { threads ->
+            testApplication {
+                val server = Server.create()
+                val barrier = CyclicBarrier(RACING_READS)
+                val readsByCall = mutableListOf<List<String>>()
+                routing {
+                    deviceProofNonce(server.gate)
+                    get(BOARD_PATH) {
+                        readsByCall += coroutineScope {
+                            List(RACING_READS) {
+                                async(threads) {
+                                    barrier.await(5, TimeUnit.SECONDS)
+                                    call.deviceProof(server.gate, server.wall).toString()
+                                }
+                            }.awaitAll()
+                        }
+                        call.respondText("ok")
+                    }
+                }
+                val device = DeviceKey.generate()
+                val pass = server.passFor(device.id)
+
+                repeat(RACED_CALLS) {
+                    client.get(boardUrl(DeviceProof.sign(device, AUDIENCE, BOARD_PATH, server.fetchNonce(client)), pass))
+                }
+
+                val agreed = List(RACING_READS) { "Proven(key=${device.id.value}, pass=Valid)" }
+                val split = readsByCall.filter { it != agreed }
+                assertAll(
+                    { assertEquals(RACED_CALLS, readsByCall.size, "rig: every call was read by all the threads") },
+                    { assertEquals(0, split.size, "calls whose reads disagreed, the first: ${split.firstOrNull()}") },
+                )
+            }
+        }
+    }
+
     /** [BOARD_PATH] with [proof] and [pass] in its query, as a dialer sends them. */
     private fun boardUrl(proof: DeviceProof, pass: Grant): String =
         listOf(PROOF_QUERY_PARAM to proof.wire, PASS_QUERY_PARAM to pass.wire)
@@ -619,6 +699,8 @@ class KtorDeviceProofTest {
 
     private companion object {
         const val NOW = 1_700_000_000_000L
+        const val RACING_READS = 8
+        const val RACED_CALLS = 400
         const val ROOM = "board-1"
         const val AUDIENCE = "http://localhost"
         const val HUB_PATH = "/hub"
