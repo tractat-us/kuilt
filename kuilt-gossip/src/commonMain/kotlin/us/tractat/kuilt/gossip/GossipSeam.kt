@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.FrameOverflow
 import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
@@ -304,6 +305,9 @@ public class GossipSeam(
      * its `incoming` completes, the loop ends and cancels all seam workers,
      * including the sweep ticker and view detectors. [spool] is closed so this
      * seam's own [incoming] completes too — propagating Torn to our consumers.
+     *
+     * Under `Overflow.FAIL`, a frame [spool] has no room for closes this seam and its base, with the
+     * [FrameOverflow] as the reason.
      */
     public fun start(scope: CoroutineScope) {
         val job = lifecycleLock.withLock {
@@ -357,6 +361,11 @@ public class GossipSeam(
                         is InboundEvent.BaseCompleted -> Unit
                     }
                 }
+        } catch (refused: FrameOverflow) {
+            // Only `Overflow.FAIL` refuses a frame. This loop is the one thing that delivers, so ending it
+            // alone would leave a seam that hears nothing and still reads `Woven` (#2817).
+            logger.error(refused) { "gossip: ${selfId.value} cannot deliver a frame → closing" }
+            close(CloseReason.Error(refused))
         } finally {
             stopWorkers()
         }
