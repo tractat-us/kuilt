@@ -110,10 +110,10 @@ public class FakeSeam(
         if (torn != null) spool.close()
     }
 
-    /** All payloads passed to [broadcast], in call order. Each read returns a fresh defensive snapshot; two reads may observe different snapshots if a broadcast lands between them. */
+    /** All payloads passed to [broadcast], in call order, each copied as it was sent. Each read returns a fresh list; two reads may observe different snapshots if a broadcast lands between them. */
     public val broadcasts: List<ByteArray> get() = _broadcasts.toList()
 
-    /** All (peer, payload) pairs passed to [sendTo], in call order. Each read returns a fresh defensive snapshot; two reads may observe different snapshots if a [sendTo] lands between them. */
+    /** All (peer, payload) pairs passed to [sendTo], in call order, each payload copied as it was sent. Each read returns a fresh list; two reads may observe different snapshots if a [sendTo] lands between them. */
     public val directed: List<Pair<PeerId, ByteArray>> get() = _directed.toList()
 
     /**
@@ -126,8 +126,10 @@ public class FakeSeam(
 
     override suspend fun broadcast(payload: ByteArray) {
         checkNotTorn()
-        _broadcasts.add(payload)
-        onBroadcast?.invoke(payload)
+        // Record and deliver the bytes as they are now, whatever the caller does with its array next.
+        val sent = payload.copyOf()
+        _broadcasts.add(sent)
+        onBroadcast?.invoke(sent)
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
@@ -137,7 +139,7 @@ public class FakeSeam(
         // `directed` and the consumer's mistake read back as a delivered frame (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
         if (peer !in peers.value) throw PeerNotConnected(peer)
-        _directed.add(peer to payload)
+        _directed.add(peer to payload.copyOf())
     }
 
     override suspend fun close(reason: CloseReason) {
@@ -244,9 +246,10 @@ public class FakeSeam(
     /**
      * Push a frame from [from] into [incoming], stamping [sender] and a
      * monotonically increasing [sequence] (receiver-local, starting at 1).
+     * [payload] is copied, so a later change to the caller's array does not reach the frame.
      */
     public suspend fun deliver(from: PeerId, payload: ByteArray) {
-        deliver(Swatch(payload = payload, sender = from, sequence = ++sequenceCounter))
+        deliver(Swatch(payload = payload.copyOf(), sender = from, sequence = ++sequenceCounter))
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────────
