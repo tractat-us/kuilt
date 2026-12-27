@@ -110,16 +110,18 @@ public class ControllableLoom(
     // ── Internal mesh ─────────────────────────────────────────────────────────
 
     internal suspend fun dispatch(sender: PeerId, payload: ByteArray, recipient: PeerId?) {
+        // A held frame outlives the send, and the sender may reuse its buffer once that returns.
+        val sent = payload.copyOf()
         // Snapshot sequence-assigned frames under the lock, then deliver outside so a
         // SUSPEND-policy backpressure suspension never holds the factory mutex.
         val deliveries: List<Pair<ControllableSeam, Swatch>> = mutex.withLock {
             val targets = recipientsFor(sender, recipient)
             targets.mapNotNull { target ->
                 if (target in held) {
-                    holdQueues.getOrPut(target) { ArrayDeque() }.addLast(sender to payload)
+                    holdQueues.getOrPut(target) { ArrayDeque() }.addLast(sender to sent)
                     null
                 } else {
-                    snapshotDelivery(target, sender, payload)
+                    snapshotDelivery(target, sender, sent)
                 }
             }
         }
