@@ -190,7 +190,8 @@ the gate judges it in a second step. At the upgrade, `verify` proves the key and
 persona as `Proven.claimed`. When the device's first frame arrives, `judgePersona` answers
 `PersonaVerdict.Proven` only when the server's `PersonaCache` graph of the persona, with the
 statements in that frame merged in, holds the key valid now. Otherwise it answers `Unproven`, a
-refusal, as for a revoked key, and a frame over 256 KiB is `TooLarge`. The gate reads the cache and
+refusal, as for a revoked key. A statement carrying more than one signature is refused the same way,
+before any is checked, and a frame over 256 KiB is `TooLarge`. The gate reads the cache and
 never writes it; caching a persona once the app admits it is the app's call.
 
 ## Personas

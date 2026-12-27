@@ -2030,6 +2030,8 @@ sealed class us.tractat.kuilt.identity/RecordedRecovery { // us.tractat.kuilt.id
 final const val us.tractat.kuilt.identity/KEYED_PEER_ID_SEPARATOR // us.tractat.kuilt.identity/KEYED_PEER_ID_SEPARATOR|{}KEYED_PEER_ID_SEPARATOR[0]
     final fun <get-KEYED_PEER_ID_SEPARATOR>(): kotlin/Char // us.tractat.kuilt.identity/KEYED_PEER_ID_SEPARATOR.<get-KEYED_PEER_ID_SEPARATOR>|<get-KEYED_PEER_ID_SEPARATOR>(){}[0]
 
+final val us.tractat.kuilt.identity/listsOneSignature // us.tractat.kuilt.identity/listsOneSignature|@us.tractat.kuilt.identity.PersonaStatement{}listsOneSignature[0]
+    final fun (us.tractat.kuilt.identity/PersonaStatement).<get-listsOneSignature>(): kotlin/Boolean // us.tractat.kuilt.identity/listsOneSignature.<get-listsOneSignature>|<get-listsOneSignature>@us.tractat.kuilt.identity.PersonaStatement(){}[0]
 final val us.tractat.kuilt.identity/replica // us.tractat.kuilt.identity/replica|@us.tractat.kuilt.identity.DidKey{}replica[0]
     final fun (us.tractat.kuilt.identity/DidKey).<get-replica>(): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.identity/replica.<get-replica>|<get-replica>@us.tractat.kuilt.identity.DidKey(){}[0]
 

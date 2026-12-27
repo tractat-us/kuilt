@@ -267,7 +267,9 @@ public class DelegationTrust internal constructor(
         val base = cached
             ?: own.filterIsInstance<Inception>().firstNotNullOfOrNull { PersonaGraph.of(it, scheme) }
             ?: return null
-        return if (own.isEmpty()) base else base.merge(own, scheme).graph
+        // An inception adds nothing to a graph that has one, and merging it would check it a second time.
+        val rest = own.filterNot { it is Inception }
+        return if (rest.isEmpty()) base else base.merge(rest, scheme).graph
     }
 
     /**
@@ -320,10 +322,8 @@ public class DelegationJudgement internal constructor(
 
 /**
  * Whether [presented] is past what [DelegationTrust.verify] reads for one persona: more than
- * [budgetBytes] of statement wires, or a copy carrying other than one signature. A graph stores, and
- * so a minimal proof sends, one signature per copy; each extra one is one more a merge may check, up
- * to 65,535 a copy.
+ * [budgetBytes] of statement wires, or a copy that does not [list one signature][listsOneSignature].
  */
 internal fun isTooLarge(presented: Collection<PersonaStatement>, budgetBytes: Int): Boolean =
     presented.sumOf { it.wire.size.toLong() } > budgetBytes ||
-        presented.any { it.signatures.size != 1 }
+        !presented.all { it.listsOneSignature }

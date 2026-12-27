@@ -471,7 +471,7 @@ internal object PersonaStoreLayout {
             if (size > remaining) return null
             val statement = PersonaStatement.decode(take(size)) as? PersonaScopedStatement ?: return null
             // One signature, its proposer's: the only form a graph stores.
-            if (statement.signatures.size != 1) return null
+            if (!statement.listsOneSignature) return null
             out += statement
         }
         return out
