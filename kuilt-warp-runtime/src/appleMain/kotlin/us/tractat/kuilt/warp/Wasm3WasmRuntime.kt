@@ -66,6 +66,9 @@ import wasm3.warp_set_execution_deadline_ns
  *   such a module, so its kernel could `memory.grow` unbounded — a memory-bomb DoS. Requiring a
  *   bounded `max <= cap` closes it; wasm3 enforces the declared max at grow time. A module declaring
  *   no linear memory at all is rejected too — the warp ABI requires memory to marshal args/results.
+ * - *Table limit* — the module's tables are checked against [MAX_TABLE_ENTRIES]. wasm3 skips the table
+ *   section and has no `table.grow`, so this guards no memory here. It keeps a module from being good on
+ *   an Apple peer and refused by every other one.
  * - *Malformed bytes* — `m3_ParseModule` failure → [WasmLoadException].
  * - *Missing ABI export* — `m3_FindFunction` failure for `warp_alloc`/`warp_run` →
  *   [WasmLoadException]. This is terminal, not a transient error: a verified-but-broken kernel
@@ -142,6 +145,7 @@ public class Wasm3WasmRuntime(
         val runtime = try {
             rejectCapabilityViolations(module)
             rejectOversizeMemory(module)
+            rejectTablesPastTheEntryLimit(declaredTableLimits(bytes))
             checkNotNull(m3_NewRuntime(environment, RUNTIME_STACK_BYTES, null)) {
                 "wasm3: m3_NewRuntime returned null"
             }

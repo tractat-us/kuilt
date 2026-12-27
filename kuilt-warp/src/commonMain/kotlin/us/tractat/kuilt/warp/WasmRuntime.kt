@@ -26,6 +26,11 @@ package us.tractat.kuilt.warp
  * DoS). Requiring a bounded `max <= cap` delegates growth enforcement to the engine: every
  * conforming engine traps/denies a `memory.grow` past the declared max.
  *
+ * **Table limit.** A table is host memory outside linear memory, and a guest can grow one. A conforming
+ * implementation MUST reject at load a module that declares a table with no explicit max, or whose
+ * tables' maxima add up to more than 65,536 entries. The engine then denies a `table.grow` past the
+ * declared max. The limit is fixed, not configured.
+ *
  * **Execution-time bound.** A conforming implementation MUST also bound each invocation of a
  * returned [Op] by the configured execution timeout ([WasmSandboxConfig.executionTimeout]): a
  * runaway kernel — e.g. an infinite `loop`/`br` spin (a CPU bomb) — is terminated and surfaces
@@ -51,9 +56,9 @@ public interface WasmRuntime {
      * whose invocations are bounded by the configured execution timeout.
      *
      * @throws WasmLoadException if the module declares an import, violates the memory ceiling
-     *   (over-cap initial or max, no explicit max, a second memory, or no memory at all), is malformed, lacks
-     *   the `warp_alloc`/`warp_run` ABI exports, or — on implementations that instantiate
-     *   eagerly — its `(start)` function traps or exceeds the execution budget (see the
+     *   (over-cap initial or max, no explicit max, a second memory, or no memory at all) or the
+     *   table limit, is malformed, lacks the `warp_alloc`/`warp_run` ABI exports, or — on
+     *   implementations that instantiate eagerly — its `(start)` function traps or exceeds the execution budget (see the
      *   load-phase execution bound above).
      */
     public fun load(bytes: ByteArray): Op
@@ -74,8 +79,8 @@ public sealed class WasmException(message: String, cause: Throwable?) : Exceptio
  *
  * Covers every load-time guard: the module declares an import (capability violation), it
  * violates the memory ceiling (over-cap initial or max, no explicit max, a second memory, or
- * no linear memory at all), the bytes are malformed / not valid WASM, or a required warp ABI export
- * (`warp_alloc`/`warp_run`) is missing. On implementations that instantiate eagerly at load,
+ * no linear memory at all) or the table limit, the bytes are malformed / not valid WASM, or a
+ * required warp ABI export (`warp_alloc`/`warp_run`) is missing. On implementations that instantiate eagerly at load,
  * also covers a `(start)` function that traps or exceeds the execution budget.
  */
 public class WasmLoadException(message: String, cause: Throwable? = null) : WasmException(message, cause)

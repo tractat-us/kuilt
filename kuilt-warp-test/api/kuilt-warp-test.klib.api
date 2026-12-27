@@ -24,6 +24,7 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
     final fun loadRejectsNameLengthPastTheEndOfTheModule() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsNameLengthPastTheEndOfTheModule|loadRejectsNameLengthPastTheEndOfTheModule(){}[0]
     final fun loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap|loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap(){}[0]
     final fun loadRejectsSectionSizePastTheSigned32BitRange() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsSectionSizePastTheSigned32BitRange|loadRejectsSectionSizePastTheSigned32BitRange(){}[0]
+    final fun loadRejectsTablesPastTheEntryLimit() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadRejectsTablesPastTheEntryLimit|loadRejectsTablesPastTheEntryLimit(){}[0]
 
     // Targets: [apple]
     final fun allocPointerWithHighBitSetIsBounded() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.allocPointerWithHighBitSetIsBounded|allocPointerWithHighBitSetIsBounded(){}[0]
@@ -36,6 +37,9 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
 
     // Targets: [apple]
     final fun growPastDeclaredMaxTraps() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.growPastDeclaredMaxTraps|growPastDeclaredMaxTraps(){}[0]
+
+    // Targets: [apple]
+    final fun loadAcceptsATableExactlyAtTheEntryLimit() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadAcceptsATableExactlyAtTheEntryLimit|loadAcceptsATableExactlyAtTheEntryLimit(){}[0]
 
     // Targets: [apple]
     final fun loadAcceptsInitialMemoryExactlyAtTheCap() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadAcceptsInitialMemoryExactlyAtTheCap|loadAcceptsInitialMemoryExactlyAtTheCap(){}[0]
@@ -62,6 +66,9 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
     final fun startSectionFailureIsTerminal() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.startSectionFailureIsTerminal|startSectionFailureIsTerminal(){}[0]
 
     // Targets: [apple]
+    final fun tableGrowPastDeclaredMaxIsDenied() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.tableGrowPastDeclaredMaxIsDenied|tableGrowPastDeclaredMaxIsDenied(){}[0]
+
+    // Targets: [apple]
     final fun timeoutDoesNotPoisonSubsequentInvokes() // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.timeoutDoesNotPoisonSubsequentInvokes|timeoutDoesNotPoisonSubsequentInvokes(){}[0]
 
     // Targets: [apple]
@@ -81,6 +88,9 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
 
     // Targets: [wasmJs]
     final fun growPastDeclaredMaxTraps(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.growPastDeclaredMaxTraps|growPastDeclaredMaxTraps(){}[0]
+
+    // Targets: [wasmJs]
+    final fun loadAcceptsATableExactlyAtTheEntryLimit(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadAcceptsATableExactlyAtTheEntryLimit|loadAcceptsATableExactlyAtTheEntryLimit(){}[0]
 
     // Targets: [wasmJs]
     final fun loadAcceptsInitialMemoryExactlyAtTheCap(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.loadAcceptsInitialMemoryExactlyAtTheCap|loadAcceptsInitialMemoryExactlyAtTheCap(){}[0]
@@ -105,6 +115,9 @@ abstract class us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite { // us.tr
 
     // Targets: [wasmJs]
     final fun startSectionFailureIsTerminal(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.startSectionFailureIsTerminal|startSectionFailureIsTerminal(){}[0]
+
+    // Targets: [wasmJs]
+    final fun tableGrowPastDeclaredMaxIsDenied(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.tableGrowPastDeclaredMaxIsDenied|tableGrowPastDeclaredMaxIsDenied(){}[0]
 
     // Targets: [wasmJs]
     final fun timeoutDoesNotPoisonSubsequentInvokes(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.warp.test/WasmRuntimeConformanceSuite.timeoutDoesNotPoisonSubsequentInvokes|timeoutDoesNotPoisonSubsequentInvokes(){}[0]
@@ -241,6 +254,16 @@ final object us.tractat.kuilt.warp.test/WasmKernelFixtures { // us.tractat.kuilt
         final fun <get-START_CPU_BOMB>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_CPU_BOMB.<get-START_CPU_BOMB>|<get-START_CPU_BOMB>(){}[0]
     final val START_FILL_PAST_MEMORY // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_FILL_PAST_MEMORY|{}START_FILL_PAST_MEMORY[0]
         final fun <get-START_FILL_PAST_MEMORY>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.START_FILL_PAST_MEMORY.<get-START_FILL_PAST_MEMORY>|<get-START_FILL_PAST_MEMORY>(){}[0]
+    final val TABLES_OVER_LIMIT_TOGETHER // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLES_OVER_LIMIT_TOGETHER|{}TABLES_OVER_LIMIT_TOGETHER[0]
+        final fun <get-TABLES_OVER_LIMIT_TOGETHER>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLES_OVER_LIMIT_TOGETHER.<get-TABLES_OVER_LIMIT_TOGETHER>|<get-TABLES_OVER_LIMIT_TOGETHER>(){}[0]
+    final val TABLE_GROWS_PAST_MAX // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_GROWS_PAST_MAX|{}TABLE_GROWS_PAST_MAX[0]
+        final fun <get-TABLE_GROWS_PAST_MAX>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_GROWS_PAST_MAX.<get-TABLE_GROWS_PAST_MAX>|<get-TABLE_GROWS_PAST_MAX>(){}[0]
+    final val TABLE_MAX_AT_LIMIT // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_MAX_AT_LIMIT|{}TABLE_MAX_AT_LIMIT[0]
+        final fun <get-TABLE_MAX_AT_LIMIT>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_MAX_AT_LIMIT.<get-TABLE_MAX_AT_LIMIT>|<get-TABLE_MAX_AT_LIMIT>(){}[0]
+    final val TABLE_MAX_OVER_LIMIT // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_MAX_OVER_LIMIT|{}TABLE_MAX_OVER_LIMIT[0]
+        final fun <get-TABLE_MAX_OVER_LIMIT>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_MAX_OVER_LIMIT.<get-TABLE_MAX_OVER_LIMIT>|<get-TABLE_MAX_OVER_LIMIT>(){}[0]
+    final val TABLE_NO_MAX // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_NO_MAX|{}TABLE_NO_MAX[0]
+        final fun <get-TABLE_NO_MAX>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TABLE_NO_MAX.<get-TABLE_NO_MAX>|<get-TABLE_NO_MAX>(){}[0]
     final val TRAP // us.tractat.kuilt.warp.test/WasmKernelFixtures.TRAP|{}TRAP[0]
         final fun <get-TRAP>(): kotlin/ByteArray // us.tractat.kuilt.warp.test/WasmKernelFixtures.TRAP.<get-TRAP>|<get-TRAP>(){}[0]
 }
