@@ -92,7 +92,17 @@ public data class Member(
     val principal: Principal? = null,
     val persona: PersonaId? = null,
     val actingFor: PersonaId? = null,
-)
+) {
+    /**
+     * Says which seat this is, its [liveness], and only **whether** each optional field is set. A room
+     * logs a [MembershipEvent.Joined] on every device in it, and an app may send that log on, so the
+     * text never says who the member is (#4566). To print a [key] or a [persona], read it on purpose.
+     */
+    override fun toString(): String =
+        "Member(id=$id, identity=$identity, liveness=$liveness, " +
+            "principal=${if (principal == null) "none" else "attested"}, " +
+            "persona=${setOrNone(persona)}, actingFor=${setOrNone(actingFor)})"
+}
 
 /**
  * What a member says about itself: its display name and the ids its `Hello` carried.
@@ -119,7 +129,13 @@ public data class MemberIdentity(
     val displayName: String,
     val sessionId: String,
     val deviceId: String? = null,
-)
+) {
+    /** Says only whether a [deviceId] was sent: every value here names the player or the device, as [Member.toString] explains. */
+    override fun toString(): String = "MemberIdentity(deviceId=${setOrNone(deviceId)})"
+}
+
+/** What a field that names someone prints as: whether it is there, never what it holds. */
+private fun setOrNone(value: Any?): String = if (value == null) "none" else "set"
 
 /**
  * The liveness state of an admitted member.
