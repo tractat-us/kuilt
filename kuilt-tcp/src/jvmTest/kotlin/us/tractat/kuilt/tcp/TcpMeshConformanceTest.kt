@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real loopback soc
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.conformance.DeadLink
 import us.tractat.kuilt.conformance.DeadLinkRig
@@ -43,6 +45,7 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
     private val selector = SelectorManager(Dispatchers.IO)
     private lateinit var serverSocket: ServerSocket
     private val sockets = mutableListOf<Socket>()
+    private val dialling = Mutex()
 
     @BeforeTest
     fun listen() {
@@ -66,14 +69,16 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
         links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i), stallBound = STALL_BOUND) } }.awaitAll()
     }
 
-    /** The end that dialed, whose receive buffer is fixed, and the end that accepted. */
-    private suspend fun socketPair(): Pair<Socket, Socket> = withContext(Dispatchers.IO) {
-        val port = (serverSocket.localAddress as InetSocketAddress).port
-        val accepting = async { serverSocket.accept() }
-        val dialed = aSocket(selector).tcp().connect("127.0.0.1", port) { receiveBufferSize = RECEIVE_BUFFER_BYTES }
-        val accepted = accepting.await()
-        sockets += listOf(dialed, accepted)
-        dialed to accepted
+    /** The end that dialed, whose receive buffer is fixed, and the end that accepted. One at a time, since the next one accepted is taken to be this one. */
+    private suspend fun socketPair(): Pair<Socket, Socket> = dialling.withLock {
+        withContext(Dispatchers.IO) {
+            val port = (serverSocket.localAddress as InetSocketAddress).port
+            val accepting = async { serverSocket.accept() }
+            val dialed = aSocket(selector).tcp().connect("127.0.0.1", port) { receiveBufferSize = RECEIVE_BUFFER_BYTES }
+            val accepted = accepting.await()
+            sockets += listOf(dialed, accepted)
+            dialed to accepted
+        }
     }
 
     override fun stalledMember(): StalledMember = StalledMember.IsLetGo(

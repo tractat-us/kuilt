@@ -80,6 +80,14 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         private val awakeApi = FakeNwApi(radio, deviceId = "awake", serviceName = "awake")
         private val asleepApi = FakeNwApi(radio, deviceId = "asleep", serviceName = "asleep")
         private lateinit var link: Link
+        private var dead: NwConnectionId? = null
+
+        /** The fake refuses a send on a dead link, so an end that sends would find out. A real one takes it for a while. */
+        private val asleepOnTheAir = object : NwApi by asleepApi {
+            override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
+                if (connectionId != dead) asleepApi.send(connectionId, bytes)
+            }
+        }
         private val scope = CoroutineScope(SupervisorJob())
         override lateinit var awake: Seam
         override lateinit var asleep: Seam
@@ -90,14 +98,14 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
             if (!::awake.isInitialized) {
                 val own = CoroutineScope(currentCoroutineContext().minusKey(Job) + scope.coroutineContext[Job]!!)
                 awake = NwSeam(PeerId("awake"), awakeApi, own, draws[0])
-                asleep = NwSeam(PeerId("asleep"), asleepApi, own, draws[1])
+                asleep = NwSeam(PeerId("asleep"), asleepOnTheAir, own, draws[1])
                 yield() // so that both hear the radio
             }
             link = radio.connect("awake", NwEndpoint(id = "ep-asleep", serviceName = "asleep"))
         }
 
-        /** The fake refuses a send on a dead link, so an end that sends finds out. The silent runs are the hard ones. */
         override suspend fun die() {
+            dead = link.endOn("asleep")
             asleepApi.dropCloseEvents = true
             asleepApi.reportsCloseStates = false
             radio.disconnect("awake", checkNotNull(link.endOn("awake")))

@@ -230,6 +230,17 @@ final class us.tractat.kuilt.test.fabric/InMemoryRoomFabric { // us.tractat.kuil
     final suspend fun clientSeam(us.tractat.kuilt.core/PeerId, kotlin.random/Random, us.tractat.kuilt.core/Principal? = ...): us.tractat.kuilt.core/Seam // us.tractat.kuilt.test.fabric/InMemoryRoomFabric.clientSeam|clientSeam(us.tractat.kuilt.core.PeerId;kotlin.random.Random;us.tractat.kuilt.core.Principal?){}[0]
 }
 
+final class us.tractat.kuilt.test.fabric/OneSidedLink { // us.tractat.kuilt.test.fabric/OneSidedLink|null[0]
+    constructor <init>(us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core.fabric/Connection) // us.tractat.kuilt.test.fabric/OneSidedLink.<init>|<init>(us.tractat.kuilt.core.fabric.Connection;us.tractat.kuilt.core.fabric.Connection){}[0]
+
+    final val asleep // us.tractat.kuilt.test.fabric/OneSidedLink.asleep|{}asleep[0]
+        final fun <get-asleep>(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.test.fabric/OneSidedLink.asleep.<get-asleep>|<get-asleep>(){}[0]
+    final val awake // us.tractat.kuilt.test.fabric/OneSidedLink.awake|{}awake[0]
+        final fun <get-awake>(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.test.fabric/OneSidedLink.awake.<get-awake>|<get-awake>(){}[0]
+
+    final suspend fun die() // us.tractat.kuilt.test.fabric/OneSidedLink.die|die(){}[0]
+}
+
 final class us.tractat.kuilt.test.fabric/SteppedConnection : us.tractat.kuilt.core.fabric/Connection { // us.tractat.kuilt.test.fabric/SteppedConnection|null[0]
     final val incoming // us.tractat.kuilt.test.fabric/SteppedConnection.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.test.fabric/SteppedConnection.incoming.<get-incoming>|<get-incoming>(){}[0]

@@ -52,7 +52,6 @@ private class MeshPair(
     private val awakeId = PeerId("awake")
     private val nonces = favours.nonces()
     private val asleepNonces = favours.nonces()
-    private val opened = mutableListOf<Connection>()
     private lateinit var first: OneSidedLink
     private lateinit var awakeMesh: Mesh
     private lateinit var asleepMesh: Mesh
@@ -69,7 +68,6 @@ private class MeshPair(
             awake = over(awakeMesh)
         }
         val (near, far) = links()
-        opened += listOf(near, far)
         first = OneSidedLink(near, far)
         join(first.awake, first.asleep)
     }
@@ -78,7 +76,6 @@ private class MeshPair(
 
     override suspend fun dialAgain() {
         val (near, far) = links()
-        opened += listOf(near, far)
         join(near, far)
     }
 
@@ -93,10 +90,9 @@ private class MeshPair(
         }
     }
 
+    // Each mesh owns its links, and closes them.
     override suspend fun release() {
         awake.close()
         asleep.close()
-        // The dead link's own ends too: a dead end keeps its close to itself.
-        opened.forEach { it.close() }
     }
 }

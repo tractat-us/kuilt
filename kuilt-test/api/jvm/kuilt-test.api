@@ -417,6 +417,13 @@ public final class us/tractat/kuilt/test/fabric/MeshHarnessKt {
 	public static final fun inMemoryMeshOfSize (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/test/fabric/OneSidedLink {
+	public fun <init> (Lus/tractat/kuilt/core/fabric/Connection;Lus/tractat/kuilt/core/fabric/Connection;)V
+	public final fun die (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getAsleep ()Lus/tractat/kuilt/core/fabric/Connection;
+	public final fun getAwake ()Lus/tractat/kuilt/core/fabric/Connection;
+}
+
 public abstract interface class us/tractat/kuilt/test/fabric/SendHold {
 	public abstract fun getParkedSends ()I
 	public abstract fun hold ()V
