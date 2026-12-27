@@ -156,7 +156,9 @@ No arrow points back into `:kuilt-core`. `:kuilt-session` does NOT depend on
 ## Failover model
 
 On transport tear `ServerClusterReconnect` advances to the next endpoint from
-the `ClusterEndpoints` list and reconnects. Cross-server resume always degrades
+the `ClusterEndpoints` list and reconnects. A server that cannot be reached is
+skipped the same way: the client logs the failure, waits a little longer each
+time (up to 30 seconds), and tries the next endpoint until one answers. Cross-server resume always degrades
 to fresh-join: each server's reconnect-window registry is in-memory and
 per-host-room, so server-B holds no seat for a device server-A admitted.
 `ClusterClient` leaves a torn room and joins the next endpoint fresh rather than

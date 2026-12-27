@@ -13,7 +13,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Mesh
-import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.util.ExponentialBackoff
 import kotlin.time.Duration
 
@@ -35,15 +34,20 @@ import kotlin.time.Duration
  * loop is single-flight (it suspends *inside* `dial(peer)`, before `addLink`, before `delay(backoff)`),
  * one hung negotiation wedges the whole loop: the clean redial that would heal the edge once the path
  * recovers is never issued, and the drop becomes permanent. [dialTimeout] bounds every negotiation so a
- * hung dial is abandoned and the backoff loop retries. It is applied with [withTimeoutOrNull] — **not**
- * `withTimeout` — deliberately: `withTimeout` raises a `TimeoutCancellationException`, which
- * [runCatchingCancellable] (correctly) re-throws as cancellation, which would kill the redial coroutine
- * instead of retrying. `withTimeoutOrNull` turns the timeout into a plain `null` the loop can act on.
+ * hung dial is abandoned and the backoff loop retries. It is applied with [withTimeoutOrNull], so our own
+ * expiry is a plain `null` and cannot be confused with a timeout that `dial` raised itself.
+ *
+ * **A redial that fails costs one attempt (#3110).** A peer that is still down refuses the dial, so
+ * [dial] throwing is ordinary. Any [Exception] from it, or any failure from the `mesh.addLink` after it,
+ * goes to [onDialFailure] and the loop backs off and tries again. That includes a `CancellationException`
+ * the transport minted, such as its own expired `withTimeout`: only `ensureActive` can tell that from this
+ * coroutine being cancelled, which does end the loop. An [Error] from [dial] is a bug, not a dead peer, and
+ * it propagates to the scope this was launched on.
  *
  * **[dial] must be cancellation-clean** — see `assembleVoterMesh`'s `@param dial`. A redial is
  * cancelled on the *ordinary* shutdown path ([VoterMesh.close] begins by cancelling the scope these
- * loops run on), and once `dial` has returned the conn is disposed of either by the `onFailure` arm
- * below (on a throw) or by the mesh's own handshake frame (on a cancel, #2587). What neither can
+ * loops run on), and once `dial` has returned the conn is disposed of either by the `catch` in
+ * [redial] (on a throw) or by the mesh's own handshake frame (on a cancel, #2587). What neither can
  * reach is a dial cancelled *as it resumes*: the continuation takes the cancellation instead of the
  * connection, so no handle ever reaches this file.
  *
@@ -76,40 +80,43 @@ internal fun CoroutineScope.superviseVoterReconnection(
                             // the redial below could fire once more before collectLatest processes the
                             // post-addLink `true` emission. Cheap re-check avoids that redundant dial.
                             if (peer in mesh.peers.value) break
-                            // Bound the negotiation (see kdoc): a hung dial returns null rather than
-                            // wedging the loop. withTimeoutOrNull (not withTimeout) so the timeout is a
-                            // value, not a cancellation runCatchingCancellable would re-throw.
-                            val conn = withTimeoutOrNull(dialTimeout) { dial(peer) }
-                            if (conn == null) {
-                                onDialFailure(peer, DialTimeoutException(peer, dialTimeout))
-                            } else {
-                                runCatchingCancellable { mesh.addLink(conn) }
-                                    .onFailure { failure ->
-                                        onDialFailure(peer, failure)
-                                        // Close the dialed conn on a failed admit so a rejected/errored
-                                        // redial does not leak a live WebSocket session (its ping would
-                                        // otherwise keep the orphaned socket alive indefinitely).
-                                        //
-                                        // The conn's failure to close must not cancel the redial that
-                                        // follows (#1834/#2286) — the same hazard the withTimeoutOrNull
-                                        // above already dodges, one line further down. A conn whose own
-                                        // close() is withTimeout-bounded throws TimeoutCancellationException
-                                        // to its caller WITHOUT cancelling that caller, and re-throwing it
-                                        // cancels this peer's redial coroutine outright: no delay, no
-                                        // retry, and mesh.peers never emits again to restart it. Type
-                                        // cannot separate that from our own cancellation; ensureActive can.
-                                        try {
-                                            conn.close()
-                                        } catch (_: Throwable) {
-                                            currentCoroutineContext().ensureActive()
-                                        }
-                                    }
-                            }
+                            redial(mesh, peer, dial, dialTimeout) { onDialFailure(peer, it) }
                             delay(backoff.delay(attempt++))
                         }
                     }
                     // present == true → stay suspended until `peer` leaves again.
                 }
+        }
+    }
+}
+
+/** One attempt: dial, then admit. A failure of either goes to [onFailure], and the caller backs off. */
+private suspend fun redial(
+    mesh: Mesh,
+    peer: PeerId,
+    dial: suspend (PeerId) -> Connection,
+    dialTimeout: Duration,
+    onFailure: (Throwable) -> Unit,
+) {
+    val conn = try {
+        withTimeoutOrNull(dialTimeout) { dial(peer) }
+    } catch (failure: Exception) {
+        currentCoroutineContext().ensureActive()
+        return onFailure(failure)
+    }
+    if (conn == null) return onFailure(DialTimeoutException(peer, dialTimeout))
+    try {
+        mesh.addLink(conn)
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        onFailure(failure)
+        // Close the dialed conn on a failed admit so a rejected redial does not leak a live WebSocket
+        // session: its ping would otherwise keep the orphaned socket alive indefinitely. A close that
+        // fails, or mints a cancellation of its own, must not cost the redials that follow (#2286).
+        try {
+            conn.close()
+        } catch (_: Throwable) {
+            currentCoroutineContext().ensureActive()
         }
     }
 }

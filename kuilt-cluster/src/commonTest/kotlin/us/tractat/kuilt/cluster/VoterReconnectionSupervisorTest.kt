@@ -4,6 +4,10 @@ package us.tractat.kuilt.cluster
 
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +17,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -174,7 +179,7 @@ class VoterReconnectionSupervisorTest {
             // loop — the drop is permanent. Eight lines above this guard the same function already uses
             // withTimeoutOrNull "so the timeout is a value, not a cancellation runCatchingCancellable
             // would re-throw"; the close guard reintroduced precisely that hazard.
-            val mesh = FakeMesh(self, initialPeers = setOf(p), republishOnAddLink = false, addLinkFails = true)
+            val mesh = FakeMesh(self, initialPeers = setOf(p), republishOnAddLink = false, addLinkFailure = { IllegalStateException("admit rejected") })
             val dials = atomic(0)
             val closes = atomic(0)
             val job = superviseVoterReconnection(
@@ -271,6 +276,124 @@ class VoterReconnectionSupervisorTest {
             )
         }
 
+    /**
+     * #3110. A peer that is still down refuses the dial, so [dial][superviseVoterReconnection] throws.
+     * The loop must report it, back off and dial again. Before the fix the first throw ended the
+     * supervisor and cancelled the scope it was launched on, which in production is the voter's own.
+     */
+    @Test
+    fun aDialThatThrowsIsReportedAndRetriedAndLeavesTheOwnerAlive() =
+        assertRedialsPast { IllegalStateException("connection refused") }
+
+    /**
+     * As above, for a dial whose own `withTimeout` expires. That throwable is a [CancellationException],
+     * which would end this peer's redial silently, with the supervisor and its owner still looking alive.
+     */
+    @Test
+    fun aDialThatMintsACancellationIsReportedAndRetried() =
+        assertRedialsPast { CancellationException("the dial timed out inside the transport") }
+
+    /** The step after the dial has the same hazard: the handshake can mint a cancellation of its own. */
+    @Test
+    fun anAdmitThatMintsACancellationIsReportedAndRetried() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val mesh = FakeMesh(
+                self,
+                initialPeers = setOf(p),
+                addLinkFailure = { CancellationException("the handshake timed out inside the conn") },
+            )
+            val closes = atomic(0)
+            val reported = atomic(0)
+            val job = superviseVoterReconnection(
+                mesh = mesh,
+                dialTargets = setOf(p),
+                dial = { peer -> FakeConnection(peer) { closes.incrementAndGet() } },
+                backoff = backoff(),
+                dialTimeout = 10.seconds,
+                onDialFailure = { _, _ -> reported.incrementAndGet() },
+            )
+            runCurrent()
+
+            mesh.drop(p)
+            advanceTimeBy(5.seconds)
+            runCurrent()
+
+            assertAll(
+                { assertTrue(mesh.addLinkCount >= 2, "the loop must redial, admits=${mesh.addLinkCount}") },
+                { assertEquals(mesh.addLinkCount, reported.value, "every failed admit is reported") },
+                { assertEquals(mesh.addLinkCount, closes.value, "and its dialed conn is closed") },
+            )
+            job.cancel()
+        }
+
+    /** An [Error] is not a failed dial. It must reach the owner rather than be retried for ever. */
+    @Test
+    fun anErrorFromADialStillReachesTheOwner() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val escaped = CompletableDeferred<Throwable>()
+        val owner = CoroutineScope(
+            StandardTestDispatcher(testScheduler) + Job() + CoroutineExceptionHandler { _, t -> escaped.complete(t) },
+        )
+        val dials = atomic(0)
+        owner.superviseVoterReconnection(
+            mesh = FakeMesh(self, initialPeers = emptySet()),
+            dialTargets = setOf(p),
+            dial = {
+                dials.incrementAndGet()
+                throw NotImplementedError("a bug, not a dead peer")
+            },
+            backoff = backoff(),
+            dialTimeout = 10.seconds,
+        )
+        advanceTimeBy(5.seconds)
+        runCurrent()
+
+        assertAll(
+            { assertEquals(1, dials.value, "an Error must not be retried") },
+            { assertTrue(escaped.isCompleted, "the Error must reach the owner's handler") },
+        )
+    }
+
+    /** The dials fail three times, then succeed: the loop must get there with its owner still running. */
+    private fun assertRedialsPast(failure: () -> Exception): TestResult =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val escaped = mutableListOf<Throwable>()
+            val ownerJob = Job()
+            val owner = CoroutineScope(
+                StandardTestDispatcher(testScheduler) + ownerJob + CoroutineExceptionHandler { _, t -> escaped += t },
+            )
+            val mesh = FakeMesh(self, initialPeers = setOf(p))
+            val dialTimes = mutableListOf<Long>()
+            val reported = mutableListOf<Pair<PeerId, Throwable>>()
+            val thrown = mutableListOf<Throwable>()
+            owner.superviseVoterReconnection(
+                mesh = mesh,
+                dialTargets = setOf(p),
+                dial = { peer ->
+                    dialTimes += testScheduler.currentTime
+                    if (dialTimes.size <= FAILED_DIALS) throw failure().also { thrown += it }
+                    FakeConnection(peer)
+                },
+                backoff = backoff(),
+                dialTimeout = 10.seconds,
+                onDialFailure = { peer, t -> reported += peer to t },
+            )
+            runCurrent()
+
+            mesh.drop(p)
+            advanceTimeBy(10.seconds)
+            runCurrent()
+
+            assertAll(
+                { assertEquals(FAILED_DIALS + 1, dialTimes.size, "three failed dials, then the one that lands") },
+                { assertEquals(dialTimes.distinct(), dialTimes, "each retry must back off first") },
+                { assertEquals(thrown.map { p to it.message }, reported.map { it.first to it.second.message }, "every failure is reported") },
+                { assertTrue(p in mesh.peers.value, "the redial must bring $p back") },
+                { assertTrue(ownerJob.isActive, "the owner must outlive a failed dial") },
+                { assertEquals(emptyList(), escaped, "nothing may reach the owner's handler") },
+            )
+            ownerJob.cancel()
+        }
+
     @Test
     fun neverDialsAPeerNotInDialTargets() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         // Dial target is p (present the whole test); we drop a DIFFERENT peer q the supervisor ignores.
@@ -292,6 +415,9 @@ class VoterReconnectionSupervisorTest {
         job.cancel()
     }
 }
+
+/** How many dials [VoterReconnectionSupervisorTest] fails before one succeeds. */
+private const val FAILED_DIALS = 3
 
 /**
  * A [Connection] that carries the [PeerId] it dials, so [FakeMesh.addLink] knows whom to republish.
@@ -321,7 +447,7 @@ private class FakeMesh(
     override val selfId: PeerId,
     initialPeers: Set<PeerId>,
     private val republishOnAddLink: Boolean = true,
-    private val addLinkFails: Boolean = false,
+    private val addLinkFailure: (() -> Exception)? = null,
 ) : Mesh {
     private val _peers = MutableStateFlow(initialPeers + selfId)
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
@@ -339,7 +465,7 @@ private class FakeMesh(
 
     override suspend fun addLink(conn: Connection) {
         _addLinkCount.incrementAndGet()
-        if (addLinkFails) throw IllegalStateException("admit rejected")
+        addLinkFailure?.let { throw it() }
         if (republishOnAddLink) {
             val peer = (conn as FakeConnection).peer
             _peers.update { it + peer }

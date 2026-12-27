@@ -17,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.util.ExponentialBackoff
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.raft.ClientId
 import us.tractat.kuilt.raft.ClientIdentity
@@ -49,9 +51,19 @@ import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.partition.EndpointSelector
 import us.tractat.kuilt.session.partition.RoundRobinEndpointSelector
 import us.tractat.kuilt.session.partition.ServerClusterReconnect
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.cluster.ClusterClient")
+
+/** Base delay before the next endpoint after a failed join (full jitter, per [ExponentialBackoff]). */
+private val JOIN_BACKOFF_BASE: Duration = 200.milliseconds
+
+/** Cap on that delay: while the whole cluster is down, a client dials at least this often. */
+private val JOIN_BACKOFF_CAP: Duration = 30.seconds
 
 /**
  * A Raft learner-client that proposes commands through the cluster leader and
@@ -221,6 +233,9 @@ public data class ClusterEndpoints(
  * 4. On transport tear: advances [ServerClusterReconnect] to the next endpoint,
  *    re-joins via [loom], and swaps the backing [us.tractat.kuilt.core.Seam] in the
  *    [ManagedSeam] — the [RaftNode] is **not** recreated.
+ * 5. If a join throws, the first one included, logs it, moves to the next endpoint and tries again after
+ *    a randomised wait that grows to 30 seconds. It never gives up, so a client may be started before
+ *    its servers are. An [Error] is not retried: it reaches the receiver scope.
  *
  * ## Cross-server resume
  *
@@ -365,6 +380,13 @@ internal fun buildClusterClient(
     // loop's first swap — by then raftNodeRef is assigned. The clusterConfig fallback
     // covers only the pre-first-frame window and holds the same voter set anyway.
     var raftNodeRef: RaftNode? = null
+    // A child of its own, drawn before the node runs: a Random is not thread-safe, and the node keeps
+    // drawing election timeouts from raftConfig's.
+    val joinBackoff = ExponentialBackoff(
+        base = JOIN_BACKOFF_BASE,
+        cap = JOIN_BACKOFF_CAP,
+        random = Random(raftConfig.random.nextLong()),
+    )
     val transport = playerRelayTransport(
         inner = NoPeerRaftTransport(clientNodeId),
         relayChannel = managedSeam,
@@ -381,17 +403,30 @@ internal fun buildClusterClient(
     raftNodeRef = raftNode
 
     // Reconnect loop: join (Room) → swap channel → await tear → leave → rotate → re-join → repeat.
+    // A join that throws skips straight to the rotate, after a back-off.
     // It is the only owner of the room it joined, so every way it can end leaves that room.
     val reconnectLoop = scope.launch {
         val factory = SeamRoomFactory(loom = loom, scope = scope, clock = clock, deviceKeyStore = deviceKeyStore, actAs = { actAs }, deviceId = deviceId, instance = instance)
         var room: Room? = null
+        var failedJoins = 0
         try {
             while (true) {
                 // The shielded leave below cannot be interrupted and returning from it checks nothing,
                 // so a cancel that landed during it would otherwise reach the fabric as one more dial.
                 currentCoroutineContext().ensureActive()
-                val joined = factory.join(reconnect.currentEndpoint())
+                val joined = try {
+                    factory.join(reconnect.currentEndpoint())
+                } catch (failure: Exception) {
+                    // Ours ends the loop. One the fabric minted is a failed join like any other (#3110).
+                    currentCoroutineContext().ensureActive()
+                    val wait = joinBackoff.delay(failedJoins++)
+                    log.warn { "cluster-client: join failed, trying the next endpoint in $wait: $failure" }
+                    reconnect.advanceEndpoint()
+                    delay(wait)
+                    continue
+                }
                 room = joined
+                failedJoins = 0
                 val channel = joined.channel("raft")
                 managedSeam.swap(channel)
 
