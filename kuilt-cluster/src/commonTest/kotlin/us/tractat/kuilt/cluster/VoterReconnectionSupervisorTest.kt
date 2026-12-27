@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
@@ -34,6 +35,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -344,4 +346,6 @@ private class FakeMesh(
     override suspend fun broadcast(payload: ByteArray) = Unit
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
     override suspend fun close(reason: CloseReason) = Unit
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

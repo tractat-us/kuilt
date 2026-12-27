@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -30,6 +31,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -411,6 +413,8 @@ class ManagedSeamRosterCollapseConcurrencyTest {
             _peers.value = setOf(selfId)
             _state.value = SeamState.Torn(reason)
         }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     private companion object {

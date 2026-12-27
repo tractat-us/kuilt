@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -32,6 +33,7 @@ import us.tractat.kuilt.session.partition.RoomId
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -85,6 +87,8 @@ class SeamRoomCloseResurrectionTest {
                         (AdmitMessage.decode(payload) as? AdmitMessage.Challenge)?.let { challenges[peer] = it }
                     }
                     override suspend fun close(reason: CloseReason) = Unit
+
+                    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
                 }
 
             val room =

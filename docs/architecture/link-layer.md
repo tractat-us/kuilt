@@ -60,8 +60,8 @@ is told about the path under it. There are no defaults. A "no" does not come wit
 or a path carries the call or the signal itself. `Connection.abort` has no default either, because a wrapper that
 forgot it closed politely where it should cut.
 
-**Above the link the declaration is still in four places:** `TransportCapability`; `Seam.flush` and
-`Seam.relaysBroadcasts`, each with a source scan for seams that forget it; and `SeamCapabilities` with
+**Above the link the declaration is still in four places:** `TransportCapability`; `Seam.flush`,
+which has no default; `Seam.relaysBroadcasts`, with a source scan for seams that forget it; and `SeamCapabilities` with
 `capabilityGaps()`, which only tests can read. No real seam in the repository sets five of its nine flags to `false`.
 
 **A fix that did not travel.** `:kuilt-nw` learned to let a woken phone back in (#4372). `MeshSeam` still picks
@@ -91,8 +91,7 @@ fabric on it writes them by hand.
 
 - A loom's value is a floor, and the suite checks that a seam never says less than its loom.
 - `Seam.maxPayloadBytes` stays. It moves as links come and go, so it is a reading. `Seam.flush` stays as the call.
-- `Seam.capability`, `Seam.flush` and `Loom.capability()` lose their defaults, and `verifySeamRelayDecision` and
-  `verifySeamFlushDecision` go.
+- `Seam.capability` and `Loom.capability()` lose their defaults, as `Seam.flush` has, and `verifySeamRelayDecision` goes.
 - `SeamCapabilities` and `capabilityGaps()` go. The tests behind the five unused flags become ones that nothing
   can switch off. `reportsPeerLoss` becomes an `ObligationDeclaration` of the two mux harnesses.
 
@@ -309,7 +308,8 @@ new link carries data.
 
 One minor release takes all of it, with #4277 and #3048.
 
-- *Kotlin:* `Connection.traits` and `abort` (done), `Seam.capability`, `Seam.flush` and `Loom.capability()` become required.
+- *Kotlin:* `Connection.traits` and `abort` (done), `Seam.flush` (done), `Seam.capability` and
+  `Loom.capability()` become required.
   `Connection`'s three members (done) and `Seam.relaysBroadcasts` go. `TransportCapability` gets five required fields.
   `SeamCapabilities` and `capabilityGaps()` go. `Seam.peers` changes type.
 - *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.

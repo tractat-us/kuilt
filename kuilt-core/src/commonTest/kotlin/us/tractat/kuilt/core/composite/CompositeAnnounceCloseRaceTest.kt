@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -20,6 +21,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import kotlin.test.Test
+import kotlin.time.Duration
 
 /**
  * Regression for #535. A ply that reaches [SeamState.Woven] and is then torn down
@@ -63,5 +65,7 @@ class CompositeAnnounceCloseRaceTest {
             throw IllegalStateException("Seam for $selfId is closed")
 
         override suspend fun close(reason: CloseReason) = Unit
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

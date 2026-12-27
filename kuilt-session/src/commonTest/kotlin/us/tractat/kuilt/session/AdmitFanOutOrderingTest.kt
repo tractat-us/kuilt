@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -485,6 +486,8 @@ class AdmitFanOutOrderingTest {
 
         private fun AdmitMessage.isPresence(): Boolean =
             this is AdmitMessage.Notice
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     /**
@@ -574,6 +577,8 @@ class AdmitFanOutOrderingTest {
 
         private fun AdmitMessage.isPresence(): Boolean =
             this is AdmitMessage.Notice
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     /** A four-peer star: one subject to drop, one recipient that throws, one that must still be served. */

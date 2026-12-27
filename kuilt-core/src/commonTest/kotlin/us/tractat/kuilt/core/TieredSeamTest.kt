@@ -39,6 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 class TieredSeamTest {
 
@@ -445,6 +446,8 @@ class TieredSeamTest {
         ) = Unit
 
         override suspend fun close(reason: CloseReason): Unit = tear(reason)
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     // ── 5 · close() lifecycle ─────────────────────────────────────────────────

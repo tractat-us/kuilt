@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -25,6 +26,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * A self-dial's refusal to close must not stop [MDNSMultiAcceptHost] accepting joiners (#2286).
@@ -113,4 +115,6 @@ private class StubSeam(
         closeAttempted = true
         onClose()
     }
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

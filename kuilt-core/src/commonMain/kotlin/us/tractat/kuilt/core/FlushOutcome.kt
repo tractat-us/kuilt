@@ -48,12 +48,10 @@ public sealed interface FlushOutcome {
     /**
      * This implementation has no way to tell, so nothing was proven and nothing should be inferred.
      *
-     * The default of [Seam.flush]: a seam implemented member by member before `flush` existed answers this,
-     * because the alternative is reporting success for a queue it never looked at. A link answers it when its
+     * The alternative would be to report success for a queue that nobody looked at. A link answers it when its
      * traits say [us.tractat.kuilt.core.fabric.Flush.No].
      *
-     * **Class delegation is different.** `Seam by inner`, once recompiled against this version, forwards
-     * `inner`'s answer, and that can be [Drained]. That is right for a decorator with no queue of its own,
+     * **Class delegation forwards `inner`'s answer,** and that can be [Drained]. That is right for a decorator with no queue of its own,
      * and wrong for one with a queue, which has to override `flush` (see [Seam.flush]).
      */
     public data object Unsupported : FlushOutcome

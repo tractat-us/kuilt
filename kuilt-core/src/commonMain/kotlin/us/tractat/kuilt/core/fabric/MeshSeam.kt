@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
+import us.tractat.kuilt.core.FlushOutcome
 import kotlinx.coroutines.sync.withLock as withMutex
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -752,7 +753,6 @@ private suspend fun admitLink(selfId: PeerId, admission: LinkAdmission, link: Li
  * The buffer is bounded ([orderingHoldCapacity]); on overflow it releases early, reports
  * [MeshDisplacement.OrderingHoldOverflowed] and accepts the reorder rather than backpressuring.
  */
-// ALLOW-unsupportedFlush: a send returns once each link has taken the frame, and nothing asks the links yet.
 private class MeshSeam(
     override val selfId: PeerId,
     initialLinks: Map<PeerId, Link>,
@@ -1541,4 +1541,7 @@ private class MeshSeam(
         buildMap {
             links.values.forEach { link -> link.principal?.let { put(link.remoteId, it) } }
         }
+
+    // A send returns once each link has taken the frame, and nothing asks the links yet.
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

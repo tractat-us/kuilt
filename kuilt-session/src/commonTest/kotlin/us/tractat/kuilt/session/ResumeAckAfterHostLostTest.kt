@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import kotlinx.coroutines.CompletableDeferred
@@ -44,6 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -775,6 +777,8 @@ private class ScriptedSeam(
     override suspend fun close(reason: CloseReason) {
         _state.value = SeamState.Torn(reason)
     }
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
 /** [source], plus a hook run as each collection of it ends, told whether the collector was cancelled. */

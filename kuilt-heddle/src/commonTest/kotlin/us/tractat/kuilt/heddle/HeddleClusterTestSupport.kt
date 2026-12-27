@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -32,6 +33,7 @@ import us.tractat.kuilt.raft.test.MULTI_NODE_SIM_BASE_CONFIG
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.test.MultiNodeRaftSim
 import kotlin.random.Random
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -461,6 +463,8 @@ internal class GatedSeam(private val delegate: Seam) : Seam {
         if (connected.value) delegate.sendTo(peer, payload)
     }
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
 /** A seam wrapper that delivers every frame twice, in and out — a duplicating fabric (§10.7). */
@@ -482,4 +486,6 @@ internal class DuplicatingSeam(private val delegate: Seam) : Seam {
         delegate.sendTo(peer, payload)
     }
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

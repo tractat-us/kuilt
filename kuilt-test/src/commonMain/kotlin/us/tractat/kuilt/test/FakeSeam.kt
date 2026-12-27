@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
@@ -13,6 +14,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.test.internal.SelfContainingRoster
+import kotlin.time.Duration
 
 /**
  * A test double for [Seam] with test-driver helpers for state mutation, frame
@@ -58,7 +60,6 @@ import us.tractat.kuilt.test.internal.SelfContainingRoster
  * test cannot drive this fake through a transition no real seam performs. See [weave] for why that arm
  * throws while [tear] is a silent no-op.
  */
-// ALLOW-unsupportedFlush: a fake records sends and delivers none. A test that needs an answer wraps it.
 public class FakeSeam(
     override val selfId: PeerId = PeerId("self"),
     initialPeers: Set<PeerId> = setOf(selfId),
@@ -254,4 +255,7 @@ public class FakeSeam(
     private fun checkNotTorn() {
         check(_state.value !is SeamState.Torn) { "Seam for $selfId is torn" }
     }
+
+    // A fake records sends and delivers none. A test that needs an answer wraps it.
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

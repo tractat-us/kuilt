@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -452,7 +453,6 @@ private fun localOverlay(
  * excludes `selfId` from its gossip targets, so it never actually sends). Immutable —
  * trivially correct under any dispatcher.
  */
-// ALLOW-unsupportedFlush: it has no peers and sends nothing.
 private class PeerlessSeam(override val selfId: PeerId) : Seam {
     override val relaysBroadcasts: Boolean get() = false
     override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
@@ -471,6 +471,9 @@ private class PeerlessSeam(override val selfId: PeerId) : Seam {
     }
 
     override suspend fun close(reason: CloseReason): Unit = Unit
+
+    // It has no peers and sends nothing.
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
 // ── In-process voter channel transport ──────────────────────────────────────

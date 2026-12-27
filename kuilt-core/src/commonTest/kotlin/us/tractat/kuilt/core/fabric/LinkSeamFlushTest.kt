@@ -59,18 +59,8 @@ class LinkSeamFlushTest {
         seam.close()
     }
 
-    /** An unaware seam or connection, implemented member by member, answers by inheriting the default. */
-    @Test
-    fun anUnawareImplementationInheritsUnsupportedRatherThanDrained() = runTest {
-        val unaware = FlushTestConnection()
-        val seam = seamOver(unaware)
-        val outcomes = listOf(unaware.flush(Duration.INFINITE), InterfaceDefaultSeam(seam).flush(Duration.INFINITE))
-        assertEquals(listOf<FlushOutcome>(FlushOutcome.Unsupported, FlushOutcome.Unsupported), outcomes)
-        seam.close()
-    }
-
     /**
-     * Class delegation is not that case. Recompiled, `Seam by inner` forwards `inner`'s answer, so a
+     * `Seam by inner` forwards `inner`'s answer, so a
      * decorator with a queue of its own has to override `flush` or it claims a drain above that queue.
      */
     @Test
@@ -405,17 +395,6 @@ class LinkSeamFlushTest {
     }
 
     private class ClassDelegatingSeam(inner: Seam) : Seam by inner
-
-    /** A decorator written before `flush` existed: it overrides nothing, so it inherits the default. */
-    private class InterfaceDefaultSeam(private val inner: Seam) : Seam {
-        override val selfId get() = inner.selfId
-        override val peers get() = inner.peers
-        override val state get() = inner.state
-        override val incoming get() = inner.incoming
-        override suspend fun broadcast(payload: ByteArray) = inner.broadcast(payload)
-        override suspend fun sendTo(peer: PeerId, payload: ByteArray) = inner.sendTo(peer, payload)
-        override suspend fun close(reason: us.tractat.kuilt.core.CloseReason) = inner.close(reason)
-    }
 }
 
 /**

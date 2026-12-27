@@ -21,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIsNot
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * Both public muxers share one `MuxBase.ChannelView`, so both must mirror their base's
@@ -130,4 +131,6 @@ private class CapabilityReportingSeam(initial: TransportCapability) : Seam {
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
 
     override suspend fun close(reason: CloseReason) = Unit
+
+    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

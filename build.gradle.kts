@@ -9720,28 +9720,18 @@ object KotlinTypeGraph {
     }
 }
 
-// Which `Seam` implementations inherit the default of a member that they must decide for themselves, for
-// `verifySeamFlushDecision` and `verifySeamRelayDecision` below. An `object` for the reason `KotlinCodeScanner` is one.
+// Which `Seam` implementations inherit the default of `relaysBroadcasts`, which they must decide for themselves, for
+// `verifySeamRelayDecision` below. An `object` for the reason `KotlinCodeScanner` is one.
 object SeamDecisionScanner {
-    /** A member with a default that is wrong for some seams: the [override] that decides it, or the [marker] that excuses it. */
-    class Rule(val override: Regex, val marker: Regex?)
+    private val OVERRIDE = Regex("""(?<![A-Za-z0-9_])override\s+val\s+relaysBroadcasts(?![A-Za-z0-9_])""")
 
-    val FLUSH = Rule(
-        Regex("""(?<![A-Za-z0-9_])override\s+suspend\s+fun\s+flush\s*\("""),
-        Regex("""//\s*ALLOW-unsupportedFlush:(.*)"""),
-    )
-
-    /** No marker: `get() = false` is as short, and is the answer itself. */
-    val RELAY = Rule(Regex("""(?<![A-Za-z0-9_])override\s+val\s+relaysBroadcasts(?![A-Za-z0-9_])"""), marker = null)
-
-    data class Violation(val line: Int, val name: String, val blankReason: Boolean)
+    data class Violation(val line: Int, val name: String)
 
     private val WHOLE_DELEGATION = Regex("""(?<![A-Za-z0-9_])Seam\s+by\s""")
 
-    /** Declarations in [raw] whose supertypes name one of [seams], and which leave [rule]'s member to the default. */
-    fun violations(raw: String, seams: Set<String>, rule: Rule): List<Violation> {
+    /** Declarations in [raw] whose supertypes name one of [seams], and which leave the property to the default. */
+    fun violations(raw: String, seams: Set<String>): List<Violation> {
         val code = KotlinCodeScanner.stripNonCode(raw)
-        val rawLines = raw.lines()
         val starts = mutableListOf(0).apply { code.forEachIndexed { i, c -> if (c == '\n') add(i + 1) } }
         return KotlinTypeGraph.declarations(code).mapNotNull { d ->
             if (d.supertypes.none { it in seams }) return@mapNotNull null
@@ -9751,16 +9741,8 @@ object SeamDecisionScanner {
             val open = bodyOpen(code, starts[d.line - 1])
             val header = code.substring(starts[d.line - 1], open ?: endOfHeader(code, starts[d.line - 1]))
             val decided = WHOLE_DELEGATION.containsMatchIn(header) ||
-                (open != null && rule.override.containsMatchIn(ownMembers(code, open)))
-            if (decided) return@mapNotNull null
-            val marker = (d.line - 2 downTo 0).asSequence().map { rawLines[it].trim() }
-                .takeWhile { it.startsWith("//") || it.startsWith("@") }
-                .firstNotNullOfOrNull { rule.marker?.find(it) }
-            when {
-                marker == null -> Violation(d.line, d.name ?: "<anonymous>", blankReason = false)
-                marker.groupValues[1].isBlank() -> Violation(d.line, d.name ?: "<anonymous>", blankReason = true)
-                else -> null
-            }
+                (open != null && OVERRIDE.containsMatchIn(ownMembers(code, open)))
+            if (decided) null else Violation(d.line, d.name ?: "<anonymous>")
         }
     }
 
@@ -9819,37 +9801,26 @@ object SeamDecisionScanner {
         Triple("a decorator that forgot", "class D(val inner: Seam) : Seam {\n  override val x = 1\n}", 1),
         Triple("a header over several lines", "class D(\n  val inner: Seam,\n) : Seam {\n}", 1),
         Triple("an indirect one", "class D : BaseSeam() {\n}", 1),
-        Triple("one with no body", "class D : BaseSeam()\n\nclass E {\n  override suspend fun flush(t: Duration) = x\n}", 1),
-        Triple("only a nested class overrides", "class D : Seam {\n  class N {\n    override suspend fun flush(t: Duration) = x\n  }\n}", 1),
-        Triple("a blank reason", "// ALLOW-unsupportedFlush:\nclass D : Seam {\n}", 1),
-        Triple("an override", "class D : Seam {\n  override suspend fun flush(t: Duration) = inner.flush(t)\n}", 0),
+        Triple("one with no body", "class D : BaseSeam()\n\nclass E {\n  override val relaysBroadcasts: Boolean get() = x\n}", 1),
+        Triple("only a nested class overrides", "class D : Seam {\n  class N {\n    override val relaysBroadcasts: Boolean get() = x\n  }\n}", 1),
+        Triple("an inner class that forgot", "class M {\n  inner class D : Seam {\n    override val x = 1\n  }\n}", 1),
+        Triple("only a comment says so", "class D : Seam {\n  // override val relaysBroadcasts\n}", 1),
+        Triple("one that passes it on", "class D(val i: Seam) : Seam {\n  override val relaysBroadcasts: Boolean get() = i.relaysBroadcasts\n}", 0),
         Triple("whole delegation", "class D(val inner: Seam) : Seam by inner {\n}", 0),
-        Triple("a marker with a reason", "// ALLOW-unsupportedFlush: its transport cannot tell\n@Opt\nclass D : Seam {\n}", 0),
         Triple("an interface", "interface D : Seam {\n}", 0),
         Triple("another class entirely", "class D(val inner: Seam) : Other {\n}", 0),
     )
 
-    private val relayCases = listOf(
-        Triple("a decorator that forgot", "class D(val inner: Seam) : Seam {\n  override val x = 1\n}", 1),
-        Triple("an inner class that forgot", "class M {\n  inner class D : Seam {\n    override val x = 1\n  }\n}", 1),
-        Triple("only a comment says so", "class D : Seam {\n  // override val relaysBroadcasts\n}", 1),
-        Triple("the other member's marker", "// ALLOW-unsupportedFlush: why\nclass D : Seam {\n}", 1),
-        Triple("one that passes it on", "class D(val i: Seam) : Seam {\n  override val relaysBroadcasts: Boolean get() = i.relaysBroadcasts\n}", 0),
-        Triple("whole delegation", "class D(val inner: Seam) : Seam by inner {\n}", 0),
-    )
+    val arms: Int get() = cases.size
 
-    val arms: Int get() = cases.size + relayCases.size
-
-    fun selfTestFailures(): List<String> = failures(cases, FLUSH) + failures(relayCases, RELAY)
-
-    private fun failures(cases: List<Triple<String, String, Int>>, rule: Rule): List<String> =
+    fun selfTestFailures(): List<String> =
         cases.mapNotNull { (name, source, expected) ->
-            val actual = violations(source, setOf("Seam", "BaseSeam"), rule).size
+            val actual = violations(source, setOf("Seam", "BaseSeam")).size
             if (actual == expected) null else "$name — expected $expected, got $actual"
         }
 
-    /** What breaks [rule] in [files], one line each, and how many seam types there are. Fails if its own controls do. */
-    fun scan(files: Collection<File>, root: File, rule: Rule): Pair<List<String>, Int> {
+    /** The violations in [files], one line each, and how many seam types there are. Fails if its own controls do. */
+    fun scan(files: Collection<File>, root: File): Pair<List<String>, Int> {
         val broken = selfTestFailures()
         if (broken.isNotEmpty()) error("SeamDecisionScanner's own controls fail:\n    " + broken.joinToString("\n    "))
         val sources = files.sortedBy { it.invariantSeparatorsPath }.map { it to it.readText() }
@@ -9862,53 +9833,11 @@ object SeamDecisionScanner {
         val seams = KotlinTypeGraph.closureOf(setOf("Seam"), supertypes)
         if (seams.size < 10) error("SeamDecisionScanner found only $seams: the scan is not reaching the tree.")
         val found = sources.flatMap { (file, raw) ->
-            violations(raw, seams, rule).map { v ->
-                "${file.relativeTo(root).invariantSeparatorsPath}:${v.line}  ${v.name}" +
-                    if (v.blankReason) "  (its marker gives no reason)" else ""
+            violations(raw, seams).map { v ->
+                "${file.relativeTo(root).invariantSeparatorsPath}:${v.line}  ${v.name}"
             }
         }
         return found to seams.size
-    }
-}
-
-// Guard: a production `Seam` says what its `flush` answers (#4368).
-//
-// `Seam.flush` has a default, `Unsupported`, returned at once. For a leaf fabric that is honest. For a
-// seam over other seams it loses frames: a room over a `CompositeLoom` flushed, was told nothing, closed,
-// and the ply below still held its goodbye. Twelve decorators had inherited it unnoticed.
-//
-// WHY NOT A TYPE. Making `Seam.flush` abstract would hold everywhere, consumers included. It would also
-// break every consumer's own `Seam`, which is a public-API ruling and not this guard's to make. Conformance
-// arms (`FlushFixture`) check the ANSWER, for the seams a harness weaves; many decorators have none.
-//
-// WHAT A GREEN MEANS. Each implementation in production source overrides `flush`, delegates to another seam
-// as a whole (`Seam by inner`), or carries the marker with a reason. It does NOT mean the override is right,
-// and it is as blind as `KotlinTypeGraph` to a typealias or an `import … as` in a supertype list. An abstract
-// class that overrides decides for itself only: its subclasses are asked again.
-val verifySeamFlushDecision by tasks.registering {
-    group = "verification"
-    description = "Fails if a production Seam inherits the default flush without saying why (#4368)."
-    val srcRoots = (subprojects.map { it.projectDir.resolve("src") } + rootDir.resolve("spike/src")).distinct()
-    val sources = kotlinSourcesIn(srcRoots, listOf("*Main/**/*.kt", "main/**/*.kt"))
-    inputs.files(sources).withPropertyName("sources").withPathSensitivity(PathSensitivity.RELATIVE)
-    val stamp = layout.buildDirectory.file("verification/verify-seam-flush-decision.ok")
-    outputs.file(stamp)
-    outputs.cacheIf { true }
-    val rootPath = rootDir
-    doLast {
-        val (found, seams) = SeamDecisionScanner.scan(sources.files, rootPath, SeamDecisionScanner.FLUSH)
-        if (found.isNotEmpty()) {
-            error(
-                "`Seam` implementation(s) that inherit the default `flush`, which answers `Unsupported` without " +
-                    "waiting, and do not say so (#4368):\n    " + found.joinToString("\n    ") +
-                    "\n  A seam over another seam passes the call on: `override suspend fun flush(timeout: Duration) = " +
-                    "inner.flush(timeout)`, after draining any queue of its own. A fabric that cannot tell says why, " +
-                    "in the comment block above the class:\n      // ALLOW-unsupportedFlush: <reason>",
-            )
-        }
-        val out = stamp.get().asFile
-        out.parentFile.mkdirs()
-        out.writeText("ok — $seams seam type name(s), ${SeamDecisionScanner.arms} control(s)\n")
     }
 }
 
@@ -9923,7 +9852,8 @@ val verifySeamFlushDecision by tasks.registering {
 //
 // WHAT A GREEN MEANS. Each implementation in production source overrides the property or delegates to another seam as a
 // whole. It does NOT mean the answer is right: a decorator that says `false` passes. The tests beside each decorator check
-// that. It has the blind spots of `verifySeamFlushDecision`, and it does not see a consumer's code.
+// that. It is as blind as
+// `KotlinTypeGraph` to a typealias or an `import … as` in a supertype list, and it does not see a consumer's code.
 val verifySeamRelayDecision by tasks.registering {
     group = "verification"
     description = "Fails if a production Seam does not say whether it relays broadcasts (#4518)."
@@ -9935,7 +9865,7 @@ val verifySeamRelayDecision by tasks.registering {
     outputs.cacheIf { true }
     val rootPath = rootDir
     doLast {
-        val (found, seams) = SeamDecisionScanner.scan(sources.files, rootPath, SeamDecisionScanner.RELAY)
+        val (found, seams) = SeamDecisionScanner.scan(sources.files, rootPath)
         if (found.isNotEmpty()) {
             error(
                 "`Seam` implementation(s) that do not say whether they relay broadcasts (#4518):\n    " +
@@ -10895,7 +10825,6 @@ tasks.register("rootGuards") {
     dependsOn("verifySkillBodyBudget")
     dependsOn("verifySkillReferences")
     dependsOn("verifySeamHarnessCoverage")
-    dependsOn("verifySeamFlushDecision")
     dependsOn("verifySeamRelayDecision")
     dependsOn("forbidRunCatchingCancellableUnderNonCancellable")
     dependsOn("forbidCancellationRethrowAroundBound")

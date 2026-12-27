@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.session
 
+import us.tractat.kuilt.core.FlushOutcome
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -32,6 +33,7 @@ import us.tractat.kuilt.session.partition.RoomId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 /**
@@ -70,6 +72,8 @@ class AdmissionRosterConcurrencyTest {
                         if (message is AdmitMessage.Challenge) challenges.send(message)
                     }
                     override suspend fun close(reason: CloseReason) = Unit
+
+                    override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
                 }
                 val room = SeamRoom(
                     seam = seam,

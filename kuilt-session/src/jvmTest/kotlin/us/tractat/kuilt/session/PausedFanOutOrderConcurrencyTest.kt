@@ -54,6 +54,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -196,6 +197,8 @@ class PausedFanOutOrderConcurrencyTest {
                 bystanderFrames.update { it + message }
             }
             override suspend fun close(reason: CloseReason) = Unit
+
+            override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
         }
         val room = SeamRoom(
             seam = seam,

@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -31,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 
 /**
  * #542 — a ply that tears between the composite's `Torn` filter and the actual send must not
@@ -194,6 +196,8 @@ class CompositeSendToctouTest {
         }
 
         override suspend fun close(reason: CloseReason) = Unit
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     /** A [Loom] whose woven [Seam] reports [SeamState.Woven] but throws on every send. */
@@ -216,5 +220,7 @@ class CompositeSendToctouTest {
             throw IllegalStateException("Seam for $selfId is closed")
 
         override suspend fun close(reason: CloseReason) = Unit
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

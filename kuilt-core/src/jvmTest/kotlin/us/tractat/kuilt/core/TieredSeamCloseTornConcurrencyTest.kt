@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertIs
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.runConcurrencyStress
@@ -57,6 +58,8 @@ class TieredSeamCloseTornConcurrencyTest {
         override suspend fun broadcast(payload: ByteArray) = Unit
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
         override suspend fun close(reason: CloseReason) { _state.value = SeamState.Torn(reason) }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
     @Test
