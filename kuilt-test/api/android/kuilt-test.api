@@ -374,6 +374,7 @@ public final class us/tractat/kuilt/test/fabric/HoldableConnection : us/tractat/
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public fun getMaxFrameBytes ()Ljava/lang/Integer;
+	public fun getMaxReceivedFrameBytes ()Ljava/lang/Integer;
 	public fun getParkedSends ()I
 	public fun hold ()V
 	public fun releaseAll ()V
@@ -414,6 +415,7 @@ public final class us/tractat/kuilt/test/fabric/SteppedConnection : us/tractat/k
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public fun getMaxFrameBytes ()Ljava/lang/Integer;
+	public fun getMaxReceivedFrameBytes ()Ljava/lang/Integer;
 	public final fun getUnreadBytes ()I
 	public final fun isSendWaiting ()Z
 	public fun send ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
