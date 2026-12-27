@@ -471,11 +471,12 @@ internal class JoinerResumeMachine(
      * seat it still holds as connected without consulting a window, and reads `WindowNotYetOpen`
      * as a seat still held.
      *
-     * **Non-conforming loom.** If, after re-weave, [seam] is still [SeamState.Torn], the loom
-     * minted an unrelated seam instead of healing ours (it violates the same-instance-heal
-     * contract on [reweave]). That throwaway seam is **closed** (else a live connection leaks)
-     * and the room goes terminal — this is the resumable-vs-non-resumable decision for
-     * factory-created joiners, which always carry a [reweave].
+     * **Non-conforming loom.** If a re-weave returns some other seam and leaves [seam]
+     * [SeamState.Torn], the loom minted an unrelated seam instead of healing ours (it violates the
+     * same-instance-heal contract on [reweave]). That throwaway seam is **closed** (else a live
+     * connection leaks) and the room goes terminal — this is the resumable-vs-non-resumable decision
+     * for factory-created joiners, which always carry a [reweave]. A re-weave that returns [seam]
+     * itself, already `Torn`, is retried like any other torn generation, until the window ends (#3156).
      *
      * **Host-liveness detector is stopped for the reconnect's duration**
      * ([JoinerResumeHost.silenceHostDetector]). The host detector runs on the *same*
@@ -559,26 +560,29 @@ internal class JoinerResumeMachine(
                     delay(heartbeatConfig.interval)
                     continue
                 }
-                if (seam.state.value is SeamState.Torn) {
+                // Our own handle back, but already Torn, is not that case (#3156): a resumable loom
+                // healed it and the fresh generation died before this check. It falls through to the
+                // wait below, which skips the Hello on a Torn seam and retries under the #3151 bound.
+                val throwaway = reweaved.getOrNull()?.takeIf { it !== seam }
+                if (throwaway != null && seam.state.value is SeamState.Torn) {
                     // Non-conforming Loom: [reweaveFn] minted an unrelated seam and left THIS
                     // one torn, so there is nothing to resume onto. Close the throwaway seam
                     // (a live connection otherwise leaked) and go terminal now rather than
                     // idling until the window expires (the same-instance-heal contract on
                     // [reweave]).
-                    reweaved.getOrNull()?.takeIf { it !== seam }?.let { throwaway ->
-                        // The throwaway's failure to close must not cancel the terminal bookkeeping
-                        // below (#1834/#2286). A seam whose close() is withTimeout-bounded throws
-                        // TimeoutCancellationException to its caller WITHOUT cancelling that caller;
-                        // re-throwing it escapes withTimeoutOrNull and cancels this reconnect outright,
-                        // so `failureReason` is never set and onReconnectFailed never runs — the machine
-                        // just stops, and the room waits on a resume that will never complete. Type
-                        // cannot separate that from our own cancellation; ensureActive can.
-                        try {
-                            throwaway.close()
-                        } catch (failure: Throwable) {
-                            currentCoroutineContext().ensureActive()
-                            logger.debug { "resume.throwaway-close-failed host=$hostId failure=$failure" }
-                        }
+                    //
+                    // The throwaway's failure to close must not cancel the terminal bookkeeping
+                    // below (#1834/#2286). A seam whose close() is withTimeout-bounded throws
+                    // TimeoutCancellationException to its caller WITHOUT cancelling that caller;
+                    // re-throwing it escapes withTimeoutOrNull and cancels this reconnect outright,
+                    // so `failureReason` is never set and onReconnectFailed never runs — the machine
+                    // just stops, and the room waits on a resume that will never complete. Type
+                    // cannot separate that from our own cancellation; ensureActive can.
+                    try {
+                        throwaway.close()
+                    } catch (failure: Throwable) {
+                        currentCoroutineContext().ensureActive()
+                        logger.debug { "resume.throwaway-close-failed host=$hostId failure=$failure" }
                     }
                     failureReason = FailureReason.Unrecoverable
                     return@withTimeoutOrNull false

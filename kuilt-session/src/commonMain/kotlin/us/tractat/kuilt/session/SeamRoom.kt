@@ -1365,9 +1365,10 @@ internal class SeamRoom(
      * fabric whose seam re-forms by itself without ever reading `Torn` satisfies it by answering a
      * repeat of the rendezvous with that live seam, which is what `NwLoom` does.
      *
-     * The [JoinerResumeMachine]'s reconnect loop checks exactly that — after re-weave, whether
-     * [seam] left `Torn` — to tell a resumable loom from a non-conforming one; the [reweave] lambda
-     * being non-null is **not** that signal. A [Loom] that mints a *new* seam per `join` does
+     * The [JoinerResumeMachine]'s reconnect loop checks exactly that — whether the re-weave returned
+     * a different seam and left [seam] `Torn` — to tell a non-conforming loom from a resumable one,
+     * whose own handle may read `Torn` because its fresh base died at once and is retried; the
+     * [reweave] lambda being non-null is **not** that signal. A [Loom] that mints a *new* seam per `join` does
      * **not** satisfy the contract: the heal is invisible to this room (it keeps its original
      * [seam]), so the re-wove seam is closed and the room falls to [MembershipEvent.HostLost].
      *
