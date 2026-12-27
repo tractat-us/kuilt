@@ -81,6 +81,28 @@ class DeviceProofDialerTest {
     }
 
     /**
+     * An IPv6 host keeps the one pair of brackets its URL writes (#4341). Ktor's `Url.host` already
+     * holds them, so adding a pair names an origin no server answers on, a permanent WrongAudience.
+     * The rows run on every target, since each has its own Ktor build.
+     */
+    @Test
+    fun anIpv6HostIsNamedInOnePairOfBrackets() {
+        val cases = listOf(
+            "ws://[::1]:8080/x" to "http://[::1]:8080",
+            "ws://[::1]/x" to "http://[::1]",
+            "wss://[2001:DB8::A]:443/x" to "https://[2001:db8::a]",
+            "https://[2001:db8::a]:8443" to "https://[2001:db8::a]:8443",
+            "ws://127.0.0.1:8080/x" to "http://127.0.0.1:8080", // the control: IPv4 has no brackets
+        )
+
+        assertAll(
+            *cases.map { (url, audience) ->
+                { assertEquals(audience, DialTarget.of(url).audience, "audience of $url") }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
      * A path the client engine would rewrite before sending is refused before any nonce is fetched
      * (#3827): the proof would name one resource and the request another, a permanent WrongAudience.
      * Each row is one way an engine or normaliser rewrites a path.

@@ -215,8 +215,8 @@ private fun Grant.covers(roomId: String): Boolean = when (val scope = scope) {
 /**
  * What a proof for a dial to one URL names: the [audience], its origin as `scheme://host[:port]`
  * (`ws` as `http`, `wss` as `https`, the port only when it is not the scheme's default, the host in
- * lower case), and the [resource], its path as written, with no query. An empty path is `/`, the path
- * the request carries. A URL with a fragment has no target: the dial appends its query after the URL,
+ * lower case, an IPv6 host in its one pair of brackets), and the [resource], its path as written,
+ * with no query. An empty path is `/`, the path the request carries. A URL with a fragment has no target: the dial appends its query after the URL,
  * which puts the proof in the fragment, and a client never sends one (#3855).
  *
  * The server checks the resource against the path the request arrives on, byte for byte, so the path
@@ -268,13 +268,13 @@ internal class DialTarget private constructor(val audience: String, val resource
                     malformed,
                 )
             }
+            // Ktor keeps an IPv6 literal's brackets in Url.host, so the host is the authority as it is (#4341).
             val host = parsed.host.lowercase()
             require(host.isNotEmpty()) { "a device proof's URL names no host: $url" }
-            val authority = if (':' in host) "[$host]" else host
             val port = if (parsed.port == DEFAULT_PORTS.getValue(scheme)) "" else ":${parsed.port}"
             val path = parsed.encodedPath.ifEmpty { "/" }
             rewriteOf(path)?.let { reason -> throw IllegalArgumentException(refusal(reason, url)) }
-            return DialTarget(audience = "$scheme://$authority$port", resource = path)
+            return DialTarget(audience = "$scheme://$host$port", resource = path)
         }
 
         private fun refusal(reason: String, url: String): String =
