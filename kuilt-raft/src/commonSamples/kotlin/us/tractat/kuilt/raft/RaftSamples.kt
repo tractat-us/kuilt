@@ -1,5 +1,6 @@
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
@@ -49,4 +50,32 @@ internal suspend fun sampleDurableClientIdentity() {
     val restarted = ClientIdentity.Durable(identity.clientId, issuedThrough = readFloor())
     check(restarted.issuedThrough == requestId)
     check(readCommand() == "charge-card")
+}
+
+/** @suppress — sample only */
+internal suspend fun sampleNoPeerRaftTransport(scope: CoroutineScope, raftConfig: RaftConfig) {
+    // Fixed, and the same on every boot: the records on disk are written under this id.
+    val self = NodeId("server")
+    // The platform's crash-safe store in production. A sample uses the in-memory one.
+    val store: DurableStore = InMemoryDurableStore()
+
+    suspend fun boot(): RaftNode = scope.raftNode(
+        clusterConfig = ClusterConfig.ofVoters(listOf(self)),
+        transport = NoPeerRaftTransport(self),
+        storage = DurableStoreRaftStorage.open(store),
+        raftConfig = raftConfig,
+    )
+
+    // A group of one is its own majority, so it leads and commits with nobody to talk to.
+    val node = boot()
+    node.awaitLeadership()
+    val first = node.propose("open the table".encodeToByteArray())
+    node.close()
+
+    // A restart: the same id over the same store carries on from the log it left.
+    val restarted = boot()
+    restarted.awaitLeadership()
+    val second = restarted.propose("deal".encodeToByteArray())
+    check(second.index > first.index)
+    check(restarted.leader.value == self)
 }

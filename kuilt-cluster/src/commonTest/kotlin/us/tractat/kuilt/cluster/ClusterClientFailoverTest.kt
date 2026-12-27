@@ -3,10 +3,6 @@
 package us.tractat.kuilt.cluster
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -21,10 +17,9 @@ import us.tractat.kuilt.raft.ClientSessionTable
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.DedupKey
 import us.tractat.kuilt.raft.LogEntry
+import us.tractat.kuilt.raft.NoPeerRaftTransport
 import us.tractat.kuilt.raft.NodeId
-import us.tractat.kuilt.raft.RaftEnvelope
 import us.tractat.kuilt.raft.RaftRole
-import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.session.partition.RoundRobinEndpointSelector
 import us.tractat.kuilt.session.partition.ServerClusterReconnect
@@ -98,7 +93,7 @@ class ClusterClientFailoverTest {
             val managed = ManagedSeam(scope = backgroundScope, selfId = PeerId(clientId.value))
             val leader = NodeId("distant-leader-voter")
             val transport = playerRelayTransport(
-                inner = NoPeerInner(clientId),
+                inner = NoPeerRaftTransport(clientId),
                 relayChannel = managed,
                 voters = { setOf(leader) },
                 scope = backgroundScope,
@@ -271,11 +266,4 @@ class ClusterClientFailoverTest {
 
             assertTrue(entries.size >= 2, "both proposals appear on the same committed stream")
         }
-
-    /** A no-peer inner transport: forces every send through the relay channel. */
-    private class NoPeerInner(override val selfId: NodeId) : RaftTransport {
-        override val peers: StateFlow<Set<NodeId>> = MutableStateFlow(emptySet())
-        override val incoming: Flow<RaftEnvelope> = emptyFlow()
-        override suspend fun sendTo(peer: NodeId, message: ByteArray) = Unit
-    }
 }

@@ -21,6 +21,7 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.InMemoryRaftStorage
+import us.tractat.kuilt.raft.NoPeerRaftTransport
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.raftNode
@@ -192,7 +193,7 @@ class ServerClusterE2ETest {
                 val clientNode = clientScope.raftNode(
                     clusterConfig = learnerConfig,
                     transport = playerRelayTransport(
-                        inner = noPeerInnerTransport(clientNodeId),
+                        inner = NoPeerRaftTransport(clientNodeId),
                         relayChannel = clientSeam,
                         voters = { setOf(voterId) },
                         scope = clientScope,

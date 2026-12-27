@@ -23,6 +23,14 @@ val seam: Seam = loom.host(Pattern("raft-cluster"))
 val transport = SeamRaftTransport(seam)
 ```
 
+A server can also run a group of one, with nobody to talk to. It is its own
+majority, so it leads and commits alone. Give it `NoPeerRaftTransport` and the
+same `NodeId` after every restart:
+
+```kotlin
+val transport = NoPeerRaftTransport(NodeId("server"))
+```
+
 Implement `RaftTransport` directly to plug in WebRTC, gRPC, or another
 transport.
 

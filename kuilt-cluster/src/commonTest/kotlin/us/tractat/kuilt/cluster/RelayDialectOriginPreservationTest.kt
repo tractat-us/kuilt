@@ -2,20 +2,16 @@
 
 package us.tractat.kuilt.cluster
 
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.raft.NoPeerRaftTransport
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftEnvelope
-import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -55,7 +51,7 @@ class RelayDialectOriginPreservationTest {
 
             // Client: the player relay transport over the spoke; voterA is the trusted origin.
             val clientTransport = playerRelayTransport(
-                inner = NoPeerInner(clientId),
+                inner = NoPeerRaftTransport(clientId),
                 relayChannel = clientSpoke,
                 voters = { setOf(voterA) },
                 scope = backgroundScope,
@@ -87,11 +83,4 @@ class RelayDialectOriginPreservationTest {
                 { assertEquals(listOf("reply".encodeToByteArray().toList()), clientReceived.map { it.bytes.toList() }) },
             )
         }
-
-    /** A no-peer inner transport: forces every send through the relay (mirrors the production wiring). */
-    private class NoPeerInner(override val selfId: NodeId) : RaftTransport {
-        override val peers: StateFlow<Set<NodeId>> = MutableStateFlow(emptySet())
-        override val incoming: Flow<RaftEnvelope> = emptyFlow()
-        override suspend fun sendTo(peer: NodeId, message: ByteArray) = Unit
-    }
 }

@@ -23,6 +23,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.LeadershipLostException
+import us.tractat.kuilt.raft.NoPeerRaftTransport
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftConfig
@@ -216,7 +217,7 @@ class ServerClusterM3E2ETest {
                 val clientNode = clientScope.raftNode(
                     clusterConfig = learnerConfig,
                     transport = playerRelayTransport(
-                        inner = noPeerInnerTransport(clientNodeId),
+                        inner = NoPeerRaftTransport(clientNodeId),
                         relayChannel = clientSeam,
                         voters = { setOf(alignedVoterId, voterId2, voterId3) },
                         scope = clientScope,
