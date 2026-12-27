@@ -12,6 +12,8 @@ import kotlin.time.Duration
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.Paced
+import us.tractat.kuilt.core.fabric.Replaceable
 import us.tractat.kuilt.core.internal.FoldedStateFlow
 
 /**
@@ -68,6 +70,18 @@ internal sealed interface SpokeWire {
      * encoded afresh for each send.
      */
     class ReadsRoomIds(val announce: suspend (HubControl.RoomId) -> Unit) : SpokeWire
+}
+
+/**
+ * What a hub's rooms do for a peer over its links. [Replaceable] is agreed on each link all the same, and applied by
+ * nobody: `LinkRank` chooses between the links of one mesh, and here each link has a mesh of its own. A room has a rule
+ * of its own for a peer that comes back, under *Reconnect / resume* on [RoomHubSeam].
+ */
+internal val HUB_FEATURES: LinkFeatures = LinkFeatures.of { feature ->
+    when (feature) {
+        Paced -> FeatureSupport.Shared
+        Replaceable -> FeatureSupport.None("each link has a mesh of its own: a peer's newest link takes over with its first frame")
+    }
 }
 
 /**
@@ -262,7 +276,7 @@ public class RoomHubSeam internal constructor(
             confirmsFlush = Claim.No("a hub cannot tell what its spokes' links still hold"),
             watchesPath = Claim.No("a hub does not follow its spokes' paths"),
             reach = Reach.ROUTED,
-            features = LinkFeatures.of { FeatureSupport.Shared },
+            features = HUB_FEATURES,
         ),
     ).asStateFlow()
 

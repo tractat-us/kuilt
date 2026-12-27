@@ -18,8 +18,6 @@ import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
-import us.tractat.kuilt.core.fabric.FeatureSupport
-import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
@@ -469,7 +467,7 @@ public class MuxServerLoom(
             confirmsFlush = Claim.No("a hub cannot tell what its spokes' links still hold"),
             watchesPath = Claim.No("a hub does not follow its spokes' paths"),
             reach = Reach.ROUTED,
-            features = LinkFeatures.of { FeatureSupport.Shared },
+            features = HUB_FEATURES,
         )
 
     /**

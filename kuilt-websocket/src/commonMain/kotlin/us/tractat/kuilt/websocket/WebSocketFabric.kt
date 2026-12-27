@@ -85,8 +85,8 @@ public fun webSocketLoomJoin(
  * [webSocketLoomJoin] at one instead never completes admit, because a two-peer seam never sends
  * the greeting the hub is waiting for.
  *
- * **Keep the loom, and call this once.** A new one for each dial may never get back in by dialling alone, since the loom
- * remembers what tells a new link from a dead one; see [KtorMeshClientLoom].
+ * **Keep the loom, and call this once.** It remembers what tells a new link from a dead one. Some hubs need that to let
+ * you back in, though a `MuxServerLoom` does not; see [KtorMeshClientLoom].
  *
  * The same argument order, the same deliberate omission of `weaveTimeout`, and the same
  * `httpClient` lifecycle rule as [webSocketLoomJoin]; see its documentation.

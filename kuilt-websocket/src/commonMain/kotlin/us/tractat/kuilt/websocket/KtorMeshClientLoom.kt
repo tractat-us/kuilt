@@ -44,9 +44,11 @@ import kotlin.random.Random
  *  - The remote hub's [PeerId] is learned from the greeting it sends back — it does
  *    **not** come from [WebSocketAdvertisement.serverPeerId] (the mesh handshake is authoritative).
  *
- * **Keep one loom for as long as you dial.** It remembers how often this end has let the hub go, and that is how a hub which
- * still holds your dead link sees that the new one is later. A new loom for each dial may never get back in by dialling
- * alone ([us.tractat.kuilt.core.fabric.LinkMemory]).
+ * **Keep one loom for as long as you dial.** It remembers how often this end has let the hub go. A hub that has one
+ * mesh for all who dial it, such as `hostedMesh` or `hostedOverlay` in `:kuilt-gossip`, needs that number to see that your new link is
+ * later than the dead one it may still hold. With a new loom for each dial, such a hub may never let you back in by
+ * dialling alone ([us.tractat.kuilt.core.fabric.LinkMemory]). A [us.tractat.kuilt.core.MuxServerLoom] does not need
+ * the number: there your newest link takes over with its first frame.
  *
  * **Stable identity across reconnects:** supplying [selfPeerId] gives this loom a fixed fabric
  * identity reused on every call to [weave]/[join] — required wherever a server derives a stable

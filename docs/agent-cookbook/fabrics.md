@@ -884,6 +884,9 @@ internal class HubDialer(private val dial: suspend () -> Connection, private val
 An app that has just started again has no count, and is back at its second dial at the latest. One that makes a new memory for
 each dial may be kept out until the hub next writes to the dead link and hears nothing for 10 seconds.
 
+This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
+of its own, and there a peer's newest link takes over with its first frame.
+
 ## Durable storage
 
 **Intent:** keep a blob of bytes under a name so it is still there after a restart or a crash — "save this to disk", "persist it across launches", "write it somewhere it won't be lost". Don't hand-roll a write-temp-then-`fsync`-then-atomic-rename dance, an `expect`/`actual` file helper per platform, or an IndexedDB wrapper.

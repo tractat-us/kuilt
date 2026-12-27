@@ -70,8 +70,8 @@ and neither has a default, so a seam over another seam cannot forget to pass it 
 A loom's claims are a floor: it says yes only where every seam it weaves will, once that seam has a link.
 `SeamConformanceSuite` holds each seam to that, and reads these values rather than flags of its own.
 
-**A feature is one object, `LinkFeature`.** It holds the feature's flag, its bytes and what it does. A mesh offers both and needs both. So do a hub and its clients, since
-their links are a mesh's. Every other fabric here says `None` to both for now, and why.
+**A feature is one object, `LinkFeature`.** It holds the feature's flag, its bytes and what it does. A mesh offers both and needs both. So do the links of a hub and
+its clients, though a `MuxServerLoom` applies `PACED` alone (below). Every other fabric here says `None` to both for now, and why.
 
 | Object | Kind | What it does |
 |---|---|---|
@@ -121,12 +121,16 @@ for a refusal, for the limit, and for a caller that is cancelled. Each refusal h
 
 | What is wrong | What is thrown |
 |---|---|
-| no Hello or no `Open`, by the limit or by the end of the link | `HelloAbsentException`, which says what was waited for |
+| no Hello, by the limit or by the end of the link | `HelloAbsentException`, which says what was waited for |
 | a bad Hello, or this end's own id | as over TCP today |
+| a good Hello and then no `Open`: the far end does not let this one in, the link breaks, or the limit runs out | `LinkNotOpenedException`, which says which |
 | a feature that is needed and not offered, or offered and native here | `LinkFeatureException`, with the feature |
 | the admission says no | `LinkRejectedException` |
 | an `Open` of another length, or with a bad setting | `LinkOpenFormatException` |
 | a cancellation that is not the caller's, such as the admission's own time limit | `LinkGreetingException` |
+
+`LinkFeatureException` and `LinkOpenFormatException` are kinds of `LinkNotOpenedException`. A far end that turns this one away
+says no reason: it closes the link.
 
 **The drop count is kept by the loom, in a `LinkMemory`.** That is how many times one peer id has let a peer go, and the
 highest count it has heard from each peer. `greet` reads the count once, as the link opens. If the far end says it once
@@ -161,14 +165,27 @@ later is greeted while the others carry data. Until a new link is open at both e
 - **A link that was opening while its peer was let go is refused.** This end said its older count on it, so the far end
   could rank it below the dead link and leave it. The next dial says the new count. A seam remembers this of the 1,024
   peers it let go last.
-- **The link that loses is closed once both goodbyes are through,** or after 2 s. A frame of ours may still wait for room there,
-  and a close on the far end's goodbye alone would lose it.
+- **The link that loses is closed once both goodbyes are through,** and cut after 2 s. A frame of ours may still wait for room there,
+  and a close on the far end's goodbye alone would lose it. The new link's frames wait for the old one's tail, and never for
+  its close, which could wait behind a full queue.
+- **One admitted peer can switch the count off for this end's id.** It says it has heard the highest number there is, and
+  the count stays there for as long as the loom lives. The nonce then decides again, towards every peer.
 - **One mesh runs links with different agreed sets.** A transport may have `PACED` by itself. None can have
   `REPLACEABLE`, which is a rule about two links, so a mesh refuses a link that says so.
 - **A dial that the far end does not let in fails.** `peerMesh` and the looms over it throw. They used to hand back a seam
   that ended at once.
+- **Of several links given at the start, one that does not open costs only itself,** if its far end said a good Hello. The mesh
+  is built from the rest, and throws only if none is left. A far end with no Hello or a bad one still fails the whole
+  call, as it did before there was an `Open`: it may be no kuilt at all.
 
-**What an app gets that forgets.** A phone's link dies, and the hub does not notice. The phone comes back with a count of
+**A `MuxServerLoom` does not choose by rank.** It gives each link a mesh of its own, so two links of one peer never meet in one.
+A room keeps a sender for each id, and a peer's newest link takes over with its first frame, whatever either end has
+counted (`RoomHubSeam`). It can do that because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
+the loom say `None` for `REPLACEABLE`, and a client gets back in with or without a memory. The rank decides
+where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client cannot tell which hub it dials, so
+its loom keeps the memory in any case.
+
+**What an app gets that forgets,** at a hub with one mesh for all. A phone's link dies, and the hub does not notice. The phone comes back with a count of
 nothing. This is how often it has to dial (`MeshLinkGreetingTest`):
 
 | The app | Back in |
@@ -180,7 +197,7 @@ nothing. This is how often it has to dial (`MeshLinkGreetingTest`):
 **The hub ends the last two by itself, once it writes.** Anything it sends on the dead link goes unanswered, and after 10 s `PACED` lets the
 link go. The next dial is in. A WebSocket's own ping can find the dead link as well. So can the hub's own count: it lets
 other peers go, and once it has done that *n* + 1 times more, a new link outranks the dead one. What stays shut out for ever
-is an app that forgets, at a hub that never sends to it, never pings, and loses nobody else. A loom that is kept is the cure,
+is an app that forgets, at such a hub that never sends to it, never pings, and loses nobody else. A loom that is kept is the cure,
 and `LinkMemory` says so.
 
 **One roster latch, `RosterGate`.** A seam that has ended must not name a peer again, though a transport's callback comes in
@@ -239,7 +256,7 @@ What each will say:
 |---|---|---|---|
 | TCP, WebSocket and WebRTC between two peers | `DIRECT` | `Shared` | `None`: one link |
 | a mesh over TCP or WebSocket, nw, Nearby | `DIRECT` | `Shared` | `Shared` |
-| a hub's rooms | `ROUTED` | as its links | as its links |
+| a hub's rooms | `ROUTED` | as its links | `None`: the newest link takes over |
 | `GossipSeam` | `FLOODED` | as its links | as its links |
 | `CompositeLoom` | `DIRECT`. It refuses `FLOODED`, as now. | the least of its plies | the least of its plies |
 | `InMemoryLoom` | `DIRECT` | `None` (#4513) | `None`: no links |
@@ -371,7 +388,8 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 
 Nothing there contradicts the layer. The queue is the largest piece, and the riskiest for the other meshes. So
 step 5 starts with a design PR of its own against [`nw-send.md`](nw-send.md). It costs nw one more crossing before a
-new link carries data.
+new link carries data. And nw's dial needs its jitter: where both ends dial at once and dial again with no wait, each
+refused link can cost the other end a drop in turn, and they go round.
 
 ### 7. Where the earlier work goes
 

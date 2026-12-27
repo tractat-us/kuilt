@@ -1211,6 +1211,8 @@ final value class us.tractat.kuilt.core/Principal { // us.tractat.kuilt.core/Pri
     final fun toString(): kotlin/String // us.tractat.kuilt.core/Principal.toString|toString(){}[0]
 }
 
+open class us.tractat.kuilt.core.fabric/LinkNotOpenedException : kotlin/IllegalStateException // us.tractat.kuilt.core.fabric/LinkNotOpenedException|null[0]
+
 sealed class us.tractat.kuilt.core.fabric/AcrossLinks : us.tractat.kuilt.core.fabric/LinkFeature // us.tractat.kuilt.core.fabric/AcrossLinks|null[0]
 
 sealed class us.tractat.kuilt.core.fabric/HelloFormatException : kotlin/IllegalArgumentException // us.tractat.kuilt.core.fabric/HelloFormatException|null[0]
