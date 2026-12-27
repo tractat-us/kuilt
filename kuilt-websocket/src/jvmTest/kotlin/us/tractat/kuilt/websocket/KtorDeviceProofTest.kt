@@ -386,6 +386,33 @@ class KtorDeviceProofTest {
             )
         }
 
+    /**
+     * A device dialling an IPv6 address is proven at a gate that lists that origin as a browser writes
+     * it, one pair of brackets (#4341). The gate compares the two strings exactly, so this is the
+     * dialer's half and the server's half agreeing on one form.
+     */
+    @Test
+    fun aDialToAnIpv6AddressIsProvenAtTheServer() =
+        testApplication {
+            val server = Server.create(audience = "http://[::1]:8080")
+            val device = server.deviceHoldingAPass()
+            val key = device.deviceKey().id
+            var verdict: DeviceProofVerdict? = null
+            routing {
+                deviceProofNonce(server.gate)
+                get(BOARD_PATH) {
+                    verdict = call.deviceProof(server.gate, server.wall)
+                    call.respondText("ok")
+                }
+            }
+            val context = dialerFor(device, server, client).dialContext("ws://[::1]:8080$BOARD_PATH")
+            val query = context.queryParams.entries.joinToString("&") { (name, value) -> "$name=${value.encodeURLParameter()}" }
+
+            client.get("$BOARD_PATH?$query")
+
+            assertEquals("Proven(key=${key.value}, pass=Valid)", verdict.toString())
+        }
+
     /** A server's gate over its own key store, revocations and nonces, on a test time source and a wall clock moved with it. */
     private class Server(
         val store: InMemoryDeviceKeyStore,
@@ -404,7 +431,7 @@ class KtorDeviceProofTest {
         suspend fun fetchNonce(client: HttpClient): ByteArray = WIRE_BASE64.decode(client.get(KtorDeviceProof.NONCE_PATH).bodyAsText())
 
         companion object {
-            suspend fun create(capacity: Int = ProofNonces.DEFAULT_CAPACITY): Server {
+            suspend fun create(capacity: Int = ProofNonces.DEFAULT_CAPACITY, audience: String = AUDIENCE): Server {
                 val time = TestTimeSource()
                 val start = time.markNow()
                 val wall = object : Clock {
@@ -413,7 +440,7 @@ class KtorDeviceProofTest {
                 val store = InMemoryDeviceKeyStore()
                 val revocations = RevocationList.inMemory()
                 val nonces = ProofNonces.create(capacity = capacity, timeSource = time, clock = wall)
-                return Server(store, revocations, time, wall, DeviceProofGate(store, revocations, PersonaCache.inMemory(bound = 1), setOf(AUDIENCE), nonces, ROOM))
+                return Server(store, revocations, time, wall, DeviceProofGate(store, revocations, PersonaCache.inMemory(bound = 1), setOf(audience), nonces, ROOM))
             }
         }
     }
