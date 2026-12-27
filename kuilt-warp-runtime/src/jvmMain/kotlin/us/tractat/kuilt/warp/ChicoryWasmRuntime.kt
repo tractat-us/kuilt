@@ -9,6 +9,7 @@ import com.dylibso.chicory.wasm.Parser
 import com.dylibso.chicory.wasm.UnlinkableException
 import com.dylibso.chicory.wasm.WasmModule
 import com.dylibso.chicory.wasm.types.MemoryLimits
+import com.dylibso.chicory.wasm.types.TableLimits
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -40,6 +41,8 @@ import java.util.concurrent.TimeoutException
  *   Chicory itself enforces at `memory.grow` time. (The previous clamp was not just
  *   redundant — it *widened* a module's declared max up to the cap, silently granting more
  *   memory than the kernel declared.)
+ * - *Table limit* — the module's tables are checked against [MAX_TABLE_ENTRIES], and Chicory enforces
+ *   the declared max at `table.grow` time.
  * - *Load-phase execution bound* — instantiation itself is guest execution: a module's
  *   `(start)` function runs inside `Instance.builder(...).build()`. The build therefore runs on
  *   the same timed guest executor as every invocation, bounded by
@@ -163,6 +166,7 @@ public class ChicoryWasmRuntime(
     override fun load(bytes: ByteArray): Op {
         val module = parseModule(bytes)
         rejectUnboundedOrOversizeMemory(module)
+        rejectTablesPastTheEntryLimit(declaredTables(module))
         val instance = buildInstance(module)
         val memory = instance.memory()
             ?: throw WasmLoadException("module exports no memory")
@@ -293,6 +297,18 @@ public class ChicoryWasmRuntime(
             throw WasmLoadException(
                 "module memory exceeds sandbox cap: declared max $declaredMax pages > ${config.maxMemoryPages} pages",
             )
+        }
+    }
+
+    /**
+     * Chicory's own reading of the table section. [TableLimits.LIMIT_MAX] (10,000,000) is its sentinel
+     * for "no max declared", and is far past the limit if a module does declare it.
+     */
+    private fun declaredTables(module: WasmModule): List<DeclaredTableLimits> {
+        val section = module.tableSection()
+        return List(section.tableCount()) { index ->
+            val limits = section.getTable(index).limits()
+            DeclaredTableLimits(limits.min(), limits.max().takeUnless { it == TableLimits.LIMIT_MAX })
         }
     }
 

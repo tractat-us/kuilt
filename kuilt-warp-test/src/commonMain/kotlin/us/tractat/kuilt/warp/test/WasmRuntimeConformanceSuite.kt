@@ -46,6 +46,8 @@ import kotlin.time.Duration.Companion.seconds
  *   that reaches the other one);
  * - a second linear memory, which the cap does not cover (see
  *   [loadRejectsModuleDeclaringASecondMemory]);
+ * - a table with no explicit max, or tables whose maxima add up to more than 65,536 entries (see
+ *   [loadRejectsTablesPastTheEntryLimit]);
  * - malformed bytes, whatever error they provoke in the engine; missing `warp_alloc`/`warp_run` ABI
  *   exports; no linear memory at all.
  *
@@ -344,6 +346,47 @@ public abstract class WasmRuntimeConformanceSuite {
     @Test
     public fun loadRejectsModuleDeclaringASecondMemory() {
         assertFailsWith<WasmLoadException> { newRuntime().load(WasmKernelFixtures.SECOND_MEMORY_NO_MAX) }
+    }
+
+    /**
+     * A table is host memory the memory cap does not see, so its size is bounded at load too (#3036).
+     *
+     * Measured before the guard: Chicory, V8 and wasm3 loaded all three vectors. Chicory and V8 also
+     * granted a `table.grow` of 9,999,990 entries; wasm3 has no `table.grow`, and is held to the same
+     * rule so that a module is not good on one peer and refused on another.
+     */
+    @Test
+    public fun loadRejectsTablesPastTheEntryLimit() {
+        assertAll(
+            { assertFailsWith<WasmLoadException>("no max") { newRuntime().load(WasmKernelFixtures.TABLE_NO_MAX) } },
+            { assertFailsWith<WasmLoadException>("one over") { newRuntime().load(WasmKernelFixtures.TABLE_MAX_OVER_LIMIT) } },
+            {
+                assertFailsWith<WasmLoadException>("over together") {
+                    newRuntime().load(WasmKernelFixtures.TABLES_OVER_LIMIT_TOGETHER)
+                }
+            },
+        )
+    }
+
+    /** The other side of [loadRejectsTablesPastTheEntryLimit]: compilers emit bounded tables, and those must run. */
+    @Test
+    public fun loadAcceptsATableExactlyAtTheEntryLimit(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val op = newRuntime().load(WasmKernelFixtures.TABLE_MAX_AT_LIMIT)
+        assertContentEquals(byteArrayOf(3, 2, 1), op.invoke(byteArrayOf(1, 2, 3)))
+    }
+
+    /**
+     * The evidence that checking the declared max at load is enough: the engine holds the guest to it.
+     * An engine without `table.grow` (wasm3) may refuse the module instead.
+     */
+    @Test
+    public fun tableGrowPastDeclaredMaxIsDenied(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val op = try {
+            newRuntime().load(WasmKernelFixtures.TABLE_GROWS_PAST_MAX)
+        } catch (_: WasmLoadException) {
+            return@runTest
+        }
+        assertContentEquals(byteArrayOf(), op.invoke(ByteArray(0)), "a non-empty result means the grow was granted")
     }
 
     /**

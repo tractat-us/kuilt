@@ -35,6 +35,8 @@ import kotlin.js.Promise
  *   memory-exhaustion DoS. Requiring kernels to declare a bounded max ≤ cap closes that hole (and is the uniform
  *   contract every [WasmRuntime] impl enforces — see [WasmRuntime]'s memory-ceiling KDoc): the
  *   browser then enforces the declared max at runtime (a `memory.grow` past it fails).
+ * - *Table limit* — the table section is parsed and checked the same way, against
+ *   [MAX_TABLE_ENTRIES]. V8 alone would let a guest grow a table to 10,000,000 entries.
  * - *Malformed bytes* — `new WebAssembly.Module(bytes)` throws on invalid WASM → [WasmLoadException].
  * - *Missing ABI export* — a well-formed module lacking `warp_alloc`/`warp_run`/`memory` throws
  *   [WasmLoadException], NOT a raw JS error. This preserves the property [ChicoryWasmRuntime]
@@ -80,6 +82,7 @@ public class BrowserWasmRuntime(
         val compiled = CompiledModule.compile(bytes)
         rejectImports(compiled.module)
         rejectOversizeMemory(compiled)
+        rejectTablesPastTheEntryLimit(declaredTableLimits(compiled.bytes))
         requireWarpAbi(compiled.module)
         return WorkerBackedOp(bytes.toUint8Array(), config)
     }
@@ -158,12 +161,7 @@ private class WorkerBackedOp(
 // The WebAssembly JS API exposes no declared memory limits, so the binary's memory section (id 5) is
 // parsed directly to enforce the page cap at load time — mirroring Chicory's reject-over-cap policy.
 
-private const val WASM_HEADER_SIZE = 8
 private const val WASM_MEMORY_SECTION_ID = 5
-private const val LEB_PAYLOAD_MASK = 0x7F
-private const val LEB_CONTINUATION_BIT = 0x80
-private const val LEB_SHIFT = 7
-private const val LIMITS_HAS_MAX_FLAG = 0x01
 
 /** Has-max and shared. Any other bit changes what the limits mean: memory64, or a custom page size. */
 private const val LIMITS_READABLE_FLAGS = 0x03
@@ -172,8 +170,8 @@ internal class DeclaredMemoryLimits(val initialPages: Long, val maxPages: Long?)
 
 /**
  * Bytes `WebAssembly.Module` has accepted, with the module it compiled from them. The constructor
- * is private, so [compile] is the only way to get one, and [declaredMemoryLimits] (whose section
- * walk terminates only on validated bytes) cannot be handed bytes the engine never saw.
+ * is private, so [compile] is the only way to get one, and [declaredMemoryLimits] cannot be handed
+ * bytes the engine never saw.
  */
 private class CompiledModule private constructor(val module: JsAny, val bytes: ByteArray) {
     companion object {
@@ -201,68 +199,27 @@ private class CompiledModule private constructor(val module: JsAny, val bytes: B
     }
 }
 
+/** The declared limits of the module's one memory, or null if it declares none. */
+private fun declaredMemoryLimits(compiled: CompiledModule): DeclaredMemoryLimits? =
+    wasmSection(compiled.bytes, WASM_MEMORY_SECTION_ID)?.readOnlyMemoryLimits()
+
 /**
- * Walks the section list for the memory section, returning its one memory's declared limits.
- *
- * Takes a [CompiledModule] rather than raw bytes because the decode depends on it. Each
- * [WasmByteReader.leb] read ends, at the latest, when [WasmByteReader.u8] runs off the end of the
- * bytes, and the engine's validation keeps a LEB128 here to five bytes, so its value fits a `Long`
- * and `skip` only ever moves the cursor forwards (#2816).
+ * Reads the one memory entry's limits (`[count][flags][min][max?]`), or null if the section is
+ * empty. Refuses what the cap cannot speak for rather than checking only the part it can read.
  */
-private fun declaredMemoryLimits(compiled: CompiledModule): DeclaredMemoryLimits? {
-    val bytes = compiled.bytes
-    if (bytes.size < WASM_HEADER_SIZE) return null
-    val reader = WasmByteReader(bytes, WASM_HEADER_SIZE)
-    while (reader.hasMore()) {
-        val sectionId = reader.u8()
-        val sectionSize = reader.leb()
-        if (sectionId == WASM_MEMORY_SECTION_ID) return reader.readOnlyMemoryLimits()
-        reader.skip(sectionSize)
+private fun WasmByteReader.readOnlyMemoryLimits(): DeclaredMemoryLimits? {
+    val count = leb()
+    if (count == 0L) return null
+    if (count > 1L) {
+        throw WasmLoadException("module declares $count memories; the sandbox cap covers one")
     }
-    return null
-}
-
-/** Cursor over the WASM binary with minimal unsigned-LEB128 + section helpers. */
-internal class WasmByteReader(private val bytes: ByteArray, start: Int) {
-    private var pos: Long = start.toLong()
-
-    fun hasMore(): Boolean = pos < bytes.size
-
-    fun u8(): Int = bytes[(pos++).toInt()].toInt() and 0xFF
-
-    fun skip(count: Long) {
-        pos += count
+    val flags = u8()
+    if (flags and LIMITS_READABLE_FLAGS.inv() != 0) {
+        throw WasmLoadException("module memory limits flags $flags not supported (memory64 or a custom page size)")
     }
-
-    fun leb(): Long {
-        var result = 0L
-        var shift = 0
-        while (true) {
-            val byte = u8()
-            result = result or ((byte and LEB_PAYLOAD_MASK).toLong() shl shift)
-            if (byte and LEB_CONTINUATION_BIT == 0) return result
-            shift += LEB_SHIFT
-        }
-    }
-
-    /**
-     * Reads the one memory entry's limits (`[count][flags][min][max?]`), or null if the section is
-     * empty. Refuses what the cap cannot speak for rather than checking only the part it can read.
-     */
-    fun readOnlyMemoryLimits(): DeclaredMemoryLimits? {
-        val count = leb()
-        if (count == 0L) return null
-        if (count > 1L) {
-            throw WasmLoadException("module declares $count memories; the sandbox cap covers one")
-        }
-        val flags = u8()
-        if (flags and LIMITS_READABLE_FLAGS.inv() != 0) {
-            throw WasmLoadException("module memory limits flags $flags not supported (memory64 or a custom page size)")
-        }
-        val initial = leb()
-        val max = if (flags and LIMITS_HAS_MAX_FLAG != 0) leb() else null
-        return DeclaredMemoryLimits(initial, max)
-    }
+    val initial = leb()
+    val max = if (flags and LIMITS_HAS_MAX_FLAG != 0) leb() else null
+    return DeclaredMemoryLimits(initial, max)
 }
 
 // ── WebAssembly JS API interop (load-time guards) ───────────────────────────────────────────────

@@ -102,6 +102,11 @@ public final class us/tractat/kuilt/warp/test/WasmKernelFixtures {
 	public final fun getSECTION_SIZE_2_POW_31 ()[B
 	public final fun getSTART_CPU_BOMB ()[B
 	public final fun getSTART_FILL_PAST_MEMORY ()[B
+	public final fun getTABLES_OVER_LIMIT_TOGETHER ()[B
+	public final fun getTABLE_GROWS_PAST_MAX ()[B
+	public final fun getTABLE_MAX_AT_LIMIT ()[B
+	public final fun getTABLE_MAX_OVER_LIMIT ()[B
+	public final fun getTABLE_NO_MAX ()[B
 	public final fun getTRAP ()[B
 }
 
@@ -116,6 +121,7 @@ public abstract class us/tractat/kuilt/warp/test/WasmRuntimeConformanceSuite {
 	public final fun cpuBombIsBoundedByExecutionTimeout ()V
 	public final fun emptyInputReturnsEmpty ()V
 	public final fun growPastDeclaredMaxTraps ()V
+	public final fun loadAcceptsATableExactlyAtTheEntryLimit ()V
 	public final fun loadAcceptsInitialMemoryExactlyAtTheCap ()V
 	public final fun loadRejectsEmptyBytes ()V
 	public final fun loadRejectsMalformedBytes ()V
@@ -130,6 +136,7 @@ public abstract class us/tractat/kuilt/warp/test/WasmRuntimeConformanceSuite {
 	public final fun loadRejectsNameLengthPastTheEndOfTheModule ()V
 	public final fun loadRejectsOversizeInitialWhoseDeclaredMaxIsWithinTheCap ()V
 	public final fun loadRejectsSectionSizePastTheSigned32BitRange ()V
+	public final fun loadRejectsTablesPastTheEntryLimit ()V
 	public abstract fun newRuntime (Lus/tractat/kuilt/warp/WasmSandboxConfig;)Lus/tractat/kuilt/warp/WasmRuntime;
 	public final fun repeatInvokeReusesTheInstance ()V
 	public final fun resultLengthWithHighBitSetIsBounded ()V
@@ -138,6 +145,7 @@ public abstract class us/tractat/kuilt/warp/test/WasmRuntimeConformanceSuite {
 	public final fun resultWrittenIntoNewlyGrownMemoryIsReadBack ()V
 	public final fun startSectionCpuBombIsBoundedNotHung ()V
 	public final fun startSectionFailureIsTerminal ()V
+	public final fun tableGrowPastDeclaredMaxIsDenied ()V
 	public final fun timeoutDoesNotPoisonSubsequentInvokes ()V
 	public final fun trapSurfacesAsExecutionException ()V
 	public final fun wellBehavedKernelRoundTrips ()V

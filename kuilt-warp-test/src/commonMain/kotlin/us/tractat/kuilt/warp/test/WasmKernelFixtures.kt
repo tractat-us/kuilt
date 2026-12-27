@@ -7,8 +7,8 @@ package us.tractat.kuilt.warp.test
  * resources, so the fixtures are embedded as byte literals and shared from `commonMain` —
  * every `WasmRuntime` implementation is verified against **identical bytes**. A vector's
  * `.wat` source lives in this module's `wat/` directory with a `wat2wasm` reproduction
- * command in its header. The `MEMORY64_*` vectors are the exception: they splice their limits
- * into [OVERSIZE_MAX_MEMORY]'s bytes, and each KDoc gives the memory declaration as text.
+ * command in its header. The `MEMORY64_*` and `TABLE_*` vectors are the exception: they splice a
+ * section into another vector's bytes, and each KDoc gives the declaration as text.
  *
  * All loadable vectors declare linear memory with an explicit bounded max (the uniform
  * contract — see [us.tractat.kuilt.warp.WasmRuntime]); the deliberate exceptions are the
@@ -153,6 +153,40 @@ public object WasmKernelFixtures {
         0x70, 0x5f, 0x72, 0x75, 0x6e, 0x00, 0x01, 0x0a, 0x0f, 0x02, 0x04, 0x00, 0x41, 0x00, 0x0b, 0x08,
         0x00, 0x41, 0xe4, 0x00, 0x40, 0x01, 0xad, 0x0b,
     )
+
+    /** [REVERSE] with a table section (id `0x04`) holding [payload], put where the format wants it: before memory. */
+    private fun kernelWithTablePayload(vararg payload: Int): ByteArray =
+        REVERSE.copyOfRange(0, 27) + wasm(0x04, payload.size, *payload) + REVERSE.copyOfRange(27, REVERSE.size)
+
+    /**
+     * `(table 1 funcref)`: a table with no max, which a guest can grow outside the memory cap (#3036).
+     * The rest is [REVERSE], so the table is the only thing wrong.
+     */
+    public val TABLE_NO_MAX: ByteArray = kernelWithTablePayload(0x01, 0x70, 0x00, 0x01)
+
+    /** `(table 1 65537 funcref)`: a declared max one entry over the limit. */
+    public val TABLE_MAX_OVER_LIMIT: ByteArray = kernelWithTablePayload(0x01, 0x70, 0x01, 0x01, 0x81, 0x80, 0x04)
+
+    /**
+     * `(table 1 32769 funcref) (table 1 32769 funcref)`: each is inside the limit and the two together
+     * are over it, so a check that looks at one table at a time lets this through.
+     */
+    public val TABLES_OVER_LIMIT_TOGETHER: ByteArray =
+        kernelWithTablePayload(0x02, 0x70, 0x01, 0x01, 0x81, 0x80, 0x02, 0x70, 0x01, 0x01, 0x81, 0x80, 0x02)
+
+    /** `(table 1 65536 funcref)`: a declared max exactly at the limit. Must load and reverse its input. */
+    public val TABLE_MAX_AT_LIMIT: ByteArray = kernelWithTablePayload(0x01, 0x70, 0x01, 0x01, 0x80, 0x80, 0x04)
+
+    /**
+     * `(table 1 65536 funcref)` whose `warp_run` grows the table by 65,536 entries, one past its max:
+     * `ref.null func, i32.const 65536, table.grow 0, i32.const -1, i32.ne, i64.extend_i32_u`. The result
+     * is empty if the engine denied the grow and one byte long if it granted it.
+     */
+    public val TABLE_GROWS_PAST_MAX: ByteArray =
+        TABLE_MAX_AT_LIMIT.copyOfRange(0, 78) + wasm(
+            0x0a, 0x16, 0x02, 0x04, 0x00, 0x41, 0x00, 0x0b, 0x0f, 0x00, 0xd0, 0x70, 0x41, 0x80, 0x80, 0x04,
+            0xfc, 0x0f, 0x00, 0x41, 0x7f, 0x47, 0xad, 0x0b,
+        )
 
     /**
      * `largeinit.wat` (81 bytes) — declares memory `32`: an INITIAL size of 32 pages exceeding the

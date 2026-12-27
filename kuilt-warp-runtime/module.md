@@ -35,7 +35,9 @@ do not control:
 - **A bounded memory ceiling.** A module must declare one linear memory with a maximum size, and
   it must be within the configured cap. "No maximum" is rejected — it is the memory bomb — and so
   is a second memory, which would grow outside the cap. The engine then enforces the declared
-  maximum itself when the guest tries to grow.
+  maximum itself when the guest tries to grow. Tables, the lists of functions a kernel calls
+  through, sit outside that memory and have their own limit: each needs a maximum, and together they
+  may declare 65,536 entries.
 - **A bounded run time.** A kernel that spins forever is cut off at
   `WasmSandboxConfig.executionTimeout`. The mechanism differs per engine — the JVM interpreter
   is interrupted, wasm3 polls a deadline the vendored source is patched to check on every
@@ -46,9 +48,9 @@ do not control:
   single broken kernel trigger an endless retry storm across the mesh. A fault of the host, such as
   loading into a runtime that was closed, is neither of the two, so the task can be tried again.
 
-One gap is known. On the JVM, nothing caps the objects a kernel allocates outside its linear memory
-([#3036](https://github.com/tractat-us/kuilt/issues/3036)). A kernel that fills the heap with them
-can outlast its run time and starve the rest of the process.
+One gap is known. On the JVM and in the browser, nothing caps the garbage-collected objects a kernel
+allocates ([#3036](https://github.com/tractat-us/kuilt/issues/3036)). A kernel that fills the heap
+with them can take the rest of the process down with it. wasm3 refuses such a kernel.
 
 Guest-controlled pointers and lengths coming back over the warp ABI are decoded through
 `:kuilt-warp`'s shared unsigned decoder on every target, so a high-bit value is bounds-rejected

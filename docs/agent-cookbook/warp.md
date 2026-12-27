@@ -58,8 +58,8 @@ cache, a "who has these bytes" protocol, or a sandbox.
   fails terminally.
 - **`WasmRuntime`** is the sandbox contract, and it is strict on purpose because kernels come
   from peers you don't control: a module declaring any import is rejected, it must declare one
-  memory with a bounded maximum within `WasmSandboxConfig.maxMemoryPages`, and every invocation is cut
-  off at `WasmSandboxConfig.executionTimeout`. `ChicoryWasmRuntime` (JVM), `Wasm3WasmRuntime`
+  memory with a bounded maximum within `WasmSandboxConfig.maxMemoryPages`, any table needs a maximum too
+  (65,536 entries in total), and every invocation is cut off at `WasmSandboxConfig.executionTimeout`. `ChicoryWasmRuntime` (JVM), `Wasm3WasmRuntime`
   (iOS/macOS) and `BrowserWasmRuntime` (wasmJs) all pass the same `WasmRuntimeConformanceSuite`.
 
 <!-- verbatim from kuilt-warp/src/commonSamples/kotlin/us/tractat/kuilt/warp/WarpSamples.kt#sampleLazyFetch -->
