@@ -32,12 +32,12 @@ public sealed class AcrossLinks : LinkFeature()
 /** A slow reader is kept, and one that has stopped is let go. `docs/architecture/link-stall.md` has the rule. */
 public object Paced : OnOneLink() {
     override val bit: Int get() = 0x0001
-    override val settings: Settings<LinkWindow> get() = WindowSettings
+    override val settings: Settings<PacedSettings> get() = PacedSettings.Bytes
 
     override fun over(link: Connection, mine: ByteArray, theirs: ByteArray, run: LinkRun): Connection = PacedConnection(
         delegate = link,
-        farWindow = settings.read(theirs),
-        ownWindow = settings.read(mine),
+        far = settings.read(theirs),
+        own = settings.read(mine),
         dispatcher = run.dispatcher,
         stallBound = run.stallBound,
         onLost = run.onLost,
@@ -68,7 +68,7 @@ internal val linkFeatures: List<LinkFeature> = listOf<LinkFeature>(Paced, Replac
 internal class LinkRun(val dispatcher: CoroutineContext, val stallBound: Duration, val onLost: (LinkLoss) -> Unit)
 
 /** What one end can say about itself on one link, for [Settings] to pick from. */
-internal class OwnEnd(val window: LinkWindow, val replaceable: ReplaceableSettings)
+internal class OwnEnd(val window: LinkWindow, val largestFrame: Int, val replaceable: ReplaceableSettings)
 
 /** A feature's fixed number of [bytes] in `Open`. */
 internal abstract class Settings<T : Any>(val bytes: Int) {
@@ -81,14 +81,33 @@ internal abstract class Settings<T : Any>(val bytes: Int) {
     fun write(end: OwnEnd): ByteArray = ByteArray(bytes).also { put(of(end), into = it) }
 }
 
-private object WindowSettings : Settings<LinkWindow>(Int.SIZE_BYTES) {
-    override fun of(end: OwnEnd): LinkWindow = end.window
-    override fun put(value: LinkWindow, into: ByteArray) = into.writeInt(value.bytes, offset = 0)
+/**
+ * What one end says on a paced link.
+ *
+ * @property window how much it has room for before the far end has to wait.
+ * @property largestFrame the largest frame it takes in. No piece on the wire is larger either, its tag included. So one
+ *   number covers a host that joins no larger frame and a transport that reads no larger message.
+ */
+internal data class PacedSettings(val window: LinkWindow, val largestFrame: Int) {
+    init {
+        require(largestFrame >= PacedFrame.REPORT_BYTES) {
+            "an end that takes in $largestFrame bytes at most cannot be paced: a report takes ${PacedFrame.REPORT_BYTES}"
+        }
+    }
 
-    override fun read(section: ByteArray): LinkWindow {
-        val window = section.readInt(offset = 0)
-        // Four unsigned bytes on the wire. One of 2 GiB or more is more than this end will ever fill.
-        return LinkWindow(if (window < 0) Int.MAX_VALUE else window)
+    object Bytes : Settings<PacedSettings>(2 * Int.SIZE_BYTES) {
+        override fun of(end: OwnEnd): PacedSettings = PacedSettings(end.window, end.largestFrame)
+
+        override fun put(value: PacedSettings, into: ByteArray) {
+            into.writeInt(value.window.bytes, offset = 0)
+            into.writeInt(value.largestFrame, offset = Int.SIZE_BYTES)
+        }
+
+        override fun read(section: ByteArray) =
+            PacedSettings(LinkWindow(section.readSize(offset = 0)), section.readSize(offset = Int.SIZE_BYTES))
+
+        /** Four unsigned bytes on the wire. 2 GiB or more is more than this end will ever send. */
+        private fun ByteArray.readSize(offset: Int): Int = readInt(offset).let { if (it < 0) Int.MAX_VALUE else it }
     }
 }
 

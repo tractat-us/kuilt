@@ -11,6 +11,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -77,7 +78,7 @@ class FormedLinkTest {
         val link = far.greets(settings(setOf(Paced)))
         runCurrent()
         val first = far.said()
-        far.says(hello(0x0001), "1100010000", "12aa")
+        far.says(hello(0x0001), "110001000001000000", "12aa")
         runCurrent()
         val formed = link.await().getOrThrow()
         val opened = far.said()
@@ -87,10 +88,33 @@ class FormedLinkTest {
         val received = got.await()
         assertAll(
             { assertEquals(listOf("6b75696c0100010003616e6e"), first) },
-            { assertEquals(first + "1100040000", opened) },
+            { assertEquals(first + "110004000001000000", opened) },
             { assertEquals(opened + "1205", far.said()) },
             { assertEquals(listOf("aa"), received) },
             { assertEquals(0, far.near.aborts) },
+        )
+    }
+
+    /** Bob's host reads no message over 40,000 bytes, and Ann's has no limit. Each may send what the other takes in. */
+    @Test
+    fun eachEndSendsNoMoreThanTheOtherTakesIn(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (annRaw, bobRaw) = connectionPair()
+        val reachedBob = mutableListOf<Int>()
+        val limited = object : Connection by bobRaw {
+            override val traits: LinkTraits = bobRaw.traits.copy(receives = FrameLimit.AtMost(40_000))
+            override val incoming: Flow<ByteArray> = bobRaw.incoming.onEach { reachedBob += it.size }
+        }
+        val both = settings(setOf(Paced))
+        val greeted = listOf(greet(annRaw, ANN, both, LinkMemory.None), greet(limited, BOB, both, LinkMemory.None))
+        val (ann, bob) = greeted.map { it.await().connection }
+        val got = listOf(ann, bob).map { link -> mutableListOf<Int>().also { backgroundScope.launch { link.incoming.collect { frame -> it += frame.size } } } }
+        ann.send(ByteArray(40_000))
+        bob.send(ByteArray(200_000))
+        runCurrent()
+        assertAll(
+            { assertEquals(listOf<Int?>(40_000, DEFAULT_PACED_FRAME_BYTES), listOf(ann, bob).map { it.traits.sends.bytesOrNull }) },
+            { assertEquals(listOf(listOf(200_000), listOf(40_000)), got) },
+            { assertEquals(40_000, reachedBob.max(), "no message is larger than Bob's host reads") },
         )
     }
 
@@ -115,7 +139,7 @@ class FormedLinkTest {
     @Test
     fun aFlagNobodyHereKnowsIsPassedOver(): TestResult = far { far ->
         val link = far.greets(settings(setOf(Paced)))
-        far.says(hello(0xfffd), "1100010000")
+        far.says(hello(0xfffd), "110001000001000000")
         runCurrent()
         assertEquals(setOf<LinkFeature>(Paced), link.await().getOrThrow().agreed.keys)
     }
@@ -153,7 +177,7 @@ class FormedLinkTest {
     fun thePrincipalReachesTheAdmissionAndTheLink(): TestResult = far { far ->
         val asked = mutableListOf<Pair<Principal?, PeerId>>()
         val link = far.greets(settings(setOf(Paced)), principal = Principal("p")) { principal, remote -> asked.add(principal to remote) }
-        far.says(hello(0x0001), "1100010000")
+        far.says(hello(0x0001), "110001000001000000")
         val formed = link.await().getOrThrow()
         assertAll(
             { assertEquals(Principal("p"), formed.principal) },
@@ -184,7 +208,7 @@ class FormedLinkTest {
 
     @Test
     fun anOpenThatDoesNotFitEndsTheLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val bad = listOf("110001000000", "11000100", "1100000001", "12aa")
+        val bad = listOf("110001000000", "1100010000", "110000000101000000", "110001000000000008", "12aa")
         bad.forEach { open ->
             assertIs<LinkOpenFormatException>(refusal(settings(setOf(Paced)), says = listOf(hello(0x0001), open), frames = 2), open)
         }

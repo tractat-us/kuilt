@@ -118,7 +118,7 @@ internal class FormedLink private constructor(
             val single = conn.singleCollection(dispatcher)
             val greeting = Greeting(single, selfId, settings, conn.attested(), admission) { remoteId ->
                 val nonce = random.nextBytes(ReplaceableSettings.NONCE_BYTES)
-                OwnEnd(settings.window, ReplaceableSettings(nonce, drops, memory.heardFrom(remoteId)))
+                OwnEnd(settings.window, conn.traits.largestPacedFrame, ReplaceableSettings(nonce, drops, memory.heardFrom(remoteId)))
             }
             try {
                 val greeted = greeting.runWithin(settings.greetingBound)

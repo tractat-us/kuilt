@@ -104,12 +104,12 @@ read the far Hello.
 
 | Bit | Feature | Its settings in `Open` |
 |---|---|---|
-| `0x0001` | `PACED` | window, 4 bytes, at least 65,536 |
+| `0x0001` | `PACED` | window, 4 bytes, at least 65,536; the largest frame this end takes in, 4 bytes, at least 9 |
 | `0x0002` | `REPLACEABLE` | nonce, 16 bytes; drop count, 8; highest count heard from you, 8 |
 
 **`Open` is `0x11`, then the settings of each feature that is on, lowest bit first.** The agreed set gives the exact
 length, and any other length ends the link. It has no version byte: a new
-layout is a new bit. With no feature on, there is no `Open`, and each body is one message as over TCP today.
+layout is a new bit. Sizes are unsigned. With no feature on, there is no `Open`, and each body is one message as over TCP today.
 
 **`Open` says:** "I have let you in, and I read this link." The greeting takes the `LinkAdmission` that
 decides, and between two peers, taking the link is letting it in. A link is used once both `Open`s are

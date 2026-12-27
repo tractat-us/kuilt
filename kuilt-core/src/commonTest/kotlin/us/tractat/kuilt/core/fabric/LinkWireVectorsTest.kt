@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  */
 class LinkWireVectorsTest {
     private val nonce = "000102030405060708090a0b0c0d0e0f"
-    private val end = OwnEnd(LinkWindow.DEFAULT, ReplaceableSettings(nonce.hexToByteArray(), drops = 3, heard = 0x1_0000_0002))
+    private val end = OwnEnd(LinkWindow.DEFAULT, largestFrame = 0x0100_0000, ReplaceableSettings(nonce.hexToByteArray(), drops = 3, heard = 0x1_0000_0002))
 
     private val hellos = mapOf(
         emptySet<LinkFeature>() to "6b75696c0100000005616c696365",
@@ -25,11 +25,11 @@ class LinkWireVectorsTest {
         setOf(Paced, Replaceable) to "6b75696c0100030005616c696365",
     )
 
-    /** `11`, then the window, then the nonce, the drop count and the highest count heard. */
+    /** `11`, then the window and the largest frame, then the nonce, the drop count and the highest count heard. */
     private val opens = mapOf(
-        setOf(Paced) to "1100040000",
+        setOf(Paced) to "110004000001000000",
         setOf(Replaceable) to "11${nonce}00000000000000030000000100000002",
-        setOf(Paced, Replaceable) to "1100040000${nonce}00000000000000030000000100000002",
+        setOf(Paced, Replaceable) to "110004000001000000${nonce}00000000000000030000000100000002",
     )
 
     private fun hello(flags: Int) = LinkHello(PeerId("alice"), flags)
@@ -75,7 +75,7 @@ class LinkWireVectorsTest {
                 assertEquals(hex, agreed(on).open(end)?.toHexString(), "$on")
                 val read = agreed(on).read(hex.hexToByteArray())
                 assertEquals(on, read.keys)
-                read[Paced]?.let { assertEquals(LinkWindow.DEFAULT, Paced.settings.read(it)) }
+                read[Paced]?.let { assertEquals(PacedSettings(LinkWindow.DEFAULT, 16 * 1024 * 1024), Paced.settings.read(it)) }
                 read[Replaceable]?.let { bytes ->
                     val settings = Replaceable.settings.read(bytes)
                     assertEquals(nonce, settings.nonce.toHexString())
@@ -93,17 +93,19 @@ class LinkWireVectorsTest {
         val whole = opens.getValue(setOf(Paced, Replaceable))
         val bad = mapOf(
             "" to "starts with",
-            "1200040000" to "starts with 12",
-            "110100040000" to "6 bytes",
-            whole.dropLast(2) to "36 bytes",
-            whole + "00" to "38 bytes",
-            opens.getValue(setOf(Paced)) to "5 bytes",
+            "120004000001000000" to "starts with 12",
+            "11000400000100000000" to "10 bytes",
+            "1100040000" to "5 bytes",
+            whole.dropLast(2) to "40 bytes",
+            whole + "00" to "42 bytes",
+            opens.getValue(setOf(Paced)) to "9 bytes",
             whole.replaceRange(2, 10, "0000ffff") to "PACED",
-            whole.replaceRange(42, 44, "80") to "REPLACEABLE",
-            whole.replaceRange(58, 60, "80") to "REPLACEABLE",
+            whole.replaceRange(10, 18, "00000008") to "PACED",
+            whole.replaceRange(50, 52, "80") to "REPLACEABLE",
+            whole.replaceRange(66, 68, "80") to "REPLACEABLE",
         )
         assertAll(
-            { assertEquals(37, both.read(whole.hexToByteArray()).values.sumOf { it.size } + 1, "rig") },
+            { assertEquals(41, both.read(whole.hexToByteArray()).values.sumOf { it.size } + 1, "rig") },
             *bad.map { (hex, says) ->
                 {
                     val refusal = assertFailsWith<LinkOpenFormatException>(hex) { both.read(hex.hexToByteArray()) }
@@ -114,8 +116,8 @@ class LinkWireVectorsTest {
     }
 
     @Test
-    fun aWindowOfTwoGigabytesOrMoreIsReadAsAVeryLargeOne() =
-        assertEquals(LinkWindow(Int.MAX_VALUE), Paced.settings.read("ffffffff".hexToByteArray()))
+    fun aSizeOfTwoGigabytesOrMoreIsReadAsAVeryLargeOne() =
+        assertEquals(PacedSettings(LinkWindow(Int.MAX_VALUE), Int.MAX_VALUE), Paced.settings.read("ffffffff80000000".hexToByteArray()))
 
     /** A nonce is an identity: one of another width is refused where it is made, and never cut to fit. */
     @Test
