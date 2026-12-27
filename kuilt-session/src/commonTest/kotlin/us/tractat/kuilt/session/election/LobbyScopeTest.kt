@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -27,6 +28,7 @@ import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -82,7 +84,7 @@ class LobbyScopeTest {
         val elected = lobbies.first().host.value
         val (hosting, waiting) = lobbies.partition { it.selfId == elected }.let { (h, w) -> h.single() to w.single() }
         val joined = async { assertIs<ElectionOutcome.Adopted>(waiting.awaitRoom()).room }
-        val hosted: Room = hosting.start(admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+        val hosted: Room = hosting.start(admission = openAdmission())
         val member = joined.await()
         val seated = hosted.roster.first { it.isNotEmpty() }.size
         val whileOpen = openers.map { it.left.size }
@@ -100,4 +102,34 @@ class LobbyScopeTest {
             { assertEquals(listOf(elected, elected), lobbies.map { it.host.value }, "and `host` keeps the last answer") },
         )
     }
+
+    /**
+     * `host` has stopped at the old host here, so a freeze round that asks it whether this peer still leads is told no
+     * every time, at once. [ElectionLobby.start] has to refuse before it runs one, or it repeats them without a pause.
+     */
+    @Test
+    fun startingALobbyThatHasGivenItsRoomIsRefused() = runTest {
+        val loom = InMemoryLoom()
+        val lobbies = listOf(Opener(this, loom, device = 1), Opener(this, SecondOnTheMesh(loom), device = 2)).map { it.openLobby() }
+        lobbies.forEach { lobby -> lobby.peers.first { it.size == 2 } }
+        runCurrent()
+        val elected = lobbies.first().host.value
+        val (hosting, waiting) = lobbies.partition { it.selfId == elected }.let { (h, w) -> h.single() to w.single() }
+        val joined = async { assertIs<ElectionOutcome.Adopted>(waiting.awaitRoom()).room }
+        val hosted = hosting.start(admission = openAdmission())
+        joined.await()
+        hosted.leave()
+        waiting.peers.first { it == setOf(waiting.selfId) }
+        val state = waiting.state.value
+
+        val refused = assertFailsWith<IllegalStateException> { waiting.start(admission = openAdmission()) }
+
+        assertAll(
+            { assertEquals(SeamState.Woven, state, "rig: the seam outlived the host") },
+            { assertEquals(elected, waiting.host.value, "rig: `host` still names the old host") },
+            { assertEquals("lobby already adopted a room", refused.message) },
+        )
+    }
+
+    private fun openAdmission() = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache())
 }
