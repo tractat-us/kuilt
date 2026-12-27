@@ -152,7 +152,7 @@ Non-interactive shells don't load `~/.zshrc`, so source SDKMAN and select JDK 25
 first (the major CI builds on):
 
 ```bash
-source ~/.sdkman/bin/sdkman-init.sh && sdk use java 25.0.2-tem
+source ~/.sdkman/bin/sdkman-init.sh && sdk use java 25.0.4-tem
 ```
 
 | Task | Command |
