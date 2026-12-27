@@ -11,6 +11,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -362,7 +364,7 @@ public class NearbyLoom(
         try {
             // Subscribe BEFORE starting discovery to avoid the emit-before-subscribe race.
             // (The fake emits EndpointFound synchronously from startDiscovery on shared flow.)
-            val hostEndpointId = awaitFirstEndpointFoundThen(seamScope) {
+            val hostEndpointId = awaitFirstEndpointFoundThen {
                 try {
                     api.startDiscovery(serviceId)
                     ownsDiscovery = true
@@ -433,25 +435,24 @@ public class NearbyLoom(
      * Subscribe to [NearbyApi.endpointFound], invoke [trigger], then await the
      * first endpoint ID. Subscribing before triggering prevents a lost-event race
      * when the flow has no replay buffer.
+     *
+     * A stream that fails, or ends with nothing found, fails this call with a
+     * [NearbyEventStreamLostException] and cancels a [trigger] still running (#3072).
      */
-    private suspend fun awaitFirstEndpointFoundThen(
-        scope: CoroutineScope,
-        trigger: suspend () -> Unit,
-    ): String {
-        val deferred = CompletableDeferred<String>()
-        // UNDISPATCHED so we subscribe before trigger() emits EndpointFound.
-        val job: Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            api.endpointFound.collect { event ->
-                if (!deferred.isCompleted) deferred.complete(event.endpointId)
+    private suspend fun awaitFirstEndpointFoundThen(trigger: suspend () -> Unit): String =
+        coroutineScope {
+            // UNDISPATCHED so we subscribe before trigger() emits EndpointFound.
+            val found = async(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    api.endpointFound.first().endpointId
+                } catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    throw NearbyEventStreamLostException("found", failure)
+                }
             }
+            trigger()
+            found.await()
         }
-        trigger()
-        return try {
-            deferred.await()
-        } finally {
-            job.cancel()
-        }
-    }
 
     public companion object {
         /**
