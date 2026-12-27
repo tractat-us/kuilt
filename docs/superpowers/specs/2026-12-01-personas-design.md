@@ -657,6 +657,12 @@ The handshake requirements marked F1–F6 below were found by the ProVerif model
   each persona it issued a pass to with that pass's `notAfter`, the latest one per persona, since
   it keeps no grants (`RevocationList.kt:28`), so the pin has something to read and a restarted
   host still knows when each pin lapses.
+- **One persona's entry has no size limit in phase 1** (#4038, ruled 2026-12-03: accepted). Only the
+  statements still waiting for context are capped, at `PersonaGraph.MAX_HELD`. A refused presenter
+  adds only revocations and retirements that stand, but an admitted one is merged in full, so a
+  device admitted and later revoked can grow a never-evicted entry until the host hears of its
+  revocation. Every later merge judges the grown graph again and rewrites the cache. That costs
+  memory and time, not authority. Phase 4 adds the cap.
 - **The persona's devices carry its news.** Each presents the persona's revocations and retirement
   on every admission. After a retirement, the owner's devices keep the tombstone instead of
   forgetting it, and the app gets a call that pushes it to every host the persona holds a pass from.
@@ -1084,7 +1090,8 @@ pass, and is its own section below.
   **WebAuthn** signs over `authenticatorData ‖ SHA-256(clientDataJSON)`, so its statement wraps
   that shape, and it too verifies offline. Server-bound methods (TOTP, OAuth/OIDC, SPIFFE, Yubico
   OTP) are a server that holds a recovery key and signs when its own check passes; kuilt defines the
-  interface and ships none of them.
+  interface and ships none of them. Phase 4 also caps how many judged statements a host keeps per
+  persona, keeping those a verdict depends on (#4038, § Rooms).
 - **5. Identity card and private store.** The card is a statement signed by a persona device key,
   presented on admission or on an app channel. The private store is a CRDT document per persona,
   replicated in the person's private device room (phase 2) and sealed with `:kuilt-seal` to the
