@@ -41,7 +41,10 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
 
     private val _voters = MutableStateFlow(setOf(self))
 
-    /** The voters this host has admitted, self included; updated once each change commits. */
+    /**
+     * The voters this host has admitted, self included; updated once each change commits, and by
+     * [reread] after one that failed.
+     */
     val voters: StateFlow<Set<NodeId>> = _voters.asStateFlow()
 
     private val _spectators = MutableStateFlow(emptySet<NodeId>())
@@ -74,6 +77,19 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     suspend fun evict(voter: NodeId): Unit = lock.withLock {
         commit { it.copy(voters = it.voters - voter) }
         _voters.update { it - voter }
+    }
+
+    /**
+     * Take [voters] from the node after a change failed with its outcome unknown, so that a voter the
+     * change did add is one this host knows about.
+     *
+     * [inDoubt] is kept if it is still in [voters], which means its own [evict] is what failed. The node
+     * adopts a config on append, so its membership can already lack a voter whose removal a later
+     * leader then undoes. Kept, it can be evicted again: if the removal stood, that commits nothing,
+     * and the caller goes on to refill the seat.
+     */
+    suspend fun reread(inDoubt: NodeId): Unit = lock.withLock {
+        _voters.update { known -> node.membership.value.voters + known.filter { it == inDoubt } }
     }
 
     /** Commit [delta] applied to the current membership; a delta that changes nothing commits nothing. */

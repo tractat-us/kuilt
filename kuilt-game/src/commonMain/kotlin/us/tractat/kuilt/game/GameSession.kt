@@ -47,8 +47,8 @@ public open class GameSession internal constructor(
      */
     internal val lobbyPresence: GamePresence? = null,
     /**
-     * **Test-visibility.** The host's [VoterLivenessMonitor], non-null only on a [gameHost] session
-     * with liveness monitoring on. No production caller reads it.
+     * The host's [VoterLivenessMonitor], non-null only on a [gameHost] session with liveness
+     * monitoring on. [close] cancels it first. Tests also read it.
      */
     internal val livenessMonitor: VoterLivenessMonitor? = null,
 ) {
@@ -107,8 +107,8 @@ public open class GameSession internal constructor(
     }
 
     /**
-     * Local teardown: stops the consensus [node]'s loops, then closes the underlying fabric.
-     * Idempotent — a second call is a no-op.
+     * Local teardown: stops the host's liveness monitoring if this session runs it, then the consensus
+     * [node]'s loops, then closes the underlying fabric. Idempotent — a second call is a no-op.
      *
      * Order matters: the node is stopped before the fabric is torn so its loops do not observe a
      * closed seam mid-shutdown. This is a **hard local teardown**, not a graceful cluster
@@ -118,6 +118,7 @@ public open class GameSession internal constructor(
      * calling [close].
      */
     public open suspend fun close(reason: CloseReason = CloseReason.Normal) {
+        livenessMonitor?.cancel()
         node.close()
         seam.close(reason)
     }

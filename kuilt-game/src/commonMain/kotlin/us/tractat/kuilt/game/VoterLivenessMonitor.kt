@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -17,7 +18,9 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.NodeId
+import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import kotlin.time.Instant
@@ -49,7 +52,7 @@ internal sealed interface EvictionRequest {
  * monitor notices, removes that seat from the game's membership, re-opens the door for one
  * replacement, and starts watching the newcomer in turn. It is created and started once, on the
  * host's session scope, by [gameHost] when the caller opts into liveness monitoring; cancelling
- * that scope tears the whole monitor down with it.
+ * that scope tears the whole monitor down with it, and so does closing the session.
  *
  * ---
  *
@@ -76,10 +79,16 @@ internal sealed interface EvictionRequest {
  * still names him when the eviction loop acts on it (#3684). The loop can sit in [admitVotersUntil]
  * for as long as no replacement comes, and a vacate queued behind that wait may have been taken back.
  *
- * All coroutines launch on the injected [scope]; cancelling it tears them all down (the #1001-class
- * leak guard).
+ * **An eviction can fail with nothing wrong with the host.** It needs a majority of the old config,
+ * and the voters it needs may be going too: a two-seat table has no majority without the voter that
+ * left. The change then fails along with the node's leadership. That ends the one eviction, not the
+ * host's scope. Its outcome is unknown, so the voters are read back ([HostMembership.reread]) and any
+ * left without a running detector is watched again (#3027). Any other failure still fails the scope.
  *
- * @param scope The session scope that owns every coroutine this monitor launches.
+ * All coroutines launch under one job, a child of the injected `scope`. Cancelling the scope or
+ * calling [cancel] tears them all down (the #1001-class leak guard).
+ *
+ * @param scope The session scope that parents every coroutine this monitor launches.
  * @param node The leader [RaftNode] (may or may not currently hold the leader role).
  * @param seam The game seam (used for [PeerId] extraction and [nextVoterPeer]).
  * @param mux The [MuxSeam] wrapping [seam]; the liveness channel ([HEARTBEAT_CHANNEL]) is a view on it.
@@ -92,7 +101,7 @@ internal sealed interface EvictionRequest {
  * @param clock Clock for liveness measurements; injected for virtual-time test determinism.
  */
 internal class VoterLivenessMonitor(
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     private val node: RaftNode,
     private val seam: Seam,
     private val mux: MuxSeam,
@@ -104,6 +113,10 @@ internal class VoterLivenessMonitor(
 ) {
     private val self = NodeId(seam.selfId.value)
     private val heartbeatSeam: Seam = mux.channel(HEARTBEAT_CHANNEL)
+
+    // A plain Job, not a supervisor: a failure nobody here expects still reaches the session scope.
+    private val monitorJob = Job(scope.coroutineContext[Job])
+    private val monitorScope = scope + monitorJob
 
     // Fan the liveness channel's incoming stream into a shared flow so multiple per-peer
     // [GamePerPeerSeam] instances can each subscribe independently — satisfying single-collection.
@@ -124,7 +137,7 @@ internal class VoterLivenessMonitor(
     /**
      * Starts liveness monitoring: fans the heartbeat channel, launches one detector per initial
      * voter (excluding self), and launches the graceful-leave watcher and the eviction loop. All
-     * launches are children of [scope], so cancelling it tears everything down.
+     * launches are children of one job, which [cancel] ends.
      */
     fun start() {
         launchLivenessFan()
@@ -133,10 +146,19 @@ internal class VoterLivenessMonitor(
         membership.voters.value.filter { it != self }.forEach { voterId -> watch(voterId) }
 
         // Graceful-leave watcher: vacate signals bypass the reconnect window.
-        scope.launch { watchVacaters() }
+        monitorScope.launch { watchVacaters() }
 
         // Eviction loop: process one PeerLost at a time.
-        scope.launch { evictAndReopenAdmission() }
+        monitorScope.launch { evictAndReopenAdmission() }
+    }
+
+    /**
+     * Stops watching and evicting, for good. It waits for nothing. [GameSession.close] calls it before
+     * it stops the node, because the session's scope is the caller's and outlives the session: a
+     * monitor left running would go on evicting through a closed node, and fail that scope (#3027).
+     */
+    fun cancel() {
+        monitorJob.cancel()
     }
 
     /** **Test-visibility.** The job of the detector registered for [voter], or null. */
@@ -156,12 +178,12 @@ internal class VoterLivenessMonitor(
      * Starts a detector for [voterId] and registers it. It is registered before it starts, so a
      * loss it reports is never judged against the detector it replaced (#3672).
      *
-     * Delegates to the [CoroutineScope.launchDetectorFor] free function on [scope] so the job owns
+     * Delegates to the [CoroutineScope.launchDetectorFor] free function on [monitorScope] so the job owns
      * *all* of the detector's coroutines (its heartbeat loop and inbound collector), not just the
      * events collector — cancelling the job tears the whole detector down (#1001-class leak guard).
      */
     private fun watch(voterId: NodeId) {
-        val job = scope.launchDetectorFor(
+        val job = monitorScope.launchDetectorFor(
             voterId,
             heartbeatSeam,
             rawLiveness,
@@ -175,7 +197,7 @@ internal class VoterLivenessMonitor(
     }
 
     private fun launchLivenessFan() {
-        scope.launch { heartbeatSeam.incoming.collect { rawLiveness.emit(it) } }
+        monitorScope.launch { heartbeatSeam.incoming.collect { rawLiveness.emit(it) } }
     }
 
     /**
@@ -262,33 +284,57 @@ internal class VoterLivenessMonitor(
             // Cancel the detector (if still running — vacate path cancels it first).
             stopped?.cancel()
 
-            // Remove the dead voter and commit the shrunken config.
             evictedVoterIds += lostId
-            membership.evict(lostId)
-
-            // Re-open admission so a new gameJoin can take the freed seat.
-            presence.declareAdmissionOpen()
-
-            // Admit exactly one replacement voter, excluding evicted peers so a gracefully-departing
-            // peer (still connected) cannot immediately reclaim its own freed seat.
-            val votersBeforeAdmit = membership.voters.value
-            admitVotersUntil(
-                seam,
-                membership,
-                target = votersBeforeAdmit.size + 1,
-                presence,
-                excluded = evictedVoterIds.toSet(),
-            )
-
-            // Re-close admission only if the replacement filled the roster. Under ReturnPolicy.Quorum a
-            // seat can still be open, and the latecomer loop closes admission when it fills it (#3683).
-            val voters = membership.voters.value
-            if (voters.size >= peerCount) presence.declareAdmissionClosed(voters)
-
-            // Start a liveness detector for the replacement voter (the one not in votersBeforeAdmit).
-            val newVoterId = membership.voters.value.firstOrNull { it !in votersBeforeAdmit }
-            if (newVoterId != null) watch(newVoterId)
+            try {
+                evictAndAdmitReplacement(lostId, excluded = evictedVoterIds.toSet())
+            } catch (e: LeadershipLostException) {
+                rewatchAfterFailedChange(lostId, e)
+            } catch (e: NotLeaderException) {
+                rewatchAfterFailedChange(lostId, e)
+            }
         }
+    }
+
+    private suspend fun evictAndAdmitReplacement(lostId: NodeId, excluded: Set<NodeId>) {
+        // Remove the dead voter and commit the shrunken config.
+        membership.evict(lostId)
+
+        // Re-open admission so a new gameJoin can take the freed seat.
+        presence.declareAdmissionOpen()
+
+        // Admit exactly one replacement voter, excluding evicted peers so a gracefully-departing
+        // peer (still connected) cannot immediately reclaim its own freed seat.
+        val votersBeforeAdmit = membership.voters.value
+        admitVotersUntil(
+            seam,
+            membership,
+            target = votersBeforeAdmit.size + 1,
+            presence,
+            excluded = excluded,
+        )
+
+        // Re-close admission only if the replacement filled the roster. Under ReturnPolicy.Quorum a
+        // seat can still be open, and the latecomer loop closes admission when it fills it (#3683).
+        val voters = membership.voters.value
+        if (voters.size >= peerCount) presence.declareAdmissionClosed(voters)
+
+        // Start a liveness detector for the replacement voter (the one not in votersBeforeAdmit).
+        val newVoterId = membership.voters.value.firstOrNull { it !in votersBeforeAdmit }
+        if (newVoterId != null) watch(newVoterId)
+    }
+
+    /**
+     * The change that was to evict [lostId], or to seat its replacement, failed with the leadership,
+     * and may or may not have landed. Reads the voters back and watches each one that has no running
+     * detector, so that every seat can still come free. [lostId] is watched again while its own
+     * eviction is in doubt, and losing it again retries that eviction if this host leads by then.
+     */
+    private suspend fun rewatchAfterFailedChange(lostId: NodeId, failure: Exception) {
+        membership.reread(inDoubt = lostId)
+        val voters = membership.voters.value - self
+        val unwatched = lock.withLock { voters.filter { detectorJobs[it]?.isCancelled != false } }
+        logger.info { "eviction.failed voter=${lostId.value} rewatch=${unwatched.map { it.value }}: $failure" }
+        unwatched.forEach { watch(it) }
     }
 }
 
