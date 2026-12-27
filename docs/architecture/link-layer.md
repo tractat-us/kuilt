@@ -68,7 +68,7 @@ WebSocket should have the same fault. That was read and not run.
 A fabric's author writes this, a few lines for each fabric. The rest is the `Connection` and the `Loom` that
 [`extending-fabrics.md`](../extending-fabrics.md) teaches today.
 
-```kotlin
+```text
 public class LinkTraits(
     val sends: FrameLimit,      // AtMost(bytes)       | Unknown(why)
     val receives: FrameLimit,
@@ -117,7 +117,7 @@ What each would say:
 
 ### 2. A feature is one object
 
-```kotlin
+```text
 public sealed class LinkFeature {
     internal abstract val bit: Int              // its flag in Hello
     internal abstract val settings: Settings    // a fixed number of bytes in Open
