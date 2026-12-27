@@ -155,8 +155,8 @@ nothing away: the app still gets every frame that arrived, and the seam ends aft
 with `PACED` at both ends, at the host only and at the joiner only.
 
 **A mesh runs over them too.** `meshSeam`, `peerMesh` and `hubMesh` take the `LinkMemory` where they took this peer's id, so the
-id and the count cannot disagree. All the links given at the start are greeted at once, and one that a mesh is given
-later is greeted while the others carry data. Until a new link is open at both ends, nothing about the old one changes.
+id and the count cannot disagree. A mesh is made with no links, and takes one given at the start just as it takes one given
+later. Until a new link is open at both ends, nothing about the old one changes.
 
 - **Of two links to one peer the greater `LinkRank` stays:** the two ends' drop counts, added, and then the smaller nonce.
   Both ends make it from what was said on the link, so both choose alike.
@@ -174,13 +174,19 @@ later is greeted while the others carry data. Until a new link is open at both e
   `REPLACEABLE`, which is a rule about two links, so a mesh refuses a link that says so.
 - **A dial that the far end does not let in fails.** `peerMesh` and the looms over it throw. They used to hand back a seam
   that ended at once.
-- **Of several links given at the start, one that does not open costs only itself,** if its far end said a good Hello. The mesh
-  is built from the rest, and throws only if none is left. A far end with no Hello or a bad one still fails the whole
-  call, as it did before there was an `Open`: it may be no kuilt at all.
+- **Of several links given at the start, each is read as it opens.** They are greeted at once, and the call returns when the last one
+  has opened or failed. That can take the greeting's whole 10 s, where one far end is asleep. If the mesh read nothing until
+  then, the others would hear no report for as long as their own 10 s stall limit, and let this end go. What the app has not read by then
+  fills the inbox, as in any mesh: a peer that sends more than that waits, and its clock runs.
+- **A link that does not open costs only itself,** whatever its far end did wrong. A far end with no Hello is most often
+  asleep, and one with a bad Hello most often an old build. One such device must not keep an app out of its whole mesh. The
+  call throws only if no link is left. A mesh logs nothing, so `peerMesh` and `hubMesh` take `onLinkNotOpened`, which names each such link and why.
+- **An admission that throws fails the whole call,** since that is this end's own code and likely a bug. One that only runs
+  out of a time limit of its own costs that link.
 
 **A `MuxServerLoom` does not choose by rank.** It gives each link a mesh of its own, so two links of one peer never meet in one.
-A room keeps a sender for each id, and a peer's newest link takes over with its first frame, whatever either end has
-counted (`RoomHubSeam`). It can do that because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
+A room keeps one sender for each id, that of the link it last heard the peer on (`RoomHubSeam`). A dead link says nothing
+more, so a new one takes over with its first frame, whatever either end has counted. It can do that because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
 the loom say `None` for `REPLACEABLE`, and a client gets back in with or without a memory. The rank decides
 where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client cannot tell which hub it dials, so
 its loom keeps the memory in any case.
@@ -256,7 +262,7 @@ What each will say:
 |---|---|---|---|
 | TCP, WebSocket and WebRTC between two peers | `DIRECT` | `Shared` | `None`: one link |
 | a mesh over TCP or WebSocket, nw, Nearby | `DIRECT` | `Shared` | `Shared` |
-| a hub's rooms | `ROUTED` | as its links | `None`: the newest link takes over |
+| a hub's rooms | `ROUTED` | as its links | `None`: a room writes to the link last heard from |
 | `GossipSeam` | `FLOODED` | as its links | as its links |
 | `CompositeLoom` | `DIRECT`. It refuses `FLOODED`, as now. | the least of its plies | the least of its plies |
 | `InMemoryLoom` | `DIRECT` | `None` (#4513) | `None`: no links |

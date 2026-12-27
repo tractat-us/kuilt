@@ -308,7 +308,7 @@ class FormedLinkTest {
         assertAll(
             { assertTrue(hastyGreets.isCompleted && brokenGreets.isCompleted) },
             { assertTrue("this end to decide" in assertIs<LinkGreetingException>(hasty.outcome).message.orEmpty(), "${hasty.outcome}") },
-            { assertTrue("take this end's Hello" in assertIs<LinkGreetingException>(broken.outcome).message.orEmpty(), "${broken.outcome}") },
+            { assertTrue("broke before the far end said its Hello" in assertIs<LinkNotOpenedException>(broken.outcome).message.orEmpty(), "${broken.outcome}") },
             { assertTrue(hasty.near.aborts > 0 && broken.near.aborts > 0, "cut") },
         )
     }

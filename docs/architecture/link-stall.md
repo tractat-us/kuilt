@@ -375,11 +375,8 @@ so today too, with the hello. Read in `MeshSeam`, and not run:
   fails. Both then join again. That is what a second link that wins and then dies costs today, and this
   design does not make it cheaper.
 
-**A mesh built from several links takes each one as it opens.** *Not built.* `buildMesh` greets them all at once and still returns
-when every one is through or has failed. No caller here passes more than one. With several, a far end that is slow to
-open can cost another its place, as below, since the greeting's limit and the stall's are both 10 s. `buildMesh` decides on its links one
-after another, and today builds the seam when all are decided. Now it builds the seam first, with no
-links, and takes each link by the steps above. `meshSeam` returns when every link has been taken or has
+**A mesh built from several links takes each one as it opens.** `buildMesh` builds the seam first, with no
+links, greets them all at once, and takes each link by the steps above. `meshSeam` returns when every link has been taken or has
 failed. If it waited for every far `Open` before reading any link, one far end that was slow to open
 would cost another its place: that other would have listed this end, sent to it, and had nothing counted.
 

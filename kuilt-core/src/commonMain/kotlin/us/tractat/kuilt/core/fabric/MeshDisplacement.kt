@@ -26,10 +26,8 @@ public sealed interface MeshDisplacement {
         Replace,
 
         /**
-         * The peer was **never published on the drained link locally** — the dedup either kept a link
-         * that was already live and drained the newcomer, or ran at construction, where nothing has been
-         * published on any link yet. Construction's losers are always reported this way (#2485): a
-         * [Replace] there would assert a local swap window that never existed.
+         * The peer was **never published on the drained link locally** — the dedup kept a link that was
+         * already live and drained the newcomer.
          */
         Keep,
     }

@@ -80,7 +80,7 @@ internal sealed interface SpokeWire {
 internal val HUB_FEATURES: LinkFeatures = LinkFeatures.of { feature ->
     when (feature) {
         Paced -> FeatureSupport.Shared
-        Replaceable -> FeatureSupport.None("each link has a mesh of its own: a peer's newest link takes over with its first frame")
+        Replaceable -> FeatureSupport.None("each link has a mesh of its own: a room writes to the link it last heard the peer on")
     }
 }
 

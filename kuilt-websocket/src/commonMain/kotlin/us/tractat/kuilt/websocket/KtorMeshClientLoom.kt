@@ -48,7 +48,7 @@ import kotlin.random.Random
  * mesh for all who dial it, such as `hostedMesh` or `hostedOverlay` in `:kuilt-gossip`, needs that number to see that your new link is
  * later than the dead one it may still hold. With a new loom for each dial, such a hub may never let you back in by
  * dialling alone ([us.tractat.kuilt.core.fabric.LinkMemory]). A [us.tractat.kuilt.core.MuxServerLoom] does not need
- * the number: there your newest link takes over with its first frame.
+ * the number: it writes to the link it last heard you on, so your new one takes over with its first frame.
  *
  * **Stable identity across reconnects:** supplying [selfPeerId] gives this loom a fixed fabric
  * identity reused on every call to [weave]/[join] — required wherever a server derives a stable

@@ -74,10 +74,11 @@ public class LinkRejectedException(
 ) : Exception("link claiming $remoteId rejected by admission policy (attested=$attested)")
 
 /**
- * The far end said a good Hello, and the link did not open all the same. The far end did not let this end in, the
- * link broke, the time ran out, or the two ends could not agree. The message says which.
+ * A link did not open. It broke, or the far end said a good Hello and did not let this end in, the time ran out, or the
+ * two ends could not agree. The message says which. A far end that says no Hello, or a bad one, is a
+ * [HelloFormatException].
  *
- * It costs that link and no other. A mesh given several links at the start goes on with the rest, and throws this only
+ * Either costs that link and no other. A mesh given several links at the start goes on with the rest, and throws only
  * if none is left. A far end that turns this one away just closes the link, as [LinkAdmission] does here.
  */
 public open class LinkNotOpenedException internal constructor(message: String, cause: Throwable? = null) :

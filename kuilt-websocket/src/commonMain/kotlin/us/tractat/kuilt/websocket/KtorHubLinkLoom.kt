@@ -99,7 +99,7 @@ import kotlin.random.Random
  * mesh for all who dial it, such as `hostedMesh` or `hostedOverlay` in `:kuilt-gossip`, needs that number to see that your new link is
  * later than the dead one it may still hold. With a new loom for each dial, such a hub may never let you back in by
  * dialling alone ([us.tractat.kuilt.core.fabric.LinkMemory]). A [us.tractat.kuilt.core.MuxServerLoom] does not need
- * the number: there your newest link takes over with its first frame.
+ * the number: it writes to the link it last heard you on, so your new one takes over with its first frame.
  *
  * **Cancelling a dial** is as for [KtorMeshClientLoom]: the upgrade is [ownedWebSocketSession]'s, and
  * a dial cancelled after the upgrade closes its link before the cancellation reaches the caller.

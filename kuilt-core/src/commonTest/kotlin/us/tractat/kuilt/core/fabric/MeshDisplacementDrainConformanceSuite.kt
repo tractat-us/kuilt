@@ -68,7 +68,9 @@ import kotlin.test.assertTrue
  * | 3 | rows 1 **and** 2 together | rig | **both RED** — the drain property still reds, same `[[11,1]]` |
  * | 4 | `buildMesh` closes its losers instead of handing them over (the pre-#2485 line) | real | **RED — [aLinkDisplacedAtConstructionIsDrainedToo]**, delivering `[[11,1]]` and reporting **no** `Drained` at all |
  * | 5 | `init` registers the drains but does not arm the ordering hold | real | **RED — [aLinkDisplacedAtConstructionIsDrainedToo]**, delivering `[[10,1],[11,1],[10,2]]` — `AFTER_SWAP` in the middle |
- * | 6 | construction reports [MeshDisplacement.Arm.Replace] instead of `Keep` | real | **RED — [aLinkDisplacedAtConstructionIsDrainedToo]** |
+ *
+ * Rows 4 and 5 were measured while construction had a path of its own. It takes its links as `addLink` does since #4572, so
+ * today both are row 1 and the hold that `startDrain` arms.
  *
  * **Row 5 is why the `framesDrained` row is not the whole receipt, and vice versa.** Under row 5 the
  * drain still runs and still saves both frames, so the `Drained(…, framesDrained = 2)` assertion stays
@@ -193,9 +195,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
      * got a read loop, so its whole tail went on the floor, and this is the arm the drain did not cover.
      *
      * The window is real and is set up as such: [TAIL_1] is written by the far end **before construction
-     * returns**, i.e. while the remote has already deduped and this seam does not yet exist. That is the
-     * residual precisely — no peer is published locally at construction, so what is lost is the REMOTE's
-     * window, not ours.
+     * returns**, i.e. while the remote has already deduped and nobody holds this seam yet.
      *
      * Ordering is pinned the same way as [aDisplacedLinksTailSurvivesAnAbruptClose]: [AFTER_SWAP] is
      * handed to the surviving link between the loser's two tail frames, so a seam that drains without
@@ -274,12 +274,12 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
                 // COUNTS what the drain saved rather than inferring it from "a drain happened": a
                 // drain-happened assertion stays true when the loser is closed unread, and
                 // `framesDrained` is the field that does not. `Goodbye` (not `Bound`) says the in-band
-                // FIN terminated it, and `Keep` that nothing was ever published locally.
+                // FIN terminated it, and `Replace` that the loser opened first and was live until the other did.
                 assertEquals(
                     listOf<MeshDisplacement>(
                         MeshDisplacement.Drained(
                             peer = PEER,
-                            arm = MeshDisplacement.Arm.Keep,
+                            arm = MeshDisplacement.Arm.Replace,
                             outcome = MeshDisplacement.Outcome.Goodbye,
                             framesDrained = 2,
                         ),

@@ -261,7 +261,8 @@ A client of a hub (`KtorMeshClientLoom`, or `KtorHubLinkLoom` for a persona) get
 **Keep one loom, and join from it each time.** Say your phone sleeps and its socket dies. The hub may not have noticed, and still
 holds the dead link when you dial. What then lets you back in depends on the hub:
 
-- **`MuxServerLoom` takes your newest link,** as soon as your room says its first word on it. It holds an id only
+- **`MuxServerLoom` writes to the link it last heard you on,** so your new one takes over as soon as your room says its
+  first word there. It holds an id only
   against someone signed in as somebody else.
 - **`hostedMesh` and `hostedOverlay` have one mesh for everybody,** and both ends have to choose the same link of the two.
   Your loom remembers how often it has let the hub go and says so on each new link, so the hub sees which link

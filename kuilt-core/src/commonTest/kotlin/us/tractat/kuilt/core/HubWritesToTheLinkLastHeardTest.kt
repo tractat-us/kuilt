@@ -27,7 +27,7 @@ import kotlin.test.assertIs
  * A [MuxServerLoom] gives each link a mesh of its own, so no two links are ranked against each other. The same phone
  * against one shared mesh is kept out: `MeshLinkGreetingTest.aNewMemoryForEachDialIsKeptOutUntilTheHubMovesOn`.
  */
-class HubTakesTheNewestLinkTest {
+class HubWritesToTheLinkLastHeardTest {
     private val phone = PeerId("phone")
 
     /** The dead link would win every ranking: it counted three drops and has the least nonce. The new ones forget. */
@@ -40,7 +40,7 @@ class HubTakesTheNewestLinkTest {
         val atTheHub = mutableListOf<String>()
         backgroundScope.launch { room.incoming.collect { atTheHub += it.decodeToString() } }
 
-        suspend fun dial(memory: LinkMemory, nonce: Byte, says: String): List<String> {
+        suspend fun dial(memory: LinkMemory, nonce: Byte, says: String): Pair<Seam, List<String>> {
             val (hubs, mine) = connectionPair()
             source.offer(hubs)
             val channel = NamedMux(peerMesh(memory, listOf(mine), dispatcher, Always(meshNonce(nonce))), backgroundScope).channel("table")
@@ -48,21 +48,28 @@ class HubTakesTheNewestLinkTest {
             backgroundScope.launch { channel.incoming.collect { heard += it.decodeToString() } }
             channel.broadcast(says.encodeToByteArray())
             runCurrent()
-            return heard
+            return channel to heard
         }
 
-        val dead = dial(LinkMemory(phone).also { memory -> repeat(3) { memory.dropped() } }, nonce = 0, says = "first")
+        val (old, toOld) = dial(LinkMemory(phone).also { memory -> repeat(3) { memory.dropped() } }, nonce = 0, says = "first")
         val answered = (1..3).map { n ->
-            val heard = dial(LinkMemory(phone), nonce = 0x7f, says = "again $n")
+            val (_, heard) = dial(LinkMemory(phone), nonce = 0x7f, says = "again $n")
             room.sendTo(phone, "hello $n".encodeToByteArray())
             runCurrent()
             heard.toList()
         }
+        val quiet = toOld.toList()
+        // It was only asleep, and speaks again.
+        old.broadcast("awake".encodeToByteArray())
+        runCurrent()
+        room.sendTo(phone, "you again".encodeToByteArray())
+        runCurrent()
         val declared = loom.capability().features to room.capability.value.features
         assertAll(
-            { assertEquals(listOf("first", "again 1", "again 2", "again 3"), atTheHub, "each dial is heard") },
+            { assertEquals(listOf("first", "again 1", "again 2", "again 3", "awake"), atTheHub, "each dial is heard") },
             { assertEquals(listOf(listOf("hello 1"), listOf("hello 2"), listOf("hello 3")), answered, "and answered") },
-            { assertEquals(emptyList(), dead, "the hub writes to the newest link only") },
+            { assertEquals(emptyList(), quiet, "the old link, which says nothing, is written to no more") },
+            { assertEquals(listOf("you again"), toOld, "until it does") },
             { assertIs<FeatureSupport.None>(declared.first[Replaceable], "so it claims no choice between links") },
             { assertEquals(declared.first, declared.second, "nor does its room") },
             { assertEquals(FeatureSupport.Shared, declared.first[Paced]) },

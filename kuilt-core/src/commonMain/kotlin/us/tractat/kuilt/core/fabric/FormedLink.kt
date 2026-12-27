@@ -83,8 +83,8 @@ internal class FormedLink private constructor(
          * @param admission decides whether the far end is let in, before this end's `Open`. The far end waits.
          * @param random draws the link's nonce.
          * @throws HelloFormatException for a far end that says no Hello, or a bad one.
-         * @throws LinkNotOpenedException for a far end that says a good Hello and then does not let this end in: it ends
-         *   the link, or the limit runs out.
+         * @throws LinkNotOpenedException for a link that breaks, and for a far end that says a good Hello and then does not
+         *   let this end in: it ends the link, or the limit runs out.
          * @throws HelloSelfConnectionException for a far end with this end's own id.
          * @throws LinkFeatureException for a far end that lacks a feature this end needs, or that offers to share one
          *   this end's transport has by itself.
@@ -148,7 +148,7 @@ private class Greeting(
     /** What is waited for, for whoever reads that the time ran out. */
     private val waitingFor = atomic("the transport to take this end's Hello")
 
-    /** Whether the far end has said a good Hello. From then on, a failure is about this link alone. */
+    /** Whether the far end has said a good Hello. It decides which failure the limit is. */
     private val saidHello = atomic(false)
 
     /**
@@ -198,9 +198,12 @@ private class Greeting(
 
     private suspend fun exchange(): Greeted {
         val mine = LinkHello(selfId, settings.offers - native)
-        link.send(Hello.encode(mine))
-        waitingFor.value = "the far end's Hello"
-        val theirs = Hello.read(link.incoming.firstOrNull() ?: throw HelloAbsentException())
+        val first = onTheLink({ "the link broke before the far end said its Hello" }) {
+            link.send(Hello.encode(mine))
+            waitingFor.value = "the far end's Hello"
+            link.incoming.firstOrNull()
+        }
+        val theirs = Hello.read(first ?: throw HelloAbsentException())
         saidHello.value = true
         val agreed = AgreedFeatures(mine, theirs)
         refuse(theirs, agreed)
@@ -236,21 +239,27 @@ private class Greeting(
      * that as the end of the stream, or as a failure of the write or of the read.
      */
     private suspend fun swap(ours: ByteArray, remoteId: PeerId): ByteArray {
-        val theirs = try {
+        val theirs = onTheLink({ "the link to $remoteId broke before $remoteId let this end in" }) {
             waitingFor.value = "the transport to take this end's Open"
             link.send(ours)
             waitingFor.value = "$remoteId to let this end in"
             link.incoming.firstOrNull()
-        } catch (failure: Throwable) {
-            currentCoroutineContext().ensureActive()
-            throw LinkNotOpenedException("the link to $remoteId broke before $remoteId let this end in", failure)
         }
         return theirs ?: throw LinkNotOpenedException("$remoteId closed the link and did not let this end in")
     }
+
+    /** What the transport throws in [use] is the link's failure, a cancellation that it made up included. */
+    private suspend fun <T> onTheLink(broke: () -> String, use: suspend () -> T): T =
+        try {
+            use()
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            throw LinkNotOpenedException(broke(), failure)
+        }
 }
 
 /** The two ends do not agree on [feature], and this end will not do without that. It costs the link. */
 internal class LinkFeatureException(val feature: LinkFeature, message: String) : LinkNotOpenedException(message)
 
-/** The greeting was broken off by a cancellation that was not its caller's: [LinkAdmission]'s, or the transport's. */
-internal class LinkGreetingException(message: String, cause: Throwable) : IllegalStateException(message, cause)
+/** The greeting was broken off by a cancellation that was not its caller's, such as [LinkAdmission]'s own time limit. */
+internal class LinkGreetingException(message: String, cause: Throwable) : LinkNotOpenedException(message, cause)

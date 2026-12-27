@@ -885,7 +885,7 @@ An app that has just started again has no count, and is back at its second dial 
 each dial may be kept out until the hub next writes to the dead link and hears nothing for 10 seconds.
 
 This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
-of its own, and there a peer's newest link takes over with its first frame.
+of its own, and writes to the link it last heard the peer on. So a new link takes over with its first frame.
 
 ## Durable storage
 
