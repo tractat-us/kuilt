@@ -9,6 +9,7 @@ import kotlinx.atomicfu.locks.withLock as withReentrantLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,12 +18,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerIdentityRegistry
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.PumpFailure
+import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Spool
@@ -30,6 +34,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.pumpIn
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbySeam")
 
@@ -163,8 +168,8 @@ internal class NearbySeam(
 
     // UNDISPATCHED so both loops subscribe to their event flows synchronously at
     // construction — before any handshake/data events can be emitted.
-    private val receiveJob: Job = scope.launch(start = CoroutineStart.UNDISPATCHED) { receiveLoop() }
-    private val disconnectJob: Job = scope.launch(start = CoroutineStart.UNDISPATCHED) { disconnectLoop() }
+    private val receiveJob: Job = receiveLoop()
+    private val disconnectJob: Job = disconnectLoop()
 
     // UNDISPATCHED for the same reason, plus one specific to a StateFlow: subscribing synchronously
     // means the observer's CURRENT value is folded in before construction returns, so a seam woven
@@ -178,6 +183,37 @@ internal class NearbySeam(
         weavePeers.collect { session ->
             peersLock.withReentrantLock { if (!collapsed) _peers.value = session + selfId }
             promoteWovenIfAnyRemoteIn(session)
+        }
+    }
+
+    /**
+     * Pump this radio stream for the seam's life, and tear the seam if either half of the pump fails
+     * (#3072). Without its payloads a seam is deaf, and without its disconnects it never learns that
+     * its peer has gone, so neither may go on looking `Woven`.
+     *
+     * The tear runs in a coroutine of its own, because [close] suspends, and shielded, because [close]
+     * cancels [scope] before it takes the radio links down.
+     */
+    private fun <T> Flow<T>.pumpOrTear(stream: String, body: suspend (T) -> Unit): Job =
+        pumpIn(
+            scope = scope,
+            onFailure = { half, failure ->
+                log.error(failure) { "nearby.seam.stream-failed stream=$stream half=$half self=${selfId.value} — tearing the seam" }
+                val reason = if (half == PumpFailure.UPSTREAM) NearbyEventStreamLostException(stream, failure) else failure
+                scope.launch { withContext(NonCancellable) { closeBestEffort(CloseReason.Error(reason)) } }
+                PumpVerdict.STOP
+            },
+            name = "nearby-seam-$stream[${selfId.value}]",
+            start = CoroutineStart.UNDISPATCHED,
+            body = body,
+        )
+
+    /** Runs only inside a shield, so any cancellation here is one the radio minted. */
+    private suspend fun closeBestEffort(reason: CloseReason) {
+        try {
+            close(reason)
+        } catch (failure: Throwable) {
+            log.debug { "nearby.seam.close-failed self=${selfId.value} failure=$failure" }
         }
     }
 
@@ -278,19 +314,18 @@ internal class NearbySeam(
 
     // ── receive ───────────────────────────────────────────────────────────────
 
-    private suspend fun receiveLoop() {
-        api.payloadReceived.collect { event ->
+    private fun receiveLoop(): Job =
+        api.payloadReceived.pumpOrTear("payload") { event ->
             // Snapshot (swatch) under the lock, then deliver OUTSIDE it so that a
             // SUSPEND-policy backpressure stall never holds endpointPeersMutex.
             val frame = endpointPeersMutex.withLock {
-                if (closed.value) return@collect
+                if (closed.value) return@pumpOrTear
                 // Ignore payloads from unknown endpoints (e.g. not yet connected).
-                val remotePeerId = endpointPeers[event.endpointId] ?: return@collect
+                val remotePeerId = endpointPeers[event.endpointId] ?: return@pumpOrTear
                 assembleFrame(event.endpointId, event.bytes, remotePeerId)
-            } ?: return@collect
+            } ?: return@pumpOrTear
             spool.deliver(frame)
         }
-    }
 
     /**
      * Reassemble a chunk and build the [Swatch] — called under [endpointPeersMutex].
@@ -313,11 +348,11 @@ internal class NearbySeam(
 
     // ── disconnect detection ──────────────────────────────────────────────────
 
-    private suspend fun disconnectLoop() {
-        api.endpointDisconnected.collect { event ->
+    private fun disconnectLoop(): Job =
+        api.endpointDisconnected.pumpOrTear("disconnected") { event ->
             endpointPeersMutex.withLock {
-                if (closed.value) return@collect
-                val peerId = endpointPeers.remove(event.endpointId) ?: return@collect
+                if (closed.value) return@pumpOrTear
+                val peerId = endpointPeers.remove(event.endpointId) ?: return@pumpOrTear
                 reassemblers.remove(event.endpointId)?.reset()
                 sequences.remove(event.endpointId)
                 // Identity-scoped: the loom-wide eviction happens only if THIS endpoint is the one
@@ -337,7 +372,6 @@ internal class NearbySeam(
                 }
             }
         }
-    }
 
     // ── live capability — the #1543 reactive-capability driver ────────────────
 
