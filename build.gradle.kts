@@ -2251,8 +2251,12 @@ val verifyDocCitations by tasks.registering {
     val moduleDocs = moduleDocFiles()
     inputs.files(moduleDocs).withPropertyName("moduleDocs")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // The fourth: the root README, a citing file only, like `module.md`. `forbidUncitedDocCodeBlock`
+    // counts its blocks (#2355) and tells the author to cite a new one, so this task has to accept and
+    // check that citation. It is an input already, through `allMarkdown` below.
+    val readme = rootDir.resolve("README.md")
     // EVERY markdown file in the tree — not to check it, but to prove nothing was missed. See the
-    // unscanned-citation check in doLast: the three surfaces above are a *choice*, and a citation
+    // unscanned-citation check in doLast: the four surfaces above are a *choice*, and a citation
     // written outside them is read by nobody. `**/build/**` is excluded because other tasks emit
     // `.md` there (119 of them), which would both be meaningless to check and make this task's
     // input overlap another's output; `.claude/worktrees/**` because ephemeral agent worktrees are
@@ -2717,7 +2721,7 @@ val verifyDocCitations by tasks.registering {
         val mdFiles = (
             docRoots.flatMap { root ->
                 root.walkTopDown().filter { f -> f.isFile && f.extension == "md" && !exempt(f) }
-            } + moduleDocs.files
+            } + moduleDocs.files + readme
             ).sortedBy { it.invariantSeparatorsPath }
 
         // ── Fence parity, checked BEFORE anything walks a fence ─────────────────────────────────
@@ -2799,7 +2803,7 @@ val verifyDocCitations by tasks.registering {
                 "Doc citation(s) in markdown this task does not scan (#2256). An unscanned citation " +
                     "is not a weaker check — it is no check at all, and it passes by never being " +
                     "looked at:\n\n" + stowaways.joinToString("\n\n") + "\n\n" +
-                    "Scanned: docs/, Writerside/, and every <subproject>/module.md. Move the block " +
+                    "Scanned: README.md, docs/, Writerside/, and every <subproject>/module.md. Move the block " +
                     "onto one of those surfaces, or widen the scanned set in build.gradle.kts. Add " +
                     "the file to `citationExempt` there ONLY if the line is a deliberately " +
                     "unresolved template — that exempts it from checking for good.\n",
@@ -3134,6 +3138,9 @@ val forbidUncitedDocCodeBlock by tasks.registering {
     scannedDocs.from(moduleDocFiles())
     scannedDocs.from(
         fileTree(rootDir) {
+            // The root README (#2355), the first page of all. `verifyDocCitations` scans it too, so a
+            // citation added there to satisfy this guard is content-checked.
+            include("README.md")
             docRoots.forEach { include("${it.relativeTo(rootDir).invariantSeparatorsPath}/**/*.md") }
             // `**/build/**` for `verifyDocCitations`' reason and for #2411's: a generated `.md`
             // under a GITIGNORED build directory would be meaningless to check, would make this
@@ -3162,6 +3169,8 @@ val forbidUncitedDocCodeBlock by tasks.registering {
     // violation list that is indistinguishable from a clean repo. Regenerate the same way after a
     // sweep.
     val baseline = mapOf(
+        // The quick start, and three build-file snippets that belong to the reader's project (#2355).
+        "README.md" to 4,
         "docs/adr-001-conformance-suite-two-loom.md" to 3,
         "docs/adr-002-weave-rendezvous.md" to 3,
         "docs/adr-003-addendum-causal-stability-barrier.md" to 2,
@@ -3247,12 +3256,10 @@ val forbidUncitedDocCodeBlock by tasks.registering {
             )
         }
 
-        var total = 0
-        val found = sortedMapOf<String, Int>()
-        val firstSite = mutableMapOf<String, String>()
-        scanned.forEach { md ->
-            val rel = md.relativeTo(rootPath).invariantSeparatorsPath
-            val lines = md.readText().lines()
+        // Checked blocks, the 1-based lines of the uncited ones, and whether a fence was left open.
+        fun walk(lines: List<String>): Triple<Int, List<Int>, Boolean> {
+            var checked = 0
+            val uncited = mutableListOf<Int>()
             var open = false
             lines.forEachIndexed { n, line ->
                 val t = line.trim()
@@ -3264,7 +3271,7 @@ val forbidUncitedDocCodeBlock by tasks.registering {
                 open = true
                 val language = t.removePrefix("```").trim().substringBefore(' ').lowercase()
                 if (language !in checkedLanguages) return@forEachIndexed
-                total++
+                checked++
                 // The attachment rule, identical to `verifyDocCitations`': the marker is the
                 // nearest preceding NON-BLANK line. Anything else — a marker three paragraphs up,
                 // a marker under the fence — is not a citation of this block, and reading it as
@@ -3272,8 +3279,39 @@ val forbidUncitedDocCodeBlock by tasks.registering {
                 var m = n - 1
                 while (m >= 0 && lines[m].isBlank()) m--
                 if (m >= 0 && cite.matches(lines[m].trim())) return@forEachIndexed
-                found.merge(rel, 1, Int::plus)
-                firstSite.putIfAbsent(rel, "$rel:${n + 1}")
+                uncited += n + 1
+            }
+            return Triple(checked, uncited, open)
+        }
+
+        // Positive control. A walk that matches nothing finds 0 blocks in every file, and this ratchet
+        // tolerates a decrease, so it would pass. The four blocks are uncited, cited, cited too far
+        // away and not code, and only the first and third may count.
+        val control = walk(
+            listOf(
+                "```kotlin", "val a = 1", "```",
+                "<!-- verbatim from a/B.kt#c -->", "", "```kotlin", "val b = 1", "```",
+                "<!-- verbatim from a/B.kt#c -->", "prose", "```swift", "let c = 1", "```",
+                "```bash", "ls", "```",
+            ),
+        )
+        if (control != Triple(3, listOf(1, 11), false)) {
+            error(
+                "forbidUncitedDocCodeBlock's own positive control read $control, not 3 checked blocks with " +
+                    "lines 1 and 11 uncited, so its verdict on every doc means nothing. Fix `walk`.",
+            )
+        }
+
+        var total = 0
+        val found = sortedMapOf<String, Int>()
+        val firstSite = mutableMapOf<String, String>()
+        scanned.forEach { md ->
+            val rel = md.relativeTo(rootPath).invariantSeparatorsPath
+            val (checked, uncited, open) = walk(md.readText().lines())
+            total += checked
+            if (uncited.isNotEmpty()) {
+                found[rel] = uncited.size
+                firstSite[rel] = "$rel:${uncited.first()}"
             }
             // Parity, asserted rather than assumed. An odd number of delimiters makes this walk
             // read subsequent OPENING fences as closing ones, so the file's count falls — and a
@@ -9245,7 +9283,7 @@ val verifyModuleTable by tasks.registering {
 // CONTENT. A rule file is markdown that neither doc guard handles properly. A citation marker
 // written here reaches `verifyDocCitations`' unscanned-citation check and reds the build — correctly,
 // but with a message about doc roots that sends the author at the wrong fix. A Kotlin/Java/Swift
-// FENCE is worse: `forbidUncitedDocCodeBlock` scans `docs/`, `Writerside/` and every `module.md`, so
+// FENCE is worse: `forbidUncitedDocCodeBlock` scans the README, `docs/`, `Writerside/` and every `module.md`, so
 // it cannot see this directory at all, and a block here is uncited, unchecked, and read by an agent
 // as current API. Both are rejected outright rather than wired into those guards, because a rule file
 // has somewhere better to put a snippet: every one of them points at `docs/agent-cookbook/<family>.md`,
@@ -9363,7 +9401,7 @@ val verifyFamilyRules by tasks.registering {
                 val language = trimmed.removePrefix("```").trim().substringBefore(' ').lowercase()
                 if (language !in checkedLanguages) return@forEachIndexed
                 failures += "$rel:${n + 1}: opens a `$language` code fence. " +
-                    "`forbidUncitedDocCodeBlock` scans `docs/`, `Writerside/` and every " +
+                    "`forbidUncitedDocCodeBlock` scans the README, `docs/`, `Writerside/` and every " +
                     "`module.md` — not this directory — so a block here is uncited, checked by " +
                     "nobody, and read by an agent as current API.\n" +
                     "  THE FIX is the same one: the compiled snippet belongs in " +
