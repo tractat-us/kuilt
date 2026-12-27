@@ -117,22 +117,20 @@ internal class LWWRegisterConvergenceTest : LatticeLawSuite<LWWRegister<String>>
         // Ancestry reads 49.0%, against a 50% ceiling only a chain can reach.
         //
         // No-op ceiling tightened from the shared 25% default; see `VacuityFloors.maxNoOpSteps` for
-        // the rule and for why the shared default cannot do this job. Re-measured after #2087 with
-        // `VacuityBreakdownProbe` over seeds `0..15` — the window `generatorIsNotVacuous` runs — on
-        // the shipped `EVERY_REPLICA/AS_BOUND` arm. The healthy rate moved **6.6% → 0.0%** (0 of
-        // 182 steps) and is now **structural**: every op writes at `nextRoundBase(state.timestamp)`
-        // or above, which strictly dominates, so the join can never discard one. The ceiling stays
-        // at 13% rather than being tightened onto that zero — it was measured on the JVM only, and
-        // pinning a zero from one target is the #2592 shape.
+        // the rule and for why the shared default cannot do this job. Measured over seeds `0..15`, the
+        // window `generatorIsNotVacuous` runs, with the same step counts on JVM, macOS and wasm:
+        //  - healthy: **0.0%** (0 of 182 steps), and structural. Every op writes at
+        //    `nextRoundBase(state.timestamp)` or above, which strictly dominates, so the join can
+        //    never discard one.
+        //  - retirement dead off replica 0 (#2158's shape): **15.9%** (29 of 182).
+        // The midpoint is 8%, which reds that shape by 7.9 points. It sat at 13% until #2730, set
+        // before #2087 took the healthy rate from 6.6% to zero, and by then red it by only 2.9.
+        // `VacuityFloorSelfTest` holds the ceiling to the midpoint, so it cannot drift back unseen.
         //
-        // What the 13% still catches, on the same run:
-        //  - NOT the leading assert: without it this binding reads 0.0%, at its own healthy rate, so
-        //    the pin is unreachable here in the direction a ceiling can see (was 2.2%, same verdict).
-        //  - retirement dead off replica 0 (#2158's shape): **15.9%**, reds by 2.9 points. That
-        //    margin narrowed from 7.3 because the healthy rate fell, not because the shape got
-        //    quieter — the ceiling's one live catch is now closer to it than it was.
+        // It does NOT catch the leading assert being removed: without it this binding still reads
+        // 0.0%, its own healthy rate, so no ceiling can see that.
         // Effective retires read 28.0%, against the 10% floor.
-        floors = VacuityFloors(totalOrder = true, maxNoOpSteps = 0.13),
+        floors = VacuityFloors(totalOrder = true, maxNoOpSteps = 0.08),
         serializer = LWWRegister.serializer(String.serializer()),
         replicaCount = 3,
         opsPerReplica = 8,

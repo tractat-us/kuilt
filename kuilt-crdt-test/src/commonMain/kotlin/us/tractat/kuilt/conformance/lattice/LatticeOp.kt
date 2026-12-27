@@ -291,7 +291,8 @@ public fun <S> defaultCriticalShapes(alphabet: List<LatticeOp<S>>): List<List<St
  * no ceiling has two points on both sides, the constant targets the one it can separate and the
  * binding's comment says which, with the numbers. Nine of the twelve pin the leading assert; eleven
  * catch #2158's shape; `VacuityBreakdownProbe` (`-Plattice.vacuity.breakdown=true`) re-derives every
- * figure.
+ * figure. `VacuityFloorSelfTest` fails if a ceiling sits nearer the rate of #2158's shape than the
+ * healthy rate.
  *
  * **This is the debt #2145 created, and the reason to read a *lowered* ceiling as different in kind
  * from a raised one.** Before the leading asserts, six retiring bindings caught #2158's mutant on
