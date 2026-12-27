@@ -2,9 +2,11 @@
 
 package us.tractat.kuilt.game
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.raft.LeadershipLostException
@@ -230,6 +232,64 @@ class LostSeatTest {
             assertAll(
                 { assertEquals(4, table.voters.size, "the table is full, and no fuller: ${table.voters}") },
                 { assertEquals(table.voters, table.admissionClosed, "and closed") },
+                { table.hostScope.assertSurvived() },
+            )
+        }
+
+    /**
+     * The same undone removal, with a newcomer who connects just as the host leads again. The refill can
+     * then pick the newcomer before the voters have been read again from the node, so the seats are
+     * counted on the node. How far each side has got is a matter of scheduling, hence the sweep.
+     */
+    @Test
+    fun `a newcomer cannot take a seat the node says is held`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val overfilled = (0..12).filter { yields -> undoneRemovalWithANewcomer(yields).voters.size != 3 }
+            assertEquals(emptyList(), overfilled, "yields before the host leads again that give four voters at three seats")
+        }
+
+    private suspend fun TestScope.undoneRemovalWithANewcomer(yields: Int): RiggedTable {
+        val table = liveTable(seatCount = 3)
+        val before = table.node.membership.value
+        table.node.loseTheLeadOnNextChange(LeadershipLostException(), landing = true)
+        table.session.lose(table.peers.first())
+        advance(FRAME_TIME)
+        table.node.setRole(RaftRole.Leader)
+        advance(FRAME_TIME)
+        assertNull(table.admissionClosed, "rig: the host opened the seat")
+        table.node.setRole(RaftRole.Follower)
+        table.node.setMembership(before)
+        advance(FRAME_TIME)
+
+        livePeer(table.connect("newcomer"), seed = 9L)
+        repeat(yields) { yield() }
+        table.node.setRole(RaftRole.Leader)
+        advance(PAST_THE_RETRY)
+        table.hostScope.assertSurvived()
+        return table
+    }
+
+    /**
+     * Under [ReturnPolicy.Quorum] the latecomer loop closes admission when it seats the last player. A
+     * removal that was waiting for it can commit before the refill starts, which then finds a short
+     * table marked as closed.
+     */
+    @Test
+    fun `a seat emptied as the table fills is still open`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val table = riggedTable(seatCount = 3, seated = 2, ReturnPolicy.Quorum) { raw, seed -> livePeer(raw, seed) }
+            val commits = CompletableDeferred<Unit>()
+            table.node.onChange = { commits.await() }
+            val latecomer = livePeer(table.connect("latecomer"), seed = 9L)
+            advance(FRAME_TIME)
+            table.session.lose(table.peers.single())
+            advance(FRAME_TIME)
+            commits.complete(Unit)
+            advance(PAST_THE_RETRY)
+
+            assertAll(
+                { assertEquals(setOf(table.hostId, latecomer), table.voters, "rig: one seat is empty") },
+                { assertNull(table.admissionClosed, "admission is open for it") },
                 { table.hostScope.assertSurvived() },
             )
         }

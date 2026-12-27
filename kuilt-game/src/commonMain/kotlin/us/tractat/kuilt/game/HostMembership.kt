@@ -78,12 +78,19 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
      * other member is kept.
      *
      * A joiner that is already a voter is left alone, so a voter is never added to the learner set as
-     * well. The seats are counted under the lock, because [followWhileLeading] can fill one after the
-     * caller picked [joiner].
+     * well. The seats are counted under the lock and on the node, not in [voters], which can still show
+     * a seat as open that an undone removal has filled. If they are all taken, [voters] is brought up to
+     * date when this host leads. When it does not, the node's config may be undone, so this throws
+     * [NotLeaderException], as the change itself would have.
      */
     suspend fun admitVoter(joiner: NodeId, seats: Int): Unit = lock.withLock {
-        if (joiner !in _voters.value && _voters.value.size >= seats) return@withLock
-        if (joiner !in node.membership.value.voters) {
+        val seated = node.membership.value.voters
+        if (joiner !in seated && seated.size >= seats) {
+            if (node.role.value !is RaftRole.Leader) throw NotLeaderException()
+            _voters.value = seated
+            return@withLock
+        }
+        if (joiner !in seated) {
             commit { it.copy(learners = it.learners + joiner) }
             commit { it.copy(voters = it.voters + joiner, learners = it.learners - joiner) }
         }

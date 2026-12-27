@@ -350,10 +350,13 @@ internal class VoterLivenessMonitor(
      *
      * Under [ReturnPolicy.Quorum] the latecomer loop fills every seat, an evicted voter's included, until
      * the roster is first full, and does not know who was evicted (#3139). This takes over when it ends,
-     * so that two loops never seat players at once.
+     * so that two loops never seat players at once. That loop closes admission as it ends, and a removal
+     * waiting behind its last change can commit before this starts, so a table that is short by then is
+     * opened again.
      */
     private suspend fun keepSeatsFilled() {
         latecomerLoop?.join()
+        if (membership.voters.value.size < peerCount) presence.declareAdmissionOpen()
         membership.keepAdmitting {
             while (true) {
                 admitVotersUntil(seam, membership, target = peerCount, presence, excluded = { lock.withLock { evicted.toSet() } })
