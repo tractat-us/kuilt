@@ -5,7 +5,8 @@ each message a little late, but it takes every one. It should stay in the room. 
 frozen takes nothing, and the others should carry on without it after a few seconds. This page says how
 a link tells the two apart (#4546).
 
-> **Status: accepted 2026-12-26, not built.** Only what *Current design* describes is in the code.
+> **Status: accepted 2026-12-26, partly built.** `LinkPace` and `PacedConnection` are in `:kuilt-core`, and
+> no seam uses them yet. So what a person sees is still what *Current design* describes.
 > *Future* is the design to build from. It was accepted, then checked against the code, which found three
 > places where it did not hold, and the answers to those were ruled the same day. All of it is under
 > *Settled*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
@@ -410,7 +411,7 @@ the start, in one loop. So no link there is listed or chosen before the far end 
 was read from `NwSeam`'s KDoc and not traced.
 
 **None of this has a model.** The model has one link. [`nw-link-loss`](../superpowers/formal/nw-link-loss/README.md)
-has two, but for `:kuilt-nw`, which lacks this state. So step 2 writes these tests, on virtual time:
+has two, but for `:kuilt-nw`, which lacks this state. So step 2b writes these tests, on virtual time:
 
 - a second link that wins the choice and never opens: broadcasts go on over the first link, the peer
   stays listed, and the second link is closed at the limit. Taking a link at its hello must turn it red;
@@ -470,14 +471,14 @@ worker building from this page puts each one where this table says.
 
 | In the model | In the code | When it changes |
 |---|---|---|
-| `pending`, `left`: a frame in hand, and its pieces still to go | local to `PacedConnection.send`, under the link's one-writer lock (`link.sending` in a mesh, the writer's current work on `:kuilt-nw`) | `send` is called; a piece is handed over |
+| `pending`, `left`: a frame in hand, and its pieces still to go | the head of the queue in `PacedConnection`, which one coroutine writes from (the writer's current work on `:kuilt-nw`) | `send` is called; a piece is handed over |
 | `sent`: pieces given to the transport | `LinkPace` | just before the raw `Connection.send`, or `handOver`, is called. The clock runs from then. The model hands over in one step, so it cannot show the difference. |
 | `reported`: the far end's last count | `LinkPace` | the reading loop reads a `Report` |
 | `took`: pieces this end has counted | `LinkPace` | the reading loop joins a piece; or `Spool.deliver` returns for a frame (a mesh's `stageInbound`, the stage on `:kuilt-nw`) |
 | `told`: the count last sent | `LinkPace` | the writer's hand-over of a `Report` returns |
 | `stage`, `stageQ`: pieces read and not counted | the room in `PacedConnection`, one window in bytes; one for each link on `:kuilt-nw` | the reading loop reads the link; a piece is counted |
 | `pipe`, `open`, `Cap`, `Step`: the transport | both kernels' buffers and the network | `Connection.send` suspends while the model says the pipe has no room |
-| `clock`, `credit` | `LinkPace`, moved by one ticker for each link on the seam's scope, with the seam's own time source | each slice; a report; data arriving |
+| `clock`, `credit` | `LinkPace`, moved by one ticker for each link on the seam's scope, with a clock of its own (`LinkClock`) | each slice; a report; data arriving |
 | `bye` | `NwLinkOrder` on `:kuilt-nw`; the `Drain` of a losing link in `MeshSeam` | a link is retired; a goodbye is written or read |
 | `opened` | whether the seam has taken the link (`links` in `MeshSeam`) | the far end's `Open` is read |
 | `cutBy` | the callback from the clock to the seam, then `Connection.abort` | the clock runs out |
@@ -614,6 +615,50 @@ says can go missing while its peer stays in `peers`.
 reports, the end that kept it finds out 10 s after its next send, where today it may not for minutes. The
 rule that picks the survivor is still needed.
 
+### What building `PacedConnection` settled
+
+The first six are gaps that a check of the page against the code found. The tests named are in
+`PacedConnectionTest`.
+
+- **A report that cannot be sent costs nobody their place.** A far end may send all it had and close. Our
+  report to it then fails, with its last frames still in the room. Only a piece of data that the transport
+  refuses means a lost link (`aReportThatCannotBeSentCostsNoPeer`).
+- **The clock stops waiting for reports when the far end's stream has ended,** since none can come. A slow
+  app still gets every frame in the room. A send that waits for room then fails at once, and so does every
+  later one. A hand-over that is out keeps its clock
+  (`aFarStreamThatEndsFailsTheSendsAndKeepsItsFrames`).
+- **A goodbye is an ordinary frame to the link.** It goes behind the data before it, counts in the window
+  and is reported. `drainBound` limits the wait for it. The model sends it outside the window. To the
+  model, one in the window is one more small frame at the end. That was reasoned and not run, so it
+  is not modelled. `goodbye` and `bigGoodbye` are tests on two real `PacedConnection`s.
+- **A goodbye read before our own choice is to be remembered,** so that the drain ends as "goodbye". That
+  is the mesh's part, and it is not built. It is not modelled either: the model has one link.
+- **A far end that breaks the rules is reported to the seam directly,** as a clock that runs out is. The
+  app may have stopped collecting, and then nothing else would say so.
+- **A link that reports a bad frame is cut, and not closed.** The far end is broken or lying, so there is
+  nothing to wait for (`aFarEndThatBreaksTheRulesCostsItsLink`). The model has neither this nor the item
+  before it: its far end only lies about its count.
+
+**Cancelling a send.** A frame that waits for its turn, or for room in the window, is withdrawn. Once its
+first piece has been offered to the transport, nobody can say whether that piece went, and the two ends'
+counts would part if it were taken back. So the link's writer finishes the frame. The caller leaves at
+once either way, on every transport. At most one frame for each link outlives its caller. It goes out whole
+or its link is cut.
+
+**How large a frame may be.** The link's own `maxFrameBytes`, or 16 MiB when it names none, as a WebSocket
+does. There are three limits below that.
+
+| Limit | What happens |
+|---|---|
+| `maxFrameBytes` under one full piece and its tag | The pieces are cut smaller. Under 9 bytes the link is refused when it is wrapped, since a report would not fit. |
+| `Connection.maxReceivedFrameBytes`: a host's own limit on what it reads, such as Ktor's `maxFrameSize` | This end joins no larger frame, and lets go a link that sends one. The far end is not told, so `maxPayloadBytes` there cannot show it. |
+| The same limit, under one full piece and its tag (65,473 bytes) | Ktor refuses the piece itself, and closes the link with code 1009. Nothing here can prevent it, since the sender does not know. |
+
+**What time the clock reads.** The machine's steady clock, but never behind a wait that has ended
+(`LinkClock`). A seam has a dispatcher and no time source. Under a test's virtual time the steady clock
+hardly moves, so a clock that read it alone would never run out, and a report due in 100 ms would be due
+for ever.
+
 ### The order to build it in
 
 Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and `NW_WIRE_VERSION` is 2.
@@ -621,14 +666,15 @@ Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and
 | Step | What | Wire |
 |---|---|---|
 | 1 | `LinkPace` in `:kuilt-core`, with tests on virtual time that follow the model's rows. A test `Connection` whose room comes back in steps, in `:kuilt-test`. | none |
-| 2 | `PacedConnection`, and every mesh link through it: `Open` after the hello, a link taken once both `Open`s are through, a mesh that takes each link as it opens, and a drain that closes on both goodbyes. The tests listed under *None of this has a model*. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
+| 2a | `PacedConnection` by itself, with its frames, its clock and its tests. No seam uses it. | none |
+| 2b | Every mesh link through it: `Open` after the hello, a link taken once both `Open`s are through, a mesh that takes each link as it opens, and a drain that closes on both goodbyes. The tests listed under *None of this has a model*. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
 | 3 | `handshaking` paces a link when both Hellos carry the flag, and gets `helloBound`. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. `ProtocolVersion` goes up by one. |
 | 4 | `WebSocketSeam` through `handshaking` (#4565): the Hello, the id rules above, the handler's time limit. The old wire test is replaced. | The Hello and the paced frames on a WebSocket link between two peers. `ProtocolVersion` goes up by one. |
 | 5 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3. `ProtocolVersion` goes up by one. |
 | 6 | `docs/usage.md` says what a slow peer and a stopped one now see. | none |
 
 Step 4 follows step 3. Step 5 depends on neither. Each PR that changes what a peer sends takes one step of
-`ProtocolVersion`, so step 2 is 23, step 3 is 24, step 4 is 25, and step 5 takes the next one when it lands. The flag
+`ProtocolVersion`, so step 2b is 23, step 3 is 24, step 4 is 25, and step 5 takes the next one when it lands. The flag
 keeps a TCP link open to an older end. Whether a session then runs over it is still `ProtocolVersion`'s
 to say. WebRTC and Nearby are not in this list.
 
@@ -713,7 +759,8 @@ Read for the second link to one peer, and not run: `addLink`, `admitOrReject`, `
 loop's goodbye arm, and the accept pump's limit. The order argument under *The two ends take the new link
 at different moments* is from that reading. It has no model and no test yet.
 
-No Kotlin was written or run for this page.
+Steps 1 and 2a are Kotlin, with tests on virtual time and on real threads. No seam has run on them, and no
+real transport.
 
 ## Settled — don't reopen
 
