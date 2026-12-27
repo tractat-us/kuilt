@@ -4,6 +4,8 @@ plugins {
 }
 
 kotlin {
+    compilerOptions { optIn.add("us.tractat.kuilt.core.CoreInternalApi") }
+
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))

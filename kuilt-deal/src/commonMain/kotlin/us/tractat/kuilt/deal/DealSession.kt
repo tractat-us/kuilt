@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.crdt.GSet
 
@@ -80,9 +81,9 @@ public class DealSession(
         } catch (e: CancellationException) {
             throw e
         } catch (refusal: Exception) {
-            // Interpolated, not attached: the type and message are the whole diagnosis, and the
+            // Described, not attached: the type and message are the whole diagnosis, and the
             // trace under them is the same CBOR framework frames every time (as in FairRandom).
-            logDropped(swatch.sender) { "it does not decode: $refusal" }
+            logDropped(swatch.sender) { "it does not decode: ${refusal.describeForLog()}" }
             return
         }
         // `update` may run its lambda more than once, so the lambda only records whether this

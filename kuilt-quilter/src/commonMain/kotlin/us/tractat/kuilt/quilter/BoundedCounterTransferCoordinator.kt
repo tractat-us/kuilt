@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.PumpFailure
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.Swatch
@@ -280,7 +281,7 @@ public class BoundedCounterTransferCoordinator(
         // A frame that does not decode, including a request for fewer than one unit, which
         // TransferRequest refuses as it is read, is a peer's mistake rather than ours: no trace.
         val msg = runCatchingCancellable { swatch.decode(BoundedCbor(Cbor), serializer) }
-            .onFailure { logger.debug { "dropping undecodable coordinator frame from $sender: $it" } }
+            .onFailure { logger.debug { "dropping undecodable coordinator frame from $sender: ${it.describeForLog()}" } }
             .getOrNull() ?: return
         when (msg) {
             is BoundedCounterCoordMessage.TransferRequest -> onTransferRequest(msg, sender)

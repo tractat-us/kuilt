@@ -3,6 +3,7 @@ package us.tractat.kuilt.heddle
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.BoundedCbor
+import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.runCatchingCancellable
 
 /**
@@ -83,7 +84,7 @@ internal object ControlLogCodec {
         runCatchingCancellable { BoundedCbor(Cbor).decodeFromByteArray(ControlEnvelope.serializer(), bytes) }
             .fold(
                 onSuccess = { ControlEntry.Act(it) },
-                onFailure = { ControlEntry.Unreadable(version, it.toString()) },
+                onFailure = { ControlEntry.Unreadable(version, it.describeForLog()) },
             )
 
     private fun ByteArray.opensWith(prefix: ByteArray): Boolean =

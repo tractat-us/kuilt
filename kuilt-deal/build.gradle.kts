@@ -10,6 +10,8 @@ plugins {
 // plugin (the Gradle `useMocha` DSL does not reach the wasmJs
 // browser test task).
 kotlin {
+    compilerOptions { optIn.add("us.tractat.kuilt.core.CoreInternalApi") }
+
     sourceSets {
         commonMain.dependencies {
             api(project(":kuilt-core"))

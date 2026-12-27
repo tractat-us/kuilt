@@ -27,6 +27,7 @@ import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PayloadTooLarge
+import us.tractat.kuilt.core.describeForLog
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.raft.AutoSerialRefusedException
 import us.tractat.kuilt.raft.ClientId
@@ -1042,7 +1043,7 @@ internal class RaftEngine(
                 // by target, so it cannot be asserted on). Debug is where that belongs.
                 debug {
                     "inbound: DROP ${envelope.bytes.size} undecodable bytes from " +
-                        "${envelope.from.value} — $failure"
+                        "${envelope.from.value} — ${failure.describeForLog()}"
                 }
                 EngineCommand.UndecodableMessage(envelope.from, envelope.bytes.size)
             },

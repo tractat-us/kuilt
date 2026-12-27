@@ -29,6 +29,7 @@ kotlin {
     // It also asks its ledger's Quilter whether a waiter is running on one of the replicator's
     // writes (#3820), which :kuilt-quilter gates behind @QuilterInternalApi for the same reason.
     compilerOptions {
+        optIn.add("us.tractat.kuilt.core.CoreInternalApi")
         optIn.add("us.tractat.kuilt.heddle.HeddleInternalApi")
         optIn.add("us.tractat.kuilt.quilter.QuilterInternalApi")
     }
