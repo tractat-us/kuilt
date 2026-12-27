@@ -6,6 +6,10 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-core>
+open annotation class us.tractat.kuilt.core/CoreInternalApi : kotlin/Annotation { // us.tractat.kuilt.core/CoreInternalApi|null[0]
+    constructor <init>() // us.tractat.kuilt.core/CoreInternalApi.<init>|<init>(){}[0]
+}
+
 final enum class us.tractat.kuilt.core/Overflow : kotlin/Enum<us.tractat.kuilt.core/Overflow> { // us.tractat.kuilt.core/Overflow|null[0]
     enum entry DROP_LATEST // us.tractat.kuilt.core/Overflow.DROP_LATEST|null[0]
     enum entry DROP_OLDEST // us.tractat.kuilt.core/Overflow.DROP_OLDEST|null[0]
@@ -1114,6 +1118,7 @@ final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_DRAIN_BOUND // us.tractat.ku
 final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND // us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND|{}DEFAULT_MESH_STALL_BOUND[0]
     final fun <get-DEFAULT_MESH_STALL_BOUND>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND.<get-DEFAULT_MESH_STALL_BOUND>|<get-DEFAULT_MESH_STALL_BOUND>(){}[0]
 
+final fun (kotlin/Throwable).us.tractat.kuilt.core/describeForLog(): kotlin/String // us.tractat.kuilt.core/describeForLog|describeForLog@kotlin.Throwable(){}[0]
 final fun (kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability>).us.tractat.kuilt.core/mapCapability(kotlin/Function1<us.tractat.kuilt.core/TransportCapability, us.tractat.kuilt.core/TransportCapability>): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.core/mapCapability|mapCapability@kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.core.TransportCapability>(kotlin.Function1<us.tractat.kuilt.core.TransportCapability,us.tractat.kuilt.core.TransportCapability>){}[0]
 final fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.core.fabric/acceptPump(us.tractat.kuilt.core.fabric/ConnectionSource, kotlin.time/Duration, kotlin/Function1<kotlin/Throwable, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.core.fabric/Connection, kotlin/Unit>): kotlinx.coroutines/Job // us.tractat.kuilt.core.fabric/acceptPump|acceptPump@kotlinx.coroutines.CoroutineScope(us.tractat.kuilt.core.fabric.ConnectionSource;kotlin.time.Duration;kotlin.Function1<kotlin.Throwable,kotlin.Unit>;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.core.fabric.Connection,kotlin.Unit>){}[0]
 final fun (us.tractat.kuilt.core.fabric/Connection).us.tractat.kuilt.core/withPrincipal(us.tractat.kuilt.core/Principal?): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.core/withPrincipal|withPrincipal@us.tractat.kuilt.core.fabric.Connection(us.tractat.kuilt.core.Principal?){}[0]
