@@ -1151,6 +1151,50 @@ internal suspend fun sampleDelegateUntilRevoked(personas: PersonaStore, me: Stor
 }
 ```
 
+**An agent with no machine of its own, held by your server:** a second `PersonaStore`. Someone's assistant reaches your server over HTTP with nowhere to keep a key, and you are reaching for a row in your users table, or for minting it beside the server's own personas. The server mints the agent's persona (`mint`) at the person's request, in a persona store over a `DeviceKeyStore` *of the agents' own*, opened under its own name, and with its own store key. A separate store key alone is not enough. Two persona stores over one key store take each other's personas when they open, and `forgetPersonas` in either erases the other's keys.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleHoldAgents -->
+```kotlin
+internal suspend fun sampleHoldAgents(store: DurableStore, agentKeys: DeviceKeyStore): PersonaStore =
+    // A server holding personas for agents that have no machine of their own. agentKeys is a key store for
+    // agents alone, under its own name: DeviceKeyStore.platform("board-agents", directory), say, beside
+    // the server's own "board". Two persona stores over one key store take each other's personas when they
+    // open, and forgetPersonas in either erases the other's keys. The store key is the agents' own too.
+    PersonaStore.open(store, agentKeys, StoreKey("board.agents"))
+```
+
+The server sends the new persona's id to the person's page, which delegates to it like any other agent, through `delegate` or `delegateUntilRevoked`. Say in the `RequestOrigin` which server holds the agent, because the person is trusting that server: it can act as the agent, within the scopes granted. It holds no key of the person's, so it can neither widen those scopes nor act as the person. Mint one agent per person persona. An agent delegated to by two of someone's personas links the two for anyone shown both delegations.
+
+The page sends back the delegation and the person's statements. The `PersonaStore` keeps neither, so keep both with the agent. The agent signs in with your app's own token, and the server checks the delegation at each action:
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleHeldAgentMayWrite -->
+```kotlin
+internal suspend fun sampleHeldAgentMayWrite(
+    agents: PersonaStore,
+    people: PersonaCache,
+    agent: PersonaId,
+    delegationWire: ByteArray,
+    personWires: List<ByteArray>,
+    now: Long,
+): Boolean {
+    // The agent signed in with the app's own token, which told the server which held persona it is. The
+    // server has that persona's key, so it is the one presenting it. One it has forgotten can do nothing.
+    val held = agents.personas().find { it.id == agent } ?: return false
+    val agentStatements = agents.graph(agent)?.statements ?: return false
+    // What the person's page sent when it delegated: the app keeps both with the agent.
+    val delegation = Delegation.decode(delegationWire) ?: return false
+    val personStatements = personWires.mapNotNull(PersonaStatement::decode)
+    // Asked at each action, never remembered, so a revocation the server has heard stops the next one.
+    val presenter = GrantPresenter.PersonaKey(held.key.id, held.id)
+    val verdict = DelegationTrust(people).verify(delegation, presenter, personStatements, agentStatements, setOf(DelegatedScope("board:write")), now)
+    if (verdict !is DelegationVerdict.Valid) return false
+    people.recordDelegationFrom(verdict.person, delegation.notAfter, now)
+    return true
+}
+```
+
+The person ends it with `revokeAgent` and the published list, as above. The server still holds the agent's key then, and it is of no use. When the server is done with the agent, `agents.forget(agent)` erases the key. To take a held agent into a room, give its room factory the agents' key store as `deviceKeyStore`, so that the agent's passes are kept there and go when it is forgotten.
+
 **An agent in a room, seen as its person's:** `ActAs.Persona(stored, personas, actingFor)`. You want a room to show "Ana's assistant", and you are reaching for a delegation in an app message after the join, or a second check in your own code. Give the agent's room a `DelegationSource`, which answers a `PresentedDelegation`: the delegation and the person's statements that came with it. `ActAs.Ephemeral(persona, actingFor)` takes one too. The room asks the source at the join and at every reconnect, and shows the host both beside its proof.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/ActAsSamples.kt#sampleJoinActingForAPerson -->
