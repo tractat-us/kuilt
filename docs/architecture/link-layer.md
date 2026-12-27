@@ -20,7 +20,7 @@ These are the proposed design's. Each names the enforcer it would get, under *Fu
 3. **There is one greeting for a link.** Enforcer: a type. `LinkSeam` and `MeshSeam` take a `FormedLink`, and
    only the greeting makes one. `identified` is the one way round it, for tests and for fabrics outside this
    repository.
-4. **A feature is on for a link only when both ends offered it.** Enforcer: a type. The agreed set is made
+4. **A shared feature is on for a link only when both ends offered it.** Enforcer: a type. The agreed set is made
    from two Hellos and nothing else.
 5. **A feature is one object, and cannot be added without its tests.** Enforcer: the compiler. `LinkFeature` is
    sealed, and the suite has a `when` over it with no `else`.
@@ -75,7 +75,7 @@ public class LinkTraits(
     val encrypted: Claim,       // Yes                 | No(why)
     val flush: Flush,           // Confirms(the call)  | No(why)
     val path: Path,             // Watched(the signal) | No(why)
-    val native: Set<LinkFeature> = emptySet(),
+    val native: Set<LinkFeature> = emptySet(),   // see part 2
 )
 ```
 
@@ -83,8 +83,8 @@ public class LinkTraits(
   "yes" carries the thing it promises, so the two cannot disagree. `Connection.abort` loses its default too:
   a wrapper that forgets it closes politely where it should cut.
 - **A fact** concerns one end, and the shared layer cannot supply it. Nothing makes a plain socket encrypted.
-- **A feature** takes both ends, and the shared layer supplies it. `native` is for a link that already has it. No
-  fabric here does.
+- **A feature** takes both ends, and the shared layer supplies it. `native` is for a transport
+  that has it whatever program is at the far end, as TLS has encryption. No fabric here does.
 
 **Above the link there is one declaration, `TransportCapability`.** It gains `encrypted`, `confirmsFlush`,
 `watchesPath`, `reach` and `features`, all required. The shared layer works them out from the links, and no
@@ -113,6 +113,7 @@ What each would say:
 | `GossipSeam` | `FLOODED` | as its links | as its links |
 | `CompositeLoom` | `DIRECT`. It refuses `FLOODED`, as now. | the least of its plies | the least of its plies |
 | `InMemoryLoom` | `DIRECT` | `None` (#4513) | `None`: no links |
+| any other seam over a seam: a mux channel, `TieredSeam`, `ManagedSeam` | the furthest of what it wraps | the least of what it wraps | the least of what it wraps |
 
 ### 2. A feature is one object
 
@@ -120,23 +121,29 @@ What each would say:
 public sealed class LinkFeature {
     internal abstract val bit: Int              // its flag in Hello
     internal abstract val settings: Settings    // a fixed number of bytes in Open
+}
+public sealed class OnOneLink : LinkFeature() {
     internal abstract fun over(link: Connection, mine: ByteArray, theirs: ByteArray): Connection
 }
+public sealed class AcrossLinks : LinkFeature()         // the mesh reads its settings off the FormedLink
+
+public object Paced : OnOneLink() { /* … */ }           // PACED below
+public object Replaceable : AcrossLinks() { /* … */ }   // REPLACEABLE below
 ```
 
-- **`PACED`:** a slow reader is kept and a stopped one is let go ([`link-stall.md`](link-stall.md)).
-- **`REPLACEABLE`:** two links may join the same two peers, and both ends keep the same one
+- **`PACED` works on one link:** a slow reader is kept and a stopped one is let go ([`link-stall.md`](link-stall.md)).
+- **`REPLACEABLE` works across links:** two may join the same two peers, and both ends keep the same one
   ([`nw-rejoin.md`](nw-rejoin.md)).
 
-**Features nest.** Each wraps the link in turn, lowest bit nearest the wire. To `PACED`, a frame of `REPLACEABLE`
-is just bytes. `PacedConnection` works this way already: the mesh's goodbye is an ordinary frame to it. So a
-new feature goes on the outside, and never changes the bytes of an older one. The price is a byte or so a
-frame for each.
+**Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
+byte, which says data or goodbye, as `MeshWire` has now. A feature across links may put bytes in front of data,
+behind that byte, and never touches a goodbye. To `PACED` all of that is just bytes, which is how `PacedConnection`
+works already. So a new feature never changes the bytes of an older one. The price is a few bytes a frame.
 
 **What adding one takes.** Take #4481, which would number every data frame:
 
-1. the object: its bit, a run id in its settings, a number in front of each frame, and the mark that a link has
-   gone live;
+1. the object: its bit, a run id in its settings, a number in front of each data frame, and the mark that a link
+   has gone live, a mesh frame sent only where the bit is on;
 2. the rule in `MeshSeam` that delivers frames from two links in number order;
 3. its cases and rigs, without which the suite does not compile;
 4. its vectors and a row in the wire page.
@@ -176,11 +183,11 @@ layout is a new bit. With no feature on, there is no `Open`, and each body is on
 **`Open` keeps its meaning:** "I have let you in, and I read this link." The greeting takes the `LinkAdmission` that
 decides, and between two peers, taking the link is letting it in. A link is used once both `Open`s are
 through. One limit of 10 s covers it all, in place of `handshakeTimeout` and the planned `helloBound`. What
-comes out is a `FormedLink`: the far id, the agreed set, and the principal. Today a cast on the raw
+comes out is a `FormedLink`: the far id, the agreed set with both ends' settings, and the principal. Today a cast on the raw
 connection finds the principal, and a wrapper can hide it.
 
 **What a seam needs.** A two-peer link needs nothing: it offers `PACED` and runs without. A mesh needs these two, and
-refuses by name a Hello without them. It needs no later one. So **one mesh runs links with different agreed
+refuses by name a Hello without one that its own link does not have natively. It needs no later one. So **one mesh runs links with different agreed
 sets,** and the code for "this link lacks it" stays until the floor is raised. An app may ask for more,
 since somebody in the middle of a plain socket can clear a flag.
 
@@ -202,14 +209,15 @@ disagree about what the link is.
 as its option B, though it worked in the model. Its objection was that every link waits one more frame and
 gains a state. Every mesh link has both now, by the ruling on `Open`. In return `Echo` goes, and every mesh gets
 the #4372 rule. The count is still one for the seam, and it is read when the link opens. Read when `Open` is
-written, it could rank an old link above a newer one. In the model both ends choose alike, and a dead link
-is kept once at most, however late the `Open`
-([the `late` rows](../superpowers/formal/nw-link-loss/README.md)).
+written, it could rank an old link above a newer one. In [the model](../superpowers/formal/nw-link-loss/README.md)
+(the `late` rows), with a prompt `Open`, both ends choose alike and a dead link is kept once at most. With an
+`Open` that may come at any time, a woken phone's dead link is still never kept. A restart was not checked there, and
+neither was settling.
 
 ### 4. The tests
 
 A harness gives a pair of looms for any two `LinkSettings`: the window, the time limits, and which features to
-offer. The last needs an opt-in, because an app that switches off `PACED` gets the old fault back.
+offer and to need. Doing with less needs an opt-in, because an app that switches off `PACED` gets the old fault back.
 
 | The loom says | Runs |
 |---|---|
@@ -227,7 +235,7 @@ Each case comes with a rig that must fail it:
 | `REPLACEABLE`: a link that only one end knows is dead (#4543) | the choice by nonce alone. That is `MeshSeam` today. |
 | one end lacks it, and the seam can do without: each frame arrives once, in order, both ways | a layer that turns a feature on when only one end offers it |
 | one end lacks it, and the seam needs it: neither lists the other, and the refusal names the feature | a layer that skips the check |
-| a mesh of three, where one link lacks an optional feature (with a feature made for the test) | a mesh that keeps one agreed set for all its links |
+| a mesh of three, where one link lacks a feature the mesh can do without (`PACED`, which the test makes optional) | a mesh that keeps one agreed set for all its links |
 | a loom that says it has a feature and does not | a link that claims `PACED` as native and has none |
 
 - **A feature switched off is today's code and not an old build.** So each release from the floor on leaves its
@@ -241,9 +249,11 @@ Each case comes with a rig that must fail it:
 The greeting removes the first cause of the breaks. The other two need this:
 
 - **A joiner states a range:** the oldest version it speaks beside the newest. The host lets it in when the two
-  ranges meet, and both speak the older of the two newest. Today's codec ignores a field it does not know.
+  ranges meet. Today's codec ignores a field it does not know.
 - **A room change after the floor is one that an older member can ignore,** as version 19's was. Otherwise it raises
-  the floor.
+  the floor. So a room has no agreed version, and the number switches nothing on: it says what its holder
+  understands. An old and a new member can hear each other through any host, and a new host has
+  nothing to agree again.
 - **`ProtocolVersion` still steps with each wire change, as ruled.** A step no longer turns anybody away.
 
 This needs a design PR of its own, against [`session.md`](session.md), which also says what signs the
@@ -254,8 +264,8 @@ range, so that nobody on the path can talk a room down. It ships in the same rel
 | Step | What | Wire |
 |---|---|---|
 | 1 | The declaration, and the suite reads it. With it, the suite's single-seam half for decorators (#2439), which then holds them to their budget (#2642). | none |
-| 2 | The greeting and the two feature objects, with vectors. No seam uses them. | none |
-| 3 | Every mesh link through them, and one roster latch in `:kuilt-core` (#2654) | mesh |
+| 2 | The greeting, the two feature objects and `FormedLink`, with vectors, and `LinkSeam` over them. No fabric uses them. | none |
+| 3 | Every mesh link through them, and one roster latch in `:kuilt-core` (#2654), with "what does empty mean" as its setting | mesh |
 | 4 | WebRTC: the template that #2752 asks for, small and with two peers | WebRTC |
 | 5 | `:kuilt-nw` onto the mesh | nw |
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
@@ -274,7 +284,7 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 
 | In `NwSeam` | Where it goes |
 |---|---|
-| `Weaving` while nobody is there, and again when the last peer leaves | the mesh: a setting of the roster latch, beside the hub's rule and the peer mesh's. Nearby's host needs it too. |
+| `Weaving` while nobody is there, and again when the last peer leaves | the latch's setting from step 3, beside the hub's rule and the peer mesh's. Nearby's host needs it too. |
 | a queue for each link, so that a broadcast does not wait for the slowest | the mesh, for every fabric |
 | unsent frames move to the link that replaces theirs, for up to 30 s | the mesh, as part of `REPLACEABLE` |
 | a stalled peer is refused for a while | the mesh |
@@ -319,8 +329,10 @@ new link carries data.
    `Seam` for one rare answer. Here one member answers for everything, in a release that breaks them anyway.
 4. **Which parked breaks of `Seam` go in the same release?** Recommended: #4277 and #3048. The latch of step 3 then
    holds the roster type you already decided on, and the three moves take out classes that would have to
-   change. It adds work before the release: #4277 alone is the size of an epic. Leave out `GatedStateFlow` until
-   the moves are done, and see how many lifecycles are left.
+   change. The cost: #4277 is the size of an epic, and the release that carries the slow-reader fix would wait
+   for it. If that is too long, leave #4277 out and accept a second break later. The same holds for
+   `GatedStateFlow` from #2752, which changes `Seam.state`. I would leave that one out until the moves are done, and see
+   how many hand-written lifecycles are left.
 
 ## Settled — don't reopen
 
