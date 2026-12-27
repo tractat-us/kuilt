@@ -7,7 +7,9 @@ import javax.jmdns.ServiceInfo
 import javax.jmdns.ServiceListener
 import javax.jmdns.ServiceTypeListener
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -21,6 +23,18 @@ import kotlin.test.assertNull
 private val TEST_SERVICE_TYPE = MDNSServiceType("_kuilt-test._tcp")
 
 class MDNSServiceAdvertiserTest {
+    /** Every joiner skips such a service, so its host would never be found and never be told why (#4664). */
+    @Test
+    fun `a path that joiners skip is refused by name before anything is registered`() {
+        PATHS_NOT_TO_DIAL.forEach { path ->
+            val refusal =
+                assertFailsWith<IllegalArgumentException>("path `$path`") {
+                    MDNSServiceAdvertiser(TEST_SERVICE_TYPE, CapturingJmDNS(), "S", 19000, PeerId("p"), wsPath = path)
+                }
+            assertContains(refusal.message.orEmpty(), "`$path`")
+        }
+    }
+
     @Test
     fun `register calls JmDNS registerService with the correct JmDNS-format service type`() {
         val fake = CapturingJmDNS()
