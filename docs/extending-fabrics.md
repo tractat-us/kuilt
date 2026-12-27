@@ -666,18 +666,19 @@ frame boundaries and per-link FIFO, exactly as `Connection`'s KDoc states.
 ### Telling a caller the frames have left
 
 A caller who sends a last frame and closes can lose it, because `close` waits for
-nothing. It calls `flush(timeout)` in between, and your `Connection` is asked what
+nothing. It calls `flush(timeout)` in between, and your link's `traits.flush` says what
 a returning `send` means.
 
-The default answer is `FlushOutcome.Unsupported`. Keep it until you know better:
-it is honest, and it costs the caller nothing but a fallback. Override it this way:
+Say `Flush.No` with the reason until you know better. The caller then gets
+`FlushOutcome.Unsupported`: it is honest, and it costs the caller nothing but a fallback.
+Otherwise say `Flush.Confirms { timeout -> … }`, which answers this way:
 
 - `send` returns only once the frame is handed over, such as after a sink flush or
   an awaited send completion: answer `Drained`, or `Failed` after a close.
 - `send` returns with the frame still queued in the transport: ask the transport to
   wait, inside `flushWithin`, which handles the timeout and the cancellation rules.
 
-If the transport can drop a queued frame without saying so, keep `Unsupported`, however
+If the transport can drop a queued frame without saying so, say `Flush.No`, however
 orderly its close looks. An OkHttp WebSocket session is the example.
 
 `Drained` promises one thing: a close after it goes out behind those frames, so it cannot
@@ -696,8 +697,8 @@ frame at a time, so a slow reader there always looks alive.
 ### Cutting a link whose peer has stopped reading
 
 A mesh gives each link 10 seconds to take a frame, and longer for a large one. After that it
-calls your `Connection`'s `abort()`, and the peer leaves. `abort()` is `close()` unless you
-override it. Override it when your `close` flushes or waits for the peer, as a socket's does:
+calls your `Connection`'s `abort()`, and the peer leaves. `abort()` may be `close()` only when
+that neither flushes, nor blocks, nor waits for the peer. A socket's does, so there
 close the socket under the stream instead, so that a write stuck on another thread fails.
 `tcpConnection` is the example. A wrapper written by hand has to pass `abort()` on.
 

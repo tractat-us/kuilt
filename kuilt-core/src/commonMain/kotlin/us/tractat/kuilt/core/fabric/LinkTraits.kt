@@ -76,7 +76,7 @@ public sealed interface Claim {
     }
 }
 
-/** Whether a link can answer [Connection.flush]. */
+/** Whether a link can answer a [flush]. */
 public sealed interface Flush {
     /**
      * It can, and [wait] is how: up to the given time, wait until a [Connection.close] goes out behind every frame

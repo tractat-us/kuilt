@@ -360,7 +360,7 @@ public interface Seam {
      *
      * Exhaustively, the surfaces a kuilt call site invokes under a best-effort guard are:
      * [Loom.weave], [broadcast], [sendTo], [flush], this method, and
-     * [us.tractat.kuilt.core.fabric.Connection.send]/[us.tractat.kuilt.core.fabric.Connection.flush]/
+     * [us.tractat.kuilt.core.fabric.Connection.send]/[us.tractat.kuilt.core.fabric.Flush.Confirms]/
      * [us.tractat.kuilt.core.fabric.Connection.close]; outside `:kuilt-core`, `Room.leave` and
      * `Room.flush`. Each points here or at [sendTo] rather than restating it.
      *

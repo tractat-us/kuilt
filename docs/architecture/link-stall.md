@@ -645,12 +645,12 @@ counts would part if it were taken back. So the link's writer finishes the frame
 once either way, on every transport. At most one frame for each link outlives its caller. It goes out whole
 or its link is cut.
 
-**How large a frame may be.** The link's own `maxFrameBytes`, or 16 MiB when it names none, as a WebSocket
+**How large a frame may be.** What the link says it sends (`LinkTraits.sends`), or 16 MiB when it names none, as a WebSocket
 does. There are three limits below that.
 
 | Limit | What happens |
 |---|---|
-| `maxFrameBytes` under one full piece and its tag | The pieces are cut smaller. Under 9 bytes the link is refused when it is wrapped, since a report would not fit. |
+| `LinkTraits.sends` under one full piece and its tag | The pieces are cut smaller. Under 9 bytes the link is refused when it is wrapped, since a report would not fit. |
 | `LinkTraits.receives`: a host's own limit on what it reads, such as Ktor's `maxFrameSize` | This end joins no larger frame, and lets go a link that sends one. The far end is not told, so `maxPayloadBytes` there cannot show it. |
 | The same limit, under one full piece and its tag (65,473 bytes) | Ktor refuses the piece itself, and closes the link with code 1009. Nothing here can prevent it, since the sender does not know. |
 

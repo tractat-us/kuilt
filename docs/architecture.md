@@ -510,7 +510,8 @@ this device, and a close right after it can throw it away. `Seam.flush` is how a
 caller waits for that queue to pass what it already sent.
 
 A fabric that cannot tell answers `FlushOutcome.Unsupported`, which is also what
-`Seam` and `Connection` do by default. That answer proves nothing and claims
+`Seam` does by default. A `Connection` has no default: it says in its `LinkTraits`
+whether it can answer, and a no carries its reason. That answer proves nothing and claims
 nothing, so a caller knows to fall back on an acknowledgement of its own. A
 fabric confirms a drain by implementing `flush` and picking a `FlushFixture` arm
 in its harness, and the suite checks the arm against what the seam says.

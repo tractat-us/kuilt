@@ -419,8 +419,8 @@ class LinkSeamFlushTest {
 }
 
 /**
- * A connection whose [send] and [flush] are each whatever a test needs. With no `flushWith` it inherits
- * the interface default, which is the case worth testing.
+ * A connection whose [send] and [flush] are each whatever a test needs. With no `flushWith` it says
+ * [Flush.No], which is the case worth testing.
  */
 /** Past the inbox, or there is nothing left for a torn seam to throw away. */
 private const val INBOUND_BURST = DeliveryPolicy.DEFAULT_CAPACITY + 16
