@@ -15,9 +15,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,9 +63,10 @@ class MeshSeamConcurrencyTest {
      * stays open until [eof] (which EOFs `incoming`, firing the owning `readLoop`'s teardown)
      * or [close]. `send` is a no-op sink — wire output is irrelevant to the race.
      */
-    private class HelloConnection(private val remoteId: PeerId) : Connection {
-        override val traits: LinkTraits = testLinkTraits()
-
+    private class HelloConnection(
+        private val remoteId: PeerId,
+        override val traits: LinkTraits = testLinkTraits(),
+    ) : Connection {
         private val frames = Channel<ByteArray>(Channel.UNLIMITED)
 
         init {
@@ -200,19 +206,17 @@ class MeshSeamConcurrencyTest {
     /**
      * A1 (#1386) — a `peerMesh` link admitted in the drain **teardown window** must not leak.
      *
-     * When a peer-mesh's last link drops, `removePeer` computes `drained` under the lock, releases it,
-     * then calls `tearDown` which re-acquires the lock, snapshots `links`, clears it, and returns the
-     * conns to close. In the window between the release and the re-acquire, a concurrent `addLink` can
-     * pass its `state !is Torn` check and install a fresh link — which `tearDown` then snapshots and
-     * returns. If the drain path drops that return on the floor (the pre-fix bug, unlike `close()`
-     * which closes it), the seam ends Torn with the just-admitted connection never closed: a half-open
-     * leak.
+     * When a peer-mesh's last link drops, `removePeer` used to find that out under the lock, release it,
+     * and take it again to end the seam. A concurrent `addLink` could install a fresh link in between,
+     * and the drain path once dropped that one without closing it: the seam ended Torn with a half-open
+     * leak. Since #2654 it is one critical section, which
+     * [aPeerMeshThatLostItsLastPeerTakesInNoLateLink] pins, and what is left to pin here is that a late
+     * link is closed on whichever side of it the link comes.
      *
      * This probe races an `addLink` burst against the last-link drop on a real multi-threaded
      * dispatcher, then closes the seam and asserts EVERY admitted late connection ends closed. A conn
-     * leaked by the drain path is no longer in `links` (tearDown cleared it), so the final `close()`
-     * cannot reach it — it stays open and this test fails. With the fix (drain path closes tearDown's
-     * returned conns under `NonCancellable`), every admitted conn ends closed.
+     * leaked by the drain path is no longer in `links` (the drain cleared it), so the final `close()`
+     * cannot reach it — it stays open and this test fails.
      */
     @Test
     fun peerMeshDrainClosesLinkAdmittedInTeardownWindow() = runConcurrencyStress { stage ->
@@ -268,6 +272,55 @@ class MeshSeamConcurrencyTest {
                 "iter=$iter: ${leaked.size} admitted late link(s) leaked — seam Torn but connection(s) never closed. " +
                     "state=${seam.state.value} peers=${seam.peers.value} " +
                     "admitted=${lateConns.count { it.wasAdmitted }} leakedIds=${leaked.map { it.remoteId }}",
+            )
+        }
+    }
+
+    /**
+     * A peer mesh ends in the same step as its last peer leaves (#2654), so a link that comes after that is refused
+     * and closed, and is never listed.
+     *
+     * The late links wait in their admission, one step short of being taken in. They are let go from inside
+     * `removePeer`'s critical section, once the last peer is off the books: the seam publishes its capability there,
+     * and an unconfined collector runs where it is published. So they go for the lock as it is released. If the seam
+     * ended in a second critical section, one of them would get in between and be listed by a seam that then tears.
+     *
+     * The collector of `peers` is unconfined for the same reason: it sees a roster before the lock is released.
+     */
+    @Test
+    fun aPeerMeshThatLostItsLastPeerTakesInNoLateLink() = runConcurrencyStress { stage ->
+        val last = PeerId("peer-last")
+        repeat(2_000) { iter ->
+            val waiting = AtomicInteger(0)
+            val gone = AtomicBoolean(false)
+            val admission = LinkAdmission { _, remoteId ->
+                if (remoteId != last) {
+                    waiting.incrementAndGet()
+                    while (!gone.get()) yield()
+                }
+                true
+            }
+            val lastConn = HelloConnection(last, testLinkTraits(encrypted = Claim.Yes))
+            val seam = peerMesh(self, listOf(lastConn), Dispatchers.Default, admission = admission)
+            val lateConns = List(3) { TrackingHelloConnection(PeerId("late-$it")) }
+            val listed = ConcurrentLinkedQueue<PeerId>()
+
+            stage.at("iter=$iter last peer leaves") { "state=${seam.state.value} peers=${seam.peers.value} waiting=$waiting gone=$gone" }
+            coroutineScope {
+                val watching = listOf(
+                    launch(Dispatchers.Unconfined) { seam.peers.collect { listed += it } },
+                    launch(Dispatchers.Unconfined) { seam.capability.first { it.encrypted !is Claim.Yes }.also { gone.set(true) } },
+                )
+                val joiners = lateConns.map { conn -> async { seam.addLink(conn) } }
+                while (waiting.get() < lateConns.size) yield()
+                lastConn.eof()
+                joiners.awaitAll()
+                awaitTorn(seam)
+                watching.forEach { it.cancel() }
+            }
+            assertAll(
+                { assertEquals(setOf(self, last), listed.toSet(), "iter=$iter: a link got in after the last peer had left") },
+                { assertEquals(emptyList(), lateConns.filter { !it.isClosed }.map { it.remoteId }, "iter=$iter: a refused link was left open") },
             )
         }
     }

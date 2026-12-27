@@ -217,7 +217,7 @@ internal class WebRTCPeerLink(
      * `wasmJsMain` is single-threaded, and the two writes below are synchronous with no suspension
      * point between them, so nothing can interleave between the read of [_state] and the write to
      * it. **Do not copy this shape to a multithreaded fabric** — there it needs a lock or a CAS.
-     * `:kuilt-core`'s `SeamStateGate` is the lock-guarded equivalent `TieredSeam` and `RoomHubSeam`
+     * `:kuilt-core`'s `SeamStateGate` is the lock-guarded equivalent `TieredSeam` and `CompositeSeam`
      * use, and it is `public` since #1803 precisely so a fabric outside that module can reach for it
      * instead of hand-rolling one (#1879 is the same shape on a target where it *is* a live bug).
      * This site stays as it is on purpose: the gate's own KDoc names a single-threaded target as one
