@@ -159,8 +159,9 @@ internal class PacedConnection(
                 JoinedPiece.Partial -> Unit
                 is JoinedPiece.Whole -> emit(joined.frame)
                 is JoinedPiece.Refused -> {
-                    lose(LinkLoss.BrokenRules(joined.reason.toString()))
-                    throw PacedLinkException("the far end sent a bad piece: ${joined.reason}")
+                    val loss = LinkLoss.BrokenRules(joined.reason.toString())
+                    lose(loss)
+                    throw PacedLinkException("the far end sent a bad piece: ${joined.reason}", loss = loss)
                 }
             }
             counted()
@@ -197,9 +198,10 @@ internal class PacedConnection(
         } catch (cause: CancellationException) {
             currentCoroutineContext().ensureActive()
             // The transport's own way of saying that it ended.
-            lock.withLock { failure = PacedLinkException("the link ended", cause) }
+            lock.withLock { failure = failure ?: PacedLinkException("the link ended", cause) }
         } catch (cause: Throwable) {
-            lock.withLock { failure = cause }
+            // What [lose] has said already is the reason, and this only what came of it.
+            lock.withLock { failure = failure ?: cause }
         }
     }
 

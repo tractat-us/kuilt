@@ -5,6 +5,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.count
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -19,6 +23,7 @@ import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
@@ -173,12 +178,115 @@ class GreetedLinkSeamTest {
         )
     }
 
+    /**
+     * Bob's stream is cut inside a frame while Ann has a send waiting and frames unread. She reads them all, and then
+     * learns that it was no clean close (`docs/tcp-wire.md`, section 5).
+     */
+    @Test
+    fun aCutStreamIsNoCleanCloseThoughASendWaits(): TestResult {
+        val cut = IllegalStateException("the stream ended inside a frame")
+        return seams(PACES, PACES, cut) { a, b ->
+            repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
+            val sender = launch { runCatchingCancellable { repeat(700) { a.broadcast(ByteArray(16 * 1024)) } } }
+            runCurrent()
+            val waited = sender.isActive
+            far.close()
+            runCurrent()
+            val got = a.incoming.count()
+            assertAll(
+                { assertTrue(waited, "rig: a frame had to wait") },
+                { assertEquals(MORE_THAN_AN_INBOX, got) },
+                { assertEquals(cut, ((a.state.value as? SeamState.Torn)?.reason as? CloseReason.Error)?.throwable, "${a.state.value}") },
+                { assertTrue(sender.isCompleted) },
+            )
+        }
+    }
+
+    /**
+     * Bob says his last and leaves while Ann's app is slow. She sends on, not knowing. That costs her none of his
+     * frames, and she is not held up, or an app that answers each frame it reads would never get to the end.
+     */
+    @Test
+    fun aSendToAPeerThatLeftCostsNoFrameItSent(): TestResult = seams(PACES, PACES) { a, b ->
+        repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
+        runCurrent()
+        b.close()
+        runCurrent()
+        val sends = launch { repeat(2 * MORE_THAN_AN_INBOX) { a.broadcast(ByteArray(1)) } }
+        runCurrent()
+        val before = a.state.value
+        val sent = sends.isCompleted
+        val flushed = a.flush(1.seconds)
+        val got = a.incoming.count()
+        assertAll(
+            { assertEquals(SeamState.Woven, before, "frames are still unread") },
+            { assertTrue(sent) },
+            { assertIs<FlushOutcome.Failed>(flushed, "nothing says that those frames went") },
+            { assertEquals(MORE_THAN_AN_INBOX, got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), a.state.value) },
+        )
+    }
+
+    /** A polite close could hold the thread that the cut needs. So the cut is first, however the loss is found. */
+    @Test
+    fun aLostLinkIsCutBeforeItIsClosed(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val stalled = letGo { seam, _ ->
+            backgroundScope.launch { runCatchingCancellable { while (true) seam.broadcast(ByteArray(16 * 1024)) } }
+            advanceTimeBy(11.seconds)
+        }
+        val badReport = letGo { _, far -> far.send("13ffffffffffffffff".hexToByteArray()) }
+        val badPiece = letGo { _, far -> far.send("14".hexToByteArray()) }
+        assertAll(
+            { assertEquals("abort" to LinkLoss.Stalled, stalled) },
+            { assertEquals("abort", badReport.first) },
+            { assertIs<LinkLoss.BrokenRules>(badReport.second) },
+            { assertEquals("abort", badPiece.first) },
+            { assertIs<LinkLoss.BrokenRules>(badPiece.second) },
+        )
+    }
+
+    /** How a seam first let its link go when the far end did what [body] says, and why. The far end reads nothing. */
+    private suspend fun TestScope.letGo(body: suspend TestScope.(Seam, Connection) -> Unit): Pair<String?, LinkLoss?> {
+        val (near, far) = steppedConnectionPair(64 * 1024)
+        val wire = Wire(near, cutWith = null)
+        val greeted = async { greetedSeam(wire, PeerId("ann"), PACES, StandardTestDispatcher(testScheduler)) }
+        listOf("6b75696c0100010003626f62", "1100010000").forEach { far.send(it.hexToByteArray()) }
+        val seam = greeted.await()
+        body(seam, far)
+        runCurrent()
+        return wire.ends.firstOrNull() to (seam.state.value as? SeamState.Torn)?.loss.also { seam.close() }
+    }
+
+    /** A transport that notes how it is let go, and whose stream ends with [cutWith] where that is set. */
+    private class Wire(private val delegate: Connection, private val cutWith: Throwable?) : Connection by delegate {
+        val ends = mutableListOf<String>()
+        override val incoming: Flow<ByteArray> = flow {
+            emitAll(delegate.incoming)
+            cutWith?.let { throw it }
+        }
+
+        override suspend fun close() {
+            ends += "close"
+            delegate.close()
+        }
+
+        override suspend fun abort() {
+            ends += "abort"
+            delegate.abort()
+        }
+    }
+
     private val SeamState.Torn.loss: LinkLoss?
         get() = ((reason as? CloseReason.Error)?.throwable as? PacedLinkException)?.loss
 
-    private fun seams(left: LinkSettings, right: LinkSettings, body: suspend TestScope.(Seam, Seam) -> Unit): TestResult =
+    /** Bob's end of the wire. */
+    private lateinit var far: Connection
+
+    private fun seams(left: LinkSettings, right: LinkSettings, cutWith: Throwable? = null, body: suspend TestScope.(Seam, Seam) -> Unit): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
-            val (a, b) = steppedConnectionPair(64 * 1024)
+            val (near, b) = steppedConnectionPair(64 * 1024)
+            val a = Wire(near, cutWith)
+            far = b
             val dispatcher = StandardTestDispatcher(testScheduler)
             val ann = async { greetedSeam(a, PeerId("ann"), left, dispatcher) }
             val bob = async { greetedSeam(b, PeerId("bob"), right, dispatcher) }

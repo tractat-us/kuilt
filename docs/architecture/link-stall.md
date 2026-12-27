@@ -6,7 +6,7 @@ frozen takes nothing, and the others should carry on without it after a few seco
 a link tells the two apart (#4546).
 
 > **Status: accepted 2026-12-26, partly built.** `LinkPace` and `PacedConnection` are in `:kuilt-core`, and
-> no seam uses them yet. So what a person sees is still what *Current design* describes.
+> no fabric uses them yet. Only a seam of two over a greeted link does ([`link-layer.md`](link-layer.md)), and only in tests. So what a person sees is still what *Current design* describes.
 > *Future* is the design to build from. It was accepted, then checked against the code, which found three
 > places where it did not hold, and the answers to those were ruled the same day. All of it is under
 > *Settled*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
@@ -672,7 +672,7 @@ Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and
 | Step | What | Wire |
 |---|---|---|
 | 1 | `LinkPace` in `:kuilt-core`, with tests on virtual time that follow the model's rows. A test `Connection` whose room comes back in steps, in `:kuilt-test`. | none |
-| 2a | `PacedConnection` by itself, with its frames, its clock and its tests. No seam uses it. | none |
+| 2a | `PacedConnection` by itself, with its frames, its clock and its tests. No fabric uses it. | none |
 | 2b | Every mesh link through it: `Open` after the hello, a link taken once both `Open`s are through, a mesh that takes each link as it opens, and a drain that closes on both goodbyes. The tests listed under *None of this has a model*. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
 | 3 | `handshaking` paces a link when both Hellos carry the flag, and gets `helloBound`. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. `ProtocolVersion` goes up by one. |
 | 4 | `WebSocketSeam` through `handshaking` (#4565): the Hello, the id rules above, the handler's time limit. The old wire test is replaced. | The Hello and the paced frames on a WebSocket link between two peers. `ProtocolVersion` goes up by one. |
@@ -765,8 +765,8 @@ Read for the second link to one peer, and not run: `addLink`, `admitOrReject`, `
 loop's goodbye arm, and the accept pump's limit. The order argument under *The two ends take the new link
 at different moments* is from that reading. It has no model and no test yet.
 
-Steps 1 and 2a are Kotlin, with tests on virtual time and on real threads. No seam has run on them, and no
-real transport.
+Steps 1 and 2a are Kotlin, with tests on virtual time and on real threads. A two-peer seam has run on them over links in memory. No
+fabric has, and no real transport.
 
 ## Settled — don't reopen
 

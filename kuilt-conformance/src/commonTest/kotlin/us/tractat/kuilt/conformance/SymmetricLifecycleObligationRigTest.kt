@@ -226,6 +226,7 @@ class SymmetricLifecycleObligationRigTest {
             "confirmsFlush" to { it.copy(confirmsFlush = Claim.No("queued")) },
             "watchesPath" to { it.copy(watchesPath = Claim.No("deaf")) },
             "PACED" to { it.copy(features = LinkFeatures.none("not offered")) },
+            "PACED as Native" to { it.copy(features = LinkFeatures.of { FeatureSupport.Shared }) },
             "ROUTED" to { it.copy(reach = Reach.ROUTED) },
         )
         for ((name, breaks) in broken) {
@@ -254,7 +255,7 @@ class SymmetricLifecycleObligationRigTest {
         host: (TransportCapability) -> TransportCapability = { it },
         joiner: (TransportCapability) -> TransportCapability = { it },
     ): SeamConformanceSuite {
-        val all = testCapability(encrypted = Claim.Yes, confirmsFlush = Claim.Yes, watchesPath = Claim.Yes, features = LinkFeatures.of { FeatureSupport.Shared })
+        val all = testCapability(encrypted = Claim.Yes, confirmsFlush = Claim.Yes, watchesPath = Claim.Yes, features = LinkFeatures.of { FeatureSupport.Native })
         val inner = InMemoryLoom()
         return harnessOver(object : Loom {
             override fun capability(): TransportCapability = all

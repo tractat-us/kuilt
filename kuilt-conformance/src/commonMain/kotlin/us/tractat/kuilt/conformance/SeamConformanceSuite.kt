@@ -1227,6 +1227,14 @@ public abstract class SeamConformanceSuite {
         }
     }
 
+    /** How much a fabric says with this. A native feature is there whatever the far end runs, and a shared one is not. */
+    private val FeatureSupport.rank: Int
+        get() = when (this) {
+            is FeatureSupport.None -> 0
+            FeatureSupport.Shared -> 1
+            FeatureSupport.Native -> 2
+        }
+
     private fun assertKeepsPromises(end: String, loom: TransportCapability, seam: TransportCapability) {
         fun kept(name: String, claim: (TransportCapability) -> Claim) = {
             if (claim(loom) is Claim.Yes) {
@@ -1238,8 +1246,9 @@ public abstract class SeamConformanceSuite {
             kept("confirmsFlush") { it.confirmsFlush },
             kept("watchesPath") { it.watchesPath },
             {
-                val lost = loom.features.support.filterValues { it !is FeatureSupport.None }.keys.filter { seam.features[it] is FeatureSupport.None }
-                assertTrue(lost.isEmpty(), "the $end's loom promised $lost, and its seam does not have it")
+                val less = loom.features.support.filter { (feature, promised) -> seam.features[feature].rank < promised.rank }
+                    .map { (feature, promised) -> "$feature as $promised, and its seam says ${seam.features[feature]}" }
+                assertTrue(less.isEmpty(), "the $end's loom promised ${less.joinToString()}")
             },
             { assertTrue(seam.reach <= loom.reach, "the $end's loom said ${loom.reach}, and its seam says ${seam.reach}") },
         )

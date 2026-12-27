@@ -135,7 +135,8 @@ for a refusal, for the limit, and for a caller that is cancelled. Each refusal h
 **A seam of two runs over what comes out.** `LinkSeam` takes a `FormedLink` and nothing else, and works out its whole
 `capability` from it. `identified` hands it one that nobody greeted, with no feature on. A link that `PACED` finds lost
 ends the seam at once, even while the app reads nothing: with `CloseReason.Error` where the far end stopped or broke
-the rules, and as any far end that went where the transport refused a piece. `GreetedLinkSeamTest` runs the whole suite
+the rules, and as any far end that went where the transport refused a piece. A far end that has merely left takes
+nothing away: the app still gets every frame that arrived, and the seam ends after them, with `CloseReason.Error` where the stream was cut. `GreetedLinkSeamTest` runs the whole suite
 with `PACED` at both ends, at the host only and at the joiner only.
 
 **Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
