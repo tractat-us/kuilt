@@ -791,6 +791,7 @@ public abstract interface class us/tractat/kuilt/core/fabric/Connection {
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public fun getMaxFrameBytes ()Ljava/lang/Integer;
+	public fun getMaxReceivedFrameBytes ()Ljava/lang/Integer;
 	public abstract fun send ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -798,6 +799,7 @@ public final class us/tractat/kuilt/core/fabric/Connection$DefaultImpls {
 	public static fun abort (Lus/tractat/kuilt/core/fabric/Connection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun flush-VtjQ1oo (Lus/tractat/kuilt/core/fabric/Connection;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun getMaxFrameBytes (Lus/tractat/kuilt/core/fabric/Connection;)Ljava/lang/Integer;
+	public static fun getMaxReceivedFrameBytes (Lus/tractat/kuilt/core/fabric/Connection;)Ljava/lang/Integer;
 }
 
 public abstract interface class us/tractat/kuilt/core/fabric/ConnectionSource {

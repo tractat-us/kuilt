@@ -153,6 +153,8 @@ final class us.tractat.kuilt.websocket/WebSocketConnection : us.tractat.kuilt.co
 
     final val incoming // us.tractat.kuilt.websocket/WebSocketConnection.incoming|{}incoming[0]
         final fun <get-incoming>(): kotlinx.coroutines.flow/Flow<kotlin/ByteArray> // us.tractat.kuilt.websocket/WebSocketConnection.incoming.<get-incoming>|<get-incoming>(){}[0]
+    final val maxReceivedFrameBytes // us.tractat.kuilt.websocket/WebSocketConnection.maxReceivedFrameBytes|{}maxReceivedFrameBytes[0]
+        final fun <get-maxReceivedFrameBytes>(): kotlin/Int? // us.tractat.kuilt.websocket/WebSocketConnection.maxReceivedFrameBytes.<get-maxReceivedFrameBytes>|<get-maxReceivedFrameBytes>(){}[0]
 
     final suspend fun abort() // us.tractat.kuilt.websocket/WebSocketConnection.abort|abort(){}[0]
     final suspend fun close() // us.tractat.kuilt.websocket/WebSocketConnection.close|close(){}[0]
