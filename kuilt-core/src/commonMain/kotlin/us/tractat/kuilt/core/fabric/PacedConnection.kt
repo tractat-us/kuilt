@@ -297,7 +297,8 @@ internal class PacedConnection(
                 if (lock.withLock { closed }) return
                 // The timer that woke this may have been set for a report that has gone out since.
                 remindToReport(pace)
-                writerWake.receive()
+                // It may have fallen due since it was looked at above. Then no timer was set, and nothing would wake this.
+                if (!reportIsDue(pace)) writerWake.receive()
             }
         }
     }
