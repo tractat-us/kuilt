@@ -1410,6 +1410,10 @@ public final class us/tractat/kuilt/identity/PersonaStatement$Companion {
 	public final fun decodeOrRefusal ([B)Lus/tractat/kuilt/identity/StatementDecoding;
 }
 
+public final class us/tractat/kuilt/identity/PersonaStatementKt {
+	public static final fun getListsOneSignature (Lus/tractat/kuilt/identity/PersonaStatement;)Z
+}
+
 public final class us/tractat/kuilt/identity/PersonaStore {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaStore$Companion;
 	public final fun adopt (Lus/tractat/kuilt/identity/PersonaDeviceKey;Lus/tractat/kuilt/identity/PersonaGraph;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

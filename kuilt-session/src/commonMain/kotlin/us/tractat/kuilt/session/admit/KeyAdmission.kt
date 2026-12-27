@@ -17,6 +17,7 @@ import us.tractat.kuilt.identity.PersonaScopedStatement
 import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.identity.StatementDecoding
 import us.tractat.kuilt.identity.StatementRefusal
+import us.tractat.kuilt.identity.listsOneSignature
 import us.tractat.kuilt.identity.merge
 import us.tractat.kuilt.identity.requireSignableText
 import us.tractat.kuilt.session.partition.RoomId
@@ -376,10 +377,8 @@ internal object KeyAdmission {
         if (presented.sumOf { it.size.toLong() } > MAX_PERSONA_PROOF_BYTES) return PersonaJudgement.TooLarge
         val readings = presented.map(PersonaStatement::decodeOrRefusal)
         val decoded = readings.mapNotNull { (it as? StatementDecoding.Decoded)?.statement }
-        // A copy a graph stores, and so every copy `proofFor` sends, carries one signature. A copy
-        // carrying more is no honest joiner's, and each extra proposer signature on it is one more the
-        // merge may check, up to 65 535 a copy: refused whole, before any is checked.
-        if (decoded.any { it.signatures.size != 1 }) return PersonaJudgement.Unproven(claim = null)
+        // A copy carrying more than one signature is no honest joiner's: refused whole, before any is checked.
+        if (!decoded.all { it.listsOneSignature }) return PersonaJudgement.Unproven(claim = null)
         val own = decoded.filter { (it as? PersonaScopedStatement)?.persona == claimed }
         val judged = judgeClaim(PersonaClaim(claimed, key, own), known(claimed), scheme)
         val unreadable = readings.any { (it as? StatementDecoding.Refused)?.reason == StatementRefusal.UnsupportedAlgorithm }

@@ -143,10 +143,14 @@ public class DeviceProofGate(
      * Answers, in order:
      * 1. [PersonaVerdict.TooLarge] when [presented]'s wires come to more than
      *    [MAX_PRESENTED_BYTES], before any statement is read.
-     * 2. [PersonaVerdict.Unproven], a refusal, when the graph does not hold the key
+     * 2. [PersonaVerdict.Unproven], a refusal, when any statement in [presented] carries more than one
+     *    signature, before any is checked. A graph stores one signature a copy, so no honest device
+     *    sends more, and each extra one would be one more for the server to check. A room refuses the
+     *    same.
+     * 3. [PersonaVerdict.Unproven] when the graph does not hold the key
      *    [valid][PersonaGraph.isValid] now: a revoked key, a key the persona never endorsed, a persona
      *    the server does not hold and the device presented no inception for.
-     * 3. [PersonaVerdict.Proven], with the pass judged for [GrantPresenter.PersonaKey].
+     * 4. [PersonaVerdict.Proven], with the pass judged for [GrantPresenter.PersonaKey].
      *
      * Only the statements about the claimed persona are merged; none is kept. Holding [proven] is
      * what lets a caller ask, so the nonce is already spent and no graph is merged for a key that has
@@ -158,6 +162,7 @@ public class DeviceProofGate(
     public suspend fun judgePersona(proven: DeviceProofVerdict.Proven, presented: Collection<PersonaStatement>, now: Long): PersonaVerdict {
         val claimed = requireNotNull(proven.claimed) { "a proof that claimed no persona has none to judge" }
         if (presented.sumOf { it.wire.size.toLong() } > MAX_PRESENTED_BYTES) return PersonaVerdict.TooLarge
+        if (!presented.all { it.listsOneSignature }) return PersonaVerdict.Unproven(proven.key, claimed)
         if (!speaksFor(claimed, proven.key, presented)) return PersonaVerdict.Unproven(proven.key, claimed)
         val verdict = proven.presentedPass?.let { trust().verify(it, GrantPresenter.PersonaKey(proven.key, claimed), roomId, now) }
         return PersonaVerdict.Proven(proven.key, claimed, verdict)
@@ -231,7 +236,8 @@ public sealed interface PersonaVerdict {
     }
 
     /**
-     * Refused: [key] claimed [claimed], and the graph does not hold it valid there now. It is still
+     * Refused: [key] claimed [claimed], and the graph does not hold it valid there now, or a statement
+     * presented carries more than one signature, which no honest device's does. It is still
      * the key the device proved, but not as [claimed]'s device, and it is distinct from a device that
      * dialled as itself, whose [DeviceProofVerdict.Proven.claimed] is `null`.
      */

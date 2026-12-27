@@ -98,6 +98,16 @@ public enum class StatementRefusal {
     UnsupportedAlgorithm,
 }
 
+/**
+ * Whether this copy lists one signature, its proposer's: the only form a graph stores, and so the only
+ * form an honest proof sends. Whoever judges statements a stranger presented refuses the lot when any
+ * copy fails this, before checking a signature. Each extra proposer signature on a copy is one more a
+ * merge may check, up to 65 535 a copy. The one rule for a room, [DeviceProofGate.judgePersona] and
+ * [DelegationTrust.verify].
+ */
+@IdentityInternalApi
+public val PersonaStatement.listsOneSignature: Boolean get() = signatures.size == 1
+
 /** What [PersonaStatement.decodeOrRefusal] decided: the statement, or why there is none. */
 @IdentityInternalApi
 public sealed interface StatementDecoding {

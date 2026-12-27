@@ -320,10 +320,8 @@ public class DelegationJudgement internal constructor(
 
 /**
  * Whether [presented] is past what [DelegationTrust.verify] reads for one persona: more than
- * [budgetBytes] of statement wires, or a copy carrying other than one signature. A graph stores, and
- * so a minimal proof sends, one signature per copy; each extra one is one more a merge may check, up
- * to 65,535 a copy.
+ * [budgetBytes] of statement wires, or a copy that does not [list one signature][listsOneSignature].
  */
 internal fun isTooLarge(presented: Collection<PersonaStatement>, budgetBytes: Int): Boolean =
     presented.sumOf { it.wire.size.toLong() } > budgetBytes ||
-        presented.any { it.signatures.size != 1 }
+        !presented.all { it.listsOneSignature }
