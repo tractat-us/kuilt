@@ -1,8 +1,10 @@
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.NamedMux
 import us.tractat.kuilt.core.PeerId
@@ -122,12 +124,21 @@ public open class GameSession internal constructor(
      * ([RaftNode.transferLeadership]) and/or remove this peer from membership
      * ([RaftNode.changeMembership]) first. For a voluntary voter departure use [leave] before
      * calling [close].
+     *
+     * **It always finishes.** A caller that is cancelled, or whose timeout fires, still closes the node
+     * and the fabric, so a timeout around this call does not bound a slow [Seam.close]. If the node's
+     * close throws, the fabric is closed anyway and the caller gets the exception.
      */
     public open suspend fun close(reason: CloseReason = CloseReason.Normal) {
         livenessMonitor?.cancel()
         admissionLoops.forEach { it.cancel() }
-        node.close()
-        seam.close(reason)
+        withContext(NonCancellable) {
+            try {
+                node.close()
+            } finally {
+                seam.close(reason)
+            }
+        }
     }
 
     private companion object {
