@@ -153,6 +153,9 @@ public interface ElectionLobby {
      *
      * An announcement can only raise a peer above the 0 it counted as, so one arriving never makes
      * this peer the host. Only a peer leaving does that.
+     *
+     * Once the lobby has ended, because it was left or because [start] or [awaitRoom] returned a [Room],
+     * this keeps its last value and follows [peers] no longer. Ask the [Room] what happens after that.
      */
     public val host: StateFlow<PeerId>
 

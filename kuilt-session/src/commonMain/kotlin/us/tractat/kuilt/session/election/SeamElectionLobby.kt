@@ -139,13 +139,18 @@ internal class SeamElectionLobby(
         if (electHost(roster, heard) != selfId) everSawAnotherHost.value = true
     }
 
+    // Everything this lobby runs until it ends: what it sends of its own accord (announcements and pongs),
+    // the roster watch behind them, and [host]'s collector. Ended by [retire], so a lobby that has ended holds
+    // nothing on [scope] (#4443). Declared before [host], which starts collecting on it as it is built.
+    private val lobbyScope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
+
     override val host: StateFlow<PeerId> =
         combine(seam.peers, _priorities) { roster, heard -> roster to heard }
-            // Piggyback on the eager collector `stateIn` already runs for the lobby's whole life,
-            // rather than adding a second one with its own teardown.
+            // Piggyback on the eager collector `stateIn` already runs until [retire], rather than adding a
+            // second one with its own teardown. No election runs after [retire], so nothing reads the history then.
             .onEach { (roster, heard) -> recordLobbyHistory(roster, heard) }
             .map { (roster, heard) -> electHost(roster, heard) }
-            .stateIn(scope, SharingStarted.Eagerly, electHost(seam.peers.value, _priorities.value))
+            .stateIn(lobbyScope, SharingStarted.Eagerly, electHost(seam.peers.value, _priorities.value))
 
     override val state: StateFlow<SeamState> = seam.state
 
@@ -165,10 +170,6 @@ internal class SeamElectionLobby(
     // then, because nobody else can reach the room. Read and written under [adoptMutex].
     private var roomUnreturned = false
     private var epoch: Long = 0L
-
-    // What this lobby sends of its own accord — announcements and pongs — and the roster watch behind
-    // them. Ended by [retire].
-    private val lobbyScope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
 
     // Peers with a pong on its way, and whether this lobby still answers at all.
     private val pongsInFlight = MutableStateFlow<Set<PeerId>>(emptySet())
@@ -242,7 +243,10 @@ internal class SeamElectionLobby(
         _lobbyMessages.emit(sender to msg)
     }
 
-    /** The room has the seam and needs nothing more of this lobby: no pong and no announcement goes out after this. */
+    /**
+     * The lobby has ended: a room has the seam and needs nothing more of it, or the seam is closing. No pong
+     * and no announcement goes out after this, and [host] and [priorities] keep their last values.
+     */
     private fun retire() {
         reader.dismissLobby()
         lobbyScope.cancel()
