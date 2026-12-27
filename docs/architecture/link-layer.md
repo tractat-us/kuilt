@@ -132,6 +132,19 @@ for a refusal, for the limit, and for a caller that is cancelled. Each refusal h
 | an `Open` of another length, or with a bad setting | `LinkOpenFormatException` |
 | a cancellation that is not the caller's, such as the admission's own time limit | `LinkGreetingException` |
 
+**The drop count is kept by the loom, in a `LinkMemory`.** That is how many times one peer id has let a peer go, and the
+highest count it has heard from each peer. `greet` reads the count once, as the link opens. If the far end says it once
+heard more, this end has started again, and its count moves past that.
+
+- **It outlives the seam.** A client's session ends with its one link, and its next dial is a new seam. With a count
+  of its own that seam would start at nothing, tie with the dead link, and could lose to it for ever.
+- **There is one for each own peer id.** `LinkMemory` holds the id, so no two ids can share one. A hub sees the count. If it moved
+  under two ids at once, the hub could tell that they are one device, and rooms get separate ids so that it cannot. The
+  same goes for the counts heard. A loom with several ids keeps a `LinkMemories`.
+- **It is bounded:** the 1,024 peers heard from last, and the 1,024 own ids asked for last. A peer that fell out is told
+  nothing, so after a restart its new link may lose once for each peer it had let go before. An own id that
+  fell out starts as after a restart.
+
 **A seam of two runs over what comes out.** `LinkSeam` takes a `FormedLink` and nothing else, and works out its whole
 `capability` from it. `identified` hands it one that nobody greeted, with no feature on. A link that `PACED` finds lost
 ends the seam at once, even while the app reads nothing: with `CloseReason.Error` where the far end stopped or broke
@@ -241,7 +254,7 @@ since somebody in the middle of a plain socket can clear a flag.
 **The count moves from nw's hello to `Open`.** `nw-rejoin.md` rejected a second frame that is always waited for,
 as its option B, though it worked in the model. Its objection was that every link waits one more frame and
 gains a state. Every mesh link has both now, by the ruling on `Open`. In return `Echo` goes, and every mesh gets
-the #4372 rule. The count is still one for the seam, and it is read when the link opens. Read when `Open` is
+the #4372 rule. The count is the loom's, one for each own id, and it is read when the link opens. Read when `Open` is
 written, it could rank an old link above a newer one. In [the model](../superpowers/formal/nw-link-loss/README.md)
 (the `late` rows), with a prompt `Open`, both ends choose alike and a dead link is kept once at most. With an
 `Open` that may come at any time, a woken phone's dead link is still never kept. A restart was not checked there, and
@@ -372,12 +385,21 @@ rare answer. Here one member answers for everything, in a release that breaks th
 - **#4277 and #3048 go in that release.** The latch of step 3 then holds the roster type already decided on, and the
   three moves take out classes that would have to change. The cost was named and accepted: #4277 is the
   size of an epic, and the release that carries the slow-reader fix waits for it.
+- **The loom keeps the drop count, one for each own peer id, so it outlives the seam.** The counts heard from others
+  belong to the own id that heard them.
+- **A seam that ends while it still has a peer counts that as a drop,** its own `close()` included: it has given up every
+  link it had. Settling a double dial still does not raise the count.
+- **A mesh takes the memory as a required parameter,** so that nobody leaves it out by accident, and an app cannot set the numbers.
 
 **Rejected:**
 
 - **`GatedStateFlow` from #2752 in the same release.** It changes `Seam.state`. It waits until the moves are done, when
   it is clear how many hand-written lifecycles are left.
 
+- **A drop count held by the seam.** nw has that, and its seam lives on when it is alone. A client of a hub gets a new seam
+  with each dial, and in a prototype such a count still kept it out for ever.
+- **One drop count for a loom, whatever ids it presents.** It would tie together the ids that `KtorHubLinkLoom` gives a
+  device's rooms, at any hub that watches the number.
 - **A second version of `Hello`, with everything in one frame.** It saves nw a crossing. It turns away every program
   written against `docs/tcp-wire.md`.
 - **A list of typed, sized fields in `Open`, or a version number.** A length is something a peer can lie about, and
@@ -394,11 +416,6 @@ rare answer. Here one member answers for everything, in a release that breaks th
 
 ## Open
 
-- **Where the count lives for a peer that comes back on a new seam.** The count is ruled to be one for the seam. A peer
-  mesh ends with its last link, so a client of a hub dials again on a new seam, whose count starts at nothing. The
-  hub dropped nobody either, so the old link and the new one tie, and the nonce decides as it does today. In a
-  throwaway prototype, a count held by the seam still kept such a peer out, and a count that outlived the seam let it
-  back. A peer that dials again on the same seam came back with either.
 - **A shared flush.** With `PACED`, a report says that the far end has a frame. So the shared layer could answer
   `Drained` where a transport cannot.
 - **Whether `PACED`'s report should name #4481's frame number,** as `link-stall.md` suggests. That changes a feature's

@@ -1077,6 +1077,17 @@ public final class us/tractat/kuilt/core/fabric/LinkFeatures$Companion {
 	public final fun of (Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/core/fabric/LinkFeatures;
 }
 
+public final class us/tractat/kuilt/core/fabric/LinkMemories {
+	public fun <init> ()V
+	public final fun of-ngToHgY (Ljava/lang/String;)Lus/tractat/kuilt/core/fabric/LinkMemory;
+}
+
+public final class us/tractat/kuilt/core/fabric/LinkMemory {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getSelfId-PaHlmAU ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/core/fabric/LinkRejectedException : java/lang/Exception {
 	public synthetic fun <init> (Ljava/lang/String;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAttested ()Z

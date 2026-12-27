@@ -42,21 +42,6 @@ internal class LinkSettings(
     }
 }
 
-/** What a seam remembers of its peers, for [Replaceable] to tell the far end. */
-internal interface LinkMemory {
-    /** How many times the seam has dropped a peer, whoever it was. */
-    val drops: Long
-
-    /** The highest [drops] that [peer] has told this seam, or 0. */
-    fun heardFrom(peer: PeerId): Long
-
-    /** For a seam of one link, which never drops a peer and goes on. */
-    object None : LinkMemory {
-        override val drops: Long get() = 0
-        override fun heardFrom(peer: PeerId): Long = 0
-    }
-}
-
 /** What the two ends said about one feature that is on. */
 internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
 
@@ -93,6 +78,8 @@ internal class FormedLink private constructor(
          * **Every exit without a link cuts [conn]**, cancellation included, with [Connection.abort]: a far end that
          * does not read could hold up a close.
          *
+         * @param memory who this end is, and the counts it tells the far end if [Replaceable] is on. What the far end says goes
+         *   in there too, whatever becomes of the link afterwards.
          * @param admission decides whether the far end is let in, before this end's `Open`. The far end waits.
          * @param random draws the link's nonce.
          * @throws HelloFormatException for a far end that says no Hello, a bad one, or nothing within the limit.
@@ -105,9 +92,8 @@ internal class FormedLink private constructor(
          */
         suspend fun greet(
             conn: Connection,
-            selfId: PeerId,
-            settings: LinkSettings,
             memory: LinkMemory,
+            settings: LinkSettings,
             admission: LinkAdmission,
             dispatcher: CoroutineContext,
             random: Random = Random.Default,
@@ -116,12 +102,13 @@ internal class FormedLink private constructor(
             // newer one.
             val drops = memory.drops
             val single = conn.singleCollection(dispatcher)
-            val greeting = Greeting(single, selfId, settings, conn.attested(), admission) { remoteId ->
+            val greeting = Greeting(single, memory.selfId, settings, conn.attested(), admission) { remoteId ->
                 val nonce = random.nextBytes(ReplaceableSettings.NONCE_BYTES)
                 OwnEnd(settings.window, conn.traits.largestPacedFrame, ReplaceableSettings(nonce, drops, memory.heardFrom(remoteId)))
             }
             try {
                 val greeted = greeting.runWithin(settings.greetingBound)
+                greeted.agreed[Replaceable]?.let { memory.told(greeted.remoteId, Replaceable.settings.read(it.theirs)) }
                 // Nothing suspends from here on, so nobody can be cancelled with the wrappers half made.
                 val lost = CompletableDeferred<LinkLoss>()
                 val run = LinkRun(dispatcher, settings.stallBound) { lost.complete(it) }

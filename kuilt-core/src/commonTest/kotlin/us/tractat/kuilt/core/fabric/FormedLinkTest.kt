@@ -50,8 +50,8 @@ class FormedLinkTest {
     @Test
     fun twoEndsThatOfferTheSameHaveItOn(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val (annRaw, bobRaw) = connectionPair()
-        val ann = greet(annRaw, ANN, settings(BOTH), memory(drops = 3, heard = mapOf(BOB to 7)))
-        val bob = greet(bobRaw, BOB, settings(BOTH), memory(drops = 5))
+        val ann = greet(annRaw, memory(ANN, drops = 3, heard = mapOf(BOB to 7)), settings(BOTH))
+        val bob = greet(bobRaw, memory(BOB, drops = 5), settings(BOTH))
         val links = listOf(ann, bob).map { it.await() }
         val said = links.map { link ->
             val ends = link.agreed.getValue(Replaceable)
@@ -105,7 +105,7 @@ class FormedLinkTest {
             override val incoming: Flow<ByteArray> = bobRaw.incoming.onEach { reachedBob += it.size }
         }
         val both = settings(setOf(Paced))
-        val greeted = listOf(greet(annRaw, ANN, both, LinkMemory.None), greet(limited, BOB, both, LinkMemory.None))
+        val greeted = listOf(greet(annRaw, LinkMemory(ANN), both), greet(limited, LinkMemory(BOB), both))
         val (ann, bob) = greeted.map { it.await().connection }
         val got = listOf(ann, bob).map { link -> mutableListOf<Int>().also { backgroundScope.launch { link.incoming.collect { frame -> it += frame.size } } } }
         ann.send(ByteArray(40_000))
@@ -159,18 +159,28 @@ class FormedLinkTest {
     /** One that rose after this link opened could rank it above a newer one. */
     @Test
     fun theDropCountIsTheOneFromWhenTheLinkOpened(): TestResult = far { far ->
-        var drops = 4L
-        val memory = object : LinkMemory {
-            override val drops get() = drops
-            override fun heardFrom(peer: PeerId) = 0L
-        }
+        val memory = memory(ANN, drops = 4)
         val link = far.greets(settings(setOf(Replaceable)), memory)
         runCurrent()
-        drops = 9
+        memory.dropped()
         far.says(hello(0x0002), "11" + "00".repeat(32))
         runCurrent()
         val mine = Replaceable.settings.read(link.await().getOrThrow().agreed.getValue(Replaceable).mine)
         assertEquals(4, mine.drops)
+    }
+
+    /** Bob has let five peers go. He once heard 9 from Ann, who has started again since. */
+    @Test
+    fun whatTheFarEndSaysIsRemembered(): TestResult = far { far ->
+        val memory = memory(ANN, drops = 1)
+        val link = far.greets(settings(setOf(Replaceable)), memory)
+        far.says(hello(0x0002), "11" + "00".repeat(16) + "0000000000000005" + "0000000000000009")
+        runCurrent()
+        link.await().getOrThrow()
+        assertAll(
+            { assertEquals(5, memory.heardFrom(BOB)) },
+            { assertEquals(10, memory.drops, "past what she once said") },
+        )
     }
 
     @Test
@@ -324,16 +334,16 @@ class FormedLinkTest {
     private fun settings(offers: Set<LinkFeature>, needs: Set<LinkFeature> = emptySet()) =
         LinkSettings(offers, needs, greetingBound = LIMIT)
 
-    private fun memory(drops: Long, heard: Map<PeerId, Long> = emptyMap()) = object : LinkMemory {
-        override val drops = drops
-        override fun heardFrom(peer: PeerId) = heard[peer] ?: 0
+    private fun memory(selfId: PeerId, drops: Int, heard: Map<PeerId, Long> = emptyMap()) = LinkMemory(selfId).apply {
+        repeat(drops) { dropped() }
+        heard.forEach { (peer, count) -> told(peer, ReplaceableSettings(ByteArray(ReplaceableSettings.NONCE_BYTES), drops = count, heard = 0)) }
     }
 
     /** Bob's Hello with [flags]. */
     private fun hello(flags: Int) = "6b75696c01" + flags.toHexString().takeLast(4) + "0003626f62"
 
-    private fun TestScope.greet(conn: Connection, selfId: PeerId, settings: LinkSettings, memory: LinkMemory) = async {
-        FormedLink.greet(conn, selfId, settings, memory, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), Random(selfId.hashCode()))
+    private fun TestScope.greet(conn: Connection, memory: LinkMemory, settings: LinkSettings) = async {
+        FormedLink.greet(conn, memory, settings, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), Random(memory.selfId.hashCode()))
     }
 
     /**
@@ -392,13 +402,13 @@ class FormedLinkTest {
 
         fun greets(
             settings: LinkSettings,
-            memory: LinkMemory = LinkMemory.None,
+            memory: LinkMemory = LinkMemory(ANN),
             principal: Principal? = null,
             admission: LinkAdmission = LinkAdmission.AcceptAll,
         ): Deferred<Result<FormedLink>> = scope.async {
             try {
                 Result.success(
-                    FormedLink.greet(near.withPrincipal(principal), ANN, settings, memory, admission, StandardTestDispatcher(scope.testScheduler), Random(1)),
+                    FormedLink.greet(near.withPrincipal(principal), memory, settings, admission, StandardTestDispatcher(scope.testScheduler), Random(1)),
                 )
             } catch (failure: Throwable) {
                 outcome = failure
