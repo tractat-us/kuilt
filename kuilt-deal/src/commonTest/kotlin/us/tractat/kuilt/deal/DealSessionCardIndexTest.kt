@@ -4,11 +4,18 @@ package us.tractat.kuilt.deal
 
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -39,6 +46,32 @@ class DealSessionCardIndexTest {
     /** An array that states 2^31 - 1 items makes a list builder ask for all of them, and an `Error` would escape the pump. */
     @Test
     fun aCiphertextClaimingTwoBillionBytesDoesNotStopDelivery() = rejects(frame(0).claimingTwoBillion(), "a false length")
+
+    /** The seam's own flow failing ends delivery; it must not also reach the scope's handler, which aborts the process on Apple. */
+    @Test
+    fun aFailingIncomingFlowDoesNotEscapeTheSession() = runTest {
+        val escaped = mutableListOf<Throwable>()
+        val scope = CoroutineScope(
+            StandardTestDispatcher(testScheduler) + SupervisorJob() + CoroutineExceptionHandler { _, failure -> escaped.add(failure) },
+        )
+        var collected = false
+        val broken = object : Seam by FakeSeam(alice, setOf(alice, bob)) {
+            override val incoming: Flow<Swatch> = flow {
+                collected = true
+                error("the seam broke")
+            }
+        }
+        val scheme = SraScheme()
+        val session = DealSession(broken, scheme, scheme.generateKey(), setOf(alice, bob), alice, scope)
+        runCurrent()
+        assertAll(
+            { assertTrue(collected, "control: the session must have collected the broken flow") },
+            { assertTrue(session.incomingJobForTest.isCompleted, "control: a failed flow ends the pump") },
+            { assertTrue(escaped.isEmpty(), "the flow's failure escaped the pump: $escaped") },
+        )
+        session.close()
+        scope.cancel()
+    }
 
     private fun rejectsIndex(index: Int, initialCards: Int = 0) = rejects(frame(index), "index $index", initialCards)
 
