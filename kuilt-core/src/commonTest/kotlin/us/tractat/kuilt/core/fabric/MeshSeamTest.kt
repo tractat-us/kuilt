@@ -55,18 +55,18 @@ class MeshSeamTest {
 
         // peer-0 constructs its mesh: failingConnection first so badId is visited first in broadcast.
         val senderMeshDeferred = async {
-            hubMesh(selfId, listOf(failingConnection, goodMine), dispatcher)
+            hubMesh(LinkMemory(selfId), listOf(failingConnection, goodMine), dispatcher)
         }
 
         // Simulate peer-2 handshake (the failing conn — sends hello once, which succeeds).
         val peer2HelloDeferred = async {
-            badTheirs.send(MeshWire.encodeHello(badId, meshNonce(2)))
+            badTheirs.greetMesh(badId, meshNonce(2))
             meshHelloOf(badTheirs.incoming.first())
         }
 
         // Simulate peer-1 handshake (the good conn).
         val peer1HelloDeferred = async {
-            goodTheirs.send(MeshWire.encodeHello(goodId, meshNonce(1)))
+            goodTheirs.greetMesh(goodId, meshNonce(1))
             meshHelloOf(goodTheirs.incoming.first())
         }
 
@@ -83,7 +83,7 @@ class MeshSeamTest {
         senderMesh.broadcast(payload)
 
         // (b) The good link must have delivered the payload despite the failing link being first.
-        val received = meshPayloadOf(goodTheirs.incoming.first())
+        val received = goodTheirs.nextMeshPayload()
         assertContentEquals(payload, received, "surviving peer must receive the broadcast payload")
 
         // (c) The failing peer must be removed from the roster.
@@ -121,8 +121,8 @@ class MeshSeamTest {
 
         // Each node feeds BOTH conns to its mesh. Seeded RNGs make the nonce draw deterministic
         // but the two sides draw DIFFERENT nonces (different seeds) — as on the wire.
-        val meshADeferred = async { hubMesh(a, listOf(aX, aY), dispatcher, Random(1)) }
-        val meshBDeferred = async { hubMesh(b, listOf(bX, bY), dispatcher, Random(2)) }
+        val meshADeferred = async { hubMesh(LinkMemory(a), listOf(aX, aY), dispatcher, Random(1)) }
+        val meshBDeferred = async { hubMesh(LinkMemory(b), listOf(bX, bY), dispatcher, Random(2)) }
 
         val meshA = meshADeferred.await()
         val meshB = meshBDeferred.await()
@@ -165,7 +165,7 @@ class MeshSeamTest {
         val joiner = PeerId("peer-2")
 
         val (mine1, theirs1) = connectionPair()
-        val mesh = async { hubMesh(self, listOf(mine1), dispatcher, Random(0)) }
+        val mesh = async { hubMesh(LinkMemory(self), listOf(mine1), dispatcher, Random(0)) }
         val peer1Handshake = async { handshakeRemote(theirs1, existing) }
 
         val seam = mesh.await()
@@ -182,24 +182,22 @@ class MeshSeamTest {
         assertEquals(setOf(self, existing, joiner), seam.peers.value, "late joiner must join the roster")
 
         // Both the existing peer and the late joiner receive the broadcast.
-        val onPeer1 = async { theirs1.incoming.first() }
-        val onPeer2 = async { theirs2.incoming.first() }
+        val onPeer1 = async { theirs1.nextMeshPayload() }
+        val onPeer2 = async { theirs2.nextMeshPayload() }
         val payload = byteArrayOf(11, 22)
         seam.broadcast(payload)
-        assertContentEquals(payload, meshPayloadOf(onPeer1.await()), "existing peer must receive broadcast")
-        assertContentEquals(payload, meshPayloadOf(onPeer2.await()), "late joiner must receive broadcast")
+        assertContentEquals(payload, onPeer1.await(), "existing peer must receive broadcast")
+        assertContentEquals(payload, onPeer2.await(), "late joiner must receive broadcast")
     }
 
     /** Drive the far end of a [connectionPair] through the mesh handshake for [remoteId]. */
     private suspend fun handshakeRemote(theirs: Connection, remoteId: PeerId) {
-        val helloFromMesh = theirs.incoming.first()
-        val meshNonce = meshHelloOf(helloFromMesh).nonce
-        assertTrue(meshNonce.isNotEmpty(), "mesh preamble must carry a non-empty nonce")
-        theirs.send(MeshWire.encodeHello(remoteId, meshNonce(0)))
+        meshHelloOf(theirs.incoming.first())
+        theirs.greetMesh(remoteId, meshNonce(0))
     }
 
     /**
-     * A [Connection] that delegates to a real [Connection] for its first [send] call (the Hello preamble),
+     * A [Connection] that delegates to a real [Connection] for its first two [send] calls (the greeting),
      * then throws [RuntimeException] on every subsequent [send].
      *
      * Lets the [meshSeam] handshake succeed while simulating a link failure during broadcast.
@@ -211,7 +209,7 @@ class MeshSeamTest {
 
         override suspend fun send(frame: ByteArray) {
             sendCount++
-            if (sendCount > 1) throw RuntimeException("simulated link failure on send #$sendCount")
+            if (sendCount > 2) throw RuntimeException("simulated link failure on send #$sendCount")
             delegate.send(frame)
         }
 

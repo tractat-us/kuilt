@@ -7,6 +7,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.connectionPair
 import us.tractat.kuilt.test.testCapability
@@ -23,6 +24,9 @@ import kotlin.coroutines.ContinuationInterceptor
  * drain-latch honours).
  */
 class PeerMeshConformanceTest : SeamConformanceSuite() {
+    /** Every link of a mesh is paced, and a paced link names its limit. */
+    override fun payloadBudgetGap(): String? = null
+
 
     /** The current rig does not inject malformed announcements; these obligations remain unproven (#2561). */
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration =
@@ -69,7 +73,7 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
 
         override suspend fun weave(rendezvous: Rendezvous): Seam =
             peerMesh(
-                selfId = rendezvous.selfId ?: self,
+                memory = LinkMemory(rendezvous.selfId ?: self),
                 connections = listOf(conn),
                 dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
                     "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

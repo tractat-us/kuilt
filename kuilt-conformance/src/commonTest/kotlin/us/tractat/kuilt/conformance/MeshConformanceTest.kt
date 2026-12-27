@@ -13,11 +13,9 @@ class MeshConformanceTest : MeshConformanceSuite() {
 
     override fun stalledMember(): StalledMember = StalledMember.IsLetGo(StallRig(patience = DEFAULT_MESH_STALL_BOUND * 2))
 
-    /** Two hubs, whose seams live on without a peer. `TcpMeshConformanceTest` has the client that starts a new seam. */
-    override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
-        DeadLinkRig(step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds) { favours ->
-            meshDeadLinkPair(favours, MeshReturn.ON_THE_SAME_SEAM, DEFAULT_MESH_DRAIN_BOUND) { connectionPair() }
+    override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
+        DeadLinkRig(MeshReturn.entries.toSet(), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds) { favours, comesBack ->
+            meshDeadLinkPair(favours, comesBack, DEFAULT_MESH_DRAIN_BOUND) { connectionPair() }
         },
-        reason = "a mesh picks between two links by their nonces alone (#4543)",
     )
 }

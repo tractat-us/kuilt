@@ -15,7 +15,7 @@ internal const val VERSION_BYTES = 1
  * The NwSeam identity preamble: this peer's [PeerId], a per-connection [nonce], and [drops], how many times this seam has
  * dropped a peer.
  *
- * Ported from `:kuilt-core`'s `MeshHello`. It carries a value that BOTH ends of the same physical
+ * It carries a value that BOTH ends of the same physical
  * link can compare: each side draws a random nonce, and the canonical link identity is a pure,
  * order-independent function of the two nonces (see [canonicalLinkNonce]). Both ends therefore
  * derive the SAME survivor when a duplicate link to the same peer exists — cross-node dedup

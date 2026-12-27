@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -54,7 +55,7 @@ class HubRoomIdTest {
         suspend fun link(client: PeerId, seed: Long): Seam {
             val (serverEnd, clientEnd) = connectionPair()
             source.offer(serverEnd)
-            return hubMesh(client, listOf(clientEnd), dispatcher, Random(seed))
+            return hubMesh(LinkMemory(client), listOf(clientEnd), dispatcher, Random(seed))
         }
 
         /** A 16 client's mux over its link: the one [MuxClientLoom] builds. */

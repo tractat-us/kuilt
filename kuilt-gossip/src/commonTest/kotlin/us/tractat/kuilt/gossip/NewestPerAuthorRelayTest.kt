@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.test.FakeSeam
@@ -98,7 +99,7 @@ class NewestPerAuthorRelayTest {
         val honest = List(3) { i -> listOfNotNull(ends[i].second, ends.getOrNull(i + 1)?.first) }
         val meshes = mutableListOf<Seam>()
         val jobs = (listOf(liarEnds) + honest).mapIndexed { i, links ->
-            backgroundScope.launch { meshes += peerMesh(PeerId("line-$i"), links, dispatcher, Random(i)) }
+            backgroundScope.launch { meshes += peerMesh(LinkMemory(PeerId("line-$i")), links, dispatcher, Random(i)) }
         }
         runCurrent()
         jobs.forEach { assertTrue(it.isCompleted, "rig: every device linked") }

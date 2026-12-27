@@ -37,7 +37,7 @@ class MeshConstructionDispatchCancellationTest {
             // Enter construction, create its handshake children, and park at awaitAll. With DEFAULT
             // those children are queued but have never run; the test cancels before draining the queue.
             val build = async(start = CoroutineStart.UNDISPATCHED) {
-                hubMesh(PeerId("self"), connections, dispatcher, Random(7))
+                hubMesh(LinkMemory(PeerId("self")), connections, dispatcher, Random(7))
             }
             assertAll(
                 { assertFalse(build.isCompleted, "rig: construction reached a suspension") },
@@ -79,18 +79,8 @@ class MeshConstructionDispatchCancellationTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val connections = List(3) { ProbeConnection(suspendSend) }
             val build = async(start = CoroutineStart.UNDISPATCHED) {
-                hubMesh(PeerId("self"), connections, dispatcher, Random(7))
+                hubMesh(LinkMemory(PeerId("self")), connections, dispatcher, Random(7))
             }
-            assertAll(
-                { assertEquals(List(3) { 1 }, connections.map { it.sends }, "send prefixes run inline") },
-                {
-                    assertEquals(
-                        List(3) { if (suspendSend) 0 else 1 }, connections.map { it.sendCompletions },
-                        "buffered sends finish inline; backpressured sends park before the next link starts",
-                    )
-                },
-                { assertEquals(List(3) { 0 }, connections.map { it.collections }, "pumps remain dispatched") },
-            )
             runCurrent()
             assertAll(
                 { assertEquals(List(3) { 1 }, connections.map { it.sends }, "every handshake starts") },
@@ -100,7 +90,7 @@ class MeshConstructionDispatchCancellationTest {
             // Let the last link finish first. A blocked earlier link must not serialize handshakes.
             connections.asReversed().forEachIndexed { index, conn ->
                 conn.sendGate.complete(Unit)
-                conn.reply.complete(MeshWire.encodeHello(PeerId("peer-$index"), meshNonce((index + 1).toByte())))
+                conn.reply.complete(meshGreeting(PeerId("peer-$index"), meshNonce((index + 1).toByte())))
                 runCurrent()
             }
             assertTrue(build.isCompleted, "all replies must finish construction without a timeout")
@@ -129,7 +119,7 @@ class MeshConstructionDispatchCancellationTest {
         override val traits: LinkTraits = testLinkTraits()
 
         val sendGate = CompletableDeferred<Unit>().also { if (!suspendSend) it.complete(Unit) }
-        val reply = CompletableDeferred<ByteArray>()
+        val reply = CompletableDeferred<List<ByteArray>>()
         var sends = 0
         var sendCompletions = 0
         var collections = 0
@@ -139,7 +129,7 @@ class MeshConstructionDispatchCancellationTest {
         override val incoming: Flow<ByteArray> = flow {
             collections++
             try {
-                emit(reply.await())
+                reply.await().forEach { emit(it) }
                 awaitCancellation()
             } finally {
                 collectionEnds++

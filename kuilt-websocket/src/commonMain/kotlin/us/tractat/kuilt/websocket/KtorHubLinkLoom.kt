@@ -22,6 +22,10 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.LinkMemories
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 
@@ -41,12 +45,12 @@ import kotlin.random.Random
  *
  * Each [weave] opens one WebSocket to the [WebSocketAdvertisement] URL, decorated by the dial's
  * [HubDialContext.dialContext], with `?peer=` set to its [HubDialContext.peerId]. A dial as a persona then
- * sends the persona's statements as the link's first frame, before the `MeshHello`, always; a dial
+ * sends the persona's statements as the link's first frame, before the Hello, always; a dial
  * as the device sends its hello first, as [KtorMeshClientLoom] does. The two looms speak the same
  * wire to the same hub: a `MuxServerLoom`, or a hosted overlay over a `KtorConnectionSource`.
  *
  * A rendezvous that chooses an id ([Rendezvous.selfId]) is presented in place of the dial's
- * [HubDialContext.peerId], in the `?peer=` query and the `MeshHello` alike; the dial keeps its proof
+ * [HubDialContext.peerId], in the `?peer=` query and the Hello alike; the dial keeps its proof
  * and its first frame. The loom takes the id as given, so on a keyed hub (one admitting by [keyed]),
  * which refuses a link announcing an id under any key but the one its proof names, the chosen id
  * must be a [KeyedPeerId] under that key. A chosen id keyed under any other key than the dial's own
@@ -77,15 +81,19 @@ import kotlin.random.Random
  * unspent nonce, with the pass and the persona's statements beside it.
  *
  * **A hub's refusal is typed.** A hub proving personas closes a persona link it will not emit with
- * one of its [HubCloseCode]s, before its own `MeshHello`, and [weave] throws that as a
+ * one of its [HubCloseCode]s, before its own Hello, and [weave] throws that as a
  * [HubLinkRefusedException] instead of a handshake that ran out of frames. It reads a hub's code only
  * on a dial as a persona, the only kind a hub sends one to. A link the hub drops for any other reason
  * fails as the handshake does. That includes a hub that cannot read a persona's graph frame: it reads
- * the graph as a malformed `MeshHello` and drops the link, but sends nothing a dialer could tell from
+ * the graph as a malformed Hello and drops the link, but sends nothing a dialer could tell from
  * a link admitted and then dropped, and [weave] may return a seam that is torn at once. The persona's
  * key never reaches such a hub's roster. A hub on the request-only accept attests nothing for a
  * persona's proof; a hub from before personas attests the bare key at the upgrade, and only the graph
- * frame going first, ahead of the `MeshHello`, keeps the link off its roster.
+ * frame going first, ahead of the Hello, keeps the link off its roster.
+ *
+ * **Keep one loom for as long as you dial.** It remembers how often each id it announces has let the hub go, and that is how a hub which
+ * still holds your dead link sees that the new one is later. A new loom for each dial may never get back in by dialling
+ * alone ([us.tractat.kuilt.core.fabric.LinkMemory]).
  *
  * **Cancelling a dial** is as for [KtorMeshClientLoom]: the upgrade is [ownedWebSocketSession]'s, and
  * a dial cancelled after the upgrade closes its link before the cancellation reaches the caller.
@@ -118,6 +126,9 @@ public class KtorHubLinkLoom(
 ) : Loom {
     private val derivedIdScope: DerivedIdScope = hubIdScope(derivedIds)
 
+    /** Kept here and not in a seam, since a hub's client gets a new seam at each dial. One for each id it announces. */
+    private val memories = LinkMemories()
+
     /**
      * A relay and data link, available by construction, whose ids are keyed
      * ([TransportCapability.keyedPeerIds]) exactly when the app declared [keyedHub]. Then a room
@@ -129,6 +140,7 @@ public class KtorHubLinkLoom(
         webSocketCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             watchesPath = Claim.No("this loom takes no connectivity observer"),
+            features = LinkFeatures.of { FeatureSupport.Shared },
         ).copy(keyedPeerIds = keyedHub, derivedIdScope = derivedIdScope)
 
     /**
@@ -141,6 +153,7 @@ public class KtorHubLinkLoom(
      *   key than the dial's own [HubDialContext.peerId] is keyed under, or the dial's id is not keyed
      *   at all, or the loom is declared per hub ([DerivedIdScope.PerHub]) and the URL is another hub.
      *   Nothing is sent then.
+     * @throws us.tractat.kuilt.core.fabric.HelloAbsentException when the hub closed the link and gave no such code.
      * @throws kotlinx.io.IOException when the link's transport cancelled the dial while the caller was
      *   still active, with that cancellation as its cause.
      */
@@ -159,7 +172,8 @@ public class KtorHubLinkLoom(
                 val dial = weft()
                 val chosen = rendezvous.selfId
                 if (chosen != null) requireOwnKey(chosen, dial)
-                httpClient.dialHubLink(advertisement.url, chosen?.let(dial::announcing) ?: dial, dispatcher, random, policy)
+                val announced = chosen?.let(dial::announcing) ?: dial
+                httpClient.dialHubLink(advertisement.url, announced, memories.of(announced.peerId), dispatcher, random, policy)
             }
         }
 }
@@ -188,6 +202,7 @@ private suspend fun requireOwnKey(chosen: PeerId, dial: HubDialContext) {
 internal suspend fun HttpClient.dialHubLink(
     url: String,
     dial: HubDialContext,
+    memory: LinkMemory,
     dispatcher: CoroutineDispatcher,
     random: Random,
     policy: DeliveryPolicy,
@@ -199,7 +214,7 @@ internal suspend fun HttpClient.dialHubLink(
     val firstFrame = dial.firstFrame
     try {
         if (firstFrame != null) connection.send(firstFrame)
-        return peerMesh(selfId = dial.peerId, connections = listOf(connection), dispatcher = dispatcher, random = random, policy = policy)
+        return peerMesh(memory, connections = listOf(connection), dispatcher = dispatcher, random = random, policy = policy)
     } catch (failure: Throwable) {
         // Shielded so the link closes when `failure` is this caller's own cancellation. The mesh closes
         // the link on its own failures already, and a second close is a no-op.

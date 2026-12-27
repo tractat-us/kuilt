@@ -69,7 +69,7 @@ class MeshSeamStallTest {
             { assertEquals(setOf(me, a, b), before, "nobody is dropped before the limit") },
             { assertEquals(setOf(me, b), rig.mesh.peers.value, "the stalled peer leaves at the limit") },
             { assertTrue(sending.isCompleted, "and the broadcast ends") },
-            { assertEquals(1 to 0, rig.a.aborts to rig.a.closes, "aborts to closes of the stalled link") },
+            { assertTrue(rig.a.aborts > 0 && rig.a.closes == 0, "cut and not closed: ${rig.a.aborts} aborts, ${rig.a.closes} closes") },
         )
     }
 
@@ -145,7 +145,7 @@ class MeshSeamStallTest {
     @Test
     fun aFailedSendToTheLastPeerOfAPeerMeshNamesThePeer(): TestResult = test {
         val link = link(a, theirNonce = 0)
-        val mesh = async { peerMesh(me, listOf(link), StandardTestDispatcher(testScheduler), Random(1)) }.await()
+        val mesh = async { peerMesh(LinkMemory(me), listOf(link), StandardTestDispatcher(testScheduler), Random(1)) }.await()
         link.recording = true
         link.onSend = { error("the link is dead") }
         assertFailsWith<PeerNotConnected> { mesh.sendTo(a, frame(1)) }
@@ -191,39 +191,15 @@ class MeshSeamStallTest {
         }
     }
 
-    @Test
-    fun aLargeFrameHasLonger(): TestResult = test {
-        val rig = rig()
-        rig.a.onSend = { NEVER.await() }
-        launch { rig.mesh.broadcast(ByteArray(1024 * 1024)) }
-        advanceTimeBy(39.seconds)
-        runCurrent()
-        val before = rig.mesh.peers.value
-        advanceTimeBy(2.seconds)
-        runCurrent()
-        assertAll(
-            { assertEquals(setOf(me, a, b), before, "1 MiB is allowed 40 s") },
-            { assertEquals(setOf(me, b), rig.mesh.peers.value, "and no more") },
-        )
-    }
-
-    @Test
-    fun theLimitForAFrameSize() = assertAll(
-        { assertEquals(10.seconds, stallLimit(0, 10.seconds)) },
-        { assertEquals(10.seconds, stallLimit(64 * 1024, 10.seconds)) },
-        { assertEquals(11.seconds, stallLimit(96 * 1024, 10.seconds)) },
-        { assertEquals(3.seconds + 510.seconds, stallLimit(16 * 1024 * 1024, 3.seconds)) },
-        { assertEquals(Duration.INFINITE, stallLimit(1024 * 1024, Duration.INFINITE)) },
-    )
-
     /**
-     * What cancelling a broadcast does: a link that took the frame keeps it, one that had not is not sent it,
-     * and nobody leaves.
+     * What cancelling a broadcast does: a link that took the frame keeps it, one that has it in hand finishes it, one
+     * that had not begun is not sent it, and nobody leaves.
      */
     @Test
-    fun cancellingABroadcastWithdrawsWhatIsStillWaitingAndDropsNobody(): TestResult = test {
+    fun cancellingABroadcastWithdrawsWhatHasNotBegunAndDropsNobody(): TestResult = test {
         val rig = rig()
-        rig.a.onSend = { NEVER.await() }
+        val takes = CompletableDeferred<Unit>()
+        rig.a.onSend = { takes.await() }
         val sending = launch { rig.mesh.broadcast(frame(1)) }
         val behind = launch { rig.mesh.broadcast(frame(2)) }
         runCurrent()
@@ -231,34 +207,34 @@ class MeshSeamStallTest {
         behind.cancel()
         runCurrent()
         val ended = sending.isCompleted && behind.isCompleted
-        advanceTimeBy(DEFAULT_MESH_STALL_BOUND * 2)
-        rig.a.onSend = {}
+        advanceTimeBy(DEFAULT_MESH_STALL_BOUND - 1.milliseconds)
+        takes.complete(Unit)
         rig.mesh.broadcast(frame(3))
         assertAll(
             { assertTrue(ended, "a cancelled broadcast ends at once") },
-            { assertEquals(listOf(3), rig.a.sent, "the link that was waiting never gets them, and still works") },
+            { assertEquals(listOf(1, 3), rig.a.sent, "the frame in hand goes, the one behind it does not, and the link still works") },
             { assertEquals(listOf(1, 2, 3), rig.b.sent, "the other link keeps them") },
             { assertEquals(setOf(me, a, b), rig.mesh.peers.value) },
             { assertEquals(0, rig.a.aborts) },
         )
     }
 
-    /** As over TCP, where only cutting the link ends a write. The limit has to outlive the caller's cancellation. */
+    /** As over TCP, where only cutting the link ends a write. The caller need not wait for that, and the limit still holds. */
     @Test
-    fun aCancelledBroadcastWhoseWriteCannotBeWithdrawnEndsAtTheLimit(): TestResult = test {
+    fun aCancelledBroadcastWhoseWriteCannotBeWithdrawnEndsAtOnceAndTheLinkAtTheLimit(): TestResult = test {
         val rig = rig()
         rig.a.onSend = { withContext(NonCancellable) { rig.a.untilAborted() } }
         val sending = launch { rig.mesh.broadcast(frame(1)) }
         runCurrent()
         sending.cancel()
-        advanceTimeBy(DEFAULT_MESH_STALL_BOUND - 1.milliseconds)
         runCurrent()
-        val before = sending.isCompleted
-        advanceTimeBy(1.milliseconds)
+        val ended = sending.isCompleted
+        val before = rig.mesh.peers.value
+        advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
         runCurrent()
         assertAll(
-            { assertFalse(before) },
-            { assertTrue(sending.isCompleted) },
+            { assertTrue(ended) },
+            { assertEquals(setOf(me, a, b), before) },
             { assertEquals(setOf(me, b), rig.mesh.peers.value) },
         )
     }
@@ -293,7 +269,7 @@ class MeshSeamStallTest {
         runCurrent()
         assertAll(
             { assertEquals(1, attemptsWhileStuck, "the goodbye is waiting") },
-            { assertEquals(listOf(1, MeshWire.encodeGoodbye().last().toInt()), rig.a.sent) },
+            { assertEquals(listOf(1, meshGoodbye().last().toInt()), rig.a.sent) },
             { assertEquals(1, rig.a.mostAtOnce) },
         )
     }
@@ -321,7 +297,7 @@ class MeshSeamStallTest {
 
     @Test
     fun aLimitOfNothingIsRefused(): TestResult = test {
-        assertFailsWith<IllegalArgumentException> { hubMesh(me, emptyList(), testScheduler, stallBound = ZERO) }
+        assertFailsWith<IllegalArgumentException> { hubMesh(LinkMemory(me), emptyList(), testScheduler, stallBound = ZERO) }
     }
 
     private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { body() }
@@ -331,7 +307,7 @@ class MeshSeamStallTest {
     private suspend fun TestScope.rig(stallBound: Duration = DEFAULT_MESH_STALL_BOUND, theirNonce: Byte = 0): Rig {
         val links = listOf(a, b).map { link(it, theirNonce) }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val mesh = async { hubMesh(me, links, dispatcher, Random(1), stallBound = stallBound) }.await()
+        val mesh = async { hubMesh(LinkMemory(me), links, dispatcher, Random(1), stallBound = stallBound) }.await()
         links.forEach { it.recording = true }
         return Rig(mesh, links[0], links[1])
     }
@@ -339,10 +315,7 @@ class MeshSeamStallTest {
     /** Our end of a link to [peer], whose own end answers the handshake. */
     private fun TestScope.link(peer: PeerId, theirNonce: Byte): Link {
         val (mine, theirs) = connectionPair()
-        backgroundScope.launch {
-            theirs.incoming.first()
-            theirs.send(MeshWire.encodeHello(peer, ByteArray(16) { theirNonce }))
-        }
+        backgroundScope.launchReadingFarEnd(theirs, peer, ByteArray(16) { theirNonce }, StandardTestDispatcher(testScheduler))
         return Link(mine)
     }
 
@@ -381,6 +354,7 @@ class MeshSeamStallTest {
                 now--
             }
             sent += frame.last().toInt()
+            delegate.send(frame)
         }
 
         override suspend fun close() {

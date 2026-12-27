@@ -1,7 +1,7 @@
 package us.tractat.kuilt.websocket
 
 /**
- * A hub closed a link before its `MeshHello` with one of its own close codes: it refused the link,
+ * A hub closed a link before its Hello with one of its own close codes: it refused the link,
  * and said why. A [KtorHubLinkLoom]'s `weave` throws it in place of the torn handshake that would
  * otherwise say nothing.
  *

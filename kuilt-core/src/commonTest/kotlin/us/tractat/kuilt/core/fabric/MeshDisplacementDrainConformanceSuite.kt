@@ -140,7 +140,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
      */
     @Test
     fun aDisplacedLinksTailSurvivesAnAbruptClose(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val mesh = hubMesh(SELF, emptyList(), StandardTestDispatcher(testScheduler), Random(0))
+        val mesh = hubMesh(LinkMemory(SELF), emptyList(), StandardTestDispatcher(testScheduler), Random(0))
 
         val received = mutableListOf<Swatch>()
         backgroundScope.launch { mesh.incoming.collect { received += it } }
@@ -156,11 +156,11 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
             "precondition: the peer must be in the roster over BOTH links, or nothing was ever displaced",
         )
 
-        first.send(MeshWire.encodeData(TAIL_1))
-        second.send(MeshWire.encodeData(AFTER_SWAP))
+        first.send(meshData(TAIL_1))
+        second.send(meshData(AFTER_SWAP))
         runCurrent()
-        first.send(MeshWire.encodeData(TAIL_2))
-        first.send(MeshWire.encodeGoodbye())
+        first.send(meshData(TAIL_2))
+        first.send(meshGoodbye())
         runCurrent()
 
         assertAll(
@@ -212,19 +212,19 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         // when the mesh writes its own preamble — a handshake is a crossing pair.
         val loserReplied = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             loserFar.incoming.first()
-            loserFar.send(MeshWire.encodeHello(PEER, HIGH_NONCE))
+            loserFar.greetMesh(PEER, HIGH_NONCE)
             // THE WINDOW: written before `hubMesh` returns, so this frame is in flight before the seam
             // that must not throw it away has been constructed.
-            loserFar.send(MeshWire.encodeData(TAIL_1))
+            loserFar.send(meshData(TAIL_1))
         }
         val winnerReplied = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             winnerFar.incoming.first()
-            winnerFar.send(MeshWire.encodeHello(PEER, LOW_NONCE))
+            winnerFar.greetMesh(PEER, LOW_NONCE)
         }
 
         val displacements = mutableListOf<MeshDisplacement>()
         val mesh = async {
-            hubMesh(SELF, listOf(loserEnd, winnerEnd), dispatcher, Random(0), onDisplacement = { displacements += it })
+            hubMesh(LinkMemory(SELF), listOf(loserEnd, winnerEnd), dispatcher, Random(0), onDisplacement = { displacements += it })
         }.await()
         check(loserReplied.isCompleted && winnerReplied.isCompleted) {
             "harness: a far end never saw the mesh's handshake preamble"
@@ -243,15 +243,15 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         mesh.sendTo(PEER, PROBE)
         runCurrent()
         assertTrue(
-            winnerInbox.any { it.contentEquals(MeshWire.encodeData(PROBE)) },
+            winnerInbox.any { it.contentEquals(meshData(PROBE)) },
             "precondition: the ALL-ZERO-nonce link must be the dedup winner, so `loserEnd` is the drained " +
                 "loser. The seam routed its send elsewhere, so this test is set up backwards",
         )
 
-        winnerFar.send(MeshWire.encodeData(AFTER_SWAP))
+        winnerFar.send(meshData(AFTER_SWAP))
         runCurrent()
-        loserFar.send(MeshWire.encodeData(TAIL_2))
-        loserFar.send(MeshWire.encodeGoodbye())
+        loserFar.send(meshData(TAIL_2))
+        loserFar.send(meshGoodbye())
         runCurrent()
 
         assertAll(
@@ -304,7 +304,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         val (meshEnd, farEnd) = newAbruptClosingConnectionPair()
         val replied = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             farEnd.incoming.first() // the mesh's own preamble
-            farEnd.send(MeshWire.encodeHello(PEER, nonce))
+            farEnd.greetMesh(PEER, nonce)
         }
         backgroundScope.launch { mesh.addLink(meshEnd) }
         testScheduler.runCurrent()
@@ -316,8 +316,8 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         val SELF = PeerId("conformance-self")
         val PEER = PeerId("conformance-peer")
 
-        val LOW_NONCE = ByteArray(MESH_NONCE_BYTES) { 0x00 }
-        val HIGH_NONCE = ByteArray(MESH_NONCE_BYTES) { 0xFF.toByte() }
+        val LOW_NONCE = ByteArray(ReplaceableSettings.NONCE_BYTES) { 0x00 }
+        val HIGH_NONCE = ByteArray(ReplaceableSettings.NONCE_BYTES) { 0xFF.toByte() }
 
         val TAIL_1 = byteArrayOf(0x0a, 1)
         val TAIL_2 = byteArrayOf(0x0a, 2)

@@ -255,6 +255,16 @@ Query params, not headers, because the browser's `WebSocket` constructor can't
 set custom request headers at all — the URL is the only channel available, so
 ticket-in-query is the honest ceiling there.
 
+### Dialling a hub again
+
+A client of a hub (`KtorMeshClientLoom`, or `KtorHubLinkLoom` for a persona) gets a new `Seam` with each `join`.
+**Keep one loom, and join from it each time.** Say your phone sleeps and its socket dies. The hub may not have noticed, and still
+holds the dead link when you dial. The loom remembers how often it has let the hub go and says so on each new link, so
+the hub sees which link is the later one and lets you in. An app that makes a new loom for each dial has nothing to
+say, and may never get back in by dialling alone. An app that has just started again is back at its second dial at the latest.
+
+A `MuxClientLoom` over either of them keeps its base loom, so it is enough to keep the `MuxClientLoom`.
+
 ## mDNS discovery (`kuilt-mdns`, JVM/Android)
 
 mDNS is *rendezvous over the LAN*; the actual session still runs over WebSocket.

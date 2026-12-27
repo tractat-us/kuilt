@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.FrameOverflow
 import us.tractat.kuilt.core.Overflow
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
@@ -547,6 +548,7 @@ public class GossipSeam(
      * Sends [payload] straight to [peer] over the [base] seam, unwrapped and never relayed. It waits
      * for the broadcasts already queued for [peer], so it never overtakes one.
      *
+     * @throws PayloadTooLarge when [payload] is over [maxPayloadBytes].
      * @throws UnsupportedOperationException always, under [RelayPolicy.NewestPerAuthor]: a direct
      *   frame carries nothing the policy could check, so the receiver would drop it.
      */
@@ -555,6 +557,10 @@ public class GossipSeam(
         payload: ByteArray,
     ) {
         if (newest != null) throw UnsupportedOperationException("sendTo is not available under RelayPolicy.NewestPerAuthor")
+        // The published budget holds on this route too, though the header is not paid here.
+        maxPayloadBytes?.let { budget ->
+            if (payload.size > budget) throw PayloadTooLarge(payload.size, budget, reservedBytes = GossipFrame.headerBytesFor(selfId))
+        }
         outgoing.awaitSent(peer)
         base.sendTo(peer, payload)
     }

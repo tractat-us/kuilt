@@ -68,24 +68,28 @@ import kotlin.test.assertTrue
  *
  * v22 (#4372) adds a field to the first frame on a link of `:kuilt-nw`. The two close each other's links there.
  *
+ * v23 (#4572) changes how a mesh opens its links. A v22 peer that comes over any other link is still read, so v22
+ * stays admitted.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 22 and admits 22 alone`() {
+    fun `the version line is 23 and admits 22 to 23`() {
         assertAll(
-            { assertEquals(22, ProtocolVersion.CURRENT) },
+            { assertEquals(23, ProtocolVersion.CURRENT) },
             { assertEquals(22, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(22, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(23, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only version 22 is admitted`() {
+    fun `only versions 22 and 23 are admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(22)) },
+            { assertTrue(ProtocolVersion.isSupported(23)) },
+            { assertTrue(ProtocolVersion.isSupported(22), "a v22 peer reads everything but a mesh's links") },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -108,7 +112,7 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(19), "and so does a v19 peer") },
             { assertFalse(ProtocolVersion.isSupported(20), "a v20 peer cannot read a v21 peer's bonded paths") },
             { assertFalse(ProtocolVersion.isSupported(21), "a v21 peer cannot read a v22 peer's hello over :kuilt-nw") },
-            { assertFalse(ProtocolVersion.isSupported(23)) },
+            { assertFalse(ProtocolVersion.isSupported(24)) },
         )
     }
 }

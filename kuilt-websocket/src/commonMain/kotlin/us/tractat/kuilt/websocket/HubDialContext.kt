@@ -10,7 +10,7 @@ import us.tractat.kuilt.core.PeerId
  *
  * A [DeviceProofDialer] makes one for a device dialling as itself or as one of its personas
  * ([DeviceProofDialer.hubDialContext]). A dial as a persona also carries the persona's statements,
- * which the loom sends as the link's first frame, after the upgrade and before its `MeshHello`. Only
+ * which the loom sends as the link's first frame, after the upgrade and before its Hello. Only
  * the dialer makes that kind: the frame is the hub's to read, and a frame anyone could put there
  * would reach a hub's mesh as a malformed hello. The public constructor makes a dial that sends no
  * first frame.
@@ -21,7 +21,7 @@ import us.tractat.kuilt.core.PeerId
 public class HubDialContext internal constructor(
     /** The query parameters and headers the upgrade carries. */
     public val dialContext: WebSocketDialContext,
-    /** The peer id the link announces, in the `?peer=` query parameter and in its `MeshHello`. */
+    /** The peer id the link announces, in the `?peer=` query parameter and in its Hello. */
     public val peerId: PeerId,
     firstFrame: ByteArray?,
 ) {
@@ -30,7 +30,7 @@ public class HubDialContext internal constructor(
 
     private val firstFrameBytes: ByteArray? = firstFrame?.copyOf()
 
-    /** The frame the loom sends after the upgrade and before the `MeshHello`, or `null` for none. A copy. */
+    /** The frame the loom sends after the upgrade and before the Hello, or `null` for none. A copy. */
     internal val firstFrame: ByteArray? get() = firstFrameBytes?.copyOf()
 
     /** Whether this dial sends a persona's statements as its first frame: a dial as a persona. */

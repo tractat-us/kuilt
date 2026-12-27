@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.time.Duration
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.internal.FoldedStateFlow
 
@@ -261,7 +262,7 @@ public class RoomHubSeam internal constructor(
             confirmsFlush = Claim.No("a hub cannot tell what its spokes' links still hold"),
             watchesPath = Claim.No("a hub does not follow its spokes' paths"),
             reach = Reach.ROUTED,
-            features = LinkFeatures.none("a hub does not open its links with the shared layer (#4572)"),
+            features = LinkFeatures.of { FeatureSupport.Shared },
         ),
     ).asStateFlow()
 

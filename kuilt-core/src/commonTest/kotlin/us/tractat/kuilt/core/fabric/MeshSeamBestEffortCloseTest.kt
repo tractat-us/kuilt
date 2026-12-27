@@ -67,7 +67,7 @@ class MeshSeamBestEffortCloseTest {
             CloseRecordingConnection(peer, pairs[index].first, closed, mintsCancellation = index == 0)
         }
 
-        val meshDeferred = async { hubMesh(self, conns, dispatcher, Random(7)) }
+        val meshDeferred = async { hubMesh(LinkMemory(self), conns, dispatcher, Random(7)) }
         val handshakes = roster.mapIndexed { index, peer -> async { handshakeRemote(pairs[index].second, peer) } }
         val mesh = meshDeferred.await()
         handshakes.forEach { it.await() }
@@ -111,7 +111,7 @@ class MeshSeamBestEffortCloseTest {
             CloseRecordingConnection(PeerId("conn-$index"), pair.first, closed, mintsCancellation = true)
         }
 
-        val meshDeferred = async { hubMesh(self, conns, dispatcher, Random(7)) }
+        val meshDeferred = async { hubMesh(LinkMemory(self), conns, dispatcher, Random(7)) }
         val handshakes = pairs.map { async { handshakeRemote(it.second, duplicate) } }
         val mesh = meshDeferred.await()
         handshakes.forEach { it.await() }
@@ -125,7 +125,7 @@ class MeshSeamBestEffortCloseTest {
 
         // Every far end says goodbye. On the two losing links that is the drain's terminator, and it is
         // `endDrain`'s close — the one that mints — that must still reach both.
-        pairs.forEach { it.second.send(MeshWire.encodeGoodbye()) }
+        pairs.forEach { it.second.send(meshGoodbye()) }
         testScheduler.runCurrent()
 
         assertAll(
@@ -171,8 +171,8 @@ class MeshSeamBestEffortCloseTest {
         // canonical tiebreak and displaces it. Its close is what mints the cancellation.
         val (mineA, theirsA) = connectionPair()
         val connA = CloseRecordingConnection(PeerId("conn-a"), mineA, closed, mintsCancellation = true)
-        val meshDeferred = async { hubMesh(self, listOf(connA), dispatcher, Random(7)) }
-        val handshakeA = async { handshakeRemote(theirsA, peer, ByteArray(MESH_NONCE_BYTES) { 0xFF.toByte() }) }
+        val meshDeferred = async { hubMesh(LinkMemory(self), listOf(connA), dispatcher, Random(7)) }
+        val handshakeA = async { handshakeRemote(theirsA, peer, ByteArray(ReplaceableSettings.NONCE_BYTES) { 0xFF.toByte() }) }
         val mesh = meshDeferred.await()
         handshakeA.await()
         assertEquals(setOf(self, peer), mesh.peers.value, "precondition: the incumbent link is live")
@@ -182,7 +182,7 @@ class MeshSeamBestEffortCloseTest {
         // longer closes anything, so a wrapper there would absorb nothing and read as protection the
         // call does not need. The cancellation is minted further down, by `endDrain`'s close.
         val add = async { mesh.addLink(mineB) }
-        val handshakeB = async { handshakeRemote(theirsB, peer, ByteArray(MESH_NONCE_BYTES) { 0x00 }) }
+        val handshakeB = async { handshakeRemote(theirsB, peer, ByteArray(ReplaceableSettings.NONCE_BYTES) { 0x00 }) }
         add.await()
         handshakeB.await()
 
@@ -191,12 +191,12 @@ class MeshSeamBestEffortCloseTest {
         // delivered directly and the assertion could not tell a released hold from a stranded one.
         val delivered = async { mesh.incoming.first() }
         val payload = byteArrayOf(9, 8, 7)
-        theirsB.send(MeshWire.encodeData(payload))
+        theirsB.send(meshData(payload))
         testScheduler.runCurrent()
 
         // The drain's terminator. `endDrain` closes conn-a — which mints a `CancellationException` —
         // and must go on to release the hold and report anyway.
-        theirsA.send(MeshWire.encodeGoodbye())
+        theirsA.send(meshGoodbye())
 
         // Bounded, so a stranded hold fails fast instead of hanging on a frame that will never arrive.
         val swatch = withTimeoutOrNull(5.seconds) { delivered.await() }
@@ -240,7 +240,7 @@ class MeshSeamBestEffortCloseTest {
         val meshDeferred = async {
             closeSwallowingCalleeCancellation {
                 hubMesh(
-                    self,
+                    LinkMemory(self),
                     listOf(rejectedConn, mineGood),
                     dispatcher,
                     Random(7),
@@ -286,8 +286,8 @@ class MeshSeamBestEffortCloseTest {
 
     /** Drive the far end of a [connectionPair] through the mesh handshake for [remoteId]. */
     private suspend fun handshakeRemote(theirs: Connection, remoteId: PeerId, nonce: ByteArray = meshNonce(0)) {
-        theirs.incoming.first() // consume the mesh's MeshHello preamble
-        theirs.send(MeshWire.encodeHello(remoteId, nonce))
+        theirs.incoming.first() // consume the mesh's greeting
+        theirs.greetMesh(remoteId, nonce)
     }
 
     /**

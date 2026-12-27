@@ -12,7 +12,7 @@ import kotlin.time.Duration
  *
  * The rule is that the pair is soon back together, on one link, and stays so. A fabric that lets a random draw choose
  * between the two links breaks it whenever the dead one wins. [MeshConformanceSuite.aLinkThatOneEndKnowsIsDead] runs
- * it with the draw going each way, and holds [LetsThePeerBack] and [KeepsThePeerOut] to what is seen. For
+ * it with the draw going each way and for each [MeshReturn] the rig has, and holds [LetsThePeerBack] and [KeepsThePeerOut] to what is seen. For
  * [NeverTwoLinks] and [CannotStage] nothing is run: their reason is taken on trust.
  */
 public sealed interface DeadLink {
@@ -77,21 +77,33 @@ public enum class Favours {
     }
 }
 
+/** What the end that dials again comes back with. */
+public enum class MeshReturn {
+    /** The seam it had, which lives on without the peer: two servers, or a member of a larger mesh. */
+    ON_THE_SAME_SEAM,
+
+    /** A new seam of the same loom, with the same id, since the old one ended with its only link: a client of a hub. */
+    ON_A_NEW_SEAM,
+}
+
 /**
  * How a harness stages it.
  *
+ * @property returns every way in which a peer of this fabric can come back. Each is run.
  * @property step how long after a dial the suite looks whether it held. Longer than the fabric takes to turn a link away.
  * @property patience how long the pair may take to be back together. It is watched for as long again afterwards.
  * @property context where it all runs. The default is the test's own virtual time. Real sockets need a real dispatcher.
  * @property pair a new pair of peers, joined by one link. It is called several times, and the pairs run side by side.
  */
 public class DeadLinkRig(
+    public val returns: Set<MeshReturn>,
     public val step: Duration,
     public val patience: Duration,
     public val context: CoroutineContext = EmptyCoroutineContext,
-    public val pair: suspend (Favours) -> DeadLinkPair,
+    public val pair: suspend (Favours, MeshReturn) -> DeadLinkPair,
 ) {
     init {
+        require(returns.isNotEmpty()) { "say how a peer can come back" }
         require(step.isPositive() && patience >= step * 3) { "patience has to be good for a few dials, a step each" }
     }
 }

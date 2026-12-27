@@ -42,7 +42,7 @@ import kotlin.time.Duration
  * While an edge is severed, [openLink] does not hand back a dead conn — it [awaitCancellation]s
  * (suspends forever). This is the faithful physics (connect succeeds, upgrade bytes are discarded,
  * negotiation never reaches `101`) AND it avoids a real wedge: a returned-but-dead conn would sail
- * past `dialTimeout` and then hang in `mesh.addLink`'s `MeshHello` handshake (`firstFrame` awaiting a
+ * past `dialTimeout` and then hang in `mesh.addLink`'s greeting (`firstFrame` awaiting a
  * reply that never comes) — an UNBOUNDED hang the supervisor's `withTimeoutOrNull(dialTimeout)` does
  * NOT cover (it wraps only `dial`, not `addLink`). By suspending inside the dial, the supervisor's
  * timeout fires, returns `null`, and the backoff loop retries — mirroring the merged

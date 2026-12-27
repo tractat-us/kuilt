@@ -166,7 +166,7 @@ public interface Seam {
      * budget produces anywhere: `LinkSeam.sendTo` enqueued and returned *success*, and its write loop
      * — which cannot tell an oversize frame from a dead wire — then tore the whole seam down
      * asynchronously, after the caller had been told the send was accepted; `MeshSeam.sendTo` routed
-     * the same failure into `removePeer`, evicting a healthy recipient as though its link had died.
+     * the same failure into its removal, evicting a healthy recipient as though its link had died.
      * Publishing a number nothing checks is worse than publishing none.
      *
      * The TCK now holds every fabric that publishes a number to it at both edges.

@@ -63,11 +63,11 @@ class MeshDisplacementDrainTest {
 
         assertTrue(rig.drained.isEmpty(), "precondition: the drain must still be open — nothing has said goodbye")
 
-        rig.linkA.farEnd.send(MeshWire.encodeData(TAIL_1))
-        rig.linkB.farEnd.send(MeshWire.encodeData(AFTER_B))
+        rig.linkA.farEnd.send(meshData(TAIL_1))
+        rig.linkB.farEnd.send(meshData(AFTER_B))
         runCurrent()
-        rig.linkA.farEnd.send(MeshWire.encodeData(TAIL_2))
-        rig.linkA.farEnd.send(MeshWire.encodeGoodbye())
+        rig.linkA.farEnd.send(meshData(TAIL_2))
+        rig.linkA.farEnd.send(meshGoodbye())
         runCurrent()
 
         assertAll(
@@ -112,8 +112,8 @@ class MeshDisplacementDrainTest {
         rig.admit(rig.linkA, nonce = LOW_NONCE) // A wins and stays
         rig.admit(rig.linkB, nonce = HIGH_NONCE) // B loses on arrival — the keep arm
 
-        rig.linkB.farEnd.send(MeshWire.encodeData(TAIL_1))
-        rig.linkB.farEnd.send(MeshWire.encodeGoodbye())
+        rig.linkB.farEnd.send(meshData(TAIL_1))
+        rig.linkB.farEnd.send(meshGoodbye())
         runCurrent()
 
         assertAll(
@@ -150,7 +150,7 @@ class MeshDisplacementDrainTest {
         rig.admit(rig.linkA, nonce = HIGH_NONCE)
         rig.admit(rig.linkB, nonce = LOW_NONCE)
 
-        rig.linkB.farEnd.send(MeshWire.encodeData(AFTER_B))
+        rig.linkB.farEnd.send(meshData(AFTER_B))
         runCurrent()
         assertTrue(received.isEmpty(), "rig: the hold is armed, so the winner's frame is held, not delivered")
 
@@ -190,7 +190,7 @@ class MeshDisplacementDrainTest {
         rig.admit(rig.linkB, nonce = LOW_NONCE)
 
         // One more than the hold can take, while the drained link has sent nothing at all.
-        repeat(capacity + 1) { i -> rig.linkB.farEnd.send(MeshWire.encodeData(byteArrayOf(0x50, i.toByte()))) }
+        repeat(capacity + 1) { i -> rig.linkB.farEnd.send(meshData(byteArrayOf(0x50, i.toByte()))) }
         runCurrent()
 
         assertAll(
@@ -231,7 +231,7 @@ class MeshDisplacementDrainTest {
         rig.admit(rig.linkA, nonce = HIGH_NONCE)
         rig.admit(rig.linkB, nonce = LOW_NONCE)
 
-        repeat(capacity) { i -> rig.linkB.farEnd.send(MeshWire.encodeData(byteArrayOf(0x60, i.toByte()))) }
+        repeat(capacity) { i -> rig.linkB.farEnd.send(meshData(byteArrayOf(0x60, i.toByte()))) }
         runCurrent()
         assertAll(
             { assertTrue(received.isEmpty(), "rig: the hold really is holding — nothing has been delivered yet") },
@@ -244,8 +244,8 @@ class MeshDisplacementDrainTest {
             },
         )
 
-        rig.linkA.farEnd.send(MeshWire.encodeData(TAIL_1))
-        rig.linkA.farEnd.send(MeshWire.encodeGoodbye())
+        rig.linkA.farEnd.send(meshData(TAIL_1))
+        rig.linkA.farEnd.send(meshGoodbye())
         runCurrent()
 
         assertEquals(
@@ -287,12 +287,12 @@ class MeshDisplacementDrainTest {
             "precondition: one peer over three links — the rig's nonces must have produced two displacements",
         )
 
-        rig.linkC.farEnd.send(MeshWire.encodeData(AFTER_B))
+        rig.linkC.farEnd.send(meshData(AFTER_B))
         runCurrent()
         assertTrue(received.isEmpty(), "rig: the hold is armed, so the live link's frame is buffered")
 
         // End ONE of the two drains. The other is still waiting on its tail, so nothing may be flushed.
-        rig.linkA.farEnd.send(MeshWire.encodeGoodbye())
+        rig.linkA.farEnd.send(meshGoodbye())
         runCurrent()
 
         assertAll(
@@ -314,8 +314,8 @@ class MeshDisplacementDrainTest {
         )
 
         // ...and when the LAST drain ends, everything comes through.
-        rig.linkB.farEnd.send(MeshWire.encodeData(TAIL_1))
-        rig.linkB.farEnd.send(MeshWire.encodeGoodbye())
+        rig.linkB.farEnd.send(meshData(TAIL_1))
+        rig.linkB.farEnd.send(meshGoodbye())
         runCurrent()
 
         assertEquals(
@@ -359,7 +359,7 @@ class MeshDisplacementDrainTest {
         val drained = mutableListOf<MeshDisplacement.Drained>()
         val overflows = mutableListOf<MeshDisplacement.OrderingHoldOverflowed>()
         val mesh = hubMesh(
-            SELF,
+            LinkMemory(SELF),
             emptyList(),
             StandardTestDispatcher(testScheduler),
             Random(0),
@@ -404,11 +404,8 @@ class MeshDisplacementDrainTest {
         fun admit(link: RigLink, nonce: ByteArray) {
             scope.backgroundScope.launch { mesh.addLink(link) }
             scope.backgroundScope.launch {
-                link.farEnd.incoming.collect { frame ->
-                    if (MeshWire.decode(frame) is MeshWireFrame.Hello) {
-                        link.farEnd.send(MeshWire.encodeHello(PEER, nonce))
-                    }
-                }
+                link.farEnd.greetMesh(PEER, nonce)
+                link.farEnd.incoming.collect { }
             }
             scope.testScheduler.runCurrent()
         }
@@ -440,7 +437,7 @@ class MeshDisplacementDrainTest {
          * `Random(0)` — so a strictly descending sequence of far-end bytes gives a strictly descending
          * sequence of canonical values, i.e. each new link displaces the incumbent.
          */
-        fun nonceOf(byte: Int) = ByteArray(MESH_NONCE_BYTES) { byte.toByte() }
+        fun nonceOf(byte: Int) = ByteArray(ReplaceableSettings.NONCE_BYTES) { byte.toByte() }
 
         /** All-`0x00` beats all-`0xFF`. */
         val LOW_NONCE = nonceOf(0x00)

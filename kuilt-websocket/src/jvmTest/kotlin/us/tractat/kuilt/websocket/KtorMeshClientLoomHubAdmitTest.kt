@@ -21,7 +21,7 @@ import kotlin.random.Random
 /**
  * Proves [KtorMeshClientLoom] admits against a **real** [MuxServerLoom] hub — the regression this
  * closes. A `MuxServerLoom` handshakes every accepted connection as a mesh spoke (the in-band
- * `MeshHello` preamble); a [KtorClientLoom] pointed at the same hub would silently **hang**
+ * greeting); a [KtorClientLoom] pointed at the same hub would silently **hang**
  * (its [WebSocketSeam] sends no in-band handshake, so admit never completes). This test drives the
  * new mesh client end-to-end and asserts the spoke seam sees the hub — the contrast that motivates
  * the loom. It deliberately does NOT drive a `KtorClientLoom` against the hub (that path hangs).
@@ -67,7 +67,7 @@ class KtorMeshClientLoomHubAdmitTest {
 
                 assertTrue(
                     hubId in seam.peers.value,
-                    "mesh spoke should see the MuxServerLoom hub ($hubId) after the MeshHello handshake",
+                    "mesh spoke should see the MuxServerLoom hub ($hubId) after the greeting",
                 )
                 assertTrue(
                     clientId in seam.peers.value,

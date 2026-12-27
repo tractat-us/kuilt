@@ -35,7 +35,7 @@ import kotlin.time.Duration.Companion.seconds
  *    the explicit close the already-established inter-server sessions stay live and peers hold this
  *    voter as a zombie.
  * 3. The dials **abandoned mid-handshake** are closed (#2587). (2) reaches only what a seam
- *    *published*; a dial whose `MeshHello` exchange was still in flight when the timeout fired never
+ *    *published*; a dial whose greeting was still in flight when the timeout fired never
  *    got that far — `addLink` suspends inside the handshake, the cancellation propagates out, and no
  *    seam ever learned the connection exists. Those are the connections a crashed or slow voter
  *    produces, i.e. the ordinary cause of a formation timeout.
@@ -58,7 +58,7 @@ import kotlin.time.Duration.Companion.seconds
  *
  * Three voters, of which only the highest-ranked ([STALLED]) is starved: its accept-source is a
  * [NeverYieldingConnectionSource], so its roster never grows past itself and the two dials aimed at it
- * hang mid-`MeshHello`. The other two voters connect to each other normally, so when formation fails the
+ * hang mid-greeting. The other two voters connect to each other normally, so when formation fails the
  * mesh is genuinely **partial** — one live link, two stalled ones — which is what makes obligation (2)
  * observable at all. Two voters would leave no established link and could only ever pin (1).
  *
@@ -105,7 +105,7 @@ class VoterMeshFormationTimeoutTest {
         }
 
     /**
-     * Obligation (3): the two dials left mid-`MeshHello` are closed — and the one that *was* published
+     * Obligation (3): the two dials left mid-greeting are closed — and the one that *was* published
      * is left to its seam.
      *
      * **Why this asserts identities rather than a close count.** Both failures move the same number.

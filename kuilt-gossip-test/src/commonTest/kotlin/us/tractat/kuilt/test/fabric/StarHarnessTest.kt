@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -117,7 +118,7 @@ class StarHarnessTest {
             star.source.offer(hubEnd)
             val joining = backgroundScope.async {
                 GossipSeam(
-                    base = hubMesh(PeerId("late-spoke"), listOf(clientEnd), dispatcher),
+                    base = hubMesh(LinkMemory(PeerId("late-spoke")), listOf(clientEnd), dispatcher),
                     random = Random(99),
                     clock = { Instant.fromEpochMilliseconds(0) },
                 ).also { it.start(backgroundScope) }

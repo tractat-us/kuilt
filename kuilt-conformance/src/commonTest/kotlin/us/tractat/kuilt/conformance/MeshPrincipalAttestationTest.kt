@@ -8,6 +8,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.withPrincipal
@@ -22,7 +23,7 @@ import kotlin.random.Random
  *
  * The harness models each admitted peer as a real far-end 2-node mesh over one [connectionPair]: the
  * hub-end connection is stamped with the peer's principal, and the far end handshakes concurrently so
- * the `MeshHello` preambles cross (serial construction would deadlock). Dropping a peer closes its
+ * the greetings cross (serial construction would deadlock). Dropping a peer closes its
  * far-end seam, tearing the hub-side link.
  */
 class MeshPrincipalAttestationTest : PrincipalAttestationConformanceSuite() {
@@ -34,7 +35,7 @@ class MeshPrincipalAttestationTest : PrincipalAttestationConformanceSuite() {
     ): AttestationHarness = MeshHarness(
         scope,
         dispatcher,
-        hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, random),
+        hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, random),
     )
 
     private class MeshHarness(
@@ -66,9 +67,9 @@ class MeshPrincipalAttestationTest : PrincipalAttestationConformanceSuite() {
         override suspend fun admit(peer: PeerId, principal: Principal?) {
             if (peer in hub.peers.value) drop(peer) // a repeat admit is a reconnect: replace the link
             val (hubEnd, farEnd) = connectionPair()
-            // The far end is a real mesh so its MeshHello crosses the hub's — run it concurrently.
+            // The far end is a real mesh so its Hello crosses the hub's — run it concurrently.
             val far: Deferred<Mesh> = scope.async {
-                hubMesh(peer, listOf(farEnd), dispatcher, Random((seed++).toLong()))
+                hubMesh(LinkMemory(peer), listOf(farEnd), dispatcher, Random((seed++).toLong()))
             }
             hub.addLink(hubEnd.withPrincipal(principal))
             farByPeer[peer] = far.await()

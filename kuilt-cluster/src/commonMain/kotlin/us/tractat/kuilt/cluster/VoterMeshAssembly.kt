@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -108,7 +109,7 @@ import kotlin.time.Duration
  *   concurrent formation) so the mesh's dedup tiebreak and the redial jitter are deterministic *and*
  *   no [Random] instance is shared across concurrent coroutines.
  * @param handshakeTimeout Ceiling on a single accepted link's handshake (see [acceptPump]). A conn that
- *   connects but never completes its `MeshHello` exchange is abandoned after this, so it cannot wedge
+ *   connects but never completes its greeting is abandoned after this, so it cannot wedge
  *   the persistent accept-pump.
  * @param dialTimeout Ceiling on a single **redial** negotiation (see [superviseVoterReconnection]). A
  *   redial is fired the instant a peer drops, which routinely coincides with the peer still being
@@ -152,7 +153,7 @@ internal suspend fun CoroutineScope.assembleVoterMesh(
     // Every voter's mesh starts empty; links are added from both ends via addLink (see kdoc).
     val meshes: Map<NodeId, Mesh> = ordered.associateWith { voter ->
         hubMesh(
-            selfId = PeerId(voter.value),
+            memory = LinkMemory(PeerId(voter.value)),
             connections = emptyList(),
             dispatcher = dispatcher,
             random = voterRandom.getValue(voter),

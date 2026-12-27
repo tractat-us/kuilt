@@ -59,7 +59,7 @@ class SeamPayloadBudgetTest {
         val (unknownMine, unknownTheirs) = connectionPair()
 
         val meshDeferred = async {
-            hubMesh(PeerId("self"), listOf(tightMine, looseMine, unknownMine), dispatcher, random = Random(0))
+            hubMesh(LinkMemory(PeerId("self")), listOf(tightMine, looseMine, unknownMine), dispatcher, random = Random(0))
         }
         val handshakes = listOf(
             PeerId("tight") to tightTheirs,
@@ -67,7 +67,7 @@ class SeamPayloadBudgetTest {
             PeerId("unknown") to unknownTheirs,
         ).mapIndexed { index, (id, conn) ->
             async {
-                conn.send(MeshWire.encodeHello(id, meshNonce(index.toByte())))
+                conn.greetMesh(id, meshNonce(index.toByte()))
                 meshHelloOf(conn.incoming.first())
             }
         }
@@ -86,19 +86,19 @@ class SeamPayloadBudgetTest {
     }
 
     @Test
-    fun aMeshWhoseLinksNameNoCeilingReportsNone() = runTest(timeout = backstop) {
+    fun aMeshWhoseLinksNameNoCeilingReportsThePacedLinksOwn() = runTest(timeout = backstop) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (mine, theirs) = connectionPair()
 
-        val meshDeferred = async { hubMesh(PeerId("self"), listOf(mine), dispatcher, random = Random(0)) }
+        val meshDeferred = async { hubMesh(LinkMemory(PeerId("self")), listOf(mine), dispatcher, random = Random(0)) }
         val handshake = async {
-            theirs.send(MeshWire.encodeHello(PeerId("other"), meshNonce(0)))
+            theirs.greetMesh(PeerId("other"), meshNonce(0))
             meshHelloOf(theirs.incoming.first())
         }
         val mesh = meshDeferred.await()
         handshake.await()
 
-        assertNull(mesh.maxPayloadBytes, "no link names a ceiling, so neither does the mesh")
+        assertEquals(DEFAULT_PACED_FRAME_BYTES - MeshWire.TYPE_BYTES, mesh.maxPayloadBytes, "a paced link takes no more than this")
         mesh.close()
     }
 }

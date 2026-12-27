@@ -36,6 +36,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -536,8 +537,9 @@ public abstract class MeshConformanceSuite {
         val broadcasts = launch(rig.context) {
             repeat(STALL_FRAMES) {
                 sender.broadcast(frame)
-                // A fabric whose broadcast never waits may drop what a sender piles up without a pause.
-                yield()
+                // A fabric whose broadcast never waits may drop what a sender piles up without a pause. A paced link
+                // takes a while to hear that its frames were read, so a pause has to let time pass now and then.
+                if (it % STALL_BURST == 0) delay(1.milliseconds) else yield()
             }
         }
         try {
@@ -563,7 +565,7 @@ public abstract class MeshConformanceSuite {
      * One end of a link finds it dead and dials again. The other end heard nothing, and still holds the dead link.
      * The two must soon list each other and go on doing so, and each frame sent from then on arrives once, in order.
      *
-     * It runs with the draw between the two links going each way, and with the end that heard nothing silent, and
+     * It runs with the draw between the two links going each way, for each way the fabric lets a peer come back, and with the end that heard nothing silent, and
      * sending all the time. See [DeadLink] for the rule, and for what a fabric that falls short declares.
      */
     @Test
@@ -587,19 +589,21 @@ public abstract class MeshConformanceSuite {
         }
     }
 
-    private class DeadLinkRun(val favours: Favours, val talking: Boolean, val dials: Int, val wrong: String?) {
+    private class DeadLinkRun(val favours: Favours, val comesBack: MeshReturn, val talking: Boolean, val dials: Int, val wrong: String?) {
         override fun toString(): String =
-            "the draw favours $favours, the other end is ${if (talking) "sending all the time" else "silent"}, $dials dials: ${wrong ?: "back"}"
+            "the draw favours $favours, the peer comes back $comesBack, the other end is ${if (talking) "sending all the time" else "silent"}, $dials dials: ${wrong ?: "back"}"
     }
 
     private suspend fun deadLinkRuns(rig: DeadLinkRig): List<DeadLinkRun> = withContext(rig.context) {
-        Favours.entries.flatMap { favours -> listOf(false, true).map { talking -> favours to talking } }
-            .map { (favours, talking) -> async { deadLinkRun(rig, favours, talking) } }
-            .awaitAll()
+        Favours.entries.flatMap { favours ->
+            rig.returns.flatMap { comesBack ->
+                listOf(false, true).map { talking -> async { deadLinkRun(rig, favours, comesBack, talking) } }
+            }
+        }.awaitAll()
     }
 
-    private suspend fun deadLinkRun(rig: DeadLinkRig, favours: Favours, talking: Boolean): DeadLinkRun = coroutineScope {
-        val pair = rig.pair(favours)
+    private suspend fun deadLinkRun(rig: DeadLinkRig, favours: Favours, comesBack: MeshReturn, talking: Boolean): DeadLinkRun = coroutineScope {
+        val pair = rig.pair(favours, comesBack)
         val readers = mutableListOf<Job>()
         try {
             val asleep = pair.asleep
@@ -628,7 +632,7 @@ public abstract class MeshConformanceSuite {
                 val atAwake = reading(pair.awake).also { readers += it.job }
                 whatGoesWrongAfterwards(rig, pair, atAwake, atAsleep)
             }
-            DeadLinkRun(favours, talking, dials, wrong)
+            DeadLinkRun(favours, comesBack, talking, dials, wrong)
         } finally {
             readers.forEach { it.cancel() }
             withContext(NonCancellable) { pair.release() }
@@ -717,6 +721,9 @@ public abstract class MeshConformanceSuite {
         /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
         const val STALL_FRAMES: Int = 1_536
         const val STALL_FRAME_BYTES: Int = 16 * 1024
+
+        /** 1 MiB, an eighth of what a gossip member queues for each neighbour. */
+        const val STALL_BURST: Int = 64
 
         /**
          * The frames whose exactly-once delivery is under test. More than one on purpose — see

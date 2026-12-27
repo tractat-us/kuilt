@@ -57,7 +57,7 @@ import kotlin.time.Instant
  *   callers pass `{ kotlin.time.Clock.System.now() }`; tests inject a controllable clock.
  * @param identity How the hub obtains its Raft §8 dedup id. See [gameHost].
  * @param admission Per-link admission policy for the hub's accepted connections, enforced at the
- *   overlay mesh between each spoke's `MeshHello` handshake and its publication (see
+ *   overlay mesh between each spoke's greeting and its publication (see
  *   [LinkAdmission]). Defaults to [LinkAdmission.AcceptAll] — open, today's behaviour. Once
  *   supplied, the policy is authoritative for **every** spoke, including unattested ones. Pair it
  *   with a principal-extracting [source] (a `KtorConnectionSource` `principalExtractor`) so the

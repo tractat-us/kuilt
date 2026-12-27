@@ -64,7 +64,7 @@ public class WebSocketVoter(
  *   concurrent formation) so the mesh's dedup tiebreak and the redial jitter are deterministic *and*
  *   no [Random] instance is shared across concurrent coroutines.
  * @param handshakeTimeout Ceiling on a single accepted link's handshake (see [acceptPump]). A conn
- *   that connects but never completes its `MeshHello` exchange is abandoned after this, so it cannot
+ *   that connects but never completes its greeting is abandoned after this, so it cannot
  *   wedge the persistent accept-pump. Defaults to [DEFAULT_HANDSHAKE_TIMEOUT].
  * @param dialTimeout Ceiling on a single **redial** negotiation (see [superviseVoterReconnection]). A
  *   redial is fired the instant a peer drops, which routinely coincides with the peer still being

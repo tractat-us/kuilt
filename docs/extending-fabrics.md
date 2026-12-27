@@ -667,10 +667,10 @@ private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
 
 For the N-peer case — peers connected directly to each other — `meshSeam()`
 aggregates a list of point-to-point `Connection`s into a single fully-connected
-`Mesh` (a `Seam` that also exposes `addLink`). It exchanges a `MeshHello`
-preamble on each link concurrently, deduplicates symmetric simultaneous-dial
-races (the link with the lexicographically smallest *link nonce* survives, so
-both ends agree on the survivor with no coordination), handles per-link failures
+`Mesh` (a `Seam` that also exposes `addLink`). It greets the far end of each link,
+all of them at once. When two links join the same two peers, both ends keep the same
+one with no coordination: the later one, if either end had let the other go since, and
+otherwise the one with the smaller nonce. It handles per-link failures
 gracefully (the `Seam` stays `Woven` when a single link drops), and guards all
 mutable mesh state with a lock — the injected `dispatcher` schedules the per-link
 read loops, it is not a mutex:
@@ -678,21 +678,26 @@ read loops, it is not a mutex:
 <!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/MeshSeam.kt#meshSeam -->
 ```kotlin
 public suspend fun meshSeam(
-    selfId: PeerId,
+    memory: LinkMemory,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random = Random.Default,
-    // … further defaulted parameters: policy, admission, drainBound, orderingHoldCapacity, onDisplacement
+    // … further defaulted parameters: policy, admission, drainBound, orderingHoldCapacity, onDisplacement, stallBound
 ): Mesh
 ```
 
-Each `Connection` is wrapped with `singleCollection` before the preamble read, so the
-preamble and the read loop share ONE collection of `incoming` — the cold,
+**`LinkMemory` is this peer's id, with a count of how often it has let a peer go.** The far end reads that count to tell
+your new link from the dead one it may still hold. So make one for each id you present and keep it in your `Loom`,
+as [the cookbook](agent-cookbook/fabrics.md#a-peer-that-comes-back) shows. With a new one for each dial, a peer whose old
+link died can be kept out.
+
+Each `Connection` is wrapped with `singleCollection` before the greeting, so the
+greeting and the read loop share ONE collection of `incoming` — the cold,
 single-collection `Connection` a stream fabric's `framed()` produces works directly,
 no hot-reader pump needed. Pass one `Connection` per peer; `meshSeam()` handles the
 rest. A late joiner that dials in after construction is admitted with
 `Mesh.addLink(connection)`
-(`kuilt-core/.../MeshSeam.kt`), which runs the same preamble exchange and
+(`kuilt-core/.../MeshSeam.kt`), which runs the same greeting and
 dedup, then launches the new link's read loop.
 
 **A deduplicated loser is drained, not dropped — at construction and via `addLink`
@@ -737,8 +742,8 @@ frame at a time, so a slow reader there always looks alive.
 
 ### Cutting a link whose peer has stopped reading
 
-A mesh gives each link 10 seconds to take a frame, and longer for a large one. After that it
-calls your `Connection`'s `abort()`, and the peer leaves. `abort()` may be `close()` only when
+A mesh cuts each frame into pieces of up to 64 KiB, and the far end reports the ones its app has taken. When
+nothing has come back for 10 seconds, the mesh calls your `Connection`'s `abort()`, and the peer leaves. `abort()` may be `close()` only when
 that neither flushes, nor blocks, nor waits for the peer. A socket's does, so there
 close the socket under the stream instead, so that a write stuck on another thread fails.
 `tcpConnection` is the example. A wrapper written by hand has to pass `abort()` on.
@@ -756,8 +761,8 @@ per-sender attribution:
   via `tcpConnection`
   (`kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/TcpClusterExampleTest.kt`,
   `tcpConnectionPair`).
-- A hub peer A weaves `meshSeam(a, listOf(connectionToB), Dispatchers.IO)`; B weaves its
-  own single-link `meshSeam` to A. Both run concurrently so the preambles cross.
+- A hub peer A weaves `meshSeam(LinkMemory(a), listOf(connectionToB), Dispatchers.IO)`; B weaves its
+  own single-link `meshSeam` to A. Both run concurrently so the greetings cross.
 - A late joiner C dials in and A admits it with `hub.addLink(connectionToC)`
   (`TcpClusterExampleTest.kt`); C weaves its own `meshSeam` to A.
 - A `broadcast` from the hub reaches both B and C, each attributing the frame to

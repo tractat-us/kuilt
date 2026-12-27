@@ -120,7 +120,7 @@ internal class FormedLink private constructor(
                 }
                 return FormedLink(featured, greeted.remoteId, settings.offers - conn.traits.native, greeted.agreed, conn.attested(), lost)
             } catch (failure: Throwable) {
-                single.cut()
+                greeting.cut()
                 throw failure
             }
         }
@@ -161,12 +161,30 @@ private class Greeting(
                     exchange.cancel()
                 }
         } catch (failure: Throwable) {
-            link.cut()
+            cut()
             // The caller's own cancellation goes on up. One that the admission or the transport made up must not: the
             // caller is alive, and its coroutine would end without a word.
             currentCoroutineContext().ensureActive()
             if (failure !is CancellationException) throw failure
             throw LinkGreetingException("the greeting was broken off while it waited for ${waitingFor.value}", failure)
+        }
+    }
+
+    private val isCut = atomic(false)
+
+    /**
+     * Cut the link, which will not be used. Once, however many ways out lead here. Shielded, since the reason may be a
+     * cancellation. So a cancellation in here is one that the link's own abort made up, and it must not hide the reason
+     * either.
+     */
+    suspend fun cut() {
+        if (!isCut.compareAndSet(expect = false, update = true)) return
+        withContext(NonCancellable) {
+            try {
+                link.abort()
+            } catch (_: Throwable) {
+                // The link is given up whether or not its transport manages to say so.
+            }
         }
     }
 
@@ -207,18 +225,6 @@ private class Greeting(
         )
         val mine = agreed.read(ours)
         return agreed.features.associateWith { BothEnds(mine.getValue(it), theirs.getValue(it)) }
-    }
-}
-
-/**
- * Cut a link that will not be used. Shielded, since the reason may be a cancellation. So a cancellation in here is one
- * that the link's own abort made up, and it must not hide the reason either.
- */
-private suspend fun Connection.cut() = withContext(NonCancellable) {
-    try {
-        abort()
-    } catch (_: Throwable) {
-        // The link is given up whether or not its transport manages to say so.
     }
 }
 

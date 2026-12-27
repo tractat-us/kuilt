@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -47,7 +48,7 @@ class CompositeMeshPlyFailureTest {
         val first = HoldableConnection(hostA)
         fun seams(id: String, a: Connection, b: Connection) = async {
             val plies = listOf("a" to a, "b" to b).map { (ply, link) ->
-                async { PlyId(ply) to given(peerMesh(PeerId("$id-$ply"), listOf(link), dispatcher, Random(id.hashCode()))) }
+                async { PlyId(ply) to given(peerMesh(LinkMemory(PeerId("$id-$ply")), listOf(link), dispatcher, Random(id.hashCode()))) }
             }
             CompositeLoom(plies.map { it.await() }, dispatcher = dispatcher).host(Pattern(id))
         }

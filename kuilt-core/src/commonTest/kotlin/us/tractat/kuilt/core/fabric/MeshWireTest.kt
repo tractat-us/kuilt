@@ -1,13 +1,10 @@
 package us.tractat.kuilt.core.fabric
 
-import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -28,7 +25,7 @@ class MeshWireTest {
             { assertEquals(codes.size, codes.toSet().size, "two types sharing a code would be unroutable") },
             {
                 assertEquals(
-                    listOf<Byte>(0x01, 0x02, 0x03),
+                    listOf<Byte>(0x02, 0x03),
                     codes,
                     "these bytes ARE the wire; changing one is a flag day, not a refactor",
                 )
@@ -74,18 +71,6 @@ class MeshWireTest {
     }
 
     // --- round trips ---------------------------------------------------------------------------
-
-    @Test
-    fun aHelloRoundTripsThroughItsTypeByte() {
-        val id = PeerId("peer-1")
-        val nonce = meshNonce(9, 9)
-        val decoded = MeshWire.decode(MeshWire.encodeHello(id, nonce))
-        val hello = assertIs<MeshWireFrame.Hello>(decoded).hello
-        assertAll(
-            { assertEquals(id, hello.peerId) },
-            { assertContentEquals(nonce, hello.nonce) },
-        )
-    }
 
     @Test
     fun aDataFrameIsItsPayloadBehindOneTypeByte() {
@@ -139,47 +124,5 @@ class MeshWireTest {
     fun anUnknownTypeByteIsRefusedByName() {
         val refusal = assertFailsWith<MeshUnknownFrameTypeException> { MeshWire.decode(byteArrayOf(0x5a, 1, 2)) }
         assertEquals(0x5a.toByte(), refusal.code, "the refusal names the byte it could not classify")
-    }
-
-    /**
-     * The flag-day hint. A pre-#2474 body was `[idLen_be32][id][nonce]`, and the top byte of a
-     * big-endian id length is `0x00` for every id shorter than 16 MiB — so a leading `0x00` is, in
-     * practice, the signature of a peer on the older wire. Saying so is the difference between a
-     * reader diagnosing a version break and a reader chasing data corruption.
-     */
-    @Test
-    fun aLeadingZeroByteGetsTheOlderWireDiagnosis() {
-        val refusal = assertFailsWith<MeshUnknownFrameTypeException> {
-            MeshWire.decode(MeshHelloOnTheOldWire.of(PeerId("peer-1"), meshNonce(1)))
-        }
-        assertAll(
-            { assertEquals(0x00.toByte(), refusal.code) },
-            { assertContains(refusal.message.orEmpty(), "older build") },
-            { assertContains(refusal.message.orEmpty(), "cannot form a session") },
-        )
-    }
-
-    /** A hello whose body declares a wire version this build does not implement is refused as such. */
-    @Test
-    fun anUnknownWireVersionInsideAHelloIsRefusedAsAVersionBreak() {
-        val frame = MeshWire.encodeHello(PeerId("peer-1"), meshNonce(1))
-        frame[MeshWire.TYPE_BYTES] = (MESH_WIRE_VERSION + 1).toByte()
-        val refusal = assertFailsWith<MeshUnsupportedWireVersionException> { MeshWire.decode(frame) }
-        assertEquals(MESH_WIRE_VERSION + 1, refusal.remoteVersion)
-    }
-
-    /** The pre-#2474 preamble, hand-assembled: `[idLen_be32][id][nonce]`, with no type byte at all. */
-    private object MeshHelloOnTheOldWire {
-        fun of(id: PeerId, nonce: ByteArray): ByteArray {
-            val idBytes = id.value.encodeToByteArray()
-            return ByteArray(4 + idBytes.size + nonce.size).also { frame ->
-                frame[0] = (idBytes.size ushr 24).toByte()
-                frame[1] = (idBytes.size ushr 16).toByte()
-                frame[2] = (idBytes.size ushr 8).toByte()
-                frame[3] = idBytes.size.toByte()
-                idBytes.copyInto(frame, destinationOffset = 4)
-                nonce.copyInto(frame, destinationOffset = 4 + idBytes.size)
-            }
-        }
     }
 }

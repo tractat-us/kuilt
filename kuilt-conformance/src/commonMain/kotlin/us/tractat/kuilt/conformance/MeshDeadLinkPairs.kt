@@ -6,6 +6,7 @@ import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.peerMesh
@@ -14,19 +15,12 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 
-/** What the end that dials again does, for a [DeadLinkPair] of kuilt's own meshes. */
-public enum class MeshReturn {
-    /** Its seam lives on without the peer, and takes the new link: two servers, or a member of a larger mesh. */
-    ON_THE_SAME_SEAM,
-
-    /** Its seam ended with its only link, so it comes back with the same id and a new seam: a client of a hub. */
-    ON_A_NEW_SEAM,
-}
-
 /**
  * A [DeadLinkPair] of two [Mesh]es, over any transport.
  *
  * @param links opens a link over the transport: the end of the peer that dials, then the other's.
+ * The end that dials keeps one [LinkMemory], whichever way it comes back, as its loom would.
+ *
  * @param drainBound the meshes' own. Shorten it where time is real.
  * @param over puts the seam under test on each mesh. The default is the mesh itself.
  */
@@ -37,9 +31,24 @@ public suspend fun meshDeadLinkPair(
     over: suspend (Mesh) -> Seam = { it },
     links: suspend () -> Pair<Connection, Connection>,
 ): DeadLinkPair {
-    val dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) { "no dispatcher in context" }
-    return MeshPair(favours, comesBack, drainBound, over, links, dispatcher).also { it.start() }
+    val memory = LinkMemory(AWAKE)
+    return meshDeadLinkPair(favours, comesBack, drainBound, over, links, awakeMemory = { memory })
 }
+
+/** As the public one. [awakeMemory] is asked at every seam of the end that dials, so a rig can forget. */
+internal suspend fun meshDeadLinkPair(
+    favours: Favours,
+    comesBack: MeshReturn,
+    drainBound: Duration,
+    over: suspend (Mesh) -> Seam,
+    links: suspend () -> Pair<Connection, Connection>,
+    awakeMemory: (PeerId) -> LinkMemory,
+): DeadLinkPair {
+    val dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) { "no dispatcher in context" }
+    return MeshPair(favours, comesBack, drainBound, over, links, awakeMemory, dispatcher).also { it.start() }
+}
+
+private val AWAKE = PeerId("awake")
 
 private class MeshPair(
     favours: Favours,
@@ -47,9 +56,9 @@ private class MeshPair(
     private val drainBound: Duration,
     private val over: suspend (Mesh) -> Seam,
     private val links: suspend () -> Pair<Connection, Connection>,
+    private val awakeMemory: (PeerId) -> LinkMemory,
     private val dispatcher: CoroutineContext,
 ) : DeadLinkPair {
-    private val awakeId = PeerId("awake")
     private val nonces = favours.nonces()
     private val asleepNonces = favours.nonces()
     private lateinit var first: OneSidedLink
@@ -61,10 +70,10 @@ private class MeshPair(
         private set
 
     suspend fun start() {
-        asleepMesh = hubMesh(PeerId("asleep"), emptyList(), dispatcher, asleepNonces, drainBound = drainBound)
+        asleepMesh = hubMesh(LinkMemory(PeerId("asleep")), emptyList(), dispatcher, asleepNonces, drainBound = drainBound)
         asleep = over(asleepMesh)
         if (comesBack == MeshReturn.ON_THE_SAME_SEAM) {
-            awakeMesh = hubMesh(awakeId, emptyList(), dispatcher, nonces, drainBound = drainBound)
+            awakeMesh = hubMesh(awakeMemory(AWAKE), emptyList(), dispatcher, nonces, drainBound = drainBound)
             awake = over(awakeMesh)
         }
         val (near, far) = links()
@@ -84,7 +93,7 @@ private class MeshPair(
         when (comesBack) {
             MeshReturn.ON_THE_SAME_SEAM -> awakeMesh.addLink(near)
             MeshReturn.ON_A_NEW_SEAM -> {
-                awakeMesh = peerMesh(awakeId, listOf(near), dispatcher, nonces, drainBound = drainBound)
+                awakeMesh = peerMesh(awakeMemory(AWAKE), listOf(near), dispatcher, nonces, drainBound = drainBound)
                 awake = over(awakeMesh)
             }
         }

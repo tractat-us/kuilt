@@ -10,7 +10,7 @@ import us.tractat.kuilt.core.PrincipalAttested
  *
  * Enforced inside [Mesh.addLink] (and, symmetrically, on construction-time connections)
  * at the one point where both identity facts coexist on the same object *before* the link
- * is live: after the `MeshHello` handshake (the first moment the joiner's self-asserted
+ * is live: after the far end's Hello (the first moment the joiner's self-asserted
  * [PeerId] is known) and before the link is published (the moment it can contend in
  * duplicate-link dedup or receive frames). A rejected link is closed without ever reaching
  * the dedup tiebreak — a forged link can never displace a live one.
@@ -36,7 +36,7 @@ public fun interface LinkAdmission {
      * @param principal the host-verified identity riding the connection (attached by the
      *   transport accept via [withPrincipal][us.tractat.kuilt.core.withPrincipal]);
      *   `null` = unattested.
-     * @param remoteId the peer id the joiner claimed in its `MeshHello` preamble
+     * @param remoteId the peer id the joiner claimed in its Hello
      *   (self-asserted, unverified).
      * @return `true` to admit the link; `false` to close the connection and reject it
      *   with [LinkRejectedException].

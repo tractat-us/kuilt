@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.ContinuationInterceptor
@@ -68,7 +69,7 @@ public suspend fun buildInMemoryMesh(
     val rawSeams: List<Seam> = (0 until n).map { i ->
         async {
             hubMesh(
-                selfId = peerIds[i],
+                memory = LinkMemory(peerIds[i]),
                 connections = connsByPeer[i],
                 dispatcher = dispatcher,
             )

@@ -15,6 +15,7 @@ import us.tractat.kuilt.conformance.DeadLinkPair
 import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.Favours
 import us.tractat.kuilt.conformance.MeshConformanceSuite
+import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.core.InMemoryTag
@@ -71,7 +72,7 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
 
     /** The count in each hello decides before the nonce does (#4372). */
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
-        DeadLinkRig(step = NwSeam.DEFAULT_DRAIN_BOUND * 2, patience = 60.seconds) { favours -> NwPair(favours).also { it.dialAgain() } },
+        DeadLinkRig(setOf(MeshReturn.ON_THE_SAME_SEAM), step = NwSeam.DEFAULT_DRAIN_BOUND * 2, patience = 60.seconds) { favours, _ -> NwPair(favours).also { it.dialAgain() } },
     )
 
     /** Two seams on one radio. `NwLoom` would dial again by itself, so this has the seams alone. */

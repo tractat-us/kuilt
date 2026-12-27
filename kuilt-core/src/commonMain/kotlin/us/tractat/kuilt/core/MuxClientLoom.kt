@@ -140,7 +140,8 @@ import kotlin.time.Duration
  * follow would break its "completes on `Torn`" termination contract, which downstream `onCompletion`
  * cleanup relies on.
  *
- * @param base the underlying transport [Loom] (any fabric — WebSocket, TCP, in-memory).
+ * @param base the underlying transport [Loom] (any fabric — WebSocket, TCP, in-memory). Each resume weaves it again, so it has
+ *   to be one loom that lives as long as this one: a hub client's loom remembers what lets it back in past a dead link.
  * @param baseRendezvous how to weave the single base fabric (host a new session or join one).
  * @param scope a [CoroutineScope] owning the per-generation [NamedMux] collectors. **Required** —
  *   no real-dispatcher default, so tests drive the mux under virtual time.

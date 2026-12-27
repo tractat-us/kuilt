@@ -25,7 +25,7 @@ import us.tractat.kuilt.core.freshPeerId
  *
  * **Pairing:** `KtorClientLoom` ↔ [KtorServerLoom]/[KtorRoomHost] — a 2-peer relay with **no**
  * in-band handshake. It is **not** the client for a [us.tractat.kuilt.core.MuxServerLoom] hub:
- * that hub handshakes every spoke with an in-band `MeshHello` preamble a [WebSocketSeam] never
+ * that hub handshakes every spoke with an in-band greeting that a [WebSocketSeam] never
  * sends, so pointing this loom at one silently never completes admit. Use [KtorMeshClientLoom]
  * (hub-spoke mesh) for a `MuxServerLoom` hub.
  *

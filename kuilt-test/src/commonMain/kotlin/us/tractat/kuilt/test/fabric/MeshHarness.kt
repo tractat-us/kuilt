@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import kotlin.coroutines.ContinuationInterceptor
 
@@ -38,7 +39,7 @@ public suspend fun inMemoryMeshOfSize(n: Int): List<Seam> = coroutineScope {
     (0 until n).map { i ->
         async {
             hubMesh(
-                selfId = peerIds[i],
+                memory = LinkMemory(peerIds[i]),
                 connections = connsByPeer[i],
                 dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
                     "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

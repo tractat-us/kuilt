@@ -143,7 +143,7 @@ class FabricSeamPayloadRefusalTest {
 
         val overTight = ByteArray(ceiling + 1) { 5 }
         mesh.seam.broadcast(overTight)
-        val onTheLooseWire = meshPayloadOf(mesh.loose.incoming.first())
+        val onTheLooseWire = mesh.loose.nextMeshPayload()
 
         assertAll(
             { assertContentEquals(overTight, onTheLooseWire, "the loose link can carry it") },
@@ -167,11 +167,11 @@ class FabricSeamPayloadRefusalTest {
         val (looseMine, looseTheirs) = connectionPair(maxFrameBytes = ceiling * 8, enforcesFrameCeiling = true)
 
         val meshDeferred = async {
-            hubMesh(PeerId("self"), listOf(tightMine, looseMine), dispatcher, random = Random(0))
+            hubMesh(LinkMemory(PeerId("self")), listOf(tightMine, looseMine), dispatcher, random = Random(0))
         }
         val handshakes = listOf(TIGHT to tightTheirs, LOOSE to looseTheirs).mapIndexed { index, (id, conn) ->
             async {
-                conn.send(MeshWire.encodeHello(id, meshNonce(index.toByte())))
+                conn.greetMesh(id, meshNonce(index.toByte()))
                 meshHelloOf(conn.incoming.first())
             }
         }

@@ -25,6 +25,7 @@ import us.tractat.kuilt.conformance.meshDeadLinkPair
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.random.Random
@@ -91,7 +92,7 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
             links[i] += withTimeout(15.seconds) { source.accept() }
             links[j] += WebSocketConnection(client)
         }
-        links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.Default, Random(i)) } }.awaitAll()
+        links.mapIndexed { i, ends -> async { peerMesh(LinkMemory(PeerId("peer-$i")), ends, Dispatchers.Default, Random(i)) } }.awaitAll()
     }.await()
 
     private suspend fun serverPort(): Int = server.engine.resolvedConnectors().first().port
@@ -111,12 +112,10 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
         val PING_PERIOD = 4.seconds
     }
 
-    /** A client of a hub, as `KtorHubLinkLoom` makes one: each time it dials it is a new seam, with the same id. */
-    override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
-        DeadLinkRig(step = 2.seconds, patience = 6.seconds, context = Dispatchers.Default) { favours ->
-            meshDeadLinkPair(favours, MeshReturn.ON_A_NEW_SEAM, drainBound = 100.milliseconds) { sessionPair() }
+    override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
+        DeadLinkRig(MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, context = Dispatchers.Default) { favours, comesBack ->
+            meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) { sessionPair() }
         },
-        reason = "a mesh picks between two links by their nonces alone (#4543)",
     )
 
     /** The client's end and the server's. One at a time, since the server's next session is taken to be this one. */

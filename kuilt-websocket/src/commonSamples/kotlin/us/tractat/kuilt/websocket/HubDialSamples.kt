@@ -26,7 +26,7 @@ internal suspend fun samplePersonaHubDial(store: DeviceKeyStore, personas: Perso
     val proof = checkNotNull(DeviceProof.decode(wire))
     check(proof.subject == work.persona.key.id && proof.persona == work.persona.id)
     check(dial.peerId == KeyedPeerId(work.persona.key.id, "tab-1").peerId)
-    check(dial.sendsPersonaGraph) // the persona's statements go first on the link, before the MeshHello
+    check(dial.sendsPersonaGraph) // the persona's statements go first on the link, before the Hello
 
     // Dialling as the device itself is the same call: its own key, no persona, no first frame.
     actAs = ActAs.Device

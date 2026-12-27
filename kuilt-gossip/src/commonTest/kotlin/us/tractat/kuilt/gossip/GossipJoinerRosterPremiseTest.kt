@@ -1,5 +1,6 @@
 package us.tractat.kuilt.gossip
 
+import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -14,7 +15,9 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
@@ -66,7 +69,7 @@ class GossipJoinerRosterPremiseTest {
     fun overlayOverAnUnjoinedPeerMeshHoldsOnlyItself(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val self = PeerId("joiner")
         val base = peerMesh(
-            selfId = self,
+            memory = LinkMemory(self),
             connections = emptyList(),
             dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]),
         )
@@ -124,8 +127,8 @@ class GossipJoinerRosterPremiseTest {
      * that its joiner **cannot complete a weave** unless a host is there to handshake with it.
      *
      * That is the discriminator the first two tests lack. Over the `peerMesh` base the joiner's
-     * `weave` suspends inside the link handshake waiting for a first frame that never comes, so the
-     * bound expires and this returns `null`. Over the shared-registry base this harness swapped away
+     * `weave` waits inside the greeting for a first frame that never comes, so the greeting's own limit
+     * ends it and the join throws. Over the shared-registry base this harness swapped away
      * from, `weave` would return immediately with the host already in its roster, and the assertion
      * would red — which is what makes a silent revert of the factory impossible while
      * [GossipSeamConformanceTest] still declares [JoinerRosterOrigin.TheJoinPath].
@@ -133,7 +136,7 @@ class GossipJoinerRosterPremiseTest {
      * The second arm is a **control, and it is required**: without it the first arm passes just as
      * well if [gossipLoomPair] were broken outright, or if `join` never returned under any
      * conditions. Same factory, host weaving concurrently — the joiner returns and its roster names
-     * the host, so the `null` above is attributable to the absent host and to nothing else.
+     * the host, so the failure above is attributable to the absent host and to nothing else.
      *
      * The bound is virtual (`runTest`'s scheduler), so the minute costs no wall-clock; `runTest`'s
      * own ceiling stays the shared wedge backstop.
@@ -142,8 +145,8 @@ class GossipJoinerRosterPremiseTest {
     fun theHarnessJoinerCannotWeaveWithoutAHostToHandshakeWith(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val (_, lonelyJoiner) = gossipLoomPair(testScope = this)
-            assertNull(
-                withTimeoutOrNull(1.minutes) { lonelyJoiner.join(InMemoryTag("joiner")) },
+            assertTrue(
+                runCatchingCancellable { lonelyJoiner.join(InMemoryTag("joiner")) }.isFailure,
                 "the harness's joiner must not be able to weave while the host never does — it has " +
                     "nobody to run peerMesh's link handshake with, so it cannot learn a peer. Over " +
                     "the InMemoryLoom base this harness swapped away from (#2605) join() returns at " +
@@ -161,7 +164,7 @@ class GossipJoinerRosterPremiseTest {
                     setOf(joiner.selfId, host.selfId),
                     joiner.peers.value,
                     "control: the SAME factory, with a host weaving concurrently, does complete the " +
-                        "joiner's weave and does grow its roster to name the host — so the null " +
+                        "joiner's weave and does grow its roster to name the host — so the failure " +
                         "above is the absent host, not a broken factory or a join that never returns",
                 )
                 host.close()

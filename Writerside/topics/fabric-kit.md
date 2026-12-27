@@ -80,16 +80,20 @@ production supplies a real link.)
 
 Given one `Connection` to each prospective peer, `meshSeam()` weaves them into a single
 fully-connected N-peer `Seam`. Unlike `identified()` it does **not** need you to
-name the remotes: it exchanges a short preamble on each link to learn the remote
-`PeerId`, and dedups duplicate links from a simultaneous dial by a canonical,
-order-independent nonce both ends agree on — so two peers that dial each other at
-the same moment converge on the same single link with no coordination.
+name the remotes: it greets the far end of each link to learn the remote `PeerId`. Two
+peers that dial each other at the same moment end up on the same single link with no
+coordination.
 
 ```kotlin
-val mesh: Mesh = meshSeam(selfId = me, connections = listOf(connectionToB, connectionToC), dispatcher)
+val memory = LinkMemory(me) // keep it for as long as you dial
+val mesh: Mesh = meshSeam(memory, connections = listOf(connectionToB, connectionToC), dispatcher)
 ```
 
-`meshSeam()` suspends until every handshake completes, then returns a `Mesh` (a
+`LinkMemory` holds this peer's id and how often it has let a peer go. Say your phone's link dies and
+you dial again. The other end may still hold the old link, and that count tells it which one is new. So
+keep the memory in your `Loom`, and do not make one for each dial.
+
+`meshSeam()` suspends until every greeting completes, then returns a `Mesh` (a
 `Seam` plus `addLink`). Each peer's roster includes itself and every reachable
 remote:
 
@@ -111,7 +115,7 @@ subclassing `MeshConformanceSuite`.)
 A peer that errors or disconnects is dropped from `peers` and the mesh keeps
 running — it stays `Woven` until you call `close()`. A peer that dials in *after*
 construction is admitted live with `Mesh.addLink(connection)`, which runs the same
-preamble exchange and dedup before adding it to the roster.
+greeting and dedup before adding it to the roster.
 
 ## Beyond two topologies
 

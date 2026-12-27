@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.MeshWire
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -88,8 +89,8 @@ class DecoratorPayloadBudgetTest {
     fun aChannelViewsRefusalForSizeIsInTheViewsNumbers() = runTest(UnconfinedTestDispatcher()) {
         val (near, far) = connectionPair(maxFrameBytes = BASE_BUDGET)
         // Each waits for the other's handshake.
-        val nearMesh = async { hubMesh(PeerId("near"), listOf(near), UnconfinedTestDispatcher(testScheduler), Random(1)) }
-        val other = hubMesh(PeerId("far"), listOf(far), UnconfinedTestDispatcher(testScheduler), Random(2))
+        val nearMesh = async { hubMesh(LinkMemory(PeerId("near")), listOf(near), UnconfinedTestDispatcher(testScheduler), Random(1)) }
+        val other = hubMesh(LinkMemory(PeerId("far")), listOf(far), UnconfinedTestDispatcher(testScheduler), Random(2))
         val base = nearMesh.await()
         base.peers.first { other.selfId in it }
 
@@ -433,7 +434,7 @@ private suspend fun joinRoom(
 ) {
     val (serverEnd, clientEnd) = connectionPair(maxFrameBytes = frameBytes)
     source.offer(serverEnd)
-    val clientMesh = hubMesh(peerId, listOf(clientEnd), dispatcher, random)
+    val clientMesh = hubMesh(LinkMemory(peerId), listOf(clientEnd), dispatcher, random)
     // The hub admits a connection on its FIRST frame for the room, so one empty frame is what
     // makes this connection a member — and therefore part of the hub's budget fold.
     NamedMux(clientMesh, scope).channel(roomName).broadcast(byteArrayOf())

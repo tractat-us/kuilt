@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.FakeSeam
@@ -100,7 +101,7 @@ class GossipDefaultTopologyTest {
                 ends[j] += atJ
             }
             val bases: List<Mesh> = ends.mapIndexed { i, own ->
-                scope.async { peerMesh(PeerId("device-$i"), own, dispatcher, Random(1_000 * seed + i)) }
+                scope.async { peerMesh(LinkMemory(PeerId("device-$i")), own, dispatcher, Random(1_000 * seed + i)) }
             }.awaitAll()
             val seams = bases.mapIndexed { i, base ->
                 GossipSeam(

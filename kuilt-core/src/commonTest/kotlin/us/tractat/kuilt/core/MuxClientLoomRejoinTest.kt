@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -443,7 +444,7 @@ class MuxClientLoomRejoinTest {
                 }
                 val (hubEnd, clientEnd) = connectionPair()
                 source.offer(hubEnd)
-                hubMesh(rendezvous.selfId ?: ADA, listOf(clientEnd), dispatcher, Random(dials.toLong()))
+                hubMesh(LinkMemory(rendezvous.selfId ?: ADA), listOf(clientEnd), dispatcher, Random(dials.toLong()))
             }
         }
 

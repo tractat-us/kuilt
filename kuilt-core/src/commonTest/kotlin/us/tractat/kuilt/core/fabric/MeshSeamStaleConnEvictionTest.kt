@@ -54,13 +54,13 @@ class MeshSeamStaleConnEvictionTest {
 
         // Build the hub with connA as peer-1's only link. Far-end nonce 0xFF so connB (nonce 0x00)
         // deterministically wins the dedup tiebreak later.
-        val meshDeferred = async { hubMesh(self, listOf(connA), dispatcher, Random(42)) }
+        val meshDeferred = async { hubMesh(LinkMemory(self), listOf(connA), dispatcher, Random(42)) }
         val handshakeA = async { driveFarEnd(theirsA, peer, ByteArray(NONCE_LEN) { 0xFF.toByte() }) }
         val mesh = meshDeferred.await()
         handshakeA.await()
         assertEquals(setOf(self, peer), mesh.peers.value, "precondition: hub sees self + peer over connA")
 
-        // Broadcast snapshots connA under the lock and sends OUTSIDE it — where send #2 parks.
+        // Broadcast snapshots connA under the lock and sends OUTSIDE it — where send #3 parks.
         val payload = byteArrayOf(1, 2, 3)
         val broadcast = launch { mesh.broadcast(payload) }
         sendParked.await() // connA.send(payload) is now parked, mid-broadcast.
@@ -84,7 +84,7 @@ class MeshSeamStaleConnEvictionTest {
         // ...and it must still deliver: a frame from connB's far end reaches incoming, sender == peer.
         val delivered = async { mesh.incoming.first() }
         val liveFrame = byteArrayOf(9, 8, 7)
-        theirsB.send(MeshWire.encodeData(liveFrame))
+        theirsB.send(meshData(liveFrame))
         val swatch = delivered.await()
         assertContentEquals(liveFrame, swatch.toByteArray(), "replacement link must keep delivering frames")
         assertEquals(peer, swatch.sender, "delivered frame must be attributed to the peer")
@@ -92,12 +92,12 @@ class MeshSeamStaleConnEvictionTest {
 
     /** Read the mesh's preamble off [theirs], then reply with [remoteId] + [nonce]. */
     private suspend fun driveFarEnd(theirs: Connection, remoteId: PeerId, nonce: ByteArray) {
-        theirs.incoming.first() // the mesh's MeshHello preamble
-        theirs.send(MeshWire.encodeHello(remoteId, nonce))
+        theirs.incoming.first() // the mesh's Hello
+        theirs.greetMesh(remoteId, nonce)
     }
 
     /**
-     * Delegates send #1 (the mesh handshake preamble) to [delegate], then on send #2 signals
+     * Delegates sends #1 and #2 (the greeting) to [delegate], then on send #3 signals
      * [parked], suspends on [release], and throws — a link whose in-flight send can be pinned
      * open across a concurrent replacement, then failed on demand.
      */
@@ -112,7 +112,7 @@ class MeshSeamStaleConnEvictionTest {
 
         override suspend fun send(frame: ByteArray) {
             sendCount++
-            if (sendCount == 1) {
+            if (sendCount <= 2) {
                 delegate.send(frame)
                 return
             }

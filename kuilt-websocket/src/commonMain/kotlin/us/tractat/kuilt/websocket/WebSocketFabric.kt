@@ -79,11 +79,14 @@ public fun webSocketLoomJoin(
  * Join a hub-spoke **mesh** over one WebSocket, rather than the two-peer relay
  * [webSocketLoomJoin] gives you.
  *
- * Same fabric, different topology: the returned loom's `join` completes an in-band mesh preamble
+ * Same fabric, different topology: the returned loom's `join` completes an in-band greeting
  * with the hub and the resulting [us.tractat.kuilt.core.Seam] sees every other spoke in the room,
  * not just the hub. Pair it with a [us.tractat.kuilt.core.MuxServerLoom] hub — pointing
  * [webSocketLoomJoin] at one instead never completes admit, because a two-peer seam never sends
- * the preamble the hub is waiting for.
+ * the greeting the hub is waiting for.
+ *
+ * **Keep the loom, and call this once.** A new one for each dial may never get back in by dialling alone, since the loom
+ * remembers what tells a new link from a dead one; see [KtorMeshClientLoom].
  *
  * The same argument order, the same deliberate omission of `weaveTimeout`, and the same
  * `httpClient` lifecycle rule as [webSocketLoomJoin]; see its documentation.

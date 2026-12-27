@@ -223,7 +223,7 @@ draw when the pair formed, so its nonce tends to be small. One in the lowest ten
 ### The rest of the hello, for #4546 and #4481
 
 > **Changed 2026-12-27 (#4572):** [`link-layer.md`](link-layer.md) moves the count and the nonce into a second frame, for every
-> mesh, and folds the echo into it. That is accepted and not built. It says why option B's reason for rejection, under *Settled*, no longer holds.
+> mesh, and folds the echo into it. Every other mesh is built that way, and `:kuilt-nw` is still to move. It says why option B's reason for rejection, under *Settled*, no longer holds.
 
 Two more proposals change `NwHello`. With both it would read, in this order:
 

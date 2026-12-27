@@ -119,7 +119,7 @@ consumes and produces** — they line up on the `Connection`↔`Seam` axis:
 |------|-----------|------|
 | `Connection` | — | The point-to-point SPI a transport implements: a duplex, message-framed link between *exactly two* peers. Not a `Seam`. |
 | `identified()` → `LinkSeam` | **Connection → Seam** | One link, both identities known, presented as a 2-peer `Seam` (`broadcast == sendTo(remote)`). |
-| `meshSeam()` → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`; learns each remote id via a mesh preamble (id + per-connection nonce) and dedups duplicate links from a simultaneous dial by a canonical, order-independent link nonce both ends agree on. A deduplicated loser is **drained, not dropped**: it is read until the remote's in-band goodbye, and the surviving link's frames are held behind that tail, so a simultaneous dial costs no frames and no reordering. Admits later joiners via `Mesh.addLink`. |
+| `meshSeam()` → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`; greets each link to learn the remote id. When two links join the same two peers, both ends keep the same one: the later one if either end had let the other go, and otherwise the one with the smaller nonce. A deduplicated loser is **drained, not dropped**: it is read until the remote's in-band goodbye, and the surviving link's frames are held behind that tail, so a simultaneous dial costs no frames and no reordering. A peer that reads slowly stays, and one that has stopped is let go. Admits later joiners via `Mesh.addLink`. |
 | `CompositeLoom` → `CompositeSeam` | **Seams → Seam** | *Transport multiplexer.* Several `Seam`s (plies) for the **same** logical session bonded into one multipath `Seam` (see [Multipath](#multipath-one-peer-several-transports)). |
 | `MuxSeam` | **Seam → Seams** | *Channel splitter (byte-tagged).* One `Seam` fanned into up to 256 byte-tagged logical-channel `Seam` views over a single collection. |
 | `NamedMux` | **Seam → Seams** | *Channel splitter (string-keyed).* Unbounded-namespace sibling of `MuxSeam` — frames carry a UTF-8 name prefix (1–255 bytes) instead of a 1-byte tag. Compose by nesting: a `MuxSeam` tag can carry a whole `NamedMux` subtree. |
@@ -128,8 +128,8 @@ The two that invite the most confusion are **`MeshSeam` and `CompositeSeam`**:
 `MeshSeam` is a **topology builder (`Connection → Seam`)** — it *creates* a `Seam` out of
 raw links; `CompositeSeam` is a **transport multiplexer (`Seam → Seam`)** — it
 *consumes* finished `Seam`s and bonds them. They sit on opposite sides of the
-`Seam` boundary, so they don't fight: `MeshSeam`'s only reserved frame is its
-`Hello` handshake, while `CompositeSeam`'s `PlyFrame` envelope wraps whatever its
+`Seam` boundary, so they don't fight: `MeshSeam`'s only bytes are its
+greeting and one in front of each frame, while `CompositeSeam`'s `PlyFrame` envelope wraps whatever its
 plies already carry. They also don't compose by type today (`meshSeam()` takes
 `List<Connection>`, not `List<Seam>`), so "a mesh whose every link is itself multipath"
 would be a *new* abstraction at the topology layer, not a change to either.
@@ -137,7 +137,7 @@ would be a *new* abstraction at the topology layer, not a change to either.
 ### Who gets in: principals and link admission on the hosted hub
 
 A mesh peer's wire identity is *self-asserted* — whatever `PeerId` it claims in its
-`MeshHello` preamble. On a trusted LAN that is enough; on the open internet the host
+greeting. On a trusted LAN that is enough; on the open internet the host
 usually *knows more* (a login token, a session cookie, a client certificate) and needs
 a way to hold the door with it. The hosted-hub accept path carries that knowledge in
 three steps, each defaulting to today's open behaviour:
@@ -149,10 +149,10 @@ three steps, each defaulting to today's open behaviour:
   connection object itself — never an out-of-band `peer → principal` map that could
   desync.
 - **Verification** — `meshSeam(admission = LinkAdmission { principal, remoteId -> … })`
-  enforces the policy inside `Mesh.addLink`, between the `MeshHello` handshake (the
+  enforces the policy inside `Mesh.addLink`, between the greeting (the
   first moment the claimed id is known) and link publication (the last moment before
   the link can contend in duplicate-link dedup or receive frames). A rejected link is
-  closed and never reaches the dedup tiebreak, so a forged `MeshHello` can never
+  closed and never reaches the dedup tiebreak, so a forged Hello can never
   displace a live peer's link. `hostedOverlay(admission = …)` / `gameHosted(admission = …)`
   thread the same policy from the top. A supplied policy is authoritative for *every*
   link — unattested connections reach it with `principal = null` and it decides.
