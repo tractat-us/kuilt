@@ -12,8 +12,8 @@ import kotlin.test.assertTrue
  * in the tests could be edited by mistake.
  *
  * The floor is not released yet, so for now [floor] is this build, against itself. The first release that sets the floor
- * takes its place, and each later release is added beside it. What a release may change is in
- * `docs/architecture/session.md`, *The version range at admission*.
+ * takes its place, and each later release is added beside it. How, and what a release may change, is in
+ * `docs/architecture/session.md`.
  */
 class ReleasedBuildRoomTest {
     /** The oldest kuilt that this one has to share a room with. */

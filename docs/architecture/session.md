@@ -27,8 +27,9 @@ How the phones agree on a host is in [`host-election-design.md`](../host-electio
    tests, `ResumeReaderTest` and `StuckConsumerReconnectTest`. `StuckReconnectConcurrencyTest` runs the
    second on real threads, with `-Pconcurrency.stress.tests=true`.
 4. **From the floor release on, a newer kuilt and an older one can share a room, whichever hosts.** The room side
-   is built, as [the range](#the-version-range-at-admission). Enforcer, not built: a test that runs
-   [the released build itself](#the-released-build-in-a-room-with-a-newer-one).
+   is built, as [the range](#the-version-range-at-admission). Enforcer: a test,
+   [`ReleasedBuildRoomTest`](#the-released-build-in-a-room-with-a-newer-one). Until the floor is released, it has only the
+   current build to put on both sides.
 
 ## Current design
 
@@ -155,21 +156,36 @@ host knows version 30, so the member sees that something is missing. Nothing rea
 A change that does not fit raises the floor, which is a breaking release and @keddie's call. Enforcer: review. Tests pin what
 an older member does with the third and fourth rows, in `AdmitMessageGoldenVectorTest` and `VersionRangeAdmissionTest`.
 
+### The released build in a room with a newer one
+
+**The test runs the old build itself.** `ReleasedBuildRoomTest`, in `:examples`, starts each member as a process of its
+own, on the kuilt it wants, and they talk over TCP on this machine. Each build hosts in turn. The guest joins, hears a third
+member through the host, loses its link, comes back and leaves. A copy of the old code in the tests could be edited by
+mistake. A released jar cannot.
+
+**One program, compiled once for each kuilt.** `src/roomPeer` is the member, and does what its stdin says. Each kuilt has a
+source set and a classpath of its own, and Gradle resolves the released ones from Maven Central. A child says which
+jar it runs, and the test stops when that is not the one it asked for.
+
+**What runs today.** The floor is not released, so the current build plays both sides. v0.7.9 is from before
+the floor, and each side refuses the other by name. That runs over a link of two, since a mesh of v0.7.9 cannot link to
+one of today.
+
+**What must fail it:** a host that writes a `ReturnKind` its guest does not know. The guest drops the `Welcome` that takes it
+back, and never gets back. The test runs that host too, and passes only when the guest is lost.
+
+**To add a release,** in `examples/build.gradle.kts` give it a version and a source set beside the others, and pass its
+classpath to the test. In the test it gets a `KuiltBuild`. The floor also takes the place of `floor` in
+`ReleasedBuildRoomTest`.
+
 ## Future
 
-### The released build in a room with a newer one
+### The number of the floor
 
 **The floor release sets the number.** The change to the `Challenge` stepped `ProtocolVersion` and raised `MIN_SUPPORTED` to
 the same number, since no older build reads it. The floor release raises it once more, to its own number. That number is
-the floor. Later steps leave it alone.
-
-**The test runs the old build itself.** A JVM test starts the released kuilt from Maven Central in a process of its
-own, and puts it in a room with the current one over TCP on this machine. Each hosts in turn. The guest joins,
-hears a third member through the host, loses its link, comes back and leaves. Until the floor is
-released, the harness runs the current build against itself. Then it runs against the floor, and against each
-release after it. A copy of the old code in the tests could be edited by mistake. A released jar cannot.
-
-- **The rig that must fail it:** a build that adds a value to `ReturnKind`.
+the floor. Later steps leave it alone. The release after it puts the floor's jar in
+[the test](#the-released-build-in-a-room-with-a-newer-one).
 
 ### The floor covers `Quilter` and Raft too
 

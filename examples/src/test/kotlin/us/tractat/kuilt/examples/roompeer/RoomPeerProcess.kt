@@ -19,6 +19,7 @@ internal enum class KuiltBuild(private val property: String, val jarHolds: Strin
     BelowFloor("room.peer.belowFloor", "/kuilt-session-jvm-0.7.9.jar"),
     ;
 
+    // ALLOW-selfSkipGate: the classpath Gradle passes. Without it the test fails, and does not skip.
     val classpath: String get() = checkNotNull(System.getProperty(property)) { "$property is not set: run this through Gradle" }
 }
 
