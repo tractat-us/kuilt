@@ -213,10 +213,10 @@ later. Until a new link is open at both ends, nothing about the old one changes.
   out of a time limit of its own costs that link.
 
 **A `MuxServerLoom` does not choose by rank.** It gives each link a mesh of its own, so two links of one peer never meet in one.
-A room keeps one sender for each id, that of the link it last heard the peer on (`RoomHubSeam`). So a new
+A room writes to one link for each id, the one it last heard the peer on (`RoomHubSeam`). So a new
 link takes over with its first frame, whatever either end has counted. A frame the old link had sent may be read after
-that: it takes the place back only if that link is still alive (#4721). When that link then ends, the room moves the peer to its
-later one, and the peer never leaves (#4739). The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
+that: it takes the place back only if that link is still alive (#4721). When that link then ends, the room
+moves the peer to a link that joined later and is alive, and the peer never leaves (#4739). The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
 the loom say `None` for `REPLACEABLE`, and a client gets back in with or without a memory. The rank decides
 where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client cannot tell which hub it dials, so
 its loom keeps the memory in any case.
