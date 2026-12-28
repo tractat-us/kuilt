@@ -22,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -51,7 +52,7 @@ class MeshReplacedLinkTest {
         rig.old.send(PacedFrame.piece(MeshWire.encodeData(ByteArray(2 * MAX_PIECE_BYTES)), 0, MAX_PIECE_BYTES))
         advanceTimeBy(60.seconds)
         runCurrent()
-        assertEquals(listOf(MeshDisplacement.Outcome.LinkLoss to 10_000L), rig.ended)
+        rig.assertLost(after = 10.seconds)
     }
 
     @Test
@@ -123,15 +124,15 @@ class MeshReplacedLinkTest {
     fun aDeadLinkWithFramesOutIsLetGoAfterTwoSeconds(): TestResult = test {
         val rig = rig(sentBefore = 3, farDrops = 1)
         rig.new.send(meshData(byteArrayOf(1, 2)))
-        advanceTimeBy(1_900.milliseconds)
+        advanceTimeBy(1_000.milliseconds)
         runCurrent()
         val before = rig.got.toList()
-        advanceTimeBy(200.milliseconds)
+        advanceTimeBy(1_100.milliseconds)
         runCurrent()
         assertAll(
             { assertEquals(emptyList(), before, "rig: the new link's frame waits") },
             { assertEquals(listOf(2), rig.got) },
-            { assertEquals(listOf(MeshDisplacement.Outcome.LinkLoss to 2_000L), rig.ended) },
+            { rig.assertLost(after = 2.seconds) },
         )
     }
 
@@ -140,24 +141,24 @@ class MeshReplacedLinkTest {
     fun aSlowLinkThatShowsAReportInTimeIsKept(): TestResult = test {
         val rig = rig(sentBefore = 3, farDrops = 1)
         for (count in 1L..3L) {
-            delay(1_800.milliseconds)
+            delay(1_500.milliseconds)
             rig.old.send(PacedFrame.report(count))
         }
         rig.old.send(meshGoodbye())
         runCurrent()
-        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 5_400L), rig.ended)
+        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 4_500L), rig.ended)
     }
 
     @Test
     fun oneReportGivesALinkItsFullTimeAgain(): TestResult = test {
         val rig = rig(sentBefore = 3, farDrops = 1)
-        delay(1_800.milliseconds)
+        delay(1_500.milliseconds)
         rig.old.send(PacedFrame.report(1))
         delay(9.seconds)
         rig.old.send(PacedFrame.report(3))
         rig.old.send(meshGoodbye())
         runCurrent()
-        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 10_800L), rig.ended)
+        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 10_500L), rig.ended)
     }
 
     @Test
@@ -165,7 +166,7 @@ class MeshReplacedLinkTest {
         val rig = rig(sentBefore = 40, farDrops = 1)
         backgroundScope.launch {
             for (count in 1L..40L) {
-                delay(1_800.milliseconds)
+                delay(1_500.milliseconds)
                 rig.old.send(PacedFrame.report(count))
             }
         }
@@ -177,7 +178,7 @@ class MeshReplacedLinkTest {
     /** Two links are draining when the higher count comes. The older one holds back both of the others. */
     @Test
     fun everyOlderLinkHasTwoSeconds(): TestResult = test {
-        val rig = rig(sentBefore = 3, newNonce = 0x80)
+        val rig = rig(sentBefore = 3, newNonce = 1)
         val newest = join(rig.hub, 0, reports = true, drops = 1)
         newest.send(meshData(byteArrayOf(1, 2)))
         advanceTimeBy(2_100.milliseconds)
@@ -202,7 +203,7 @@ class MeshReplacedLinkTest {
     /** The old link has shown that it is alive, and the next link says nothing new. */
     @Test
     fun theSameCountOnALaterLinkIsNoNewDoubt(): TestResult = test {
-        val rig = rig(sentBefore = 3, farDrops = 1, newNonce = 0x80)
+        val rig = rig(sentBefore = 3, farDrops = 1, newNonce = 1)
         rig.old.send(PacedFrame.report(1))
         runCurrent()
         join(rig.hub, 0, reports = true, drops = 1)
@@ -291,6 +292,18 @@ class MeshReplacedLinkTest {
 
         init {
             scope.backgroundScope.launch { hub.incoming.collect { got += it.payloadSize } }
+        }
+
+        /**
+         * The old link was lost, and nothing else ended. A link's own clock counts the real time that the test takes too ([LinkClock]),
+         * so under virtual time it is up a little early.
+         */
+        fun assertLost(after: Duration) {
+            val (outcome, time) = ended.single()
+            assertAll(
+                { assertEquals(MeshDisplacement.Outcome.LinkLoss, outcome) },
+                { assertTrue(time.milliseconds in after - 1.seconds..after, "it ended after $time ms and not $after") },
+            )
         }
 
         /** The first piece goes at once. */

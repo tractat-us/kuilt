@@ -298,8 +298,7 @@ inside the 30 s. This goes for every older link that is still there.
 **What that can cost.** The count does not say who was let go. If it was somebody else, the old link may be healthy, and it is cut all the same when
 nothing is reported for 2 s. Its far app may be busy for that long, or a piece of 64 KiB may take that long on a slow link. Then the
 frames that were handed over and not reported are lost, one window at most. A frame that was still waiting is not sent either: `sendTo` tells its caller, and
-`broadcast` does not. A count
-for each peer would end this, but it would need a change on the wire.
+`broadcast` does not. A count for each peer would end this, but it would need a change on the wire.
 
 **Our own goodbye does not count in step 1.** A cut loses nothing with it, since the end of the link says the same. If it counted, a dead link
 would hold back its peer's new one for 10 s and not 2 s. That was found while building it.
@@ -406,6 +405,10 @@ it does when full decide whether a healthy link lives.
   hears of progress, and keeps the link.
 - **But not when the app has stopped.** It takes the extra frame only if a frame has gone to the app since the last one, or none was waiting to. So an app
   that has stopped is found out 10 s after the last report, as on any link.
+
+**Which of two replaced links is older.** The two ends have to agree on it, so no clock is asked. On each link both ends said their drop count, and the
+sum of the two decides: the lower one is older. If the sums are equal, neither end had let a peer go in between, so the links were opened at about the same time. Then the one
+with the larger nonce is taken as older. That is the order in which a mesh chooses its live link (`LinkRank`), and the model does the same.
 
 **Whose progress counts: the seam's.** The app may be reading the other members while this one's old link stands still. That
 is no fault of the app, and has one cause. The older link is still open, and its last frame is still on its way, for 30 s at most. Frames that
