@@ -123,6 +123,9 @@ public class TurnSequencer<A>(
         }
     }
 
+    /** STUB, for the failing-test commit: the live tail only. */
+    public fun eventsFrom(fromIndex: Long): Flow<TurnEvent<A>> = events
+
     /**
      * Proposes [action] for replication and suspends until a quorum commits it, drawing the next
      * per-node monotonic serial as the dedup [requestId].
