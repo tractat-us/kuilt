@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package us.tractat.kuilt.raft
 
 import us.tractat.kuilt.raft.internal.ForwardOutcome
@@ -73,6 +75,13 @@ class RaftFrameGoldenVectorTest {
     @Test
     fun theVectorsWriteEveryFieldOfEveryFrame() = assertAll(
         { assertEquals(RaftMessageType.entries.toSet(), full.map { (_, frame) -> frame.messageType }.toSet()) },
+        {
+            assertEquals(
+                ForwardOutcome.serializer().descriptor.getElementDescriptor(1).elementsCount,
+                full.count { (_, frame) -> frame is RaftMessage.ForwardResponse },
+                "one vector for each outcome",
+            )
+        },
         *full.map { (_, frame) ->
             { assertEquals(emptyList(), fieldsLeftOut(RaftMessage.serializer(), frame), "${frame.messageType}") }
         }.toTypedArray(),
