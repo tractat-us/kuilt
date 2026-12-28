@@ -132,7 +132,8 @@ internal val HUB_FEATURES: LinkFeatures = LinkFeatures.of { feature ->
  *
  * The old link may still have frames to read then. They are read, and what they do to the entry depends on that link. One
  * that is alive takes the place back, since a room writes to the link it last heard the peer on. One that is dead
- * ([OutboundSender.lost]) does not (#4721).
+ * ([OutboundSender.lost]) does not (#4721). If a link that took the place back ends later, its [deregister] takes the
+ * member out, though the newer link may still be alive: a room keeps one link for each id. Its next frame brings it back (#4739).
  *
  * ## An id held under one principal
  *
@@ -275,7 +276,7 @@ public class RoomHubSeam internal constructor(
 
     /**
      * The dead links that the loom has not torn down yet: those a send found dead ([letGoIfLost]), and those that spoke
-     * once their member was here on another ([passOverIfLost]). Guarded by [lock]. The loom is still reading each of
+     * once their member was here on another ([deliver]). Guarded by [lock]. The loom is still reading each of
      * them, so its [deregister] is still to come and takes it out. The set empties at [close].
      */
     private val letGo = mutableSetOf<OutboundSender>()
@@ -379,11 +380,18 @@ public class RoomHubSeam internal constructor(
             if (lock.withLock { refusesLocked(connPeerId, principal) }) return
             val introduced = introduce(sender)
             // Asked after the announcement, which waits on the link: the link can die meanwhile, and a dead one can fail it.
-            val passedOver = canRead(sender) && passOverIfLost(connPeerId, sender)
-            if (!introduced && !passedOver) return
+            // Outside [lock], as every answer of a sender's is.
+            val deadButReadable = canRead(sender) && sender.lost
+            if (!introduced && !deadButReadable) return
             val mayDeliver = lock.withLock {
                 if (refusesLocked(connPeerId, principal)) return@withLock false
-                if (passedOver) return@withLock true
+                if (deadButReadable && connPeerId in registered) {
+                    // She is here on another link. This one never registers again: it would take the live link's place,
+                    // and its own teardown would then take her out (#4721).
+                    letGo += sender
+                    return@withLock true
+                }
+                if (!introduced) return@withLock false
                 // The hub can have closed since the line above. Then nothing is registered either.
                 if (roster.update { it + connPeerId } == RosterUpdate.REFUSED) return@withLock false
                 registered[connPeerId] = sender
@@ -514,19 +522,6 @@ public class RoomHubSeam internal constructor(
         // Read outside [lock], as every answer of a sender's is.
         if (!sender.lost) return
         lock.withLock { if (unregisterLocked(connPeerId, sender)) letGo += sender }
-    }
-
-    /**
-     * Whether [sender]'s link is dead and [connPeerId] is here on another. Such a link never registers again: it would take
-     * the live link's place, and its own teardown would then take the member out (#4721).
-     */
-    private fun passOverIfLost(connPeerId: PeerId, sender: OutboundSender): Boolean {
-        // Read outside [lock], as every answer of a sender's is.
-        if (!sender.lost) return false
-        return lock.withLock {
-            val live = registered[connPeerId]
-            (live != null && live !== sender).also { if (it) letGo += sender }
-        }
     }
 
     /** Remove [connPeerId] if [sender] is still its registered link, and say whether it was. Caller holds [lock]. */

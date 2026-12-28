@@ -114,6 +114,25 @@ class HubReadsADeadLinksLastFrameTest {
         }
     }
 
+    /** Somebody else can take the free id while the dead link is told the room's. The late frame is then not theirs. */
+    @Test
+    fun aDeadLinksFrameIsNotCreditedToWhoeverTookTheIdMeanwhile(): TestResult = test {
+        val hub = RoomHubSeam("table", server, RoomAuthorizer.AllowAll)
+        val read = hub.read(this)
+        val next = Link()
+        val old = Link()
+        old.wire = SpokeWire.ReadsRoomIds {
+            old.lost = true
+            hub.hears("mine now", on = next, principal = Principal("mallory"))
+        }
+        hub.hears("late", on = old, principal = Principal("alice"))
+        runCurrent()
+        assertAll(
+            { assertEquals(listOf("mine now"), read) },
+            { assertEquals(mapOf(phone to Principal("mallory")), hub.attestedPrincipals.value) },
+        )
+    }
+
     /** A room with a chosen id never reads a client that cannot read that id, whoever else is here under the same name. */
     @Test
     fun aRefusedOldClientsFrameIsNotReadBecauseItsLinkIsDead(): TestResult = test {
@@ -138,8 +157,8 @@ class HubReadsADeadLinksLastFrameTest {
         override suspend fun send(payload: ByteArray) = Unit
     }
 
-    private suspend fun RoomHubSeam.hears(what: String, on: OutboundSender) =
-        deliver(phone, Swatch(payload = what.encodeToByteArray(), sender = phone), on, principal = null)
+    private suspend fun RoomHubSeam.hears(what: String, on: OutboundSender, principal: Principal? = null) =
+        deliver(phone, Swatch(payload = what.encodeToByteArray(), sender = phone), on, principal)
 
     private suspend fun Seam.say(what: String) = broadcast(what.encodeToByteArray())
 
