@@ -233,7 +233,8 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds) {
  *   concurrent sibling greetings. A rejected link is never published, so it can never contend in
  *   dedup, join [Seam.peers], or land in the [attestedPrincipals] roster.
  * @param drainBound how long a link that another has replaced waits for the far end's goodbye, once nothing is under way
- *   on it. See [DEFAULT_MESH_DRAIN_BOUND].
+ *   on it. It is also how long such a link has to show that it is alive, if the far end has let a peer go since it opened. No
+ *   replaced link is kept for more than 30 s, however large this is. See [DEFAULT_MESH_DRAIN_BOUND].
  * @param orderingHoldCapacity how many frames of a peer's newer link are held while the app has still to read what arrived
  *   on an older one. See [DEFAULT_MESH_ORDERING_HOLD_CAPACITY].
  * @param onDisplacement raised when a displaced link finishes draining, and when a peer's ordering
@@ -275,6 +276,10 @@ public suspend fun meshSeam(
  * spool then closes) — honouring the "`incoming` completes once the seam reaches `Torn`, whether
  * via local close or a remote disconnect" invariant on [Seam.incoming]. Use this for a genuine
  * peer-to-peer session whose life ends when every peer has gone.
+ *
+ * If the last peer left in good order, the seam ends once the app's queue has all that the peer sent. That can be a little after the peer
+ * has gone from [Seam.peers], when a link was replaced shortly before (#4572). [Seam.close] does not wait, and a last peer that is lost ends
+ * the seam at once.
  *
  * Because "was non-empty, now empty" cannot distinguish a drained peer-mesh from a hub that simply
  * lost its one joiner, the role is explicit at construction — it is not inferred. A hub uses
@@ -361,6 +366,9 @@ public suspend fun hubMesh(
  * It starts once nothing is under way there: the far end has read all that was sent to it and is not in the middle of a frame,
  * and the app here has read what arrived. So a slow link is not cut in the middle of a frame, for 30 seconds at most
  * (#4572). A goodbye mostly comes at once, and this is for a link that is dead.
+ *
+ * It has a second use. If the far end has let a peer go since the link opened, the link may well be dead, and it has this long to show a
+ * sign of life. `docs/architecture/nw-send.md` has the rule.
  */
 public val DEFAULT_MESH_DRAIN_BOUND: Duration = 2.seconds
 
