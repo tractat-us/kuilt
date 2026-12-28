@@ -389,8 +389,14 @@ import us.tractat.kuilt.identity.VersionRange
  * the host's own, and a joiner answers only a challenge that repeats what it said. What a later change may be, so that an
  * older member can miss it, is in `docs/architecture/session.md`.
  *
- * No older build reads that `Challenge`, so [MIN_SUPPORTED] moves up to [CURRENT]: a v24 joiner, which names one
+ * No older build reads that `Challenge`, so [MIN_SUPPORTED] moves up to 25: a v24 joiner, which names one
  * version, is refused with [RejectCode.ProtocolMismatch], and a v24 host refuses a v25 joiner the same way.
+ *
+ * ## Version 26 — how a TCP link between two peers opens (#4572)
+ *
+ * Nothing in the handshake above changes, and no link breaks. A `:kuilt-tcp` Hello now offers to pace the link, and where
+ * both ends offer it they go on as a WebRTC link does. An older build does not offer it and gets the link it knows. The
+ * bytes are in `docs/tcp-wire.md`. So [MIN_SUPPORTED] stays, and a v25 and a v26 build let each other in.
  *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
@@ -403,7 +409,7 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 25
+    public const val CURRENT: Int = 26
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
     public const val MIN_SUPPORTED: Int = 25

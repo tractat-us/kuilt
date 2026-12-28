@@ -3,6 +3,7 @@ package us.tractat.kuilt.core.fabric
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -28,7 +29,7 @@ import kotlin.coroutines.CoroutineContext
  * [singleCollection] resolves this by collecting [Connection.incoming] **exactly once** in a
  * pump coroutine that republishes frames through a bounded [Spool]. Every reader
  * — the preamble read via [firstFrame] and the subsequent read loop — draws from that
- * one spool, so the upstream is never collected twice. Both `handshaking` (2-peer)
+ * one spool, so the upstream is never collected twice. Both `greeted` (2-peer)
  * and `meshSeam` (N-peer) wrap each conn with this before reading.
  *
  * **A read error is surfaced, not folded into a clean end (#2898).** When the delegate's
@@ -45,7 +46,7 @@ import kotlin.coroutines.CoroutineContext
 internal fun Connection.singleCollection(
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Connection = SingleCollectionConnection(this, dispatcher, policy)
+): SingleCollectionConnection = SingleCollectionConnection(this, dispatcher, policy)
 
 /**
  * One pump coroutine collects [delegate].incoming exactly once on [dispatcher] and
@@ -53,7 +54,7 @@ internal fun Connection.singleCollection(
  * frame off that spool; [incoming] exposes the remainder from the same spool.
  * No consumer ever collects [delegate].incoming directly.
  */
-private class SingleCollectionConnection(
+internal class SingleCollectionConnection(
     private val delegate: Connection,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy,
@@ -65,8 +66,14 @@ private class SingleCollectionConnection(
     // drained, so a reader that sees the spool complete also sees the failure that ended it.
     private val readFailure = atomic<Throwable?>(null)
 
+    /**
+     * Completes when the link's stream has been read to its end, or this end has closed. A reader that is held up
+     * learns it no other way. It waits for room in the buffer, so frames that do not fit there still hide the end.
+     */
+    val streamEnded: Job
+
     init {
-        scope.launch {
+        streamEnded = scope.launch {
             // A wire close completes the delegate normally; a cut or refused stream throws. Record a
             // throw so `incoming` can re-raise it after the frames that preceded it (#2898). A
             // cancellation — our own close cancels this pump — propagates and records nothing. The

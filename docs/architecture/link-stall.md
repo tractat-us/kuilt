@@ -6,8 +6,8 @@ frozen takes nothing, and the others should carry on without it after a few seco
 a link tells the two apart (#4546).
 
 > **Status: accepted 2026-12-26, partly built.** Every mesh link runs on `PacedConnection`, over TCP and WebSocket, and so
-> does every WebRTC link. There a slow reader stays and a stopped one goes ([`link-layer.md`](link-layer.md)). On `:kuilt-nw`,
-> on Nearby, and between two peers over TCP or WebSocket, a person still sees what *Current design* describes.
+> does every WebRTC link, and a TCP link between two peers that both ask for it. There a slow reader stays and a stopped one goes ([`link-layer.md`](link-layer.md)). On `:kuilt-nw`,
+> on Nearby, and between two peers over WebSocket, a person still sees what *Current design* describes.
 > *Future* is the design to build from. It was accepted, then checked against the code, which found three
 > places where it did not hold, and the answers to those were ruled the same day. All of it is under
 > *Settled*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
@@ -28,7 +28,7 @@ kept to the reader's pace were never cut. The numbers are on #4546. No real netw
 These are the accepted design's. None has an enforcer yet: each names the one it would get, under *Future*.
 
 1. **A peer whose end keeps taking frames is never let go for being slow.** Enforcer: the conformance test
-   `aMemberThatReadsSlowlyIsKept`, and the model.
+   `aMemberThatReadsSlowlyIsKept`, and the model. Between two peers it is built: `SeamConformanceSuite.slowReadersAreKept`.
 2. **A peer that has stopped is let go within `stallBound` of the first frame it does not take.** Enforcer:
    `aMemberThatStopsReading`, which exists, and the model. One exception: on a link that is told about its path,
    the clock stands while the path is out, and one outage ends the link after its own limit, 30 s.
@@ -37,8 +37,8 @@ These are the accepted design's. None has an enforcer yet: each names the one it
    nobody takes. Enforcer: a type, `PacedConnection`, which owns the loop.
 5. **Every link of a mesh is paced. A link between two peers, over TCP or WebSocket, is paced when both
    Hellos carry the flag.** Enforcer: a type. `MeshSeam` takes a `PacedConnection` and nothing else.
-   `handshaking` wraps its link when both Hellos carry the flag, and is the only way a fabric in this
-   repository reaches `identified`.
+   The shared greeting puts pacing on a link when both Hellos carry the flag, and `LinkSeam` takes only what that
+   greeting made.
 6. **A frame of any size is cut into pieces before it is sent, and a report can go between two of them**
   . So no link is judged by how long one frame takes. Enforcer: the same type, which owns the
    only writer, and the conformance test `aLargeFrameOnASlowPathKeepsEverybody` (#4562), in both suites.
@@ -322,8 +322,8 @@ that pump's order at the end of a link: the frames already taken first, then the
 | Fabric | How it gets the rule | What it gains |
 |---|---|---|
 | a mesh, over TCP or WebSocket | `PacedConnection`, through `meshSeam` | A slow reader is kept. Over WebSocket, at most one window waits in Ktor's queue, and a stopped peer goes in 10 s, with or without a ping. |
-| TCP between two peers (`TcpLoom`) | `PacedConnection`, through `handshaking`, when both Hellos ask | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as today. |
-| WebSocket between two peers (`WebSocketSeam`) | the same `Hello` as TCP and the same flag, through `handshaking` (#4565) | The same as TCP. A frozen peer's messages no longer pile up (#4509). Older kuilt builds, and clients that are not kuilt, can no longer open this link. |
+| TCP between two peers (`TcpLoom`) | `PacedConnection`, through `greeted`, when both Hellos ask. Built. | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as before. |
+| WebSocket between two peers (`WebSocketSeam`) | the same `Hello` as TCP and the same flag, through `greeted` (#4565) | The same as TCP. A frozen peer's messages no longer pile up (#4509). Older kuilt builds, and clients that are not kuilt, can no longer open this link. |
 | `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. See below for what else it needs. |
 | `:kuilt-webrtc` | `PacedConnection`, through `greeted`. Built. | A slow reader is kept, and a stopped one goes in 10 s. The browser itself never holds a send back. |
 | `:kuilt-nearby` | not in the first build | It is a seam straight over its SDK, and moves onto `Connection` first ([`link-layer.md`](link-layer.md)). |
@@ -434,7 +434,7 @@ not built:
 - a mesh built from three links, one of whose far ends opens late: the other two are read meanwhile,
   and neither is let go.
 
-This also settles two smaller things. `handshaking` reads the Hello with `first()`, which ends the
+This also settles two smaller things. The greeting reads the Hello with `firstOrNull()`, which ends the
 collection: the Hello is not paced, so nothing has to be counted there. And the Hello of
 `docs/tcp-wire.md` stays exactly `9 + idLen` bytes, since the window travels in `Open`.
 
@@ -516,28 +516,28 @@ come and its `Data` has not.
 first frame of an older build is no `Hello`, and each refuses the other there,
 and neither lists the other in `peers`: a join times out, as between protocols 20 and 21.
 
-**A TCP link between two peers keeps wire version 1**. [`docs/tcp-wire.md`](../tcp-wire.md)
-has been in releases since v0.7.4, and lets a program in any language join. It says how a later build adds
+**A TCP link between two peers keeps wire version 1**. This part is built, and [`docs/tcp-wire.md`](../tcp-wire.md) now
+says all of it. That page has been in releases since v0.7.4, and lets a program in any language join. It says how a later build adds
 something optional: a flag bit in the Hello, on only when both Hellos carry it. So:
 
-- The Hello gains flag `0x0001`, "paced". Its bytes are otherwise the same, and still `9 + idLen` long.
+- The Hello has flag `0x0001`, "paced". Its bytes are otherwise the same, and still `9 + idLen` long.
 - When both Hellos carry it, each end sends `Open` next, and the link is paced as above.
-- When either does not, the link is as it is today: each body is one message, and there is no stall
-  rule. A version 1 end ignores the flag and sends none, which the code does today.
-- Version 1's vectors do not change. The paced frames get a section of their own in that page, with
+- When either does not, the link is as it was: each body is one message, and there is no stall
+  rule. A version 1 end ignores the flag and sends none.
+- Version 1's vectors did not change. The paced frames have a section of their own in that page, and
   vectors of their own.
 
-Three places in `docs/tcp-wire.md` need care, and step 3 edits them.
+Three places in `docs/tcp-wire.md` needed care.
 
-- **Section 3 lets a peer send data straight after its own Hello.** An end that sets the flag must not.
+- **Section 3 let a peer send data straight after its own Hello.** An end that sets the flag must not.
   It reads the far Hello first. If that has the flag, it sends `Open` and waits for the far one. If it
   has not, it sends data as before.
-- **Section 2 says that a v1 sender MUST send `0000`,** and the `hello` and `handshake` vectors pin those
+- **Section 2 said that a v1 sender MUST send `0000`,** and the `hello` and `handshake` vectors pin those
   bytes. They stay, and stay true of an end that asks for nothing: `Hello.encode` with no flag writes
-  them, and `TcpWireVectorsTest` goes on checking exactly that. The sentence becomes "a sender that asks
-  for no capability sends `0000`". Section 7 already says that additions come as flag bits and not as a
+  them, and `TcpWireVectorsTest` goes on checking exactly that. The sentence is now "a sender that asks
+  for none sends `0000`". Section 7 already said that additions come as flag bits and not as a
   new version. New vectors beside the old ones cover the flagged Hello, the paced handshake, each paced
-  frame, and a stream cut off between two pieces. A kuilt that asks for pacing then writes the new
+  frame, and a stream cut off between two pieces. A kuilt that asks for pacing writes the new
   Hello's bytes and not the old one's, which is what a flag is.
 - **Section 5 calls an end of stream between two frames a clean close.** On a paced link, one that falls
   after a `More` and before its `Data` is a cut-off stream, as above.
@@ -596,18 +596,15 @@ A client therefore waits for the server's Hello until the server's app weaves. T
 as soon as the socket is up. A server whose app does not weave within the limit turns the client away,
 where today the client would hold a link that nobody reads.
 
-*A peer that sends no Hello.* It is refused by a time limit, on WebSocket and on TCP. Today `handshaking`
-waits for the first frame with no limit of its own, so a peer that connects to a `TcpLoom` and says
-nothing holds that `weave` until its caller gives up. Step 3 gives `handshaking` a `helloBound`, by
-default the same 10 s. When it passes with no Hello, or with no `Open` after a flagged one, the link is
-closed and `HelloAbsentException` is thrown, which is what the end of a stream before any Hello throws
-today. A first frame that is not a Hello is refused by name already, as bad magic.
+*A peer that sends no Hello.* It is refused by a time limit, on WebSocket and on TCP. On TCP that is built: the
+greeting's own 10 s. When it passes with no Hello, `HelloAbsentException` is thrown, and with no `Open` after a
+flagged one, `LinkNotOpenedException`. Before, a peer that connected to a `TcpLoom` and said
+nothing held that `weave` until its caller gave up. A first frame that is not a Hello is refused by name, as bad magic.
 
-*What stays unpaced.* After this step no fabric in this repository calls `identified` except through
-`handshaking`. A link is unpaced only when the far Hello lacks the flag: a program written against
-version 1 of `docs/tcp-wire.md`. `identified` itself stays public and unpaced, for tests
-(`connectionPair`) and for a fabric outside this repository that calls it directly.
-`docs/extending-fabrics.md` sends such a fabric through `handshaking`.
+*What stays unpaced.* After step 4 no fabric in this repository calls `identified`. A link is unpaced only
+when the far Hello lacks the flag: an older kuilt, or a program that asks for nothing. `identified` itself stays public and unpaced, for tests
+(`connectionPair`) and for a fabric outside this repository that calls it directly, and so does `handshaking`, which offers no
+feature. `docs/extending-fabrics.md` sends such a fabric through `greeted`.
 
 **On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window. `Report` is frame
 type `0x04`, which #4372 left free for it, with the same count. `More` is frame type `0x06`, and a data
@@ -677,7 +674,8 @@ for ever.
 > 2b to 5 below, the version byte in `Open`, and the first item under *Open*. Do not build those from this page.
 
 Each step is one PR. Steps 1 to 2b are built, 2b with `ProtocolVersion` 23 and without a `MESH_WIRE_VERSION`: a mesh link has
-the shared greeting. WebRTC came onto it next, with `ProtocolVersion` 24. 25 is the version range of a room's `Hello`. `aMemberThatReadsSlowlyIsKept` is one test of the mesh in `:kuilt-core`, and no case of the suite yet.
+the shared greeting. WebRTC came onto it next, with `ProtocolVersion` 24. 25 is the version range of a room's `Hello`. Step 3 is built, with `ProtocolVersion` 26, through `greeted`, and not as the table has it: `handshaking` offers
+no feature. `aMemberThatReadsSlowlyIsKept` is one test of the mesh in `:kuilt-core`, and no case of the suite yet.
 
 | Step | What | Wire |
 |---|---|---|
@@ -698,7 +696,7 @@ to say. WebRTC and Nearby are not in this list: `link-layer.md` has their steps.
 
 | Issue | Effect |
 |---|---|
-| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done, over TCP and over WebSocket, when both ends carry the flag. WebRTC is done. Nearby stays open. |
+| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done over TCP, when both ends carry the flag, and will be over WebSocket. WebRTC is done. Nearby stays open. |
 | #4509, WebSocket frames pile up | Done: at most one window waits for a peer, in a mesh and between two peers (#4565). |
 | #4513, `InMemoryLoom` | No change. |
 | #4540, the composite's limit in bytes | The case that held it back goes away on paced plies. A path that stalls with one frame on it is ended 10 s after that frame was sent, since the frame is never reported. So the 8 MiB limit is reached only by a sender that is truly that far ahead. One link can lead another by a queue and a window, 4 MiB and 256 KiB, before its caller waits. 8 MiB covers that. |
@@ -710,10 +708,11 @@ rig. One member takes a frame every twentieth of `StallRig.patience` and never s
 broadcasts 1 KiB frames as fast as the seam takes them, until a broadcast has had to wait, and then for
 three times `patience` more. The slow member must still be in `peers`, and must have heard every frame it
 was sent, in order. A second case floods in both directions, and neither member may be let go.
-`SeamConformanceSuite` gets the same cases for a seam of two. `aMemberThatStopsReading` gains a case in
+`SeamConformanceSuite` has the same cases for a seam of two: `slowReadersAreKept`, `aStoppedJoinerIsLetGo`, `aStoppedHostIsLetGo` and
+`framesCrossOnceInOrderWhoeverHasAFeature`. `aMemberThatStopsReading` gains a case in
 which the app has stopped collecting, and the peer must still leave `peers`.
 
-**The large frame has a test of its own, for anyone who writes a transport** (#4562):
+**The large frame has a test of its own, for anyone who writes a transport** (#4562), and it is not built:
 `aLargeFrameOnASlowPathKeepsEverybody`, in both suites. One member sends a frame that takes three times
 `patience` to cross, while the far end sends small ones. Nobody leaves `peers`, and every frame arrives
 once, whole and in order. A second case sends a large frame each way. The model says what the test must
@@ -767,8 +766,7 @@ with no limit of its own, and decides on `buildMesh`'s links in turn; that `endD
 goodbye; that `:kuilt-nw` left frame type `0x04` free.
 
 Read for the WebSocket link between two peers, and not run: where `KtorClientLoom` and `KtorServerLoom`
-get their ids; that only those two build a `WebSocketSeam`; that `handshaking` waits for a Hello with no
-limit of its own. Splitting the server's handshake between its handler and its weave is a design from
+get their ids; that only those two build a `WebSocketSeam`. Splitting the server's handshake between its handler and its weave is a design from
 that reading. Nothing was tried on any engine.
 
 Read for the second link to one peer, and not run: `addLink`, `admitOrReject`, `startDrain`, the read

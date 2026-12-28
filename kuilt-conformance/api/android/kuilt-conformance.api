@@ -564,6 +564,14 @@ public final class us/tractat/kuilt/conformance/ObligationDeclaration$Proven : u
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/conformance/PacedRig {
+	public fun <init> ()V
+	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getStallBound-UwyO8pc ()J
+}
+
 public abstract interface class us/tractat/kuilt/conformance/PassPlanter {
 	public abstract fun plant-FWQZRWY (Lus/tractat/kuilt/identity/AdmissionProof;Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -1135,6 +1143,8 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun aCloseDoesNotWaitForAHeldSend ()V
 	public final fun aCloseEndsAPendingFlushWithFailed ()V
 	public final fun aHeldSendTimesOutAndIsNotDropped ()V
+	public final fun aStoppedHostIsLetGo ()V
+	public final fun aStoppedJoinerIsLetGo ()V
 	public fun blankPeerIdDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun blankPeerIdDeclarationIsHonest ()V
 	public final fun blankRemoteIdIsRejected ()V
@@ -1154,6 +1164,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun flushFixture ()Lus/tractat/kuilt/conformance/FlushFixture;
 	public final fun flushOnATornSeamReportsFailed ()V
 	public final fun flushWaitsForAHeldSend ()V
+	public final fun framesCrossOnceInOrderWhoeverHasAFeature ()V
 	public final fun hostBurstSurvivesFlushThenClose ()V
 	public final fun hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix ()V
 	public final fun hostStateIsWovenEvenAlone ()V
@@ -1180,6 +1191,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public abstract fun newLoomPair ()Lkotlin/Pair;
 	public fun newLoomPair (Lkotlinx/coroutines/test/TestScope;)Lkotlin/Pair;
 	public final fun overBudgetAddressedSendIsRefusedNotLeaked ()V
+	public fun pacedRig ()Lus/tractat/kuilt/conformance/PacedRig;
 	public fun payloadBudgetGap ()Ljava/lang/String;
 	public final fun payloadBudgetObligationIsTrackedWhenUnpublished ()V
 	public final fun payloadOfExactlyTheBudgetIsCarried ()V
@@ -1195,6 +1207,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun sendToDeliversToNamedPeer ()V
 	public final fun sendToSelfIsRefused ()V
 	public final fun sendWhileWeavingDoesNotThrow ()V
+	public final fun slowReadersAreKept ()V
 	public final fun stateIsWovenAfterConnect ()V
 	public final fun stateStaysTornAfterClose ()V
 	public final fun survivorStopsAdvertisingADepartedPeer ()V

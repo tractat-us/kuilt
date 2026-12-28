@@ -3,7 +3,7 @@ package us.tractat.kuilt.core.fabric
 import us.tractat.kuilt.core.PeerId
 
 /**
- * The one-shot identity preamble: the body of the first frame on a [handshaking] link.
+ * The one-shot identity preamble: the body of the first frame on a [greeted] link, and on every link of a mesh.
  *
  * ## Wire layout (v1)
  *

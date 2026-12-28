@@ -11,7 +11,7 @@ Two tracks are presented side by side:
 |---|---|---|
 | Transport surface | already delivers whole messages | exposes a byte stream (`Source`/`Sink`) |
 | Framing | none required | `framed()` — 4-byte length prefix |
-| Pump needed? | **No** | **No** — `handshaking()`/`meshSeam()` wrap the cold connection internally |
+| Pump needed? | **No** | **No** — `greeted()`/`meshSeam()` wrap the cold connection internally |
 | Reference | *(hypothetical in-process fabric)* | `:kuilt-tcp` — cite every line |
 
 ## The SPI: `Connection`
@@ -133,11 +133,12 @@ return greeted(
 - **`send` need not wait for the far end.** The far end counts what it has taken, and a sender is held to a window of
   256 KiB ahead of that. `incoming` must not lose a frame, though: a lost one is counted against the link.
 
-`:kuilt-webrtc` is the example to read: a `Connection`, a `Loom`, and no lifecycle of its own.
+`:kuilt-webrtc` and `:kuilt-tcp` are the examples to read: a `Connection`, a `Loom`, and no lifecycle of their own.
 
-**In-band identity, for a far end that speaks `Hello` and nothing after it** — use `handshaking()`. That is what
-`:kuilt-tcp` speaks today, and any program written against [`tcp-wire.md`](tcp-wire.md). It sends a `Hello` preamble as
-the first frame and reads the peer's preamble:
+**A far end that speaks `Hello` and nothing after it** — `greeted()` serves that too. A program written against
+[`tcp-wire.md`](tcp-wire.md) that sets no flag is one, and so is an older kuilt. Nothing is agreed then, and the link
+carries your frames and no more. Only an end that must not *offer* a feature, such as a test's old peer, needs
+`handshaking()`:
 
 <!-- verbatim from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/Handshaking.kt#handshaking -->
 ```kotlin
@@ -146,34 +147,19 @@ public suspend fun handshaking(
     selfId: PeerId,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Seam {
-    val single = conn.singleCollection(dispatcher)
-    try {
-        single.send(Hello.encode(selfId))
-        val remoteId = Hello.decode(single.incoming.firstOrNull() ?: throw HelloAbsentException())
-        // Self-connection guard (#1488): a peer that dials its own advertised endpoint handshakes a
-        // preamble claiming its own id. A 2-peer seam whose "remote" is itself would echo its own frames;
-        // refuse it fast rather than weave a degenerate self-seam. Mirrors the mesh/NwSeam self-drop.
-        if (remoteId == selfId) throw HelloSelfConnectionException(selfId)
-        return identified(single, selfId, remoteId, dispatcher, policy)
-    } catch (failure: Throwable) {
-        // …
-        throw failure
-    }
-}
+): Seam = greeted(conn, selfId, dispatcher, roles = emptySet(), policy, LinkSettings().without(Paced))
 ```
 
-Every exit that does not return a seam closes the connection first, so a refused hello
+Every exit that does not return a seam cuts the connection first, so a refused hello
 never leaves either end holding a half-open link.
 
 All three take a `policy: DeliveryPolicy` that bounds the woven seam's inbox — capacity and
 overflow strategy. It defaults to `DeliveryPolicy.Reliable` (bounded, backpressured,
 lossless); pass `DeliveryPolicy.Lossy` for a radio-like fabric where a stale frame is
 worth less than the memory it occupies. Expose it on your `Loom` factory so a consumer
-can choose — `handshaking()` used to drop it, which is why `:kuilt-tcp` shipped without
-the knob until #2323.
+can choose.
 
-`Hello` is one frame, one round trip. Its body opens with a magic and a version, so a
+`Hello` is one frame each way. Its body opens with a magic and a version, so a
 peer that is not kuilt, or speaks a different layout, is refused by name instead of
 being misread as an identity:
 
@@ -181,7 +167,7 @@ being misread as an identity:
 |---|---|
 | 4 | magic `0x6B 0x75 0x69 0x6C` (ASCII `kuil`) |
 | 1 | version, `u8`, `0x01` |
-| 2 | flags, `u16` big-endian: v1 sends `0x0000`, and a receiver ignores every bit |
+| 2 | flags, `u16` big-endian: a bit for each feature the sender offers. A receiver ignores a bit it does not know |
 | 2 | `idLen`, `u16` big-endian, 1 to 65535 |
 | `idLen` | the `PeerId`, UTF-8 |
 
@@ -189,8 +175,7 @@ being misread as an identity:
 the layout with a named `HelloFormatException` subclass: a wrong magic, an unsupported
 version, a body shorter than the header, a length mismatch, an empty id, or invalid UTF-8.
 A link that closes before any hello is `HelloAbsentException`, and a remote claiming your
-own id is `HelloSelfConnectionException`. The two ends of a `handshaking()` link must both
-speak this layout. Before v1 the preamble was the bare UTF-8 id, and a peer still sending
+own id is `HelloSelfConnectionException`. Both ends must speak this layout. Before v1 the preamble was the bare UTF-8 id, and a peer still sending
 that is refused as `HelloBadMagicException`.
 
 ### Step 3 — write a `Loom`
@@ -203,14 +188,20 @@ whether it can be tried here, and what it promises:
 class MyRpcLoom(private val selfId: PeerId, private val dispatcher: CoroutineContext) : Loom {
     override fun capability(): TransportCapability =
         TransportCapability(
-            roles = setOf(TransportRole.Data),
+            roles = ROLES,
             availability = FabricAvailability.Unknown("nobody has checked for a network"),
             // Say yes only where every seam you weave will. A no carries its reason.
             encrypted = Claim.No("my RPC runs in the clear"),
             confirmsFlush = Claim.No("my RPC does not say when its queue is empty"),
             watchesPath = Claim.No("my RPC is not told when the network goes"),
             reach = Reach.DIRECT,
-            features = LinkFeatures.none("my fabric opens its own links"),
+            // `greeted` offers Paced on every link of mine. A session of two has no second link to replace the first.
+            features = LinkFeatures.of { feature ->
+                when (feature) {
+                    Paced -> FeatureSupport.Shared
+                    Replaceable -> FeatureSupport.None("a session of two has one link")
+                }
+            },
         )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {
@@ -218,8 +209,12 @@ class MyRpcLoom(private val selfId: PeerId, private val dispatcher: CoroutineCon
             is Rendezvous.New      -> MyRpcServer.accept()       // host role
             is Rendezvous.Existing -> MyRpcClient.connect(rendezvous.tag as MyRpcAddress)
         }
-        // Connection is already hot — go straight to handshaking, as the id the rendezvous chose.
-        return handshaking(MyRpcConnection(session), rendezvous.selfId ?: selfId, dispatcher)
+        // As the id the rendezvous chose.
+        return greeted(MyRpcConnection(session), rendezvous.selfId ?: selfId, dispatcher, ROLES)
+    }
+
+    private companion object {
+        val ROLES = setOf(TransportRole.Data)
     }
 }
 ```
@@ -267,30 +262,20 @@ the Ktor IO adapters or the plain `InputStream`/`OutputStream` adapters.
 
 `framed()` returns a *cold* `Connection`: its `incoming` flow drives blocking reads
 from the underlying source and **must be collected exactly once**. But
-`handshaking()` (and `meshSeam()`) reads `incoming` *twice* in sequence:
+`greeted()` (and `meshSeam()`) reads `incoming` more than once in sequence:
 
-1. the first frame is read as the identity preamble (one collection).
-2. the inner seam's read loop installs a second collection.
+1. the first frame is read as the far end's `Hello`, and the next as its `Open` (a collection each).
+2. the inner seam's read loop installs another collection.
 
 Earlier versions of this kit asked every stream fabric to pump the cold flow
-itself before handing it on. That step is now **gone** — `handshaking()` and
+itself before handing it on. That step is now **gone** — `greeted()` and
 `meshSeam()` wrap the connection internally with a private `singleCollection` adapter:
 one pump coroutine collects `incoming` exactly once and re-publishes frames
-through a bounded `Spool`, so the preamble read and the read loop draw from
+through a bounded `Spool`, so the greeting and the read loop draw from
 that single re-collectable stream. The transport just hands its raw `framed()`
 `Connection` straight in.
 
-<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/Handshaking.kt#handshaking -->
-```kotlin
-public suspend fun handshaking(
-    conn: Connection,                  // a cold framed() Connection is fine — wrapped internally
-    selfId: PeerId,
-    dispatcher: CoroutineContext,
-    policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Seam
-```
-
-The rule: **a stream fabric hands `framed()` directly to `handshaking()`/
+The rule: **a stream fabric hands `framed()` directly to `greeted()`/
 `meshSeam()` — no pump of its own.** Message-based fabrics (Track A) already
 deliver frames through a hot channel; they too pass straight in. The internal
 wrap also keeps blocking reads off the seam's scheduling dispatcher when the
@@ -348,7 +333,7 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
 
 Bridge Ktor channels to `Source`/`Sink`, add length-prefix framing, and keep blocking
 work off the caller's thread: reads with `flowOn`, writes with a `launch`. The cold,
-single-collection `Connection` goes straight to `handshaking()` — no pump. `close()` adds
+single-collection `Connection` goes straight to `greeted()` — no pump. `close()` adds
 socket teardown. `abort()` cuts the link without waiting for the peer to read.
 
 For the proprietary-socket case — a plain `java.net.Socket` with no Ktor —
@@ -363,7 +348,7 @@ private fun rpcConnection(socket: Socket): Connection =
     )
 ```
 
-`framed()` straight to `handshaking()` — the proprietary and Ktor adapters are
+`framed()` straight to `greeted()` — the proprietary and Ktor adapters are
 structurally identical. Swap in whatever `InputStream`/`OutputStream` your RPC
 exposes.
 
@@ -410,12 +395,13 @@ override suspend fun weave(rendezvous: Rendezvous): Seam {
             aSocket(selector).tcp().connect(address.host, address.port)
         }
     }
-    return handshaking(tcpConnection(socket, ioDispatcher), rendezvous.selfId ?: selfId, seamDispatcher, policy)
+    return open(tcpConnection(socket, ioDispatcher), rendezvous.selfId ?: selfId)
 }
 ```
 
-Guard against virtual time, dial-or-accept, build the `Connection`, hand to
-`handshaking`. That is the complete transport-specific code.
+Guard against virtual time, dial-or-accept, build the `Connection`, and `open` it. `open` is
+a call to `greeted` on the IO dispatcher, since the greeting's time limit runs on its caller's clock. If the caller is cancelled
+just as the seam comes back, `open` closes the seam, which nobody else could. That is the complete transport-specific code.
 
 ---
 
@@ -423,11 +409,11 @@ Guard against virtual time, dial-or-accept, build the `Connection`, hand to
 
 ### 1. The cold-`Connection` double-collection trap (handled for you)
 
-Covered in Step 2 above. `handshaking()` (and `meshSeam()`) collects `incoming`
-twice — preamble read, then the inner read loop. A `framed()` `Connection` is cold and
+Covered in Step 2 above. `greeted()` (and `meshSeam()`) collects `incoming`
+more than once — for the greeting, then in the inner read loop. A `framed()` `Connection` is cold and
 single-collection, so a *direct* double-collect would hang.
 
-You no longer guard against this yourself: `handshaking()`/`meshSeam()` wrap the
+You no longer guard against this yourself: `greeted()`/`meshSeam()` wrap the
 connection with an internal `singleCollection` adapter, so handing your raw `framed()`
 `Connection` straight in is correct. A message-based (hot-channel) `Connection` is also safe
 to pass directly.
@@ -443,9 +429,8 @@ frame-delimited.
 
 - **`greeted(conn, selfId, dispatcher, roles, policy, settings)`** — negotiate over the wire, features
   included. Use this for a new fabric.
-- **`handshaking(conn, selfId, dispatcher, policy)`** — negotiate over the wire, ids only. Sends
-  a `Hello` preamble as the first frame; suspends until the peer's preamble
-  arrives. Use when peer IDs are not known before the connection.
+- **`handshaking(conn, selfId, dispatcher, policy)`** — `greeted` with every feature off: ids only.
+  Use it to play an older end in a test.
 - **`identified(conn, selfId, remoteId, dispatcher, policy)`** — skip the handshake.
   Both identities are known (e.g. from TLS certificates, a session token, a
   shared discovery layer). The resulting `LinkSeam` is immediately usable.
@@ -508,9 +493,12 @@ single-collection ordering, and close idempotency. It does not test whether
 
 `:kuilt-tcp`'s conformance test is the copy-paste template:
 
-<!-- verbatim from kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/TcpConformanceTest.kt#TcpConformanceTest -->
+<!-- verbatim from kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/TcpConformanceTest.kt#TcpConformance -->
 ```kotlin
-class TcpConformanceTest : SeamConformanceSuite() {
+abstract class TcpConformance(
+    private val hostSettings: LinkSettings,
+    private val joinerSettings: LinkSettings,
+) : SeamConformanceSuite() {
 
     // …
 
@@ -533,10 +521,10 @@ class TcpConformanceTest : SeamConformanceSuite() {
 
     override fun newLoomPair(): Pair<Loom, Loom> {
         // …
-        val hostLoom = TcpLoom.host(serverSocket, PeerId("tcp-host"), selector)
-        val joinerLoom = TcpLoom.join(PeerId("tcp-joiner"), selector)
-        return hostLoom to joinerLoom
+        return loom(PeerId("tcp-host"), hostSettings, serverSocket) to loom(PeerId("tcp-joiner"), joinerSettings, serverSocket = null)
     }
+    // …
+    override fun pacedRig(): PacedRig = PacedRig(STALL_BOUND, Dispatchers.IO)
 
     override fun joinTag(): Tag = TcpAddress(host = "127.0.0.1", port = port)
     // …
@@ -545,6 +533,11 @@ class TcpConformanceTest : SeamConformanceSuite() {
 
 Key points:
 
+- **Run it three times: with `Paced` at both ends, at the host only, and at the joiner only.** An app updates one device
+  before the other, so your fabric meets all three. `loom(…)` here calls the same constructor as your factory does, with the
+  `LinkSettings` it is given. `LinkSettings.without` and `withStallBound` are for tests, and take a `CoreInternalApi` opt-in.
+  Where both looms say `Paced`, the suite also checks that a slow reader is kept and that a stopped one goes. Each stopped
+  case waits out the stall limit, so `pacedRig()` says what you shortened it to.
 - **Bind port 0; never probe one.** `bind("127.0.0.1", 0)` lets the kernel pick, and
   the port is then read back off the socket you already hold. The tempting
   alternative — probe a free port with a throwaway `ServerSocket(0).use { it.localPort }`
@@ -653,7 +646,7 @@ fun aProprietarySocketRpcBecomesAKuiltSeam() = runBlocking {
         ServerSocket(0).use { server ->
             withTimeout(10.seconds) {
                 coroutineScope {
-                    // Weave both ends concurrently: handshaking exchanges Hello preambles
+                    // Weave both ends concurrently: greeted exchanges Hellos
                     // in-band, so each side's weave suspends until the other has begun.
                     val hostDeferred = async { weaveSeam(server.accept(), PeerId("rpc-host")) }
                     val client = weaveSeam(
@@ -677,13 +670,13 @@ fun aProprietarySocketRpcBecomesAKuiltSeam() = runBlocking {
 ```
 
 The `weaveSeam` helper is the complete transport bridge from Step 3 and Step 4
-of Track B — `framed()` + `handshaking()` (which wraps the cold connection internally) —
+of Track B — `framed()` + `greeted()` (which wraps the cold connection internally) —
 all in:
 
 <!-- verbatim from kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/ProprietaryRpcExampleTest.kt#weaveSeam -->
 ```kotlin
 private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
-    handshaking(rpcConnection(socket), selfId, Dispatchers.IO)
+    greeted(rpcConnection(socket), selfId, Dispatchers.IO, roles = setOf(TransportRole.Data))
 ```
 
 ---
@@ -810,7 +803,7 @@ focused files:
 |------|-------|--------------|
 | `TcpConnection.kt` | ~15 | Bridge socket channels → `Source`/`Sink` → `framed()` |
 | `TcpAddress.kt` | ~7 | Discovery handle (`Tag` implementation) |
-| `TcpLoom.weave` | ~10 | Dial or accept, build `Connection`, call `handshaking()` |
+| `TcpLoom.weave` | ~10 | Dial or accept, build `Connection`, call `greeted()` |
 
 Everything else is `kuilt-core` and `:kuilt-stream` — plug in your transport's
 connect/accept and you inherit a `Seam` that Raft, CRDTs, fair dealing, and

@@ -11,15 +11,23 @@ import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
+import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
+import us.tractat.kuilt.core.CoreInternalApi
+import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.Paced
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that the TCP fabric ([TcpLoom]) satisfies every invariant in
@@ -33,9 +41,15 @@ import kotlin.test.BeforeTest
  * [newLoomPair] returns distinct host/joiner [TcpLoom]s: the host accepts one
  * connection on the pre-bound [serverSocket]; the joiner connects to [joinTag]'s
  * address. The suite drives `host()`/`join()` concurrently, so the host loom's
- * accept-then-handshake satisfies the suspend-until-joiner contract naturally.
+ * accept-then-greet satisfies the suspend-until-joiner contract naturally.
+ *
+ * It runs with [Paced] at both ends, and at each end alone. An end without it sends the bytes of TCP wire version 1, as
+ * a kuilt before #4572 does.
  */
-class TcpConformanceTest : SeamConformanceSuite() {
+abstract class TcpConformance(
+    private val hostSettings: LinkSettings,
+    private val joinerSettings: LinkSettings,
+) : SeamConformanceSuite() {
 
     /** The current rig does not inject malformed announcements; these obligations remain unproven (#2561). */
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration =
@@ -79,10 +93,29 @@ class TcpConformanceTest : SeamConformanceSuite() {
     override fun newLoomPair(): Pair<Loom, Loom> {
         // Forget any earlier pair's socket so `injectMidSessionDeath`'s count is about THIS pair.
         serverSocket.forgetAccepted()
-        val hostLoom = TcpLoom.host(serverSocket, PeerId("tcp-host"), selector)
-        val joinerLoom = TcpLoom.join(PeerId("tcp-joiner"), selector)
-        return hostLoom to joinerLoom
+        return loom(PeerId("tcp-host"), hostSettings, serverSocket) to loom(PeerId("tcp-joiner"), joinerSettings, serverSocket = null)
     }
+
+    private fun loom(selfId: PeerId, settings: LinkSettings, serverSocket: ServerSocket?): Loom {
+        val loom = TcpLoom(
+            selfId,
+            selector,
+            seamDispatcher = Dispatchers.Default.limitedParallelism(1),
+            ioDispatcher = Dispatchers.IO,
+            DeliveryPolicy.Reliable,
+            serverSocket,
+            settings,
+        )
+        return if (settings === PLAIN) PlainLoom(loom) else loom
+    }
+
+    /** Says what an end does whose features are switched off. */
+    private class PlainLoom(private val loom: Loom) : Loom by loom {
+        override fun capability(): TransportCapability =
+            loom.capability().copy(features = LinkFeatures.none("switched off"))
+    }
+
+    override fun pacedRig(): PacedRig = PacedRig(STALL_BOUND, Dispatchers.IO)
 
     override fun joinTag(): Tag = TcpAddress(host = "127.0.0.1", port = port)
 
@@ -124,7 +157,7 @@ class TcpConformanceTest : SeamConformanceSuite() {
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(
-            "handshaking()'s Hello preamble over a real loopback socket: the joiner learns the host's PeerId " +
+            "the greeting's Hello over a real loopback socket: the joiner learns the host's PeerId " +
             "off the wire before its LinkSeam exists. Honest weakness: that exchange is a PRECONDITION of " +
             "weave() returning, so a join path that stopped recording the peer would wedge the weave rather " +
             "than red this arm.",
@@ -139,6 +172,19 @@ class TcpConformanceTest : SeamConformanceSuite() {
      */
     override fun payloadBudgetGap(): String? = null
 }
+
+/** Shorter than the fabric's own 10 s, to keep the test quick. */
+private val STALL_BOUND = 2.seconds
+
+@OptIn(CoreInternalApi::class)
+private val PACES = LinkSettings().withStallBound(STALL_BOUND)
+
+@OptIn(CoreInternalApi::class)
+private val PLAIN = PACES.without(Paced)
+
+class TcpConformanceTest : TcpConformance(PACES, PACES)
+class TcpOnlyTheHostPacesConformanceTest : TcpConformance(PACES, PLAIN)
+class TcpOnlyTheJoinerPacesConformanceTest : TcpConformance(PLAIN, PACES)
 
 /**
  * The harness's bound listening socket, decorated to keep a handle on the [Socket] it accepts.

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.count
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -214,7 +215,13 @@ class GreetedLinkSeamTest {
      * frames, and she is not held up, or an app that answers each frame it reads would never get to the end.
      */
     @Test
-    fun aSendToAPeerThatLeftCostsNoFrameItSent(): TestResult = seams(PACES, PACES) { a, b ->
+    fun aSendToAPeerThatLeftCostsNoFrameItSent(): TestResult = seams(PACES, PACES, body = ::sendsAfterItLeft)
+
+    /** The transport refuses each such send, and without a pace nothing else is there to say that it was no loss. */
+    @Test
+    fun aSendToAPeerThatLeftCostsNoFrameThoughItIsNotPaced(): TestResult = seams(PACES, PLAIN, body = ::sendsAfterItLeft)
+
+    private suspend fun sendsAfterItLeft(scope: TestScope, a: Seam, b: Seam) = with(scope) {
         repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
         runCurrent()
         b.close()
@@ -229,6 +236,48 @@ class GreetedLinkSeamTest {
             { assertEquals(SeamState.Woven, before, "frames are still unread") },
             { assertTrue(sent) },
             { assertIs<FlushOutcome.Failed>(flushed, "nothing says that those frames went") },
+            { assertEquals(MORE_THAN_AN_INBOX, got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), a.state.value) },
+        )
+    }
+
+    /** Bob leaves while Ann's app reads nothing. Nobody is left to wait for, so her seam does not stay up for ever. */
+    @Test
+    fun aSeamEndsWhenItsAppStopsReadingAfterThePeerLeft(): TestResult = seams(PACES, PACES, body = ::endsUnread)
+
+    /** Bob does not know of features, so nothing but the end of his stream says that he left. */
+    @Test
+    fun aSeamThatIsNotPacedEndsSoToo(): TestResult = seams(PACES, PLAIN, body = ::endsUnread)
+
+    private suspend fun endsUnread(scope: TestScope, a: Seam, b: Seam) = with(scope) {
+        val readsOn = CompletableDeferred<Unit>()
+        val got = async { a.incoming.onEach { readsOn.await() }.count() }
+        repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
+        runCurrent()
+        advanceTimeBy(5.seconds)
+        val whileHeStayed = a.state.value
+        b.close()
+        advanceTimeBy(9.seconds)
+        val early = a.state.value
+        advanceTimeBy(3.seconds)
+        val late = a.state.value
+        readsOn.complete(Unit)
+        assertAll(
+            { assertEquals(listOf<SeamState>(SeamState.Woven, SeamState.Woven), listOf(whileHeStayed, early)) },
+            { assertIs<CloseReason.Error>(assertIs<SeamState.Torn>(late).reason, "frames are lost, so it is no clean end") },
+            { assertEquals(setOf(a.selfId), a.peers.value) },
+        )
+        assertTrue(got.await() < MORE_THAN_AN_INBOX, "rig: more frames than the inbox holds")
+    }
+
+    /** The limit counts from the last frame that the app took, so an app that is only slow gets them all. */
+    @Test
+    fun aSlowAppStillGetsEveryFrameOfAPeerThatLeft(): TestResult = seams(PACES, PACES) { a, b ->
+        repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
+        runCurrent()
+        b.close()
+        val got = a.incoming.onEach { delay(8.seconds) }.count()
+        assertAll(
             { assertEquals(MORE_THAN_AN_INBOX, got) },
             { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), a.state.value) },
         )

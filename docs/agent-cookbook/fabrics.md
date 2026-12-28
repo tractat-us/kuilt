@@ -127,10 +127,10 @@ reconnect, shared state. You are about to write a length prefix, a read loop tha
 reassembles it, and a small "who are you?" exchange so each end learns the other's name.
 
 **Intent:** turn a byte stream you already have into a `Seam`.
-**Primitive:** `framed(source, sink)` (`:kuilt-stream`), then `handshaking(connection, selfId, dispatcher)`
+**Primitive:** `framed(source, sink)` (`:kuilt-stream`), then `greeted(connection, selfId, dispatcher, roles)`
 (`:kuilt-core`). Between them that is the whole bridge; the only transport-specific code left is your
 own connect/accept. `framed` wraps a kotlinx-io `Source`/`Sink` as a `Connection` with a 4-byte
-big-endian length prefix per frame, and `handshaking` negotiates identity in-band and hands back a
+big-endian length prefix per frame, and `greeted` negotiates identity in-band and hands back a
 2-peer `Seam` — after which `Room`, `Quilter` and `GameSession` all work unchanged, because they only
 ever knew about `Seam`.
 
@@ -144,12 +144,13 @@ private fun rpcConnection(socket: Socket): Connection =
 
 /** Wrap a connected socket as a 2-peer kuilt [Seam], identity negotiated in-band. */
 private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
-    handshaking(rpcConnection(socket), selfId, Dispatchers.IO)
+    greeted(rpcConnection(socket), selfId, Dispatchers.IO, roles = setOf(TransportRole.Data))
 ```
 
-For a new fabric whose far end is always your own, call `greeted(connection, selfId, dispatcher, roles)` instead of
-`handshaking`. It also agrees on features, and with them the seam keeps a slow reader and lets go of one that has
-stopped for 10 s. A far end that does not speak it is refused by name. `:kuilt-webrtc` is built this way.
+`greeted` also agrees on features, and with them the seam keeps a slow reader and lets go of one that has
+stopped for 10 s. A far end that says who it is and offers no feature gets a plain link. One that says nothing, or
+something else, is refused by name. `:kuilt-tcp` and `:kuilt-webrtc` are built this way. `handshaking` is the same with every
+feature off, for a test that plays an older end.
 A transport that hears of a lost link in a callback also implements `LossSignalled`, so that the seam ends even when the
 app has stopped reading.
 
@@ -183,20 +184,20 @@ error, not a tidy end of stream.
 
 **Intent:** the transport really is just TCP and you are about to do the plumbing above by hand.
 **Primitive:** `TcpLoom.host(serverSocket, selfId, selector)` and `TcpLoom.join(selfId, selector)`
-(`:kuilt-tcp`, JVM/Android), joining a `TcpAddress`. It is `framed()` + `handshaking()` already
+(`:kuilt-tcp`, JVM/Android), joining a `TcpAddress`. It is `framed()` + `greeted()` already
 wired, and it is held to the same `SeamConformanceSuite` as every other fabric.
 
-<!-- verbatim from kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/TcpConformanceTest.kt#TcpConformanceTest -->
+<!-- verbatim from kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/TcpRoundTripTest.kt#framesTravelInBothDirections -->
 ```kotlin
-override fun newLoomPair(): Pair<Loom, Loom> {
-    // …
-    val hostLoom = TcpLoom.host(serverSocket, PeerId("tcp-host"), selector)
-    val joinerLoom = TcpLoom.join(PeerId("tcp-joiner"), selector)
-    return hostLoom to joinerLoom
-}
-
-override fun joinTag(): Tag = TcpAddress(host = "127.0.0.1", port = port)
+val hostLoom = TcpLoom.host(serverSocket, PeerId("host"), selector)
+val joinerLoom = TcpLoom.join(PeerId("joiner"), selector)
+// …
+val joiner = joinerLoom.join(TcpAddress("127.0.0.1", port))
 ```
+
+A far end that connects and says nothing costs the host's `weave` 10 s, and then it throws `HelloAbsentException`.
+Weave again for the next one. A joiner waits 10 s too, from the moment the bound socket takes its connection. So weave
+within 10 s of publishing the address, and weave again after a `LinkNotOpenedException`: that joiner had given up.
 
 Bind the `ServerSocket` yourself before calling `host` — `aSocket(selector).tcp().bind(host, 0)`, then
 read the port back off the socket you are holding. Probing for a free port and re-binding the number
@@ -212,13 +213,14 @@ to read `framed()` and `Hello` to work out the bytes — or to invent a bridge p
 **Primitive:** the wire is a written contract, [`docs/tcp-wire.md`](../tcp-wire.md): a `u32`
 big-endian length per frame, one versioned `Hello` frame each way, then opaque payload frames, and
 close as EOF at a frame boundary. Implement it natively, and run its golden vectors,
-`kuilt-stream/wire/tcp-wire-v1.vectors.json`, as a table test. kuilt's own build checks the same
-file on every target, so the vectors cannot drift from what a kuilt peer actually sends.
+`kuilt-stream/wire/tcp-wire-v1.vectors.json`, as a table test. A program that also wants a slow reader kept and a
+stopped one let go sets one flag, and follows section 8 with `tcp-wire-v1-paced.vectors.json`. kuilt's own build checks
+the same files on every target, so the vectors cannot drift from what a kuilt peer actually sends.
 
 ### Telling a caller the frames have left
 
 **Intent:** your fabric queues frames, or your transport does, and a caller wants to send and then close without losing them. You are about to add a drain to `close`, or leave a seam that reports success for a queue it never looked at.
-**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which has no default either. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `identified()` and `handshaking()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`.
+**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which has no default either. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `greeted()` and `identified()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`.
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/AgentCookbookSamples.kt#flushWithinSample -->
 ```kotlin

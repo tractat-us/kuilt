@@ -835,6 +835,7 @@ final class us.tractat.kuilt.core.fabric/LinkSettings { // us.tractat.kuilt.core
     final val greetingBound // us.tractat.kuilt.core.fabric/LinkSettings.greetingBound|{}greetingBound[0]
         final fun <get-greetingBound>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/LinkSettings.greetingBound.<get-greetingBound>|<get-greetingBound>(){}[0]
 
+    final fun withStallBound(kotlin.time/Duration): us.tractat.kuilt.core.fabric/LinkSettings // us.tractat.kuilt.core.fabric/LinkSettings.withStallBound|withStallBound(kotlin.time.Duration){}[0]
     final fun without(us.tractat.kuilt.core.fabric/LinkFeature): us.tractat.kuilt.core.fabric/LinkSettings // us.tractat.kuilt.core.fabric/LinkSettings.without|without(us.tractat.kuilt.core.fabric.LinkFeature){}[0]
 }
 

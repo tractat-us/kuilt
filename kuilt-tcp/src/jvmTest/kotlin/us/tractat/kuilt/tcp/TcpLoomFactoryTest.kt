@@ -148,9 +148,8 @@ class TcpLoomFactoryTest {
      *
      * `weaveTimeout` is absent because `weave` bounds neither `accept()` nor `connect()`; added
      * here it would be accepted and then silently dropped, which is what got a shared config bag
-     * rejected on #1430 in the first place. `policy` was absent for that same reason until #2323
-     * taught `handshaking` to carry a [DeliveryPolicy] through to `identified`; it is present now
-     * and [aLossyPolicyReachesTheWovenSeam] proves it is honoured rather than merely accepted.
+     * rejected on #1430 in the first place. `policy` is there, and
+     * [aLossyPolicyReachesTheWovenSeam] proves that it is honoured rather than merely accepted.
      *
      * Asserted over the JVM signature because absence is not otherwise observable at runtime, and
      * over the *whole ordered list* because erasure hides a type-by-type check: `PeerId` and
@@ -185,7 +184,7 @@ class TcpLoomFactoryTest {
      *
      * The whole reason this knob was withheld from these factories is that an accepted-then-dropped
      * argument is worse than an absent one, so presence on the parameter list proves nothing on its
-     * own — the three hops `tcpLoomJoin` → `TcpLoom` → `weave` → `handshaking` each had to be wired.
+     * own — the three hops `tcpLoomJoin` → `TcpLoom` → `weave` → `greeted` each have to be wired.
      *
      * The joiner asks for a **capacity-1 `FAIL`** inbox and then never collects `incoming`. The
      * host sends two frames: the first fills the joiner's spool, and the second makes

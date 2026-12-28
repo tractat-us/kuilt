@@ -2,10 +2,13 @@
 
 package us.tractat.kuilt.core.fabric
 
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.Overflow
@@ -16,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class LinkSeamTest {
     private val self = PeerId("self")
@@ -60,5 +64,21 @@ class LinkSeamTest {
         // Seam tears down due to overflow — eventually Torn.
         seam.state.first { it is SeamState.Torn }
         assertIs<SeamState.Torn>(seam.state.value)
+    }
+
+    /** The dispatcher may carry a caller's job. A coroutine left behind would keep that caller waiting for ever. */
+    @Test
+    fun aClosedSeamLeavesNoCoroutineBehind() = runTest {
+        val callers = Job()
+        val (mine, theirs) = connectionPair()
+        val seam = identified(mine, self, remote, StandardTestDispatcher(testScheduler) + callers)
+        runCurrent()
+        val running = callers.children.count()
+        seam.close()
+        // An end of this pair stops reading only when the other closes, where a real transport's own close is enough.
+        theirs.close()
+        runCurrent()
+        assertTrue(running > 0, "rig: the seam runs in the caller's job")
+        assertEquals(0, callers.children.count())
     }
 }

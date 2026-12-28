@@ -27,14 +27,12 @@ import kotlin.coroutines.CoroutineContext
  * and an argument that is accepted and then ignored is worse than one that does not exist:
  *
  * - **`weaveTimeout`** — `weave` puts no ceiling on `accept()` or `connect()`. A host that waits
- *   indefinitely for its first joiner is this fabric's intended behaviour, not an oversight, so
- *   there is nothing here a timeout could bound without changing what the loom means.
+ *   indefinitely for its first joiner is this fabric's intended behaviour, not an oversight. Once a
+ *   peer has connected, it has 10 s to say who it is and to let this end in, or the weave fails.
  *
- * `policy` used to be a second such omission, for a reason that has since been fixed rather than
- * worked around: [us.tractat.kuilt.core.fabric.handshaking] — the in-band identity negotiation
- * this fabric goes through — dropped the [DeliveryPolicy] on the way to
- * [us.tractat.kuilt.core.fabric.identified], so nothing passed here could have reached the seam.
- * #2323 made `handshaking` carry it, so the knob is real now and the argument is honoured.
+ * **Weave within 10 s of telling anyone the address.** A bound socket takes a joiner's connection before `weave` asks for
+ * it, and the joiner's 10 s start then. A joiner that gave up is still in the queue, so your `weave` may get that dead
+ * connection, and throws [us.tractat.kuilt.core.fabric.LinkNotOpenedException]. Weave again for the next one.
  *
  * @param serverSocket An already-bound listening socket; `weave` accepts one connection on it.
  * @param selector The Ktor selector the socket was built with.
@@ -77,6 +75,9 @@ public fun tcpLoomHost(
  *
  * The same shape convention and the same deliberate omission as [tcpLoomHost] apply; see its
  * documentation for why there is no `weaveTimeout` here.
+ *
+ * **The host has 10 s to weave.** Its socket may take your connection before its app does. If the app has not woven by
+ * then, `join` throws [us.tractat.kuilt.core.fabric.HelloAbsentException]. Join again.
  *
  * @param selector The Ktor selector the outbound socket is built with.
  * @param selfId This peer's identity, announced in the in-band handshake. Defaults to a fresh

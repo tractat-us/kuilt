@@ -4,6 +4,7 @@ import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
@@ -57,6 +58,11 @@ public class LinkSettings internal constructor(
     @CoreInternalApi
     public fun without(feature: LinkFeature): LinkSettings =
         LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound)
+
+    /** These settings with another limit on a far end that takes nothing. For a test over a real transport, which would wait out all 10 s. */
+    @CoreInternalApi
+    public fun withStallBound(stallBound: Duration): LinkSettings =
+        LinkSettings(offers, needs, window, stallBound, greetingBound)
 }
 
 /** What the two ends said about one feature that is on. */
@@ -74,6 +80,9 @@ internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
  *   wrapper can hide it.
  * @property lost completes when a feature finds that the link is lost. The app may have stopped reading by then, and
  *   nothing else would say so. A seam waits for [awaitLost], which hears the transport too.
+ * @property streamEnded completes when the far end's stream has been read to its end, though the app may not have read
+ *   what came before. Never, for an [ungreeted] link: nothing reads ahead of its app.
+ * @property stallBound how long a far end, or this end's own app once the far end has left, may take nothing.
  */
 internal class FormedLink private constructor(
     val connection: Connection,
@@ -83,6 +92,8 @@ internal class FormedLink private constructor(
     val principal: Principal?,
     val lost: Deferred<LinkLoss>,
     private val transport: LossSignalled?,
+    val streamEnded: Job,
+    val stallBound: Duration,
 ) {
     /** Whether [awaitLost] can ever return. */
     val canTellLoss: Boolean get() = agreed.isNotEmpty() || transport != null
@@ -96,7 +107,7 @@ internal class FormedLink private constructor(
     companion object {
         /** A link with no greeting and so with no feature: for tests, and for a fabric that knows both ids already. */
         fun ungreeted(conn: Connection, remoteId: PeerId): FormedLink =
-            FormedLink(conn, remoteId, emptySet(), emptyMap(), conn.attested(), CompletableDeferred(), conn as? LossSignalled)
+            FormedLink(conn, remoteId, emptySet(), emptyMap(), conn.attested(), CompletableDeferred(), conn as? LossSignalled, Job(), Duration.INFINITE)
 
         /**
          * Open [conn] with the far end. Each end says who it is and what it offers ([Hello]), and then, if any
@@ -141,14 +152,24 @@ internal class FormedLink private constructor(
                 // Nothing suspends from here on, so nobody can be cancelled with the wrappers half made.
                 val lost = CompletableDeferred<LinkLoss>()
                 val run = LinkRun(dispatcher, settings.stallBound) { lost.complete(it) }
-                val featured = greeted.agreed.entries.fold(single) { link, (feature, said) ->
+                val featured = greeted.agreed.entries.fold<_, Connection>(single) { link, (feature, said) ->
                     when (feature) {
                         is OnOneLink -> feature.over(link, said.mine, said.theirs, run)
                         is AcrossLinks -> link
                     }
                 }
                 val offered = settings.offers - conn.traits.native
-                return FormedLink(featured, greeted.remoteId, offered, greeted.agreed, conn.attested(), lost, conn as? LossSignalled)
+                return FormedLink(
+                    featured,
+                    greeted.remoteId,
+                    offered,
+                    greeted.agreed,
+                    conn.attested(),
+                    lost,
+                    conn as? LossSignalled,
+                    single.streamEnded,
+                    settings.stallBound,
+                )
             } catch (failure: Throwable) {
                 greeting.cut()
                 throw failure

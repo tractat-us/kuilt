@@ -46,8 +46,8 @@ stream cut anywhere else, even inside a length prefix, throws `EOFException`.
 
 **`:kuilt-tcp`** (`tcpLoomHost` / `tcpLoomJoin`, JVM/Android only) is the worked
 example: it wires a Ktor socket's channels through `framed()` into a `Connection`,
-then hands that to `handshaking` for in-band identity negotiation, yielding a
-2-peer `Seam`. The pattern — obtain a socket, call `framed()`, call `handshaking` —
+then hands that to `greeted` for in-band identity negotiation, yielding a
+2-peer `Seam`. The pattern — obtain a socket, call `framed()`, call `greeted` —
 is everything a stream transport needs to become a kuilt fabric.
 
 ## `identified()` — a 2-peer link

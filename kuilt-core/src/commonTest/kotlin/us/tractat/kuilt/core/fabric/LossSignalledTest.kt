@@ -11,10 +11,12 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.withPrincipal
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -27,10 +29,16 @@ class LossSignalledTest {
     private val news = CompletableDeferred<Unit>()
 
     @Test
-    fun theSeamEndsWithWhatTheTransportSaysAndCutsTheLink() = endsWith { gone }
+    fun theSeamEndsWithWhatTheTransportSaysAndCutsTheLink() = endsWith({ gone })
 
     @Test
-    fun aSignalThatThrowsIsALossToo() = endsWith { throw gone }
+    fun aSignalThatThrowsIsALossToo() = endsWith({ throw gone })
+
+    @Test
+    fun aSeamOfHandshakingHearsItToo() = endsWith({ gone }) { link, far, dispatcher ->
+        far.send(Hello.encode(PeerId("bob")))
+        handshaking(link, PeerId("ann"), dispatcher)
+    }
 
     /** The other link of the mesh is not touched, and this one is cut and not closed. */
     @Test
@@ -62,11 +70,16 @@ class LossSignalledTest {
         mesh.close()
     }
 
-    private fun endsWith(why: () -> Throwable): TestResult = runTest {
-        val (raw, _) = connectionPair()
+    private fun endsWith(
+        why: () -> Throwable,
+        weave: suspend (link: Connection, far: Connection, dispatcher: CoroutineContext) -> Seam = { link, _, dispatcher ->
+            LinkSeam(FormedLink.ungreeted(link, PeerId("bob")), PeerId("ann"), dispatcher)
+        },
+    ): TestResult = runTest {
+        val (raw, far) = connectionPair()
         val ends = mutableListOf<String>()
         val link = Signalling(raw, ends, why)
-        val seam = LinkSeam(FormedLink.ungreeted(link, PeerId("bob")), PeerId("ann"), UnconfinedTestDispatcher(testScheduler))
+        val seam = weave(link, far, UnconfinedTestDispatcher(testScheduler))
         runCurrent()
         val before = seam.state.value
         news.complete(Unit)

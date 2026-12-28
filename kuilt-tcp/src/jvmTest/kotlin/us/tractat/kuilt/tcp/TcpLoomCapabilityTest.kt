@@ -7,13 +7,15 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-network loop
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.TransportRole
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.Paced
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * [TcpLoom] is a pure data-carrying fabric: it declares only [TransportRole.Data].
+ * [TcpLoom] is a pure data-carrying fabric: its one role is [TransportRole.Data].
  * Construction binds a real loopback [ServerSocket] (no IO happens until [weave]).
  */
 class TcpLoomCapabilityTest {
@@ -39,5 +41,12 @@ class TcpLoomCapabilityTest {
     fun declaresDataRole() {
         val loom = TcpLoom.host(serverSocket, PeerId("host"), selector)
         assertEquals(setOf(TransportRole.Data), loom.capability().roles)
+    }
+
+    /** A loom that stopped saying it would also stop [TcpConformanceTest] from running the cases for it, without a word. */
+    @Test
+    fun saysThatItsLinksArePaced() {
+        val loom = TcpLoom.join(PeerId("joiner"), selector)
+        assertEquals(FeatureSupport.Shared, loom.capability().features[Paced])
     }
 }

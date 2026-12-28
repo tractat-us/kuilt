@@ -27,7 +27,7 @@ import us.tractat.kuilt.stream.framed
  * The socket's read/write channels bridge to kotlinx-io `Source`/`Sink` via the
  * blocking JVM adapters (`toInputStream`/`toOutputStream`), then feed `:kuilt-stream`'s
  * [framed] for 4-byte length-prefix framing. The cold, single-collection `Connection` is
- * handed straight to `handshaking`, which now consumes `incoming` with a single
+ * handed straight to `greeted`, which consumes `incoming` with a single
  * collection — no hot-reader pump is needed. [incoming]'s blocking pull-reads are
  * pinned to [ioDispatcher] with [flowOn], so the seam's confinement dispatcher only
  * serialises state and never blocks on the wire.

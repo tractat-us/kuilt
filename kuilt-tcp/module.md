@@ -7,7 +7,7 @@ A raw-TCP fabric — the headline of the pluggable fabric kit.
 `TcpLoom` is a `Loom` backed by a Ktor TCP socket. It shows how few lines a
 stream transport needs to become a kuilt fabric: obtain a connected socket, adapt
 it to a `Connection` with `tcpConnection` (Ktor channels → kotlinx-io `Source`/`Sink` →
-`:kuilt-stream`'s `framed()`), then hand that to `:kuilt-core`'s `handshaking` to
+`:kuilt-stream`'s `framed()`), then hand that to `:kuilt-core`'s `greeted` to
 negotiate identity in-band and yield a 2-peer `Seam`.
 
 - `tcpLoomHost(serverSocket, selector, …)` — `weave(Rendezvous.New)` accepts one
@@ -27,14 +27,25 @@ cannot honour it and an argument that is accepted and then ignored is worse than
 that does not exist:
 
 - **`weaveTimeout`** — `weave` bounds neither `accept()` nor `connect()`, and a host that
-  waits indefinitely for its first joiner is the intended behaviour here.
+  waits indefinitely for its first joiner is the intended behaviour here. Once somebody has
+  connected, they have 10 s to say who they are.
 
-`policy` was a second such omission until #2323. The inbox `DeliveryPolicy` was settable
-on `identified` but not on `handshaking`, the identity negotiation this fabric goes
-through, so nothing passed in could reach the seam. `handshaking` carries one now, so the
-knob is here and honoured.
+The 10 s count for a joiner too. A bound socket takes its connection before the host's app weaves. So weave within
+10 s of telling anyone the address, or `join` throws `HelloAbsentException`. The host's next `weave` may then
+get that dead connection and throw `LinkNotOpenedException`. Each can simply try again.
 
 `TcpAddress(host, port)` is the `Tag` a joiner resolves.
+
+## A slow friend and a frozen one
+
+A slow phone stays in the session, and the sender waits for it. A frozen one is let go after 10 s.
+Both ends have to run a kuilt that can do this, and each says so in its first frame. With an older kuilt
+at the far end, or a program in another language that does not ask for it, the two talk as before, and
+nothing limits how long a frozen end is waited for. `docs/tcp-wire.md` in the repository has every byte of both.
+
+When the far end leaves, your app can still read the messages that had arrived, up to the 256 that the seam keeps. With
+more than that, the seam waits for your app to take some, and ends with an error once it has taken none for 10 s.
+With an older far end, read before you send: a send that fails ends the seam, and only the kept messages are left.
 
 ## Real IO, real clock
 
@@ -51,7 +62,7 @@ virtual-time tests, use an in-memory `connectionPair()`-backed seam instead.
 ## Beyond Ktor
 
 The adapter generalises to any byte-stream RPC. `ProprietaryRpcExampleTest` weaves
-a `Seam` over a plain `java.net.Socket` with the same `framed()` + `handshaking`
+a `Seam` over a plain `java.net.Socket` with the same `framed()` + `greeted`
 bridge, and `TcpClusterExampleTest` stands up a 3-peer cluster over loopback via
 `meshSeam` + `addLink`.
 

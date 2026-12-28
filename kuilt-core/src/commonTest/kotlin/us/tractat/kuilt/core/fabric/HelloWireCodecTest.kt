@@ -45,7 +45,7 @@ class HelloWireCodecTest : WireCodecConformanceSuite() {
 
     override fun decode(frame: ByteArray): Any? = Hello.decode(frame)
 
-    /** [Hello.decode] throws a named [HelloFormatException]; `handshaking` closes the link and rethrows. */
+    /** [Hello.decode] throws a named [HelloFormatException]; the greeting cuts the link and rethrows. */
     override fun rejectionMode(): WireRejectionMode = WireRejectionMode.Throwing
 
     override fun exactWidthDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
