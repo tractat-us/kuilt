@@ -59,6 +59,27 @@ browser. `CaptureConfig(minLevel = …)` is the only filter in this first
 milestone: capture keeps **everything** at or above that level, so the one line
 you needed is never thrown away by a sampler.
 
+### Keeping secrets out of it
+
+If a line could hold a key, a token or a password, pass a `redact` function in
+`CaptureConfig`. It is given the message and every attribute value of each line, and
+the buffer keeps what it returns. If it throws, that text is dropped rather than kept.
+Your console and the Apple system log still show the line as you logged it.
+
+<!-- verbatim from kuilt-otel-logging/src/commonSamples/kotlin/us/tractat/kuilt/otel/logging/Samples.kt#sampleRedact -->
+```kotlin
+val exporter = WarpLogRecordExporter(ReplicaId("device"), InMemoryDurableStore())
+// Built once, not per line: the hook runs on your logging path.
+val linkKey = Regex("([?&]k=)[^&\\s]+")
+val config = CaptureConfig(redact = { text -> text.replace(linkKey, "$1***") })
+val capture = LogCapture(exporter, config, Clock.System, Random.Default)
+
+capture.captureNow(NormalizedLogEvent(LogLevel.INFO, "com.example.Host", "join at http://10.0.0.2/?k=s3cret"))
+
+val kept = exporter.snapshot().toList().single()
+check(kept.body == "join at http://10.0.0.2/?k=***")
+```
+
 ### Stopping capture
 
 `installLogCapture` returns a handle. Closing it is the way to stop capture — it

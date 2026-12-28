@@ -108,3 +108,17 @@ internal suspend fun sampleQueuedCapture() {
     // On the drain, without consulting the caller's ambient state again:
     for (event in queue) capture.capture(event)
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleRedact() {
+    val exporter = WarpLogRecordExporter(ReplicaId("device"), InMemoryDurableStore())
+    // Built once, not per line: the hook runs on your logging path.
+    val linkKey = Regex("([?&]k=)[^&\\s]+")
+    val config = CaptureConfig(redact = { text -> text.replace(linkKey, "$1***") })
+    val capture = LogCapture(exporter, config, Clock.System, Random.Default)
+
+    capture.captureNow(NormalizedLogEvent(LogLevel.INFO, "com.example.Host", "join at http://10.0.0.2/?k=s3cret"))
+
+    val kept = exporter.snapshot().toList().single()
+    check(kept.body == "join at http://10.0.0.2/?k=***")
+}

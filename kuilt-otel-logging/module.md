@@ -89,6 +89,24 @@ kuilt's own exporter loggers, or a line the sampling gate throws away. And it sh
 not throw — a mapper that throws loses that one record rather than surfacing an
 error inside your `log` call.
 
+## Keeping secrets out of the buffer
+
+A log line can carry something that must not be kept: a join link with a key in it, or an
+error that quotes the address it could not reach. Give `CaptureConfig` a `redact` function
+and every captured line goes through it first. It is handed the message and each attribute
+value, the exception's message included, and what it returns is what the buffer keeps:
+
+```kotlin
+CaptureConfig(redact = { text -> text.replace(linkKey, "$1***") })
+```
+
+If your function throws, the text it was given is replaced by `[redaction failed]`, so a bug
+in it cannot leak the secret or break your `log` call. The logback and log4j2 add-ons apply
+it too.
+
+It covers what capture keeps, and nothing else. Your console, and the system log on Apple
+devices, still show the line as you logged it.
+
 ## When your app is doing two things at once
 
 The mapper above is installed once, for the whole app. That is the right shape for

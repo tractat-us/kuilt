@@ -105,6 +105,9 @@ public class LogCapture(
      *   it. A value already on the event is left alone, so an edge whose platform
      *   event carries its own emit time may supply it.
      *
+     * It then puts the message and every resolved attribute value through [CaptureConfig.redact].
+     * Every capture edge calls this one function, so none can keep a line unredacted.
+     *
      * Returns `null` when the event carries nothing to export — the edge should
      * then drop it rather than queue it. That is either because [capture] would
      * drop it anyway, or because the configured [CaptureConfig.attributeMapper]
@@ -132,14 +135,30 @@ public class LogCapture(
         // unchanged for either (#1034, #1630).
         val trace = resolveTrace()
         if (droppedByTraceGate(trace)) return null
-        val attributes = runCatchingCancellable { config.attributeMapper(event) }.getOrNull() ?: return null
+        val mapped = runCatchingCancellable { config.attributeMapper(event) }.getOrNull() ?: return null
+        val attributes = withScopedContext(mapped).mapValues { (_, value) -> redacted(value) }
         return EdgeResolvedLogEvent(
-            event = event,
+            // The queued event carries only what was redacted, never the text as it was logged.
+            event = event.copy(message = event.message?.let(::redacted), attributes = attributes),
             activeTrace = trace,
-            resolvedAttributes = withScopedContext(attributes).toMap(),
+            resolvedAttributes = attributes,
             emittedEpochNanos = event.emittedEpochNanos ?: nowEpochNanos(),
         )
     }
+
+    /**
+     * [text] as [CaptureConfig.redact] returns it, or [REDACTION_FAILED] if it throws.
+     *
+     * Catches everything, cancellation included. The hook cannot suspend and this runs inside the
+     * application's logging call, so there is no cancellation of ours to honour, and a runaway regular
+     * expression arrives as an `Error`. The failure is not logged: its message may quote the text.
+     */
+    private fun redacted(text: String): String =
+        try {
+            config.redact(text)
+        } catch (ignoredHookFailure: Throwable) {
+            REDACTION_FAILED
+        }
 
     /**
      * Read the current trace without producing a queueable event.
