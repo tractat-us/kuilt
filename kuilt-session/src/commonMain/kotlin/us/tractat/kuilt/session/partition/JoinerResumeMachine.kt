@@ -551,7 +551,16 @@ internal class JoinerResumeMachine(
                     ok = true
                     continue
                 }
-                val reweaved = runCatchingCancellable { reweaveFn() }
+                // A fabric that lets its own timeout out as a cancellation breaks `Loom.weave`'s rule, and
+                // would otherwise end this coroutine with no HostLost and no log line. Only `ensureActive`
+                // can tell that from our own cancellation, or from this window running out.
+                val reweaved = try {
+                    Result.success(reweaveFn())
+                } catch (failure: Throwable) {
+                    currentCoroutineContext().ensureActive()
+                    logger.debug { "resume.reweave-failed host=$hostId roomId=$roomId failure=$failure" }
+                    Result.failure(failure)
+                }
                 if (reweaved.isFailure) {
                     // Transient re-weave failure (base not back yet) — retry until the deadline. The
                     // interval waited here re-arms the #3151 immediate retry, as the one below does.
