@@ -1405,7 +1405,7 @@ public class WarpLogRecordExporter(
      * **The high-water goes with the index** ([LogSegmentIndex.lamportHighWater]). Minting starts
      * from the blob's clock, or from zero with no blob, so the ids minted next can be ids the lost
      * segments hold. Nothing here reads those segments again, so this replica keeps no pair. A peer
-     * that merged their records does, and its next [merge] here keeps one record of each pair.
+     * that merged their records does, and once it holds both it shows neither record of a pair (#4743).
      *
      * **The blob loads verbatim, and that is a trade.** What made this replica forget its records
      * since the migration — the floor, the deletes, the `Compact`s — lived in segments the lost

@@ -1,5 +1,9 @@
 package us.tractat.kuilt.crdt
 
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.modules.SerializersModule
+import us.tractat.kuilt.crdt.internal.sortedByCanonicalKey
+
 /**
  * How one operation is classified, independent of the concrete op-log CRDT.
  *
@@ -158,8 +162,8 @@ internal class OpLogEngine<Id : Any, Op : Any>(
  * Reads only `keys.sorted()`, never the maps' iteration order, so it composes with — rather than
  * duplicates — the `CanonicalMapSerializer` that canonicalises the order *within* each map (#1978).
  *
- * **Residual tie.** Two `Compact` ops with equal key-lists but different values still compare
- * equal and fall back to input order. That needs a malformed remote — a given id's recorded
+ * **Residual tie.** Two `Compact` ops with equal key-lists but different values compare equal, and
+ * [withTiesByEncoding] orders them. That needs a malformed remote — a given id's recorded
  * position is fixed when its `Insert` is created, so two well-formed replicas always agree on it.
  */
 internal fun <Id : Comparable<Id>> compareCompactPositions(a: Map<Id, Id>, b: Map<Id, Id>): Int {
@@ -209,4 +213,104 @@ internal fun <Id> nearestPresentAncestor(
     var cur = start
     while (cur != head && cur !in present) cur = positions[cur] ?: head
     return cur
+}
+
+/**
+ * The inserts of an op-log, one for each id, and the ids whose inserts carry different values (#4743).
+ *
+ * An honest author mints an id once. A faulty or hostile peer can send two inserts of one id, and every
+ * replica has to settle that alone, from the ops and not from the order they came in. So [placed] holds the
+ * insert that places the element, the highest by the caller's order. A value has no order to choose by, and
+ * the value of a forged insert must not replace the author's. So an id in [contested] shows none.
+ *
+ * [plus] is associative, commutative and idempotent in both parts, up to the value of a contested insert.
+ */
+internal class InsertsById<Id, Op>(val placed: Map<Id, Op>, val contested: Set<Id>) {
+
+    /** Both logs' inserts. [placement] orders two inserts of one id by everything but their value. */
+    inline fun plus(
+        other: Map<Id, Op>,
+        otherContested: Set<Id>,
+        placement: Comparator<in Op>,
+        sameValue: (Op, Op) -> Boolean,
+    ): InsertsById<Id, Op> {
+        if (other.isEmpty()) return this
+        val merged = LinkedHashMap(placed)
+        val split = LinkedHashSet<Id>()
+        for ((id, theirs) in other) {
+            val mine = merged[id]
+            if (mine == null) {
+                merged[id] = theirs
+            } else if (mine !== theirs) {
+                if (!sameValue(mine, theirs)) split += id
+                if (placement.compare(theirs, mine) > 0) merged[id] = theirs
+            }
+        }
+        val known = if (otherContested.isEmpty()) contested else contested + otherContested
+        return InsertsById(merged, if (split.isEmpty()) known else known + split)
+    }
+}
+
+/** [InsertsById] of one log's [inserts]. */
+internal inline fun <Id, Op> insertsById(
+    inserts: List<Op>,
+    idOf: (Op) -> Id,
+    placement: Comparator<in Op>,
+    sameValue: (Op, Op) -> Boolean,
+): InsertsById<Id, Op> {
+    val placed = LinkedHashMap<Id, Op>()
+    val contested = LinkedHashSet<Id>()
+    for (op in inserts) {
+        val id = idOf(op)
+        val mine = placed[id]
+        if (mine != null && !sameValue(mine, op)) contested += id
+        if (mine == null || placement.compare(op, mine) > 0) placed[id] = op
+    }
+    return InsertsById(placed, contested)
+}
+
+/** [this] with nothing of [ids] in it. */
+internal fun <Id> Set<Id>.without(ids: Set<Id>): Set<Id> =
+    if (ids.isEmpty() || isEmpty()) this else filterTo(mutableSetOf()) { it !in ids }
+
+/**
+ * Two records of where compacted elements stood. When they disagree about one id the higher predecessor
+ * wins, whichever came first (#4743). Honest records never disagree: an insert's predecessor is fixed.
+ */
+internal fun <Id : Comparable<Id>> Map<Id, Id>.mergePositions(other: Map<Id, Id>): Map<Id, Id> = mergeMax(other)
+
+/** [mergePositions] over all of [records], in one pass. */
+internal fun <Id : Comparable<Id>> highestPositions(records: List<Map<Id, Id>>): Map<Id, Id> {
+    val merged = HashMap<Id, Id>()
+    for (record in records) {
+        for ((id, position) in record) {
+            val known = merged[id]
+            if (known == null || position > known) merged[id] = position
+        }
+    }
+    return merged
+}
+
+/**
+ * [this], sorted by [comparator], with every run that [comparator] cannot tell apart sorted by encoding.
+ *
+ * Two inserts of one id tie, and so do two compaction records of the same ids (#4743). Left in arrival
+ * order, they gave equal states different bytes.
+ */
+internal fun <Op> List<Op>.withTiesByEncoding(
+    comparator: Comparator<in Op>,
+    serializer: KSerializer<Op>,
+    module: SerializersModule,
+): List<Op> {
+    if ((1 until size).none { comparator.compare(this[it - 1], this[it]) == 0 }) return this
+    val result = ArrayList<Op>(size)
+    var start = 0
+    while (start < size) {
+        var end = start + 1
+        while (end < size && comparator.compare(this[start], this[end]) == 0) end++
+        val run = subList(start, end)
+        result += if (run.size == 1) run else run.sortedByCanonicalKey(serializer, module)
+        start = end
+    }
+    return result
 }

@@ -111,6 +111,7 @@ class OneIdTwoOpsTest {
         )
     }
 
+    /** Pinned from the JVM. The other targets have to write the same. */
     @Test
     fun `the bytes of an id with two values are fixed`() {
         val fugue = listOf(fugueInsert(1, 7), fugueInsert(1, 5)).fold(Fugue.empty<Int>()) { s, op -> s.apply(op) }
@@ -138,8 +139,8 @@ class OneIdTwoOpsTest {
             0 -> FugueOp.Remove(ids[at])
             1 -> FugueOp.Compact(mapOf(ids[at] to older.random(random)))
             else -> {
-                val side = FugueSide.entries.random(random)
-                val rightOrigin = if (side == FugueSide.Right) (older.drop(1) + null).random(random) else null
+                val side = listOf(FugueSide.Left, FugueSide.Right).random(random)
+                val rightOrigin = if (side == FugueSide.Right) (older + null).random(random) else null
                 FugueOp.Insert(ids[at], random.nextInt(3), older.random(random), side, rightOrigin)
             }
         }
@@ -207,7 +208,9 @@ class OneIdTwoOpsTest {
     private fun rgaBytes(s: Rga<Int>): String = Cbor.encodeToByteArray(rgaSerializer, s).toHexString()
 
     private companion object {
-        const val FUGUE_TWO_VALUES = ""
-        const val RGA_TWO_VALUES = ""
+        const val FUGUE_TWO_VALUES =
+            "bf636f70739fbf617400626964bf676c616d706f727401697265706c696361496461526373657101ff6176056170bf676c616d706f72743b7fffffffffffffff697265706c6963614964606373657100ff6173655269676874ffbf617400626964bf676c616d706f727401697265706c696361496461526373657101ff6176076170bf676c616d706f72743b7fffffffffffffff697265706c6963614964606373657100ff6173655269676874ffffff"
+        const val RGA_TWO_VALUES =
+            "bf636f70739fbf617400626964bf676c616d706f727401697265706c696361496461526373657101ff6176056161bf676c616d706f72743b7fffffffffffffff697265706c6963614964606373657100ffffbf617400626964bf676c616d706f727401697265706c696361496461526373657101ff6176076161bf676c616d706f72743b7fffffffffffffff697265706c6963614964606373657100ffffff6e636f6d70616374656442656c6f77bfffff"
     }
 }

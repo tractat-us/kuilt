@@ -60,7 +60,8 @@ internal class FugueSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Fug
      * [deriveLamport].
      */
     override fun serialize(encoder: Encoder, value: Fugue<V>): Unit = encoder.encodeStructure(descriptor) {
-        encodeSerializableElement(descriptor, 0, opsListSerializer, value.sortedOps)
+        val ops = value.sortedOps.withTiesByEncoding(fugueOpComparator(), opSerializer, encoder.serializersModule)
+        encodeSerializableElement(descriptor, 0, opsListSerializer, ops)
     }
 
     override fun deserialize(decoder: Decoder): Fugue<V> = decoder.decodeStructure(descriptor) {

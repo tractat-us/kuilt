@@ -13,10 +13,11 @@ import kotlinx.serialization.Transient
  * - [seq] — a **dense, contiguous per-author delivery counter** (1, 2, 3, …). This
  *   is the quantity Lamports cannot provide: it certifies *contiguous* delivery, so
  *   it is the key into the causal-stability version vectors used by [Rga.compact]
- *   (ADR-003 addendum v3, #262). [seq] never participates in ordering.
+ *   (ADR-003 addendum v3, #262). [seq] orders nothing an honest author mints.
  *
  * Total order ([compareTo]): higher [lamport] wins; [replicaId] breaks ties
- * deterministically. [seq] is deliberately excluded — it tracks delivery, not order.
+ * deterministically. [seq] tracks delivery and comes last. It decides only between two ids that
+ * share both, which an honest author does not mint (#4743).
  * Two real ids from the same author can never share a [lamport] (an author's clock
  * is strictly monotonic), so the order is still total.
  *
@@ -31,7 +32,9 @@ public data class RgaId(
 ) : Comparable<RgaId> {
     override fun compareTo(other: RgaId): Int {
         val byLamport = lamport.compareTo(other.lamport)
-        return if (byLamport != 0) byLamport else replicaId.value.compareTo(other.replicaId.value)
+        if (byLamport != 0) return byLamport
+        val byReplica = replicaId.value.compareTo(other.replicaId.value)
+        return if (byReplica != 0) byReplica else seq.compareTo(other.seq)
     }
 
     /** This id's causal [Dot] — `(replicaId, seq)`. The key into causal-stability VVs. */
@@ -63,6 +66,10 @@ public sealed interface RgaOp<out V> {
      * larger id wins the slot immediately after [after]; the smaller id follows.
      *
      * [after] is always lower than [id], which was made once [after] had been seen (#4722).
+     *
+     * No honest author mints two inserts with one [id]. If a peer sends them, the element stands after the
+     * highest [after]. If their values differ it is not visible, on any replica (#4743). [V] needs value
+     * equality for this.
      *
      * @throws IllegalArgumentException if [after] is not lower than [id], or the [RgaId.seq] of [id] is
      *   below 1.
@@ -146,7 +153,8 @@ public sealed interface RgaOp<out V> {
 internal data class RgaCache<V>(
     val insertsById: Map<RgaId, RgaOp.Insert<V>>,
     val maxSeqByReplica: Map<ReplicaId, Long>,
-    val tombstones: Set<RgaId>,
+    val removed: Set<RgaId>,
+    val contested: Set<RgaId>,
     val compactedIds: Set<RgaId>,
     val compactPositions: Map<RgaId, RgaId>,
     /**
@@ -181,7 +189,8 @@ internal data class RgaCache<V>(
         fun <V> empty(): RgaCache<V> = RgaCache(
             insertsById = emptyMap(),
             maxSeqByReplica = emptyMap(),
-            tombstones = emptySet(),
+            removed = emptySet(),
+            contested = emptySet(),
             compactedIds = emptySet(),
             compactPositions = emptyMap(),
             // Not `emptyList()`: seeding it would thread from birth, and then every append on
@@ -288,14 +297,21 @@ public class Rga<V> private constructor(
     }
 
     /**
-     * The set of all [RgaId]s that have been tombstoned (and not yet compacted).
+     * The set of all [RgaId]s in [sequence] that are not visible: those that have been removed and not yet
+     * compacted, and those that two inserts give different values (#4743).
      *
      * Exposed for `WindowPolicy` (in :kuilt-quilter) implementations that need to
      * inspect the current tombstone set (e.g. `WindowPolicy.byCount`).
      */
-    public val tombstones: Set<RgaId> by lazy {
-        cache?.tombstones ?: computeTombstones()
-    }
+    public val tombstones: Set<RgaId> by lazy { if (contested.isEmpty()) removed else removed + contested }
+
+    /** The ids that a [RgaOp.Remove] names, not yet compacted. [compact] collects these and no others. */
+    private val removed: Set<RgaId> by lazy { cache?.removed ?: computeRemoved() }
+
+    /** The ids whose inserts carry different values, not yet compacted; see [InsertsById] (#4743). */
+    private val contested: Set<RgaId> by lazy { cache?.contested ?: computedInserts.contested }
+
+    private val computedInserts: InsertsById<RgaId, RgaOp.Insert<V>> by lazy { computeInserts() }
 
     /**
      * Map from each [RgaId] to its insert op, for O(1) lookup by id.
@@ -304,7 +320,7 @@ public class Rga<V> private constructor(
      * Exposed as `internal` for test verification; consumers should use [toList]/[sequence].
      */
     internal val insertsById: Map<RgaId, RgaOp.Insert<V>> by lazy {
-        cache?.insertsById ?: computeInsertsById()
+        cache?.insertsById ?: computedInserts.placed
     }
 
     /**
@@ -328,8 +344,9 @@ public class Rga<V> private constructor(
      * Union of all [RgaOp.Compact] ops' [RgaOp.Compact.positions] maps in this log.
      * Maps each compacted id to its [RgaOp.Insert.after] at GC time.
      * Used by [computeSequence] to resolve orphaned elements to their nearest surviving ancestor.
-     * Collisions are impossible: a given id's [RgaOp.Insert.after] is fixed at insert time,
-     * so two [RgaOp.Compact] ops can carry the same key only with the same value.
+     * Honest records do not collide: a given id's [RgaOp.Insert.after] is fixed at insert time,
+     * so two [RgaOp.Compact] ops can carry the same key only with the same value. Of two that
+     * disagree the higher one counts ([mergePositions], #4743).
      */
     private val compactPositions: Map<RgaId, RgaId> by lazy {
         cache?.compactPositions ?: computeCompactPositions()
@@ -472,7 +489,8 @@ public class Rga<V> private constructor(
      * @throws NoSuchElementException if [id] is not present — it was never inserted, or it was
      *   compacted away ([compactedIds]) and its `Insert` op is gone. A **tombstoned** id is still
      *   present and still resolves: the value is retained until compaction, which is what lets a
-     *   caller read what it is about to remove.
+     *   caller read what it is about to remove. For an id that two inserts give different values, this is
+     *   one of them, and replicas may differ in which.
      */
     public fun valueAt(id: RgaId): V = insertsById.getValue(id).value
 
@@ -552,7 +570,8 @@ public class Rga<V> private constructor(
         val newCache = RgaCache(
             insertsById = insertsById + (id to op),
             maxSeqByReplica = maxSeqByReplica + (replica to seq),
-            tombstones = tombstones,
+            removed = removed,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             sequence = appendedSequence(base, after) { listOf(id) },
@@ -613,7 +632,8 @@ public class Rga<V> private constructor(
         val newCache = RgaCache(
             insertsById = insertsById,
             maxSeqByReplica = maxSeqByReplica,
-            tombstones = tombstones + id,
+            removed = removed + id,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             // The same list, not a copy: a Remove leaves `insertsById` untouched and
@@ -681,7 +701,8 @@ public class Rga<V> private constructor(
         val newCache = RgaCache(
             insertsById = insertsById + minted.associateBy { it.id },
             maxSeqByReplica = maxSeqByReplica + (replica to seq),
-            tombstones = tombstones,
+            removed = removed,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             sequence = appendedSequence(materializedSequence, after) { minted.map { it.id } },
@@ -709,7 +730,7 @@ public class Rga<V> private constructor(
      *
      * For a replica that has lost sight of ops it minted. A log kept across several keys can come
      * back with one key unreadable, and the ids in that key are still taken: minting from what was
-     * read hands one of them out again, and a later union keeps one record of the pair. Record
+     * read hands one of them out again, and a later union shows neither record of the pair. Record
      * [lamport] and [seqHighWater] somewhere that is read with the rest, and raise the rebuilt state
      * to them before minting.
      *
@@ -753,7 +774,8 @@ public class Rga<V> private constructor(
         val newCache = RgaCache(
             insertsById = insertsById,
             maxSeqByReplica = if (raisesSeq) maxSeqByReplica + (replica to seq) else maxSeqByReplica,
-            tombstones = tombstones,
+            removed = removed,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             // The same ops under the same floor, so the same order: a held one stays exact.
@@ -795,7 +817,8 @@ public class Rga<V> private constructor(
         val newCache = RgaCache(
             insertsById = insertsById,
             maxSeqByReplica = maxSeqByReplica,
-            tombstones = tombstones + removed,
+            removed = this.removed + removed,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             // Same list, not a copy — `Remove`s leave `insertsById`, and therefore the order,
@@ -845,7 +868,7 @@ public class Rga<V> private constructor(
     ): Pair<Rga<V>, RgaOp.Compact>? {
         if (!delivered.dominates(frontierMax)) return null // condition 3 — frontier-complete
         val predecessors = insertsById.values.mapTo(mutableSetOf()) { it.after }
-        val gcIds = tombstones
+        val gcIds = removed
             .filter { id -> id in insertsById && stableCut.contains(id.dot) && id !in predecessors } // (1) + (2) + (4)
             .toSet()
         if (gcIds.isEmpty()) return null
@@ -1041,7 +1064,8 @@ public class Rga<V> private constructor(
         // Sole pin: RgaCompactedFloorTest.aFloorRaisedPastTheHeldOpsStillHoldsTheSeqHighWaterUp.
         // maxSeqByReplica must NOT drop: the floor is itself evidence those seqs were minted.
         maxSeqByReplica = maxSeqByReplica.mergeMax(merged.entries),
-        tombstones = tombstones.filterTo(mutableSetOf()) { !merged.contains(it.dot) },
+        removed = removed.filterTo(mutableSetOf()) { !merged.contains(it.dot) },
+        contested = contested.filterTo(mutableSetOf()) { !merged.contains(it.dot) },
         compactedIds = compactedIds,
         compactPositions = compactPositions,
         // A floor both removes elements and re-roots their survivors to HEAD (see
@@ -1082,11 +1106,13 @@ public class Rga<V> private constructor(
     private fun applyInsert(op: RgaOp.Insert<V>): Rga<V> {
         if (op.id in compactedIds || compactedBelow.contains(op.id.dot)) return this
         val newOps = ops + op
+        val inserts = insertsWith(mapOf(op.id to op), emptySet())
         val newLamport = maxOf(lamport, op.id.lamport)
         val newCache = RgaCache(
-            insertsById = insertsById + (op.id to op),
+            insertsById = inserts.placed,
             maxSeqByReplica = updateMaxSeq(maxSeqByReplica, op.id),
-            tombstones = tombstones,
+            removed = removed,
+            contested = inserts.contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             // Never threaded, even under [appendedSequence]'s guard. A remote op lands
@@ -1104,7 +1130,8 @@ public class Rga<V> private constructor(
         val newCache = RgaCache(
             insertsById = insertsById,
             maxSeqByReplica = maxSeqByReplica,
-            tombstones = tombstones + op.id,
+            removed = removed + op.id,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             // Correctness is [removeAt]'s — a `Remove` cannot reorder anything — but this path
@@ -1143,9 +1170,10 @@ public class Rga<V> private constructor(
             // the replica being minted as, and a `Compact` names specific delivered dots rather
             // than claiming a downward-closed range over dots nobody has minted yet.
             maxSeqByReplica = engine<V>().foldMaxSeq(maxSeqByReplica, compactOp),
-            tombstones = tombstones - gcIds,
+            removed = removed - gcIds,
+            contested = contested - gcIds,
             compactedIds = compactedIds + gcIds,
-            compactPositions = compactPositions + compactOp.positions,
+            compactPositions = compactPositions.mergePositions(compactOp.positions),
             // Compaction drops elements and reroots their survivors through
             // [compactPositions], so the prior order does not survive it. Shared by the
             // self-initiated [compact] and the remote [applyCompact] alike.
@@ -1248,16 +1276,17 @@ public class Rga<V> private constructor(
         val rawUnion = ops + other.ops
         val mergedLamport = maxOf(lamport, other.lamport)
         val mergedCompactedIds = compactedIds + other.compactedIds
-        val mergedCompactPositions = compactPositions + other.compactPositions
+        val mergedCompactPositions = compactPositions.mergePositions(other.compactPositions)
         // Fast path only when NOTHING is suppressed — an empty id-set with a non-empty
         // floor still has to filter, and vice versa.
         val suppresses = mergedCompactedIds.isNotEmpty() || mergedFloor.entries.isNotEmpty()
         val survives = { id: RgaId -> id !in mergedCompactedIds && !mergedFloor.contains(id.dot) }
-        val rawInsertsById = insertsById + other.insertsById
-        val mergedInsertsById = if (!suppresses) rawInsertsById else rawInsertsById.filterKeys(survives)
-        val rawTombstones = tombstones + other.tombstones
-        val mergedTombstones = if (!suppresses) rawTombstones
-            else rawTombstones.filterTo(mutableSetOf(), survives)
+        val mergedInserts = insertsWith(other.insertsById, other.contested)
+        val mergedInsertsById = if (!suppresses) mergedInserts.placed else mergedInserts.placed.filterKeys(survives)
+        val rawRemoved = removed + other.removed
+        val mergedRemoved = if (!suppresses) rawRemoved else rawRemoved.filterTo(mutableSetOf(), survives)
+        val mergedContested = if (!suppresses) mergedInserts.contested
+            else mergedInserts.contested.filterTo(mutableSetOf(), survives)
         // No fold of `mergedFloor` OR of the union's Compact dots here, and both elisions rest on
         // the same construction-site invariant: each side's `maxSeqByReplica` already dominates
         // every dot that side has delivered — its floor (`maxSeqByReplica[r] >= compactedBelow[r]`)
@@ -1277,7 +1306,8 @@ public class Rga<V> private constructor(
         val newCache = RgaCache(
             insertsById = mergedInsertsById,
             maxSeqByReplica = mergedMaxSeq,
-            tombstones = mergedTombstones,
+            removed = mergedRemoved,
+            contested = mergedContested,
             compactedIds = mergedCompactedIds,
             compactPositions = mergedCompactPositions,
             // A union reorders arbitrarily — the other side's inserts interleave by id.
@@ -1317,9 +1347,13 @@ public class Rga<V> private constructor(
 
     private fun visibleSequence(): List<RgaId> = sequence.filter { it !in tombstones }
 
-    /** Compute the insertsById map from the op-log (fallback when no cache is provided). */
-    private fun computeInsertsById(): Map<RgaId, RgaOp.Insert<V>> =
-        ops.filterIsInstance<RgaOp.Insert<V>>().associateBy { it.id }
+    /** Compute insertsById and contested from the op-log (fallback when no cache is provided). */
+    private fun computeInserts(): InsertsById<RgaId, RgaOp.Insert<V>> =
+        insertsById(ops.filterIsInstance<RgaOp.Insert<V>>(), { it.id }, placementOrder) { a, b -> a.value == b.value }
+
+    /** [insertsById] and [contested], with another log's. */
+    private fun insertsWith(other: Map<RgaId, RgaOp.Insert<V>>, otherContested: Set<RgaId>): InsertsById<RgaId, RgaOp.Insert<V>> =
+        InsertsById(insertsById, contested).plus(other, otherContested, placementOrder) { a, b -> a.value == b.value }
 
     /**
      * Compute the maxSeqByReplica map from the op-log (fallback when no cache is provided).
@@ -1345,17 +1379,15 @@ public class Rga<V> private constructor(
         ops.filterIsInstance<RgaOp.Compact>()
             .flatMapTo(mutableSetOf()) { it.positions.keys }
 
-    /** Compute tombstones from the op-log (fallback when no cache is provided). */
-    private fun computeTombstones(): Set<RgaId> =
+    /** Compute removed from the op-log (fallback when no cache is provided). */
+    private fun computeRemoved(): Set<RgaId> =
         ops.filterIsInstance<RgaOp.Remove<V>>()
             .mapTo(mutableSetOf()) { it.id }
             .apply { removeAll(compactedIds) }
 
     /** Compute compactPositions from the op-log (fallback when no cache is provided). */
     private fun computeCompactPositions(): Map<RgaId, RgaId> =
-        ops.filterIsInstance<RgaOp.Compact>()
-            .flatMap { it.positions.entries }
-            .associate { (k, v) -> k to v }
+        highestPositions(ops.filterIsInstance<RgaOp.Compact>().map { it.positions })
 
     /**
      * Materializes the sequence from the op-log using the classic RGA ordering:
@@ -1479,6 +1511,9 @@ public class Rga<V> private constructor(
     }
 
     public companion object {
+        /** Orders two inserts of one id by where they put the element; the higher one places it (#4743). */
+        private val placementOrder: Comparator<RgaOp.Insert<*>> = compareBy { it.after }
+
         /** The empty sequence with no ops. */
         public fun <V> empty(): Rga<V> = Rga(
             ops = emptySet(),

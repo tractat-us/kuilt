@@ -78,6 +78,7 @@ internal class RgaSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Rga<V
      */
     override fun serialize(encoder: Encoder, value: Rga<V>): Unit = encoder.encodeStructure(descriptor) {
         val sortedOps = value.ops.sortedWith(opComparator())
+            .withTiesByEncoding(opComparator(), opSerializer, encoder.serializersModule)
         encodeSerializableElement(descriptor, 0, opsListSerializer, sortedOps)
         encodeSerializableElement(descriptor, 1, floorSerializer, value.compactedBelow)
     }
@@ -119,9 +120,8 @@ internal class RgaSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Rga<V
          * can inflate the clock far above the seq ([Rga.apply] takes `maxOf(lamport, op.id.lamport)`),
          * so a log whose window drains **entirely** decodes with `lamport = seq`, and re-minting
          * climbs back through lamports the purged ids already used. Two distinct same-author ids
-         * then share a lamport, and [RgaId.compareTo] — which tiebreaks on `(lamport, replicaId)`
-         * only — returns `0` for them on any peer still holding the purged inserts, breaking the
-         * total order the canonical op sort rests on. Explicit [RgaOp.Compact.positions] keys were
+         * then share a lamport, and only their seqs tell [RgaId.compareTo] which is later (#4743). A
+         * third author's id can also land on the wrong side of the reused lamport. Explicit [RgaOp.Compact.positions] keys were
          * structurally immune because they carry whole [RgaId]s; a floor deliberately discards the
          * lamport. Tracked as #2170, which needs a high-water carried beside the floor.
          *
