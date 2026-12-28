@@ -46,7 +46,7 @@ class WarpLogRecordExporterForeignTombstoneResidueTest {
         observedEpochNanos = 1_700_000_000_000_000_000L,
     )
 
-    private fun exporter(maxRecords: Int) = WarpLogRecordExporter(
+    private fun exporter(maxRecords: Int) = logExporterWritingAs(
         replica = local,
         store = InMemoryDurableStore(),
         maxRecords = maxRecords,

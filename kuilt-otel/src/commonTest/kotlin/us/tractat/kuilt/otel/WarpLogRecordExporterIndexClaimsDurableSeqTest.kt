@@ -44,7 +44,7 @@ class WarpLogRecordExporterIndexClaimsDurableSeqTest {
 
     /** Eight ops to a segment, so a roll every few exports; a small window, so passes are frequent. */
     private fun exporterFor(store: DurableStore) =
-        WarpLogRecordExporter(replica, store, maxRecords = maxRecords, segmentOps = 8)
+        logExporterWritingAs(replica, store, maxRecords = maxRecords, segmentOps = 8)
 
     /** A lease of [SHORT_LEASE], so a run of a few dozen exports renews the claim many times. */
     private fun shortLeaseExporterFor(store: DurableStore) = WarpLogRecordExporter(
@@ -56,6 +56,7 @@ class WarpLogRecordExporterIndexClaimsDurableSeqTest {
         appliedOps = AppliedOpSink.Discarding,
         mintLease = SHORT_LEASE,
         beforeMaterialise = {},
+        newAuthor = { it },
     )
 
     private companion object {

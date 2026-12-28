@@ -42,7 +42,7 @@ class WarpLogRecordExporterEscapedDotTest {
 
     /** Room for every record, so nothing is evicted and every own id stays visible. */
     private fun exporterFor(store: DurableStore, sink: AppliedOpSink = AppliedOpSink.Discarding) =
-        WarpLogRecordExporter(replica, store, maxRecords = 100, segmentOps = 8, appliedOps = sink)
+        logExporterWritingAs(replica, store, maxRecords = 100, segmentOps = 8, appliedOps = sink)
 
     /** A sink that keeps every insert it was handed. */
     private class Collecting : AppliedOpSink {
