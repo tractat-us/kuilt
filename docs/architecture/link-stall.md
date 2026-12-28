@@ -421,7 +421,7 @@ the start, in one loop. So no link there is listed or chosen before the far end 
 was read from `NwSeam`'s KDoc and not traced.
 
 **None of this has a model.** The model has one link. [`nw-link-loss`](../superpowers/formal/nw-link-loss/README.md)
-has two, but for `:kuilt-nw`, which lacks this state. So step 2b has these tests, on virtual time, in `MeshLinkGreetingTest` and `MeshSeamStallTest`. The last one waits for what is
+has two, but for `:kuilt-nw`, which lacks this state. Its `peer` variants, for step 5 of #4572, wait for each `Open`. So step 2b has these tests, on virtual time, in `MeshLinkGreetingTest` and `MeshSeamStallTest`. The last one waits for what is
 not built:
 
 - a second link that wins the choice and never opens: broadcasts go on over the first link, the peer

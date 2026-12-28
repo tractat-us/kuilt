@@ -66,8 +66,10 @@ reads slowly gets it later. `Leftover` lets it stay, and then the order fails.
 4. To `b`, link 2 is the only link. Nothing is draining, so `m2` waits for nothing. `b` delivers `[m2, m1]`.
 
 Nothing is lost and nothing comes twice. The mesh does this today, over any transport: a throwaway test of `MeshSeam` sent
-1 to 5 on a link that then failed and 6 to 8 on the next, and a slow app got 1, 2, 6, 3, 7, 4, 8, 5. `NwSeam` has a rule against it. Its live
-link keeps its place in the order when it is lost. So as designed, the move would take that away from `:kuilt-nw`.
+1 to 5 on a link that then failed and 6 to 8 on the next, and a slow app got 1, 2, 6, 3, 7, 4, 8, 5. `NwSeam` does
+not. One loop there reads the bytes of every link in the order they came, and puts the frames in one line for the app. So `m1` is in that line before `m2`.
+That was read and not run. In the design each link has a buffer of its own.
+So as designed, the move would bring this order to `:kuilt-nw`.
 
 **Two late frames were known before,** and #4481 would end them:
 

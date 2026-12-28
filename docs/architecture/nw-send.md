@@ -342,8 +342,9 @@ stays without a back-off, as now.
 
 **The order to build it in.** Each is a PR of its own, and only the fifth changes a wire.
 
-1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. It has to show the order, that no frame comes twice, and
-   that none is lost without an excuse. It runs before any code.
+1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. Run on 2026-12-28, before any code. No frame comes
+   twice and none is lost without an excuse, at two links and at three. The order holds too, but for late frames, and
+   [one of those is new](#a-late-frame-that-the-model-found).
 2. The peer's queue and the new cut in the mesh. `aMemberThatStopsReading` then also asks that the others keep hearing while one peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
 4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests.
@@ -355,8 +356,21 @@ stays without a back-off, as now.
 2.6 MB. Today nothing limits it but the transport. Each end names its own window, so nw can ask for a larger one if the
 phones show the need. No run has been made over AWDL.
 
-**What stays as it is.** Two orders of events can still deliver a late frame out of place, and #4481 would end them. A frame
+**What stays as it is.** Two orders of events can still deliver a late frame out of place, and #4481 would end them: an `Open`
+that is read late, and what had arrived on a replaced link that was then cut. A frame
 whose last piece was on a link that broke can still go missing.
+
+#### A late frame that the model found
+
+**Not decided, and to be settled before part 1 is built.** A phone sends "1" and its link breaks. "1" has arrived, but the app at the other end is busy and has not
+read it. That end lets the phone go. The phone dials again and sends "2". The app gets "2" and then "1".
+
+Nothing is draining, so the new link's frames wait for nothing, while what had arrived on the lost link is still in its buffer. The meshes
+do this today. `NwSeam` does not, since one loop reads all its links in the order the bytes came. Part 3 gives each link a buffer of
+its own, and so would bring it to nw. [The model](../superpowers/formal/nw-link-loss/README.md#one-queue-for-each-peer-4572-2026-12-28) has the steps (`peerLeftLiveTwo`).
+
+The model also shows how *When a replaced link is cut* has to be read. A link whose goodbyes are both through stays until what we wrote on it
+is reported. A mesh closes it at once today. On a transport whose close drops what is on its way, that loses whole frames.
 
 ### #4513: the in-memory fabric, and what the other meshes do
 
