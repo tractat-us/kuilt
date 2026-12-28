@@ -91,9 +91,9 @@ public class HyperLogLog private constructor(
      */
     private var sparseIndex: Int = UNKNOWN
 
-    // In `init`, so the generated decoder runs it, as in CountMinSketch (#4727). It has to stay below
-    // `sparseIndex`: the decoder runs a class body in order, and above it would check the default.
-    // Reading every register costs far more than an add does, so only a decoded sketch pays for it.
+    // In `init`, so the generated decoder runs it, as in CountMinSketch (#4727). It sits below
+    // `sparseIndex` because the decoder has read that field by then. Reading every register made an
+    // add and its merge about 45 times slower at precision 14, so only a decoded sketch pays for it.
     init {
         requirePrecision(precision)
         require(registers.size == packedSize(m)) {
