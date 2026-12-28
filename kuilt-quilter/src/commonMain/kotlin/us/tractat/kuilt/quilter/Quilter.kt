@@ -602,6 +602,12 @@ public class Quilter<S : Quilted<S>>(
      */
     private val unreadableRoots: MutableMap<PeerId, Long> = mutableMapOf()
 
+    /**
+     * Per peer, the last whole state we asked for that landed behind ours and drew our digest, with
+     * our own state then ([onFullState]). Dropped with the peer's link. Under [lock].
+     */
+    private val answeredByDigest: MutableMap<PeerId, StatePair> = mutableMapOf()
+
     /** Peers already warned about for a state the app's serializer refused. Dropped on eviction. Under [lock]. */
     private val warnedUnreadable: MutableSet<PeerId> = mutableSetOf()
 
@@ -2007,6 +2013,12 @@ public class Quilter<S : Quilted<S>>(
      *     our whole state. The receive cursor is resynced first, so the digest's vector
      *     carries the sender's own seq.
      *
+     *     The same state from the same peer, while ours has not changed either, draws no second
+     *     digest ([answeredByDigest]), unless our vector shows a write the peer had not seen when we
+     *     asked. If two replicas merge the same writes to different results, each sees the other
+     *     behind for ever, and each digest makes the other ask again. The pair would send whole
+     *     states without a pause (#4572). It now sends one for each digest from the tick.
+     *
      *     How long the heal takes depends on what the digest shows. When it shows the gap the
      *     heal is one hop longer than a push-back: the sender's request, then our state. When
      *     it does not, the heal waits for the next digest exchange on this pair, or for the
@@ -2036,15 +2048,21 @@ public class Quilter<S : Quilted<S>>(
      * and the sender's ack bookkeeping must all reflect it.
      */
     private fun onFullState(sender: PeerId, msg: QuiltMessage.FullState) {
-        val solicited = outstandingRequest?.peer == sender
+        val request = outstandingRequest?.takeIf { it.peer == sender }
         // Also when it cannot be read: it is the answer, and no other is coming.
-        if (solicited) clearOutstandingRequest()
+        if (request != null) clearOutstandingRequest()
         val state = readWholeState(sender, msg.sender, msg.needs, msg.state) ?: return
         if (!absorbWholeState(sender, msg.sender, state, msg.upThrough)) return
         // A state we asked for gets our digest, and the sender asks for our whole state only if
         // it shows the sender lacks something (#3629); one we did not ask for, such as a first
         // contact, gets our whole state at once (#828).
-        if (solicited) sendDigestTo(sender, armGrant = true) else pushStateReplyTo(sender)
+        if (request == null) return pushStateReplyTo(sender)
+        // One that shows nothing goes once for each pair of states, or two states that never agree
+        // would cross without a pause.
+        val showsALack = seenVector().entries.any { (author, high) -> author != msg.sender && high > request.seen[author] }
+        val states = StatePair(theirs = fnv1a64(msg.state), ours = stateRoot())
+        val isRepeat = answeredByDigest.put(sender, states) == states
+        if (showsALack || !isRepeat) sendDigestTo(sender, armGrant = true)
     }
 
     /**
@@ -2175,17 +2193,17 @@ public class Quilter<S : Quilted<S>>(
         if (unreadableRoots[sender] == digest.root) return // the very state we could not read
         if (!mayRequestFullStateFrom(sender)) return
         dominatedSince.remove(sender)
-        sendFullStateRequest(sender, digest.sender, firstOnThisLink)
+        sendFullStateRequest(sender, digest, firstOnThisLink)
     }
 
     /** Asks [sender] for its whole state, holding the one-in-flight bound unless [firstOnThisLink]. Under [lock]. */
-    private fun sendFullStateRequest(sender: PeerId, senderReplica: ReplicaId, firstOnThisLink: Boolean) {
+    private fun sendFullStateRequest(sender: PeerId, digest: QuiltMessage.VectorDigest, firstOnThisLink: Boolean) {
         // The first digest on a link is normally the peer's grant-free first-contact one, so the peer
         // will drop this request as unsolicited and no reply is coming: holding the bound for it
         // would shut every request out until the timeout, once per join. If the announcement was
         // lost and this is a real tick, one reply ships outside the bound, once per link.
-        if (!firstOnThisLink) armOutstandingRequest(sender)
-        val bytes = codec.encode(QuiltMessage.FullStateRequest(requester = replica, sender = senderReplica))
+        if (!firstOnThisLink) armOutstandingRequest(sender, digest.seen)
+        val bytes = codec.encode(QuiltMessage.FullStateRequest(requester = replica, sender = digest.sender))
         launchAfterRelease {
             runCatchingCancellable { seam.sendTo(sender, bytes) }
                 .onFailure { logger.debug { "fullStateRequest to $sender failed: ${it.message}" } }
@@ -2222,15 +2240,15 @@ public class Quilter<S : Quilted<S>>(
         return true
     }
 
-    /** Records a request in flight to [peer], cleared by [onFullState] or after the timeout. Under [lock]. */
-    private fun armOutstandingRequest(peer: PeerId) {
+    /** Records a request in flight to [peer], prompted by a digest with [seen]. Cleared by [onFullState] or after the timeout. Under [lock]. */
+    private fun armOutstandingRequest(peer: PeerId, seen: VersionVector) {
         clearOutstandingRequest()
         lateinit var request: OutstandingFullStateRequest
         val expiry = launchAfterRelease {
             delay(config.fullStateRequestTimeout)
             lock.section { if (outstandingRequest === request) outstandingRequest = null }
         }
-        request = OutstandingFullStateRequest(peer, expiry)
+        request = OutstandingFullStateRequest(peer, seen, expiry)
         outstandingRequest = request
     }
 
@@ -2253,6 +2271,7 @@ public class Quilter<S : Quilted<S>>(
         if (outstandingRequest?.peer == peer) clearOutstandingRequest()
         staleDigestSkips.remove(peer)
         dominatedSince.remove(peer)
+        answeredByDigest.remove(peer)
         digestSeenThisLink.remove(peer)
         forgetFullStateSlot(peer)
         forgetAckSlots(peer)
@@ -2618,12 +2637,15 @@ internal fun <S : Quilted<S>> checkPublishIsTheJoin(old: View<S>, new: View<S>) 
 /** Whether [new] is the join of [old] and itself: the oracle's question, without the throw. */
 internal fun <S : Quilted<S>> isTheJoin(old: View<S>, new: View<S>): Boolean = old.state.piece(new.state) == new.state
 
+/** The roots of a peer's whole state and of our own at one moment. */
+private data class StatePair(val theirs: Long, val ours: Long)
+
 /**
- * The one [QuiltMessage.FullStateRequest] a [Quilter] has in flight: the [peer] it asked, and the
- * [expiry] timer that clears it after [QuilterConfig.fullStateRequestTimeout]. Compared by identity,
+ * The one [QuiltMessage.FullStateRequest] a [Quilter] has in flight: the [peer] it asked, what that
+ * peer's digest had [seen], and the [expiry] timer that clears it after [QuilterConfig.fullStateRequestTimeout]. Compared by identity,
  * so an expiry that fires after a newer request replaced this one clears nothing.
  */
-private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
+private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVector, val expiry: Job)
 
 /**
  * Convenience factory for [Quilter] that names the replica after its seam.
