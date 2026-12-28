@@ -159,20 +159,25 @@ private class NumberedReader(way: OneWay, scope: CoroutineScope, private val pau
     val wrong = MutableStateFlow<String?>(null)
     private val hurries = MutableStateFlow(pause == Duration.ZERO)
 
-    private val reading = scope.launch {
-        way.to.incoming.drop(way.skip).collect { frame ->
-            val number = count.value
-            val bytes = frame.toByteArray()
-            val isNext = bytes.size >= Int.SIZE_BYTES && bytes.contentEquals(numbered(number, bytes.size))
-            if (!isNext) wrong.compareAndSet(null, "frame $number came as ${bytes.size} bytes: ${bytes.take(8)}")
-            count.value = number + 1
-            if (!hurries.value) withTimeoutOrNull(pause) { hurries.first { it } }
-        }
-    }
+    private val reading: Job
 
     fun hurry() {
         hurries.value = true
     }
 
     fun stop() = reading.cancel()
+
+    // Last, so that everything it reads is there (#2465).
+    init {
+        reading = scope.launch {
+            way.to.incoming.drop(way.skip).collect { frame ->
+                val number = count.value
+                val bytes = frame.toByteArray()
+                val isNext = bytes.size >= Int.SIZE_BYTES && bytes.contentEquals(numbered(number, bytes.size))
+                if (!isNext) wrong.compareAndSet(null, "frame $number came as ${bytes.size} bytes: ${bytes.take(8)}")
+                count.value = number + 1
+                if (!hurries.value) withTimeoutOrNull(pause) { hurries.first { it } }
+            }
+        }
+    }
 }

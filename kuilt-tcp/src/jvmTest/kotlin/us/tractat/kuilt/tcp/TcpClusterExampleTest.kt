@@ -26,7 +26,7 @@ import kotlin.time.Duration.Companion.seconds
  * Each spoke (B, C) is itself a single-link [meshSeam] to A, so all three speak the same
  * greeting on the wire. This proves the cluster path end-to-end — the mesh
  * handshake, dynamic join, broadcast, and per-sender attribution — over real TCP, not just
- * the 2-peer `handshaking` path that [TcpConformanceTest] and [TcpRoundTripTest] exercise.
+ * the 2-peer `greeted` path that [TcpConformanceTest] and [TcpRoundTripTest] exercise.
  *
  * Real-IO test (`runBlocking`, real dispatchers): sockets cannot be driven by a virtual
  * clock. A [withTimeout] guards against a hang without coupling to a test scheduler.

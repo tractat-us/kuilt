@@ -6,9 +6,9 @@ each has its own copy of the code. Then the fix changes what the phones say to e
 has to update on the same day. This page ends both. A fabric brings a raw link and says what it can do. One
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
-> **Status: accepted 2026-12-27, and steps 1 to 4 are built.** A link declares
+> **Status: accepted 2026-12-27, and steps 1 to 4 and 7 are built.** A link declares
 > what it can do. Every mesh over TCP or WebSocket opens its links with the shared greeting, and runs both features. WebRTC
-> opens its one link the same way, and runs `PACED`. `:kuilt-nw`, Nearby, and TCP and WebSocket between two peers still have
+> and TCP between two peers open their one link the same way, and run `PACED`. `:kuilt-nw`, Nearby, and WebSocket between two peers still have
 > to move. *Future* is the design to build from, and *Settled*
 > holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
 > goes* places every piece of both.
@@ -45,7 +45,7 @@ These are the accepted design's. Each names the enforcer it gets, under *Future*
 
 | Said on | First word | Refuses |
 |---|---|---|
-| TCP, two peers; a mesh link | `Hello`: magic, version, 16 flags, id | another version |
+| TCP, two peers; a mesh link | `Hello`: magic, version, 16 flags, id. Then the greeting below. | another version |
 | `:kuilt-nw` | `NwHello`: version, id, nonce, drop count | any version but its own |
 | WebRTC | the greeting below | a far end without a Hello, such as a kuilt from before it |
 | Nearby | the bare id, as text | nothing by version |
@@ -74,7 +74,7 @@ A loom's claims are a floor: it says yes only where every seam it weaves will, o
 `SeamConformanceSuite` holds each seam to that, and reads these values rather than flags of its own.
 
 **A feature is one object, `LinkFeature`.** It holds the feature's flag, its bytes and what it does. A mesh offers both and needs both. So do the links of a hub and
-its clients, though a `MuxServerLoom` applies `PACED` alone (below). WebRTC offers `PACED` and needs neither. Every other fabric here says `None` to both for now, and why.
+its clients, though a `MuxServerLoom` applies `PACED` alone (below). WebRTC, and TCP between two peers, offer `PACED` and need neither. Every other fabric here says `None` to both for now, and why.
 
 | Object | Kind | What it does |
 |---|---|---|
@@ -154,12 +154,15 @@ heard more, this end has started again, and its count moves past that.
 `capability` from it. `identified` hands it one that nobody greeted, with no feature on. A link that `PACED` finds lost
 ends the seam at once, even while the app reads nothing: with `CloseReason.Error` where the far end stopped or broke
 the rules, and as any far end that went where the transport refused a piece. A far end that has merely left takes
-nothing away: the app still gets every frame that arrived, and the seam ends after them, with `CloseReason.Error` where the stream was cut. `GreetedLinkSeamTest` runs the whole suite
+nothing away: the app still gets every frame that arrived, and the seam ends after them, with `CloseReason.Error` where the stream was cut.
+An app that has stopped reading would leave such a seam up for ever, `Woven` and with nobody there. So the seam also ends once
+the app has taken nothing for the stall bound, with `CloseReason.Error`, since frames are lost. And once the far end's stream has been read to
+its end, the seam sends nothing more: a send that fails would take the unread frames with it. `GreetedLinkSeamTest` runs the whole suite
 with `PACED` at both ends, at the host only and at the joiner only.
 
 **A fabric calls `greeted`.** It is public, and takes the `Connection`, this end's id, the dispatcher, and the roles that
 the loom names. It greets, and gives back the seam. So a fabric writes a `Connection` and a `Loom`, and no lifecycle, no
-roster and no capability but its roles. `LinkSettings` has one setting that anybody can use, the limit on the greeting. An end
+roster and no capability but its roles. `handshaking` is `greeted` with no feature offered, which is what plays an older end. `LinkSettings` has one setting that anybody can use, the limit on the greeting. An end
 without a feature takes `CoreInternalApi`: only a test wants one.
 
 **WebRTC is the first to call it, and the template.** `DataChannelConnection` is the link, and `WebRTCPeerLinkFactory` brings the
@@ -178,6 +181,17 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
   still, and 30 s of that end a paced link ([`link-stall.md`](link-stall.md)).
 - **`Path.Watched` carries the reason, and "not known yet".** The browser reports ICE by a state with a name, and says
   nothing at first (#1712). A yes or no had no room for either.
+
+**TCP between two peers calls it too.** `TcpLoom` dials or accepts, and hands `greeted` the framed socket. What is its own:
+
+- **An older or foreign end is served as before.** Its Hello has no flag, so there is no `Open`, and each body is one message.
+  `TcpWireV1PeerTest` is such a program, in plain bytes. Nothing limits how long that end may take nothing.
+- **There the end of the stream can hide.** With no feature on, the link reads ahead by a few hundred frames and then waits for the app. If the
+  app stops with more than that unread, nobody sees that the far end has left.
+- **The greeting runs on the IO dispatcher.** Its limit runs on the caller's clock, and a test's virtual clock would jump past it
+  while the socket is still at work.
+- **A host's `weave` fails where it used to wait.** Somebody who connects and says nothing costs it 10 s, and then it throws
+  `HelloAbsentException`. Waiting for the first one to connect still has no limit.
 
 **`weave` returns once the two have met, or throws.** No WebRTC seam is ever `Weaving`. The greeting has as long as the data
 channel had to open, 30 s by default, and a weave that fails closes its peer connection. `WebRTCConformanceTest` and the two
@@ -317,7 +331,8 @@ links. Only the mesh sees more than one, so it has to live there.
 
 ### 3. The greeting
 
-Built, and in use on every mesh link and on WebRTC: see *One greeting* above. Three fabrics have still to move.
+Built, and in use on every mesh link, on WebRTC and on TCP between two peers: see *One greeting* above. Three fabrics have still to
+move: `:kuilt-nw`, Nearby, and WebSocket between two peers.
 
 **What a seam needs.** A two-peer link needs nothing: it offers `PACED` and runs without. A mesh needs these two, and
 refuses by name a Hello without one that its own link does not have natively. It needs no later one. So **one mesh runs links with different agreed
@@ -328,7 +343,7 @@ since somebody in the middle of a plain socket can clear a flag.
 
 | Replaced | What breaks |
 |---|---|
-| TCP `Hello` | Nothing. It becomes the greeting. |
+| TCP `Hello` | Nothing. It is the greeting now. |
 | `MeshHello` | Done, with `ProtocolVersion` 23. Mesh links between old and new builds are refused at the first frame. It is in v0.7.9, and no page describes it for others. |
 | `NwHello` and the `Echo` frame | The same, on `:kuilt-nw` |
 | nothing, on a WebSocket between two peers | Old kuilt clients and clients that are not kuilt, as ruled (#4565) |
@@ -345,6 +360,12 @@ written, it could rank an old link above a newer one. In [the model](../superpow
 neither was settling.
 
 ### 4. The tests
+
+> **Built for `PACED`,** in `SeamConformanceSuite`, for every loom whose two ends say `Shared` or `Native`. The cases are the first two rows
+> of the second table and *each frame arrives once, in order*. `PacedCasesRigTest` holds the rigs that must fail them. A
+> `when` over `LinkFeature` with no `else` picks the cases, so a new feature does not compile without some. A harness that offers a feature at one end only
+> is a subclass of its own, as `TcpOnlyTheHostPacesConformanceTest` is. What is not built: a row for `Native` against `Shared`, since no
+> transport here is native, and the rows for a mesh, which wait for a mesh that makes `PACED` optional.
 
 A harness gives a pair of looms for any two `LinkSettings`: the window, the time limits, and which features to
 offer and to need. Doing with less needs an opt-in, because an app that switches off `PACED` gets the old fault back.
@@ -404,7 +425,8 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 4 | Built: WebRTC, the template that #2752 asks for, small and with two peers. | WebRTC |
 | 5 | `:kuilt-nw` onto the mesh | nw |
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
-| 7, 8 | TCP, then WebSocket between two peers (#4565) | a flag; that link |
+| 7 | Built: TCP between two peers. | a flag |
+| 8 | WebSocket between two peers (#4565) | that link |
 | 9 | Built: the range at admission, and the test that runs a released build. | the room's Hello and `Challenge` |
 | 9b | `Quilter` and Raft across versions. Starts with a design. | perhaps `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |

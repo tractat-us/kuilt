@@ -540,7 +540,7 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
 
 **Keep your `delay` or an acknowledgement until your fabric answers.** Most rooms today answer `Unsupported` at once, and deleting a working `delay` on one of them just loses the frame sooner. What confirms a drain today, a list that only grows:
 
-- `LinkSeam` (`identified()`, `handshaking()`) over a WebSocket, except an OkHttp client, whose session drops a frame past its own queue without saying so. `pinnedTlsHttpClient` builds an OkHttp client.
+- `LinkSeam` (`greeted()`, `identified()`) over a WebSocket, except an OkHttp client, whose session drops a frame past its own queue without saying so. `pinnedTlsHttpClient` builds an OkHttp client.
 - `LinkSeam` over `framed()`, which is what `TcpLoom` weaves.
 - `InMemoryLoom`.
 

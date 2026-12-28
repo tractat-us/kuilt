@@ -169,9 +169,9 @@ neither appears in the other's `peers`. So a join times out, and `:kuilt-session
 ### What a ply must do
 
 - **End a link it cannot write to, in bounded time.** The composite has no timer. A frame that is on a stalled link
-  alone holds later ones back until that link ends. `MeshSeam`, `:kuilt-nw` and `:kuilt-webrtc` do this in about 10 s. While its network path is
+  alone holds later ones back until that link ends. `MeshSeam`, `:kuilt-nw`, `:kuilt-webrtc`, and `:kuilt-tcp` to a far end that offers `Paced`, do this in about 10 s. While its network path is
   out, WebRTC takes up to 30 s for each outage. These do not, or it
-  is not known: `LinkSeam` over a link with no greeting, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` between two peers
+  is not known: `LinkSeam` over a link that is not paced, `:kuilt-nearby` (#4526), `InMemoryLoom` (#4513), `:kuilt-websocket` between two peers
   (#4509, #4092).
 - **Say so when it refuses a frame.** The composite counts a `sendTo` that returns as a frame taken. When a ply refuses a frame for a peer that
   it still lists, the composite reports it through `onPlyFailure` as `Phase.SEND`, once for each run of refusals.

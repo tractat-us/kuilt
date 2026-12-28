@@ -29,7 +29,7 @@ import kotlin.coroutines.CoroutineContext
  * [singleCollection] resolves this by collecting [Connection.incoming] **exactly once** in a
  * pump coroutine that republishes frames through a bounded [Spool]. Every reader
  * — the preamble read via [firstFrame] and the subsequent read loop — draws from that
- * one spool, so the upstream is never collected twice. Both `handshaking` (2-peer)
+ * one spool, so the upstream is never collected twice. Both `greeted` (2-peer)
  * and `meshSeam` (N-peer) wrap each conn with this before reading.
  *
  * **A read error is surfaced, not folded into a clean end (#2898).** When the delegate's

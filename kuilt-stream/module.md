@@ -23,7 +23,7 @@ no message boundaries. `:kuilt-stream` closes that gap.
   normally; a mid-frame EOF propagates as `EOFException`.
 
 The resulting `Connection` is **cold and single-collection**: its `incoming` may be
-collected only once. Hand it straight to `:kuilt-core`'s `handshaking` (2-peer)
+collected only once. Hand it straight to `:kuilt-core`'s `greeted` (2-peer)
 or `meshSeam` (N-peer) — both wrap the connection so the greeting and the read
 loop share that single collection. No hot-reader pump is needed.
 

@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.fabric.HelloAbsentException
 import us.tractat.kuilt.core.fabric.LinkSettings
 import us.tractat.kuilt.test.assertAll
 import java.io.DataInputStream
+import java.net.InetAddress
 import java.net.Socket
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -58,7 +59,7 @@ class TcpWireV1PeerTest {
 
     @Test
     fun aVersion1ProgramThatIsDialledIsServedAsBefore() = real {
-        java.net.ServerSocket(0).use { listening ->
+        java.net.ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { listening ->
             val joiner = async { TcpLoom.join(PeerId("alice"), selector).join(TcpAddress("127.0.0.1", listening.localPort)) }
             listening.accept().use { talks(it) { joiner.await() } }
         }

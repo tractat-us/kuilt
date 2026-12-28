@@ -46,7 +46,7 @@ import kotlin.time.Duration.Companion.seconds
  * It runs with [Paced] at both ends, and at each end alone. An end without it sends the bytes of TCP wire version 1, as
  * a kuilt before #4572 does.
  */
-abstract class TcpConformance internal constructor(
+abstract class TcpConformance(
     private val hostSettings: LinkSettings,
     private val joinerSettings: LinkSettings,
 ) : SeamConformanceSuite() {
