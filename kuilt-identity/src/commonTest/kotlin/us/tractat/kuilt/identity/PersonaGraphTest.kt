@@ -233,7 +233,7 @@ class PersonaGraphTest {
             { assertEquals(SignatureKind.WebAuthn, byPasskey.signatures.single().kind) },
             { assertEquals(mapOf(o.id to DeviceRank.Trusted, a.id to DeviceRank.Trusted), graph.validKeys) },
             { assertFalse(p256Revealed) },
-            { assertTrue(graph.hasAuthority(passkey.key), "the recovery method has authority, by its key") },
+            { assertTrue(graph.hasAuthorityAsRecovery(RecordedRecovery.Passkey(passkey.key, "a.example", null)), "the recovery method has authority, by its commitment") },
         )
     }
 
@@ -352,7 +352,7 @@ class PersonaGraphTest {
             { assertTrue(after.isRetired) },
             { assertTrue(after.validKeys.isEmpty()) },
             { assertFalse(after.isValid(o.id)) },
-            { assertTrue(after.authorityContext(o.id).isNotEmpty(), "the context still names what it signed from") },
+            { assertTrue(after.authorityContextAsDevice(o.id).isNotEmpty(), "the context still names what it signed from") },
         )
     }
 
@@ -458,6 +458,7 @@ class PersonaGraphTest {
      * have authority whatever the devices did. This asks [PersonaGraph.hasAuthority] because it is
      * the writer's question keyFor answers; [PersonaGraph.isValid] never reads keyFor.
      */
+    @Suppress("DEPRECATION") // The role-blind reading is what this pins, for as long as it ships.
     @Test
     fun theFirstKeyStaysADeviceToTheWriterAfterItsPasskeyAssertion() = runTest {
         val ownPasskey = FakePasskey(1, "a.example")
@@ -548,7 +549,7 @@ class PersonaGraphTest {
     }
 
     /**
-     * [PersonaGraph.hasAuthority] says whether a statement signed from [PersonaGraph.authorityContext]
+     * [PersonaGraph.hasAuthorityAsDevice] says whether a statement signed from [PersonaGraph.authorityContextAsDevice]
      * stands, which the context's size cannot: it always names the inception. Each "no" arm signs
      * from its context and shows the statement does not count; each "yes" arm shows it does.
      */
@@ -562,26 +563,26 @@ class PersonaGraphTest {
         val graph = graphOf(inception).with(oa, ob)
         val d = key(5)
         suspend fun signsAndCounts(by: DeviceKey): Boolean {
-            val context = graph.authorityContext(by.id)
+            val context = graph.authorityContextAsDevice(by.id)
             val previous = graph.lastOf(by.id)
             val seq = ((previous?.causal as? CausalFields.Device)?.dot?.seq ?: 0L) + 1
             val next = endorse(p, by, CausalFields.Device(Dot(by.id.replica, seq), previous?.hash, context), d.id)
             return graph.with(next).isValid(d.id)
         }
-        val byRecovery = endorse(p, recoveryKey, CausalFields.Recovery(recoveryKey.id, graph.authorityContext(recoveryKey.id)), d.id)
+        val byRecovery = endorse(p, recoveryKey, CausalFields.Recovery(recoveryKey.id, graph.authorityContextAsRecovery(RecordedRecovery.P256(recoveryKey.id))), d.id)
         val counts = listOf(o, a, b, c).associate { it.id to signsAndCounts(it) }
         val recoveryCounts = graph.with(byRecovery).isValid(d.id)
         assertAll(
-            { assertTrue(graph.hasAuthority(o.id), "the first key") },
+            { assertTrue(graph.hasAuthorityAsDevice(o.id), "the first key") },
             { assertEquals(true, counts[o.id]) },
-            { assertTrue(graph.hasAuthority(a.id), "a trusted device") },
+            { assertTrue(graph.hasAuthorityAsDevice(a.id), "a trusted device") },
             { assertEquals(true, counts[a.id]) },
-            { assertFalse(graph.hasAuthority(b.id), "an ordinary device") },
+            { assertFalse(graph.hasAuthorityAsDevice(b.id), "an ordinary device") },
             { assertEquals(false, counts[b.id]) },
-            { assertTrue(graph.authorityContext(b.id).isNotEmpty(), "its context is not empty all the same") },
-            { assertFalse(graph.hasAuthority(c.id), "a stranger") },
+            { assertTrue(graph.authorityContextAsDevice(b.id).isNotEmpty(), "its context is not empty all the same") },
+            { assertFalse(graph.hasAuthorityAsDevice(c.id), "a stranger") },
             { assertEquals(false, counts[c.id]) },
-            { assertTrue(graph.hasAuthority(recoveryKey.id), "a recovery method that has signed nothing yet") },
+            { assertTrue(graph.hasAuthorityAsRecovery(RecordedRecovery.P256(recoveryKey.id)), "a recovery method that has signed nothing yet") },
             { assertTrue(recoveryCounts) },
         )
     }
@@ -597,9 +598,9 @@ class PersonaGraphTest {
         val retired = graphOf(inception).with(oa, retiredBy)
         assertAll(
             { assertFalse(revoked.isValid(a.id), "the rig: a is revoked") },
-            { assertTrue(revoked.hasAuthority(a.id), "and still revokes its revoker from what made it a key") },
+            { assertTrue(revoked.hasAuthorityAsDevice(a.id), "and still revokes its revoker from what made it a key") },
             { assertTrue(retired.isRetired, "the rig: the persona is retired") },
-            { assertFalse(retired.hasAuthority(o.id), "its retirement is in everything o signs from") },
+            { assertFalse(retired.hasAuthorityAsDevice(o.id), "its retirement is in everything o signs from") },
         )
     }
 
@@ -609,7 +610,7 @@ class PersonaGraphTest {
         val p = inception.persona
         val oa = endorse(p, o, device(o, inception), a.id)
         val graph = graphOf(inception).with(oa)
-        val context = graph.authorityContext(o.id)
+        val context = graph.authorityContextAsDevice(o.id)
         val next = endorse(p, o, CausalFields.Device(Dot(o.id.replica, 3), oa.hash, context), b.id)
         val nextCounts = graph.with(next).isValid(b.id)
         assertAll(

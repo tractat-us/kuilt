@@ -247,6 +247,8 @@ class PersonaRevealWritesTest {
             return listOf(
                 { assertIs<PersonaWrite.Written<*>>(before, "the rig, passkey=$passkey: K signs as a device before") },
                 { assertTrue(after.isRetired.not()) },
+                { assertTrue(after.isValid(r.k.id) != passkey, "passkey=$passkey: a reveal that counts ends K as a device") },
+                { assertTrue(after.hasAuthorityAsDevice(r.k.id), "passkey=$passkey: K's own context leaves the reveal out, as a revoked device's does its revoker") },
                 { assertTrue(refusedAsRevealed.all { it == passkey }, "passkey=$passkey: refused as revealed $refusedAsRevealed, writes $writes") },
             )
         }
@@ -258,7 +260,7 @@ class PersonaRevealWritesTest {
             val endorsedK = r.graph.endorsed(r.o, r.k)
             val ok = endorsedK.lastOf(r.o.id)?.hash ?: fail("no endorsement of K")
             // Signed over O's endorsement of K: not the honest write, so a passkey's reveal is refused.
-            val layout = Endorsement.layout(endorsedK.persona, CausalFields.Recovery(r.method.key, endorsedK.authorityContext(r.o.id)), n.id, n.sealingKey, DeviceRank.Trusted)
+            val layout = Endorsement.layout(endorsedK.persona, CausalFields.Recovery(r.method.key, endorsedK.authorityContextAsDevice(r.o.id)), n.id, n.sealingKey, DeviceRank.Trusted)
             val overIt = PersonaStatement.decode(PersonaStatementCodec.wire(layout, listOf(r.method.sign(layout)))) as? PersonaScopedStatement ?: fail("no recovery statement")
             val after = endorsedK.with(overIt)
             val write = after.endorse(r.k, d.id, d.sealingKey, DeviceRank.Trusted, recoveryIndex = emptyList())
@@ -279,14 +281,26 @@ class PersonaRevealWritesTest {
         assertAll(*(arm(passkey = true) + arm(passkey = false) + refusedRevealArm(passkey = true) + refusedRevealArm(passkey = false)).toTypedArray())
     }
 
+    /** Every statement here that a statement signed from [context] has seen: those it names, and theirs in turn. */
+    private fun PersonaGraph.reached(context: List<ContextEntry>): Set<StatementHash> {
+        val byHash = statements.filterIsInstance<PersonaScopedStatement>().associateBy { it.hash }
+        val seen = LinkedHashSet<StatementHash>()
+        val next = ArrayDeque(context.map { it.hash })
+        while (next.isNotEmpty()) {
+            val hash = next.removeFirst()
+            if (seen.add(hash)) byHash.getValue(hash).let { s -> if (s !is Inception) next += s.causal.context.map { it.hash } }
+        }
+        return seen
+    }
+
     /**
      * One key in two roles, asked by role (#4125). O endorses K as a device, then K's passkey signs
      * over that endorsement, so its reveal is refused and K is still a device. The device answer is
      * then the rank O gave K, and the recovery answer is the persona's commitment, whatever that rank.
      *
      * With K [DeviceRank.Ordinary] the two answers differ, so neither can stand in for the other. With
-     * K trusted both are yes, and the contexts tell them apart: the device's names O's endorsement of
-     * K, and the passkey's leaves it out. Each yes is checked by signing from the context it is about.
+     * K trusted both are yes, and the contexts tell them apart: the device's reaches O's endorsement
+     * of K, and the passkey's leaves it out. Each yes is checked by signing from the context it is about.
      */
     @Test
     fun aRefusedRevealLeavesEachRoleItsOwnAuthority() = runTest {
@@ -311,16 +325,19 @@ class PersonaRevealWritesTest {
             val asRecovery = endorsedBy(r.method, CausalFields.Recovery(r.method.key, recoveryContext), d)
             val deviceCounts = graph.with(asDevice).isValid(d.id)
             val recoveryCounts = graph.with(asRecovery).isValid(d.id)
+            @Suppress("DEPRECATION") // What the role-blind form still answers: the recovery method's.
+            val roleBlind = graph.hasAuthority(r.k.id)
             val trusted = rank == DeviceRank.Trusted
             return listOf(
                 { assertTrue(overIt.hash in graph.judged && overIt.hash !in graph.counted, "the rig, $rank: the reveal is judged and refused") },
                 { assertEquals(rank, graph.validKeys[r.k.id], "the rig, $rank: K is still a device") },
                 { assertEquals(trusted, graph.hasAuthorityAsDevice(r.k.id), "$rank: K as a device") },
                 { assertEquals(trusted, deviceCounts, "$rank: and whether what device K signs there counts") },
-                { assertTrue(deviceContext.any { it.hash == ok }, "$rank: device K signs from what made it a device") },
+                { assertTrue(ok in graph.reached(deviceContext), "$rank: device K signs from what made it a device") },
                 { assertTrue(graph.hasAuthorityAsRecovery(method), "$rank: K's passkey as the recovery method") },
+                { assertTrue(roleBlind, "$rank: the deprecated form answers for the recovery method") },
                 { assertTrue(recoveryCounts, "$rank: and what the passkey signs there counts") },
-                { assertTrue(recoveryContext.none { it.hash == ok }, "$rank: the passkey leaves the endorsement of its key out") },
+                { assertTrue(ok !in graph.reached(recoveryContext), "$rank: the passkey leaves the endorsement of its key out") },
                 { assertTrue(beforeAnyReveal, "$rank: the passkey has authority before it signs anything") },
             )
         }

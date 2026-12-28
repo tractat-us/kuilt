@@ -102,21 +102,14 @@ public class PersonaGraph private constructor(
         .firstOrNull()
 
     /**
-     * The context [key] signs its next statement from: the persona's honest write (spec § *How an
-     * honest device writes*). It starts from what made [key] a key and everything [key] signed, and
-     * adds each other statement only while [key] still has authority with it. A device a thief
-     * revoked still revokes the thief from here.
+     * [authorityContextAsRecovery] when [key] is a P-256 recovery method the persona commits, or has
+     * signed as one of its passkeys, and [authorityContextAsDevice] otherwise.
      *
-     * It is never empty: it always names at least the inception, so its size says nothing about
-     * whether [key] may sign. A stranger, an ordinary device or a retired persona's device gets the
-     * inception and whatever it signed; ask [hasAuthority] before signing from it. A recovery method
-     * the persona commits to is found by its key: as a P-256 key, or as the passkey a statement of
-     * its has already revealed. A passkey's context leaves out every statement that saw a standing
-     * endorsement of the key behind it (option B on #4066), since its reveal would not stand there.
-     * A passkey nothing has revealed yet is read here as the device its key may be: sign its
-     * statements through [endorseAsRecovery], [revokeAsRecovery] and [retireAsRecovery], which write
-     * it as the recovery method.
+     * It picks the role from what [key] has signed, whether or not that counts. So a key whose
+     * passkey's reveal was refused is read as the recovery method here, though it is still a device
+     * (#4125). A passkey that has signed nothing yet is read as a device.
      */
+    @Deprecated("Reads a device whose passkey reveal was refused as the recovery method. Say which role you mean: authorityContextAsDevice(key) or authorityContextAsRecovery(method).")
     public fun authorityContext(key: DidKey): List<ContextEntry> = when (val writer = translation.keyFor(key)) {
         is GraphKey.Recovery -> recoveryContext(key)
         is GraphKey.Device, is GraphKey.Uncommitted -> entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(writer, ownPath = null))
@@ -155,7 +148,8 @@ public class PersonaGraph private constructor(
      *
      * @sample us.tractat.kuilt.identity.sampleSignAsDevice
      */
-    public fun hasAuthorityAsDevice(key: DidKey): Boolean = hasAuthority(key)
+    public fun hasAuthorityAsDevice(key: DidKey): Boolean =
+        PersonaEngine(translation.rules, mutant = null).writesWithAuthority(GraphKey.Device(key), ownPath = null)
 
     /**
      * The context [key], as one of the persona's devices, signs its next statement from: the persona's
@@ -171,7 +165,8 @@ public class PersonaGraph private constructor(
      *
      * @sample us.tractat.kuilt.identity.sampleSignAsDevice
      */
-    public fun authorityContextAsDevice(key: DidKey): List<ContextEntry> = authorityContext(key)
+    public fun authorityContextAsDevice(key: DidKey): List<ContextEntry> =
+        entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(GraphKey.Device(key), ownPath = null))
 
     /**
      * Whether [method] is one of the recovery methods this persona commits to, in a persona not
@@ -183,7 +178,11 @@ public class PersonaGraph private constructor(
      * another rpId is `false`. Pass one from [PersonaStore.recoveryMethods], or build one. The device
      * a passkey's key may also be is not asked about: that is [hasAuthorityAsDevice].
      */
-    public fun hasAuthorityAsRecovery(method: RecordedRecovery): Boolean = hasAuthority(method.method)
+    public fun hasAuthorityAsRecovery(method: RecordedRecovery): Boolean {
+        val committed = translation.committedAs(method.committedKey()) ?: return false
+        val behind = if (method is RecordedRecovery.Passkey) GraphKey.Device(method.method) else null
+        return PersonaEngine(translation.rules, mutant = null).recoveryWritesWithAuthority(committed, behind)
+    }
 
     /**
      * The context [method], a recovery method, signs its next statement from: everything this graph
@@ -195,7 +194,7 @@ public class PersonaGraph private constructor(
      * It is never empty, for a method the persona does not commit to included, so ask
      * [hasAuthorityAsRecovery] before signing from it.
      */
-    public fun authorityContextAsRecovery(method: RecordedRecovery): List<ContextEntry> = authorityContext(method.method)
+    public fun authorityContextAsRecovery(method: RecordedRecovery): List<ContextEntry> = recoveryContext(method.method)
 
     /**
      * Whether a statement that counts here reveals [key] as the device key behind one of the
@@ -208,14 +207,11 @@ public class PersonaGraph private constructor(
         entries.map { entry -> entryOf(readyByHash.getValue(entry.hash)) }.sortedWith(ContextEntry.ORDER)
 
     /**
-     * Whether [key] has authority in its [authorityContext] (spec § *Persona graph*): a recovery
-     * method the persona commits to, or a device that context's verdict holds valid and trusted, in
-     * a persona not retired there. An endorsement or revocation [key] signs from that context stands
-     * exactly when this is true; a retirement needs a recovery method when the persona commits one.
-     *
-     * It is not [isValid]: a device a thief revoked still has authority in its own context, which is
-     * how it revokes the thief back, and the newest statements need not be in that context.
+     * [hasAuthorityAsRecovery] when [key] is a P-256 recovery method the persona commits, or has
+     * signed as one of its passkeys, and [hasAuthorityAsDevice] otherwise: [authorityContext]'s
+     * reading of [key], wrong for the same device.
      */
+    @Deprecated("Reads a device whose passkey reveal was refused as the recovery method. Say which role you mean: hasAuthorityAsDevice(key) or hasAuthorityAsRecovery(method).")
     public fun hasAuthority(key: DidKey): Boolean =
         PersonaEngine(translation.rules, mutant = null).writesWithAuthority(translation.keyFor(key), ownPath = null)
 
@@ -591,7 +587,8 @@ internal class GraphTranslation(
         .mapNotNull { committedAs(it.signatures.single().committedKey()) }
         .minOrNull()
 
-    private fun committedAs(key: CommittedKey): GraphKey.Recovery? = inception.recoveryCommitmentOpenedBy(key)?.let(GraphKey::Recovery)
+    /** The recovery method [key] is, or null when the inception does not commit it, or it is the first key (#4025). */
+    fun committedAs(key: CommittedKey): GraphKey.Recovery? = inception.recoveryCommitmentOpenedBy(key)?.let(GraphKey::Recovery)
 
     private fun named(key: DidKey): GraphKey = committedAs(CommittedKey(key, SignatureKind.P256, rpId = "")) ?: GraphKey.Device(key)
 

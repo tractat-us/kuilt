@@ -404,6 +404,12 @@ internal class PersonaEngine<K : Comparable<K>, H : Comparable<H>>(layouts: Layo
      */
     fun writesWithAuthority(key: K, ownPath: Set<H>?): Boolean = hasAuthority(key, judge(kept(Writer.Keyed(key, ownPath))))
 
+    /** Whether the recovery method [method] has authority in the context [recoveryContext] gives it: not once it has retired the persona. */
+    fun recoveryWritesWithAuthority(method: K, reveals: K?): Boolean {
+        val writer: Writer<K, H> = Writer.Recovery(method, reveals)
+        return authority(writer, judge(kept(writer)))
+    }
+
     private fun kept(writer: Writer<K, H>): Set<H> = when (mutant) {
         SixMutant.HonestWriteFromEverything -> readySet
         SixMutant.HonestWritePerStatement -> perStatement(writer)

@@ -188,7 +188,7 @@ public class GrantTrust @IdentityInternalApi constructor(
 
     /**
      * Whether [issuer] is [host] now. For a persona, the signer must speak for it in [personas] this
-     * instant: [PersonaGraph.isValid], never [PersonaGraph.hasAuthority], which a revoked device
+     * instant: [PersonaGraph.isValid], never [PersonaGraph.hasAuthorityAsDevice], which a revoked device
      * keeps in its own context.
      */
     private fun trustsIssuer(issuer: GrantAuthority): Boolean = when (val host = host) {

@@ -39,7 +39,7 @@ package us.tractat.kuilt.identity
  * [PersonaVerdict.Unproven], a refusal, when it does not. A device whose persona the server already
  * holds presents nothing, and the cache's graph decides. A revocation in the cache counts whether or
  * not the device presents it, so a revoked key never proves its persona. Asked the other question,
- * [PersonaGraph.hasAuthority], a revoked key would still pass: it keeps authority in its own
+ * [PersonaGraph.hasAuthorityAsDevice], a revoked key would still pass: it keeps authority in its own
  * context, which is how a revoked owner revokes a thief back.
  *
  * The gate writes nothing to [personas]: what the device presented is judged for this one check and
@@ -172,7 +172,7 @@ public class DeviceProofGate(
      * Whether [key] speaks for [persona] now: valid in [personas]' graph of it with [presented]'s
      * statements about it merged in, or, when [personas] holds none, in the graph those statements
      * build from the inception among them. [PersonaGraph.isValid], never
-     * [PersonaGraph.hasAuthority].
+     * [PersonaGraph.hasAuthorityAsDevice].
      */
     private suspend fun speaksFor(persona: PersonaId, key: DidKey, presented: Collection<PersonaStatement>): Boolean {
         val own = presented.filter { (it as? PersonaScopedStatement)?.persona == persona }

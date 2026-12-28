@@ -364,7 +364,7 @@ class DeviceProofGateTest {
         val sibling = rig.judge(rig.proof(persona = world.g.persona, signer = world.first), world.g.all)
         assertAll(
             { assertEquals(PersonaVerdict.Proven(DEVICE_KEY, world.g.persona, null), before, "the rig: proven before the revocation") },
-            { assertTrue(graph.hasAuthority(DEVICE_KEY), "the rig: the device keeps authority in its own context, so only isValid can refuse it") },
+            { assertTrue(graph.hasAuthorityAsDevice(DEVICE_KEY), "the rig: the device keeps authority in its own context, so only isValid can refuse it") },
             { assertEquals(false, graph.isValid(DEVICE_KEY), "the rig: the revocation counts") },
             { assertEquals(PersonaVerdict.Unproven(DEVICE_KEY, world.g.persona), after, "the revoked key's claim is refused") },
             { assertEquals(PersonaVerdict.Proven(world.first.id, world.g.persona, null), sibling, "the control: G's first key still proves G") },

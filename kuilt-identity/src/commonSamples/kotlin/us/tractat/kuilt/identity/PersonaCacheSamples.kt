@@ -15,6 +15,6 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
     // news of the persona is kept while the pass may come back. `now` is the clock you judge passes by.
     if (admitted) cache.recordPassIssuedTo(persona, passNotAfter)
 
-    // Does this key speak for the persona now? Ask isValid, never hasAuthority, a writer's question.
+    // Does this key speak for the persona now? Ask isValid, never hasAuthorityAsDevice, a writer's question.
     return cache.graph(persona)?.isValid(key) == true
 }

@@ -952,7 +952,7 @@ internal suspend fun sampleDeviceProofGate() {
 }
 ```
 
-**Proving a persona to a server, before any room:** `DeviceProof.sign(key, audience, resource, nonce, persona)` and `DeviceProofGate(store, revocations, personas, audiences, nonces, roomId)`. Do not put a persona id in the query beside a device proof, and do not trust the id a device names: an endorsement carries no signature from the key it endorses, so anyone can make a persona that lists a stranger's key. The five-argument `sign` writes a version 2 proof that signs the persona with the subject, audience, path and nonce, so nobody on the way can move it into another persona (the four-argument `sign` writes version 2 naming no persona, the device itself; since protocol 17 no build reads version 1). The URL carries the proof and the pass alone, about 800 of a request line's 4,096 bytes; the persona's graph goes in the first frame after the upgrade, or comes from the server's cache. Judging takes two steps, because the graph arrives after the nonce is spent. At the upgrade, `verify` proves the key, spends the nonce and records the persona as `Proven.claimed`, unjudged. When the first frame arrives, `judgePersona(proven, presented, now)` merges `presented` over the cache's graph of that persona and answers `PersonaVerdict.Proven` only when the graph holds the key `isValid` now, never `hasAuthority`. Otherwise it answers `Unproven(key, claimed)`, a refusal, distinct from a device that dialled as itself (`claimed == null`). A revocation in the cache counts whether or not the device presents it. Statements past `DeviceProofGate.MAX_PRESENTED_BYTES` (256 KiB) are `TooLarge`, refused unread. A statement carrying more than one signature is `Unproven` before any signature is checked, as a room refuses it: send what a `PersonaGraph` holds, which carries one each. The gate never writes the cache: once the app admits the device, it merges the statements itself, and later dials present nothing. A pass to a persona is judged in `PersonaVerdict.Proven.pass`, against the cache alone, so it is good only for a persona the server holds.
+**Proving a persona to a server, before any room:** `DeviceProof.sign(key, audience, resource, nonce, persona)` and `DeviceProofGate(store, revocations, personas, audiences, nonces, roomId)`. Do not put a persona id in the query beside a device proof, and do not trust the id a device names: an endorsement carries no signature from the key it endorses, so anyone can make a persona that lists a stranger's key. The five-argument `sign` writes a version 2 proof that signs the persona with the subject, audience, path and nonce, so nobody on the way can move it into another persona (the four-argument `sign` writes version 2 naming no persona, the device itself; since protocol 17 no build reads version 1). The URL carries the proof and the pass alone, about 800 of a request line's 4,096 bytes; the persona's graph goes in the first frame after the upgrade, or comes from the server's cache. Judging takes two steps, because the graph arrives after the nonce is spent. At the upgrade, `verify` proves the key, spends the nonce and records the persona as `Proven.claimed`, unjudged. When the first frame arrives, `judgePersona(proven, presented, now)` merges `presented` over the cache's graph of that persona and answers `PersonaVerdict.Proven` only when the graph holds the key `isValid` now, never `hasAuthorityAsDevice`. Otherwise it answers `Unproven(key, claimed)`, a refusal, distinct from a device that dialled as itself (`claimed == null`). A revocation in the cache counts whether or not the device presents it. Statements past `DeviceProofGate.MAX_PRESENTED_BYTES` (256 KiB) are `TooLarge`, refused unread. A statement carrying more than one signature is `Unproven` before any signature is checked, as a room refuses it: send what a `PersonaGraph` holds, which carries one each. The gate never writes the cache: once the app admits the device, it merges the statements itself, and later dials present nothing. A pass to a persona is judged in `PersonaVerdict.Proven.pass`, against the cache alone, so it is good only for a persona the server holds.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DeviceProofSamples.kt#samplePersonaDeviceProofGate -->
 ```kotlin
@@ -1423,7 +1423,7 @@ internal suspend fun samplePersonaKeyStore() {
 }
 ```
 
-**Which of a persona's devices still count:** `PersonaGraph`. A persona's devices add and remove each other by signing statements, those statements reach each device in any order, and you are reaching for a hand-merged list of "valid keys", a check for a device that signed two things at once, or a queue of statements whose parents have not arrived yet. `PersonaGraph.of(inception, scheme)` starts the graph; `merge(statements, scheme)` takes in more and returns a `PersonaMerge` whose `graph.validKeys` answers the question, by the persona's rules, the same on every device that holds the same statements. `endorsementsNotBy(myDevices)` and `newForks` are the news to show the person. The graph stores each statement as its layout and its proposer's smallest good signature, and discards every other entry, so a stranger's co-signature changes nothing. A statement whose context has not arrived waits in `held`, never judged, at most `MAX_HELD` of them. To sign the next statement, `authorityContext(myKey)` is the context to sign from and `hasAuthority(myKey)` says whether what you sign there will count; the context always names the inception, so its being non-empty says nothing.
+**Which of a persona's devices still count:** `PersonaGraph`. A persona's devices add and remove each other by signing statements, those statements reach each device in any order, and you are reaching for a hand-merged list of "valid keys", a check for a device that signed two things at once, or a queue of statements whose parents have not arrived yet. `PersonaGraph.of(inception, scheme)` starts the graph; `merge(statements, scheme)` takes in more and returns a `PersonaMerge` whose `graph.validKeys` answers the question, by the persona's rules, the same on every device that holds the same statements. `endorsementsNotBy(myDevices)` and `newForks` are the news to show the person. The graph stores each statement as its layout and its proposer's smallest good signature, and discards every other entry, so a stranger's co-signature changes nothing. A statement whose context has not arrived waits in `held`, never judged, at most `MAX_HELD` of them.
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaGraphSamples.kt#samplePersonaGraph -->
 ```kotlin
@@ -1441,6 +1441,19 @@ internal suspend fun samplePersonaGraph(inception: Inception, received: List<Byt
 
     // Which of my devices still count?
     return merge.graph.validKeys to news
+}
+```
+
+**Signing as one of a persona's keys:** `hasAuthorityAsDevice` and `hasAuthorityAsRecovery`. To sign the next statement, `authorityContextAsDevice(myKey)` is the context to sign from and `hasAuthorityAsDevice(myKey)` says whether what you sign there will count; the context always names the inception, so its being non-empty says nothing. For a recovery method, ask `hasAuthorityAsRecovery(method)` and `authorityContextAsRecovery(method)` with its `RecordedRecovery`. One key can be both a device and the key behind a passkey, so each call names the role. `hasAuthority(key)` and `authorityContext(key)`, which guess it, are deprecated: they read a device whose passkey's statement was refused as the recovery method.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaAuthoritySamples.kt#sampleSignAsDevice -->
+```kotlin
+internal fun sampleSignAsDevice(graph: PersonaGraph, myKey: DidKey): List<ContextEntry>? {
+    // Would what this device signs count? A key can also be the one behind a recovery passkey, so say
+    // which role you mean. A device revoked by another still answers true: isValid is the host's question.
+    if (!graph.hasAuthorityAsDevice(myKey)) return null
+    // What the next statement signs from. It always names the inception, so its size proves nothing.
+    return graph.authorityContextAsDevice(myKey)
 }
 ```
 
@@ -1492,7 +1505,7 @@ internal suspend fun samplePersonaCache(store: DurableStore, persona: PersonaId,
     // news of the persona is kept while the pass may come back. `now` is the clock you judge passes by.
     if (admitted) cache.recordPassIssuedTo(persona, passNotAfter)
 
-    // Does this key speak for the persona now? Ask isValid, never hasAuthority, a writer's question.
+    // Does this key speak for the persona now? Ask isValid, never hasAuthorityAsDevice, a writer's question.
     return cache.graph(persona)?.isValid(key) == true
 }
 ```

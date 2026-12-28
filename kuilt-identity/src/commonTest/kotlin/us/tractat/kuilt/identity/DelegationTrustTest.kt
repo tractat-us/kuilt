@@ -141,7 +141,7 @@ class DelegationTrustTest {
         val sibling = w.verify(w.delegation(signer = a))
         assertAll(
             { assertEquals(w.valid, before, "rig: good while B spoke for H") },
-            { assertTrue(graph.hasAuthority(b.id), "rig: B keeps authority in its own context, so only isValid can refuse it") },
+            { assertTrue(graph.hasAuthorityAsDevice(b.id), "rig: B keeps authority in its own context, so only isValid can refuse it") },
             { assertFalse(graph.isValid(b.id), "rig: the revocation counts") },
             { assertEquals(DelegationVerdict.SignerNotValid, presented, "the revocation came with the delegation") },
             { assertEquals(DelegationVerdict.SignerNotValid, omitted, "the agent left it out, and the cache held it") },
