@@ -36,14 +36,20 @@ internal class RawClient(port: Int, target: String) : AutoCloseable {
         check(answer.toString().startsWith("HTTP/1.1 101")) { "no upgrade: $answer" }
     }
 
-    fun binary(payload: ByteArray) = output.write(header(BINARY, payload.size.toLong()) + payload)
+    fun binary(payload: ByteArray) = output.write(headerOf(payload.size.toLong()) + payload)
 
     /** The header of a binary frame of [length] bytes, and none of the bytes. */
-    fun headerOf(length: Long) = output.write(header(BINARY, length))
+    fun onlyTheHeaderOf(length: Long) = output.write(headerOf(length))
+
+    /** Returns once the server has answered a ping. Its handler is running by then: Ktor starts it as soon as it reads frames. */
+    fun awaitPong() {
+        // A control frame has to give its length the short way.
+        output.write(byteArrayOf((FIN or PING).toByte(), MASKED.toByte(), 0, 0, 0, 0))
+        while (readFrame().first != PONG) Unit
+    }
 
     /** The payload of the next data frame. */
     fun nextFrame(): ByteArray {
-        socket.soTimeout = 0
         while (true) readFrame().let { (opcode, payload) -> if (opcode == BINARY) return payload }
     }
 
@@ -80,14 +86,16 @@ internal class RawClient(port: Int, target: String) : AutoCloseable {
     }
 
     /** A client masks what it sends. A mask of zeroes leaves the payload as it is. */
-    private fun header(opcode: Int, length: Long): ByteArray =
-        ByteBuffer.allocate(HEADER_BYTES).put((FIN or opcode).toByte()).put((MASKED or LENGTH_IS_LONG).toByte()).putLong(length).putInt(0).array()
+    private fun headerOf(length: Long): ByteArray =
+        ByteBuffer.allocate(HEADER_BYTES).put((FIN or BINARY).toByte()).put((MASKED or LENGTH_IS_LONG).toByte()).putLong(length).putInt(0).array()
 
     private companion object {
         const val FIN = 0x80
         const val MASKED = 0x80
         const val BINARY = 0x2
         const val CLOSE = 0x8
+        const val PING = 0x9
+        const val PONG = 0xA
         const val LENGTH_IS_SHORT = 126
         const val LENGTH_IS_LONG = 127
         const val HEADER_BYTES = 14

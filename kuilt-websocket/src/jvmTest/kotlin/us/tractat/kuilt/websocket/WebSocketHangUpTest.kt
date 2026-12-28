@@ -158,7 +158,8 @@ class WebSocketHangUpTest {
     @Test
     fun aFrameTooLargeForAHelloIsRefusedByItsHeader() = serving({ loom(it, LONG) }) { _, port ->
         RawClient(port, PATH).use { stranger ->
-            stranger.headerOf(LARGE.toLong())
+            withContext(Dispatchers.IO) { stranger.awaitPong() }
+            stranger.onlyTheHeaderOf(LARGE.toLong())
             assertEquals(RawClient.End(CloseReason.Codes.TOO_BIG.code.toInt(), socketEnded = true), stranger.endWithin(FAR_BELOW_LONG))
         }
     }

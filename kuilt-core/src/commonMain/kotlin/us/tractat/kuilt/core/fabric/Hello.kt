@@ -45,6 +45,13 @@ import us.tractat.kuilt.core.PeerId
 public object Hello {
 
     /**
+     * The most bytes a preamble body can have: the header, and the longest id. A fabric that can bound what it reads
+     * before it holds it bounds the first frame by this.
+     */
+    @CoreInternalApi
+    public const val MAX_BYTES: Int = HELLO_HEADER_BYTES + HELLO_MAX_ID_BYTES
+
+    /**
      * Encode [selfId] as a v1 preamble body.
      *
      * @throws HelloUnencodableIdException if [selfId] is not valid UTF-16 (a lone surrogate). A

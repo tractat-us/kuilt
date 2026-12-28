@@ -8,11 +8,13 @@ import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.close
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -46,7 +49,7 @@ import us.tractat.kuilt.core.fabric.LinkSettings
 import us.tractat.kuilt.core.fabric.forLog
 import us.tractat.kuilt.session.withPrincipal
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
@@ -88,6 +91,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorServerLoo
  *    nothing here maps an id across connections. A hub does, and refuses a live peer's id to a
  *    connection attested as someone else (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
  */
+@OptIn(CoreInternalApi::class)
 public class KtorServerLoom internal constructor(
     application: Application,
     private val path: String,
@@ -161,10 +165,9 @@ public class KtorServerLoom internal constructor(
         installWebSocketsIfAbsent(application)
         application.routing {
             webSocket(path) {
-                val client = hearHello() ?: return@webSocket
-                if (!offer(client)) return@webSocket
+                val client = hearHello() ?: return@webSocket hangUp()
+                val seam = answered(client) ?: return@webSocket hangUp()
                 // Keep the WebSocket handler alive while the woven seam has the remote peer.
-                val seam = client.woven.await() ?: return@webSocket
                 seam.peers.first { client.peerId !in it }
             }
         }
@@ -175,7 +178,11 @@ public class KtorServerLoom internal constructor(
      * nothing, or is not a kuilt of today, never reaches a weave and holds nobody up.
      */
     private suspend fun DefaultWebSocketServerSession.hearHello(): GreetedClient? {
+        // First, before anything suspends: Ktor checks a frame's length against this limit when it reads the frame's
+        // header, so it bounds only a header read after this. The link is made before, since it reports the host's own limit.
         val link = WebSocketConnection(this)
+        val hostLimit = maxFrameSize
+        maxFrameSize = minOf(hostLimit, Hello.MAX_BYTES.toLong())
         val announced = call.request.queryParameters[PEER_QUERY_PARAM]?.let { PeerId(it) }
         val hello = try {
             withTimeoutOrNull(linkSettings.greetingBound) { link.incoming.firstOrNull() ?: throw HelloAbsentException() }
@@ -184,6 +191,8 @@ public class KtorServerLoom internal constructor(
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             return refuse(announced, CloseReason.Codes.PROTOCOL_ERROR, "not a kuilt Hello", failure)
+        } finally {
+            maxFrameSize = hostLimit
         } ?: return refuse(announced, CloseReason.Codes.VIOLATED_POLICY, "no Hello within ${linkSettings.greetingBound}")
         val peerId = try {
             Hello.decode(hello)
@@ -193,35 +202,65 @@ public class KtorServerLoom internal constructor(
         if (announced != null && peerId != announced) {
             return refuse(announced, CloseReason.Codes.VIOLATED_POLICY, "the Hello names another peer than ?$PEER_QUERY_PARAM=", HelloUnexpectedPeerException(announced, peerId))
         }
-        return GreetedClient(peerId, link.after(hello), principalExtractor(call))
+        return GreetedClient(peerId, link.after(hello))
     }
 
-    /** Wait for a weave to take [client]. False once it has gone, or has waited as long as it would itself. */
-    private suspend fun DefaultWebSocketServerSession.offer(client: GreetedClient): Boolean {
-        val taken = withTimeoutOrNull(linkSettings.greetingBound) {
-            select {
-                closeReason.onAwait {
-                    left(client.peerId, "it waited for a weave")
-                    false
-                }
-                greeted.onSend(client) { true }
+    /**
+     * The seam of the weave that answered [client], or `null` if none did: the client has gone, or has waited as long as it
+     * would itself. That one limit covers all that comes before the answer: who vouches for the client, the wait for a weave,
+     * and whatever the one that took the client does first. The greeting that follows has a limit of its own.
+     */
+    private suspend fun DefaultWebSocketServerSession.answered(client: GreetedClient): Seam? {
+        val stayed = withTimeoutOrNull(linkSettings.greetingBound) {
+            unlessItLeaves {
+                client.principal = principalExtractor(call)
+                greeted.send(client)
+                client.answering.await()
             }
         }
-        // A weave can take the client in the instant that the time runs out, and then the answer above is lost.
-        if (taken != null || !client.withdraw()) return taken ?: true
-        refuse(client.peerId, CloseReason.Codes.TRY_AGAIN_LATER, "nobody took the link within ${linkSettings.greetingBound}")
-        return false
+        client.withdraw()
+        // A weave can begin in the instant that the time runs out or the client leaves, and then it has the client.
+        if (client.answering.await()) return client.woven.await()
+        return when (stayed) {
+            null -> refuse(client.peerId, CloseReason.Codes.TRY_AGAIN_LATER, "nobody took the link within ${linkSettings.greetingBound}")
+            false -> left(client.peerId, "it waited for a weave")
+            true -> null
+        }
+    }
+
+    /** Runs [work] while the client is there. False if it left first, and then [work] is cancelled. */
+    private suspend fun DefaultWebSocketServerSession.unlessItLeaves(work: suspend () -> Unit): Boolean = coroutineScope {
+        val working = async { work() }
+        select {
+            working.onAwait { true }
+            closeReason.onAwait {
+                working.cancel()
+                false
+            }
+        }
+    }
+
+    /**
+     * Ends the session of a client that is not let in, with [reason] unless it has been closed already. A client that does
+     * not answer the Close is cut off after [CLOSE_GRACE]: Ktor would wait for the answer for ever.
+     */
+    private suspend fun DefaultWebSocketServerSession.hangUp(reason: CloseReason = CloseReason(CloseReason.Codes.NORMAL, "")) {
+        val session = coroutineContext.job
+        withTimeoutOrNull(CLOSE_GRACE) {
+            close(reason)
+            session.join()
+        } ?: throw CancellationException("the client did not answer the Close within $CLOSE_GRACE")
     }
 
     /** [client] went away by itself, which is no fault of anybody's. */
-    private fun left(client: PeerId?, meanwhile: String): GreetedClient? {
+    private fun left(client: PeerId?, meanwhile: String): Nothing? {
         log.info { "ws.link.left path=$path peer=${client.name()}: $meanwhile" }
         return null
     }
 
-    private suspend fun DefaultWebSocketServerSession.refuse(client: PeerId?, code: CloseReason.Codes, why: String, cause: Throwable? = null): GreetedClient? {
+    private suspend fun DefaultWebSocketServerSession.refuse(client: PeerId?, code: CloseReason.Codes, why: String, cause: Throwable? = null): Nothing? {
         log.info { "ws.link.refused path=$path peer=${client.name()}: $why${cause?.let { " ($it)" }.orEmpty()}" }
-        close(CloseReason(code, why))
+        hangUp(CloseReason(code, why))
         return null
     }
 
@@ -258,13 +297,11 @@ public class KtorServerLoom internal constructor(
                             emit(seam)
                         }
                         greeted.onReceive { client ->
-                            if (client.take()) {
-                                launch {
-                                    val seam = greetOrNull(client, selfPeerId) ?: return@launch
-                                    unclaimed += seam
-                                    ready.trySend(seam)
-                                }.invokeOnCompletion { client.letGo() }
-                            }
+                            launch {
+                                val seam = greetOrNull(client, selfPeerId) ?: return@launch
+                                unclaimed += seam
+                                ready.trySend(seam)
+                            }.invokeOnCompletion { client.letGo() }
                         }
                     }
                 }
@@ -279,12 +316,7 @@ public class KtorServerLoom internal constructor(
      * greeting is in the [weave] of what it returns, so whoever runs each of those in a coroutine of its own has no client
      * wait for another.
      */
-    internal suspend fun nextClient(): ClientLoom {
-        while (true) {
-            val client = greeted.receive()
-            if (client.take()) return OneClientLoom(client)
-        }
-    }
+    internal suspend fun nextClient(): ClientLoom = OneClientLoom(greeted.receive())
 
     private inner class OneClientLoom(private val client: GreetedClient) : ClientLoom {
         override fun capability(): TransportCapability = this@KtorServerLoom.capability()
@@ -317,10 +349,7 @@ public class KtorServerLoom internal constructor(
 
     /** The next client that opens a link with [selfId]. One that fails in its greeting is let go, and the next one is taken. */
     private suspend fun nextLinkAs(selfId: PeerId): Seam {
-        while (true) {
-            val client = greeted.receive()
-            if (client.take()) greetOrNull(client, selfId)?.let { return it }
-        }
+        while (true) greetOrNull(greeted.receive(), selfId)?.let { return it }
     }
 
     private suspend fun greetOrNull(client: GreetedClient, selfId: PeerId): Seam? =
@@ -333,9 +362,10 @@ public class KtorServerLoom internal constructor(
     /**
      * This end's half of the greeting. Only the weave knows the id this end presents, so it is here and not with the Hello.
      *
-     * @throws ClientTurnedAwayException if the client failed in it.
+     * @throws ClientTurnedAwayException if the client failed in it, or is not waiting any more.
      */
     private suspend fun greet(client: GreetedClient, selfId: PeerId): Seam {
+        if (!client.beginAnswer()) throw ClientTurnedAwayException()
         val seam = try {
             WebSocketSeam(
                 selfId = selfId,
@@ -377,8 +407,8 @@ internal interface ClientLoom : Loom {
     fun letGo()
 }
 
-/** One client failed in its greeting, and has been let go. The server is as well as before. */
-internal class ClientTurnedAwayException(cause: Throwable) : Exception(cause)
+/** One client failed in its greeting, or was gone before it, and has been let go. The server is as well as before. */
+internal class ClientTurnedAwayException(cause: Throwable? = null) : Exception(cause)
 
 /** For the log. A client picks its own id, and may give none in its URL. */
 @OptIn(CoreInternalApi::class)
@@ -388,25 +418,35 @@ private fun PeerId?.name(): String = this?.forLog() ?: "(not given)"
 private fun Throwable.isTheClients(): Boolean =
     this is LinkNotOpenedException || this is HelloFormatException || this is HelloSelfConnectionException
 
-/**
- * A client that has said a good Hello, and waits for a weave to answer it. Its handler waits on [woven]: the seam, or
- * `null` once there will be none.
- */
-private class GreetedClient(val peerId: PeerId, val link: Connection, val principal: Principal?) {
+/** A client that has said a good Hello, and waits for a weave to answer it. */
+private class GreetedClient(val peerId: PeerId, val link: Connection) {
+    /** Set before a weave can have this client. */
+    @Volatile
+    var principal: Principal? = null
+
+    /** Decided once: true when a weave begins to answer, false when the handler has stopped waiting or no weave will. */
+    val answering = CompletableDeferred<Boolean>()
+
+    /** What came of the answer: the seam, or `null` if the greeting failed. */
     val woven = CompletableDeferred<Seam?>()
-    private val decided = AtomicBoolean()
 
-    /** The weave has it. False if the handler has stopped waiting. */
-    fun take(): Boolean = decided.compareAndSet(false, true)
+    /** False if the handler has stopped waiting. */
+    fun beginAnswer(): Boolean = answering.complete(true)
 
-    /** The handler stops waiting. False if a weave has it already. */
-    fun withdraw(): Boolean = decided.compareAndSet(false, true)
+    /** The handler stops waiting. A weave that has begun goes on. */
+    fun withdraw() {
+        answering.complete(false)
+    }
 
     /** No weave will have this client, so its handler ends and closes the socket. */
     fun letGo() {
+        answering.complete(false)
         woven.complete(null)
     }
 }
+
+/** How long a client that is not let in has to answer the Close. An honest one answers in a round trip. */
+private val CLOSE_GRACE = 2.seconds
 
 /** This link, with the [first] frame, which has been read already, back in front. */
 private fun Connection.after(first: ByteArray): Connection = object : Connection by this {
