@@ -2,7 +2,10 @@ package us.tractat.kuilt.cluster
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
@@ -102,7 +105,7 @@ public fun CoroutineScope.launchCoreLearnerAdmission(
  * servers' rosters.
  *
  * Launched on every core member (self-gated by the placement to `self ∈ [core]`); it runs three
- * coroutines on this scope:
+ * coroutines on this scope, and one more for each other core member:
  *
  * - **Publish.** Unicast (never broadcast) this server's local players (`seam.peers − core`) to the
  *   other connected core members over [rosterChannel]. Two structural triggers, both timer-free:
@@ -111,7 +114,8 @@ public fun CoroutineScope.launchCoreLearnerAdmission(
  *   time it shows up here, and this send lands even at a simultaneous boot with the far player already
  *   attached; and (b) whenever this server's **local roster changes** (a player joins/leaves), send
  *   the new roster to *all* connected core members. Every send is a single-addressee [Seam.sendTo],
- *   never a fan-out.
+ *   never a fan-out, from a coroutine of that member's own. A member that has stopped reading so
+ *   delays no other (#4744).
  * - **Receive & reactive re-publish.** Collect [rosterChannel], accepting a roster frame **only** if
  *   its `sender` is a core member (`NodeId(sender.value) ∈ core`) — the first-hop authenticity check,
  *   parallel to the relay's spoof validation, that stops a spoke player from injecting membership.
@@ -141,18 +145,32 @@ public fun CoroutineScope.launchFederatedCoreAdmission(
     // but every core member maintains it so a leadership change hands over a fully-populated view.
     val remoteRosters = MutableStateFlow<Map<NodeId, Set<NodeId>>>(emptyMap())
 
-    // Unicast this server's current local roster (seam.peers − core) to [targets]. Single-addressee
-    // sends only — never a broadcast/fan-out.
-    suspend fun publishLocalRosterTo(targets: Set<NodeId>) {
-        if (targets.isEmpty()) return
-        val payload = encodeRoster(seam.peers.value.mapTo(mutableSetOf()) { NodeId(it.value) }.apply { removeAll(core) })
-        for (member in targets) {
-            runCatchingCancellable { rosterChannel.sendTo(PeerId(member.value), payload) }
+    // One coroutine for each other core server, so that one which has stopped reading delays nobody but itself (#4744).
+    // It looks at the roster when it sends. So however often it is asked meanwhile, one more send says it all.
+    val wanted = (core - self).associateWith { Channel<Unit>(Channel.CONFLATED) }
+    for ((member, asked) in wanted) {
+        launch {
+            for (ask in asked) {
+                val payload = encodeRoster(seam.peers.value.mapTo(mutableSetOf()) { NodeId(it.value) }.apply { removeAll(core) })
+                try {
+                    // Single-addressee only — never a broadcast/fan-out.
+                    rosterChannel.sendTo(PeerId(member.value), payload)
+                } catch (failure: Throwable) {
+                    // Best-effort. A cancellation that the link made up must not end this for good.
+                    currentCoroutineContext().ensureActive()
+                    log.debug(failure) { "core-admission: the roster for ${member.value} was not sent" }
+                }
+            }
         }
     }
 
+    // Have this server's current local roster (seam.peers − core) sent to [targets]. Does not wait for it.
+    fun publishLocalRosterTo(targets: Set<NodeId>) {
+        for (member in targets) wanted.getValue(member).trySend(Unit)
+    }
+
     // Send our current roster to every connected core member (used by the reactive re-publish path).
-    suspend fun publishLocalRoster() =
+    fun publishLocalRoster() =
         publishLocalRosterTo(seam.peers.value.mapTo(mutableSetOf()) { NodeId(it.value) }.filterTo(mutableSetOf()) { it in core && it != self })
 
     // Receive: accept a roster frame only from a core sender (first-hop authenticity); on genuinely
