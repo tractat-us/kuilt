@@ -478,6 +478,9 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  * @throws IllegalArgumentException if [peerCount] < 1, [maxSpectators] < 0, or [placement] does
  *   not seat [AuthoritySeating.SessionPeers].
  * @throws DuplicateHostException if another peer on the same session already declared host.
+ * @throws us.tractat.kuilt.core.PayloadTooLarge if seating a voter needs a membership entry larger
+ *   than [seam] can carry. Thrown only before this returns. A player or spectator who does not fit
+ *   later is logged and tried again, and the game goes on without them.
  *
  * @sample us.tractat.kuilt.game.sampleGameHostJoin
  */
@@ -1003,8 +1006,9 @@ private val DEFAULT_SPECTATE_ADMISSION_TIMEOUT = 10.seconds
  * the roster reaches [peerCount] or the scope is cancelled at session end — the admission door
  * does not close on a timer, so a latecomer is admitted whenever it connects, however late. A
  * leadership lost while it seats one ends that attempt, and it goes on once this host leads again
- * ([HostMembership.keepAdmitting], #3114). Before the watermark there is no session yet, so there the
- * same failure is thrown to [gameHost]'s caller. Any other failure, a give-up included, propagates
+ * ([HostMembership.keepAdmitting], #3114). So does a config too large for the transport (#2721).
+ * Before the watermark there is no session yet, so there either failure is thrown to [gameHost]'s
+ * caller. Any other failure, a give-up included, propagates
  * (fail-loud, no swallow); cancellation tears admission down. Every membership change goes through
  * [membership], which the spectator and eviction loops share.
  *

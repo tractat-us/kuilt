@@ -13,6 +13,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import us.tractat.kuilt.core.MuxSeam
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
@@ -332,6 +333,12 @@ internal class VoterLivenessMonitor(
             } catch (e: LeadershipLostException) {
                 rewatchAfterFailedEviction(lostId, e)
             } catch (e: NotLeaderException) {
+                rewatchAfterFailedEviction(lostId, e)
+            } catch (e: PayloadTooLarge) {
+                // The entry that removes a voter names the old config and the new one, so it can be too large
+                // although the config it leaves is smaller (#2721). The voter keeps its seat, and is lost
+                // again one window later if it is still gone, which asks for the eviction again.
+                logger.warn { "eviction.over-budget voter=${lostId.value}: keeps its seat for now. ${e.message}" }
                 rewatchAfterFailedEviction(lostId, e)
             }
         }

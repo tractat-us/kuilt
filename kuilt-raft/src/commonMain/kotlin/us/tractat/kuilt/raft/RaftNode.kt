@@ -413,6 +413,11 @@ public interface RaftNode {
      *   [reason][MembershipChangeInProgressException.reason] names which guard refused, as a
      *   [MembershipRefusal] rather than message text.
      * - [IllegalArgumentException] — [target].voters is empty.
+     * - [PayloadTooLarge][us.tractat.kuilt.core.PayloadTooLarge], also an [IllegalArgumentException] —
+     *   the config entry this change needs is larger than the transport can carry. Nothing was
+     *   appended and the membership is unchanged. A voter-set change names both the old and the new
+     *   config in one entry, so it can be refused where the target alone would fit. Resending it
+     *   helps only if the transport's budget grows.
      * - [LeadershipLostException] — leadership was lost mid-transition; the change may
      *   or may not have committed on some nodes.
      */

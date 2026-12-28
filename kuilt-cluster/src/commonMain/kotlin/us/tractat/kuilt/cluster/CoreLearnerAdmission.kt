@@ -1,5 +1,6 @@
 package us.tractat.kuilt.cluster
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +13,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.BoundedCbor
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -28,6 +30,21 @@ import kotlin.time.Duration.Companion.milliseconds
  * `changeMembership`) cannot hot-loop. Matches [changeMembershipWithRetry]'s internal cadence.
  */
 private val CORE_ADMISSION_RETRY_BACKOFF = 200.milliseconds
+
+private val log = KotlinLogging.logger("us.tractat.kuilt.cluster.CoreLearnerAdmission")
+
+/**
+ * Waits before the next admission attempt, warning first when [failure] says the config that admits
+ * [next] is too large for the transport (#2721). That one is likely to last, and without a line it
+ * reads as a player who silently never gets in. Returns the id warned about, so a caller passing it
+ * back as [warned] warns once per id.
+ */
+private suspend fun backOff(failure: Throwable, next: NodeId, warned: NodeId?): NodeId? {
+    val overBudget = failure is PayloadTooLarge
+    if (overBudget && next != warned) log.warn { "core-admission: ${next.value} not admitted, the config is over budget. ${failure.message}" }
+    delay(CORE_ADMISSION_RETRY_BACKOFF)
+    return if (overBudget) next else warned
+}
 
 /**
  * Core-side learner admission for the server-core placement: whenever this
@@ -54,6 +71,7 @@ public fun CoroutineScope.launchCoreLearnerAdmission(
     core: Set<NodeId>,
 ) {
     launch {
+        var warned: NodeId? = null
         while (true) {
             val next = combine(seam.peers, node.role, node.membership) { peers, role, membership ->
                 if (role !is RaftRole.Leader) return@combine null
@@ -66,7 +84,7 @@ public fun CoroutineScope.launchCoreLearnerAdmission(
                 node.changeMembershipWithRetry(
                     ClusterConfig(voters = current.voters, learners = current.learners + next),
                 )
-            }.onFailure { delay(CORE_ADMISSION_RETRY_BACKOFF) }
+            }.onFailure { warned = backOff(it, next, warned) }
         }
     }
 }
@@ -181,6 +199,7 @@ public fun CoroutineScope.launchFederatedCoreAdmission(
 
     // Admit: leader-only, from the union of local + all remote rosters. Add-only, learners-only.
     launch {
+        var warned: NodeId? = null
         while (true) {
             val next = combine(
                 seam.peers,
@@ -198,7 +217,7 @@ public fun CoroutineScope.launchFederatedCoreAdmission(
                 node.changeMembershipWithRetry(
                     ClusterConfig(voters = current.voters, learners = current.learners + next),
                 )
-            }.onFailure { delay(CORE_ADMISSION_RETRY_BACKOFF) }
+            }.onFailure { warned = backOff(it, next, warned) }
         }
     }
 }
