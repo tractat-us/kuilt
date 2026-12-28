@@ -11,6 +11,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.otel.logging.ActiveTrace
 import us.tractat.kuilt.otel.logging.CaptureConfig
+import us.tractat.kuilt.otel.logging.EXCEPTION_MESSAGE_ATTRIBUTE
 import us.tractat.kuilt.otel.logging.LOGGER_NAME_ATTRIBUTE
 import us.tractat.kuilt.otel.logging.LogLevel
 import us.tractat.kuilt.otel.logging.TraceContextProvider
@@ -85,6 +86,37 @@ class KuiltLogbackAppenderTest {
             { assertEquals("acme", record.attributes["tenant"]) },
             { assertEquals("r-7", record.attributes["requestId"]) },
             { assertEquals(8, record.recordId.size) },
+        )
+    }
+
+    @Test
+    fun aSecretIsScrubbedFromTheMessageTheExceptionAndEveryAttribute() = runTest {
+        val secret = "k3y-0f-the-device"
+        val exporter = WarpLogRecordExporter(ReplicaId("device-1"), InMemoryDurableStore())
+        val installed = installLogbackCapture(
+            exporter = exporter,
+            config = CaptureConfig(redact = { it.replace(secret, "***") }),
+            clock = fixedClock,
+            random = Random(1),
+            scope = backgroundScope,
+            loggerContext = context,
+        )
+        appender = installed
+
+        MDC.put("tenant", "tenant $secret")
+        LoggerFactory.getLogger("com.example.Framework").atWarn()
+            .addKeyValue("url", "http://host/?k=$secret")
+            .setCause(IllegalStateException("cannot dial http://host/?k=$secret"))
+            .log("join at {}", "http://host/?k=$secret")
+
+        testScheduler.runCurrent()
+
+        val record = exporter.snapshot().toList().single()
+        assertAll(
+            { assertEquals("join at http://host/?k=***", record.body) },
+            { assertEquals("cannot dial http://host/?k=***", record.attributes[EXCEPTION_MESSAGE_ATTRIBUTE]) },
+            { assertEquals("tenant ***", record.attributes["tenant"]) },
+            { assertEquals("http://host/?k=***", record.attributes["url"]) },
         )
     }
 

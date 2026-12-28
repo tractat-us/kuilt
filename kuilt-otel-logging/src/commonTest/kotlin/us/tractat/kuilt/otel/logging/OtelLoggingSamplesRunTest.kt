@@ -36,4 +36,7 @@ class OtelLoggingSamplesRunTest {
 
     @Test
     fun queuedCaptureHolds(): TestResult = runTest { sampleQueuedCapture() }
+
+    @Test
+    fun redactHolds(): TestResult = runTest { sampleRedact() }
 }

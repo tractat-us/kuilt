@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.otel.logging
 
 /** Attribute key under which [defaultAttributeMapper] records the logger name. */
@@ -5,6 +7,12 @@ public const val LOGGER_NAME_ATTRIBUTE: String = "logger.name"
 
 /** Attribute key under which a capture edge may record an exception's message. */
 public const val EXCEPTION_MESSAGE_ATTRIBUTE: String = "exception.message"
+
+/**
+ * What a record holds in place of any text [CaptureConfig.redact] threw on. The text itself, and the
+ * exception, which may quote it, are not kept.
+ */
+public const val REDACTION_FAILED: String = "[redaction failed]"
 
 /**
  * Policy for the capture core: which events to keep and how to shape their
@@ -61,7 +69,34 @@ public data class CaptureConfig(
      * key, the scope wins.
      */
     public val attributeMapper: (NormalizedLogEvent) -> Map<String, String> = ::defaultAttributeMapper,
+    /**
+     * Scrubs secrets out of a line before it is kept. It is given each piece of text the record would
+     * hold, one at a time, and what it returns is held instead: the message, and every attribute value,
+     * which includes the exception's message ([EXCEPTION_MESSAGE_ATTRIBUTE]), what [attributeMapper]
+     * added and what [withLogContext] added. Defaults to keeping the text as it was logged.
+     *
+     * Every capture edge applies it: `kotlin-logging`, logback and log4j2. It runs after
+     * [attributeMapper], on the caller that logged and before the event is queued, so nothing
+     * downstream, the durable buffer and the tap included, sees the original. Like the mapper it runs
+     * only for lines that are kept, and it must be cheap.
+     *
+     * **If it throws, the text it threw on is replaced by [REDACTION_FAILED]**, whatever it threw. The
+     * rest of the line is kept, and nothing reaches the application's logging call.
+     *
+     * **What it does not cover:**
+     * - The platform's own log output. Capture passes each line on to the console, or to Apple's unified
+     *   log, as it was logged.
+     * - Attribute keys. Don't put a secret in one.
+     * - Records that reach the exporter without a capture edge, such as those from an OpenTelemetry SDK
+     *   bridge. Scrub those where they are made.
+     *
+     * @sample us.tractat.kuilt.otel.logging.sampleRedact
+     */
+    @IntroducedAt("0.7.10") public val redact: (String) -> String = ::unredacted,
 )
+
+/** The default [CaptureConfig.redact]: keeps every line as it was logged. */
+private fun unredacted(text: String): String = text
 
 /**
  * The default [CaptureConfig.attributeMapper]: records the logger name under

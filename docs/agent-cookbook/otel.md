@@ -108,6 +108,25 @@ withLogContext("session.id" to "mesh-7") {
 log.info { "background heartbeat" }
 ```
 
+**Intent:** keep a secret out of captured logs — a key in a URL, a token, an exception message that quotes the address it dialled. Don't write your own appender to scrub lines first.
+**Primitive:** `CaptureConfig.redact` (`:kuilt-otel-logging`).
+
+It is given the message and every attribute value, the exception's message included, before the line is queued, on the `kotlin-logging`, logback and log4j2 edges alike. If it throws, the text it threw on becomes `REDACTION_FAILED`: the secret is not kept, and your logging call is not disturbed. The console and Apple's unified log still get the line as it was logged.
+
+<!-- verbatim from kuilt-otel-logging/src/commonSamples/kotlin/us/tractat/kuilt/otel/logging/Samples.kt#sampleRedact -->
+```kotlin
+val exporter = WarpLogRecordExporter(ReplicaId("device"), InMemoryDurableStore())
+// Built once, not per line: the hook runs on your logging path.
+val linkKey = Regex("([?&]k=)[^&\\s]+")
+val config = CaptureConfig(redact = { text -> text.replace(linkKey, "$1***") })
+val capture = LogCapture(exporter, config, Clock.System, Random.Default)
+
+capture.captureNow(NormalizedLogEvent(LogLevel.INFO, "com.example.Host", "join at http://10.0.0.2/?k=s3cret"))
+
+val kept = exporter.snapshot().toList().single()
+check(kept.body == "join at http://10.0.0.2/?k=***")
+```
+
 **Intent:** empty a telemetry store — "reset the logs", "clear my data", "start the next run clean". Don't delete the store's files per platform, and don't set a "clear on next launch" flag so the delete lands before recovery.
 **Primitive:** `WarpTelemetry.clear()` (`:kuilt-otel`), or a single signal's own `clear()` on `WarpLogRecordExporter` / `WarpSpanExporter` / `WarpMetricExporter`.
 

@@ -17,10 +17,8 @@ package us.tractat.kuilt.otel.logging
  *   exception cascade — are a few hundred lines over a second or two. A depth
  *   below that would drop events while the drain is merely momentarily behind,
  *   which is the case the queue is *for*.
- * - **Heap.** A queued [ResolvedLogEvent] retains the normalized event plus
- *   the resolved attribute snapshot — **two** attribute maps
- *   ([NormalizedLogEvent.attributes] and its resolved copy), so call it a couple of
- *   kilobytes rather than one. This depth therefore bounds the queue's contribution
+ * - **Heap.** A queued [ResolvedLogEvent] retains the message and one map of resolved
+ *   attributes, so call it a kilobyte or two. This depth therefore bounds the queue's contribution
  *   to the host application's heap in the low single-digit megabytes, and only when
  *   the drain is fully stalled; a keeping-up drain holds nothing. That is about the
  *   largest fixed worst case worth imposing on a mobile host for a diagnostics
