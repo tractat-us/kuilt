@@ -110,7 +110,7 @@ public final class us/tractat/kuilt/quilter/MovableTreeGcCoordinator : us/tracta
 public abstract class us/tractat/kuilt/quilter/QuiltMessage {
 	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$Companion;
 	public synthetic fun <init> (ILkotlinx/serialization/internal/SerializationConstructorMarker;)V
-	public static final synthetic fun write$Self (Lus/tractat/kuilt/quilter/QuiltMessage;Lkotlinx/serialization/encoding/CompositeEncoder;Lkotlinx/serialization/descriptors/SerialDescriptor;Lkotlinx/serialization/KSerializer;)V
+	public static final synthetic fun write$Self (Lus/tractat/kuilt/quilter/QuiltMessage;Lkotlinx/serialization/encoding/CompositeEncoder;Lkotlinx/serialization/descriptors/SerialDescriptor;)V
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Ack : us/tractat/kuilt/quilter/QuiltMessage {
@@ -122,22 +122,22 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$Ack : us/tractat/kuilt/
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$Ack$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$Ack$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$Ack;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$Ack;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Ack$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Delivered : us/tractat/kuilt/quilter/QuiltMessage {
@@ -148,65 +148,68 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$Delivered : us/tractat/
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$Delivered$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$Delivered$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$Delivered;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$Delivered;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Delivered$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Delta : us/tractat/kuilt/quilter/QuiltMessage {
 	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$Delta$Companion;
-	public synthetic fun <init> (Ljava/lang/String;JLjava/lang/Object;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getDelta ()Ljava/lang/Object;
+	public synthetic fun <init> (Ljava/lang/String;J[BIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;J[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDelta ()[B
+	public final fun getNeeds ()I
 	public final fun getSender-ffK6qZA ()Ljava/lang/String;
 	public final fun getSeq ()J
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$Delta$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$Delta$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$Delta;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$Delta;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Delta$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$FullState : us/tractat/kuilt/quilter/QuiltMessage {
 	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$FullState$Companion;
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Object;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Object;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getNeeds ()I
 	public final fun getSender-ffK6qZA ()Ljava/lang/String;
-	public final fun getState ()Ljava/lang/Object;
+	public final fun getState ()[B
 	public final fun getUpThrough ()J
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$FullState$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$FullState$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$FullState;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$FullState;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$FullState$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$FullStateRequest : us/tractat/kuilt/quilter/QuiltMessage {
@@ -217,18 +220,18 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$FullStateRequest : us/t
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$FullStateRequest$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$FullStateRequest$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$FullStateRequest;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$FullStateRequest;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$FullStateRequest$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Resend : us/tractat/kuilt/quilter/QuiltMessage {
@@ -241,64 +244,43 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$Resend : us/tractat/kui
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$Resend$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$Resend$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$Resend;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$Resend;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Resend$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/quilter/QuiltMessage$RootDigest : us/tractat/kuilt/quilter/QuiltMessage {
-	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$RootDigest$Companion;
-	public synthetic fun <init> (Ljava/lang/String;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun getRoot ()J
-	public final fun getSender-ffK6qZA ()Ljava/lang/String;
-	public final fun getUpThrough ()J
-}
-
-public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$RootDigest$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$RootDigest;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$RootDigest;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/quilter/QuiltMessage$RootDigest$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$StateReply : us/tractat/kuilt/quilter/QuiltMessage {
 	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$StateReply$Companion;
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Object;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getNeeds ()I
 	public final fun getSender-ffK6qZA ()Ljava/lang/String;
-	public final fun getState ()Ljava/lang/Object;
+	public final fun getState ()[B
 	public final fun getUpThrough ()J
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$StateReply$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$StateReply$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$StateReply;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$StateReply;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$StateReply$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$VectorDigest : us/tractat/kuilt/quilter/QuiltMessage {
@@ -310,18 +292,18 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$VectorDigest : us/tract
 }
 
 public final synthetic class us/tractat/kuilt/quilter/QuiltMessage$VectorDigest$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public fun <init> (Lkotlinx/serialization/KSerializer;)V
+	public static final field INSTANCE Lus/tractat/kuilt/quilter/QuiltMessage$VectorDigest$$serializer;
 	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
 	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
 	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/quilter/QuiltMessage$VectorDigest;
 	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
 	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
 	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/quilter/QuiltMessage$VectorDigest;)V
-	public final fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$VectorDigest$Companion {
-	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/quilter/Quilter : us/tractat/kuilt/core/ScopedCloseable {
@@ -334,6 +316,7 @@ public final class us/tractat/kuilt/quilter/Quilter : us/tractat/kuilt/core/Scop
 	public final fun getCurrent ()Lus/tractat/kuilt/crdt/Quilted;
 	public final fun getCutFrontier ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getDeliveredLocal ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getPeersAhead ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getReplica-ffK6qZA ()Ljava/lang/String;
 	public final fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getUniversalAckFlow ()Lkotlinx/coroutines/flow/StateFlow;
