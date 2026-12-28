@@ -59,6 +59,8 @@ say otherwise.
   once for each peer. This is about your app's versions, so it adds nobody to `peersAhead`. From
   then on this member misses everything that peer writes, so don't write a value that an older
   version of your app cannot read until every member has updated.
+- **A state that can be read but not merged** is treated the same way. Two `BloomFilter`s of
+  different sizes are an example. The replica keeps what it has and goes on.
 
 Which changes to these messages a later kuilt may make is in
 [`docs/architecture/session.md`](https://github.com/tractat-us/kuilt/blob/main/docs/architecture/session.md).

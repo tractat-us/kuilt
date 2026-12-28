@@ -214,6 +214,10 @@ it every time, and not once. So the group also has to go on without it: still sh
 - **`Quilter`'s constructor takes the state's serializer** in place of one for `QuiltMessage<S>`, as the factory function does now.
 - **A state that cannot be read is logged as a warning, once for each peer.** Today it is a debug line. It is still dropped and not
   acked, and that costs a lot: see *What stays the app's job*.
+- **A state that can be read but not merged counts as one that cannot be read.** `piece` throws for two `BloomFilter`s of different sizes, and that
+  used to end the `Quilter`. The warning carries what was thrown. An `Error` or a cancellation still goes through.
+- **A member that joins late stops as well.** It may only ever get whole states with the new thing in them, and no delta. The first one that answers
+  its request for old deltas stops it. Otherwise it would ask for them again, and get the whole state, at each write.
 - **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
 - **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
   shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.
@@ -223,7 +227,9 @@ The floor build is the one that will be old, so it has to know this rule from th
 
 - **In `Quilter`,** each kind that carries a state has an optional number, `needs`, 0 when absent. If it is above what this build knows, the state is not read and not
   acked, whatever the app's format skips. The app is told which peer is ahead (`Quilter.peersAhead`), and can ask its user to update.
-  The newer build then sends it no more states, but goes on asking for its whole state in about every other round. A later build can stop asking.
+  Nobody sends it the same state twice, but each write makes a new one, and the member asks for that. So while others write, it still gets one whole
+  state in about every round: seven newer members sent it 60 to 66 in an hour. In a quiet room each of them sends one, and that is all. In both,
+  once the member has written something, they ask for its whole state in about every other round. A later build can stop asking.
 - **In Raft,** `LogEntry` has the same number. What is new in such an entry goes in its `command`, so an older node stores it and passes it on whole. It applies nothing
   from there on, tells the app, and does not stand for election, but still stores, acks and votes. Today it would hand the entry to the app as a move.
   The bytes of today's entries do not change. The stored log gets a new format version, which also reads the old one.
@@ -242,6 +248,7 @@ older one's frames so.
 | an operation that writes something else than before, but valid | reads it as any other | yes, if every build since the floor reads it alike |
 | refusing a state or message that was read before | goes on sending it, and is refused each time | yes, if no build since the floor can write it |
 | writing one that an older build refuses | loses it each time | no |
+| writing one that an older build reads but whose `piece` throws | counts it as one that it cannot read: warns, takes nothing more from its author, and keeps what it has | no, as in the row above |
 | another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write, such as the pairs of #4743. Else only with a higher `needs`. |
 | another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`. |
 | a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
