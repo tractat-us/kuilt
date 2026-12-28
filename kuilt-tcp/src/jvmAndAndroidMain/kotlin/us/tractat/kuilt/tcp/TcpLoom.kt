@@ -69,7 +69,7 @@ public class TcpLoom internal constructor(
     private val ioDispatcher: CoroutineDispatcher,
     private val policy: DeliveryPolicy,
     private val serverSocket: ServerSocket?,
-    private val linkSettings: LinkSettings = LinkSettings(),
+    private val linkSettings: LinkSettings,
 ) : Loom {
     override fun capability(): TransportCapability =
         TransportCapability(
@@ -149,7 +149,7 @@ public class TcpLoom internal constructor(
             seamDispatcher: CoroutineContext = Dispatchers.Default.limitedParallelism(1),
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
             policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-        ): TcpLoom = TcpLoom(selfId, selector, seamDispatcher, ioDispatcher, policy, serverSocket)
+        ): TcpLoom = TcpLoom(selfId, selector, seamDispatcher, ioDispatcher, policy, serverSocket, LinkSettings())
 
         /** A joiner loom: [weave] of [Rendezvous.Existing] dials the tag's [TcpAddress]. */
         public fun join(
@@ -158,6 +158,6 @@ public class TcpLoom internal constructor(
             seamDispatcher: CoroutineContext = Dispatchers.Default.limitedParallelism(1),
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
             policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-        ): TcpLoom = TcpLoom(selfId, selector, seamDispatcher, ioDispatcher, policy, serverSocket = null)
+        ): TcpLoom = TcpLoom(selfId, selector, seamDispatcher, ioDispatcher, policy, serverSocket = null, LinkSettings())
     }
 }
