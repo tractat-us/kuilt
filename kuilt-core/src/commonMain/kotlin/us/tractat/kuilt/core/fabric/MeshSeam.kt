@@ -170,7 +170,8 @@ private class Link(formed: FormedLink, replaceable: BothEnds) {
  * The loser is **drained, not closed** (#2485): it keeps a read loop, is sent one in-band goodbye, and
  * is disposed of only once the remote's goodbye comes back — so the frames a remote that deduped first
  * had already written are still delivered, ahead of the surviving link's, rather than dying at a close.
- * This is the same treatment [Mesh.addLink] gives a later duplicate; passing duplicate connections here
+ * One case is out of order: a surviving link that opens here before the loser has opened may have had
+ * frames delivered by then. This is the same treatment [Mesh.addLink] gives a later duplicate; passing duplicate connections here
  * is supported, not merely tolerated.
  *
  * **Per-link failure:** if a link's remote peer disconnects or errors, that peer is removed from
