@@ -161,6 +161,7 @@ class RosterSigningTest {
     fun aWelcomeSignedLaterThanTheBudgetNamesTheJoinerToNobody() = runTest {
         val fast = rooms(beforeBobsWelcome = { delay(2.seconds) })
         withTimeoutOrNull(budget) { fast.carol.roster.first { roster -> roster.any { it.identity.displayName == "Bob" } } }
+        runCurrent()
         val fastBobOnCarol = "Bob" in fast.carolHeard.joinedNames()
         fast.leave()
 
