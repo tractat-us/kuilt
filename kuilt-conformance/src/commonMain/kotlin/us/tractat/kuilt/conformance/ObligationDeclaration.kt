@@ -46,8 +46,9 @@ package us.tractat.kuilt.conformance
  *
  * ## What the arms cannot detect
  *
- *  - [Proven] on the other obligations still takes the hook's `true` as given in its declaration check.
- *    A rig that injects nothing there is caught only by the obligation itself.
+ *  - [Proven] on the other obligations still takes the hook's `true` as given. For a membership drain the
+ *    obligation catches a rig that injects nothing, since no peer leaves. For a self-dial and for a
+ *    duplicate or blank identity nothing does: a refused event and one that never happened look alike.
  *  - [NotApplicable.NotConstructible] is the **honest weak arm**. Nothing can prove a negative
  *    existential — "no injection of this event exists under this harness" — so what the suite does
  *    instead is refute the one way the claim is cheaply false, per obligation (for a mid-session death:
