@@ -52,7 +52,7 @@ private val PLAIN = LinkSettings(offers = emptySet(), needs = emptySet())
 private const val MORE_THAN_AN_INBOX = 300
 
 private suspend fun greetedSeam(conn: Connection, selfId: PeerId, settings: LinkSettings, dispatcher: ContinuationInterceptor): Seam =
-    LinkSeam(FormedLink.greet(conn, selfId, settings, LinkMemory.None, LinkAdmission.AcceptAll, dispatcher), selfId, dispatcher)
+    LinkSeam(FormedLink.greet(conn, LinkMemory(selfId), settings, LinkAdmission.AcceptAll, dispatcher), selfId, dispatcher)
 
 /** The whole suite over two greeted ends of one link. */
 abstract class GreetedLinkSeamConformance internal constructor(private val host: LinkSettings, private val joiner: LinkSettings) : SeamConformanceSuite() {

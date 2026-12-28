@@ -797,6 +797,21 @@ final class us.tractat.kuilt.core.fabric/LinkFeatures { // us.tractat.kuilt.core
     }
 }
 
+final class us.tractat.kuilt.core.fabric/LinkMemories { // us.tractat.kuilt.core.fabric/LinkMemories|null[0]
+    constructor <init>() // us.tractat.kuilt.core.fabric/LinkMemories.<init>|<init>(){}[0]
+
+    final fun of(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.core.fabric/LinkMemory // us.tractat.kuilt.core.fabric/LinkMemories.of|of(us.tractat.kuilt.core.PeerId){}[0]
+}
+
+final class us.tractat.kuilt.core.fabric/LinkMemory { // us.tractat.kuilt.core.fabric/LinkMemory|null[0]
+    constructor <init>(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.core.fabric/LinkMemory.<init>|<init>(us.tractat.kuilt.core.PeerId){}[0]
+
+    final val selfId // us.tractat.kuilt.core.fabric/LinkMemory.selfId|{}selfId[0]
+        final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/LinkMemory.selfId.<get-selfId>|<get-selfId>(){}[0]
+
+    final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/LinkMemory.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.core.fabric/LinkRejectedException : kotlin/Exception { // us.tractat.kuilt.core.fabric/LinkRejectedException|null[0]
     constructor <init>(us.tractat.kuilt.core/PeerId, kotlin/Boolean) // us.tractat.kuilt.core.fabric/LinkRejectedException.<init>|<init>(us.tractat.kuilt.core.PeerId;kotlin.Boolean){}[0]
 
