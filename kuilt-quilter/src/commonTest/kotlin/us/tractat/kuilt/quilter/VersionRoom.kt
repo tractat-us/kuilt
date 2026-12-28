@@ -293,7 +293,7 @@ internal fun unknownKind(name: String): ByteArray =
 /** This message with its state's bytes and `needs` changed, or itself if it carries no state. */
 internal fun QuiltMessage.withState(change: (ByteArray) -> ByteArray, needs: (ByteArray) -> Int): QuiltMessage = when (this) {
     is QuiltMessage.Delta -> QuiltMessage.Delta(sender, seq, change(delta), needs(delta))
-    is QuiltMessage.FullState -> QuiltMessage.FullState(sender, change(state), upThrough, needs(state))
-    is QuiltMessage.StateReply -> QuiltMessage.StateReply(sender, change(state), upThrough, needs(state))
+    is QuiltMessage.FullState -> QuiltMessage.FullState(sender, change(state), upThrough, needs(state), collectedThrough)
+    is QuiltMessage.StateReply -> QuiltMessage.StateReply(sender, change(state), upThrough, needs(state), collectedThrough)
     else -> this
 }

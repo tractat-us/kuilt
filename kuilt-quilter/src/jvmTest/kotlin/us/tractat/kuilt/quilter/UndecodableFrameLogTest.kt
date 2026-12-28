@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.slf4j.LoggerFactory
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.crdt.BloomFilter
 import us.tractat.kuilt.crdt.BoundedCounter
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
@@ -101,6 +102,35 @@ class UndecodableFrameLogTest {
             { assertEquals(1, warnings.count { "newer kuilt" in it && other.value in it }) },
             { assertTrue(warnings.all { line -> line.length < 1_000 && line.none { it.isISOControl() } }, "each is one short line") },
             { assertEquals(4, lines.count { it.level == Level.DEBUG && "unreadable" in it.formattedMessage }, "the repeats") },
+        )
+    }
+
+    /** The same for a state that can be read but not merged. Its warning carries what the merge threw. */
+    @Test
+    fun quilterWarnsOnceForEachPeerWhoseStateItCannotMerge() = runTest {
+        val seam = FakeSeam(self, setOf(self, peer))
+        val codec = QuiltCodec(BloomFilter.serializer())
+        val lines = linesOf("us.tractat.kuilt.crdt.Quilter") {
+            Quilter(
+                replica = ReplicaId(self.value),
+                seam = seam,
+                initial = BloomFilter.create(100),
+                stateSerializer = BloomFilter.serializer(),
+                scope = backgroundScope,
+                clock = MonotonicMillis { testScheduler.currentTime },
+                random = Random(7),
+            )
+            runCurrent()
+            repeat(3) {
+                seam.deliver(peer, codec.encode(codec.fullState(ReplicaId(peer.value), BloomFilter.create(1_000))))
+                runCurrent()
+            }
+        }.filter { "cannot be merged" in it.formattedMessage }
+
+        assertAll(
+            { assertEquals(listOf(Level.WARN, Level.DEBUG, Level.DEBUG), lines.map { it.level }) },
+            { assertEquals("java.lang.IllegalArgumentException", lines.first().throwableProxy?.className) },
+            { assertTrue(lines.drop(1).all { it.throwableProxy == null }, "the repeats are one line") },
         )
     }
 

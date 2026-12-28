@@ -216,8 +216,12 @@ it every time, and not once. So the group also has to go on without it: still sh
   acked, and that costs a lot: see *What stays the app's job*.
 - **A state that can be read but not merged counts as one that cannot be read.** `piece` throws for two `BloomFilter`s of different sizes, and that
   used to end the `Quilter`. The warning carries what was thrown. An `Error` or a cancellation still goes through.
-- **A member that joins late stops as well.** It may only ever get whole states with the new thing in them, and no delta. The first one that answers
-  its request for old deltas stops it. Otherwise it would ask for them again, and get the whole state, at each write.
+- **A whole state says which of its sender's deltas are gone** (`collectedThrough`). A member that joins late may only ever get whole states with the new
+  thing in them. If the delta that it needs next is gone, it stops there. Otherwise it would ask for that one again, and get the whole state, at each
+  write. If the sender still has the delta, it must *not* stop: that sender may write nothing new, and only hold what another member wrote. One lost
+  delta would cut it off for good.
+- **A member that cannot read a sender's whole state asks it for deltas only** (`deltasOnly` in a `Resend`). A sender otherwise answers with its state
+  as soon as that weighs less than the deltas.
 - **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
 - **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
   shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.

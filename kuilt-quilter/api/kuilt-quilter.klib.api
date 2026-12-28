@@ -282,8 +282,10 @@ sealed class us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter
     }
 
     final class FullState : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.FullState|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/ByteArray, kotlin/Long = ..., kotlin/Int = ...) // us.tractat.kuilt.quilter/QuiltMessage.FullState.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.ByteArray;kotlin.Long;kotlin.Int){}[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/ByteArray, kotlin/Long = ..., kotlin/Int = ..., kotlin/Long = ...) // us.tractat.kuilt.quilter/QuiltMessage.FullState.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.ByteArray;kotlin.Long;kotlin.Int;kotlin.Long){}[0]
 
+        final val collectedThrough // us.tractat.kuilt.quilter/QuiltMessage.FullState.collectedThrough|{}collectedThrough[0]
+            final fun <get-collectedThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.FullState.collectedThrough.<get-collectedThrough>|<get-collectedThrough>(){}[0]
         final val needs // us.tractat.kuilt.quilter/QuiltMessage.FullState.needs|{}needs[0]
             final fun <get-needs>(): kotlin/Int // us.tractat.kuilt.quilter/QuiltMessage.FullState.needs.<get-needs>|<get-needs>(){}[0]
         final val sender // us.tractat.kuilt.quilter/QuiltMessage.FullState.sender|{}sender[0]
@@ -330,8 +332,10 @@ sealed class us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter
     }
 
     final class Resend : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.Resend|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long) // us.tractat.kuilt.quilter/QuiltMessage.Resend.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long){}[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/Long, kotlin/Boolean = ...) // us.tractat.kuilt.quilter/QuiltMessage.Resend.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.Long;kotlin.Boolean){}[0]
 
+        final val deltasOnly // us.tractat.kuilt.quilter/QuiltMessage.Resend.deltasOnly|{}deltasOnly[0]
+            final fun <get-deltasOnly>(): kotlin/Boolean // us.tractat.kuilt.quilter/QuiltMessage.Resend.deltasOnly.<get-deltasOnly>|<get-deltasOnly>(){}[0]
         final val fromSeq // us.tractat.kuilt.quilter/QuiltMessage.Resend.fromSeq|{}fromSeq[0]
             final fun <get-fromSeq>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.Resend.fromSeq.<get-fromSeq>|<get-fromSeq>(){}[0]
         final val requester // us.tractat.kuilt.quilter/QuiltMessage.Resend.requester|{}requester[0]
@@ -356,8 +360,10 @@ sealed class us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter
     }
 
     final class StateReply : us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter/QuiltMessage.StateReply|null[0]
-        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/ByteArray, kotlin/Long, kotlin/Int = ...) // us.tractat.kuilt.quilter/QuiltMessage.StateReply.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.ByteArray;kotlin.Long;kotlin.Int){}[0]
+        constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/ByteArray, kotlin/Long, kotlin/Int = ..., kotlin/Long = ...) // us.tractat.kuilt.quilter/QuiltMessage.StateReply.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.ByteArray;kotlin.Long;kotlin.Int;kotlin.Long){}[0]
 
+        final val collectedThrough // us.tractat.kuilt.quilter/QuiltMessage.StateReply.collectedThrough|{}collectedThrough[0]
+            final fun <get-collectedThrough>(): kotlin/Long // us.tractat.kuilt.quilter/QuiltMessage.StateReply.collectedThrough.<get-collectedThrough>|<get-collectedThrough>(){}[0]
         final val needs // us.tractat.kuilt.quilter/QuiltMessage.StateReply.needs|{}needs[0]
             final fun <get-needs>(): kotlin/Int // us.tractat.kuilt.quilter/QuiltMessage.StateReply.needs.<get-needs>|<get-needs>(){}[0]
         final val sender // us.tractat.kuilt.quilter/QuiltMessage.StateReply.sender|{}sender[0]

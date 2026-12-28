@@ -40,11 +40,11 @@ internal class QuiltCodec<S>(val stateSerializer: KSerializer<S>, stateFormat: B
     fun delta(sender: ReplicaId, seq: Long, delta: S): QuiltMessage.Delta =
         QuiltMessage.Delta(sender, seq, encodeState(delta))
 
-    fun fullState(sender: ReplicaId, state: S, upThrough: Long = 0L): QuiltMessage.FullState =
-        QuiltMessage.FullState(sender, encodeState(state), upThrough)
+    fun fullState(sender: ReplicaId, state: S, upThrough: Long = 0L, collectedThrough: Long = 0L): QuiltMessage.FullState =
+        QuiltMessage.FullState(sender, encodeState(state), upThrough, collectedThrough = collectedThrough)
 
-    fun stateReply(sender: ReplicaId, state: S, upThrough: Long): QuiltMessage.StateReply =
-        QuiltMessage.StateReply(sender, encodeState(state), upThrough)
+    fun stateReply(sender: ReplicaId, state: S, upThrough: Long, collectedThrough: Long = 0L): QuiltMessage.StateReply =
+        QuiltMessage.StateReply(sender, encodeState(state), upThrough, collectedThrough = collectedThrough)
 }
 
 /**

@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.Dot
+import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.VersionRoom.Companion.NEVER_STOPS
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -27,9 +28,10 @@ import kotlin.test.assertTrue
  * Three members, one of them too old for something that one of the others writes, over links that
  * lose, delay and reorder, with members that join late (#4572).
  *
- * What the older one must hold at the end is told without asking the [Quilter]: every entry of an
- * author up to the first that it cannot read, unless that author had collected the deltas by the
- * time it joined. A lost or late frame is no excuse.
+ * What the older one must hold at the end is told without asking its [Quilter]: every entry of an
+ * author up to the first that it cannot read. There is one excuse. The author had collected some
+ * deltas before the older one joined, and then none of its whole states came through while they
+ * could still be read. A delta that was lost or late is no excuse.
  */
 class OlderMemberRandomTest {
 
@@ -63,7 +65,9 @@ class OlderMemberRandomTest {
     private suspend fun TestScope.session(seed: Int): Outcome {
         val random = Random(seed)
         val weather = Weather()
-        val room = VersionRoom(this, Entries.build(), needingBuild()) { RoughSeam(it, Random(random.nextInt()), weather) }
+        val readStatesOf = mutableSetOf<ReplicaId>()
+        val older = Entries.build(reads = { frame -> frame.also { readableStateIn(it)?.let(readStatesOf::add) } })
+        val room = VersionRoom(this, older, needingBuild()) { RoughSeam(it, Random(random.nextInt()), weather) }
         room.openWithFirst()
         val steps = 60
         val olderComes = if (random.nextBoolean()) 0 else random.nextInt(steps / 2)
@@ -78,6 +82,7 @@ class OlderMemberRandomTest {
                 room.newer.forEach { collectedBefore[it] = it.collected() }
                 room.admitOlder()
             }
+            testScheduler.runCurrent() // so that nobody writes before it knows who is there: such a write is no delta
             if (random.nextInt(4) == 0) {
                 weather.loss = listOf(0.0, 0.3, 1.0).random(random)
                 weather.longestDelay = listOf(0L, 100L, 20_000L).random(random)
@@ -93,7 +98,7 @@ class OlderMemberRandomTest {
         weather.loss = 0.0
         weather.longestDelay = 0L
         room.rounds(QUIET)
-        val faults = room.problems().filter { NEVER_STOPS in it } + room.newer.flatMap { room.lacks(it, collectedBefore[it] ?: 0L) } +
+        val faults = room.problems().filter { NEVER_STOPS in it } + room.newer.flatMap { room.lacks(it, hadCollected = (collectedBefore[it] ?: 0L) > 0L && it.quilter.replica !in readStatesOf) } +
             listOf("the newer ones disagree").filter { room.newer.map { it.state }.toSet().size > 1 } +
             listOf("the older one's writes are lost").filter { room.lostOfOlder() }
         room.close()
@@ -107,16 +112,23 @@ class OlderMemberRandomTest {
         )
     }
 
+    /** Whose whole state [frame] is, if this build can read it. */
+    private fun readableStateIn(frame: ByteArray): ReplicaId? = when (val message = envelope.decode(frame)) {
+        is QuiltMessage.FullState -> message.sender.takeIf { message.needs == 0 }
+        is QuiltMessage.StateReply -> message.sender.takeIf { message.needs == 0 }
+        else -> null
+    }
+
     /** The last of this member's deltas that it no longer keeps. */
     private fun VersionRoom<Entries>.Member.collected(): Long =
         (quilter.pendingDeltasForTest.keys.minOrNull() ?: state.next(quilter.replica).seq) - 1
 
-    /** What the older member lacks of [author]'s and has no excuse for. Each write is one delta, so a dot has its delta's number. */
-    private fun VersionRoom<Entries>.lacks(author: VersionRoom<Entries>.Member, collectedBefore: Long): List<String> {
+    /** The first that the older member lacks of [author]'s, if it has no excuse for it. Each write is one delta, so a dot has its delta's number. */
+    private fun VersionRoom<Entries>.lacks(author: VersionRoom<Entries>.Member, hadCollected: Boolean): List<String> {
         val written = author.state.notes.filterKeys { it.replica == author.quilter.replica }
         val firstLacking = written.keys.filter { it !in older.state.notes }.minByOrNull(Dot::seq) ?: return emptyList()
         val somethingNew = author.state.notes.values.any { it.startsWith(NEW) }
-        val excused = written.getValue(firstLacking).startsWith(NEW) || (somethingNew && firstLacking.seq <= collectedBefore)
+        val excused = written.getValue(firstLacking).startsWith(NEW) || (somethingNew && hadCollected)
         return if (excused) emptyList() else listOf("lacks ${author.name}'s $firstLacking of ${written.size}")
     }
 
@@ -134,7 +146,6 @@ class OlderMemberRandomTest {
             { assertTrue(outcomes.count { it.joinedLate } > SESSIONS / 5, "rig: some join when deltas are gone") },
             { assertTrue(outcomes.all { it.stopped }, "rig: something new is written") },
         )
-        println("RANDOM max=${outcomes.maxOf { it.statesPerRound }} late=${outcomes.count { it.joinedLate }} lost=${outcomes.sumOf { it.lost }}")
     }
 
     /** A build whose states with a [NEW] note need a newer reader, and say so. */
@@ -150,8 +161,10 @@ class OlderMemberRandomTest {
 
     private companion object {
         const val NEW = "new:"
-        const val SESSIONS = 60
+        const val SESSIONS = 100
         const val QUIET = 20
-        const val MOST_STATES = 3.0
+
+        /** In a session as a whole. One a round is what a busy room costs ([Quilter] asks when a digest shows it). */
+        const val MOST_STATES = 2.0
     }
 }

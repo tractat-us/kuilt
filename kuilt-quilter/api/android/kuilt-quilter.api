@@ -189,8 +189,9 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$Delta$Companion {
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$FullState : us/tractat/kuilt/quilter/QuiltMessage {
 	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$FullState$Companion;
-	public synthetic fun <init> (Ljava/lang/String;[BJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;[BJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJIJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCollectedThrough ()J
 	public final fun getNeeds ()I
 	public final fun getSender-ffK6qZA ()Ljava/lang/String;
 	public final fun getState ()[B
@@ -236,7 +237,9 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$FullStateRequest$Compan
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$Resend : us/tractat/kuilt/quilter/QuiltMessage {
 	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$Resend$Companion;
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JJZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;JJZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDeltasOnly ()Z
 	public final fun getFromSeq ()J
 	public final fun getRequester-ffK6qZA ()Ljava/lang/String;
 	public final fun getSender-ffK6qZA ()Ljava/lang/String;
@@ -260,8 +263,9 @@ public final class us/tractat/kuilt/quilter/QuiltMessage$Resend$Companion {
 
 public final class us/tractat/kuilt/quilter/QuiltMessage$StateReply : us/tractat/kuilt/quilter/QuiltMessage {
 	public static final field Companion Lus/tractat/kuilt/quilter/QuiltMessage$StateReply$Companion;
-	public synthetic fun <init> (Ljava/lang/String;[BJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;[BJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;[BJIJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCollectedThrough ()J
 	public final fun getNeeds ()I
 	public final fun getSender-ffK6qZA ()Ljava/lang/String;
 	public final fun getState ()[B

@@ -253,7 +253,8 @@ public fun interface MonotonicMillis {
  *   deltas for the requested range. It sends the requester one [QuiltMessage.FullState]
  *   instead when part of the range has been GC'd, or when the deltas together weigh more
  *   than the encoded state (#4452): a peer that far behind catches up faster from a snapshot.
- *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed.
+ *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed, and
+ *   so they are for a requester that could not read our last whole state.
  *
  * ## Peers on another build
  * Members of a room need not run the same version. A field or a kind of message this build does not
@@ -593,8 +594,8 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Per author, the first of its deltas that this build could not take, at or after its receive
-     * cursor: it could not be read or merged, or the author no longer has it and answered with a
-     * whole state that could not ([refuseWholeState]). The cursor can never pass that seq by deltas,
+     * cursor: it could not be read or merged, or the author no longer has it and its whole state
+     * could not be ([refuseWholeState]). The cursor can never pass that seq by deltas,
      * so later ones are dropped rather than buffered, and nothing asks for them again. Dropped when a
      * whole state or a matching digest moves the cursor past it, or when that very delta comes and
      * can be read. Under [lock].
@@ -1369,9 +1370,9 @@ public class Quilter<S : Quilted<S>>(
     private fun encodeWholeState(plain: Boolean): ByteArray {
         val state = truth.state
         val message = if (plain) {
-            codec.fullState(sender = replica, state = state, upThrough = nextSeq)
+            codec.fullState(sender = replica, state = state, upThrough = nextSeq, collectedThrough = collectedThrough())
         } else {
-            codec.stateReply(sender = replica, state = state, upThrough = nextSeq)
+            codec.stateReply(sender = replica, state = state, upThrough = nextSeq, collectedThrough = collectedThrough())
         }
         return codec.encode(message).also { truth.noteEncodedBytes(it.size) }
     }
@@ -1921,6 +1922,7 @@ public class Quilter<S : Quilted<S>>(
             sender = sender,
             fromSeq = fromSeq,
             toSeq = toSeq,
+            deltasOnly = to in unreadableRoots,
         )
         val bytes = codec.encode(msg)
         launchAfterRelease {
@@ -2005,6 +2007,9 @@ public class Quilter<S : Quilted<S>>(
     private fun gcPendingDeltas(universalAck: Long) {
         pendingDeltas.keys.removeAll { it <= universalAck }
     }
+
+    /** The last of our own deltas that we no longer have, and so can no longer replay. They go in order. Under [lock]. */
+    private fun collectedThrough(): Long = (pendingDeltas.keys.minOrNull() ?: (nextSeq + 1)) - 1
 
     /**
      * With no delta target, drops every buffered delta and returns `true` (#4108). Under [lock].
@@ -2091,7 +2096,7 @@ public class Quilter<S : Quilted<S>>(
         val request = outstandingRequest?.takeIf { it.peer == sender }
         // Also when it cannot be taken: it is the answer, and no other is coming.
         if (request != null) clearOutstandingRequest()
-        if (!absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough)) return
+        if (!absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough, msg.collectedThrough)) return
         // A state we asked for gets our digest, and the sender asks for our whole state only if
         // it shows the sender lacks something (#3629); one we did not ask for, such as a first
         // contact, gets our whole state at once (#828).
@@ -2106,16 +2111,24 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Notes that a whole state from [sender], in [bytes], could not be read or merged, so that the next
-     * digest offering the same bytes asks for nothing ([unreadableRoots]).
+     * digest offering the same bytes asks for nothing ([unreadableRoots]), and that a
+     * [QuiltMessage.Resend] to it asks for deltas only.
      *
-     * With a [QuiltMessage.Resend] open for [author], it also stops there ([stopAt]). A whole state is
-     * what answers a Resend for deltas that the author no longer has, and each later delta would ask
-     * for them, and get it, again. If the state was sent for another reason, the deltas asked for are
-     * still on their way, and the first of them lifts the stop. Under [lock].
+     * Such a state may hold something unreadable of *another* author, while [author]'s own deltas can
+     * all be read. So it stops [author] only where the delta we need next is gone, which the state
+     * says ([collectedThrough]). Otherwise each later delta would ask for that one, and get a whole
+     * state, again. A delta that [author] still has is asked for until it comes.
+     *
+     * A state from before the gap we ask about, as when [author] has started numbering again, ends
+     * the retry. If the gap is real, the next digest shows it. Under [lock].
      */
-    private fun refuseWholeState(sender: PeerId, author: ReplicaId, bytes: ByteArray) {
+    private fun refuseWholeState(sender: PeerId, author: ReplicaId, bytes: ByteArray, upThrough: Long, collectedThrough: Long) {
         unreadableRoots[sender] = fnv1a64(bytes)
-        if (author in pendingResendJobs) stopAt(sender, author, expectedReceiveSeq[author] ?: 1L)
+        val next = expectedReceiveSeq[author] ?: 1L
+        when {
+            next <= collectedThrough -> stopAt(sender, author, next)
+            next > upThrough -> cancelResendRetry(author)
+        }
     }
 
     /**
@@ -2132,7 +2145,7 @@ public class Quilter<S : Quilted<S>>(
      * even beside a [QuiltMessage.StateReply].
      */
     private fun onStateReply(sender: PeerId, msg: QuiltMessage.StateReply) {
-        if (absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough)) sendDigestTo(sender, armGrant = true)
+        if (absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough, msg.collectedThrough)) sendDigestTo(sender, armGrant = true)
     }
 
     /**
@@ -2141,13 +2154,20 @@ public class Quilter<S : Quilted<S>>(
      * caller to answer. One that cannot be read or merged changes nothing here, and gets no answer
      * ([refuseWholeState]). Under [lock].
      */
-    private fun absorbWholeState(sender: PeerId, senderReplica: ReplicaId, needs: Int, bytes: ByteArray, upThrough: Long): Boolean {
+    private fun absorbWholeState(
+        sender: PeerId,
+        senderReplica: ReplicaId,
+        needs: Int,
+        bytes: ByteArray,
+        upThrough: Long,
+        collectedThrough: Long,
+    ): Boolean {
         replicaOf[sender] = senderReplica
         val current = truth.state
         val state = readState(sender, needs, bytes)
         val merged = state?.let { mergedWith(sender, it) }
         if (merged == null) {
-            refuseWholeState(sender, senderReplica, bytes)
+            refuseWholeState(sender, senderReplica, bytes, upThrough, collectedThrough)
             return false
         }
         unreadableRoots.remove(sender)
@@ -2420,6 +2440,9 @@ public class Quilter<S : Quilted<S>>(
      * cursor past the range, drops the deltas it had buffered behind the gap, and ends its retry
      * ([resyncReceiveCursor]).
      *
+     * With [QuiltMessage.Resend.deltasOnly] the weight does not count. A whole state that the requester
+     * cannot read then only goes out when a delta is gone, and says so ([refuseWholeState]).
+     *
      * A whole state is addressed to [requester], the transport-level [PeerId] the Resend arrived
      * from, never a PeerId fabricated from the wire message's [ReplicaId]: with a custom replica
      * id the fabricated peer is unknown to the seam and the resulting PeerNotConnected is
@@ -2438,7 +2461,7 @@ public class Quilter<S : Quilted<S>>(
         val weight = bufferedWeight(range)
         when {
             weight == null -> requestFullStateSend(requester)
-            outweighsState(weight) -> sendFullStateOrReplay(requester, range)
+            !msg.deltasOnly && outweighsState(weight) -> sendFullStateOrReplay(requester, range)
             else -> replay(range)
         }
     }

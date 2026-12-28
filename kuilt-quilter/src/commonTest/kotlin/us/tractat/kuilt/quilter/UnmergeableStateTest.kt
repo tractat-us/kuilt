@@ -59,6 +59,9 @@ class UnmergeableStateTest {
         val acked get() = seam.directed.filter { it.first == peer }.map { codec.decode(it.second) }
             .filterIsInstance<QuiltMessage.Ack>().map { it.seq }.toSet()
 
+        /** How often [peer] was asked for deltas again. */
+        val asked get() = seam.directed.filter { it.first == peer }.count { codec.decode(it.second) is QuiltMessage.Resend }
+
         suspend fun hears(from: PeerId, message: QuiltMessage) {
             seam.deliver(from, codec.encode(message))
             test.testScheduler.runCurrent()
@@ -109,7 +112,34 @@ class UnmergeableStateTest {
 
     private class Result(val name: String, val case: Case, val before: Set<String>, val acked: Set<Long>, val after: Set<String>)
 
-    /** The whole state that came was not the answer to our Resend. The deltas are still on their way, and are taken. */
+    /**
+     * The author started again under the same name while we waited for a delta of its earlier
+     * numbering. That delta never comes, and each time we ask we would get the whole state again.
+     */
+    @Test
+    fun aGapInANumberingThatHasEndedIsNotAskedAboutForEver() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        suspend fun asksAfter(upThrough: Long): Int {
+            val rig = Rig(this, backgroundScope) { IllegalArgumentException("cannot merge $it") }
+            rig.hears(peer, delta(1, "one"))
+            rig.hears(peer, delta(2, "two"))
+            rig.hears(peer, delta(5, "five"))
+            rig.hears(peer, QuiltMessage.FullState(ReplicaId(peer.value), state(1L to BAD), upThrough = upThrough))
+            val before = rig.asked
+            testScheduler.advanceTimeBy(10.minutes)
+            testScheduler.runCurrent()
+            return rig.asked - before
+        }
+
+        val whenEnded = asksAfter(upThrough = 1L)
+        val whenReal = asksAfter(upThrough = 5L)
+
+        assertAll(
+            { assertEquals(0, whenEnded, "the author has not got as far as the gap") },
+            { assertTrue(whenReal >= 10, "rig: a gap that is real is asked about until it closes") },
+        )
+    }
+
+    /** The whole state that came says nothing about our Resend. The deltas are still on their way, and are taken. */
     @Test
     fun deltasThatComeAfterAWholeStateThatCannotBeMergedAreStillTaken() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val rig = Rig(this, backgroundScope) { IllegalArgumentException("cannot merge $it") }
@@ -120,7 +150,7 @@ class UnmergeableStateTest {
 
         assertAll(
             { assertEquals(setOf("one", "two"), rig.notes) },
-            { assertEquals(setOf(1L, 2L), rig.acked) },
+            { assertEquals(2L, rig.acked.max()) },
         )
     }
 

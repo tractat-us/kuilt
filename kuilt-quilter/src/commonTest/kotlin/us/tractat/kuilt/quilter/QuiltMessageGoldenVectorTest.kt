@@ -41,11 +41,11 @@ class QuiltMessageGoldenVectorTest {
     private val messages: Map<String, QuiltMessage> = mapOf(
         DELTA to QuiltMessage.Delta(sender = a, seq = 7L, delta = codec.encodeState(state), needs = 2),
         ACK to QuiltMessage.Ack(acker = a, sender = b, seq = 300L),
-        FULL_STATE to QuiltMessage.FullState(sender = a, state = codec.encodeState(state), upThrough = 7L, needs = 2),
-        STATE_REPLY to QuiltMessage.StateReply(sender = a, state = codec.encodeState(state), upThrough = 7L, needs = 2),
+        FULL_STATE to QuiltMessage.FullState(sender = a, state = codec.encodeState(state), upThrough = 7L, needs = 2, collectedThrough = 4L),
+        STATE_REPLY to QuiltMessage.StateReply(sender = a, state = codec.encodeState(state), upThrough = 7L, needs = 2, collectedThrough = 4L),
         VECTOR_DIGEST to QuiltMessage.VectorDigest(sender = a, root = 0x0123456789ABCDEFL, seen = vector),
         FULL_STATE_REQUEST to QuiltMessage.FullStateRequest(requester = a, sender = b),
-        RESEND to QuiltMessage.Resend(requester = a, sender = b, fromSeq = 3L, toSeq = 5L),
+        RESEND to QuiltMessage.Resend(requester = a, sender = b, fromSeq = 3L, toSeq = 5L, deltasOnly = true),
         DELIVERED to QuiltMessage.Delivered(sender = a, vector = vector),
     )
 
@@ -91,13 +91,24 @@ class QuiltMessageGoldenVectorTest {
         )
     }
 
-    /** A peer that has minted nothing leaves `upThrough` out too. */
+    @Test
+    fun aResendThatTakesAWholeStateInPlaceOfTheDeltasLeavesDeltasOnlyOut() {
+        val plain = QuiltMessage.Resend(requester = a, sender = b, fromSeq = 3L, toSeq = 5L)
+        val read = assertIs<QuiltMessage.Resend>(decoded(PLAIN_RESEND))
+        assertAll(
+            { assertEquals(PLAIN_RESEND, encoded(plain)) },
+            { assertEquals(false, read.deltasOnly) },
+        )
+    }
+
+    /** A peer that has minted nothing leaves `upThrough` out too, and one that has all its deltas `collectedThrough`. */
     @Test
     fun aFullStateWithoutItsHighWaterReadsAsZero() {
         val read = assertIs<QuiltMessage.FullState>(decoded(SHORT_FULL_STATE))
         assertAll(
             { assertEquals(0L, read.upThrough) },
             { assertEquals(0, read.needs) },
+            { assertEquals(0L, read.collectedThrough) },
             { assertEquals(state, codec.stateIn(read)) },
             { assertEquals(SHORT_FULL_STATE, encoded(codec.fullState(sender = a, state = state))) },
         )
@@ -156,10 +167,12 @@ class QuiltMessageGoldenVectorTest {
                 "722d610366706565722d621903e8ffff656e6565647302ffff"
         private const val FULL_STATE =
             "9f6966756c6c5374617465bf6673656e64657266706565722d61657374617465581dbf66636f756e7473bf6670656572" +
-                "2d610366706565722d621903e8ffff6975705468726f75676807656e6565647302ffff"
+                "2d610366706565722d621903e8ffff6975705468726f75676807656e656564730270636f6c6c65637465645468726f7567" +
+                "6804ffff"
         private const val STATE_REPLY =
             "9f6a73746174655265706c79bf6673656e64657266706565722d61657374617465581dbf66636f756e7473bf66706565" +
-                "722d610366706565722d621903e8ffff6975705468726f75676807656e6565647302ffff"
+                "722d610366706565722d621903e8ffff6975705468726f75676807656e656564730270636f6c6c65637465645468726f" +
+                "75676804ffff"
         private const val PLAIN_DELTA =
             "9f6564656c7461bf6673656e64657266706565722d6163736571076564656c7461581dbf66636f756e7473bf66706565" +
                 "722d610366706565722d621903e8ffffffff"
@@ -193,6 +206,9 @@ class QuiltMessageGoldenVectorTest {
             "9f7066756c6c537461746552657175657374bf6972657175657374657266706565722d616673656e6465726670656572" +
                 "2d62ffff"
         private const val RESEND =
+            "9f66726573656e64bf6972657175657374657266706565722d616673656e64657266706565722d626766726f6d536571" +
+                "0365746f536571056a64656c7461734f6e6c79f5ffff"
+        private const val PLAIN_RESEND =
             "9f66726573656e64bf6972657175657374657266706565722d616673656e64657266706565722d626766726f6d536571" +
                 "0365746f53657105ffff"
         private const val DELIVERED =

@@ -70,6 +70,10 @@ public sealed class QuiltMessage {
      * buffered inbound deltas the snapshot covers, and acks [upThrough] — without this a
      * receiver whose gap outlives the sender's GC (e.g. a late joiner) can never ack via
      * the delta path, permanently pinning the sender's pending-delta buffer.
+     *
+     * [collectedThrough] says that [sender] no longer has its own deltas up to that seq, so no
+     * [Resend] can bring them (`0` when it has them all). A recipient that cannot read [state] needs
+     * to know: it waits for a delta that [sender] still has, and stops asking for one that is gone.
      */
     @Serializable
     @SerialName("fullState")
@@ -78,6 +82,7 @@ public sealed class QuiltMessage {
         @ByteString public val state: ByteArray,
         public val upThrough: Long = 0L,
         public val needs: Int = 0,
+        public val collectedThrough: Long = 0L,
     ) : QuiltMessage()
 
     /**
@@ -89,7 +94,7 @@ public sealed class QuiltMessage {
      * That is what stops two lagged peers that both write bouncing whole states at each other, each
      * answer landing behind the other's newest write.
      *
-     * [state] and [needs] are as [QuiltMessage] says.
+     * [state] and [needs] are as [QuiltMessage] says, and [collectedThrough] as [FullState] does.
      */
     @Serializable
     @SerialName("stateReply")
@@ -98,6 +103,7 @@ public sealed class QuiltMessage {
         @ByteString public val state: ByteArray,
         public val upThrough: Long,
         public val needs: Int = 0,
+        public val collectedThrough: Long = 0L,
     ) : QuiltMessage()
 
     /**
@@ -162,6 +168,9 @@ public sealed class QuiltMessage {
      * [sender] should re-broadcast each buffered delta in that range, or answer with one
      * [FullState] when it no longer buffers the whole range, or when those deltas weigh more than
      * its encoded state.
+     *
+     * With [deltasOnly] the weight does not count: [requester] could not read [sender]'s last whole
+     * state, so only the deltas can help it. Left out when false.
      */
     @Serializable
     @SerialName("resend")
@@ -170,6 +179,7 @@ public sealed class QuiltMessage {
         public val sender: ReplicaId,
         public val fromSeq: Long,
         public val toSeq: Long,
+        public val deltasOnly: Boolean = false,
     ) : QuiltMessage()
 
     /**
