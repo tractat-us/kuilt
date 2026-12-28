@@ -2,12 +2,14 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.filter
@@ -19,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
@@ -415,6 +418,75 @@ class KtorRoomHostTest {
                 "leave(Normal) must run to completion on the way out of a cancelled accept loop",
             )
         }
+
+    /** An app that has run out of memory, say, is not well enough to serve the next client. */
+    @Test
+    fun `an Error from onRoom ends the host and its room is left`() =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val seams = twoSeams()
+            val host = hostOf(seams)
+            val served = mutableListOf<Room>()
+            val hosting = async {
+                runCatchingCancellable {
+                    host.start { room ->
+                        served += room
+                        throw AppBroke()
+                    }
+                }.exceptionOrNull()
+            }
+            val ended = withTimeoutOrNull(5.seconds) { hosting.await() }
+            hosting.cancel()
+            assertAll(
+                { assertIs<AppBroke>(ended, "start goes on without a word") },
+                { assertEquals(listOf(CloseReason.Normal), seams.first().closes, "its room is left") },
+                { assertEquals(1, served.size, "rooms served") },
+            )
+        }
+
+    /** One room's failure is that room's. */
+    @Test
+    fun `an Exception from onRoom leaves its room and the host takes the next client`() =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val seams = twoSeams()
+            val host = hostOf(seams)
+            val served = Channel<Room>(Channel.UNLIMITED)
+            val hosting = backgroundScope.launch {
+                host.start { room ->
+                    served.send(room)
+                    error("this room only")
+                }
+            }
+            repeat(2) { served.receive() }
+            testScheduler.runCurrent()
+            assertAll(
+                { assertEquals(seams.map { listOf(CloseReason.Normal) }, seams.map { it.closes }, "each room is left") },
+                { assertTrue(hosting.isActive, "the host still serves") },
+            )
+        }
+
+    private class AppBroke : Error("the app is broken")
+
+    private fun twoSeams() = List(2) { SuspendingCloseSeam(FakeSeam(selfId = serverPeerId)) }
+
+    /** A host that is given a client for each of [seams], and then no other. */
+    private fun hostOf(seams: List<Seam>): KtorRoomHost {
+        val clients = seams.map { PreparedSeamLoom(it) }
+        val coming = clients.iterator()
+        return KtorRoomHost(
+            path = serverPath,
+            serverPeerId = serverPeerId,
+            pattern = serverPattern,
+            deviceKeyStore = InMemoryDeviceKeyStore(),
+            actAs = { ActAs.Device },
+            loom = clients.first(),
+            nextClient = {
+                // Each client's own coroutine runs before the next client comes.
+                yield()
+                if (coming.hasNext()) coming.next() else awaitCancellation()
+            },
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+        )
+    }
 }
 
 /** Test stub: always throws [error] from [Loom.weave], simulating an accept-loop failure. */
