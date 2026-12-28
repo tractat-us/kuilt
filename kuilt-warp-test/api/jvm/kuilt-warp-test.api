@@ -104,6 +104,7 @@ public final class us/tractat/kuilt/warp/test/WasmKernelFixtures {
 	public final fun getSTART_FILL_PAST_MEMORY ()[B
 	public final fun getTABLES_OVER_LIMIT_TOGETHER ()[B
 	public final fun getTABLE_GROWS_PAST_MAX ()[B
+	public final fun getTABLE_IMPORT ()[B
 	public final fun getTABLE_MAX_AT_LIMIT ()[B
 	public final fun getTABLE_MAX_OVER_LIMIT ()[B
 	public final fun getTABLE_NO_MAX ()[B
@@ -123,6 +124,7 @@ public abstract class us/tractat/kuilt/warp/test/WasmRuntimeConformanceSuite {
 	public final fun growPastDeclaredMaxTraps ()V
 	public final fun loadAcceptsATableExactlyAtTheEntryLimit ()V
 	public final fun loadAcceptsInitialMemoryExactlyAtTheCap ()V
+	public final fun loadRejectsAModuleThatImportsATable ()V
 	public final fun loadRejectsEmptyBytes ()V
 	public final fun loadRejectsMalformedBytes ()V
 	public final fun loadRejectsMemory64MaxPastThe32BitRange ()V

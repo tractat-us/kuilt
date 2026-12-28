@@ -12,8 +12,8 @@ internal const val LIMITS_HAS_MAX_FLAG: Int = 0x01
 /**
  * A reader over the first section with [sectionId] and nothing after it, or null if the module has none.
  *
- * For the two engines that tell the host nothing about a module's declared limits: V8, and wasm3 for
- * tables. Call it only on bytes the engine has accepted. That is not enough on wasm3, which drops the
+ * For the two engines that leave out what the sandbox has to check: V8 for declared limits, and wasm3 for
+ * tables, declared or imported. Call it only on bytes the engine has accepted. That is not enough on wasm3, which drops the
  * bits above 32 in a section's size: it can accept a module whose sizes read differently here. A size
  * with such a bit runs past the end of any module, so that is refused rather than read as "no section".
  */
