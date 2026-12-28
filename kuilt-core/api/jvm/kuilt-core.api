@@ -1260,6 +1260,10 @@ public final class us/tractat/kuilt/core/fabric/Path$Watched$Companion {
 	public final fun over (Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/core/fabric/Path$Watched;
 }
 
+public final class us/tractat/kuilt/core/fabric/PeerIdForLogKt {
+	public static final fun forLog-ngToHgY (Ljava/lang/String;)Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/core/fabric/Replaceable : us/tractat/kuilt/core/fabric/AcrossLinks {
 	public static final field INSTANCE Lus/tractat/kuilt/core/fabric/Replaceable;
 	public fun toString ()Ljava/lang/String;
