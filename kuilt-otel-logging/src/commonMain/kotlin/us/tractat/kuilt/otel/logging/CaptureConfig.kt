@@ -92,7 +92,7 @@ public data class CaptureConfig(
      *
      * @sample us.tractat.kuilt.otel.logging.sampleRedact
      */
-    @IntroducedAt("0.8.0") public val redact: (String) -> String = ::unredacted,
+    @IntroducedAt("0.7.10") public val redact: (String) -> String = ::unredacted,
 )
 
 /** The default [CaptureConfig.redact]: keeps every line as it was logged. */
