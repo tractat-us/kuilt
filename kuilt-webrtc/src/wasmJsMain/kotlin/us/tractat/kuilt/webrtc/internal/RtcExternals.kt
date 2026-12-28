@@ -165,6 +165,12 @@ internal external fun sdpMLineIndexInt(cand: RTCIceCandidate): Int?
 @JsFun("(desc) => desc.sdp")
 internal external fun sdpString(desc: RTCSessionDescription): String
 
+// ── RTCSctpTransport ──────────────────────────────────────────────────────────
+
+/** The largest message a data channel of [pc] takes, or 0 where the browser has no transport or does not say. */
+@JsFun("(pc) => (pc.sctp && pc.sctp.maxMessageSize) || 0")
+internal external fun pcMaxMessageSize(pc: RTCPeerConnection): Double
+
 // ── RTCPeerConnection event-handler bridges ───────────────────────────────────
 // Direct assignment of Kotlin lambdas to external-class event-handler vars is
 // unreliable in Kotlin/Wasm: the external-interface parameter (e.g.

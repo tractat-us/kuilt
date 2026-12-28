@@ -2,27 +2,19 @@ package us.tractat.kuilt.webrtc.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.await
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.consumeAsFlow
-import kotlinx.coroutines.launch
-import us.tractat.kuilt.core.DeliveryPolicy
-import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.webrtc.IceConfig
 import us.tractat.kuilt.webrtc.IceConnectionState
 import us.tractat.kuilt.webrtc.IceServer
 import us.tractat.kuilt.webrtc.IceTransportPolicy
 import us.tractat.kuilt.webrtc.SignalingMessage
 import us.tractat.kuilt.webrtc.iceConnectionStateOf
-import kotlin.coroutines.CoroutineContext
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.BrowserRtcFacadeFactory")
 
@@ -37,17 +29,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.webrtc.internal.Browser
  * Kotlin/Wasm because the JS closure extracts primitives / [kotlin.js.JsAny]
  * values before calling the Kotlin handler — avoiding the unreliable
  * external-interface wrapper path that direct assignment uses.
- *
- * @param policy Governs the inbound [Spool]'s capacity and overflow behaviour.
- *   Defaults to [DeliveryPolicy.Reliable] (bounded, backpressured, lossless).
- * @param dispatcher The context for the delivery drain coroutine (scheduling only).
- *   Production callers use the default [Dispatchers.Default]; tests pass a context
- *   derived from the test scheduler so virtual-time control works.
  */
-internal class BrowserRtcFacadeFactory(
-    private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-    private val dispatcher: CoroutineContext = Dispatchers.Default,
-) : RtcPeerConnectionFacadeFactory {
+internal class BrowserRtcFacadeFactory : RtcPeerConnectionFacadeFactory {
     override fun create(
         iceConfig: IceConfig,
         hostInitiated: Boolean,
@@ -59,7 +42,7 @@ internal class BrowserRtcFacadeFactory(
             } else {
                 null
             }
-        return BrowserRtcFacade(pc, dataChannel, policy, dispatcher)
+        return BrowserRtcFacade(pc, dataChannel)
     }
 
     private fun buildConfiguration(iceConfig: IceConfig): RTCConfiguration {
@@ -87,31 +70,30 @@ internal class BrowserRtcFacadeFactory(
     }
 }
 
+/**
+ * The browser's `maxMessageSize` as a limit. It is a double, and is infinite where the browser takes any size. No page
+ * can make a message of more than [Int.MAX_VALUE] bytes, so a larger limit is no limit.
+ */
+internal fun maxMessageBytesOf(maxMessageSize: Double): Int? =
+    if (maxMessageSize > 0 && maxMessageSize < Int.MAX_VALUE) maxMessageSize.toInt() else null
+
 private class BrowserRtcFacade(
     private val pc: RTCPeerConnection,
     initialDataChannel: RTCDataChannel?,
-    policy: DeliveryPolicy,
-    dispatcher: CoroutineContext,
 ) : RtcPeerConnectionFacade {
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val iceCandidatesChan = Channel<SignalingMessage.IceCandidate>(Channel.UNLIMITED)
 
-    // Bounded staging channel: the RTCDataChannel onmessage JS callback deposits frames here
-    // non-suspendingly via trySend. The single drain coroutine forwards them to the spool in
-    // FIFO order — matching the bridge pattern from BridgePeerLink / MCSessionLink.
-    private val bridge: Channel<ByteArray> =
-        Channel(capacity = policy.capacity, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    private val spool = Spool<ByteArray>(policy)
+    private val arrived = ArrivedMessages()
 
     private val dataChannelOpen = CompletableDeferred<Unit>()
-    private val dataChannelClosed = CompletableDeferred<Unit>()
     private val connectionFailed = CompletableDeferred<Throwable>()
 
     private var dataChannel: RTCDataChannel? = initialDataChannel?.also(::installDataChannelHandlers)
 
     override val localIceCandidates: Flow<SignalingMessage.IceCandidate> =
         iceCandidatesChan.consumeAsFlow()
-    override val incomingBytes: Flow<ByteArray> = spool.incoming
+    override val incomingBytes: Flow<ByteArray> = arrived.incoming
+    override val maxMessageBytes: Int? get() = maxMessageBytesOf(pcMaxMessageSize(pc))
 
     // The #1544 live-capability observer. Seeded from the peer connection's CURRENT
     // `iceConnectionState` rather than from `null`: the property is readable synchronously and is
@@ -122,14 +104,6 @@ private class BrowserRtcFacade(
     override val iceConnectionState: StateFlow<IceConnectionState?> = _iceConnectionState.asStateFlow()
 
     init {
-        // Single drain coroutine: forwards frames from the JS-callback bridge to the spool in
-        // FIFO order. A single coroutine (not one per frame) preserves delivery ordering.
-        scope.launch {
-            for (frame in bridge) {
-                spool.deliver(frame)
-            }
-        }
-
         pcSetOnIceCandidate(pc) { cand ->
             log.debug { "rtc localIceCandidate sdpMid=${sdpMidString(cand)}" }
             iceCandidatesChan.trySend(
@@ -167,18 +141,14 @@ private class BrowserRtcFacade(
             if (!dataChannelOpen.isCompleted) dataChannelOpen.complete(Unit)
         }
         dcSetOnClose(ch) {
-            log.debug { "rtc dc.onclose — closing bridge and spool" }
-            if (!dataChannelClosed.isCompleted) dataChannelClosed.complete(Unit)
-            bridge.close()
-            spool.close()
+            log.debug { "rtc dc.onclose" }
+            arrived.end()
         }
         dcSetOnError(ch) { message ->
             log.warn { "rtc dc.onerror message=$message readyState=${ch.readyState}" }
         }
         dcSetOnMessage(ch) { data ->
-            // Non-suspending deposit into the bridge channel. The drain coroutine
-            // forwards to spool.deliver in FIFO order.
-            bridge.trySend(data.toByteArray())
+            arrived.arrived(data.toByteArray())
         }
     }
 
@@ -186,9 +156,9 @@ private class BrowserRtcFacade(
         dataChannelOpen.await()
     }
 
-    override suspend fun awaitConnectionFailure(): Throwable = connectionFailed.await()
+    override suspend fun awaitInboundOverrun(): Throwable = arrived.awaitOverrun()
 
-    override suspend fun awaitDataChannelClose() = dataChannelClosed.await()
+    override suspend fun awaitConnectionFailure(): Throwable = connectionFailed.await()
 
     override suspend fun createOffer(): String = sdpString(pc.createOffer().await())
 
@@ -230,8 +200,7 @@ private class BrowserRtcFacade(
     override suspend fun close() {
         dataChannel?.close()
         pc.close()
-        bridge.close()
-        spool.close()
+        arrived.end()
         iceCandidatesChan.close()
     }
 }

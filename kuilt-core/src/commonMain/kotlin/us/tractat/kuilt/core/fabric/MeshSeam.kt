@@ -9,7 +9,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -130,11 +129,10 @@ public interface Mesh : Seam, PrincipalRoster {
 }
 
 /** One link of a mesh. Only a [FormedLink] that agreed on [Replaceable] can be one, since a mesh has to rank its links. */
-private class Link(formed: FormedLink, replaceable: BothEnds) {
+private class Link(private val formed: FormedLink, replaceable: BothEnds) {
     val remoteId: PeerId = formed.remoteId
     val conn: Connection = formed.connection
     val principal: Principal? = formed.principal
-    val lost: Deferred<LinkLoss> = formed.lost
     val rank: LinkRank
 
     /** This end's drop count when the link opened. */
@@ -145,6 +143,8 @@ private class Link(formed: FormedLink, replaceable: BothEnds) {
         ownDrops = mine.drops
         rank = LinkRank.of(mine, Replaceable.settings.read(replaceable.theirs))
     }
+
+    suspend fun awaitLost(): LinkLoss = formed.awaitLost()
 }
 
 /**
@@ -965,7 +965,7 @@ private class MeshSeam(
     private suspend fun readLoop(link: Link) {
         // The loop itself would not notice a lost link while the app is not collecting.
         val watching = scope.launch {
-            letGo(link, link.lost.await())
+            letGo(link, link.awaitLost())
             scope.launch { endDrain(link, MeshDisplacement.Outcome.LinkLoss) }
         }
         var loss: LinkLoss? = null
@@ -1261,7 +1261,7 @@ private class MeshSeam(
      *
      * Nobody waits for the close. The far end may be the one that does not answer it.
      *
-     * @param loss what the link itself found wrong. After a stall or a broken rule it is cut and not closed.
+     * @param loss what the link itself found wrong. After all but a send that failed it is cut and not closed.
      */
     private fun letGo(link: Link, loss: LinkLoss?) {
         var ended = false
@@ -1276,7 +1276,7 @@ private class MeshSeam(
             if (ended) letGoLocked() else emptyList()
         }
         if (ended) stopReading()
-        closing.launch { end(link, cut = loss == LinkLoss.Stalled || loss is LinkLoss.BrokenRules) }
+        closing.launch { end(link, cut = loss?.needsCut == true) }
         held.forEach { closing.launch { closeBestEffort(it) } }
     }
 

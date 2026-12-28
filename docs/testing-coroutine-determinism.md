@@ -88,6 +88,6 @@ The one place this `MUST` inverts is **inside a `withContext(NonCancellable)` sh
 | Component | Dispatcher | Status |
 |---|---|---|
 | `CompositeSeam` / `CompositeLoom` | `UnconfinedTestDispatcher` (injected) | ✅ Pattern A |
-| `NearbyLoom` | inherits caller | ✅ Pattern B |
+| `NearbyLoom`, `WebRTCPeerLinkFactory` | inherits caller | ✅ Pattern B |
 | `RaftNode` (`:kuilt-raft` suite) | `StandardTestDispatcher` via `raftRunTest` | ✅ #383 — FIFO ordering required; see `RaftTestFixtures` banner |
-| `KtorClientLoom`, `KtorServerLoom`, `WebRTCPeerLink` | hardcode `Dispatchers.Default`/`IO` | Not currently flaky (integration/loopback-tested, not virtual-time unit tests). **Migrate to Pattern A when next touched or if they gain `runTest` unit tests.** |
+| `KtorClientLoom`, `KtorServerLoom` | hardcode `Dispatchers.Default`/`IO` | Not currently flaky (integration/loopback-tested, not virtual-time unit tests). **Migrate to Pattern A when next touched or if they gain `runTest` unit tests.** |

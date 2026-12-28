@@ -6,6 +6,7 @@ import kotlin.jvm.JvmInline
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * How much a sender may have on one link that the far end has not reported, in [pieceWeight].
@@ -46,6 +47,9 @@ internal sealed interface StallClock {
 
     /** The far end has shown nothing for a whole bound. Cut the link. */
     data object RanOut : StallClock
+
+    /** The path has been out for a whole [LinkPace.pathBound]. Cut the link. */
+    data object PathGone : StallClock
 }
 
 /**
@@ -66,15 +70,22 @@ internal sealed interface StallClock {
  * its [pieceWeight], 64 KiB for one [stallBound]. A report can wait behind at most one [ownWindow] of the far end's
  * own data, so between two reports no more than that buys time.
  *
+ * **While the path is out** ([path]) that clock stands still, and it goes on from there when the path is back. If it
+ * began again, a path that comes and goes would keep a dead link for ever. A clock of its own times each outage, in the
+ * same slices and on an idle link too, up to [pathBound].
+ *
  * Safe to call from several threads. One writer hands things to the transport, one at a time.
  *
  * @param farWindow what the far end said it has room for.
  * @param ownWindow what this end told the far end it has room for.
+ * @param pathBound how long one outage of the path may last. 30 s is how long WebRTC goes on sending to a far end that
+ *   does not answer (RFC 7675).
  */
 internal class LinkPace(
     private val farWindow: LinkWindow,
     private val ownWindow: LinkWindow,
     private val stallBound: Duration,
+    val pathBound: Duration = 30.seconds,
 ) {
     private val slice = stallBound / SLICES
 
@@ -112,6 +123,11 @@ internal class LinkPace(
     private var elapsed = ZERO
     private var bought = 0L
     private var spared = false
+
+    // The path.
+    private var pathOut = false
+    private var outFor = ZERO
+    private var over = false
 
     /**
      * Start to hand over a piece of data, if the window has room for it. False means wait: a report will make room.
@@ -206,15 +222,26 @@ internal class LinkPace(
      */
     fun noMoreReports(now: Duration): Unit = lock.withLock {
         passTo(now)
+        over = true
         reported = offered
         unreported.clear()
         unreportedWeight = 0
+    }
+
+    /** The path under the link is [out], or it is back. Saying the same twice changes nothing. */
+    fun path(out: Boolean, now: Duration): Unit = lock.withLock {
+        passTo(now)
+        if (out == pathOut) return@withLock
+        pathOut = out
+        outFor = ZERO
     }
 
     /** Move the clock to [now] and read it. */
     fun clock(now: Duration): StallClock = lock.withLock {
         passTo(now)
         when {
+            pathOut && !(over && handOver == null) ->
+                if (outFor >= pathBound) StallClock.PathGone else StallClock.Running(minOf(slice, pathBound - outFor))
             !isCounting() -> StallClock.Still
             elapsed >= stallBound -> StallClock.RanOut
             else -> StallClock.Running(minOf(slice, stallBound - elapsed))
@@ -247,8 +274,13 @@ internal class LinkPace(
         val before = seen
         if (before != null && now <= before) return
         seen = now
-        if (before == null || !isCounting()) return
+        if (before == null) return
         val step = now - before
+        if (pathOut) {
+            outFor += minOf(step, slice)
+            return
+        }
+        if (!isCounting()) return
         elapsed += minOf(step, slice)
         // After a suspension the reports that came meanwhile are still unread. If that slice would be the last,
         // leave one more to read them in. Once only, so that a device that is always late has a limit too.

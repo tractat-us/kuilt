@@ -147,6 +147,12 @@ private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
     handshaking(rpcConnection(socket), selfId, Dispatchers.IO)
 ```
 
+For a new fabric whose far end is always your own, call `greeted(connection, selfId, dispatcher, roles)` instead of
+`handshaking`. It also agrees on features, and with them the seam keeps a slow reader and lets go of one that has
+stopped for 10 s. A far end that does not speak it is refused by name. `:kuilt-webrtc` is built this way.
+A transport that hears of a lost link in a callback also implements `LossSignalled`, so that the seam ends even when the
+app has stopped reading.
+
 If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`:kuilt-conformance`) once per way your link can die: it holds `send` to throwing an ordinary exception into a live caller rather than a `CancellationException`, and to leaving a cancelled caller cancelled. `abort()` must not flush or wait for the peer, whatever `close()` does: a mesh calls it on a link that has not taken a frame within `stallBound` (10 s by default, a parameter of `peerMesh` and `hubMesh`).
 
 **The size ceiling is symmetric, and publishing it matters as much as enforcing it.**
@@ -822,7 +828,7 @@ gate.update(SeamState.Woven)
 assertIs<SeamState.Torn>(gate.state.value)
 ```
 
-**Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow (`NwSeam`'s two writers, the live one and the terminal latch, both take its own lock), and a single-threaded target, where nothing can run between the read and the write (`WebRTCPeerLink` on wasmJs, which documents exactly that).
+**Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow (`NwSeam`'s two writers, the live one and the terminal latch, both take its own lock), and a single-threaded target, where nothing can run between the read and the write (a seam that exists on wasmJs only).
 
 ## Who a seam can reach
 

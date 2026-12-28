@@ -6,9 +6,10 @@ each has its own copy of the code. Then the fix changes what the phones say to e
 has to update on the same day. This page ends both. A fabric brings a raw link and says what it can do. One
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
-> **Status: accepted 2026-12-27, and steps 1 to 3 are built.** A link declares
-> what it can do. Every mesh over TCP or WebSocket opens its links with the shared greeting, and runs both features.
-> `:kuilt-nw`, Nearby, WebRTC and the links of two peers still have to move. *Future* is the design to build from, and *Settled*
+> **Status: accepted 2026-12-27, and steps 1 to 4 are built.** A link declares
+> what it can do. Every mesh over TCP or WebSocket opens its links with the shared greeting, and runs both features. WebRTC
+> opens its one link the same way, and runs `PACED`. `:kuilt-nw`, Nearby, and TCP and WebSocket between two peers still have
+> to move. *Future* is the design to build from, and *Settled*
 > holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
 > goes* places every piece of both.
 
@@ -45,12 +46,13 @@ These are the accepted design's. Each names the enforcer it gets, under *Future*
 |---|---|---|
 | TCP, two peers; a mesh link | `Hello`: magic, version, 16 flags, id | another version |
 | `:kuilt-nw` | `NwHello`: version, id, nonce, drop count | any version but its own |
-| WebRTC, Nearby | the bare id, as text | nothing by version |
+| WebRTC | the greeting below | a far end without a Hello, such as a kuilt from before it |
+| Nearby | the bare id, as text | nothing by version |
 | WebSocket, two peers | none | nothing |
 | a hub's rooms | `HubControl.Hello`: feature bits | nothing. The mux on top of a link sends it. |
 
-**Three seams that went round the kit.** #387 built `Connection`, `LinkSeam` and `MeshSeam`. TCP, WebSocket and mDNS
-use them. `WebRTCPeerLink` (246 lines), `NearbySeam` (504) and `NwSeam` (3,263) have their own lifecycle.
+**Two seams still go round the kit.** #387 built `Connection`, `LinkSeam` and `MeshSeam`. TCP, WebSocket, mDNS and
+WebRTC use them. `NearbySeam` (504 lines) and `NwSeam` (3,263) have their own lifecycle.
 
 **What a link can do is said once, by `Connection.traits`.** Whoever makes a link writes a `LinkTraits`: the
 largest frame it sends and takes in, whether it is encrypted, whether it can answer a flush, whether it
@@ -71,7 +73,7 @@ A loom's claims are a floor: it says yes only where every seam it weaves will, o
 `SeamConformanceSuite` holds each seam to that, and reads these values rather than flags of its own.
 
 **A feature is one object, `LinkFeature`.** It holds the feature's flag, its bytes and what it does. A mesh offers both and needs both. So do the links of a hub and
-its clients, though a `MuxServerLoom` applies `PACED` alone (below). Every other fabric here says `None` to both for now, and why.
+its clients, though a `MuxServerLoom` applies `PACED` alone (below). WebRTC offers `PACED` and needs neither. Every other fabric here says `None` to both for now, and why.
 
 | Object | Kind | What it does |
 |---|---|---|
@@ -154,7 +156,33 @@ the rules, and as any far end that went where the transport refused a piece. A f
 nothing away: the app still gets every frame that arrived, and the seam ends after them, with `CloseReason.Error` where the stream was cut. `GreetedLinkSeamTest` runs the whole suite
 with `PACED` at both ends, at the host only and at the joiner only.
 
-**A mesh runs over them too.** `meshSeam`, `peerMesh` and `hubMesh` take the `LinkMemory` where they took this peer's id, so the
+**A fabric calls `greeted`.** It is public, and takes the `Connection`, this end's id, the dispatcher, and the roles that
+the loom names. It greets, and gives back the seam. So a fabric writes a `Connection` and a `Loom`, and no lifecycle, no
+roster and no capability but its roles. `LinkSettings` has one setting that anybody can use, the limit on the greeting. An end
+without a feature takes `CoreInternalApi`: only a test wants one.
+
+**WebRTC is the first to call it, and the template.** `DataChannelConnection` is the link, and `WebRTCPeerLinkFactory` brings the
+channel up and calls `greeted`. These answer for a transport that is not a stream:
+
+- **The browser cannot be told to wait.** It hands each message to a callback, so `ArrivedMessages` keeps them all, in
+  order. A paced far end is at most a window ahead. One that is not is cut 16 MiB ahead, also when the app never reads:
+  the link says so itself, through `LossSignalled`, and not only at the end of its frames. The old link kept 256 messages,
+  and dropped the oldest of a longer burst without a word.
+- **It takes every send.** So `send` never waits, and only `PACED` shows that the far end has stopped (#4526).
+- **The browser says what this end may send, and not what the far end may.** Chrome names 256 KiB, and Firefox about 1 GiB. So
+  each end says in its `Open` the largest frame it takes in: 16 MiB, or what it can send itself if that is more.
+- **It cannot answer a flush.** `bufferedAmount` says what has not left yet, and not what arrived.
+- **ICE ends a link that it gave up on.** `failed` and `closed` go through `LossSignalled` too. The browser leaves the data
+  channel open after `failed`, so nothing else would end the seam. A mesh hears `LossSignalled` as well, and lets that one link go. While ICE is `disconnected` the stall clock stands
+  still, and 30 s of that end a paced link ([`link-stall.md`](link-stall.md)).
+- **`Path.Watched` carries the reason, and "not known yet".** The browser reports ICE by a state with a name, and says
+  nothing at first (#1712). A yes or no had no room for either.
+
+**`weave` returns once the two have met, or throws.** No WebRTC seam is ever `Weaving`. The greeting has as long as the data
+channel had to open, 30 s by default, and a weave that fails closes its peer connection. `WebRTCConformanceTest` and the two
+beside it run the suite with `PACED` at both ends and at one. `BrowserDataChannelTest` meets over two real peer connections.
+
+**A mesh runs over the greeting and the features too.** `meshSeam`, `peerMesh` and `hubMesh` take the `LinkMemory` where they took this peer's id, so the
 id and the count cannot disagree. A mesh is made with no links, and takes one given at the start just as it takes one given
 later. Until a new link is open at both ends, nothing about the old one changes.
 
@@ -252,7 +280,7 @@ itself.
   that has it whatever program is at the far end, as TLS has encryption. No fabric here does.
 
 The shared layer works out every field of `TransportCapability` from the links, and no
-fabric on it writes them by hand. Today nw, Nearby and WebRTC still do.
+fabric on it writes them by hand. Today nw and Nearby still do.
 
 - `Seam.maxPayloadBytes` stays. It moves as links come and go, so it is a reading. `Seam.flush` stays as the call.
 
@@ -286,7 +314,7 @@ links. Only the mesh sees more than one, so it has to live there.
 
 ### 3. The greeting
 
-Built, and in use on every mesh link: see *One greeting* above. Four fabrics have still to move.
+Built, and in use on every mesh link and on WebRTC: see *One greeting* above. Three fabrics have still to move.
 
 **What a seam needs.** A two-peer link needs nothing: it offers `PACED` and runs without. A mesh needs these two, and
 refuses by name a Hello without one that its own link does not have natively. It needs no later one. So **one mesh runs links with different agreed
@@ -301,7 +329,7 @@ since somebody in the middle of a plain socket can clear a flag.
 | `MeshHello` | Done, with `ProtocolVersion` 23. Mesh links between old and new builds are refused at the first frame. It is in v0.7.9, and no page describes it for others. |
 | `NwHello` and the `Echo` frame | The same, on `:kuilt-nw` |
 | nothing, on a WebSocket between two peers | Old kuilt clients and clients that are not kuilt, as ruled (#4565) |
-| the bare id on WebRTC and Nearby | Old builds there. An old end may list a peer with a garbled name until the new end closes. Read, not run. |
+| the bare id on Nearby, and until step 4 on WebRTC | Old builds there. An old end may list a peer with a garbled name until the new end closes. Read, not run. The new end refuses the old one by name and lists nobody. |
 | `HubControl.Hello` | **Not replaced.** Whoever is above the link says it. A plain `NamedMux` cannot read a `RoomId`, and the link cannot know which mux is on top. |
 
 **The count moves from nw's hello to `Open`.** `nw-rejoin.md` rejected a second frame that is always waited for,
@@ -365,14 +393,14 @@ range, so that nobody on the path can talk a room down. It ships in the same rel
 | 1 | The declaration, and the suite reads it. With it, the suite's single-seam half for decorators (#2439), which then holds them to their budget (#2642). | none |
 | 2 | Built: the greeting, the two feature objects and `FormedLink`, with vectors, and `LinkSeam` over them. | none |
 | 3 | Built: every mesh link through them, and one roster latch in `:kuilt-core` (#2654). | mesh |
-| 4 | WebRTC: the template that #2752 asks for, small and with two peers | WebRTC |
+| 4 | Built: WebRTC, the template that #2752 asks for, small and with two peers. | WebRTC |
 | 5 | `:kuilt-nw` onto the mesh | nw |
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
 | 7, 8 | TCP, then WebSocket between two peers (#4565) | a flag; that link |
 | 9 | The range at admission | the room's Hello |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
-Steps 4, 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. `RosterGate` will hold #4277's
+Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. `RosterGate` will hold #4277's
 roster type inside. `Seam.peers` itself changes after step 6, so nw does not wait for that, and no class that is
 about to go has to change first. #3048 can land at any time before step 10. Each move deletes the old
 class and its guard exemptions in the same PR.
@@ -389,7 +417,7 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 | a queue for each link, so that a broadcast does not wait for the slowest | the mesh, for every fabric |
 | unsent frames move to the link that replaces theirs, for up to 30 s | the mesh, as part of `REPLACEABLE` |
 | a stalled peer is refused for a while | the mesh |
-| the clock stands still while the path is out | `LinkTraits.path` |
+| the clock stands still while the path is out | built, from `LinkTraits.path`. nw's 10 s for one outage is a setting it still needs. |
 | dialling, redials, the listener, the dumps | `NwLoom` |
 
 Nothing there contradicts the layer. The queue is the largest piece, and the riskiest for the other meshes. So
@@ -406,7 +434,7 @@ refused link can cost the other end a drop in turn, and they go round.
 | [`SeamStateGate`](../superpowers/specs/2026-07-10-seam-terminal-lifecycle-design.md) | Kept. The shared close routine it rejected stays rejected. |
 | [`TransportCapability`](../superpowers/specs/2026-07-18-transport-capability-api-design.md) | Becomes the one declaration. That spec kept it apart from the suite's flags. This page replaces that. |
 | #4546, #4565, #4543 | `PACED`, step 8, and a case of `REPLACEABLE`, which is built |
-| #4526 | Done by `PACED` on every greeted link. Open for `identified`. |
+| #4526 | Done by `PACED` on every greeted link, so on WebRTC. Open for `identified` and Nearby. |
 | #2439, #2642, #2654 | Steps 1 and 3 |
 | #4277, a roster that cannot lack its own id; #3048, a type for "this seam is torn" | Not needed here, but both break `Seam`. They ship in the same release, as ruled. |
 | #4481 | The first feature after the floor |

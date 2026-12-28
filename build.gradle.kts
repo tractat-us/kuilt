@@ -5958,7 +5958,7 @@ object ConstructionLaunchScanner {
             // starts the coroutine, rather than merely containing one inside a lambda it hands to
             // something else. `scope.launch(start = X) { … }` qualifies (the token precedes every
             // brace); `channelFlow { val frames = launch { … } }` does not, and is why
-            // `WebRTCPeerLink.incoming` is not on the baseline — a `channelFlow` body runs on
+            // a cold `incoming` is not on the baseline — a `channelFlow` body runs on
             // COLLECTION, not at construction, so there is no partly-constructed object to read.
             // This is the one place the rule declines to over-approximate, because the brace tells it
             // something real: the launch is not on the constructor's own execution path.
@@ -6137,7 +6137,7 @@ object ConstructionLaunchControls {
             private val computed: Job get() = scope.launch { drain() }
             private var assigned: Job? = null
 
-            // A COLD builder: its body runs on collection, not at construction (`WebRTCPeerLink`).
+            // A COLD builder: its body runs on collection, not at construction.
             override val incoming: Flow<Swatch> = channelFlow {
                 val frames = launch { userFrames.collect { send(it) } }
                 _state.first { it is SeamState.Torn }

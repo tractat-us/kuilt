@@ -985,7 +985,7 @@ public abstract class SeamConformanceSuite {
     //
     // **Both ends are checked (#2601), and the joiner half is the one with a shipped counterexample.**
     // `sendToSelfIsRefused`'s comment records what a 2-peer link did before #2428: `LinkSeam` and
-    // `WebRTCPeerLink` resolved "somebody" to *the remote*, because a link's wire has exactly one
+    // the WebRTC link of the time resolved "somebody" to *the remote*, because a link's wire has exactly one
     // addressee and no fabric-level roster stood between the call and the write. That is a **joiner**
     // shape — a role-split fabric hosts a `MeshSeam`, whose fan-out is keyed by id and structurally
     // cannot misdeliver, and joins a `LinkSeam`, whose write is unaddressed. So the half this row
@@ -1049,7 +1049,7 @@ public abstract class SeamConformanceSuite {
     // roster miss and reports it. `selfId` passes the roster check on every fabric that keeps one,
     // and what happened next was whatever the implementation happened to do — three fabrics
     // (including the reference `InMemoryLoom`) refused with `require`, the rest did anything from a
-    // misdelivery to the *other* peer (`LinkSeam`, `WebRTCPeerLink` — a 2-peer link resolves
+    // misdelivery to the *other* peer (`LinkSeam`, and WebRTC's own link then — a 2-peer link resolves
     // "somebody" to the remote) to a false [PeerNotConnected] on a peer `peers` names. Both readings
     // were defensible against a contract that did not say, and nothing in this suite asked, so the
     // fabrics drifted apart in silence for as long as there have been fabrics.
@@ -1640,12 +1640,12 @@ public abstract class SeamConformanceSuite {
     //  - Reds on the PRE-EXISTING `IllegalStateException` arm instead (spelled `assertFailsWith` when
     //    this was measured), because deleting the guard lets the send
     //    COMPLETE: `InMemoryLoom`, `ControllableSeam`, `GossipSeam` (pure delegation to an InMemoryLoom
-    //    base — it has no Torn check of its own), `NearbySeam`, `BridgePeerLink`, `WebRTCPeerLink`. Six.
+    //    base — it has no Torn check of its own), `NearbySeam`, `BridgePeerLink`, and WebRTC's own link, since replaced by `LinkSeam`. Six.
     //
     // The discriminator is whether the roster `sendTo` consults COLLAPSES on a local tear. Where it
     // does not — `InMemoryLoom`/`ControllableSeam` read a SHARED registry that `close()` removes only
-    // *self* from; `WebRTCPeerLink` recomputes from a completed deferred and never reads the `_peers`
-    // that `tear()` collapses — the addressee is still named, so nothing refuses. Those six are held
+    // *self* from; WebRTC's own link recomputed from a completed deferred and never read the `_peers`
+    // that its `tear()` collapsed — the addressee is still named, so nothing refuses. Those six are held
     // by the older obligation, not this one, and #2456 tracks making them read their own `peers`.
     //
     // Note what the reference implementation is doing in that second list: `InMemoryLoom` structurally

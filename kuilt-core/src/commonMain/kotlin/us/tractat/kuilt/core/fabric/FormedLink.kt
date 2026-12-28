@@ -8,20 +8,26 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
+import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What one end wants of its links.
+ * What one end wants of its links. The public constructor offers every feature that a link between two peers can
+ * have, and turns nobody away for lacking one.
  *
  * @property offers the features it says it can do, less those its transport has by itself.
  * @property needs those it turns a peer away for lacking. Each has to be offered too, or no link could have it.
@@ -29,17 +35,28 @@ import kotlin.time.Duration.Companion.seconds
  * @property stallBound how long a far end that takes nothing is waited for, once the link is formed.
  * @property greetingBound how long the whole greeting may take, this end's own [LinkAdmission] included.
  */
-internal class LinkSettings(
-    val offers: Set<LinkFeature>,
-    val needs: Set<LinkFeature>,
-    val window: LinkWindow = LinkWindow.DEFAULT,
-    val stallBound: Duration = 10.seconds,
-    val greetingBound: Duration = 10.seconds,
+public class LinkSettings internal constructor(
+    internal val offers: Set<LinkFeature>,
+    internal val needs: Set<LinkFeature>,
+    internal val window: LinkWindow = LinkWindow.DEFAULT,
+    internal val stallBound: Duration = 10.seconds,
+    public val greetingBound: Duration = 10.seconds,
 ) {
+    public constructor(greetingBound: Duration = 10.seconds) :
+        this(offers = setOf(Paced), needs = emptySet(), greetingBound = greetingBound)
+
     init {
         require(offers.containsAll(needs)) { "a feature that is needed has to be offered: ${needs - offers}" }
         require(stallBound.isPositive() && greetingBound.isPositive()) { "a limit has to be longer than nothing" }
     }
+
+    /**
+     * These settings with [feature] switched off. For a test of how an end that has it gets on with one that lacks it.
+     * An app that does this gets back the fault that the feature was made for.
+     */
+    @CoreInternalApi
+    public fun without(feature: LinkFeature): LinkSettings =
+        LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound)
 }
 
 /** What the two ends said about one feature that is on. */
@@ -56,7 +73,7 @@ internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
  * @property principal who the transport says is at the far end, where it says so. It is read off the raw link, so no
  *   wrapper can hide it.
  * @property lost completes when a feature finds that the link is lost. The app may have stopped reading by then, and
- *   nothing else would say so.
+ *   nothing else would say so. A seam waits for [awaitLost], which hears the transport too.
  */
 internal class FormedLink private constructor(
     val connection: Connection,
@@ -65,11 +82,21 @@ internal class FormedLink private constructor(
     val agreed: Map<LinkFeature, BothEnds>,
     val principal: Principal?,
     val lost: Deferred<LinkLoss>,
+    private val transport: LossSignalled?,
 ) {
+    /** Whether [awaitLost] can ever return. */
+    val canTellLoss: Boolean get() = agreed.isNotEmpty() || transport != null
+
+    /** Suspends until a feature or the transport itself finds that the link is lost. */
+    suspend fun awaitLost(): LinkLoss = merge(
+        flow { emit(lost.await()) },
+        flow { transport?.let { emit(LinkLoss.Transport(runCatchingCancellable { it.awaitLoss() }.getOrElse { failure -> failure })) } },
+    ).first()
+
     companion object {
         /** A link with no greeting and so with no feature: for tests, and for a fabric that knows both ids already. */
         fun ungreeted(conn: Connection, remoteId: PeerId): FormedLink =
-            FormedLink(conn, remoteId, emptySet(), emptyMap(), conn.attested(), CompletableDeferred())
+            FormedLink(conn, remoteId, emptySet(), emptyMap(), conn.attested(), CompletableDeferred(), conn as? LossSignalled)
 
         /**
          * Open [conn] with the far end. Each end says who it is and what it offers ([Hello]), and then, if any
@@ -120,7 +147,8 @@ internal class FormedLink private constructor(
                         is AcrossLinks -> link
                     }
                 }
-                return FormedLink(featured, greeted.remoteId, settings.offers - conn.traits.native, greeted.agreed, conn.attested(), lost)
+                val offered = settings.offers - conn.traits.native
+                return FormedLink(featured, greeted.remoteId, offered, greeted.agreed, conn.attested(), lost, conn as? LossSignalled)
             } catch (failure: Throwable) {
                 greeting.cut()
                 throw failure

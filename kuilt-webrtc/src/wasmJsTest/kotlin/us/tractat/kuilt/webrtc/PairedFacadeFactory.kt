@@ -7,8 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.consumeAsFlow
-import us.tractat.kuilt.core.DeliveryPolicy
-import us.tractat.kuilt.core.Spool
+import us.tractat.kuilt.webrtc.internal.ArrivedMessages
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacade
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacadeFactory
 import us.tractat.kuilt.webrtc.internal.SdpType
@@ -22,19 +21,29 @@ import us.tractat.kuilt.webrtc.internal.SdpType
  * Wire up via [PairedFacadeFactory] which returns two factories whose
  * created facades are connected to each other.
  *
- * Data delivery (ByteArray) uses bounded [Spool]s, mirroring the production
- * [BrowserRtcFacadeFactory] channels. Signaling ([SignalingMessage.IceCandidate])
- * remains on unbounded channels — control-plane, out of scope for backpressure.
- *
- * @param policy Governs the [Spool] capacity and overflow behaviour for data frames.
- *   Defaults to [DeliveryPolicy.Reliable].
+ * It behaves as a browser does where a link can tell: a send never waits, a send on a closed channel throws, and a
+ * close at either end closes both.
  */
 internal class PairedFacadeFactory private constructor(
     private val side: Side,
-    private val spools: Pair<Spool<ByteArray>, Spool<ByteArray>>,
+    private val wire: Wire,
+    private val maxMessageBytes: Int?,
     private val dataChannelOpen: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>,
-    private val remoteClose: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>,
 ) : RtcPeerConnectionFacadeFactory {
+    /** The data channel. Each side has what has arrived for it. */
+    class Wire {
+        val left = ArrivedMessages()
+        val right = ArrivedMessages()
+        var open = true
+            private set
+
+        /** Close the channel under both sides. Returns how many heard of it now. */
+        fun close(): Int {
+            open = false
+            return listOf(left, right).count { it.end() }
+        }
+    }
+
     private enum class Side { Left, Right }
 
     /**
@@ -65,99 +74,56 @@ internal class PairedFacadeFactory private constructor(
     }
 
     /**
-     * Kill the data channel under **both** sides of this pair with no `close()` anywhere: complete
-     * each side's remote-close signal directly, which is what a browser reports through
-     * `RTCDataChannel.onclose` when the connection dies rather than when the application asks.
-     * `WebRTCPeerLink`'s `awaitDataChannelClose()` watcher then tears each seam with
-     * [us.tractat.kuilt.core.CloseReason.RemoteRequested] and completes `incoming` — the
-     * remote-disconnect half of the `incoming`-completes-on-`Torn` contract (#1442).
+     * Kill the data channel under **both** sides of this pair with no `close()` anywhere: each side's messages end,
+     * which is what a browser's `onclose` does when the connection dies.
      *
-     * **Deliberately not routed through [FakeFacade.close]**, which is the local-close path: it also
-     * closes the outbound [Spool], and a `Seam.close()` on top of it would latch
-     * [us.tractat.kuilt.core.CloseReason.Normal]. Completing the deferreds is the *only* way to make
-     * this fabric see a death it did not ask for.
-     *
-     * Both factories in a [pair] share one `remoteClose` pair, so one call drops both sides and a
-     * second call on the sibling factory would find nothing left — which is what makes the count
-     * below meaningful rather than decorative.
-     *
-     * @return the number of sides **actually** severed (0, 1 or 2), never a bare `true`.
-     *   `CompletableDeferred.complete` answers `false` for a signal that had already fired, so this
-     *   counts real severances. The obligation this unblocks reads only *terminal* state, so it
-     *   would pass just as happily on a pair that was already dead, crediting a tear this fake did
-     *   not cause. Modelled on `FakeNwRadio.dropAllLinks`, which returns a count for the same reason.
+     * @return the number of sides **actually** severed (0, 1 or 2), never a bare `true`. The obligation this serves
+     *   reads only the terminal state, so it would pass just as happily on a pair that was already dead.
      */
-    fun dropTransport(): Int =
-        listOf(remoteClose.first, remoteClose.second).count { it.complete(Unit) }
+    fun dropTransport(): Int = wire.close()
 
     override fun create(
         iceConfig: IceConfig,
         hostInitiated: Boolean,
     ): RtcPeerConnectionFacade {
-        // Left facade sends into rightInbound; reads from leftInbound.
-        // Right facade sends into leftInbound; reads from rightInbound.
-        val (outboundSpool, inboundSpool) =
-            when (side) {
-                Side.Left -> spools.second to spools.first
-                Side.Right -> spools.first to spools.second
-            }
         val (localOpen, remoteOpen) =
             when (side) {
                 Side.Left -> dataChannelOpen.first to dataChannelOpen.second
                 Side.Right -> dataChannelOpen.second to dataChannelOpen.first
             }
-        val (localClose, remoteClosePeer) =
+        val (inbound, outbound) =
             when (side) {
-                Side.Left -> remoteClose.first to remoteClose.second
-                Side.Right -> remoteClose.second to remoteClose.first
+                Side.Left -> wire.left to wire.right
+                Side.Right -> wire.right to wire.left
             }
-        return FakeFacade(
-            outboundSpool,
-            inboundSpool,
-            localOpen,
-            remoteOpen,
-            localClose,
-            remoteClosePeer,
-            _iceConnectionState.asStateFlow(),
-        )
+        return FakeFacade(wire, outbound, inbound, maxMessageBytes, localOpen, remoteOpen, _iceConnectionState.asStateFlow())
     }
 
     companion object {
         /** Returns (leftFactory, rightFactory). One facade created from each pairs with the other. */
-        fun pair(policy: DeliveryPolicy = DeliveryPolicy.Reliable): Pair<PairedFacadeFactory, PairedFacadeFactory> {
-            // leftInbound: right writes, left reads. rightInbound: left writes, right reads.
-            val leftInbound = Spool<ByteArray>(policy)
-            val rightInbound = Spool<ByteArray>(policy)
-            val leftOpen = CompletableDeferred<Unit>()
-            val rightOpen = CompletableDeferred<Unit>()
-            val leftClose = CompletableDeferred<Unit>()
-            val rightClose = CompletableDeferred<Unit>()
-            val left =
-                PairedFacadeFactory(
-                    Side.Left,
-                    leftInbound to rightInbound,
-                    leftOpen to rightOpen,
-                    leftClose to rightClose,
-                )
-            val right =
-                PairedFacadeFactory(
-                    Side.Right,
-                    leftInbound to rightInbound,
-                    leftOpen to rightOpen,
-                    leftClose to rightClose,
-                )
+        fun pair(
+            maxMessageBytes: Int? = CHROME_MAX_MESSAGE_BYTES,
+            farMaxMessageBytes: Int? = maxMessageBytes,
+        ): Pair<PairedFacadeFactory, PairedFacadeFactory> {
+            val wire = Wire()
+            val opens = CompletableDeferred<Unit>() to CompletableDeferred<Unit>()
+            val left = PairedFacadeFactory(Side.Left, wire, maxMessageBytes, opens)
+            val right = PairedFacadeFactory(Side.Right, wire, farMaxMessageBytes, opens)
             return left to right
         }
     }
 }
 
+/** What Chrome says for a connection to another Chrome. */
+private const val CHROME_MAX_MESSAGE_BYTES = 256 * 1024
+
 private class FakeFacade(
-    private val outbound: Spool<ByteArray>,
-    private val inbound: Spool<ByteArray>,
+    private val wire: PairedFacadeFactory.Wire,
+    private val outbound: ArrivedMessages,
+    private val inbound: ArrivedMessages,
+    override val maxMessageBytes: Int?,
     private val localOpen: CompletableDeferred<Unit>,
     private val remoteOpen: CompletableDeferred<Unit>,
-    private val localClose: CompletableDeferred<Unit>,
-    private val remoteClose: CompletableDeferred<Unit>,
     override val iceConnectionState: StateFlow<IceConnectionState?>,
 ) : RtcPeerConnectionFacade {
     private val iceCandidates = Channel<SignalingMessage.IceCandidate>(Channel.UNLIMITED)
@@ -173,9 +139,9 @@ private class FakeFacade(
         localOpen.await()
     }
 
-    override suspend fun awaitConnectionFailure(): Throwable = failure.await()
+    override suspend fun awaitInboundOverrun(): Throwable = inbound.awaitOverrun()
 
-    override suspend fun awaitDataChannelClose() = remoteClose.await()
+    override suspend fun awaitConnectionFailure(): Throwable = failure.await()
 
     override suspend fun createOffer(): String = "fake-offer-sdp"
 
@@ -204,16 +170,12 @@ private class FakeFacade(
     }
 
     override suspend fun sendBytes(bytes: ByteArray) {
-        outbound.deliver(bytes)
+        check(wire.open) { "the fake data channel is not open" }
+        outbound.arrived(bytes)
     }
 
     override suspend fun close() {
-        if (!localClose.isCompleted) {
-            localClose.complete(Unit)
-            // Signal the partner that we closed, and complete the partner's incoming flow.
-            remoteClose.complete(Unit)
-        }
-        outbound.close()
+        wire.close()
     }
 
     private fun markLocalReady() {

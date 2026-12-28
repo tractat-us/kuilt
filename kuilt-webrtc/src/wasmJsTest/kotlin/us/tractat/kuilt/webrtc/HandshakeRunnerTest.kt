@@ -222,9 +222,11 @@ internal class NeverOpensFacade(
 
     override suspend fun awaitDataChannelOpen() = awaitCancellation()
 
+    override suspend fun awaitInboundOverrun(): Throwable = awaitCancellation()
+
     override suspend fun awaitConnectionFailure(): Throwable = failWith ?: awaitCancellation()
 
-    override suspend fun awaitDataChannelClose() = awaitCancellation()
+    override val maxMessageBytes: Int? = null
 
     override suspend fun createOffer(): String = "offer-sdp"
 
@@ -244,7 +246,7 @@ internal class NeverOpensFacade(
 
     override suspend fun sendBytes(bytes: ByteArray) = Unit
 
-    var closed: Boolean = false
+    var closed = false
         private set
 
     override suspend fun close() {

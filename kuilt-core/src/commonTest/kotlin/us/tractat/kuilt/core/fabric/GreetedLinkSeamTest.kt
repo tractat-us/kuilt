@@ -22,6 +22,7 @@ import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
@@ -30,6 +31,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -45,14 +47,18 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-private val PACES = LinkSettings(offers = setOf(Paced), needs = emptySet())
-private val PLAIN = LinkSettings(offers = emptySet(), needs = emptySet())
+private val PACES = LinkSettings()
+
+@OptIn(CoreInternalApi::class)
+private val PLAIN = LinkSettings().without(Paced)
+
+private val ROLES = setOf(TransportRole.Data)
 
 /** One in the app's hand, 256 in the inbox, one that waits to go in, and some that the far end never counts. */
 private const val MORE_THAN_AN_INBOX = 300
 
 private suspend fun greetedSeam(conn: Connection, selfId: PeerId, settings: LinkSettings, dispatcher: ContinuationInterceptor): Seam =
-    LinkSeam(FormedLink.greet(conn, LinkMemory(selfId), settings, LinkAdmission.AcceptAll, dispatcher), selfId, dispatcher)
+    greeted(conn, selfId, dispatcher, ROLES, settings = settings)
 
 /** The whole suite over two greeted ends of one link. */
 abstract class GreetedLinkSeamConformance internal constructor(private val host: LinkSettings, private val joiner: LinkSettings) : SeamConformanceSuite() {
@@ -112,6 +118,7 @@ class GreetedLinkSeamTest {
             { assertEquals(FeatureSupport.Shared, paces.capability.value.features[Paced], "offered, though the far end did not") },
             { assertIs<FeatureSupport.None>(paces.capability.value.features[Replaceable]) },
             { assertIs<FeatureSupport.None>(plain.capability.value.features[Paced]) },
+            { assertEquals(ROLES, paces.capability.value.roles) },
             { assertIs<FeatureSupport.None>(ungreeted.capability.value.features[Paced]) },
         )
         ungreeted.close()

@@ -1,6 +1,7 @@
 package us.tractat.kuilt.core
 
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LossSignalled
 import kotlin.jvm.JvmInline
 
 /**
@@ -44,9 +45,20 @@ public interface PrincipalAttested {
  * link is published.
  */
 public fun Connection.withPrincipal(principal: Principal?): Connection =
-    if (principal == null) this else PrincipalConnection(this, principal)
+    when {
+        principal == null -> this
+        this is LossSignalled -> SignallingPrincipalConnection(this, this, principal)
+        else -> PrincipalConnection(this, principal)
+    }
 
 private class PrincipalConnection(
     inner: Connection,
     override val principal: Principal?,
 ) : Connection by inner, PrincipalAttested
+
+/** [PrincipalConnection] over a transport that says when its link is lost. Delegation alone would hide that. */
+private class SignallingPrincipalConnection(
+    inner: Connection,
+    signal: LossSignalled,
+    override val principal: Principal?,
+) : Connection by inner, LossSignalled by signal, PrincipalAttested

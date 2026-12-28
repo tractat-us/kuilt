@@ -74,6 +74,42 @@ class LinkPaceTest {
         assertEquals(StallClock.Still, pace.clock(now))
     }
 
+    /** 6 s of a working path are kept through two outages, each shorter than its own limit. */
+    @Test
+    fun theClockStandsStillWhileThePathIsOutAndThenGoesOn() {
+        send(1)
+        repeat(2) {
+            pass(3.seconds)
+            pace.path(out = true, now)
+            pass(29.seconds)
+            pace.path(out = false, now)
+        }
+        assertEquals(4.seconds, timeToRunOut())
+    }
+
+    /** With nothing on its way, too. To say again that it is out does not begin the time again. */
+    @Test
+    fun aPathThatStaysOutEndsTheLink() {
+        pace.path(out = true, now)
+        pass(20.seconds)
+        pace.path(out = true, now)
+        pass(9.seconds)
+        val before = pace.clock(now)
+        pass(1.seconds)
+        assertAll({ assertEquals(StallClock.Running(1.seconds), before) }, { assertEquals(StallClock.PathGone, pace.clock(now)) })
+    }
+
+    /** Nobody waits for a link that is over, unless the transport still has something in hand. */
+    @Test
+    fun aLinkThatIsOverDoesNotTimeItsPath() {
+        pace.path(out = true, now)
+        pace.offerOther(now)
+        pace.noMoreReports(now)
+        val held = pace.clock(now)
+        pace.handedOver(now)
+        assertAll({ assertEquals(StallClock.Running(1.seconds), held) }, { assertEquals(StallClock.Still, pace.clock(now)) })
+    }
+
     /** The far end can take a piece and say so before the transport's send returns here. That is no lie. */
     @Test
     fun aReportMayNameThePieceStillBeingHandedOver() {
@@ -229,7 +265,7 @@ class LinkPaceTest {
         val end = now + time
         while (now < end) {
             val clock = pace.clock(now)
-            assertFalse(clock == StallClock.RanOut, "rig: the clock ran out early")
+            assertFalse(clock == StallClock.RanOut || clock == StallClock.PathGone, "rig: it ended early: $clock")
             now = if (clock is StallClock.Running) minOf(end, now + clock.after) else end
         }
         pace.clock(now)
@@ -241,6 +277,7 @@ class LinkPaceTest {
             when (val clock = pace.clock(now)) {
                 StallClock.RanOut -> return now - start
                 StallClock.Still -> error("the clock does not run")
+                StallClock.PathGone -> error("rig: the path is out")
                 is StallClock.Running -> now += clock.after
             }
         }

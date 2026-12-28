@@ -1,28 +1,35 @@
 package us.tractat.kuilt.webrtc
 
-import kotlin.random.Random
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import us.tractat.kuilt.core.DeliveryPolicy
-import us.tractat.kuilt.core.FabricAvailability
-import us.tractat.kuilt.core.Loom
-import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.Rendezvous
-import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.Spool
-import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.webrtc.internal.BrowserRtcFacadeFactory
+import us.tractat.kuilt.webrtc.internal.DataChannelConnection
+import us.tractat.kuilt.webrtc.internal.FLUSH_GAP
 import us.tractat.kuilt.webrtc.internal.DEFAULT_HANDSHAKE_TIMEOUT_MS
 import us.tractat.kuilt.webrtc.internal.HandshakeRunner
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacade
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacadeFactory
-import us.tractat.kuilt.webrtc.internal.WebRTCPeerLink
-import us.tractat.kuilt.webrtc.internal.webRtcCapability
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.Paced
+import us.tractat.kuilt.core.fabric.Replaceable
+import us.tractat.kuilt.core.fabric.greeted
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Establishes a [Seam] over a WebRTC `RTCDataChannel`. Signaling
@@ -47,34 +54,33 @@ import us.tractat.kuilt.webrtc.internal.webRtcCapability
  * - **`selfId` — genuinely exempt.** Identity is chosen per weave: the rendezvous's
  *   [Rendezvous.selfId] when it names one (#3954), otherwise minted from the rendezvous's own
  *   `sessionName` (`"<displayName>-<8 random letters>"`). Either way it is what labels this peer at
- *   the far end once the id frame crosses the data channel. A loom-level
+ *   the far end once the `Hello` crosses the data channel. A loom-level
  *   `selfId` would either be overwritten per weave — the silently-ignored argument the convention
  *   exists to prevent — or would displace the display-name labelling this fabric's [Loom.join]
  *   contract promises. Same conclusion as `InMemoryLoom` and `NearbyLoom`, for the same reason.
  *   Test determinism already has its seam here: the `random` parameter.
- * - **`policy` — real wiring, unreachable.** `buildLink` takes a [DeliveryPolicy] and feeds it to
- *   the user-payload [Spool], but its single call site passes nothing, so every seam this factory
- *   weaves is pinned to [DeliveryPolicy.Reliable] whatever the consumer asked for — the same
- *   defect `:kuilt-nearby` found and fixed. The `handshaking` barrier that blocked the knob on
- *   `:kuilt-tcp` is not in the way here: this fabric builds its seam directly.
+ * - **`policy` — not offered yet.** `greeted` takes one, but no knob here reaches it, so every seam this
+ *   factory weaves is pinned to [us.tractat.kuilt.core.DeliveryPolicy.Reliable].
  * - **`weaveTimeout` — not offered; the narrower `handshakeTimeout` is (#2695).** `HandshakeRunner`
  *   wraps the data-channel wait in a `withTimeout`, and the wait for the far peer is inside it, so a
  *   weave nobody joins fails at the deadline rather than hanging. But the relay dial
  *   (`signaling.open(room)`), the host's offer creation and send and signaling cleanup all sit outside
- *   that clock, and the peer-id exchange has a clock of its own, as long again. Naming it `weaveTimeout` would promise the bound
+ *   that clock, and the greeting has a clock of its own, as long again. Naming it `weaveTimeout` would promise the bound
  *   [us.tractat.kuilt.core.LoomDefaults.WEAVE_TIMEOUT] describes, which this fabric does not keep,
  *   so the constructor exposes the clock under its real name instead.
  * - **`dispatcher` — omitted, following the convention as amended.** The 2026-07-13 second review
  *   dropped `dispatcher` from the universal set: new fabrics inherit caller context at weave time
  *   and dispatcher params stay fabric-specific, which is why `:kuilt-nearby` omits it too.
- *   [WebRTCPeerLink] does take one for its internal scope and this factory constructs it without
- *   one, pinning it to [kotlinx.coroutines.Dispatchers.Default] — worth knowing, but not a knob
- *   this convention asks for.
+ *   The seam runs on whatever dispatcher the caller of [weave] is on.
  *
- * The policy reachability gap remains a separate follow-up.
+ * ## What the shared link layer does
  *
- * @param handshakeTimeout positive, finite deadline for the data-channel connection wait. The far end then has as
- *   long again to say who it is, or the seam closes as [us.tractat.kuilt.core.CloseReason.Unreachable].
+ * This factory brings up a data channel. [us.tractat.kuilt.core.fabric.greeted] opens it as a kuilt link and makes the
+ * [Seam], so [weave] returns once the far end has let this end in. A far end that says nothing, or that speaks an older
+ * kuilt's wire, makes [weave] throw a [us.tractat.kuilt.core.fabric.HelloFormatException].
+ *
+ * @param handshakeTimeout positive, finite deadline for the data-channel connection wait. The greeting then has as
+ *   long again, or the weave fails.
  *   Defaults to 30 seconds. Increase it when a peer may be slow to boot, for example
  *   `WebRTCPeerLinkFactory(signaling, room, handshakeTimeout = 90.seconds)`.
  *   Rounded up to whole milliseconds, so the deadline never fires before the configured time.
@@ -89,6 +95,7 @@ public class WebRTCPeerLinkFactory
         private val facadeFactory: RtcPeerConnectionFacadeFactory,
         private val random: Random = Random.Default,
         handshakeTimeout: Duration = DEFAULT_HANDSHAKE_TIMEOUT_MS.milliseconds,
+        private val linkSettings: (greetingBound: Duration) -> LinkSettings = ::LinkSettings,
     ) : Loom {
         init {
             require(handshakeTimeout.isPositive() && handshakeTimeout.isFinite()) {
@@ -107,7 +114,20 @@ public class WebRTCPeerLinkFactory
          * [Seam.capability], driven from the peer connection's ICE state (#1544).
          */
         override fun capability(): TransportCapability =
-            webRtcCapability(FabricAvailability.Available)
+            TransportCapability(
+                roles = WEBRTC_ROLES,
+                availability = FabricAvailability.Available,
+                encrypted = Claim.Yes,
+                confirmsFlush = Claim.No(FLUSH_GAP),
+                watchesPath = Claim.Yes,
+                reach = Reach.DIRECT,
+                features = LinkFeatures.of { feature ->
+                    when (feature) {
+                        Paced -> FeatureSupport.Shared
+                        Replaceable -> FeatureSupport.None("a session of two has one link")
+                    }
+                },
+            )
 
         public constructor(
             signaling: SignalingChannel,
@@ -136,13 +156,12 @@ public class WebRTCPeerLinkFactory
             }
 
         /**
-         * Create the facade for this [isHost] role, run the WebRTC offer/answer/ICE
-         * handshake over the already-opened [session], then build the peer link presenting
-         * [selfId], which the id frame then carries to the far end. The session source differs by caller — [weave] opens a fresh
-         * `signaling.open(room)` per branch, while [openWithServerRoleResult] reuses the
-         * single role-assigning session — so it is acquired by the caller, not here.
+         * Create the facade for this [isHost] role, run the WebRTC offer/answer/ICE handshake over the already-opened
+         * [session], then hand the open data channel to the shared link layer, which tells the far end [selfId]. The
+         * session source differs by caller: [weave] opens a fresh `signaling.open(room)` for each branch, while
+         * [openWithServerRoleResult] uses the one session that gave it its role.
          *
-         * A connect that fails or is cancelled leaves neither the session nor a peer connection open.
+         * A weave that fails or is cancelled leaves neither the session nor a peer connection open.
          */
         private suspend fun connect(
             isHost: Boolean,
@@ -163,54 +182,17 @@ public class WebRTCPeerLinkFactory
                     HandshakeRunner.runJoiner(facade, session, handshakeTimeoutMs)
                 }
             } catch (failure: Throwable) {
+                // Once the channel is open, the greeting does this.
                 withContext(NonCancellable) { facade.close() }
                 throw failure
             }
-            return buildLink(selfId, facade, handshakeTimeoutMs.milliseconds)
-        }
-
-        /**
-         * Exchange [selfId] with the remote peer over the data channel so both sides
-         * know each other's stable [PeerId]. The first frame sent and received on the
-         * data channel is the peer-id frame; all subsequent frames are user payload.
-         *
-         * The exchange is non-blocking: a background demux coroutine reads the first
-         * incoming frame as the remote's selfId and routes subsequent frames to the
-         * user-payload channel. [WebRTCPeerLink] receives the [senderIdDeferred] and
-         * awaits it lazily when incoming frames are collected — so host-only tests
-         * that never collect [Seam.incoming] do not hang waiting for the remote's ID.
-         *
-         * Both sides call this symmetrically — order of the selfId frames doesn't
-         * matter because the data channel is buffered; the frames cross in flight.
-         */
-        private suspend fun buildLink(
-            selfId: PeerId,
-            facade: RtcPeerConnectionFacade,
-            idTimeout: Duration,
-            policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-        ): WebRTCPeerLink {
-            facade.sendBytes(selfId.value.encodeToByteArray())
-
-            val senderIdDeferred = CompletableDeferred<PeerId>()
-            val userSpool = Spool<ByteArray>(policy)
-            // Construct the link first so its scope exists, then launch the demux on
-            // that scope — no orphan CoroutineScope; the demux dies when the link closes.
-            val link = WebRTCPeerLink(selfId, senderIdDeferred, facade, userSpool.incoming, idTimeout)
-            link.scope.launch {
-                var idReceived = false
-                facade.incomingBytes.collect { bytes ->
-                    if (!idReceived) {
-                        idReceived = true
-                        senderIdDeferred.complete(PeerId(bytes.decodeToString()))
-                    } else {
-                        userSpool.deliver(bytes)
-                    }
-                }
-                userSpool.close()
-            }
-            // Return immediately — senderIdDeferred resolves in the background when the
-            // remote's ID frame arrives, and the link is Weaving until it does, or until idTimeout closes it.
-            return link
+            return greeted(
+                conn = DataChannelConnection(facade),
+                selfId = selfId,
+                dispatcher = currentCoroutineContext()[ContinuationInterceptor] ?: Dispatchers.Default,
+                roles = WEBRTC_ROLES,
+                settings = linkSettings(handshakeTimeoutMs.milliseconds),
+            )
         }
 
         /**
@@ -250,8 +232,7 @@ public class WebRTCPeerLinkFactory
          *
          * @param handshakeTimeoutMs overrides the constructor's handshake deadline for this call.
          *   Bounds only the data-channel connection wait; opening signaling, receiving the role,
-         *   the host's initial offer creation/send and cleanup are outside it. The far end then has as
-         *   long again to say who it is.
+         *   the host's initial offer creation/send and cleanup are outside it. The greeting then has as long again.
          */
         public suspend fun openWithServerRoleResult(
             config: Pattern,

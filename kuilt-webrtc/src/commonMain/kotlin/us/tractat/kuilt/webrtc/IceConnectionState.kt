@@ -104,8 +104,12 @@ internal val UNOBSERVED_ICE_AVAILABILITY: FabricAvailability =
  *    observation, not a shrug, so it earns a definite negative — with a reason that distinguishes
  *    the recoverable case from the terminal ones, since a consumer may want to keep waiting on the
  *    first and give up on the others.
+ *
+ * `null` is no reading at all, and gives [UNOBSERVED_ICE_AVAILABILITY].
  */
-internal fun IceConnectionState.toAvailability(): FabricAvailability = when (this) {
+internal fun IceConnectionState?.toAvailability(): FabricAvailability = when (this) {
+    null ->
+        UNOBSERVED_ICE_AVAILABILITY
     IceConnectionState.Connected, IceConnectionState.Completed ->
         FabricAvailability.Available
     IceConnectionState.New ->

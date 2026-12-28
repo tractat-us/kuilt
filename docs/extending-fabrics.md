@@ -84,6 +84,9 @@ class MyRpcConnection(private val rpc: YourRpcSession) : Connection {
 `LinkTraits` has no defaults. "No" and "cannot tell" both take a reason, for whoever later asks why a room cannot
 flush, or how large a message may be. Do not guess a yes: the layers above act on it.
 
+If your transport hears in a callback that the link is lost, implement `LossSignalled` beside `Connection`. The end of
+`incoming` reaches an app only after it has read everything before it, and an app that stopped reading never gets there.
+
 The `incoming` flow from a message-based RPC is already hot (the transport
 delivers frames in the background; you just consume them). No pump needed.
 
@@ -108,9 +111,33 @@ public fun identified(
 ): Seam = LinkSeam(FormedLink.ungreeted(conn, remoteId), selfId, dispatcher, policy)
 ```
 
-**In-band identity** — if peers must negotiate IDs over the wire, use
-`handshaking()`. It sends a `Hello` preamble as the first frame and reads
-the peer's preamble:
+**In-band identity** — if the peers must tell each other who they are, call `greeted()`. This is the
+one to use for a new fabric. Each end says who it is, then that it has let the other in, and you get a
+seam that keeps a slow reader and lets go of one that has stopped:
+
+<!-- condensed from kuilt-webrtc/src/wasmJsMain/kotlin/us/tractat/kuilt/webrtc/WebRTCPeerLinkFactory.kt#connect -->
+```kotlin
+return greeted(
+    conn = DataChannelConnection(facade),
+    selfId = selfId,
+    dispatcher = currentCoroutineContext()[ContinuationInterceptor] ?: Dispatchers.Default,
+    roles = WEBRTC_ROLES,
+)
+```
+
+- **It returns a seam that is `Woven`, or it throws and has cut the link.** The far end has 10 s by default, which
+  `LinkSettings(greetingBound = …)` changes. A far end that says nothing, or speaks something else, is a
+  `HelloFormatException`.
+- **The seam's `capability` comes from your `Connection.traits`.** You give `roles` and write no more of it.
+- **Your loom's `capability()` says what every link of yours will.** So say `FeatureSupport.Shared` for `Paced`.
+- **`send` need not wait for the far end.** The far end counts what it has taken, and a sender is held to a window of
+  256 KiB ahead of that. `incoming` must not lose a frame, though: a lost one is counted against the link.
+
+`:kuilt-webrtc` is the example to read: a `Connection`, a `Loom`, and no lifecycle of its own.
+
+**In-band identity, for a far end that speaks `Hello` and nothing after it** — use `handshaking()`. That is what
+`:kuilt-tcp` speaks today, and any program written against [`tcp-wire.md`](tcp-wire.md). It sends a `Hello` preamble as
+the first frame and reads the peer's preamble:
 
 <!-- verbatim from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/Handshaking.kt#handshaking -->
 ```kotlin
@@ -139,7 +166,7 @@ public suspend fun handshaking(
 Every exit that does not return a seam closes the connection first, so a refused hello
 never leaves either end holding a half-open link.
 
-Both take a `policy: DeliveryPolicy` that bounds the woven seam's inbox — capacity and
+All three take a `policy: DeliveryPolicy` that bounds the woven seam's inbox — capacity and
 overflow strategy. It defaults to `DeliveryPolicy.Reliable` (bounded, backpressured,
 lossless); pass `DeliveryPolicy.Lossy` for a radio-like fabric where a stale frame is
 worth less than the memory it occupies. Expose it on your `Loom` factory so a consumer
@@ -414,14 +441,16 @@ frame-delimited.
 
 ### 3. Identity — in-band vs. out-of-band
 
-- **`handshaking(conn, selfId, dispatcher, policy)`** — negotiate over the wire. Sends
+- **`greeted(conn, selfId, dispatcher, roles, policy, settings)`** — negotiate over the wire, features
+  included. Use this for a new fabric.
+- **`handshaking(conn, selfId, dispatcher, policy)`** — negotiate over the wire, ids only. Sends
   a `Hello` preamble as the first frame; suspends until the peer's preamble
   arrives. Use when peer IDs are not known before the connection.
 - **`identified(conn, selfId, remoteId, dispatcher, policy)`** — skip the handshake.
   Both identities are known (e.g. from TLS certificates, a session token, a
   shared discovery layer). The resulting `LinkSeam` is immediately usable.
 
-`policy` is optional on both and defaults to `DeliveryPolicy.Reliable`; it bounds the
+`policy` is optional on all three and defaults to `DeliveryPolicy.Reliable`; it bounds the
 seam's inbox.
 
 ### 4. Lifecycle — map your transport to `Woven`/`Torn`
@@ -443,7 +472,7 @@ terminal, self-driven death.
 
 ### 5. Dispatcher is a required parameter
 
-`identified()` and `handshaking()` both take a `dispatcher: CoroutineContext`.
+`greeted()`, `identified()` and `handshaking()` all take a `dispatcher: CoroutineContext`.
 This is **required** — never optional, never defaulted by the kit.
 
 For real-network IO (TCP, WebSocket), pass real production dispatchers.
