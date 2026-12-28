@@ -3,6 +3,7 @@
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -13,6 +14,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,6 +35,25 @@ import kotlin.test.assertTrue
  * window could change the answer.
  */
 class RejoinBeforeEvictionTest {
+
+    /**
+     * The real rejoin: [gameJoin] declares present once, as soon as the board exists. That board is
+     * empty, so the declaration goes out at clock 1 and loses to the vacate the host holds at clock 2.
+     */
+    @Test
+    fun `a voter who rejoins through gameJoin keeps his seat`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            keepsHisSeat { seam ->
+                backgroundScope.launch {
+                    backgroundScope.gameJoin(
+                        seam,
+                        raftConfig = fastRaftConfig(seed = REJOIN_SEED),
+                        presenceClock = monotonic(),
+                        presenceRandom = Random(REJOIN_SEED),
+                    )
+                }
+            }
+        }
 
     /** The host's board has reached him when he declares, so he outranks the vacate he can now see. */
     @Test
