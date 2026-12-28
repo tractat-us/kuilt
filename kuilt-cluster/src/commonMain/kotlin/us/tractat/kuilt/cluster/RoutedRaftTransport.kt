@@ -141,10 +141,12 @@ internal const val RELAY_HEADER_BUDGET: Int = 256
  * and [inner]'s `incoming` — per the single-collection contract; do not run another
  * collector over either. Two pumps, both launched in [scope] at construction, feed
  * the one `inbound` queue that [incoming] drains, so the two routes are unioned at
- * their producers rather than by a combinator (#2106 — see `inbound`). There is no
- * shared mutable state: routing reads only the live [inner]/[relayChannel] peer sets
- * and the injected [attachment] function, so the transport is correct under a
- * multi-threaded dispatcher.
+ * their producers rather than by a combinator (#2106 — see `inbound`). Routing reads
+ * only the live [inner]/[relayChannel] peer sets and the injected [attachment]
+ * function. The one shared mutable state is what waits to be forwarded, which its own
+ * lock guards (`HopOutboxes`), so the transport is correct under a multi-threaded
+ * dispatcher. A server forwards to each hop from a coroutine of its own, so a hop that
+ * has stopped reading holds up no other (#4735). [close] ends those too.
  *
  * @param inner the direct transport this wraps (typically a `SeamRaftTransport`).
  *   Sends to a direct peer pass through it unchanged, and the transport owns its
@@ -240,13 +242,15 @@ public class RoutedRaftTransport internal constructor(
     override val incoming: Flow<RaftEnvelope> = inbound.incoming
 
     /**
-     * What this server forwards. Raft sends again what is lost, except a forwarded proposal and its answer, and the
-     * caller behind those has a time limit of its own. A member that is far behind is sent much more than its share,
-     * and is also the one most likely to have stopped, so this must not wait for it.
+     * What this server forwards. A member that is far behind is sent the most, and is also the likeliest to have stopped,
+     * so this must not wait for it. Its large frames are pieces of the log or of a snapshot, which Raft sends again.
+     *
+     * Raft does not send a forwarded proposal or its answer again. They are small, so they are the last to be lost, but
+     * they can be, as on a link that tears. `RaftNode.propose` tells its caller to bring a time limit.
      *
      * Above [relayJob], which can use it as soon as it is made.
      */
-    private val forwards = HopOutboxes<NodeId>(HopOutboxes.WhenFull.DropOldest) { hop, frame ->
+    private val forwards = HopOutboxes<NodeId>(HopOutboxes.WhenFull.LoseLargest) { hop, frame ->
         relayChannel.sendTo(PeerId(hop.value), frame)
     }
 

@@ -118,6 +118,9 @@ public class ClusterClient internal constructor(
      * throws [us.tractat.kuilt.raft.LeadershipLostException]; callers can retry with
      * the same `requestId` via the [propose(command, requestId)] overload.
      *
+     * Wrap it in a time limit of your own: a lost link or a crashed leader can lose the answer, and the
+     * call then never returns. [us.tractat.kuilt.raft.RaftNode.propose] has the details.
+     *
      * Returns the committed [LogEntry] — guaranteed to appear in [committed].
      *
      * @throws us.tractat.kuilt.raft.AutoSerialRefusedException if this client was built with

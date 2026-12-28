@@ -142,6 +142,9 @@ public class TurnSequencer<A>(
      * forwards the proposal to the current leader and awaits commit there. Suspends
      * cancellably if no leader is known yet.
      *
+     * Wrap it in a time limit of your own: a lost link or a crashed leader can lose the answer, and the
+     * call then never returns. [us.tractat.kuilt.raft.RaftNode.propose] has the details.
+     *
      * Returns the [IndexedAction] carrying [action], its assigned log index, and the stamped
      * [IndexedAction.dedupKey]. The returned object re-wraps the caller's [action] directly rather
      * than decoding the committed bytes — this avoids a redundant serialization round-trip since the

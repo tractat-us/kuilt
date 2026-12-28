@@ -34,7 +34,7 @@ class HopOutboxesTest {
 
     @Test
     fun aStoppedHopHoldsUpOnlyItselfAndThenGetsItsFramesInOrder(): TestResult = test {
-        val rig = Rig(WhenFull.DropOldest)
+        val rig = Rig(WhenFull.LoseLargest)
         val go = rig.stop("alice")
         val relay = launch {
             (1..3).forEach { rig.outboxes.send("alice", frame(it)) }
@@ -53,17 +53,36 @@ class HopOutboxesTest {
     }
 
     @Test
-    fun aFullOutboxLosesTheFramesThatHaveWaitedLongest(): TestResult = test {
-        val rig = Rig(WhenFull.DropOldest)
+    fun aFullOutboxLosesItsLargestFramesAndKeepsTheSmallOnes(): TestResult = test {
+        val rig = Rig(WhenFull.LoseLargest)
         val go = rig.stop("alice")
         val relay = launch {
-            (1..5).forEach { rig.outboxes.send("alice", frame(it)) }
+            rig.outboxes.send("alice", frame(1))
+            rig.outboxes.send("alice", frame(2))
+            for (n in 3..6) rig.outboxes.send("alice", ByteArray(5) { n.toByte() })
+            rig.outboxes.send("alice", frame(7))
             awaitCancellation()
         }
         runCurrent()
         go.complete(Unit)
         runCurrent()
-        assertEquals(listOf(1, 4, 5), rig.sent.map { it.second }, "the first was on its way, and two fit behind it")
+        assertEquals(listOf(1, 2, 7), rig.sent.map { it.second }, "the first was on its way, and two fit behind it")
+        relay.cancel()
+    }
+
+    @Test
+    fun emptyFramesHaveALimitToo(): TestResult = test {
+        val rig = Rig(WhenFull.Wait)
+        rig.stop("alice")
+        var given = 0
+        val relay = launch {
+            repeat(100) {
+                rig.outboxes.send("alice", ByteArray(0))
+                given++
+            }
+        }
+        runCurrent()
+        assertEquals(3, given, "one on its way, and two waiting")
         relay.cancel()
     }
 
@@ -114,7 +133,7 @@ class HopOutboxesTest {
     fun aFrameThatIsRefusedLosesOnlyItself(): TestResult = test {
         for (refusal in listOf(IllegalStateException("refused"), CancellationException("made up"))) {
             val sent = mutableListOf<Int>()
-            val outboxes = HopOutboxes<String>(WhenFull.DropOldest) { _, frame ->
+            val outboxes = HopOutboxes<String>(WhenFull.LoseLargest) { _, frame ->
                 if (frame.first().toInt() == 1) throw refusal
                 sent += frame.first().toInt()
             }
@@ -154,9 +173,9 @@ class HopOutboxesTest {
         backgroundScope.launch { transport.incoming.collect { atServer += it } }
         runCurrent()
 
-        for (to in listOf(stopped, stopped, reading, server)) {
-            leader.sendTo(server.selfId, RaftRelay.encode(RaftRelay(leader.selfId.node(), to.selfId.node(), frame(1))))
-        }
+        // More than may wait, since the relay must not wait for room either.
+        repeat(FILLS_AN_OUTBOX) { leader.sendTo(server.selfId, relayed(leader, stopped, ByteArray(A_MEBIBYTE))) }
+        for (to in listOf(reading, server)) leader.sendTo(server.selfId, relayed(leader, to, frame(1)))
         runCurrent()
 
         assertAll(
@@ -186,6 +205,33 @@ class HopOutboxesTest {
         runCurrent()
 
         assertEquals(listOf(7), atReading)
+    }
+
+    /** Nobody sends these again. */
+    @Test
+    fun aPlayerWhoStopsForAWhileLosesNoUnicastHoweverMuchWaits(): TestResult = test {
+        val core = InMemoryLoom()
+        val here = core.host(Pattern("core"))
+        val there = core.join(InMemoryTag("core"))
+        val router = routedUnicastRouter(here.selfId, here, lookup = { here.selfId }, scope = backgroundScope)
+        val goesOn = CompletableDeferred<Unit>()
+        val arrived = mutableListOf<Int>()
+        val wire = InMemoryLoom().host(Pattern("slow"))
+        val link = object : Seam by wire {
+            override suspend fun broadcast(payload: ByteArray) {
+                goesOn.await()
+                arrived += payload.first().toInt()
+            }
+        }
+        router.registerLocalSpoke(PeerId("slow"), link)
+        repeat(FILLS_AN_OUTBOX) { n ->
+            there.sendTo(here.selfId, RoutingEnvelope.encode(RoutingEnvelope(PeerId("slow"), ByteArray(A_MEBIBYTE) { n.toByte() })))
+        }
+        runCurrent()
+        goesOn.complete(Unit)
+        runCurrent()
+
+        assertEquals(List(FILLS_AN_OUTBOX) { it }, arrived)
     }
 
     // ── rig ──────────────────────────────────────────────────────────────────
@@ -223,12 +269,18 @@ class HopOutboxesTest {
         override suspend fun sendTo(peer: NodeId, message: ByteArray) = error("nothing goes this way")
     }
 
+    private fun relayed(from: Seam, to: Seam, bytes: ByteArray): ByteArray =
+        RaftRelay.encode(RaftRelay(from.selfId.node(), to.selfId.node(), bytes))
+
     private fun PeerId.node() = NodeId(value)
 
     private companion object {
         /** Two of [frame]. */
-        const val LIMIT = 8
+        const val LIMIT = 2 * (4 + WAITING_FRAME_COST)
 
-        fun frame(n: Int) = ByteArray(LIMIT / 2) { n.toByte() }
+        const val A_MEBIBYTE = 1024 * 1024
+        const val FILLS_AN_OUTBOX = MAX_WAITING_BYTES / A_MEBIBYTE + 3
+
+        fun frame(n: Int) = ByteArray(4) { n.toByte() }
     }
 }
