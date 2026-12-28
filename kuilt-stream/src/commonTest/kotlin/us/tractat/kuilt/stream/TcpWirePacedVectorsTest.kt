@@ -138,7 +138,7 @@ class TcpWirePacedVectorsTest {
             val message = ByteArray(v.num("size")) { fill.hexToByteArray().single() }
             val frames = v.arr("frames").map { it.jsonObject }.map { it.str("head") + fill.repeat(it.num("payload")) }
 
-            val reader = FarEnd().also { it.greets() }
+            val reader = FarEnd().also { it.greets(v["largestMessage"]?.jsonPrimitive?.int) }
             val sender = open(reader, "alice").also { it.broadcast(message) }
             repeat(2) { reader.hears() }
             val sent = frames.map { reader.hears().toHexString() }
@@ -156,8 +156,12 @@ class TcpWirePacedVectorsTest {
         }
     }
 
-    private fun FarEnd.greets() = section("exchanges").first().arr("steps").map { it.jsonObject }
-        .filter { it.str("from") == "b" }.take(2).forEach { says(it.str("frame")) }
+    /** Bob's Hello and `Open`, which ends with the [largestMessage] he takes. */
+    private fun FarEnd.greets(largestMessage: Int? = null) {
+        val (hello, open) = section("exchanges").first().arr("steps").map { it.jsonObject }.filter { it.str("from") == "b" }
+        says(hello.str("frame"))
+        says(if (largestMessage == null) open.str("frame") else open.str("frame").dropLast(8) + largestMessage.toHexString())
+    }
 
     @Test
     fun aStreamEndsAsTheVectorsSay(): TestResult = runTest {

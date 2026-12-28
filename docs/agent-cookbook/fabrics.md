@@ -196,7 +196,8 @@ val joiner = joinerLoom.join(TcpAddress("127.0.0.1", port))
 ```
 
 A far end that connects and says nothing costs the host's `weave` 10 s, and then it throws `HelloAbsentException`.
-Weave again for the next one.
+Weave again for the next one. A joiner waits 10 s too, from the moment the bound socket takes its connection. So weave
+within 10 s of publishing the address, and weave again after a `LinkNotOpenedException`: that joiner had given up.
 
 Bind the `ServerSocket` yourself before calling `host` — `aSocket(selector).tcp().bind(host, 0)`, then
 read the port back off the socket you are holding. Probing for a free port and re-binding the number

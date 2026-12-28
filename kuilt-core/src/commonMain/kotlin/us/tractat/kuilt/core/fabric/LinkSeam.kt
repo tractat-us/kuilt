@@ -11,7 +11,6 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
@@ -106,9 +106,10 @@ public fun identified(
  * A link that a feature finds lost ends the seam at once ([FormedLink.lost]). The read loop would not notice while the
  * app is not collecting. A far end that has stopped or broken the rules tears it with [CloseReason.Error].
  *
- * A far end that leaves ends the seam once the app has read every frame that came before. An app that has stopped reading
- * would never get there. So the seam ends as well when the app takes nothing for [FormedLink.stallBound] after that,
- * with [CloseReason.Error], since frames are lost.
+ * A far end that leaves ends the seam once every frame that came before is in the inbox, where the app can still read it.
+ * With more of them than the inbox holds, that waits for the app, and an app that has stopped reading would never get
+ * there. So the seam ends as well when the app takes nothing for [FormedLink.stallBound] after that, with
+ * [CloseReason.Error], since frames are lost.
  */
 internal class LinkSeam(
     private val link: FormedLink,
@@ -416,12 +417,15 @@ internal class LinkSeam(
      * before its app can run.
      */
     private suspend fun endWhenTheAppStopsAfterTheFarEndLeft() {
-        link.streamEnded.join()
+        val closedFirst = merge(
+            flow { awaitTorn(); emit(true) },
+            flow { link.streamEnded.join(); emit(false) },
+        ).first()
+        if (closedFirst) return
         var before = delivered.value
         var still = 0
         while (still < APP_SLICES) {
-            delay(link.stallBound / APP_SLICES)
-            if (state.value is SeamState.Torn) return
+            if (withTimeoutOrNull(link.stallBound / APP_SLICES) { awaitTorn() } != null) return
             val now = delivered.value
             still = if (now == before) still + 1 else 0
             before = now
@@ -429,6 +433,8 @@ internal class LinkSeam(
         tearDown(CloseReason.Error(IllegalStateException("$remoteId has left, and the app took none of its last frames for ${link.stallBound}")))
         closeConnOnce()
     }
+
+    private suspend fun awaitTorn(): SeamState = state.first { it is SeamState.Torn }
 
     // Collapse the roster BEFORE publishing Torn (peers-before-state: a consumer observing Torn must
     // already see the collapsed roster). The `_peers.update` is idempotent (always setOf(selfId)), so

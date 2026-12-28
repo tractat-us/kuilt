@@ -30,6 +30,10 @@ that does not exist:
   waits indefinitely for its first joiner is the intended behaviour here. Once somebody has
   connected, they have 10 s to say who they are.
 
+The 10 s count for a joiner too. A bound socket takes its connection before the host's app weaves. So weave within
+10 s of telling anyone the address, or `join` throws `HelloAbsentException`. The host's next `weave` may then
+get that dead connection and throw `LinkNotOpenedException`. Each can simply try again.
+
 `TcpAddress(host, port)` is the `Tag` a joiner resolves.
 
 ## A slow friend and a frozen one
@@ -39,8 +43,9 @@ Both ends have to run a kuilt that can do this, and each says so in its first fr
 at the far end, or a program in another language that does not ask for it, the two talk as before, and
 nothing limits how long a frozen end is waited for. `docs/tcp-wire.md` in the repository has every byte of both.
 
-When the far end leaves, your app still gets every message that had arrived. The seam ends after the last
-one, or once your app has taken nothing for 10 s.
+When the far end leaves, your app can still read the messages that had arrived, up to the 256 that the seam keeps. With
+more than that, the seam waits for your app to take some, and ends with an error once it has taken none for 10 s.
+With an older far end, read before you send: a send that fails ends the seam, and only the kept messages are left.
 
 ## Real IO, real clock
 

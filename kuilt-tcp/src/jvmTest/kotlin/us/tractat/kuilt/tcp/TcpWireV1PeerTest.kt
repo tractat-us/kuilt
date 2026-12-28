@@ -4,11 +4,15 @@ import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.ServerSocket
 import io.ktor.network.sockets.aSocket
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real sockets, whose reads block their thread
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.CloseReason
@@ -19,15 +23,19 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.HelloAbsentException
 import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -76,6 +84,40 @@ class TcpWireV1PeerTest {
             assertFailsWith<HelloAbsentException> { loom.host(Pattern("host")) }
             val said = silent.getInputStream().readAllBytes().toHexString()
             assertEquals(FLAGGED_HELLO, said, "a Hello, and then the end of the stream")
+        }
+    }
+
+    /** Every IO thread is busy, so the greeting has not begun when the caller gives up. Nobody else has the socket. */
+    @Test
+    fun aWeaveCancelledBeforeItsGreetingCutsTheSocket() = real {
+        val io = HeldDispatcher()
+        val loom = TcpLoom.host(serverSocket, PeerId("alice"), selector, ioDispatcher = io)
+        Socket("127.0.0.1", port).use { dialled ->
+            dialled.soTimeout = 5_000
+            val weaving = launch { loom.host(Pattern("host")) }
+            io.asked.await()
+            weaving.cancel()
+            io.release()
+            weaving.join()
+            val heard = runCatchingCancellable { dialled.getInputStream().read() }
+            // The end of the stream, or a reset. A read that times out says that the socket is still open.
+            assertFalse(heard.exceptionOrNull() is SocketTimeoutException, "the socket is still open")
+            assertEquals(-1, heard.getOrDefault(-1), "and no Hello was said")
+        }
+    }
+
+    /** Holds what it is given until [release], as a full thread pool does. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        val asked = CompletableDeferred<Unit>()
+        private val released = CompletableDeferred<Unit>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            released.invokeOnCompletion { Dispatchers.IO.dispatch(context, block) }
+            asked.complete(Unit)
+        }
+
+        fun release() {
+            released.complete(Unit)
         }
     }
 

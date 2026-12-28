@@ -190,20 +190,22 @@ EOF from the peer ends the session in both directions: the receiver MUST stop
 sending and SHOULD close its side. Version 1 has no half-open session.
 
 kuilt sends nothing more once it has read to the EOF. Frames still queued are
-dropped, not flushed: a peer that has stopped reading would never take them. Then
-kuilt hands its application the messages that had arrived, closes its own side and
-tears its seam down. The application does not have to close the seam first. How the
-seam ends says what happened:
+dropped, not flushed: a peer that has stopped reading would never take them. kuilt
+keeps 256 unread messages for its application, unless the application chose another number.
+Once every message that arrived is there or has been read, it closes its own side and tears
+its seam down. The application can still read what is kept, and does not have to close the seam
+first. How the seam ends says what happened:
 
 | What happened | `CloseReason` |
 |---|---|
 | a clean close | `RemoteRequested` |
 | a truncated stream | `Error`, which carries the `EOFException` |
-| the application takes none of the messages that are left for 10 seconds | `Error`, since those messages are lost |
+| more messages are left than are kept, and the application takes none for 10 seconds | `Error`, since those past the kept ones are lost |
 
-kuilt keeps a few hundred unread messages for its application, and reads no further
-while they wait. On a link that is not paced, an EOF behind more than that is
-seen only once the application takes some.
+On a link that is not paced, kuilt reads a few hundred messages past those, and then no further
+until the application takes some. An EOF behind them is not seen before that. If the application
+sends in the meantime and the send fails, the seam ends at once, as `RemoteRequested`, and
+the messages past the kept ones are lost.
 
 ## 6. Refusals
 
@@ -267,8 +269,8 @@ other side's `Open`. A peer that will not let the other in closes instead. kuilt
 from the start of the connection to the other side's `Open`.
 
 - `window` is how much the other side may have on its way at once. It is at least 65,536.
-- `largestMessage` is the largest message this side takes. It is at least 9. A peer MUST NOT send a
-  message above the other side's.
+- `largestMessage` is the largest message this side takes, and the longest body. It is at least 9. A
+  peer MUST NOT send a message above the other side's, nor a body that is longer with its type byte.
 
 kuilt sends 262,144 and 16,777,216. An `Open` of another length, or with a smaller number than those
 two limits, refuses the connection.
@@ -277,6 +279,9 @@ two limits, refuses the connection.
 but the last, and a `Data` for the last. Pieces of two messages never mix. A piece carries at most 65,472
 bytes, and a `More` at least one. A `Report` MAY come between two pieces. An empty message is a `Data`
 with nothing after its type byte.
+
+A small `largestMessage` makes the pieces smaller. With 1,000, a message of 1,000 bytes is a `More` with 999
+of them and a `Data` with the last. So every program that reads a paced link has to join pieces.
 
 **Reports.** Each side counts the pieces it has taken off the link, `Data` and `More` alike, from the first one
 on. A `Report` carries that count. A piece counts once its receiver has passed it on, so a program that has
@@ -340,7 +345,7 @@ section 8. The first file knows nothing of it, and never changes.
 |---|---|---|
 | `openLayout` | one field of an `Open`, in order | composes kuilt's own `Open` from it and the numbers at the top |
 | `exchanges` | the `steps` of a conversation between `a` and `b`: who sends each `frame`, and the `message` it completes | played as either side, writes exactly its own frames in this order, and receives the other's messages |
-| `pieces` | a message of `size` bytes, each `fill`, and its `frames`: a `head`, then `payload` bytes of it | cuts the message so, and puts it together again |
+| `pieces` | a message of `size` bytes, each `fill`, and its `frames`: a `head`, then `payload` bytes of it. `largestMessage`, where given, is what the `Open` of the side that reads it says | cuts the message so, and puts it together again |
 | `streams` | raw `bytes` that follow `farGreeting`, the `messages` delivered, and the `end` | delivers exactly `messages`, then ends as `end` |
 | `openRefusals` | the `body` of a frame in the place of an `Open` | refuses the connection |
 

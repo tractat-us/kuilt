@@ -154,8 +154,8 @@ heard more, this end has started again, and its count moves past that.
 `capability` from it. `identified` hands it one that nobody greeted, with no feature on. A link that `PACED` finds lost
 ends the seam at once, even while the app reads nothing: with `CloseReason.Error` where the far end stopped or broke
 the rules, and as any far end that went where the transport refused a piece. A far end that has merely left takes
-nothing away: the app still gets every frame that arrived, and the seam ends after them, with `CloseReason.Error` where the stream was cut.
-An app that has stopped reading would leave such a seam up for ever, `Woven` and with nobody there. So the seam also ends once
+nothing away: the app still gets every frame that arrived. The seam ends once the inbox holds the last of them, with `CloseReason.Error` where the stream was cut.
+With more than the inbox holds, an app that has stopped reading would leave such a seam up for ever, `Woven` and with nobody there. So the seam also ends once
 the app has taken nothing for the stall bound, with `CloseReason.Error`, since frames are lost. And once the far end's stream has been read to
 its end, the seam sends nothing more: a send that fails would take the unread frames with it. `GreetedLinkSeamTest` runs the whole suite
 with `PACED` at both ends, at the host only and at the joiner only.
@@ -187,11 +187,13 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
 - **An older or foreign end is served as before.** Its Hello has no flag, so there is no `Open`, and each body is one message.
   `TcpWireV1PeerTest` is such a program, in plain bytes. Nothing limits how long that end may take nothing.
 - **There the end of the stream can hide.** With no feature on, the link reads ahead by a few hundred frames and then waits for the app. If the
-  app stops with more than that unread, nobody sees that the far end has left.
+  app stops with more than that unread, nobody sees that the far end has left. If it sends then, the send fails and the
+  seam ends as `RemoteRequested`, with only the inbox left to read. That is older than this step.
 - **The greeting runs on the IO dispatcher.** Its limit runs on the caller's clock, and a test's virtual clock would jump past it
   while the socket is still at work.
 - **A host's `weave` fails where it used to wait.** Somebody who connects and says nothing costs it 10 s, and then it throws
-  `HelloAbsentException`. Waiting for the first one to connect still has no limit.
+  `HelloAbsentException`. Waiting for the first one to connect still has no limit. A joiner's limit starts when the bound
+  socket takes its connection, so a host that weaves later than 10 s after that finds a joiner that has gone.
 
 **`weave` returns once the two have met, or throws.** No WebRTC seam is ever `Weaving`. The greeting has as long as the data
 channel had to open, 30 s by default, and a weave that fails closes its peer connection. `WebRTCConformanceTest` and the two

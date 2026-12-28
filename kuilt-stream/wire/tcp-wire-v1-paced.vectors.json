@@ -62,6 +62,17 @@
       "frames": [
         { "head": "0000ffc112", "payload": 65472 }
       ]
+    },
+    {
+      "name": "the-far-end-takes-little",
+      "note": "The other side's Open says 1,000. No body is longer than that, type byte included, so 1,000 bytes are cut.",
+      "largestMessage": 1000,
+      "fill": "ef",
+      "size": 1000,
+      "frames": [
+        { "head": "000003e814", "payload": 999 },
+        { "head": "0000000212", "payload": 1 }
+      ]
     }
   ],
   "farGreeting": "0000000c6b75696c0100010003626f6200000009110004000001000000",

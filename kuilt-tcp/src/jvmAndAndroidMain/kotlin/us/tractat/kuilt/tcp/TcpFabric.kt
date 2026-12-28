@@ -30,6 +30,10 @@ import kotlin.coroutines.CoroutineContext
  *   indefinitely for its first joiner is this fabric's intended behaviour, not an oversight. Once a
  *   peer has connected, it has 10 s to say who it is and to let this end in, or the weave fails.
  *
+ * **Weave within 10 s of telling anyone the address.** A bound socket takes a joiner's connection before `weave` asks for
+ * it, and the joiner's 10 s start then. A joiner that gave up is still in the queue, so your `weave` may get that dead
+ * connection, and throws [us.tractat.kuilt.core.fabric.LinkNotOpenedException]. Weave again for the next one.
+ *
  * @param serverSocket An already-bound listening socket; `weave` accepts one connection on it.
  * @param selector The Ktor selector the socket was built with.
  * @param selfId This peer's identity, announced in the in-band handshake. Defaults to a fresh
@@ -71,6 +75,9 @@ public fun tcpLoomHost(
  *
  * The same shape convention and the same deliberate omission as [tcpLoomHost] apply; see its
  * documentation for why there is no `weaveTimeout` here.
+ *
+ * **The host has 10 s to weave.** Its socket may take your connection before its app does. If the app has not woven by
+ * then, `join` throws [us.tractat.kuilt.core.fabric.HelloAbsentException]. Join again.
  *
  * @param selector The Ktor selector the outbound socket is built with.
  * @param selfId This peer's identity, announced in the in-band handshake. Defaults to a fresh

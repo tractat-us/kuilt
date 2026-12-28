@@ -122,10 +122,12 @@ public class TcpLoom internal constructor(
                 greeted(link, selfId, seamDispatcher, TCP_ROLES, policy, linkSettings).also { opened = it }
             }
         } catch (failure: Throwable) {
-            // A caller that is cancelled on the way back never gets the seam, so nobody else can close it.
+            // A caller that is cancelled on the way back never gets the seam, so nobody else can close it. One that is
+            // cancelled before a thread was free has not begun the greeting, which would have cut the link.
             withContext(NonCancellable) {
                 try {
-                    opened?.close()
+                    val seam = opened
+                    if (seam != null) seam.close() else link.abort()
                 } catch (_: Throwable) {
                     // The failure in hand is the one to report.
                 }
