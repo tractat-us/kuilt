@@ -167,6 +167,23 @@ release after it. A copy of the old code in the tests could be edited by mistake
 - **Must not get in:** a range rewritten on the path, in either direction.
 - **The rig that must fail the released-build test:** a build that adds a value to `ReturnKind`.
 
+### The floor covers `Quilter` and Raft too
+
+@keddie ruled so on 2026-12-28. A room that lets an old phone in has to keep working for it, so the shared data and the
+agreed log inside the room have to work as well. `ProtocolVersion` does not count their frames today, and they are not ready:
+
+- **`Quilter` refuses a field it does not know.** Its default format is a strict `Cbor`, so one new field in a `QuiltMessage` loses
+  the frame at every older member. The envelope has to skip such a field. The state inside must not simply do so: an `Rga` that skipped
+  `compactedBelow` could take back entries that were purged (`RgaSerializer`).
+- **Raft skips an unknown field and drops an unknown kind of message.** But `kuilt-raft/module.md` tells a group to upgrade all
+  at once, and nobody has asked which changes are safe while old and new nodes vote together.
+- **A few smaller formats are strict as well:** `BoundedCounterTransferCoordinator`, `GamePresence`'s voter list, and
+  `ClientSessionTable`'s snapshot.
+
+What is left to design is a table like the one above for each of the two, and how `Quilter` keeps a tolerant envelope around a strict
+state. Any change that takes to today's bytes has to be in the floor release. The released-build test then also edits shared data
+from both sides, and commits entries with each build as the leader.
+
 ## Settled — don't reopen
 
 - **The range in the `Hello` alone, unsigned.** A signed statement cannot grow after the floor, so it is now or at the
@@ -194,7 +211,4 @@ release after it. A copy of the old code in the tests could be edited by mistake
 
 ## Open
 
-- **Does the floor cover what runs over a room?** `ProtocolVersion` counts links, the lobby, admission and what a hub says.
-  `Quilter` and Raft send their own frames through a room's channels, with their own formats. No version covers
-  those, so a change there can still split a room that let everybody in. #4572 rules on "links and rooms".
 - **What should a second collector of a raw seam do?** That is wider than sessions: #2741 and #3096.

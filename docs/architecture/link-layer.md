@@ -389,6 +389,9 @@ The design is [the version range at admission](session.md#the-version-range-at-a
 range, what a room change may be from the floor on, and how a released build is tested against a newer one. It ships in the
 same release as the greeting, since a host without it still refuses a newer number.
 
+The floor also covers the frames that `Quilter` and Raft send through a room, as ruled on 2026-12-28. That has
+[a design still to write](session.md#the-floor-covers-quilter-and-raft-too).
+
 ### 6. The order
 
 | Step | What | Wire |
@@ -401,6 +404,7 @@ same release as the greeting, since a host without it still refuses a newer numb
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
 | 7, 8 | TCP, then WebSocket between two peers (#4565) | a flag; that link |
 | 9 | The range at admission | the room's Hello |
+| 9b | `Quilter` and Raft across versions. Starts with a design. | perhaps `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
 Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. `RosterGate` will hold #4277's
