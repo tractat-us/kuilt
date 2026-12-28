@@ -454,7 +454,8 @@ public class Fugue<V> private constructor(
      * `docs/op-log-crdt-compaction.md`).
      *
      * A tombstoned element with dot `(r, sᵢ)` is purged iff **all** hold:
-     * 1. **Tombstoned** — implied (only [tombstones] are candidates).
+     * 1. **Tombstoned, with its insert held** — a [FugueOp.Remove] may arrive before its insert, or
+     *    name one that never comes, and there is nothing to purge for it.
      * 2. **Causally stable** — `sᵢ ≤ stableCut[r]`: every live peer has delivered it.
      * 3. **Frontier-complete** — `∀x: delivered[x] ≥ frontierMax[x]`: this replica has
      *    delivered every op below every known frontier, so any concurrent
@@ -490,7 +491,7 @@ public class Fugue<V> private constructor(
             listOfNotNull(it.parent, it.rightOrigin)
         }
         val gcIds = tombstones
-            .filter { id -> stableCut.contains(id.dot) && id !in liveAnchors }  // (2) + (4)
+            .filter { id -> id in insertsById && stableCut.contains(id.dot) && id !in liveAnchors }  // (1) + (2) + (4)
             .toSet()
         if (gcIds.isEmpty()) return null
         val positions = gcIds.associateWith { id -> insertsById.getValue(id).parent }
