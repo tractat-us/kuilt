@@ -81,7 +81,7 @@ class VoterReturnsToWatchTest {
             returnToWatch(t)
             advance(PAST_THE_WINDOW)
             val whileAlone = t.table.node.membership.value
-            val turnedAwayWhileAlone = t.hostPresence.spectatorsClosed.value
+            val turnedAwayWhileAlone = t.turnedAway
 
             val spectator = spectatingPeer(t.table.loom.join(InMemoryTag("spectator")), seed = 9L)
             advance(FRAME_TIME)
@@ -91,6 +91,7 @@ class VoterReturnsToWatchTest {
                 { assertEquals(emptySet(), whileAlone.learners, "and is not in the gallery as well") },
                 { assertEquals(setOf(spectator), t.table.node.membership.value.learners, "whose place is still free") },
                 { assertFalse(turnedAwayWhileAlone, "and he was not turned away while it was") },
+                { assertTrue(t.turnedAway, "a gallery the newcomer filled does turn him away, waiting or not") },
             )
         }
 
@@ -100,18 +101,19 @@ class VoterReturnsToWatchTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val t = seated(seatCount = 2, maxSpectators = 0)
             leave(t)
-            // The bare board, because [gameSpectate] would throw into the background scope.
-            spectatingPeer(t.table.loom.weave(Rendezvous.Existing(InMemoryTag("again"), selfId = t.oldSeam.selfId)), seed = 7L)
-            advance(FRAME_TIME)
+            returnToWatch(t)
 
             assertAll(
                 { assertTrue(t.xavier in t.table.node.membership.value.voters, "rig: he is still seated") },
-                { assertTrue(t.hostPresence.spectatorsClosed.value, "the gallery is closed to him") },
+                { assertTrue(t.turnedAway, "gameSpectate says the gallery is closed") },
             )
         }
 
     private class Seated(val table: RiggedTable, val oldSeam: Seam, val oldBoard: GamePresence) {
         val xavier = NodeId(oldSeam.selfId.value)
+        /** His [gameSpectate] threw [SpectatorsClosedException]. */
+        var turnedAway = false
+
         val hostPresence = assertNotNull(table.session.lobbyPresence, "rig: the host has a lobby presence")
 
         fun assertOnlyWatching(voters: Set<NodeId>) {
@@ -157,12 +159,16 @@ class VoterReturnsToWatchTest {
     private suspend fun TestScope.returnToWatch(t: Seated) {
         val seam = t.table.loom.weave(Rendezvous.Existing(InMemoryTag("again"), selfId = t.oldSeam.selfId))
         backgroundScope.launch {
-            backgroundScope.gameSpectate(
-                seam,
-                raftConfig = fastRaftConfig(seed = 7L),
-                presenceClock = monotonic(),
-                presenceRandom = Random(7L),
-            )
+            try {
+                backgroundScope.gameSpectate(
+                    seam,
+                    raftConfig = fastRaftConfig(seed = 7L),
+                    presenceClock = monotonic(),
+                    presenceRandom = Random(7L),
+                )
+            } catch (_: SpectatorsClosedException) {
+                t.turnedAway = true
+            }
         }
         advance(FRAME_TIME)
         assertTrue(t.oldBoard.replica in t.hostPresence.spectators(), "rig: the host sees him as a spectator")
