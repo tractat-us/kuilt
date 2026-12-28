@@ -4761,10 +4761,11 @@ val forbidKotlinAssert by tasks.registering {
 val forbidProductionDispatcherInTests by tasks.registering {
     group = "verification"
     description = "Fails if a test source reaches a production dispatcher or GlobalScope without an ALLOW-realDispatcher marker (#1934)."
-    // Both test-source layouts: the KMP `src/<target>Test/` and the plain-JVM `src/test/`.
+    // Both test-source layouts: the KMP `src/<target>Test/` and the plain-JVM `src/test/`. And `src/roomPeer*`, the
+    // programs that `:examples` runs its tests on (#4572).
     val sources = kotlinSourcesIn(
         subprojects.map { it.projectDir.resolve("src") },
-        listOf("*Test/**/*.kt", "test/**/*.kt"),
+        listOf("*Test/**/*.kt", "test/**/*.kt", "roomPeer*/**/*.kt"),
     )
     inputs.files(sources).withPropertyName("kotlinTestSources")
         .withPathSensitivity(PathSensitivity.RELATIVE)

@@ -3,7 +3,8 @@ package us.tractat.kuilt.examples.roompeer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a process of its own, on real sockets
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -48,13 +49,14 @@ import kotlin.time.Duration.Companion.seconds
  * behind by a test that was killed.
  */
 fun main(args: Array<String>) {
-    val options = Options(args.associate { it.substringBefore('=') to it.substringAfter('=') })
-    say("running", jarOf(Room::class.java))
-    val dying = CoroutineExceptionHandler { _, failure -> die(failure) }
-    val peer = RoomPeer(options, CoroutineScope(SupervisorJob() + Dispatchers.Default + dying), told = stdin())
     try {
+        val options = Options(args.associate { it.substringBefore('=') to it.substringAfter('=') })
+        say("running", jarOf(Room::class.java))
+        val dying = CoroutineExceptionHandler { _, failure -> die(failure) }
+        val peer = RoomPeer(options, CoroutineScope(SupervisorJob() + Dispatchers.Default + dying), told = stdin())
         runBlocking { peer.run() }
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
+        // An Error too: a classpath with another kuilt on it shows as a NoSuchMethodError.
         die(failure)
     }
 }
@@ -91,6 +93,9 @@ private class Options(private val given: Map<String, String>) {
     /** How long one try at coming back may take. Long, so that a slow machine never decides a test. */
     val resumeTimeout = given["resumeTimeout"]?.toInt()?.seconds ?: 2.minutes
 
+    /** How long a host holds the seat of a guest that is away, and a guest goes on trying. */
+    val reconnectWindow = given["reconnectWindow"]?.toInt()?.seconds ?: 10.minutes
+
     /** `restored:rewoven!` writes the second word wherever this kuilt writes the first, as a later one might. */
     val misspell = given["misspell"]?.let { it.substringBefore(':').encodeToByteArray() to it.substringAfter(':').encodeToByteArray() }
 }
@@ -105,7 +110,7 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
         actAs = { ActAs.Device },
         deviceId = { "device-${options.id.value}" },
         // A link that is cut is seen at once. The silence limits are only for a process that hangs.
-        heartbeatConfig = HeartbeatConfig(1.seconds, 2.minutes, reconnectWindow = 10.minutes, resumeTimeout = options.resumeTimeout),
+        heartbeatConfig = HeartbeatConfig(1.seconds, 2.minutes, options.reconnectWindow, options.resumeTimeout),
         admitTimeout = 2.minutes,
     )
 
@@ -115,7 +120,12 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
     @Volatile
     private var mayReturn = CompletableDeferred<Unit>()
 
-    /** What a test can ask for. The word after the command, if any, is its argument. */
+    /**
+     * What a test can ask for. The word after the command, if any, is its argument.
+     *
+     * This file compiles against every kuilt in `roomPeerBuilds`, the one from before the floor too. So a command that
+     * needs what an older one lacks, such as one over `Quilter` or Raft, belongs in the `src/roomPeer<name>` of each.
+     */
     private val commands: Map<String, suspend (String) -> Unit> = mapOf(
         "say" to { text -> room.broadcast(text.encodeToByteArray()) },
         "cut" to {
@@ -131,9 +141,10 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
 
     suspend fun run() {
         room = if (options.hosts) host() else join()
+        // Before the roster, which tells the test that this member can be spoken to: `incoming` repeats nothing.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { room.incoming.collect { say("heard", it.sender.value, it.payload.decodeToString()) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { room.events.collect(::sayEvent) }
         scope.launch { room.roster.collect { members -> say("roster", members.map { it.id.value + it.liveness.mark }.sorted().joinToString(",")) } }
-        scope.launch { room.incoming.collect { say("heard", it.sender.value, it.payload.decodeToString()) } }
-        scope.launch { room.events.collect(::sayEvent) }
         for (line in told) commands.getValue(line.substringBefore(' '))(line.substringAfter(' ', ""))
     }
 
@@ -159,20 +170,31 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
     private fun takeGuests(server: ServerSocket, mesh: Mesh) = scope.launch {
         while (true) {
             val guest = accept(server)
-            launch { mesh.addLink(guest.connection) }
+            launch { mesh.tryLink(guest.connection)?.let { sayUnopened(it) } }
         }
     }
+
+    private fun sayUnopened(why: Exception) = say("unopened", why.toString().lineSequence().first())
 
     private suspend fun join(): Room {
         if (!options.isMesh) return factory.adopt(pair(dial()), AdoptRole.Joiner, memberName = options.id.value)
         val mesh = meshOf(options.id, Dispatchers.Default)
-        mesh.addLink(dial().connection)
+        dialInto(mesh)
         // The mesh outlives its link, so a new link heals it in place, which is what `adopt` asks for.
         val comeBack: suspend () -> Seam = {
             mayReturn.await()
-            mesh.also { it.addLink(dial().connection) }
+            mesh.also { dialInto(it) }
         }
         return factory.adopt(mesh, AdoptRole.Joiner, memberName = options.id.value, reweave = comeBack)
+    }
+
+    /** A greeting that took too long costs that link, and not this member. */
+    private suspend fun dialInto(mesh: Mesh) {
+        repeat(DIALS) {
+            val why = mesh.tryLink(dial().connection) ?: return
+            sayUnopened(why)
+        }
+        error("$DIALS links did not open")
     }
 
     private suspend fun pair(link: SocketLink): Seam = handshaking(link.connection, options.id, Dispatchers.Default)
@@ -193,5 +215,6 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
     private companion object {
         const val BACKLOG = 16
         const val CACHED_PERSONAS = 16
+        const val DIALS = 5
     }
 }

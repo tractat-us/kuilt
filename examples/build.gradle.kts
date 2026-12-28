@@ -32,53 +32,63 @@ dependencies {
 // ── A released kuilt in a room with this one (#4572) ─────────────────────────
 //
 // `src/roomPeer` is a small program that hosts or joins a room and does what its stdin says. It is compiled
-// once for each kuilt it runs, and each time against that kuilt alone: a configuration that names only released
-// coordinates resolves them from Maven Central, and Gradle puts no project in their place. Each child says which
-// jar it runs, and the tests check it. Building kuilt as an included build of another project does swap them, and
-// that check is what fails there.
+// once for each kuilt in `roomPeerBuilds`, and each time against that kuilt alone: a configuration that names only
+// released coordinates resolves them from Maven Central, and Gradle puts no project in their place. Each child says
+// which jar it runs, and the tests check it. Building kuilt as an included build of another project does swap them,
+// and that check is what fails there.
 //
-// `src/roomPeerCurrent` and `src/roomPeerBelowFloor` hold what the two versions spell differently.
+// `src/roomPeer<name>` holds what that kuilt spells in its own way: its `MeshOf.kt`.
 
-/** Protocol 17, from before the floor: every newer build refuses it by name. The floor release gets a source set beside it. */
-val kuiltBelowFloor = "0.7.9"
+/** A kuilt to run room peers on: a [release], or this checkout with none. */
+class RoomPeerBuild(val name: String, val release: String?, val sharesARoom: Boolean)
 
-val roomPeer = "src/roomPeer"
-val roomPeerCurrent: SourceSet = sourceSets.create("roomPeerCurrent")
-val roomPeerBelowFloor: SourceSet = sourceSets.create("roomPeerBelowFloor")
-listOf(roomPeerCurrent, roomPeerBelowFloor).forEach { peer ->
-    kotlin.sourceSets.named(peer.name) { kotlin.srcDir("$roomPeer/kotlin") }
-    peer.resources.srcDir("$roomPeer/resources")
-    // To compile only: at run time each kuilt brings the coroutines it was released with.
-    dependencies.add(peer.compileOnlyConfigurationName, libs.kotlinx.coroutines.core)
-    dependencies.add(peer.runtimeOnlyConfigurationName, libs.logback)
+/**
+ * The tests run every build in this list. One that [shares a room][RoomPeerBuild.sharesARoom] hosts this checkout and
+ * is its guest. The others are from before the floor, and are refused by name. So a release needs a line here, a
+ * `MeshOf.kt`, and nothing in the tests.
+ */
+val roomPeerBuilds = listOf(
+    RoomPeerBuild("Current", release = null, sharesARoom = true),
+    // Protocol 17.
+    RoomPeerBuild("BelowFloor", release = "0.7.9", sharesARoom = false),
+)
+
+/** Tells the tests of one room peer build: its release, whether it shares a room, and its classpath. */
+abstract class RoomPeerClasspath : CommandLineArgumentProvider {
+    @get:Input
+    abstract val name: Property<String>
+
+    @get:Input
+    abstract val about: Property<String>
+
+    @get:Classpath
+    abstract val classpath: ConfigurableFileCollection
+
+    override fun asArguments(): Iterable<String> = listOf("-Droom.peer.${name.get()}=${about.get()}|${classpath.asPath}")
 }
 
-dependencies {
-    listOf("kuilt-session", "kuilt-stream").forEach { module ->
-        add(roomPeerCurrent.implementationConfigurationName, project(":$module"))
-        add(roomPeerBelowFloor.implementationConfigurationName, "us.tractat.kuilt:$module:$kuiltBelowFloor")
+roomPeerBuilds.forEach { build ->
+    val peer: SourceSet = sourceSets.create("roomPeer${build.name}")
+    kotlin.sourceSets.named(peer.name) { kotlin.srcDir("src/roomPeer/kotlin") }
+    peer.resources.srcDir("src/roomPeer/resources")
+    dependencies {
+        // To compile only: at run time each kuilt brings the coroutines it was released with.
+        add(peer.compileOnlyConfigurationName, libs.kotlinx.coroutines.core)
+        add(peer.runtimeOnlyConfigurationName, libs.logback)
+        listOf("kuilt-session", "kuilt-stream").forEach { module ->
+            add(peer.implementationConfigurationName, build.release?.let { "us.tractat.kuilt:$module:$it" } ?: project(":$module"))
+        }
     }
-}
-
-/** The classpath of each room peer, for the tests that start one. */
-abstract class RoomPeerClasspaths : CommandLineArgumentProvider {
-    @get:Classpath
-    abstract val current: ConfigurableFileCollection
-
-    @get:Classpath
-    abstract val belowFloor: ConfigurableFileCollection
-
-    override fun asArguments(): Iterable<String> = listOf(
-        "-Droom.peer.current=${current.asPath}",
-        "-Droom.peer.belowFloor=${belowFloor.asPath}",
-    )
+    tasks.test {
+        jvmArgumentProviders += objects.newInstance<RoomPeerClasspath>().apply {
+            name = build.name
+            about = "${build.release.orEmpty()}|${build.sharesARoom}"
+            classpath.from(peer.runtimeClasspath)
+        }
+    }
 }
 
 tasks.test {
-    jvmArgumentProviders += objects.newInstance<RoomPeerClasspaths>().apply {
-        current.from(roomPeerCurrent.runtimeClasspath)
-        belowFloor.from(roomPeerBelowFloor.runtimeClasspath)
-    }
     useJUnitPlatform()
     systemProperty("warp.fl.ws", (project.findProperty("warp.fl.ws") ?: "false").toString())
 }

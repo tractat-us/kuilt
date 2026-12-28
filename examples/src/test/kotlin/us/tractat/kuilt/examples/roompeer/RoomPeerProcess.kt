@@ -10,17 +10,33 @@ import kotlin.concurrent.withLock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
-/** A kuilt to run a room peer on: the classpath Gradle resolved for it, and what the path of its jar has to hold. */
-internal enum class KuiltBuild(private val property: String, val jarHolds: String) {
-    /** The code in this checkout. */
-    Current("room.peer.current", "/kuilt-session/build/"),
+/** A kuilt to run a room peer on: one of `roomPeerBuilds` in `examples/build.gradle.kts`, on the classpath Gradle resolved for it. */
+internal class KuiltBuild(val name: String, private val release: String, val sharesARoom: Boolean, val classpath: String) {
+    /** What the path of its jar has to hold. */
+    val jarHolds: String get() = if (isThisCheckout) "/kuilt-session/build/" else "/kuilt-session-jvm-$release.jar"
+    val isThisCheckout: Boolean get() = release.isEmpty()
 
-    /** The last release before the floor, from Maven Central. */
-    BelowFloor("room.peer.belowFloor", "/kuilt-session-jvm-0.7.9.jar"),
-    ;
+    override fun toString(): String = name
 
-    // ALLOW-selfSkipGate: the classpath Gradle passes. Without it the test fails, and does not skip.
-    val classpath: String get() = checkNotNull(System.getProperty(property)) { "$property is not set: run this through Gradle" }
+    companion object {
+        private const val PREFIX = "room.peer."
+
+        /** All of them, as Gradle passes them. */
+        private val all: List<KuiltBuild> = System.getProperties().stringPropertyNames().filter { it.startsWith(PREFIX) }.sorted().map { property ->
+            // ALLOW-selfSkipGate: a build that Gradle passes. With none the tests fail, and do not skip.
+            val (release, sharesARoom, classpath) = System.getProperty(property).split('|', limit = 3)
+            KuiltBuild(property.removePrefix(PREFIX), release, sharesARoom.toBooleanStrict(), classpath)
+        }
+
+        /** The code in this checkout. */
+        val current: KuiltBuild get() = all.single { it.isThisCheckout }
+
+        /** Those that have to share a room with [current], itself among them. */
+        val sharingARoom: List<KuiltBuild> get() = all.filter { it.sharesARoom }.also { check(it.isNotEmpty()) { "no build shares a room" } }
+
+        /** Releases from before the floor. */
+        val belowFloor: List<KuiltBuild> get() = all.filterNot { it.sharesARoom }.also { check(it.isNotEmpty()) { "no build is from before the floor" } }
+    }
 }
 
 /**
@@ -31,6 +47,9 @@ internal enum class KuiltBuild(private val property: String, val jarHolds: Strin
  * each process by its own handle, and waits for it.
  */
 internal class RoomPeers(private val limit: Duration = 3.minutes) : AutoCloseable {
+    /** One lock for all of them, so that a wait on one peer sees the end of another. */
+    val lock = ReentrantLock()
+    val changed = lock.newCondition()
     private val peers = mutableListOf<RoomPeerProcess>()
 
     /** A host on [build], once it says its port. */
@@ -45,44 +64,63 @@ internal class RoomPeers(private val limit: Duration = 3.minutes) : AutoCloseabl
             File(System.getProperty("java.home"), "bin/java").path, "-Xmx256m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
             "-cp", build.classpath, "us.tractat.kuilt.examples.roompeer.RoomPeerKt", "id=$id",
         ) + options
-        val peer = RoomPeerProcess(id, ProcessBuilder(command).start(), limit) { peers.joinToString("\n") { it.transcript() } }
-        peers += peer
+        val peer = RoomPeerProcess(id, ProcessBuilder(command).start(), this)
+        lock.withLock { peers += peer }
         peer.until("which kuilt it runs") { peer.jar != null }
         check(build.jarHolds in checkNotNull(peer.jar)) { "$id was to run $build, and runs ${peer.jar}" }
         return peer
     }
 
+    /**
+     * Wait until [isSo] of [peer]. It fails at once, with what everybody said, when [peer] is refused or loses its room,
+     * when any peer dies, or when [hopeless] says why there is no use in waiting.
+     */
+    fun await(peer: RoomPeerProcess, what: String, hopeless: () -> String?, isSo: () -> Boolean) {
+        var left = limit.inWholeNanoseconds
+        lock.withLock {
+            while (!isSo()) {
+                val why = peer.end ?: peers.firstNotNullOfOrNull { it.death } ?: hopeless() ?: "nothing came in $limit".takeIf { left <= 0 }
+                if (why != null) throw failure("${peer.id}: waited for $what, and $why")
+                left = changed.awaitNanos(left)
+            }
+        }
+    }
+
+    /** [what] went wrong, and what everybody said. */
+    fun failure(what: String, cause: Throwable? = null): AssertionError =
+        AssertionError("$what\n${lock.withLock { peers.joinToString("\n") { it.transcript() } }}", cause)
+
     override fun close() = peers.forEach { it.stop() }
 }
 
 /** One child process, by the lines it says. */
-internal class RoomPeerProcess(
-    val id: String,
-    private val process: Process,
-    private val limit: Duration,
-    private val everybody: () -> String,
-) {
-    private val lock = ReentrantLock()
-    private val changed = lock.newCondition()
-
-    /** All of it, both streams, as it came. */
+internal class RoomPeerProcess(val id: String, private val process: Process, private val peers: RoomPeers) {
+    /** All of it, both streams, as it came. Under the lock of [peers], as is [openStreams]. */
     private val output = mutableListOf<String>()
-    private val readers = listOf(reading(process.inputStream), reading(process.errorStream))
+    private var openStreams = 2
 
-    private fun reading(stream: InputStream) = thread(isDaemon = true, name = "room peer $id") {
-        stream.bufferedReader().useLines { lines ->
-            lines.forEach { line ->
-                lock.withLock {
-                    output += line
-                    changed.signalAll()
-                }
-            }
+    init {
+        read(process.inputStream)
+        read(process.errorStream)
+    }
+
+    private fun read(stream: InputStream) = thread(isDaemon = true, name = "room peer $id") {
+        try {
+            stream.bufferedReader().useLines { lines -> lines.forEach { line -> change { output += line } } }
+        } catch (_: IOException) {
+            // The process was ended by force.
+        } finally {
+            change { openStreams-- }
         }
-        lock.withLock { changed.signalAll() }
+    }
+
+    private fun change(change: () -> Unit) = peers.lock.withLock {
+        change()
+        peers.changed.signalAll()
     }
 
     /** What it has told the test so far. */
-    val said: List<String> get() = lock.withLock { output.filter { it.startsWith("@ ") }.map { it.removePrefix("@ ") } }
+    val said: List<String> get() = peers.lock.withLock { output.filter { it.startsWith("@ ") }.map { it.removePrefix("@ ") } }
 
     private fun last(word: String): String? = said.lastOrNull { it.startsWith("$word ") }?.removePrefix("$word ")
 
@@ -101,8 +139,19 @@ internal class RoomPeerProcess(
 
     fun heard(from: RoomPeerProcess, text: String): Boolean = "heard ${from.id} $text" in said
 
+    /** Whether its room told it of a [us.tractat.kuilt.session.MembershipEvent] of this [name]. */
+    fun saw(name: String): Boolean = said.any { it.startsWith("event $name(") }
+
     /** How many lines of its log hold [text]. */
-    fun logged(text: String): Int = lock.withLock { output.count { text in it } }
+    fun logged(text: String): Int = peers.lock.withLock { output.count { text in it } }
+
+    /** How its process ended, if it has. */
+    val death: String?
+        get() = said.firstOrNull { it.startsWith("died ") }?.let { "$id said: $it" }
+            ?: "the process of $id has ended".takeIf { peers.lock.withLock { openStreams == 0 } }
+
+    /** How its room ended, if it has. */
+    val end: String? get() = said.firstOrNull { line -> ENDS.any { line.startsWith("$it ") } }?.let { "it said: $it" }
 
     fun tell(command: String) {
         try {
@@ -111,33 +160,19 @@ internal class RoomPeerProcess(
                 flush()
             }
         } catch (closed: IOException) {
-            throw AssertionError("$id: could not be told to $command, since its process has ended\n${everybody()}", closed)
+            throw peers.failure("$id: could not be told to $command, since its process has ended", closed)
         }
     }
 
-    /**
-     * Wait until [isSo]. It fails at once, with what everybody said, when this peer is refused, loses its room or
-     * dies, or when [hopeless] says there is no use in waiting.
-     */
-    fun until(what: String, hopeless: () -> Boolean = { false }, isSo: () -> Boolean) {
-        var left = limit.inWholeNanoseconds
-        lock.withLock {
-            while (!isSo()) {
-                val end = said.firstOrNull { line -> ENDS.any { line.startsWith("$it ") } }
-                val why = when {
-                    end != null -> "it said: $end"
-                    hopeless() -> "there is no use in waiting"
-                    readers.none { it.isAlive } -> "its process has ended"
-                    left <= 0 -> "nothing after $limit"
-                    else -> null
-                }
-                if (why != null) throw AssertionError("$id: waited for $what, and $why\n${everybody()}")
-                left = changed.awaitNanos(left)
-            }
-        }
-    }
+    /** As [RoomPeers.await]. */
+    fun until(what: String, hopeless: () -> String? = { null }, isSo: () -> Boolean) = peers.await(this, what, hopeless, isSo)
 
-    fun transcript(): String = lock.withLock { (listOf("--- $id") + output.takeLast(KEPT_LINES)).joinToString("\n") }
+    fun transcript(): String = peers.lock.withLock { (listOf("--- $id") + output.takeLast(KEPT_LINES)).joinToString("\n") }
+
+    /** Ends it by force, as a crash would. */
+    fun kill() {
+        process.destroyForcibly()
+    }
 
     /** Ends it, by its stdin and then by force, and waits. */
     fun stop() {
@@ -150,7 +185,7 @@ internal class RoomPeerProcess(
     }
 
     private companion object {
-        val ENDS = listOf("refused", "ended", "died")
+        val ENDS = listOf("refused", "ended")
         const val KEPT_LINES = 200
         const val GRACE_SECONDS = 10L
     }
