@@ -194,7 +194,7 @@ class PeerMeshLastFramesTest {
         }
         val us = testMesh(
             "us", Random(1), endsWithItsLastPeer = true, DeliveryPolicy(capacity = 1), connections = links.map { it.first } + silent,
-        ).also { opened += it }
+        )
         val rig = Rig(this, us, far)
         val state = us.state.value
         val peers = us.peers.value
@@ -257,22 +257,13 @@ class PeerMeshLastFramesTest {
     }
 
     private suspend fun TestScope.rig(): Rig {
-        val us = testMesh("us", Random(1), endsWithItsLastPeer = true, DeliveryPolicy(capacity = 1)).also { opened += it }
+        val us = testMesh("us", Random(1), endsWithItsLastPeer = true, DeliveryPolicy(capacity = 1))
         val far = testMesh("far", Random(7))
         join(us, far)
         return Rig(this, us, far).also { runCurrent() }
     }
 
-    /** The meshes under test. One that does not end by itself would keep the test's clock running for ever. */
-    private val opened = mutableListOf<Mesh>()
-
-    private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        try {
-            body()
-        } finally {
-            opened.forEach { it.close() }
-        }
-    }
+    private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP, testBody = body)
 }
 
 /** One new link between [one] and [other], opened. Returns [one]'s end. */
