@@ -66,6 +66,11 @@ class WarpLogRecordExporterLostLogTest {
 
     private suspend fun WarpLogRecordExporter.write(ids: IntRange): Rga<LogRecord> {
         recover()
+        return writeOn(ids)
+    }
+
+    /** As [write], in a run that goes on: a second [WarpLogRecordExporter.recover] would skip lamports. */
+    private suspend fun WarpLogRecordExporter.writeOn(ids: IntRange): Rga<LogRecord> {
         for (id in ids) assertEquals(ExportResult.Success, export(record(id)), "the rig: export $id")
         return snapshot()
     }
@@ -169,6 +174,30 @@ class WarpLogRecordExporterLostLogTest {
         }
         val newest = (21..220 step 10).map { it to bodies(it - 10..it + 9) }
         assertEquals(newest, shown)
+    }
+
+    /**
+     * Accepted, not wanted. The server's own lines hang on lines of the device's first run. When the merge of the second
+     * run cuts that first run from the middle of the list, they move to the head, where the later lines come first.
+     * No line is lost. If this turns red because the order is right, delete it, with the paragraph in the
+     * exporter's KDoc.
+     */
+    @Test
+    fun aServersOwnLinesCanChangeOrderWhenAnOlderRunIsCut() = runTest {
+        val server = logExporterWritingAs(ReplicaId("server"), RecordingStore(), maxRecords = 30)
+        val first = exporter(RecordingStore(), minute = 1)
+        server.merge(first.writeOn(1..5))
+        server.writeOn(1001..1005)
+        server.merge(first.writeOn(6..10))
+        server.writeOn(1006..1010)
+        val before = server.snapshot().toList().map { it.body }.filter { it in bodies(1001..1010) }
+        server.merge(exporter(RecordingStore(), minute = 2, maxRecords = 20).write(101..150))
+        val shown = server.snapshot().toList().map { it.body }
+        assertAll(
+            { assertEquals(bodies(1001..1010), before, "the rig: the server's lines began out of order") },
+            { assertEquals((bodies(1001..1010) + bodies(131..150)).toSet(), shown.toSet()) },
+            { assertEquals(bodies(1006..1010) + bodies(1001..1005), shown.filter { it in bodies(1001..1010) }) },
+        )
     }
 
     // ── A log that loads ─────────────────────────────────────────────────────

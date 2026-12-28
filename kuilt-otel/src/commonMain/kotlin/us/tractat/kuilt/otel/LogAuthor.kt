@@ -34,7 +34,8 @@ private val authorEnd = Regex("~[0-9a-z]{${TIME_DIGITS + RANDOM_DIGITS}}$")
  *
  * The time counts **down**, so a later log has the lower id. An `Rga` reads the higher of two elements at one place
  * first, and every log's first record stands at the front, so a later log is read after an earlier one.
- * A clock that is wrong costs that order. It never repeats an id, since the random digits do not depend on it.
+ * Two logs that begin in one millisecond sort by their random digits, so by chance. A clock that is wrong costs the
+ * order too. Neither repeats an id, since the random digits do not depend on the time.
  */
 internal fun freshLogAuthor(replica: ReplicaId, now: Instant, random: Uuid): ReplicaId {
     val left = TIME_LIMIT - 1 - now.toEpochMilliseconds().coerceIn(0L, TIME_LIMIT - 1)

@@ -201,7 +201,8 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * each other.
  *
  * **A third term: another author's tombstones that trail the list.** A pass cuts a leading
- * prefix of the list, and the next export goes after the last *visible* record. A merge can
+ * prefix of the list, once a device's older logs are put before its later ones ([olderLogsFirst]),
+ * and the next export goes after the last *visible* record. A merge can
  * deliver a run that another author wrote and then tombstoned whole, sorted after every visible
  * record: appended after our newest record at a higher clock, say, or rooted at the head behind
  * our own records. Every later export lands ahead of that run, so no ordinary window pass reaches
@@ -221,9 +222,17 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * they trail its list too, and [Rga.piece] purges them under that floor. That is not a safe path
  * either. A floor records no positions, so a third replica's record anchored on a run id re-roots
  * to the head unconditionally when the floor merges in: the reordering [Rga.compactedBelow] already
- * accepts for every floor drop. The ruling only declines to add a second, *local* source of it. The
- * run stays only while its author never passes those ids. #3528 is where this was ruled;
- * `WarpLogRecordExporterForeignTombstoneResidueTest` pins both halves.
+ * accepts for every floor drop. The ruling only declines to add a second, *local* source of it for
+ * the sake of a trailing run. The run stays only while its author never passes those ids. #3528 is
+ * where this was ruled; `WarpLogRecordExporterForeignTombstoneResidueTest` pins both halves.
+ *
+ * **One local source of that reordering is accepted (#4768).** When a device has several logs here, the
+ * older one can stand in the middle of the list, and a pass then cuts it from there. A record of this
+ * replica's own that was appended after a record it cuts loses its place and re-roots, to the head of the list
+ * if nothing before it is left. Two of them re-root the one with the higher lamport first, so a server's
+ * own later lines can be listed before its earlier ones, and those then go last. It takes a server that exports between its
+ * merges, and a device that began a new log. The other choice is to keep the older log and
+ * drop the new records. `WarpLogRecordExporterLostLogTest` pins the case.
  *
  * **[Rga.compact] is not the mechanism, and could not be.** It is the obvious candidate — it is
  * the reclamation this codebase already had — and it reclaims *nothing at all* here, for a
