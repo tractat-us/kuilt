@@ -15,12 +15,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,7 +30,6 @@ import kotlinx.coroutines.sync.Mutex
 import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
-import kotlinx.coroutines.sync.withLock as withMutex
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
@@ -144,7 +142,15 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds) {
         rank = LinkRank.of(mine, Replaceable.settings.read(replaceable.theirs))
     }
 
+    /** The far end has said that it writes nothing more here. It can say so before this end has seen the other link. */
+    val farGoodbye = CompletableDeferred<Unit>()
+
     suspend fun awaitLost(): LinkLoss = formed.awaitLost()
+
+    /** Suspends until nothing is under way here ([PacedConnection.awaitQuiet]). A transport that paces by itself does not say. */
+    suspend fun awaitQuiet() {
+        (conn as? PacedConnection)?.awaitQuiet()
+    }
 }
 
 /**
@@ -366,6 +372,12 @@ public const val DEFAULT_MESH_ORDERING_HOLD_CAPACITY: Int = DeliveryPolicy.DEFAU
  */
 public val DEFAULT_MESH_STALL_BOUND: Duration = 10.seconds
 
+/** How long a link that another has replaced may take in all, however much is still under way on it. */
+private val DRAIN_LIMIT: Duration = 30.seconds
+
+/** How often within one stall bound a full hold takes one more frame, so that the far end hears of progress in good time. */
+private const val EXTRAS_PER_STALL_BOUND = 3
+
 /**
  * Shared construction for the mesh factories: a [MeshSeam] with no links, which then takes [connections] as
  * [Mesh.addLink] would, all at once. [latchTornWhenDrained] carries the
@@ -477,50 +489,21 @@ private suspend fun closeBestEffort(conn: Connection) {
 }
 
 /**
- * ## The graceful displacement drain (#2474) — a port of `:kuilt-nw`'s D+ (#2425)
+ * ## When one link replaces another (#2474, #4572)
  *
- * A displaced dedup loser used to be dropped from [links] and closed in the same breath. That loses
- * whatever the remote wrote into the publish-then-swap window, and it loses it *silently*: every mesh
- * link is wrapped in [singleCollection], whose `close` cancels its republishing pump **before**
- * closing the delegate, so bytes the delegate had already handed over are discarded no matter how
- * orderly the underlying transport's close is. On the keep arm it was worse — that loser never had a
- * read loop at all, so its whole tail went on the floor.
+ * Two links to one peer can be open at once: both ends dialled, or one end has lost a link that the other still
+ * thinks is good. Both ends keep the same one ([LinkRank]). `docs/architecture/nw-send.md` has the rules below, and why.
  *
- * Since #2474 a displaced link is instead marked **draining** ([draining]):
+ * **The other one is drained, and not closed at once.** It is no longer in [links], which is where a send looks. It is
+ * read until the far end's [MeshFrameType.Goodbye], and this end says its own as the last thing it writes there. Both
+ * ends drain, whichever link each of them had first.
  *
- *  - it **keeps (or is given) a read loop**, so its inbound data is still attributed to its peer;
- *  - it is **never selected for a send** — it is not in [links], which is the one map [broadcast] and
- *    [sendTo] route through, so this is structural rather than a rule to remember;
- *  - it is sent exactly **one [MeshFrameType.Goodbye]**, outside [lock], as the last thing written to it;
- *  - it terminates on the remote's goodbye | the link dying under it | the injected [drainBound], and
- *    only THEN is it closed and forgotten.
+ * **It is closed once both goodbyes are through and the far end has read all that was sent to it.** [drainOut] says
+ * when it is cut instead.
  *
- * **Both dedup arms drain, whether the link came with the factory call or by `addLink` (#2485).** The keep arm looks like the harmless
- * half — the peer was never published on that link locally — but both ends dedup onto the same physical
- * link, so *our* keep-arm loser is the *remote's* replace-arm loser, with its window frames in flight
- * toward us.
- *
- * The goodbye is what makes the drain sound rather than an optimisation of it. Terminating on "the
- * link died" is self-defeating once both ends drain: that signal exists only while the remote still
- * closes abruptly, and when neither does, every formation's drain runs to the full bound with the
- * ordering hold below stalling the healthy path for its whole duration. [drainBound] is a
- * **zombie-link backstop**, not the mechanism.
- *
- * ## The receiver ordering hold (#2474)
- * [Seam.incoming] promises frames in send order. A remote writes to exactly one link per peer at a
- * time (its own [links] lookup is a single locked read), so its stream across a swap is strictly
- * loser-then-winner — but the two links are read by two independent loops here, so *delivery* order
- * is not. Draining without a hold would trade silent loss for silent reordering. So a per-peer hold
- * ([orderingHolds]) is armed when a drain starts and released when that peer's last drain ends;
- * while it is armed, frames arriving on the peer's live link are buffered and frames arriving on a
- * DRAINING link are delivered immediately.
- *
- * **The hold buffers and continues; it never suspends the caller.** See [stageInbound] for the
- * no-circular-wait argument, which is the reason this shape is mandatory rather than tidy.
- *
- * **Sequence is stamped at release time**, inside [stageMutex], so stamped order is delivery order.
- * The buffer is bounded ([orderingHoldCapacity]); on overflow it releases early, reports
- * [MeshDisplacement.OrderingHoldOverflowed] and accepts the reorder rather than backpressuring.
+ * **What the app gets stays in order.** The peer wrote to the older link first, so newer links' frames wait until the app
+ * has all that arrived on it. That goes for a link that was lost, too. [PeerArrivals] sees to it, and says what happens
+ * when many frames wait.
  */
 private class MeshSeam(
     private val memory: LinkMemory,
@@ -558,71 +541,24 @@ private class MeshSeam(
     private val letGoAt = Recent<PeerId, Long>(cap = 1_024)
 
     /**
-     * Links currently DRAINING (#2474) → their bookkeeping. Keyed by [Link], which is a plain class
-     * with **identity** equality on purpose: two links to one peer are distinguished by nothing else
-     * (they differ only in a nonce this map does not read), and redial churn can leave two drains to
-     * one peer in flight at once, which a peer-keyed map would silently collapse.
-     *
-     * A link in here is NOT in [links] — that is what makes "never selected for a send" structural.
-     * Guarded by [lock].
+     * The links that another has replaced. None of them is in [links]. Two to one peer are possible, so the key is the
+     * link itself. It stays here until its reader is through with it. Guarded by [lock].
      */
     private val draining = mutableMapOf<Link, Drain>()
 
-    /**
-     * A displaced loser being drained rather than closed (#2474).
-     *
-     * [bound] — the [drainBound] zombie backstop — is a **non-null `val` created in the same critical
-     * section that registers the drain**, deliberately. Arming it in a second phase made it nullable
-     * and needed an "did my drain survive long enough to arm?" branch, which is one more window in
-     * which a terminator can win a race. `launch(LAZY)` neither suspends nor dispatches, so creating
-     * it under [lock] is legal; nothing runs until [startDrain] calls `start()`.
-     */
-    private class Drain(val peer: PeerId, val arm: MeshDisplacement.Arm, val bound: Job) {
-        /** Our own goodbye has gone to the transport, and so has every frame before it. Or none of it ever will. */
-        val goodbyeGone = CompletableDeferred<Unit>()
+    /** A link that another has replaced. All but [job] is guarded by [lock]. */
+    private class Drain(val arm: MeshDisplacement.Arm, val job: Job) {
+        /** Null while the link is open. */
+        var outcome: MeshDisplacement.Outcome? = null
 
-        /** Data frames the remote delivered on this link AFTER the drain began — what the drain saved. */
-        var drainedFrames: Int = 0
+        /** How many frames came on it since. */
+        var frames: Int = 0
     }
 
-    /**
-     * Serialises **every** delivery into [spool] with the ordering-hold decision that precedes it
-     * (#2474), so a hold's flush and a fresh arrival can never interleave out of order.
-     *
-     * A coroutine [Mutex], not the seam-wide [lock]: the guarded region contains [Spool.deliver],
-     * which suspends for backpressure. That is the exact opposite of [lock]'s no-suspend rule, and
-     * the reason the two are separate primitives. **[lock] is never held while this is acquired, and
-     * this is never held while [lock] is acquired** — the two are strictly disjoint, so there is no
-     * ordering to invert.
-     */
-    private val stageMutex = Mutex()
+    private val inbox = AppInbox(policy)
 
-    /**
-     * One peer's ordering hold: the drained links it is still waiting on, and the live-link frames it
-     * has buffered meanwhile, in arrival order. **Guarded by [stageMutex] only.**
-     *
-     * [waitingOn] is what makes arming and releasing **symmetric and per-drain**, and that is a
-     * correctness property rather than tidiness. The first shape of this asked `lock` whether any
-     * other drain to the peer was still running, then acted on that answer *after* a suspension —
-     * so a redial that registered a second drain and adopted the hold in between had its hold torn
-     * down and its frames flushed ahead of its own tail, silently, with no overflow report. A
-     * release keyed on the drain that owns it cannot do that: it removes its own entry and flushes
-     * only when it was the last.
-     */
-    private class OrderingHold {
-        val waitingOn = mutableSetOf<Link>()
-        val frames = mutableListOf<ByteArray>()
-    }
-
-    /**
-     * Peers whose live-link frames are being held pending a drain-end (#2474). **Guarded by
-     * [stageMutex] only** — never by [lock] — so the hold decision and the delivery it guards are one
-     * atomic step.
-     *
-     * A peer's presence as a key IS the armed flag. Bounded by [orderingHoldCapacity], after which
-     * the hold releases early and is removed outright (see [stageInbound]).
-     */
-    private val orderingHolds = mutableMapOf<PeerId, OrderingHold>()
+    /** For each peer, its links that still have something for the app or may get it, in order. Guarded by [lock]. */
+    private val arrivals = mutableMapOf<PeerId, PeerArrivals<Link>>()
 
     /** Its others are the keys of [links]. Both change in one critical section, so neither can lag the other. */
     private val roster = RosterGate(
@@ -688,11 +624,7 @@ private class MeshSeam(
     private val _attestedPrincipals = MutableStateFlow<Map<PeerId, Principal>>(emptyMap())
     override val attestedPrincipals: StateFlow<Map<PeerId, Principal>> = _attestedPrincipals.asStateFlow()
 
-    private val spool = Spool<Swatch>(policy)
-    override val incoming: Flow<Swatch> = spool.incoming
-
-    // Incremented from MULTIPLE per-link readLoops concurrently — must be atomic.
-    private val seq = atomic(0L)
+    override val incoming: Flow<Swatch> = inbox.incoming
 
     private val closedMessage get() = "MeshSeam for $selfId is closed"
 
@@ -765,14 +697,12 @@ private class MeshSeam(
             unowned = null // Both a live winner and a registered drain are seam-owned now.
 
             // No caller suspension after adoption: an accept-pump timeout during that wait would
-            // close the adopted conn. Enter startup inline to preserve hold-before-reader ordering, then let
-            // the seam's scope finish a backpressured hold independently of the admitting caller.
-            // If the seam closes before this starts, its teardown already owns every registered conn.
+            // close the adopted conn. If the seam closes before this starts, its teardown already owns every registered conn.
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 when (outcome) {
                     Admission.First -> Unit
-                    is Admission.Replaced -> startDrain(outcome.loser)
-                    Admission.Kept -> startDrain(link)
+                    is Admission.Replaced -> outcome.drain.job.start()
+                    is Admission.Kept -> outcome.drain.job.start()
                     Admission.Refused -> error("Refused link cannot be adopted")
                 }
                 readLoop(link)
@@ -796,11 +726,11 @@ private class MeshSeam(
         /** First link to this peer; it is installed and live. */
         data object First : Admission
 
-        /** The incoming link won and displaced [loser], which is now draining. */
-        data class Replaced(val loser: Link) : Admission
+        /** The incoming link won. [drain] is that of the link it replaced. */
+        class Replaced(val drain: Drain) : Admission
 
-        /** The incoming link lost to the live one and is itself now draining. */
-        data object Kept : Admission
+        /** The incoming link lost to the live one. [drain] is its own. */
+        class Kept(val drain: Drain) : Admission
 
         /** The seam is [SeamState.Torn], or the link is from before the peer was last let go. It is not admitted at all. */
         data object Refused : Admission
@@ -808,10 +738,8 @@ private class MeshSeam(
 
     /**
      * Install [link] under the lock if it wins dedup, and register the loser as **draining** rather
-     * than dropping it (#2474). Returns what the caller must do outside the lock: every arm that
-     * produces a drain has already put the loser in [draining], so from the instant this returns the
-     * loser's frames are attributed and bypass the ordering hold, while [links] — the one map the
-     * send path reads — names only the winner.
+     * than dropping it (#2474). The link's place among the peer's [arrivals] is settled in the same step, so no frame of
+     * the winner can come before it. The caller has only to start the drain's job, outside the lock.
      *
      * Whichever link wins, the roster names its principal, **whatever principal the other carried**,
      * and the winner may carry none. Nothing here checks that the two links were authenticated as the same
@@ -824,7 +752,12 @@ private class MeshSeam(
         if (link.ownDrops < (letGoAt[link.remoteId] ?: 0)) return@withLock Admission.Refused
         val existing = links[link.remoteId]
         when {
-            existing == null -> { links[link.remoteId] = link; publishRosters(); Admission.First }
+            existing == null -> {
+                links[link.remoteId] = link
+                arrivalsOf(link.remoteId).joinLast(link)
+                publishRosters()
+                Admission.First
+            }
             // Displacement keeps the peer set identical but may change the peer's attestation —
             // including to NONE, and that is deliberate (#2357). The displaced conn is closed, so
             // after this there is exactly one live link for the id; the roster is derived from that
@@ -843,28 +776,29 @@ private class MeshSeam(
             // refuses in code instead, because it holds both links live and can.
             link.rank > existing.rank -> {
                 links[link.remoteId] = link
+                arrivalsOf(link.remoteId).joinLast(link)
                 publishRosters()
-                draining[existing] = Drain(existing.remoteId, MeshDisplacement.Arm.Replace, boundFor(existing))
-                Admission.Replaced(existing)
+                Admission.Replaced(drain(existing, MeshDisplacement.Arm.Replace))
             }
             else -> {
-                draining[link] = Drain(link.remoteId, MeshDisplacement.Arm.Keep, boundFor(link))
-                Admission.Kept
+                arrivalsOf(link.remoteId).joinBefore(existing, link) { it.rank > link.rank }
+                Admission.Kept(drain(link, MeshDisplacement.Arm.Keep))
             }
         }
     }
 
-    /**
-     * The [drainBound] zombie backstop for [loser], created **lazily and unstarted**, in the same
-     * critical section that registers its [Drain]. Legal under [lock]: `launch(LAZY)` neither
-     * suspends nor dispatches. [startDrain] starts it; every terminator cancels it.
-     */
-    private fun boundFor(loser: Link): Job = scope.launch(start = CoroutineStart.LAZY) {
-        delay(drainBound)
-        // Best-effort: nothing follows this, and a delivery-policy overflow while flushing the hold
-        // must not surface as an unhandled exception on the seam's supervisor scope.
-        runCatchingCancellable { endDrain(loser, MeshDisplacement.Outcome.Bound) }
+    /** MUST be called with [lock] held. */
+    private fun arrivalsOf(peer: PeerId): PeerArrivals<Link> = arrivals.getOrPut(peer) {
+        PeerArrivals(
+            peer, orderingHoldCapacity, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope,
+            onFull = { held -> onDisplacement(MeshDisplacement.OrderingHoldOverflowed(peer, held, orderingHoldCapacity)) },
+            onRefused = { link -> letGo(link, loss = null) },
+        )
     }
+
+    /** Registers [link] as replaced. Its job is not started. MUST be called with [lock] held. */
+    private fun drain(link: Link, arm: MeshDisplacement.Arm): Drain =
+        Drain(arm, scope.launch(start = CoroutineStart.LAZY) { drainOut(link) }).also { draining[link] = it }
 
     /**
      * Republish [peers], [capability] and [attestedPrincipals] from the live link map. MUST be called with
@@ -954,43 +888,33 @@ private class MeshSeam(
     }
 
     /**
-     * One link's reader. Classifies each frame by its leading [MeshFrameType] (#2474) rather than by
-     * position, so a duplicate hello can no longer reach the consumer as data and a goodbye is a
-     * message rather than a payload.
-     *
-     * The loop runs on a DRAINING link too — that is the whole drain: its data still belongs to its
-     * peer and is delivered ahead of the live link's held frames, and its goodbye is what ends the
-     * drain and disposes of it.
+     * One link's reader, from when it is taken until the app has the last frame that arrived on it. A link that is lost
+     * or cut is read to its end as well. Only then may a newer link's frames follow ([PeerArrivals.leave]).
      */
     private suspend fun readLoop(link: Link) {
+        val peer = lock.withLock { arrivals[link.remoteId] } ?: return // The seam has ended.
         // The loop itself would not notice a lost link while the app is not collecting.
         val watching = scope.launch {
             letGo(link, link.awaitLost())
-            scope.launch { endDrain(link, MeshDisplacement.Outcome.LinkLoss) }
+            endDrain(link, MeshDisplacement.Outcome.LinkLoss)
         }
         var loss: LinkLoss? = null
         try {
-            // Startup has armed any drain hold. Leave the admitting caller's stack before buffered
-            // frames can invoke synchronous callbacks and extend its timeout. Enter this
-            // teardown guard first so cancellation at the dispatch boundary still disposes the link.
+            // Leave the admitting caller's stack before buffered frames can invoke synchronous callbacks and extend its
+            // timeout. Within this guard, so that a cancellation here still disposes of the link.
             yield()
             link.conn.incoming.collect { bytes ->
                 if (state.value is SeamState.Torn) return@collect
-                // A frame this build cannot classify is a fault of THIS link and nothing else: the
-                // collect below rethrows out of the lambda, the catch treats it as a remote
-                // disconnect, and `finally` disposes of exactly this link.
+                // A frame this build cannot read is a fault of this link and nothing else: it ends this loop.
                 when (MeshWire.decode(bytes)) {
-                    MeshWireFrame.Data -> stageInbound(link, bytes)
-                    // The drain terminator (#2474). On a link we are NOT draining it is the remote
-                    // telling us it has deduped and stopped writing here; our own dedup has not run
-                    // yet (or ran the other way). Nothing to end, and nothing to do — the remote
-                    // keeps reading this link for its whole drain, so writes we make meanwhile still
-                    // land, and our dedup will follow.
+                    MeshWireFrame.Data -> {
+                        lock.withLock { draining[link]?.let { it.frames++ } }
+                        peer.take(link, bytes)
+                    }
                     MeshWireFrame.Goodbye -> {
-                        // Frames of our own may still wait for room at the far end, with our goodbye behind them. A
-                        // close now would lose them. [drainBound] limits the wait, since it cuts the link.
-                        lock.withLock { draining[link] }?.goodbyeGone?.await()
-                        endDrain(link, MeshDisplacement.Outcome.Goodbye)
+                        // It comes behind all that the far end wrote here. Whatever this end still writes is read there.
+                        peer.leave(link)
+                        link.farGoodbye.complete(Unit)
                     }
                 }
             }
@@ -1002,219 +926,49 @@ private class MeshSeam(
         } finally {
             watching.cancel()
             letGo(link, loss)
-            // A drained link also has to settle: its ordering hold must be released whether the drain ended in a
-            // goodbye or in the link dying under it, or the peer's live frames buffer to the cap for nothing.
-            endDrain(link, MeshDisplacement.Outcome.LinkLoss)
-        }
-    }
-
-    // ── the graceful displacement drain (#2474) ─────────────────────────────────
-
-    /**
-     * Begin draining [loser], a link this seam's dedup has just displaced. Runs OUTSIDE [lock], with
-     * the [Drain] already registered by [admitOrReject]'s critical section.
-     *
-     * Three things happen, in this order, and the order is load-bearing:
-     *  1. **arm the peer's ordering hold on this drain**, so the very next frame staged from its live
-     *     link is buffered rather than delivered ahead of the drained link's tail;
-     *  2. **start [drainBound]**, the zombie-link backstop already created by [boundFor];
-     *  3. **write exactly one [MeshFrameType.Goodbye]**, the last thing this seam ever puts on this
-     *     link. It is FIFO behind every window frame, which is what makes it a sound end-of-tail
-     *     marker one layer above a `Connection.close` that guarantees no flush at all.
-     *
-     * A goodbye the transport refuses outright means the link is already gone, so the drain ends
-     * immediately rather than waiting out a bound on a link that can never deliver anything.
-     *
-     * **The one race, and why the undo is now a no-op rather than a decision.** A terminator can end
-     * this drain between [admitOrReject] releasing [lock] and step 1 — the replace arm's loser is
-     * already being read, so its link can die in that window. The [endDrain] that won then released a
-     * hold entry that did not yet exist, and step 1 would leave one behind that nothing ever releases.
-     * So step 1 is followed by a re-check, and the undo simply calls [releaseOrderingHold] for **this
-     * drain's link**. Because a release is keyed on the link that armed it, an undo can never disturb
-     * a sibling drain to the same peer — which the previous "is any other drain still running?" form
-     * could, by asking [lock] and then acting on the answer across a suspension.
-     *
-     * **The residual on the keep arm, stated rather than hidden.** On the replace arm the winner's
-     * read loop has not started when this returns, so no live-link frame can outrun the hold. On the
-     * keep arm the winner has been reading all along, and the hold is armed a few instructions after
-     * the dedup decision — but the wider and unavoidable window is earlier still: the loser's frames
-     * sit unread in its [singleCollection] inbox for the whole greeting, so anything the remote had
-     * already moved to the winner is past us before this seam knows a second link exists. What bounds
-     * both is that a remote writes to exactly ONE link per peer at a time, so it has nothing on the
-     * winner until it has finished with the loser.
-     */
-    private suspend fun startDrain(loser: Link) {
-        // Step 1 runs in the seam-owned startup coroutine, before that coroutine reads the new
-        // link. Cancelling the admitting caller cannot skip the hold or its subsequent reader.
-        armOrderingHold(loser)
-        val drain = lock.withLock { draining[loser] }
-        if (drain == null) {
-            // A terminator won the race described above. Undo our own arm; keyed on this link, so a
-            // sibling drain to the same peer keeps its hold and its contents.
-            releaseOrderingHold(loser)
-            return
-        }
-        drain.bound.start()
-        // Step 3 does NOT run in the caller: it touches the drained link, and a loser whose `send`
-        // wedges must not be able to keep the winner from being read, nor to hold `addLink`'s caller
-        // (an accept pump) open. Best-effort because nothing follows it.
-        scope.launch { runCatchingCancellable { sayGoodbye(loser) } }
-    }
-
-    /** Step 3 of [startDrain] — the last frame this seam ever writes to [loser]. */
-    private suspend fun sayGoodbye(loser: Link) {
-        val drain = lock.withLock { draining[loser] } ?: return
-        val gone = try {
-            deliver(loser, MeshWire.encodeGoodbye())
-        } finally {
-            drain.goodbyeGone.complete(Unit)
-        }
-        if (!gone) endDrain(loser, MeshDisplacement.Outcome.LinkLoss)
-    }
-
-    /**
-     * End the drain of [loser]: end the link, release its ordering-hold claim, and report.
-     *
-     * Idempotent and safe from every terminator — the remote's goodbye, [drainBound], a refused
-     * goodbye, and the link dying under the drain all funnel here, and only the first one to take the
-     * [Drain] out of [draining] does any work.
-     *
-     * The hold release is **unconditional and keyed on [loser]**, never on a "was I the last drain to
-     * this peer?" question answered under [lock] and acted on after a suspension. That
-     * earlier shape had a redial adopt the hold in the gap and then lose it — its buffered frames
-     * flushed ahead of its own tail, silently, with no overflow report. See [OrderingHold].
-     *
-     * The link is closed once both goodbyes are through, and **cut** at [drainBound], where the far end may have stopped
-     * reading. What a close can still lose is what the transport has taken and not yet put on the wire.
-     *
-     * The release does not wait for either. A close can wait behind all that the transport has queued, and the peer is
-     * on its other link by now, with its frames in the hold. The cut is started first, which stops the wire and not the
-     * loser's reader: what had arrived is still delivered. With an app that slow, up to one window of older pieces
-     * can so come after newer frames.
-     */
-    private suspend fun endDrain(loser: Link, outcome: MeshDisplacement.Outcome) {
-        val drain = lock.withLock { draining.remove(loser) } ?: return
-
-        // Cancel the backstop unless it is the job currently running — cancelling ourselves here
-        // would abort the rest of this function, which is precisely the hold release and the report
-        // the [MeshDisplacement.Outcome.Bound] path exists to perform.
-        val thisJob = currentCoroutineContext()[Job]
-        drain.bound.takeIf { it !== thisJob }?.cancel()
-
-        closing.launch(start = CoroutineStart.UNDISPATCHED) { end(loser, cut = outcome == MeshDisplacement.Outcome.Bound) }
-        releaseOrderingHold(loser)
-        onDisplacement(MeshDisplacement.Drained(drain.peer, drain.arm, outcome, drain.drainedFrames))
-    }
-
-    // ── the receiver ordering hold (#2474) ──────────────────────────────────────
-
-    /**
-     * Register [loser]'s claim on its peer's ordering hold: from now until every drain to that peer
-     * has released, frames arriving on the peer's LIVE link are buffered instead of delivered.
-     *
-     * A second concurrent drain to one peer joins the existing hold and its contents rather than
-     * starting a fresh, empty one — and, unlike a bare "the key is present" flag, it is *recorded* as
-     * a second claim, so releasing the first cannot release the second's.
-     */
-    private suspend fun armOrderingHold(loser: Link) {
-        stageMutex.withMutex { orderingHolds.getOrPut(loser.remoteId) { OrderingHold() }.waitingOn += loser }
-    }
-
-    /**
-     * Drop [loser]'s claim on its peer's hold, and — only when it was the last claim — deliver
-     * everything the hold buffered, in arrival order.
-     *
-     * Idempotent and total: a link with no claim (already released, or a hold the overflow path
-     * discarded outright) is a structural no-op rather than a decision, which is what makes it safe
-     * to call from [startDrain]'s undo and from every [endDrain] terminator alike.
-     *
-     * The flush happens under [stageMutex], so a frame arriving on another loop mid-flush queues
-     * behind the buffer rather than overtaking it. That is the entire reason the mutex exists.
-     */
-    private suspend fun releaseOrderingHold(loser: Link) {
-        stageMutex.withMutex {
-            val hold = orderingHolds[loser.remoteId] ?: return@withMutex
-            if (!hold.waitingOn.remove(loser)) return@withMutex
-            if (hold.waitingOn.isNotEmpty()) return@withMutex
-            orderingHolds.remove(loser.remoteId)
-            for (frame in hold.frames) deliverStagedLocked(loser.remoteId, frame)
-        }
-    }
-
-    /**
-     * The ONE path from a [readLoop] to [spool], and the place the ordering hold is applied.
-     *
-     * ## Buffer-and-continue, never suspend — the deadlock this shape exists to make impossible
-     * The hold's release is performed by [endDrain], reached from the DRAINED link's own read loop
-     * when the remote's goodbye arrives. That loop reaches [spool] through this same [stageMutex].
-     * So if a live-link frame *suspended* here while holding the mutex, waiting for the drain to end:
-     * the drained loop could not deliver its tail (it needs the mutex), [releaseOrderingHold] could
-     * not run (it needs the mutex), and the goodbye that would release the hold could never be
-     * processed — a permanent wedge, on a per-link-loop fabric just as surely as on `:kuilt-nw`'s
-     * single demux loop.
-     *
-     * The claim that rules it out is **no circular wait**, not "this returns quickly":
-     *  - when the hold is armed and has room, this appends and returns without touching [spool] at all;
-     *  - every other holder of [stageMutex] — the pass-through below, the overflow flush, and
-     *    [releaseOrderingHold] — waits on nothing but [Spool.deliver], i.e. on the CONSUMER of
-     *    [Seam.incoming], which is external to this seam and produced by no read loop;
-     *  - [lock] is never held while [stageMutex] is acquired, and [stageMutex] is never held while
-     *    [lock] is acquired, so the two cannot be taken in opposite orders.
-     *
-     * A frame from a DRAINING link is never held — it is the tail the hold is waiting for.
-     *
-     * ## Overflow releases EARLY rather than backpressuring
-     * A bounded buffer must do something at the bound, and backpressure is the one option that is not
-     * available: suspending here would reintroduce the deadlock by another route. So the hold is
-     * released early, the reorder is accepted, and it is reported as
-     * [MeshDisplacement.OrderingHoldOverflowed] — a loud, bounded admission that [Seam.incoming]'s
-     * send-order promise was traded for liveness on this peer, in preference to a silent wedge.
-     *
-     * ## Sequence is stamped HERE, at release time
-     * [Swatch.sequence] is assigned inside [stageMutex] immediately before delivery, so stamped order
-     * is delivery order for held and unheld frames alike. Stamping at arrival time would have
-     * numbered a held frame ahead of the live-link frames delivered while it waited.
-     */
-    private suspend fun stageInbound(link: Link, frame: ByteArray) {
-        val fromDrainingLink = lock.withLock { draining[link]?.also { it.drainedFrames += 1 } != null }
-        // Nullable rather than a count, because the count is the wrong discriminator: at a capacity of
-        // zero the hold gives up on its FIRST frame with nothing buffered, and keying the report on
-        // `> 0` would trade the send-order promise away in exactly the silence this event exists to
-        // prevent. `buildMesh` also refuses a non-positive capacity outright, so that is belt and
-        // braces — but the belt is the one that survives a future caller.
-        var overflowedAt: Int? = null
-        stageMutex.withMutex {
-            val hold = if (fromDrainingLink) null else orderingHolds[link.remoteId]
-            if (hold != null) {
-                if (hold.frames.size < orderingHoldCapacity) {
-                    hold.frames += frame
-                    return@withMutex
-                }
-                overflowedAt = hold.frames.size
-                // Removed OUTRIGHT, claims and all: the hold has given up on ordering for this peer,
-                // so a later `releaseOrderingHold` from either drain must find nothing and do nothing.
-                orderingHolds.remove(link.remoteId)
-                for (buffered in hold.frames) deliverStagedLocked(link.remoteId, buffered)
+            endDrain(link, if (link.farGoodbye.isCompleted) MeshDisplacement.Outcome.Goodbye else MeshDisplacement.Outcome.LinkLoss)
+            peer.leave(link)
+            val drained = lock.withLock {
+                if (peer.isEmpty && arrivals[link.remoteId] === peer) arrivals.remove(link.remoteId)
+                draining.remove(link)
             }
-            deliverStagedLocked(link.remoteId, frame)
-        }
-        overflowedAt?.let {
-            onDisplacement(MeshDisplacement.OrderingHoldOverflowed(link.remoteId, it, orderingHoldCapacity))
+            drained?.outcome?.let { onDisplacement(MeshDisplacement.Drained(link.remoteId, drained.arm, it, drained.frames)) }
         }
     }
 
+    // ── a link that another has replaced ────────────────────────────────────────
+
     /**
-     * Stamp [frame] and deliver it. **Called only under [stageMutex]**, which is what makes the stamp
-     * order and the delivery order the same order.
+     * Say goodbye on [link], wait for what is still under way there, and end it.
      *
-     * `dropFirst` strips the type byte as a ZERO-COPY view — the pattern [Swatch] documents for
-     * framing layers — rather than copying every received payload a second time.
+     *  1. **While something of ours is unreported, or the far end is in the middle of a frame,** the link stays. Its own
+     *     clock lets it go if nothing moves for the stall bound, and that ends the drain as a lost link.
+     *  2. **Then the far end has [drainBound] to say goodbye.** Whole frames that go on coming do not extend that: they say
+     *     that the far end has not heard of the other link, and the end of this one is what tells it.
+     *  3. **After [DRAIN_LIMIT] in all** it is cut whatever goes on.
+     *
+     * A link with both goodbyes through waits in step 1 too. A close may drop what is still on its way.
      */
-    private suspend fun deliverStagedLocked(sender: PeerId, frame: ByteArray) {
-        spool.deliver(
-            Swatch(payload = frame, sender = sender, sequence = seq.incrementAndGet())
-                .dropFirst(MeshWire.TYPE_BYTES),
-        )
+    private suspend fun drainOut(link: Link) {
+        val ended = withTimeoutOrNull(DRAIN_LIMIT) {
+            if (!deliver(link, MeshWire.encodeGoodbye())) return@withTimeoutOrNull MeshDisplacement.Outcome.LinkLoss
+            link.awaitQuiet()
+            withTimeoutOrNull(drainBound) { link.farGoodbye.await() }
+            // A frame that has begun meanwhile is let through.
+            link.awaitQuiet()
+            if (link.farGoodbye.isCompleted) MeshDisplacement.Outcome.Goodbye else MeshDisplacement.Outcome.Bound
+        }
+        endDrain(link, ended ?: MeshDisplacement.Outcome.Bound)
+    }
+
+    /**
+     * [link], which another has replaced, is over: close it, or cut it at [MeshDisplacement.Outcome.Bound], where the far end may
+     * have stopped reading. The first call counts. Its reader goes on, and tells of the drain once it is through.
+     */
+    private fun endDrain(link: Link, outcome: MeshDisplacement.Outcome) {
+        val drain = lock.withLock { draining[link]?.takeIf { it.outcome == null }?.also { it.outcome = outcome } } ?: return
+        closing.launch(start = CoroutineStart.UNDISPATCHED) { end(link, cut = outcome == MeshDisplacement.Outcome.Bound) }
+        drain.job.cancel()
     }
 
     /**
@@ -1238,17 +992,17 @@ private class MeshSeam(
     private fun letGoLocked(): List<Connection> {
         // The draining links too (#2474). They are not in [links], and their read loops are about to be cancelled, so
         // nothing else would close them.
-        val held = links.values.map { it.conn } + draining.keys.map { it.conn }
+        val held = links.values.map { it.conn } + draining.filterValues { it.outcome == null }.keys.map { it.conn }
         links.clear()
-        draining.values.forEach { it.bound.cancel() }
         draining.clear()
+        arrivals.clear()
         publishClaims()
         return held
     }
 
     /** Cancels every [readLoop]. Its `finally` calls [letGo], which finds no link. */
     private fun stopReading() {
-        spool.close()
+        inbox.close()
         scope.cancel()
     }
 

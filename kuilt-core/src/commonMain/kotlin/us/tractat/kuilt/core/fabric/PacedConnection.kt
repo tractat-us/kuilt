@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core.fabric
 
+import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CancellationException
@@ -14,6 +15,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.FabricAvailability
@@ -226,12 +229,14 @@ internal class PacedConnection(
     /** Act on one frame. Returns what was wrong with it, or null. */
     private fun take(frame: PacedFrame): String? = when (frame) {
         is PacedFrame.Refused -> frame.reason
-        is PacedFrame.Piece -> pace.pieceArrived(frame.payload.size, time.now())?.toString() ?: run {
+        is PacedFrame.Piece -> pace.pieceArrived(frame.payload.size, time.now(), frame.more)?.toString() ?: run {
             room.trySend(frame)
+            lookWhetherQuiet()
             null
         }
         is PacedFrame.Report -> {
             val fault = pace.reportArrived(frame.count, time.now())
+            lookWhetherQuiet()
             writerWake.trySend(Unit)
             tickerWake.trySend(Unit)
             fault?.toString()
@@ -251,6 +256,9 @@ internal class PacedConnection(
         pace.pieceCounted(time.now())
         remindToReport()
         writerWake.trySend(Unit)
+        lookWhetherQuiet()
+        // On a link that is being replaced it may now be the far end's turn to go on.
+        if (quiet.value != null) tickerWake.trySend(Unit)
     }
 
     /** Wake the writer when the report that is now owed falls due. One timer at a time. */
@@ -314,6 +322,7 @@ internal class PacedConnection(
             refusal != null -> lose(LinkLoss.SendFailed(refusal))
             to == outgoing.frame.size -> {
                 lock.withLock { outbox.remove(outgoing) }
+                lookWhetherQuiet()
                 outgoing.done.complete(Unit)
             }
         }
@@ -331,7 +340,31 @@ internal class PacedConnection(
             refusal
         } finally {
             pace.handedOver(time.now())
+            lookWhetherQuiet()
         }
+    }
+
+    // ── a link that is being replaced ──────────────────────────────────────
+
+    /** Null until [awaitQuiet] is first called. What it holds is written under [lock]. */
+    private val quiet = atomic<MutableStateFlow<Boolean>?>(null)
+
+    /**
+     * Suspends until nothing is under way on this link, which another has replaced ([LinkPace.isQuiet]). It also returns once
+     * nothing more can be sent here and what had arrived is read.
+     *
+     * From the first call on, a far end that stops in the middle of a frame is let go like one that stops reading.
+     */
+    suspend fun awaitQuiet() {
+        val said = lock.withLock { quiet.value ?: MutableStateFlow(false).also { quiet.value = it; pace.retire(time.now()) } }
+        lookWhetherQuiet()
+        tickerWake.trySend(Unit)
+        said.first { it }
+    }
+
+    private fun lookWhetherQuiet() {
+        val said = quiet.value ?: return
+        lock.withLock { said.value = outbox.isEmpty() && pace.isQuiet() }
     }
 
     // ── the clock, and the end ─────────────────────────────────────────────
@@ -386,6 +419,7 @@ internal class PacedConnection(
             outbox.toList().also { outbox.clear() }
         }
         waiting.forEach { it.done.completeExceptionally(why) }
+        lookWhetherQuiet()
         writerWake.trySend(Unit)
         tickerWake.trySend(Unit)
     }

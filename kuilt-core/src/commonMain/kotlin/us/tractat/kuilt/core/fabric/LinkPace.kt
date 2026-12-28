@@ -74,6 +74,9 @@ internal sealed interface StallClock {
  * began again, a path that comes and goes would keep a dead link for ever. A clock of its own times each outage, in the
  * same slices and on an idle link too, up to [pathBound].
  *
+ * **A link that is being replaced** ([retire]) also has the clock run while the far end is in the middle of a frame and all
+ * that has arrived of it is counted: then it is the far end's turn. On any other link nobody waits for the rest.
+ *
  * Safe to call from several threads. One writer hands things to the transport, one at a time.
  *
  * @param farWindow what the far end said it has room for.
@@ -123,6 +126,10 @@ internal class LinkPace(
     private var elapsed = ZERO
     private var bought = 0L
     private var spared = false
+
+    // The end of a link that is being replaced.
+    private var retired = false
+    private var insideTheirFrame = false
 
     // The path.
     private var pathOut = false
@@ -180,8 +187,8 @@ internal class LinkPace(
         null
     }
 
-    /** A piece came off the link, into the room this end keeps for it. A fault ends the link. */
-    fun pieceArrived(payloadBytes: Int, now: Duration): PaceFault? = lock.withLock {
+    /** A piece came off the link, into the room this end keeps for it. [more] of its frame is to come. A fault ends the link. */
+    fun pieceArrived(payloadBytes: Int, now: Duration, more: Boolean = false): PaceFault? = lock.withLock {
         passTo(now)
         val weight = pieceWeight(payloadBytes)
         if (uncountedWeight + weight > ownWindow.bytes) {
@@ -189,6 +196,7 @@ internal class LinkPace(
         }
         uncounted.addLast(weight)
         uncountedWeight += weight
+        insideTheirFrame = more
         if (isCounting()) buyTime(weight)
         null
     }
@@ -202,6 +210,11 @@ internal class LinkPace(
         uncountedWeight -= weight
         untoldWeight += weight
         took++
+        // From here on it is the far end's turn to go on with its frame.
+        if (awaitsTheirPiece() && !awaitsTheirReport()) {
+            passTo(now)
+            restart()
+        }
         if (owedSince == null) owedSince = now
         if (countedSinceReport == null) countedSinceReport = now
     }
@@ -223,10 +236,24 @@ internal class LinkPace(
     fun noMoreReports(now: Duration): Unit = lock.withLock {
         passTo(now)
         over = true
+        insideTheirFrame = false
         reported = offered
         unreported.clear()
         unreportedWeight = 0
     }
+
+    /** The link is being replaced. Nothing but what is under way is still to come on it. */
+    fun retire(now: Duration): Unit = lock.withLock {
+        passTo(now)
+        if (!isCounting()) restart()
+        retired = true
+    }
+
+    /**
+     * Whether nothing is under way. The far end has reported all that was offered and is not in the middle of a frame, and
+     * all that it sent is counted here. Until then it may have more to send and no room for it.
+     */
+    fun isQuiet(): Boolean = lock.withLock { !awaitsTheirReport() && !insideTheirFrame && uncounted.isEmpty() }
 
     /** The path under the link is [out], or it is back. Saying the same twice changes nothing. */
     fun path(out: Boolean, now: Duration): Unit = lock.withLock {
@@ -248,7 +275,11 @@ internal class LinkPace(
         }
     }
 
-    private fun isCounting(): Boolean = handOver != null || offered > reported
+    private fun isCounting(): Boolean = awaitsTheirReport() || awaitsTheirPiece()
+
+    private fun awaitsTheirReport(): Boolean = handOver != null || offered > reported
+
+    private fun awaitsTheirPiece(): Boolean = retired && insideTheirFrame && uncounted.isEmpty()
 
     private fun begin(what: HandOver, now: Duration) {
         check(handOver == null) { "$handOver is still being handed over" }
