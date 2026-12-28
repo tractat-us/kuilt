@@ -2,12 +2,15 @@ package us.tractat.kuilt.core
 
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlin.time.Duration
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.FeatureSupport
@@ -513,12 +516,25 @@ public class RoomHubSeam internal constructor(
         return true
     }
 
+    /**
+     * Send to every member at once. One that has stopped reading keeps this call waiting, and no other member (#4572).
+     */
     override suspend fun broadcast(payload: ByteArray) {
         checkOpen()
         val targets = lock.withLock { registered.toList() }
-        targets.forEach { (peer, sender) ->
-            // Best-effort: the caller is not told of a spoke that did not take it.
-            runCatchingCancellable { sender.send(payload) }.onFailure { letGoIfLost(peer, sender) }
+        coroutineScope {
+            for ((peer, sender) in targets) {
+                // Undispatched, so each link's place in its queue is taken here, in the order of the calls.
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        sender.send(payload)
+                    } catch (_: Exception) {
+                        // Best-effort: the caller is not told of a spoke that did not take it.
+                        currentCoroutineContext().ensureActive()
+                        letGoIfLost(peer, sender)
+                    }
+                }
+            }
         }
     }
 
