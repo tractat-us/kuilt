@@ -5,8 +5,9 @@ each message a little late, but it takes every one. It should stay in the room. 
 frozen takes nothing, and the others should carry on without it after a few seconds. This page says how
 a link tells the two apart (#4546).
 
-> **Status: accepted 2026-12-26, partly built.** `LinkPace` and `PacedConnection` are in `:kuilt-core`, and
-> no fabric uses them yet. Only a seam of two over a greeted link does ([`link-layer.md`](link-layer.md)), and only in tests. So what a person sees is still what *Current design* describes.
+> **Status: accepted 2026-12-26, partly built.** Every mesh link runs on `PacedConnection`, over TCP and WebSocket,
+> so there a slow reader stays and a stopped one goes ([`link-layer.md`](link-layer.md)). On `:kuilt-nw`, and between two
+> peers, a person still sees what *Current design* describes.
 > *Future* is the design to build from. It was accepted, then checked against the code, which found three
 > places where it did not hold, and the answers to those were ruled the same day. All of it is under
 > *Settled*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
@@ -43,9 +44,11 @@ These are the accepted design's. None has an enforcer yet: each names the one it
 
 ## Current design
 
-**A sender judges a link by its own buffer.** `MeshSeam` lets a link go when one `Connection.send` has not
-returned for `stallBound`, 10 s, and longer for a frame over 64 KiB (#4402, #4510). `NwSeam` does the same
-with each hand-over of up to 64 KiB (#4368, #4456). [`nw-send.md`](nw-send.md) has the rest of that design.
+**On a mesh link, what the far end reports decides.** Step 2b is built, and `MeshSeam` has no clock of its own.
+
+**Elsewhere a sender judges a link by its own buffer.** `NwSeam` lets a link go when the transport has not taken one
+hand-over of up to 64 KiB in 10 s (#4368, #4456). [`nw-send.md`](nw-send.md) has the rest of that design. A mesh did the same
+with each `Connection.send` before (#4402, #4510).
 
 **The buffer says too little.** A send returns when the sender's own transport has room. The far end frees
 room as its app reads, but it tells the sender in large steps, not frame by frame. Until the next step the
@@ -57,7 +60,7 @@ symptom.
 **So the rule cuts a slow reader, and still cannot be dropped.** Before it, one peer that stopped reading
 held up every broadcast for ever.
 
-**`LinkSeam`, `:kuilt-webrtc` and `:kuilt-nearby` have no rule at all** (#4526). Over WebSocket a send never
+**`LinkSeam`, `:kuilt-webrtc` and `:kuilt-nearby` have no rule at all** (#4526). Between two peers over WebSocket a send never
 waits, so frames for a stopped peer pile up in memory until a ping ends the session (#4509).
 
 ## Future
@@ -372,9 +375,8 @@ so today too, with the hello. Read in `MeshSeam`, and not run:
   fails. Both then join again. That is what a second link that wins and then dies costs today, and this
   design does not make it cheaper.
 
-**A mesh built from several links takes each one as it opens.** `buildMesh` decides on its links one
-after another, and today builds the seam when all are decided. Now it builds the seam first, with no
-links, and takes each link by the steps above. `meshSeam` returns when every link has been taken or has
+**A mesh built from several links takes each one as it opens.** `buildMesh` builds the seam first, with no
+links, greets them all at once, and takes each link by the steps above. `meshSeam` returns when every link has been taken or has
 failed. If it waited for every far `Open` before reading any link, one far end that was slow to open
 would cost another its place: that other would have listed this end, sent to it, and had nothing counted.
 
@@ -411,7 +413,8 @@ the start, in one loop. So no link there is listed or chosen before the far end 
 was read from `NwSeam`'s KDoc and not traced.
 
 **None of this has a model.** The model has one link. [`nw-link-loss`](../superpowers/formal/nw-link-loss/README.md)
-has two, but for `:kuilt-nw`, which lacks this state. So step 2b writes these tests, on virtual time:
+has two, but for `:kuilt-nw`, which lacks this state. So step 2b has these tests, on virtual time, in `MeshLinkGreetingTest` and `MeshSeamStallTest`. The last one waits for what is
+not built:
 
 - a second link that wins the choice and never opens: broadcasts go on over the first link, the peer
   stays listed, and the second link is closed at the limit. Taking a link at its hello must turn it red;
@@ -435,13 +438,10 @@ link closes. Pacing changes two things about that.
   part-way through a frame, and it needs reports to finish. Without them it waits for a window that never
   opens, and lets a healthy link go (`piecesByeEnds goodbye`, `bigGoodbye`). So a goodbye means "no more
   data from this end", and after it an end still reads, counts and reports until the link closes.
-- **A link closes when both goodbyes are through, not on the first one read.** `MeshSeam.endDrain` closes
-  the losing link as soon as it reads the far end's goodbye. Its KDoc records what that can lose: bytes of
-  our own that a transport took and had not sent. Today that is little, since our last frames are usually
-  with the transport already. With a window they may still be waiting for it, with our goodbye behind
-  them, so the same close would lose whole frames (`piecesCloseOnBye goodbye`). So on reading the far
-  goodbye, `endDrain` first waits until our own goodbye has gone to the transport. `drainBound`, which
-  already runs, limits that wait. What is left to lose is what it was before. `:kuilt-nw` closes this way
+- **A link closes when both goodbyes are through, not on the first one read.** Built. With a window our
+  last frames may still be waiting for the transport, with our goodbye behind them, so a close on the far goodbye would
+  lose whole frames (`piecesCloseOnBye goodbye`). So on reading it, `MeshSeam` first waits until our own goodbye
+  has gone to the transport. `drainBound` limits that wait. What is left to lose is what it was before. `:kuilt-nw` closes this way
   already.
 
 An earlier draft of this page said that a mesh link has no goodbye. It has: `MeshFrameType.Goodbye`.
@@ -505,7 +505,7 @@ What the link says it sends (`LinkTraits.sends`) does not change for a caller: a
 come and its `Data` has not.
 
 **A mesh has kuilt at both ends, and moves with `ProtocolVersion`.** Old and new builds do not mix. The
-mesh's hello carries `MESH_WIRE_VERSION`, which goes from 1 to 2. So each refuses the other at the hello,
+first frame of an older build is no `Hello`, and each refuses the other there,
 and neither lists the other in `peers`: a join times out, as between protocols 20 and 21.
 
 **A TCP link between two peers keeps wire version 1**. [`docs/tcp-wire.md`](../tcp-wire.md)
@@ -668,7 +668,8 @@ for ever.
 > **Changed 2026-12-27 (#4572):** [`link-layer.md`](link-layer.md) keeps this page's rule, numbers and tests. It replaces steps
 > 2b to 5 below, the version byte in `Open`, and the first item under *Open*. Do not build those from this page.
 
-Each step is one PR. Today `ProtocolVersion` is 22, `MESH_WIRE_VERSION` is 1 and `NW_WIRE_VERSION` is 2.
+Each step is one PR. Steps 1 to 2b are built, 2b with `ProtocolVersion` 23 and without a `MESH_WIRE_VERSION`: a mesh link has
+the shared greeting. `aMemberThatReadsSlowlyIsKept` is one test of the mesh in `:kuilt-core`, and no case of the suite yet.
 
 | Step | What | Wire |
 |---|---|---|

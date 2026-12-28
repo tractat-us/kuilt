@@ -1,14 +1,33 @@
 package us.tractat.kuilt.websocket
 
+import io.ktor.utils.io.InternalAPI
 import io.ktor.websocket.CloseReason
+import io.ktor.websocket.DefaultWebSocketSession
+import io.ktor.websocket.Frame
+import io.ktor.websocket.WebSocketExtension
+import io.ktor.websocket.WebSocketSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
+import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.coroutines.CoroutineContext
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -112,6 +131,47 @@ class HubRefusalTest {
             { assertSame(other, dialFailure(other, code = null, sentGraph = true)) },
             { assertSame(other, dialFailure(other, code = 4403, sentGraph = false), "a device dial reads no refusal") },
         )
+    }
+
+    /**
+     * The hub refuses while Ktor's writer still has the persona's graph in hand, as on a slow uplink. Ktor then ends
+     * `incoming` first and settles the code only once the writer gets on. The greeting cuts the link at that end.
+     */
+    @OptIn(InternalAPI::class) // Ktor's own session, started as its client engines start it
+    @Test
+    fun aRefusalIsReadThoughTheGreetingCutsTheLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val raw = RawSession(coroutineContext.minusKey(Job))
+        val session = DefaultWebSocketSession(raw)
+        session.start(emptyList())
+        val dialling = async {
+            runCatchingCancellable {
+                session.meshWithHub(byteArrayOf(1), LinkMemory(PeerId("a")), StandardTestDispatcher(testScheduler), Random(1), DeliveryPolicy.Reliable)
+            }
+        }
+        runCurrent()
+        raw.incoming.send(Frame.Close(CloseReason(HubCloseCode.PersonaUnproven.code, "")))
+        runCurrent()
+        val settledEarly = session.closeReason.isCompleted
+        backgroundScope.launch { for (written in raw.outgoing) Unit }
+        val failure = dialling.await().exceptionOrNull()
+        assertAll(
+            { assertFalse(settledEarly, "rig: Ktor cannot know the code while its writer is stuck") },
+            { assertEquals(HubCloseCode.PersonaUnproven, assertIs<HubLinkRefusedException>(failure).code) },
+        )
+    }
+
+    /** What is under Ktor's own session: a wire whose writes wait until the test reads them. */
+    private class RawSession(context: CoroutineContext) : WebSocketSession {
+        override val coroutineContext: CoroutineContext = context + Job()
+        override val incoming = Channel<Frame>(Channel.UNLIMITED)
+        override val outgoing = Channel<Frame>(Channel.RENDEZVOUS)
+        override val extensions: List<WebSocketExtension<*>> = emptyList()
+        override var masking = false
+        override var maxFrameSize = Long.MAX_VALUE
+        override suspend fun flush() = Unit
+
+        @Deprecated("Use cancel() instead.", level = DeprecationLevel.ERROR)
+        override fun terminate() = Unit
     }
 
     private companion object {

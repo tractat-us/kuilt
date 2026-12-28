@@ -1,11 +1,9 @@
 package us.tractat.kuilt.core.fabric
 
 /*
- * Byte-order primitives shared by this package's wire codecs ([MeshHello], [Hello]).
+ * Byte-order primitives shared by this package's wire codecs ([Hello], `Open`).
  *
- * Only the primitives are shared, never a header layout or a version constant: the mesh preamble
- * and the 2-peer [Hello] are independent wires that happen to share a shape today, and coupling
- * their layouts would mean a change to one silently re-versions the other.
+ * Only the primitives are shared, never a layout or a version constant.
  */
 
 /** Write [value] as a 4-byte big-endian integer into [this] at [offset]. */

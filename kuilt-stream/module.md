@@ -24,7 +24,7 @@ no message boundaries. `:kuilt-stream` closes that gap.
 
 The resulting `Connection` is **cold and single-collection**: its `incoming` may be
 collected only once. Hand it straight to `:kuilt-core`'s `handshaking` (2-peer)
-or `meshSeam` (N-peer) — both wrap the connection so the preamble read and the read
+or `meshSeam` (N-peer) — both wrap the connection so the greeting and the read
 loop share that single collection. No hot-reader pump is needed.
 
 `:kuilt-tcp` is the reference consumer: `tcpConnection` wires a Ktor socket's channels

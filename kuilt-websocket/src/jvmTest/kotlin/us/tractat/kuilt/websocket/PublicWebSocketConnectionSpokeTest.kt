@@ -13,6 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 
 /**
@@ -40,12 +41,12 @@ class PublicWebSocketConnectionSpokeTest {
 
             coroutineScope {
                 val hubMeshDeferred = async {
-                    hubMesh(hubId, emptyList(), dispatcher).also { hub ->
+                    hubMesh(LinkMemory(hubId), emptyList(), dispatcher).also { hub ->
                         hub.addLink(source.accept())
                     }
                 }
                 client.webSocket("/hub") {
-                    val clientSeam = hubMesh(clientId, listOf(WebSocketConnection(this)), dispatcher)
+                    val clientSeam = hubMesh(LinkMemory(clientId), listOf(WebSocketConnection(this)), dispatcher)
                     val hub = hubMeshDeferred.await()
 
                     withTimeout(5_000) {

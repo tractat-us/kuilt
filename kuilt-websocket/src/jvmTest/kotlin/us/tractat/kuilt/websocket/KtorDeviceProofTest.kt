@@ -32,6 +32,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.DeviceKeyStore
@@ -88,7 +89,7 @@ class KtorDeviceProofTest {
             )
             application.routing { deviceProofNonce(server.gate) }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
-            val hub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L))
+            val hub = hubMesh(LinkMemory(HUB_ID), emptyList(), dispatcher, Random(1L))
             val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             scope.launch { hub.addLink(source.accept()) }
             val dialer = dialerFor(device, server, client)
@@ -687,7 +688,7 @@ class KtorDeviceProofTest {
         )
 
     /**
-     * Dials [url] in the background, where no hub answers its `MeshHello`, and answers the principal
+     * Dials [url] in the background, where no hub answers its Hello, and answers the principal
      * the accepted link carries: the extractor has run by the time [KtorConnectionSource.accept] returns.
      */
     private suspend fun acceptOne(scope: CoroutineScope, source: KtorConnectionSource, loom: KtorMeshClientLoom, url: String): Principal? {

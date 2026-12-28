@@ -16,4 +16,5 @@ Rows pair `;`-separated groups in order.
 |`collectLatest`, `mapLatest` before `pumpIn`, work the next item should cancel|`Flow.pumpLatestIn`|`fabrics.md#when-the-next-item-should-cancel-the-last-ones-work`|
 |a `MutableStateFlow<SeamState>` or a `closed` flag|`SeamStateGate`|`fabrics.md#a-seams-terminal-state`|
 |a `MutableStateFlow<Set<PeerId>>` for a seam's `peers`; a closed seam that still lists peers|`RosterGate` + `EmptyRoster`|`fabrics.md#who-a-seam-can-reach`|
+|a new `LinkMemory` for each dial, a hub that keeps the dead link and drops the new one|one `LinkMemory` per own id, kept by the loom (`LinkMemories`)|`fabrics.md#a-peer-that-comes-back`|
 |bytes outliving the process, an `fsync`-rename dance; wiping a browser store; which kuilt wrote them|`DurableStore` + `StoreKey` (`InMemoryDurableStore`, one per platform); `IndexedDbDurableStore.clear`, `.drop`; `KuiltVersion.VERSION` (`:kuilt-base`)|`fabrics.md#durable-storage`|

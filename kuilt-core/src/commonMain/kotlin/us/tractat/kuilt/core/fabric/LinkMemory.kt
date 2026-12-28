@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.PeerId
  * An app makes one and passes it on. It cannot set the numbers. It is safe to use from several sessions at once.
  *
  * @property selfId the peer id whose links these are.
+ * @sample us.tractat.kuilt.core.fabric.sampleLinkMemory
  */
 public class LinkMemory(public val selfId: PeerId) {
     private val lock = reentrantLock()
@@ -38,8 +39,8 @@ public class LinkMemory(public val selfId: PeerId) {
     /** The highest [drops] that [peer] has told [selfId], or 0. */
     internal fun heardFrom(peer: PeerId): Long = lock.withLock { highest[peer] ?: 0 }
 
-    /** A session has let a peer go, and with it every link they had. */
-    internal fun dropped() = lock.withLock { count = afterOneMore(count) }
+    /** A session has let a peer go, and with it every link they had. Returns [drops] with this one in it. */
+    internal fun dropped(): Long = lock.withLock { afterOneMore(count).also { count = it } }
 
     /**
      * [peer] said [theirs] on a new link. If it once heard more from [selfId] than the count says, then this memory is
@@ -79,7 +80,7 @@ public class LinkMemories {
 }
 
 /** The last [cap] entries written. Not thread-safe. */
-private class Recent<K, V>(private val cap: Int) {
+internal class Recent<K, V>(private val cap: Int) {
     private val entries = LinkedHashMap<K, V>()
 
     operator fun get(key: K): V? = entries[key]

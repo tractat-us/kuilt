@@ -68,7 +68,9 @@ import kotlin.test.assertTrue
  * | 3 | rows 1 **and** 2 together | rig | **both RED** — the drain property still reds, same `[[11,1]]` |
  * | 4 | `buildMesh` closes its losers instead of handing them over (the pre-#2485 line) | real | **RED — [aLinkDisplacedAtConstructionIsDrainedToo]**, delivering `[[11,1]]` and reporting **no** `Drained` at all |
  * | 5 | `init` registers the drains but does not arm the ordering hold | real | **RED — [aLinkDisplacedAtConstructionIsDrainedToo]**, delivering `[[10,1],[11,1],[10,2]]` — `AFTER_SWAP` in the middle |
- * | 6 | construction reports [MeshDisplacement.Arm.Replace] instead of `Keep` | real | **RED — [aLinkDisplacedAtConstructionIsDrainedToo]** |
+ *
+ * Rows 4 and 5 were measured while construction had a path of its own. It takes its links as `addLink` does since #4572, so
+ * today both are row 1 and the hold that `startDrain` arms.
  *
  * **Row 5 is why the `framesDrained` row is not the whole receipt, and vice versa.** Under row 5 the
  * drain still runs and still saves both frames, so the `Drained(…, framesDrained = 2)` assertion stays
@@ -140,7 +142,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
      */
     @Test
     fun aDisplacedLinksTailSurvivesAnAbruptClose(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val mesh = hubMesh(SELF, emptyList(), StandardTestDispatcher(testScheduler), Random(0))
+        val mesh = hubMesh(LinkMemory(SELF), emptyList(), StandardTestDispatcher(testScheduler), Random(0))
 
         val received = mutableListOf<Swatch>()
         backgroundScope.launch { mesh.incoming.collect { received += it } }
@@ -156,11 +158,11 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
             "precondition: the peer must be in the roster over BOTH links, or nothing was ever displaced",
         )
 
-        first.send(MeshWire.encodeData(TAIL_1))
-        second.send(MeshWire.encodeData(AFTER_SWAP))
+        first.send(meshData(TAIL_1))
+        second.send(meshData(AFTER_SWAP))
         runCurrent()
-        first.send(MeshWire.encodeData(TAIL_2))
-        first.send(MeshWire.encodeGoodbye())
+        first.send(meshData(TAIL_2))
+        first.send(meshGoodbye())
         runCurrent()
 
         assertAll(
@@ -193,9 +195,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
      * got a read loop, so its whole tail went on the floor, and this is the arm the drain did not cover.
      *
      * The window is real and is set up as such: [TAIL_1] is written by the far end **before construction
-     * returns**, i.e. while the remote has already deduped and this seam does not yet exist. That is the
-     * residual precisely — no peer is published locally at construction, so what is lost is the REMOTE's
-     * window, not ours.
+     * returns**, i.e. while the remote has already deduped and nobody holds this seam yet.
      *
      * Ordering is pinned the same way as [aDisplacedLinksTailSurvivesAnAbruptClose]: [AFTER_SWAP] is
      * handed to the surviving link between the loser's two tail frames, so a seam that drains without
@@ -212,19 +212,19 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         // when the mesh writes its own preamble — a handshake is a crossing pair.
         val loserReplied = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             loserFar.incoming.first()
-            loserFar.send(MeshWire.encodeHello(PEER, HIGH_NONCE))
+            loserFar.greetMesh(PEER, HIGH_NONCE)
             // THE WINDOW: written before `hubMesh` returns, so this frame is in flight before the seam
             // that must not throw it away has been constructed.
-            loserFar.send(MeshWire.encodeData(TAIL_1))
+            loserFar.send(meshData(TAIL_1))
         }
         val winnerReplied = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             winnerFar.incoming.first()
-            winnerFar.send(MeshWire.encodeHello(PEER, LOW_NONCE))
+            winnerFar.greetMesh(PEER, LOW_NONCE)
         }
 
         val displacements = mutableListOf<MeshDisplacement>()
         val mesh = async {
-            hubMesh(SELF, listOf(loserEnd, winnerEnd), dispatcher, Random(0), onDisplacement = { displacements += it })
+            hubMesh(LinkMemory(SELF), listOf(loserEnd, winnerEnd), dispatcher, Random(0), onDisplacement = { displacements += it })
         }.await()
         check(loserReplied.isCompleted && winnerReplied.isCompleted) {
             "harness: a far end never saw the mesh's handshake preamble"
@@ -243,15 +243,15 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         mesh.sendTo(PEER, PROBE)
         runCurrent()
         assertTrue(
-            winnerInbox.any { it.contentEquals(MeshWire.encodeData(PROBE)) },
+            winnerInbox.any { it.contentEquals(meshData(PROBE)) },
             "precondition: the ALL-ZERO-nonce link must be the dedup winner, so `loserEnd` is the drained " +
                 "loser. The seam routed its send elsewhere, so this test is set up backwards",
         )
 
-        winnerFar.send(MeshWire.encodeData(AFTER_SWAP))
+        winnerFar.send(meshData(AFTER_SWAP))
         runCurrent()
-        loserFar.send(MeshWire.encodeData(TAIL_2))
-        loserFar.send(MeshWire.encodeGoodbye())
+        loserFar.send(meshData(TAIL_2))
+        loserFar.send(meshGoodbye())
         runCurrent()
 
         assertAll(
@@ -274,12 +274,12 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
                 // COUNTS what the drain saved rather than inferring it from "a drain happened": a
                 // drain-happened assertion stays true when the loser is closed unread, and
                 // `framesDrained` is the field that does not. `Goodbye` (not `Bound`) says the in-band
-                // FIN terminated it, and `Keep` that nothing was ever published locally.
+                // FIN terminated it, and `Replace` that the loser opened first and was live until the other did.
                 assertEquals(
                     listOf<MeshDisplacement>(
                         MeshDisplacement.Drained(
                             peer = PEER,
-                            arm = MeshDisplacement.Arm.Keep,
+                            arm = MeshDisplacement.Arm.Replace,
                             outcome = MeshDisplacement.Outcome.Goodbye,
                             framesDrained = 2,
                         ),
@@ -304,7 +304,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         val (meshEnd, farEnd) = newAbruptClosingConnectionPair()
         val replied = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             farEnd.incoming.first() // the mesh's own preamble
-            farEnd.send(MeshWire.encodeHello(PEER, nonce))
+            farEnd.greetMesh(PEER, nonce)
         }
         backgroundScope.launch { mesh.addLink(meshEnd) }
         testScheduler.runCurrent()
@@ -316,8 +316,8 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
         val SELF = PeerId("conformance-self")
         val PEER = PeerId("conformance-peer")
 
-        val LOW_NONCE = ByteArray(MESH_NONCE_BYTES) { 0x00 }
-        val HIGH_NONCE = ByteArray(MESH_NONCE_BYTES) { 0xFF.toByte() }
+        val LOW_NONCE = ByteArray(ReplaceableSettings.NONCE_BYTES) { 0x00 }
+        val HIGH_NONCE = ByteArray(ReplaceableSettings.NONCE_BYTES) { 0xFF.toByte() }
 
         val TAIL_1 = byteArrayOf(0x0a, 1)
         val TAIL_2 = byteArrayOf(0x0a, 2)

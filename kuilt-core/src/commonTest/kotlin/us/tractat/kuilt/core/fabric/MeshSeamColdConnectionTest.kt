@@ -23,7 +23,7 @@ import kotlin.test.assertEquals
 /**
  * [meshSeam] (and [Mesh.addLink]) must work over a *cold, single-collection* [Connection] — the
  * shape a stream fabric's `framed()` produces — without a hot-reader pump. The mesh exchanges
- * a [MeshHello] preamble (`firstFrame`) AND launches a per-link `readLoop`; that is two
+ * a greeting AND launches a per-link `readLoop`; that is two
  * collections of the same conn, so over a cold conn it hangs unless the mesh wraps each link
  * with [singleCollection].
  *
@@ -39,7 +39,7 @@ class MeshSeamColdConnectionTest {
         val remote = PeerId("B")
         val conn = ColdConnection(remoteId = remote, payload = byteArrayOf(7))
 
-        val mesh = async { hubMesh(PeerId("A"), listOf(conn), dispatcher, Random(0)) }.await()
+        val mesh = async { hubMesh(LinkMemory(PeerId("A")), listOf(conn), dispatcher, Random(0)) }.await()
 
         // The read loop and the preamble read shared ONE collection of incoming: the
         // post-preamble payload frame surfaces (a double-collect would throw "collected twice").
@@ -58,7 +58,7 @@ class MeshSeamColdConnectionTest {
         val joinConnection = ColdConnection(remoteId = joiner, payload = byteArrayOf(9))
 
         // Start with an empty mesh (no initial links), then admit the cold conn late.
-        val mesh = async { hubMesh(PeerId("A"), emptyList(), dispatcher, Random(0)) }.await()
+        val mesh = async { hubMesh(LinkMemory(PeerId("A")), emptyList(), dispatcher, Random(0)) }.await()
         async { mesh.addLink(joinConnection) }.await()
 
         val frame = mesh.incoming.first()
@@ -70,7 +70,7 @@ class MeshSeamColdConnectionTest {
     }
 
     /**
-     * Emits the remote [MeshHello] preamble (with a non-empty nonce) then one payload frame, then
+     * Emits the remote's greeting then one payload frame, then
      * stays open ([awaitCancellation]) until the read loop is cancelled by [Seam.close] — so the
      * roster is stable and the link is not torn down by an end-of-stream. Rejects a second
      * collection. Mirrors `HandshakingColdConnectionTest.ColdConnection` for the mesh wire.
@@ -78,7 +78,7 @@ class MeshSeamColdConnectionTest {
     private class ColdConnection(remoteId: PeerId, payload: ByteArray) : Connection {
         override val traits: LinkTraits = testLinkTraits()
 
-        private val frames = listOf(MeshWire.encodeHello(remoteId, meshNonce(1, 2, 3, 4)), MeshWire.encodeData(payload))
+        private val frames = meshGreeting(remoteId, meshNonce(1, 2, 3, 4)) + meshData(payload)
         private val collected = atomic(false)
         val sent = atomic(emptyList<ByteArray>())
 

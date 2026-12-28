@@ -43,6 +43,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.game.AuthoritySeating
 import us.tractat.kuilt.game.ConsensusBinding
@@ -597,7 +598,7 @@ class FederatedGamePerRoomE2ETest {
             ids.mapIndexed { i, id ->
                 async {
                     id to (hubMesh(
-                        selfId = PeerId(id.value), connections = connsFor(i),
+                        memory = LinkMemory(PeerId(id.value)), connections = connsFor(i),
                         dispatcher = dispatcher, random = Random(500L + i),
                     ) as Seam)
                 }
@@ -639,13 +640,16 @@ class FederatedGamePerRoomE2ETest {
         /** A client [Loom] wired to THIS server over one fresh in-memory connection. */
         fun clientLoom(peerId: PeerId, random: Random): Loom {
             val base = object : Loom {
+                // The loom's, so that a dial after a lost link is known to be the later one.
+                private val memory = LinkMemory(peerId)
+
                 override fun capability(): TransportCapability = testCapability()
 
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
                     return hubMesh(
-                        selfId = peerId, connections = listOf(clientConn),
+                        memory = memory, connections = listOf(clientConn),
                         dispatcher = dispatcher, random = random,
                     )
                 }

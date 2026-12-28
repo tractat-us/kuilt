@@ -29,7 +29,7 @@ import us.tractat.kuilt.core.internal.ProjectedStateFlow
  */
 public class RosterGate(
     private val selfId: PeerId,
-    private val whenEmpty: EmptyRoster,
+    internal val whenEmpty: EmptyRoster,
     others: Set<PeerId> = emptySet(),
 ) {
     /** [others] never has [selfId] in it. A torn seam has none, and nothing follows it. */
@@ -48,7 +48,10 @@ public class RosterGate(
      *
      * It may be called more than once, if another change gets in first. So it should only work out its answer.
      */
-    public fun update(change: (others: Set<PeerId>) -> Set<PeerId>): RosterUpdate {
+    public fun update(change: (others: Set<PeerId>) -> Set<PeerId>): RosterUpdate = update(whenEmpty, change)
+
+    /** [update], with another [whenEmpty] for this once: for a seam that is still being built. */
+    internal fun update(whenEmpty: EmptyRoster, change: (others: Set<PeerId>) -> Set<PeerId>): RosterUpdate {
         while (true) {
             val before = standing.value
             if (before.state is SeamState.Torn) return RosterUpdate.REFUSED

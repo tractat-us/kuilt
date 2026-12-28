@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_STALL_BOUND
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
@@ -52,7 +53,7 @@ class GossipMeshConformanceTest : MeshConformanceSuite() {
             links[i] += held
             links[j] += atJ
         }
-        val bases = links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, dispatcher, Random(i)) } }.awaitAll()
+        val bases = links.mapIndexed { i, ends -> async { peerMesh(LinkMemory(PeerId("peer-$i")), ends, dispatcher, Random(i)) } }.awaitAll()
         val seams = bases.mapIndexed { i, base ->
             val overlay = SupervisorJob().also { overlays += it }
             GossipSeam(base, Random(i), { Instant.fromEpochMilliseconds(0) }, jitter = Duration.ZERO..Duration.ZERO)
@@ -70,11 +71,10 @@ class GossipMeshConformanceTest : MeshConformanceSuite() {
     }
 
     /** The links are the mesh's below, and so is the choice between two of them. */
-    override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
-        DeadLinkRig(step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds) { favours ->
-            meshDeadLinkPair(favours, MeshReturn.ON_THE_SAME_SEAM, DEFAULT_MESH_DRAIN_BOUND, over = ::gossiping) { connectionPair() }
+    override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
+        DeadLinkRig(MeshReturn.entries.toSet(), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds) { favours, comesBack ->
+            meshDeadLinkPair(favours, comesBack, DEFAULT_MESH_DRAIN_BOUND, over = ::gossiping) { connectionPair() }
         },
-        reason = "the mesh below picks between two links by their nonces alone (#4543)",
     )
 
     private suspend fun gossiping(base: Mesh): Seam {

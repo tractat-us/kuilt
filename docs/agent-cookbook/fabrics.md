@@ -528,7 +528,7 @@ internal suspend fun samplePersonaHubDial(store: DeviceKeyStore, personas: Perso
     val proof = checkNotNull(DeviceProof.decode(wire))
     check(proof.subject == work.persona.key.id && proof.persona == work.persona.id)
     check(dial.peerId == KeyedPeerId(work.persona.key.id, "tab-1").peerId)
-    check(dial.sendsPersonaGraph) // the persona's statements go first on the link, before the MeshHello
+    check(dial.sendsPersonaGraph) // the persona's statements go first on the link, before the Hello
 
     // Dialling as the device itself is the same call: its own key, no persona, no first frame.
     actAs = ActAs.Device
@@ -588,7 +588,7 @@ internal suspend fun sampleKeyedPeerId() {
 }
 ```
 
-The check runs where every `LinkAdmission` runs: after the `MeshHello`, before the mesh's
+The check runs where every `LinkAdmission` runs: after the Hello, before the mesh's
 duplicate-link tiebreak. So a link under another key is closed before it can win that tiebreak and
 displace the live link. Under `LinkAdmission.AcceptAll` it would, by sending a nonce that sorts first.
 
@@ -856,6 +856,36 @@ assertEquals(setOf(me), roster.peers.value)
 // So a close that comes now has nothing left to do.
 assertFalse(roster.tear(CloseReason.Normal))
 ```
+
+## A peer that comes back
+
+**Intent:** dial a hub again after your link died, and be let in, while the hub still believes in the old link.
+**Primitive:** `LinkMemory` and `LinkMemories` (`:kuilt-core`), which `peerMesh`, `hubMesh` and `meshSeam` take in place of your id.
+
+A link can die at one end only. A phone sleeps, wakes, finds its socket closed and dials. The hub has heard nothing of it, so it
+now has two links to one phone and has to keep one. A nonce would decide by luck, and could favour the dead link every time.
+So each end counts how often it has let a peer go, and says the count as a link opens. The link with the higher
+counts stays.
+
+**Keep the memory where the dials are made, and not where the session is.** A client's session ends with its link, and a
+count that ended with it would start at nothing at each dial. A loom that presents several ids keeps a `LinkMemories`, which has one
+for each. Never share one between two ids: the far end sees the count, and could tell that the two belong together.
+
+<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/fabric/LinkMemorySamples.kt#HubDialer -->
+```kotlin
+internal class HubDialer(private val dial: suspend () -> Connection, private val dispatcher: CoroutineContext) {
+    // Made here, and not in [join]. A memory made for each dial has nothing to say.
+    private val memories = LinkMemories()
+
+    suspend fun join(selfId: PeerId): Mesh = peerMesh(memories.of(selfId), listOf(dial()), dispatcher)
+}
+```
+
+An app that has just started again has no count, and is back at its second dial at the latest. One that makes a new memory for
+each dial may be kept out until the hub next writes to the dead link and hears nothing for 10 seconds.
+
+This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
+of its own, and writes to the link it last heard the peer on. So a new link takes over with its first frame.
 
 ## Durable storage
 

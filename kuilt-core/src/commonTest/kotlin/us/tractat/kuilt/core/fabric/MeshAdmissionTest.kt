@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
  * [LinkAdmission] enforcement inside [Mesh.addLink] / [meshSeam] construction, and the
  * [us.tractat.kuilt.core.PrincipalRoster] the mesh maintains atomically with its link set.
  *
- * The check runs BETWEEN the `MeshHello` handshake and link publication — the only point where
+ * The check runs BETWEEN the greeting and link publication — the only point where
  * the host-verified principal (riding the connection) and the self-asserted peer id (claimed in
  * the preamble) coexist before the link can contend in dedup or receive frames.
  */
@@ -48,7 +48,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val good = PeerId("good")
-        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
+        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
 
         // A legitimate attested joiner is admitted and stays admitted.
         val (goodHubEnd, goodFarEnd) = connectionPair()
@@ -66,7 +66,7 @@ class MeshAdmissionTest {
 
         // The good link still works after the rejection: a frame to it still lands.
         val payload = byteArrayOf(4, 2)
-        val received = async { goodFarEnd.incoming.first() }
+        val received = async { goodFarEnd.nextMeshPayload() }
         mesh.sendTo(good, payload)
         val goodGotFrame = received.await()
 
@@ -76,7 +76,7 @@ class MeshAdmissionTest {
             { assertEquals(setOf(hub, good), mesh.peers.value, "rejected link absent; good link intact") },
             { assertEquals(mapOf(good to Principal("user-good")), mesh.attestedPrincipals.value) },
             { assertTrue(badRemainingFrames.isEmpty(), "the rejected connection must be closed") },
-            { assertContentEquals(payload, meshPayloadOf(goodGotFrame), "the seam keeps serving the admitted link after a rejection") },
+            { assertContentEquals(payload, goodGotFrame, "the seam keeps serving the admitted link after a rejection") },
             { assertEquals(SeamState.Woven, mesh.state.value, "one rejection must not tear down the seam") },
         )
     }
@@ -86,7 +86,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val joiner = PeerId("joiner")
-        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
+        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0), admission = LinkAdmission.RequireAttested)
 
         val (hubEnd, farEnd) = connectionPair()
         val far = launch { handshakeRemote(farEnd, joiner, nonce = meshNonce(1)) }
@@ -112,7 +112,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val victim = PeerId("victim")
-        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0), admission = binding)
+        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0), admission = binding)
 
         // The victim's legitimate, attested link.
         val (victimHubEnd, victimFarEnd) = connectionPair()
@@ -131,7 +131,7 @@ class MeshAdmissionTest {
 
         // The victim's link must be untouched: a point-to-point frame still lands on it.
         val payload = byteArrayOf(9, 8, 7)
-        val received = async { victimFarEnd.incoming.first() }
+        val received = async { victimFarEnd.nextMeshPayload() }
         mesh.sendTo(victim, payload)
         val victimGotFrame = received.await()
         val attackerFrames = attackerFarEnd.incoming.toList()
@@ -139,7 +139,7 @@ class MeshAdmissionTest {
         assertAll(
             { assertEquals(victim, rejection.remoteId) },
             { assertTrue(rejection.attested, "the attacker's link WAS attested — just to the wrong subject") },
-            { assertContentEquals(payload, meshPayloadOf(victimGotFrame), "the victim's live link must survive the spoof attempt") },
+            { assertContentEquals(payload, victimGotFrame, "the victim's live link must survive the spoof attempt") },
             { assertTrue(attackerFrames.isEmpty(), "the attacker's connection must be closed, having received nothing") },
             { assertEquals(mapOf(victim to Principal("victim")), mesh.attestedPrincipals.value) },
             { assertEquals(setOf(hub, victim), mesh.peers.value, "the spoof must not disturb the live roster") },
@@ -159,7 +159,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val victim = PeerId("victim")
-        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0))
+        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0))
 
         val (victimHubEnd, victimFarEnd) = connectionPair()
         val victimHandshake = launch { handshakeRemote(victimFarEnd, victim, nonce = meshNonce(-1)) }
@@ -173,9 +173,9 @@ class MeshAdmissionTest {
 
         // The victim's frames now land on the attacker's link — threat 2 of the design's model.
         val payload = byteArrayOf(9, 8, 7)
-        val received = async { attackerFarEnd.incoming.first() }
+        val received = async { attackerFarEnd.nextMeshPayload() }
         mesh.sendTo(victim, payload)
-        assertContentEquals(payload, meshPayloadOf(received.await()), "the spoofed link displaced the victim (dedup lottery won)")
+        assertContentEquals(payload, received.await(), "the spoofed link displaced the victim (dedup lottery won)")
     }
 
     // ── Construction-time symmetry — reject-and-continue, no sibling teardown ──
@@ -200,7 +200,7 @@ class MeshAdmissionTest {
 
         // Mixed batch: the good link is attested, the bad one is not. Construction must not throw.
         val mesh = hubMesh(
-            hub,
+            LinkMemory(hub),
             listOf(goodMine.withPrincipal(Principal("user-good")), badMine),
             dispatcher,
             Random(0),
@@ -254,10 +254,10 @@ class MeshAdmissionTest {
         val (attestedMine, attestedTheirs) = connectionPair()
         val (plainMine, plainTheirs) = connectionPair()
         val attestedHandshake = launch { handshakeRemote(attestedTheirs, victim, nonce = meshNonce(-1)) }
-        val plainHandshake = launch { handshakeRemote(plainTheirs, victim, nonce = ByteArray(MESH_NONCE_BYTES)) }
+        val plainHandshake = launch { handshakeRemote(plainTheirs, victim, nonce = ByteArray(ReplaceableSettings.NONCE_BYTES)) }
 
         val mesh = hubMesh(
-            hub,
+            LinkMemory(hub),
             listOf(attestedMine.withPrincipal(Principal("victim")), plainMine),
             dispatcher,
             Random(0),
@@ -269,13 +269,13 @@ class MeshAdmissionTest {
         // peer lands on IT, not on the attested link. Without this the roster assertion below would
         // pass just as well on a run where the attested link survived and nothing was ever displaced.
         val payload = byteArrayOf(5, 5, 5)
-        val received = async { plainTheirs.incoming.first() }
+        val received = async { plainTheirs.nextMeshPayload() }
         mesh.sendTo(victim, payload)
         val plainGot = received.await()
 
         assertAll(
             { assertEquals(setOf(hub, victim), mesh.peers.value) },
-            { assertContentEquals(payload, meshPayloadOf(plainGot), "rig: the unattested duplicate won dedup and owns the peer id") },
+            { assertContentEquals(payload, plainGot, "rig: the unattested duplicate won dedup and owns the peer id") },
             {
                 assertTrue(
                     mesh.attestedPrincipals.value.isEmpty(),
@@ -300,7 +300,7 @@ class MeshAdmissionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = PeerId("hub")
         val good = PeerId("good")
-        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0))
+        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0))
 
         // A legitimate peer first, so we can prove the self-dial leaves it undisturbed.
         val (goodHubEnd, goodFarEnd) = connectionPair()
@@ -318,7 +318,7 @@ class MeshAdmissionTest {
 
         // The good link still works after the self-dial.
         val payload = byteArrayOf(4, 2)
-        val received = async { goodFarEnd.incoming.first() }
+        val received = async { goodFarEnd.nextMeshPayload() }
         mesh.sendTo(good, payload)
         val goodGotFrame = received.await()
 
@@ -326,7 +326,7 @@ class MeshAdmissionTest {
             { assertEquals(setOf(hub, good), mesh.peers.value, "self must not join the roster") },
             { assertFalse(hub in mesh.attestedPrincipals.value, "self must not land in the roster") },
             { assertTrue(selfRemainingFrames.isEmpty(), "the self-connection must be closed") },
-            { assertContentEquals(payload, meshPayloadOf(goodGotFrame), "the seam keeps serving after a self-dial") },
+            { assertContentEquals(payload, goodGotFrame, "the seam keeps serving after a self-dial") },
             { assertEquals(SeamState.Woven, mesh.state.value, "a self-dial must not tear the seam") },
         )
     }
@@ -341,7 +341,7 @@ class MeshAdmissionTest {
     fun peerMeshSelfDialDoesNotSpuriouslyTearViaDrain() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val self = PeerId("self")
-        val mesh = peerMesh(self, emptyList(), dispatcher, Random(0))
+        val mesh = peerMesh(LinkMemory(self), emptyList(), dispatcher, Random(0))
 
         val (selfHubEnd, selfFarEnd) = connectionPair()
         val selfHandshake = launch { handshakeRemote(selfFarEnd, self, nonce = meshNonce(1)) }
@@ -373,7 +373,7 @@ class MeshAdmissionTest {
         val (aliceHubEnd, aliceFarEnd) = connectionPair()
         val aliceHandshake = launch { handshakeRemote(aliceFarEnd, alice, nonce = meshNonce(1)) }
         val mesh = hubMesh(
-            hub,
+            LinkMemory(hub),
             listOf(aliceHubEnd.withPrincipal(Principal("user-alice"))),
             dispatcher,
             Random(0),
@@ -407,7 +407,7 @@ class MeshAdmissionTest {
         val alice = PeerId("alice")
         val (aliceHubEnd, aliceFarEnd) = connectionPair()
         val aliceHandshake = launch { handshakeRemote(aliceFarEnd, alice, nonce = meshNonce(1)) }
-        val mesh = hubMesh(hub, emptyList(), dispatcher, Random(0))
+        val mesh = hubMesh(LinkMemory(hub), emptyList(), dispatcher, Random(0))
         val add = launch { mesh.addLink(aliceHubEnd.withPrincipal(Principal("user-alice"))) }
         aliceHandshake.join()
         add.join()
@@ -419,7 +419,7 @@ class MeshAdmissionTest {
 
     /** Drive the far end of a [connectionPair] through the mesh handshake for [remoteId]. */
     private suspend fun handshakeRemote(theirs: Connection, remoteId: PeerId, nonce: ByteArray) {
-        theirs.incoming.first() // the mesh's own MeshHello preamble
-        theirs.send(MeshWire.encodeHello(remoteId, nonce))
+        theirs.incoming.first() // the mesh's own greeting
+        theirs.greetMesh(remoteId, nonce)
     }
 }

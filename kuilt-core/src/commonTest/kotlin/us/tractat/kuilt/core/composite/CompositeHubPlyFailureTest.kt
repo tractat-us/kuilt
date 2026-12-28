@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -114,11 +115,11 @@ class CompositeHubPlyFailureTest {
         val server = MuxServerLoom(source, backgroundScope, PeerId("host-hub"), RoomAuthorizer.AllowAll, dispatcher = dispatcher, random = Random(1))
 
         val hosting = async {
-            composite("host", dispatcher, server.host(Pattern(ROOM)), peerMesh(PeerId("host-mesh"), listOf(meshLink), dispatcher, Random(2)))
+            composite("host", dispatcher, server.host(Pattern(ROOM)), peerMesh(LinkMemory(PeerId("host-mesh")), listOf(meshLink), dispatcher, Random(2)))
         }
         val joining = async {
-            val spoke = hubMesh(PeerId("joiner-hub"), listOf(spokeEnd), dispatcher, Random(3))
-            composite("joiner", dispatcher, room(spoke, backgroundScope), peerMesh(PeerId("joiner-mesh"), listOf(joinerEnd), dispatcher, Random(4)))
+            val spoke = hubMesh(LinkMemory(PeerId("joiner-hub")), listOf(spokeEnd), dispatcher, Random(3))
+            composite("joiner", dispatcher, room(spoke, backgroundScope), peerMesh(LinkMemory(PeerId("joiner-mesh")), listOf(joinerEnd), dispatcher, Random(4)))
         }
         val host = hosting.await()
         val joiner = joining.await()

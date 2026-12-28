@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -106,7 +107,7 @@ class ReturnIsAutomaticSampleTest {
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverEnd, clientEnd) = connectionPair()
                     source.offer(serverEnd)
-                    return hubMesh(id, listOf(clientEnd), dispatcher, Random(seed++))
+                    return hubMesh(LinkMemory(id), listOf(clientEnd), dispatcher, Random(seed++))
                 }
             }
             val loom = MuxClientLoom(base, Rendezvous.New(Pattern("base")), scope) { SESSION }

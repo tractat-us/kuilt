@@ -14,9 +14,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.awaitCancellation
 import us.tractat.kuilt.core.fabric.CloseCountingConnection
+import us.tractat.kuilt.core.fabric.meshData
+import us.tractat.kuilt.core.fabric.greetMesh
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
-import us.tractat.kuilt.core.fabric.MeshWire
 import us.tractat.kuilt.core.fabric.meshNonce
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -54,7 +55,7 @@ class MuxAdmissionOwnershipTest {
             RoomAuthorizer.AllowAll, delegate, Random(7),
         )
         loom = server
-        remote.send(MeshWire.encodeHello(PeerId("client"), meshNonce(1)))
+        remote.greetMesh(PeerId("client"), meshNonce(1))
         runCurrent()
         try {
             assertAll(
@@ -82,11 +83,11 @@ class MuxAdmissionOwnershipTest {
         val room = server.host(Pattern("room"))
         val received = mutableListOf<Swatch>()
         backgroundScope.launch { room.incoming.collect { received += it } }
-        remote.send(MeshWire.encodeHello(PeerId("client"), meshNonce(1)))
+        remote.greetMesh(PeerId("client"), meshNonce(1))
         runCurrent()
         assertEquals(setOf(PeerId("client")), server.connectedPeers.value, "rig: registration finished")
         server.backgroundJobsForTest.first().cancel()
-        remote.send(MeshWire.encodeData(NamedFrame.encode("room".encodeToByteArray(), byteArrayOf(7))))
+        remote.send(meshData(NamedFrame.encode("room".encodeToByteArray(), byteArrayOf(7))))
         runCurrent()
         try {
             assertAll(
@@ -133,7 +134,7 @@ class MuxAdmissionOwnershipTest {
             InMemoryConnectionSource().also { it.offer(conn) }, backgroundScope, PeerId("server"),
             RoomAuthorizer.AllowAll, dispatcher, Random(7),
         )
-        remote.send(MeshWire.encodeHello(PeerId("client"), meshNonce(1)))
+        remote.greetMesh(PeerId("client"), meshNonce(1))
         runCurrent()
         try {
             assertAll(
@@ -141,7 +142,7 @@ class MuxAdmissionOwnershipTest {
                 { assertTrue(loom.connectedPeers.value.isEmpty(), "the temporary seam was never registered") },
                 { assertEquals(1, conn.closeCalls, "cancelled registration must close the temporary seam") },
                 { assertTrue(conn.collectionEnded.isCompleted, "closing the temporary seam stops its wrapper pump") },
-                { assertTrue(pumpParents.all { !it.isActive }, "no temporary mesh scope may survive") },
+                { assertTrue(pumpParents.all { scope -> scope.children.none { it.isActive } }, "nothing of the temporary mesh may still run") },
             )
         } finally {
             loom.close()
@@ -151,7 +152,7 @@ class MuxAdmissionOwnershipTest {
 
     /**
      * Cancels admission at each of its dispatches on the loom's own scope in turn, from the client's
-     * `MeshHello` until the record is registered. One of them resumes the admitting caller after the
+     * Hello until the record is registered. One of them resumes the admitting caller after the
      * handshake has produced a link but before any seam owns it. A cancellation there must still
      * close the connection and stop its wrapper pump. Before registration the loom owns the conn, so
      * every cancellation must close it; after registration the provider-owned lifecycle applies.
@@ -187,7 +188,7 @@ class MuxAdmissionOwnershipTest {
             )
             runCurrent()
             armed = true
-            remote.send(MeshWire.encodeHello(PeerId("client"), meshNonce(1)))
+            remote.greetMesh(PeerId("client"), meshNonce(1))
             runCurrent()
             try {
                 assertTrue(fired, "rig: admission made at least $target dispatches")
@@ -279,8 +280,8 @@ class MuxAdmissionOwnershipTest {
         runCurrent()
         assertTrue(server.connectedPeers.value.isEmpty(), "rig: admission is waiting for the handshake")
         advanceTimeBy(9.seconds)
-        remote.send(MeshWire.encodeHello(PeerId("client"), meshNonce(1)))
-        remote.send(MeshWire.encodeData(NamedFrame.encode("room".encodeToByteArray(), byteArrayOf(7))))
+        remote.greetMesh(PeerId("client"), meshNonce(1))
+        remote.send(meshData(NamedFrame.encode("room".encodeToByteArray(), byteArrayOf(7))))
         runCurrent()
         runCurrent() // Drain continuations queued at the virtual time advanced inside authorization.
         try {
@@ -292,7 +293,7 @@ class MuxAdmissionOwnershipTest {
                 { assertEquals(setOf(PeerId("client")), server.connectedPeers.value, "the adopted connection stays registered") },
                 { assertEquals(listOf(7), received.map { it.toByteArray().single().toInt() }, "the first frame is delivered") },
             )
-            remote.send(MeshWire.encodeData(NamedFrame.encode("room".encodeToByteArray(), byteArrayOf(8))))
+            remote.send(meshData(NamedFrame.encode("room".encodeToByteArray(), byteArrayOf(8))))
             runCurrent()
             assertEquals(listOf(7, 8), received.map { it.toByteArray().single().toInt() }, "the adopted reader remains live")
         } finally {

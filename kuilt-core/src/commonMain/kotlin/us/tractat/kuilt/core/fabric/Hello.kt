@@ -39,8 +39,7 @@ import us.tractat.kuilt.core.PeerId
  * [HelloBadMagicException] (unless its id happens to begin with `kuil`, in which case its fifth byte
  * is read as a version and it is refused as [HelloUnsupportedVersionException]).
  *
- * A separate wire from the mesh preamble, which has a similar `[version][idLen][id]` shape plus a
- * nonce: the two share byte-order helpers, never a layout or a version constant.
+ * It opens a link between two peers and a link of a mesh alike. What a mesh needs besides comes in the frame after it.
  */
 public object Hello {
 

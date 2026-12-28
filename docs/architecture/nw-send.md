@@ -234,25 +234,25 @@ measured, and may give other times.
 
 `MeshConformanceSuite.aMemberThatStopsReading` asks every mesh for what this page rules for `NwSeam`: a
 member that stops reading does not keep the others from hearing, and is let go. A harness whose fabric falls
-short says in which way, and the test checks that claim. What was measured on 2026-12-25:
+short says in which way, and the test checks that claim. What was measured on 2026-12-25, but for WebSocket, which is as of step 3 of
+[`link-layer.md`](link-layer.md):
 
 | Mesh | Others go on hearing | The member is let go |
 |---|---|---|
 | `NwSeam`, on the fake binding and on sockets | yes | yes |
 | `MeshSeam` in memory and over TCP | yes | yes |
-| `MeshSeam` over WebSocket, on `KtorConnectionSource` | yes | yes, by the server's ping |
-| `MeshSeam` over WebSocket, with no ping and no write timeout | yes | **no** (#4509) |
+| `MeshSeam` over WebSocket | yes | yes, with or without a ping |
 | `GossipSeam` over an in-memory `peerMesh` | yes | yes |
 | `InMemoryLoom`, `CompositeLoom` over it | **no** | **no** |
 
-- **`MeshSeam` sends to every link at once, with a time limit for each** (#4402). `broadcast` still ends once every
-  link has taken the frame or been dropped, so it has no queue, and a stalled peer delays the next frame by one
-  limit at most. The limit is `stallBound` on `peerMesh` and `hubMesh`, 10 s, and longer for a frame over 64 KiB:
-  `DEFAULT_MESH_STALL_BOUND` has the numbers. It too can drop a peer that reads slowly but steadily (#4546). A `sendTo`
+- **`MeshSeam` sends to every link at once** (#4402). `broadcast` still ends once every link has taken the frame or been
+  dropped, so it has no queue of its own, and a stalled peer delays the next frame by one limit at most. The limit is
+  `stallBound` on `peerMesh` and `hubMesh`, 10 s. It runs from the last sign that the far end still reads, so a peer that reads slowly but
+  steadily stays (#4546, [`link-stall.md`](link-stall.md)). A `sendTo`
   whose link is dropped or fails throws `PeerNotConnected` (#4519). Rejected: a queue for each link as here, since `broadcast` would
   then mean "queued" and need a real `flush`, a back-off and a rule for replaced links.
-- **Over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
-  stalled peer pile up in memory until something ends its session. That is a Netty server's write timeout
+- **Between two peers over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
+  stalled peer pile up in memory until something ends its session. On a mesh link at most one window waits there. That is a Netty server's write timeout
   after 10 s, or on any engine `KtorConnectionSource`'s ping after two periods, 30 s by default. A dialler
   pings only if its app sets `pingInterval`. A stall timer on `Connection.send` would never fire there.
 - **Over TCP a waiting send blocks its thread.** Cancelling it does not free it, and `close`

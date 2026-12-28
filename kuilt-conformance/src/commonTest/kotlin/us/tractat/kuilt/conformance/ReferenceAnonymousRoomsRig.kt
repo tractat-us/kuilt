@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.EphemeralPersona
@@ -231,7 +232,7 @@ private class Weaving(private val scope: TestScope, private val fabric: Anonymou
                     val id = idOf(rendezvous)
                     val (serverEnd, clientEnd) = connectionPair()
                     source.offer(serverEnd)
-                    return hubMesh(id, listOf(clientEnd), dispatcher, Random(seed))
+                    return hubMesh(LinkMemory(id), listOf(clientEnd), dispatcher, Random(seed))
                 }
             }
             MuxClientLoom(base, Rendezvous.New(Pattern("base")), scope.backgroundScope, ::sessionNameOf)

@@ -32,6 +32,7 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkAdmission
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.identity.DeviceKey
@@ -95,7 +96,7 @@ class KtorPersonaHubAcceptTest {
      * End to end on a keyed hub: the persona device sends its graph, then speaks the mesh over the
      * same link. The hub's roster carries the persona with the key, and the keyed admission lets the
      * link in under its key's id. The handshake completing is the proof the accept read exactly one
-     * frame: had it read the `MeshHello` too, or left the graph frame for the mesh, it would not.
+     * frame: had it read the Hello too, or left the graph frame for the mesh, it would not.
      */
     @Test
     fun aPersonaDeviceWithItsGraphIsOnTheRosterAsPersonaAndKey() =
@@ -105,7 +106,7 @@ class KtorPersonaHubAcceptTest {
             val newcomers = mutableListOf<GrantPresenter>()
             val source = server.personaSource(this, HUB_PATH) { newcomers += it; false }
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
-            val hub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L), admission = LinkAdmission.keyed())
+            val hub = hubMesh(LinkMemory(HUB_ID), emptyList(), dispatcher, Random(1L), admission = LinkAdmission.keyed())
             val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             scope.launch { hub.addLink(source.accept()) }
             val dialer = HandRolledDialer(wsClient())
@@ -115,7 +116,7 @@ class KtorPersonaHubAcceptTest {
             closingAll(scope) {
                 val session = dialer.upgrade(server, phone.proof(server), pass = server.passFor(phone.key.id))
                 val graphFrame = dialer.sendGraph(session, phone.graph.statements.map { it.wire })
-                scope.async { peerMesh(spokeId, listOf(WebSocketConnection(session)), dispatcher, Random(7L)) }
+                scope.async { peerMesh(LinkMemory(spokeId), listOf(WebSocketConnection(session)), dispatcher, Random(7L)) }
                 val roster = withTimeout(5_000) { hub.attestedPrincipals.first { spokeId in it } }
                 assertAll(
                     { assertEquals(1, dialer.sent.size, "rig: the dialer sent one frame before the mesh's own") },
@@ -257,7 +258,7 @@ class KtorPersonaHubAcceptTest {
             }
         }
 
-    /** A first frame that is not a canonical graph frame closes the link, a mesh `MeshHello` and a text frame among them. */
+    /** A first frame that is not a canonical graph frame closes the link, a mesh Hello and a text frame among them. */
     @Test
     fun aFirstFrameThatIsNotAGraphIsClosedMalformed() =
         testApplication {
@@ -273,7 +274,7 @@ class KtorPersonaHubAcceptTest {
                 val trailing = link().also { dialer.send(it, PersonaGraphFrame.encode(emptyList()) + byteArrayOf(0)) }.closeCode()
                 val text = link().also { it.send(Frame.Text("[]")) }.closeCode()
                 assertAll(
-                    { assertEquals(HubCloseCode.GraphMalformed, hello, "a MeshHello first") },
+                    { assertEquals(HubCloseCode.GraphMalformed, hello, "a Hello first") },
                     { assertEquals(HubCloseCode.GraphMalformed, trailing, "a byte after the array") },
                     { assertEquals(HubCloseCode.GraphMalformed, text, "a text frame") },
                     { assertEquals(null, accepted.poll(), "no link was emitted") },
@@ -551,7 +552,7 @@ class KtorPersonaHubAcceptTest {
     /**
      * Pins what makes a persona dialer safe against a hub from before personas (risk 13). Such a hub
      * attests the bare key and hands the graph frame to the mesh, which refuses its lead byte as no
-     * frame type, so the link drops before the `MeshHello` behind it is read and the spoke never
+     * frame type, so the link drops before the Hello behind it is read and the spoke never
      * reaches the roster. The control arm is the same old hub and the same proof with no graph
      * frame: admitted, so the drop is the graph frame's doing.
      */
@@ -566,8 +567,8 @@ class KtorPersonaHubAcceptTest {
             val oldSource = KtorConnectionSource(application, OLD_PATH, principalExtractor = oldExtractor)
             val controlSource = KtorConnectionSource(application, CONTROL_PATH, principalExtractor = oldExtractor)
             val dispatcher = currentCoroutineContext()[ContinuationInterceptor] as CoroutineDispatcher
-            val oldHub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(1L), admission = LinkAdmission.keyed())
-            val controlHub = hubMesh(HUB_ID, emptyList(), dispatcher, Random(2L), admission = LinkAdmission.keyed())
+            val oldHub = hubMesh(LinkMemory(HUB_ID), emptyList(), dispatcher, Random(1L), admission = LinkAdmission.keyed())
+            val controlHub = hubMesh(LinkMemory(HUB_ID), emptyList(), dispatcher, Random(2L), admission = LinkAdmission.keyed())
             // A supervisor: the old arm's spoke fails when its link drops, and must not take the control arm down with it.
             val scope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             val oldLink = scope.async { oldHub.addLink(oldSource.accept()) }
@@ -578,18 +579,18 @@ class KtorPersonaHubAcceptTest {
             closingAll(scope) {
                 val atOld = dialer.upgrade(server, phone.proof(server, OLD_PATH), server.passFor(phone.key.id), OLD_PATH)
                 dialer.sendGraph(atOld, phone.graph.statements.map { it.wire })
-                scope.async { peerMesh(spokeId, listOf(WebSocketConnection(atOld)), dispatcher, Random(7L)) }
+                scope.async { peerMesh(LinkMemory(spokeId), listOf(WebSocketConnection(atOld)), dispatcher, Random(7L)) }
                 val refused = withTimeout(5_000) { assertFailsWith<IllegalArgumentException> { oldLink.await() } }
                 val atControl = dialer.upgrade(server, phone.proof(server, CONTROL_PATH), server.passFor(phone.key.id), CONTROL_PATH)
-                scope.async { peerMesh(spokeId, listOf(WebSocketConnection(atControl)), dispatcher, Random(8L)) }
+                scope.async { peerMesh(LinkMemory(spokeId), listOf(WebSocketConnection(atControl)), dispatcher, Random(8L)) }
                 val controlRoster = withTimeout(5_000) { controlHub.attestedPrincipals.first { spokeId in it } }
                 assertAll(
                     { assertEquals(1, dialer.sent.size, "rig: the old hub was sent the graph frame") },
                     {
                         assertEquals(
-                            "unknown mesh frame type 0x81",
-                            refused.message.orEmpty().substringBefore(" —"),
-                            "the old hub's mesh refused the graph frame's lead byte as no frame type",
+                            "Hello preamble does not start with the kuilt magic",
+                            refused.message.orEmpty().substringBefore(" 6b"),
+                            "the hub's mesh refused the graph frame, which is no Hello",
                         )
                     },
                     { assertNull(oldHub.attestedPrincipals.value[spokeId], "the old hub never attested the persona dialer") },

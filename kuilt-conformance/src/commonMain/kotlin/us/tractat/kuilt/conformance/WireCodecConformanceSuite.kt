@@ -156,7 +156,7 @@ public enum class WireRejectionMode {
  * invariant then holds on every decode path automatically, including one a future consumer adds
  * and forgets to guard — whereas a decoder-side check sits one call site away from the type and
  * covers only the paths somebody remembered. `LogRecord`, `SpanRecord` and `MetricKey` in
- * `:kuilt-otel` are the exemplars; `MeshHello`, `NwHello` and `TapAdmitMessage.Challenge` are the
+ * `:kuilt-otel` are the exemplars; `ReplaceableSettings`, `NwHello` and `TapAdmitMessage.Challenge` are the
  * fabric-side ones.
  *
  * Two consequences, both of which have bitten:

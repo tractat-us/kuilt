@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.closingAll
@@ -29,7 +30,7 @@ import kotlin.test.assertFalse
  * The #839 acceptance criterion for the WebSocket front door: an auth artifact on the accepting
  * call (here a header) → [KtorConnectionSource.principalExtractor] → the principal rides the
  * emitted connection and lands on the hub mesh's per-peer roster at admission, keyed by the
- * [PeerId] the spoke claimed in its `MeshHello`.
+ * [PeerId] the spoke claimed in its Hello.
  */
 class KtorConnectionSourceAttestationTest {
 
@@ -43,7 +44,7 @@ class KtorConnectionSourceAttestationTest {
 
             val hubId = PeerId("hub")
             val clientId = PeerId("client")
-            val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
+            val hub = hubMesh(LinkMemory(hubId), emptyList(), dispatcher, Random(1L))
 
             // Accept-pump for exactly one spoke, standing in for hostedOverlay's loop.
             val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
@@ -94,7 +95,7 @@ class KtorConnectionSourceAttestationTest {
 
             val hubId = PeerId("hub")
             val clientId = PeerId("client")
-            val hub = hubMesh(hubId, emptyList(), dispatcher, Random(1L))
+            val hub = hubMesh(LinkMemory(hubId), emptyList(), dispatcher, Random(1L))
 
             val pumpScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             val accepted = pumpScope.async { source.accept().also { hub.addLink(it) } }

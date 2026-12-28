@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -61,6 +62,9 @@ import us.tractat.kuilt.test.testCapability
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class GossipSeamConformanceTest : SeamConformanceSuite() {
+    /** Every link of a mesh is paced, and a paced link names its limit. */
+    override fun payloadBudgetGap(): String? = null
+
 
     /** The current rig does not inject malformed announcements; these obligations remain unproven (#2561). */
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration =
@@ -180,7 +184,7 @@ class GossipSeamConformanceTest : SeamConformanceSuite() {
         coroutineScope {
             // Concurrent: `addLink` suspends on the preamble exchange the bystander's own handshake
             // completes, exactly as the two construction-time weaves drive each other.
-            val bystanderWeave = async { peerMesh(BYSTANDER, listOf(bystanderEnd), dispatcher) }
+            val bystanderWeave = async { peerMesh(LinkMemory(BYSTANDER), listOf(bystanderEnd), dispatcher) }
             survivorMesh.addLink(survivorEnd)
             bystanderWeave.await()
         }
@@ -278,7 +282,7 @@ internal class GossipLoom(
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         val scope = testScope ?: error("GossipLoom.weave needs a TestScope — use newLoomPair(testScope)")
         val base = peerMesh(
-            selfId = rendezvous.selfId ?: self,
+            memory = LinkMemory(rendezvous.selfId ?: self),
             connections = listOf(conn),
             dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) {
                 "weave/handshake: no dispatcher (ContinuationInterceptor) in coroutine context"

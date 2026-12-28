@@ -22,6 +22,7 @@ import kotlinx.io.buffered
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.stream.framed
@@ -31,7 +32,7 @@ import us.tractat.kuilt.stream.framed
  *
  * Opens N*(N-1)/2 real TCP socket pairs (one per edge in a complete graph),
  * assembles per-node connection lists, then calls [meshSeam] on all nodes
- * concurrently so the MeshHello preambles cross in parallel.
+ * concurrently so the greetings cross in parallel.
  *
  * This is Layer B of the kuilt-scale harness: real-IO, real wall-clock,
  * real socket/fd counts. Only runs when [ScaleTcpTests.enabled] is true.
@@ -57,7 +58,7 @@ internal suspend fun buildTcpMesh(
     val rawSeams: List<Seam> = (0 until n).map { i ->
         async {
             hubMesh(
-                selfId = peerIds[i],
+                memory = LinkMemory(peerIds[i]),
                 connections = connsByPeer[i],
                 dispatcher = Dispatchers.IO,
             )

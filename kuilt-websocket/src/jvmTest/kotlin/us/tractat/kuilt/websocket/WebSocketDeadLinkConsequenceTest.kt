@@ -16,15 +16,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real Ktor sessions, with the hub's dispatcher held on purpose while the client's keeps running
-import kotlinx.coroutines.ExecutorCoroutineDispatcher
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,6 +42,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.identified
@@ -54,8 +55,6 @@ import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -81,9 +80,8 @@ import us.tractat.kuilt.session.admit.HostAdmission
  * ## Forcing the window
  *
  * The session's outgoing queue usually dies after the mesh has already dropped the link, so a send
- * rarely lands between the two. The hub tests hold the hub's only thread across the close. Ktor's
- * session processors do not run on it, so the session dies; the mesh's read loop does, so the link
- * stays listed. Every send below lands in that window, and each test asserts that it is open.
+ * rarely lands between the two. The hub tests keep the end of the hub's incoming stream from the
+ * mesh, so the link stays listed over a session that is dead. Every send below lands in that window, and each test asserts that it is open.
  *
  * The session itself is out of reach behind [KtorConnectionSource], so [awaitRefusal] finds the
  * moment by sending on the accepted [Connection] until it refuses a frame. The frames go nowhere: the
@@ -94,8 +92,7 @@ class WebSocketDeadLinkConsequenceTest {
     // Each with its own handler: a coroutine that throws on one of these threads fails this test
     // when it ends, rather than the next `runTest` in the JVM (#4172).
     private val rigScope = RealThreadTestScope(Dispatchers.Default)
-    private val hubThread = HeldThread()
-    private val hubScope = RealThreadTestScope(hubThread.dispatcher)
+    private val hubScope = RealThreadTestScope(Dispatchers.Default)
     private val memberScope = RealThreadTestScope(Dispatchers.Default)
     private val rawSessions = Channel<DefaultWebSocketServerSession>(Channel.UNLIMITED)
     private lateinit var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>
@@ -133,7 +130,7 @@ class WebSocketDeadLinkConsequenceTest {
 
     @AfterTest
     fun stopServer() {
-        hubThread.close()
+        source.tell()
         rigScope.cancel()
         memberScope.cancel()
         httpClient.close()
@@ -184,9 +181,9 @@ class WebSocketDeadLinkConsequenceTest {
         )
     }
 
-    /** One spoke admitted to a mesh on the held thread, with both ends past the handshake. */
+    /** One spoke admitted to a mesh, with both ends past the handshake. */
     private suspend fun meshWithOneSpoke(): Pair<Mesh, Seam> {
-        val mesh = hubMesh(HUB, emptyList(), hubThread.dispatcher, Random(1))
+        val mesh = hubMesh(LinkMemory(HUB), emptyList(), Dispatchers.Default, Random(1))
         val adopted = rigScope.async { mesh.addLink(source.accept()) }
         val spoke = rigScope.async { spokeLoom().weave(Rendezvous.Existing(advertisement("spoke"))) }.await()
         adopted.await()
@@ -194,16 +191,14 @@ class WebSocketDeadLinkConsequenceTest {
         return mesh to spoke
     }
 
-    /** Open the window: the session is dead and nothing on the hub's thread has been able to notice. */
+    /** Open the window: the session is dead and the hub's read loop has not been told. */
     private suspend fun killTheSpokeUnnoticed(closeIt: suspend () -> Unit) {
-        hubThread.hold()
         closeIt()
         awaitRefusal(source.lastAccepted())
     }
 
     /**
-     * The fix's direct consequence. Held, so nothing but the send can have removed the link: the read
-     * loop that would otherwise notice the close has not run.
+     * The fix's direct consequence. The read loop has not been told, so nothing but the send can have removed the link.
      */
     @Test
     fun aMeshSendToALiveCallerEvictsTheDeadLinkItFound() = realTime {
@@ -214,7 +209,7 @@ class WebSocketDeadLinkConsequenceTest {
         val thrown = attempt { mesh.sendTo(SPOKE, PAYLOAD) }
 
         assertIs<PeerNotConnected>(thrown, "the caller named this peer, and is told that it never got the frame (#4519)")
-        assertFalse(SPOKE in mesh.peers.value, "the failed send must evict the link, with the read loop still held")
+        assertFalse(SPOKE in mesh.peers.value, "the failed send must evict the link, with the read loop not told")
     }
 
     /** As above for the other send, whose guard has the same shape. */
@@ -227,7 +222,7 @@ class WebSocketDeadLinkConsequenceTest {
         val thrown = attempt { mesh.broadcast(PAYLOAD) }
 
         assertNull(thrown, "MeshSeam.broadcast is best-effort and must not throw at a live caller")
-        assertFalse(SPOKE in mesh.peers.value, "the failed send must evict the link, with the read loop still held")
+        assertFalse(SPOKE in mesh.peers.value, "the failed send must evict the link, with the read loop not told")
     }
 
     private class HostedRoom(
@@ -265,7 +260,7 @@ class WebSocketDeadLinkConsequenceTest {
     }
 
     private suspend fun assertTheDeadMemberIsEvicted(hosted: HostedRoom) {
-        hubThread.release()
+        source.tell()
         hosted.loom.connectedPeers.first { SPOKE !in it }
         hosted.hubSeam.peers.first { SPOKE !in it }
     }
@@ -333,36 +328,21 @@ class WebSocketDeadLinkConsequenceTest {
         )
     }
 
-    /** A single thread that a test can stop, for as long as it likes, from running anything else. */
-    private class HeldThread : AutoCloseable {
-        private val executor = Executors.newSingleThreadExecutor()
-        private val held = CountDownLatch(1)
-        val dispatcher: ExecutorCoroutineDispatcher = executor.asCoroutineDispatcher()
-
-        fun hold() {
-            val running = CountDownLatch(1)
-            executor.execute {
-                running.countDown()
-                held.await()
-            }
-            running.await()
-        }
-
-        fun release() = held.countDown()
-
-        override fun close() {
-            release()
-            executor.shutdownNow()
-        }
-    }
-
-    /** Keeps the raw connection a composer was handed, which is the only handle on the session. */
+    /** Keeps the raw connection a composer was handed, and keeps its end from whoever reads it until [tell]. */
     private class RecordingSource(private val delegate: ConnectionSource) : ConnectionSource {
         private val accepted = CompletableDeferred<Connection>()
+        private val told = CompletableDeferred<Unit>()
 
         suspend fun lastAccepted(): Connection = accepted.await()
 
-        override suspend fun accept(): Connection = delegate.accept().also { accepted.complete(it) }
+        fun tell() = told.complete(Unit)
+
+        override suspend fun accept(): Connection {
+            val session = delegate.accept()
+            return object : Connection by session {
+                override val incoming: Flow<ByteArray> = session.incoming.onCompletion { told.await() }
+            }.also { accepted.complete(it) }
+        }
     }
 
     /** Keeps the base seam a mux wove, so a test can close the member's socket from under it. */

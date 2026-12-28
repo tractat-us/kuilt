@@ -1,7 +1,12 @@
 package us.tractat.kuilt.core.fabric
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -137,5 +142,30 @@ class LinkWireVectorsTest {
             { assertEquals(true, assertIs<PacedFrame.Piece>(PacedFrame.decode("14aabb".hexToByteArray())).more) },
             { assertEquals(false, assertIs<PacedFrame.Piece>(PacedFrame.decode("12aabb".hexToByteArray())).more) },
         )
+    }
+
+    /** The first frames of a link of a mesh, the hub's end. Its Hello offers both features, and the mesh's own byte is in the piece. */
+    @Test
+    fun aMeshLinksFrames() = assertAll(
+        { assertEquals(hellos.getValue(setOf(Paced, Replaceable)), meshGreeting(PeerId("alice"), nonce.hexToByteArray(), 3, 0x1_0000_0002)[0].toHexString()) },
+        { assertEquals(opens.getValue(setOf(Paced, Replaceable)), meshGreeting(PeerId("alice"), nonce.hexToByteArray(), 3, 0x1_0000_0002)[1].toHexString()) },
+        { assertEquals("1202aabbcc", meshData("aabbcc".hexToByteArray()).toHexString(), "Data") },
+        { assertEquals("1203", meshGoodbye().toHexString(), "Goodbye") },
+    )
+
+    /** What a mesh really puts on a link, and not what a far end played by hand would. */
+    @Test
+    fun aMeshPutsTheseFramesOnTheLink(): TestResult = runTest {
+        val (mine, theirs) = connectionPair()
+        val sent = mutableListOf<String>()
+        backgroundScope.launch { theirs.incoming.collect { sent += it.toHexString() } }
+        theirs.greetMesh(PeerId("bob"), ByteArray(16) { 0x7F }, heard = 0)
+        val memory = LinkMemory(PeerId("alice")).also { memory -> repeat(3) { memory.dropped() } }
+        memory.told(PeerId("bob"), ReplaceableSettings(ByteArray(16), drops = 0x1_0000_0002, heard = 0))
+        val mesh = hubMesh(memory, listOf(mine), StandardTestDispatcher(testScheduler), Always(nonce.hexToByteArray()))
+        mesh.broadcast("aabbcc".hexToByteArray())
+        testScheduler.runCurrent()
+        val both = setOf(Paced, Replaceable)
+        assertEquals(listOf(hellos.getValue(both), opens.getValue(both), "1202aabbcc"), sent)
     }
 }

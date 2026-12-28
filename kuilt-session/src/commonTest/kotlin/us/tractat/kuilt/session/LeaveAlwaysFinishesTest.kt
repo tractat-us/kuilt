@@ -30,6 +30,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_STALL_BOUND
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -389,7 +390,7 @@ class LeaveAlwaysFinishesTest {
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 val (hubEnd, clientEnd) = connectionPair()
                 source.offer(hubEnd)
-                return hubMesh(PeerId("device"), listOf(Stallable(clientEnd)), dispatcher, Random(1L))
+                return hubMesh(LinkMemory(PeerId("device")), listOf(Stallable(clientEnd)), dispatcher, Random(1L))
             }
         }
 

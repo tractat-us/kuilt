@@ -14,7 +14,7 @@ import us.tractat.kuilt.identity.DeviceProofGate
  *
  * **Its lead byte is never a mesh frame type.** A definite-length array's header byte is `0x80` to
  * `0x9b`, and a mesh frame's type byte is `0x01` to `0x03`, so a hub that is not reading this frame
- * reads it as a malformed `MeshHello` and drops the link, rather than taking it for one.
+ * reads it as a malformed Hello and drops the link, rather than taking it for one.
  */
 internal object PersonaGraphFrame {
     private const val MAJOR_BYTES = 0x40

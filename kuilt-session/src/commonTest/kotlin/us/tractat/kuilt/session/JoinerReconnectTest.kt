@@ -40,6 +40,7 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -121,7 +122,7 @@ class JoinerReconnectTest {
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
-                    return hubMesh(clientId, listOf(clientConn), dispatcher, Random((seed++).toLong()))
+                    return hubMesh(LinkMemory(clientId), listOf(clientConn), dispatcher, Random((seed++).toLong()))
                 }
             }
             val muxClient = MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope, nameOf)
@@ -219,7 +220,7 @@ class JoinerReconnectTest {
                     if (seed > 1) fail()
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
-                    return hubMesh(clientId, listOf(clientConn), dispatcher, Random((seed++).toLong()))
+                    return hubMesh(LinkMemory(clientId), listOf(clientConn), dispatcher, Random((seed++).toLong()))
                 }
             }
             val muxClient = MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope, nameOf)
@@ -301,7 +302,7 @@ class JoinerReconnectTest {
                 override suspend fun weave(rendezvous: Rendezvous): Seam {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
-                    return hubMesh(clientId, listOf(clientConn), dispatcher, Random((seed++).toLong()))
+                    return hubMesh(LinkMemory(clientId), listOf(clientConn), dispatcher, Random((seed++).toLong()))
                 }
             }
             val muxClient = MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope, nameOf)
@@ -720,7 +721,7 @@ class JoinerReconnectTest {
             override suspend fun weave(rendezvous: Rendezvous): Seam {
                 val (serverConn, clientConn) = connectionPair()
                 source.offer(serverConn)
-                return hubMesh(clientId, listOf(clientConn), dispatcher, Random((seed++).toLong()))
+                return hubMesh(LinkMemory(clientId), listOf(clientConn), dispatcher, Random((seed++).toLong()))
             }
         }
         val muxClient = MuxClientLoom(base, Rendezvous.New(Pattern("base")), backgroundScope, nameOf)

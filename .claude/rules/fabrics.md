@@ -60,7 +60,7 @@ API and a `@Test` that reads a gate and returns early reports **passed**, not `s
   `NONCE_BYTES` constant and unenforced on decode* — at three sites in three modules with three
   serializers, and the third was an **independent re-derivation** by a different hand, which is what
   separates a recurring class from a duplicated mistake. `LogRecord`, `SpanRecord` and `MetricKey`
-  in `:kuilt-otel` are the exemplars; `MeshHello`, `NwHello` and `TapAdmitMessage.Challenge` are the
+  in `:kuilt-otel` are the exemplars; `ReplaceableSettings`, `NwHello` and `TapAdmitMessage.Challenge` are the
   fabric-side ones. `WireCodecConformanceSuite` (`:kuilt-conformance`) is the regression lock —
   subclass it for a new wire type rather than trusting the `require` alone.
 

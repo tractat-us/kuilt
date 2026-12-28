@@ -216,7 +216,7 @@ package us.tractat.kuilt.session.admit
  *
  * Nothing a room's joiner sends or reads changes. The wire that changes is a hub link's: a device
  * dialling a hub as a persona proves its key with a `DeviceProof` that names the persona, then sends
- * the persona's statements as the link's first frame, before its `MeshHello`, and the hub's
+ * the persona's statements as the link's first frame, before its Hello, and the hub's
  * principal for the link carries the persona with the key. The bump records that change on this line,
  * as every wire change in the personas epic does. It gates nothing on a hub link: a hub link speaks
  * no admission protocol, and the only version on it is the mesh wire's own. A v13 joiner is still
@@ -361,6 +361,15 @@ package us.tractat.kuilt.session.admit
  * and the join times out. [MIN_SUPPORTED] moves up all the same, so that a v21 joiner that comes over another fabric is
  * refused with [RejectCode.ProtocolMismatch], and a room's devices upgrade together.
  *
+ * ## Version 23 — how a mesh opens its links (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is the first two frames on a link of a mesh: over TCP or
+ * WebSocket, and between a hub and its clients. The rules are `docs/architecture/link-layer.md`.
+ *
+ * On such a link a v22 and a v23 build refuse each other at the first frame, so neither lists the other. Every other
+ * link works as before, which is why [MIN_SUPPORTED] stays: a v22 joiner that comes over TCP between two peers, say, is let in.
+ * As at every bump, a v22 host refuses a Hello declaring 23 with [RejectCode.ProtocolMismatch], so a host upgrades first.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -372,13 +381,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 22
+    public const val CURRENT: Int = 23
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 22
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 22
+    public const val MAX_SUPPORTED: Int = 23
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

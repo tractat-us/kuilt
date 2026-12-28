@@ -76,6 +76,6 @@ for the design rationale.
 `Connection` is the point-to-point SPI a stream-based transport implements: a
 duplex, message-framed link between exactly two peers. It is not a `Seam`.
 `meshSeam()` weaves a list of `Connection`s into a fully-connected N-peer `Seam`
-via a `MeshHello` preamble that exchanges peer identities and deduplicates
+via a greeting that exchanges peer identities and deduplicates
 simultaneous dials. See `:kuilt-stream` for the `framed()` adapter that wraps a
 byte-stream source/sink as a `Connection` with 4-byte length-prefix framing.

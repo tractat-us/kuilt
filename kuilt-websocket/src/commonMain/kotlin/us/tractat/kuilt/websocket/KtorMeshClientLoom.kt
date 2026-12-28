@@ -12,6 +12,9 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.LinkMemories
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -21,25 +24,31 @@ import kotlin.random.Random
  * [us.tractat.kuilt.core.MuxServerLoom] hub.
  *
  * [join] opens a WebSocket to the [WebSocketAdvertisement] URL and returns a mesh spoke
- * [Seam]: it exchanges the in-band mesh preamble
- * ([us.tractat.kuilt.core.fabric.MeshSeam]'s `MeshHello`) so both ends learn each other's
+ * [Seam]: it exchanges the in-band greeting
+ * ([us.tractat.kuilt.core.fabric.MeshSeam]'s Hello) so both ends learn each other's
  * [PeerId] over the wire. This is exactly what a `MuxServerLoom` hub requires — it
  * handshakes every accepted connection as a mesh spoke — and it is why this loom exists:
  * pointing a [KtorClientLoom] at a `MuxServerLoom` hub silently never completes admit
  * (a [KtorClientLoom] returns a 2-peer [WebSocketSeam] with **no** in-band handshake, so
  * the hub's preamble is never satisfied). Before this loom, every consumer hand-rolled the
- * `meshSeam(selfId, listOf(WebSocketConnection(session)), dispatcher)` base itself.
+ * `peerMesh(memory, listOf(WebSocketConnection(session)), dispatcher)` base itself.
  *
  * **Pairing:** `KtorMeshClientLoom` ↔ [us.tractat.kuilt.core.MuxServerLoom] hub — hub-spoke
- * mesh with a `MeshHello` preamble. Contrast [KtorClientLoom] ↔ [KtorServerLoom]/[KtorRoomHost] —
+ * mesh with a greeting. Contrast [KtorClientLoom] ↔ [KtorServerLoom]/[KtorRoomHost] —
  * a 2-peer relay with no in-band handshake.
  *
  * **PeerId discovery:**
  *  - This spoke's own [PeerId] is the one the rendezvous chooses ([Rendezvous.selfId]), or else
  *    [selfPeerId], fixed at construction. It is appended as `?peer=<id>` on the dial (mirroring
- *    [KtorClientLoom]) and, redundantly, carried in the in-band `MeshHello`.
- *  - The remote hub's [PeerId] is learned from the `MeshHello` preamble it sends back — it does
+ *    [KtorClientLoom]) and, redundantly, carried in the in-band Hello.
+ *  - The remote hub's [PeerId] is learned from the greeting it sends back — it does
  *    **not** come from [WebSocketAdvertisement.serverPeerId] (the mesh handshake is authoritative).
+ *
+ * **Keep one loom for as long as you dial.** It remembers how often this end has let the hub go. A hub that has one
+ * mesh for all who dial it, such as `hostedMesh` or `hostedOverlay` in `:kuilt-gossip`, needs that number to see that your new link is
+ * later than the dead one it may still hold. With a new loom for each dial, such a hub may never let you back in by
+ * dialling alone ([us.tractat.kuilt.core.fabric.LinkMemory]). A [us.tractat.kuilt.core.MuxServerLoom] does not need
+ * the number: it writes to the link it last heard you on, so your new one takes over with its first frame.
  *
  * **Stable identity across reconnects:** supplying [selfPeerId] gives this loom a fixed fabric
  * identity reused on every call to [weave]/[join] — required wherever a server derives a stable
@@ -87,17 +96,21 @@ public class KtorMeshClientLoom(
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
 ) : Loom {
+    /** Kept here and not in a seam, since a hub's client gets a new seam at each dial. One for each id it announces. */
+    private val memories = LinkMemories()
+
     override fun capability(): TransportCapability =
         webSocketCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             watchesPath = Claim.No("a mesh does not follow its links' paths"),
+            features = LinkFeatures.of { FeatureSupport.Shared },
         )
 
     /**
      * Establishes a mesh spoke [Seam]:
      * - [Rendezvous.New] — not meaningful for a client; throws [UnsupportedOperationException].
      * - [Rendezvous.Existing] — connects to the [WebSocketAdvertisement] URL and returns a mesh
-     *   spoke [Seam] over one [WebSocketConnection], completing the `MeshHello` preamble.
+     *   spoke [Seam] over one [WebSocketConnection], completing the greeting.
      *
      * @throws UnsupportedOperationException for [Rendezvous.New].
      * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial
@@ -116,9 +129,11 @@ public class KtorMeshClientLoom(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorMeshClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
+                val announced = rendezvous.selfId ?: selfPeerId
                 httpClient.dialHubLink(
                     advertisement.url,
-                    HubDialContext(weft(), rendezvous.selfId ?: selfPeerId),
+                    HubDialContext(weft(), announced),
+                    memories.of(announced),
                     dispatcher,
                     random,
                     policy,

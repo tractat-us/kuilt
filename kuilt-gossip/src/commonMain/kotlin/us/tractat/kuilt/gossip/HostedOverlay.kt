@@ -6,6 +6,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.LinkAdmission
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
 import kotlin.coroutines.CoroutineContext
@@ -99,7 +100,7 @@ public fun CoroutineScope.starOverlay(
  * [us.tractat.kuilt.core.fabric.Connection] so clients join the running hub as they connect. The
  * pump coroutine lives on the receiver scope and is torn down with it.
  *
- * A failed admit (torn or garbled spoke — client drops before or during the [MeshHello][us.tractat.kuilt.core.fabric.meshSeam]
+ * A failed admit (torn or garbled spoke — client drops before or during the greeting
  * preamble, or a link the [admission] policy rejects) is best-effort: the bad connection is dropped
  * and the pump continues accepting the next one. This mirrors [us.tractat.kuilt.core.fabric.Mesh]'s
  * own per-link tolerance in its read loop. Cancellation still propagates so the pump exits cleanly
@@ -113,7 +114,7 @@ public fun CoroutineScope.starOverlay(
  * is re-expressed on top of it so there is one composition path.
  *
  * @param admission Per-link admission policy, enforced at the hub mesh between each spoke's
- *   `MeshHello` handshake and its publication. Defaults to [LinkAdmission.AcceptAll] (today's open
+ *   greeting and its publication. Defaults to [LinkAdmission.AcceptAll] (today's open
  *   behaviour); once supplied, the policy is authoritative for **every** spoke, including
  *   unattested ones. A rejected spoke surfaces as one debug-logged drop and the hub keeps serving.
  */
@@ -147,8 +148,8 @@ public suspend fun CoroutineScope.hostedOverlay(
  * dropped and the pump keeps accepting).
  *
  * @param admission Per-link admission policy, enforced at the hub mesh between each spoke's
- *   `MeshHello` handshake and its publication. Defaults to [LinkAdmission.AcceptAll].
- * @param handshakeTimeout Ceiling on a single spoke's `MeshHello` handshake+publication; a spoke that
+ *   greeting and its publication. Defaults to [LinkAdmission.AcceptAll].
+ * @param handshakeTimeout Ceiling on a single spoke's greeting+publication; a spoke that
  *   connects but never completes its preamble is abandoned and closed after this, so it can never wedge
  *   the accept pump. Each accepted spoke is admitted concurrently, so a slow handshake never starves
  *   later spokes either. Defaults to 10s.
@@ -160,12 +161,12 @@ public suspend fun CoroutineScope.hostedMesh(
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     handshakeTimeout: Duration = 10.seconds,
 ): Seam {
-    val hubMesh = hubMesh(selfId = selfId, connections = emptyList(), dispatcher = dispatcher, admission = admission)
+    val hubMesh = hubMesh(LinkMemory(selfId), connections = emptyList(), dispatcher = dispatcher, admission = admission)
     acceptPump(
         source = source,
         handshakeTimeout = handshakeTimeout,
         onFailure = {
-            // An accept-source failure, a torn/garbled spoke (client dropped during the MeshHello
+            // An accept-source failure, a torn/garbled spoke (client dropped during the Hello
             // preamble), an admission-rejected link (LinkRejectedException), or a handshake timeout
             // surfaces here. Log the failure and keep accepting — the hub and admitted links stay intact.
             logger.debug { "hostedMesh: accept-source failure or rejected/torn/slow spoke — ${it.message}" }

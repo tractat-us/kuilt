@@ -10,7 +10,7 @@ import us.tractat.kuilt.core.PeerId
 /**
  * [NwHello] against the fixed-width wire contract (#1822).
  *
- * The sibling of `MeshHelloWireCodecTest`: `NwHello` is a port of `MeshHello`, and #1812 was the
+ * `NwHello` was a port of the hello a mesh once had, and #1812 was the
  * same unenforced nonce width in both. Two ports sharing a defect is exactly the case a shared
  * property is for — the next port inherits the test rather than the omission.
  */
@@ -31,7 +31,7 @@ class NwHelloWireCodecTest : WireCodecConformanceSuite() {
         ExactWidthField("drops", DROP_COUNT_BYTES) { width -> helloBodyWithTail(NONCE_BYTES + width) },
     )
 
-    /** See `MeshHelloWireCodecTest` — the two bodies have the same shape and the same reason. */
+    /** The body runs to its end, so its last field takes whatever is left. */
     override fun fixedWidthHeaderDeclaration(): ObligationDeclaration =
         ObligationDeclaration.NotApplicable.NotConstructible(
             "an NwHello body is [version][idLen_be32][id][nonce][drops] — every field after the version " +
@@ -44,7 +44,7 @@ class NwHelloWireCodecTest : WireCodecConformanceSuite() {
     /**
      * `[version][idLen_be32][id]` and [width] bytes of nonce and count, hand-assembled because [NwHello.encode] refuses
      * every width but the declared one — which is the invariant under test. Sound as byte surgery
-     * because the two run to the end of a self-describing body; see `MeshHelloWireCodecTest`.
+     * because the two run to the end of a self-describing body.
      */
     private fun helloBodyWithTail(width: Int): ByteArray {
         val id = PeerId("peer-1").value.encodeToByteArray()

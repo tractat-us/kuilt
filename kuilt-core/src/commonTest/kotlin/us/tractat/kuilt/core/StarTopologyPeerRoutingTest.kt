@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -84,7 +85,7 @@ class StarTopologyPeerRoutingTest {
     ): Spoke {
         val (serverConn, clientConn) = connectionPair()
         source.offer(serverConn)
-        val raw = hubMesh(peer, listOf(clientConn), dispatcher, Random(seed))
+        val raw = hubMesh(LinkMemory(peer), listOf(clientConn), dispatcher, Random(seed))
         val channel = NamedMux(raw, this).channel(roomName)
         channel.broadcast(byteArrayOf())
         room.peers.first { peer in it }

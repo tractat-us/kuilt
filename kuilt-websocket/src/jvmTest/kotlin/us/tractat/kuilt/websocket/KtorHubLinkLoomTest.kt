@@ -39,6 +39,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.LinkAdmission
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.gossip.hostedOverlay
 import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DeviceProofVerdict
@@ -89,7 +90,7 @@ import kotlin.time.Duration.Companion.seconds
 class KtorHubLinkLoomTest {
 
     /**
-     * The graph frame is the first frame the hub reads after the upgrade, and the `MeshHello` is the
+     * The graph frame is the first frame the hub reads after the upgrade, and the Hello is the
      * second. The hub here is a source with no accept, read by the test, so the frames are seen as
      * they arrived. The control is a dial as the device, whose first frame is the hello.
      */
@@ -113,8 +114,8 @@ class KtorHubLinkLoomTest {
                 assertAll(
                     { assertTrue(sent.single().sendsPersonaGraph, "rig: the dial was a persona's") },
                     { assertContentEquals(sent.single().firstFrame, asPersona[0], "the first frame is the persona's graph") },
-                    { assertEquals(MESH_HELLO, asPersona[1][0], "the second is the MeshHello") },
-                    { assertEquals(MESH_HELLO, asDevice[0], "control: a device dial opens with its hello") },
+                    { assertEquals(HELLO_MAGIC, asPersona[1][0], "the second is the Hello") },
+                    { assertEquals(HELLO_MAGIC, asDevice[0], "control: a device dial opens with its hello") },
                 )
             } finally {
                 dials.cancel()
@@ -275,16 +276,15 @@ class KtorHubLinkLoomTest {
                 val table = WebSocketAdvertisement(url = HUB_URL, serverPeerId = HUB_ID, sessionName = "table")
                 val plain = assertNotNull(SeamRoomFactory.derivedPeerId(persona, table, loom))
 
-                val joined = withTimeout(TIMEOUT) { factory.join(table, memberName = "Ada") }
+                val joined = withTimeout(TIMEOUT) { runCatchingCancellable { factory.join(table, memberName = "Ada") } }
                 val roster = withTimeoutOrNull(2.seconds) { hub.roster.attestedPrincipals.first { plain in it } }
 
                 assertAll(
                     { assertFalse(link.capability().keyedPeerIds, "rig: the loom is not declared keyed by default") },
                     { assertTrue(plain.value.startsWith("kp-"), "the room derives the plain id, got $plain") },
-                    { assertEquals(plain, joined.selfId, "and presents it") },
+                    { assertTrue(joined.isFailure, "the hub does not let the link in, and the join says so") },
                     { assertNull(roster, "the keyed hub never admits it") },
                 )
-                joined.leave()
             }
         }
 
@@ -517,7 +517,7 @@ class KtorHubLinkLoomTest {
      * A hub on the request-only accept never attests a persona dial, as the persona or as its bare
      * key, though the dial presents that key's own valid pass: its extractor answers `null` for the
      * persona's upgrade, which this test records, and `newcomer` is never asked. The graph frame then
-     * reaches its mesh as a malformed `MeshHello` and the link is dropped, so the persona's id never
+     * reaches its mesh as a malformed Hello and the link is dropped, so the persona's id never
      * reaches its roster either. The spoke's link ends torn, not in a [HubLinkRefusedException]: the
      * hub says nothing a dialer could tell from a hub that admitted the link and then dropped it. The
      * control is a device dial on the same hub, attested and on its roster as the device.
@@ -554,7 +554,7 @@ class KtorHubLinkLoomTest {
      * A hub from before personas (its accept as it was when hub links were first proved) attests the
      * bare key of any proof that checks out, a persona's version 2 proof included, and here its
      * `newcomer` admits every key. Only the order of the frames keeps a persona dial off it: the graph
-     * frame comes first, the hub's mesh reads it as a malformed `MeshHello` and drops the link, so the
+     * frame comes first, the hub's mesh reads it as a malformed Hello and drops the link, so the
      * persona's key never reaches the roster. The rig shows the hub did attest the bare key at the
      * upgrade, so the roster's silence is the frame order's doing. The control is a device dial.
      */
@@ -804,7 +804,7 @@ class KtorHubLinkLoomTest {
         const val HOSTILE_URL = "ws://localhost$HOSTILE_PATH"
         const val LABEL = "tab-1"
         const val TIMEOUT = 5_000L
-        const val MESH_HELLO: Byte = 0x01
+        const val HELLO_MAGIC: Byte = 0x6b
         val HUB_ID = PeerId("hub")
         val PAYLOAD = byteArrayOf(9, 8, 7)
     }

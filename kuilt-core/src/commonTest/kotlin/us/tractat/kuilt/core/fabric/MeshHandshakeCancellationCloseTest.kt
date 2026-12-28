@@ -12,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -81,13 +82,13 @@ class MeshHandshakeCancellationCloseTest {
             val (mine, theirs) = connectionPair()
             val conn = CloseCountingConnection(mine)
 
-            val build = async { hubMesh(PeerId("self"), listOf(conn), dispatcher, Random(7)) }
+            val build = async { hubMesh(LinkMemory(PeerId("self")), listOf(conn), dispatcher, Random(7)) }
 
-            // Rig-fired precondition: our preamble crossed the wire, so the handshake is suspended in
-            // `firstFrame` awaiting a reply the far end will never send.
+            // Rig-fired precondition: our preamble crossed the wire, so the handshake is suspended
+            // there awaiting a reply the far end will never send.
             val preamble = theirs.incoming.first()
             assertAll(
-                { assertEquals(PeerId("self"), meshHelloOf(preamble).peerId, "the far end saw our MeshHello") },
+                { assertEquals(PeerId("self"), meshHelloOf(preamble).peerId, "the far end saw our Hello") },
                 { assertFalse(build.isCompleted, "construction is still mid-handshake") },
                 { assertEquals(0, conn.closeCalls, "nothing has closed the conn yet") },
             )
@@ -127,7 +128,7 @@ class MeshHandshakeCancellationCloseTest {
     fun cancellingTheAcceptPumpClosesAConnLeftMidHandshake() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, Random(7))
+            val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(7))
             val (theirs, mine) = connectionPair()
             val accepted = CloseCountingConnection(mine)
             val source = InMemoryConnectionSource().also { it.offer(accepted) }
@@ -135,11 +136,11 @@ class MeshHandshakeCancellationCloseTest {
             val pump = acceptPump(source, handshakeTimeout = HANDSHAKE_CEILING) { conn -> hub.addLink(conn) }
             runCurrent()
 
-            // Rig-fired precondition, same shape as the arm above: the hub's own MeshHello reached the
+            // Rig-fired precondition, same shape as the arm above: the hub's own Hello reached the
             // far end, so the pump's child coroutine is suspended inside `firstFrame`.
             val preamble = theirs.incoming.first()
             assertAll(
-                { assertEquals(PeerId("hub"), meshHelloOf(preamble).peerId, "the far end saw the hub's MeshHello") },
+                { assertEquals(PeerId("hub"), meshHelloOf(preamble).peerId, "the far end saw the hub's Hello") },
                 { assertEquals(setOf(PeerId("hub")), hub.peers.value, "the link was never published") },
                 { assertEquals(0, accepted.closeCalls, "nothing has closed the conn yet") },
             )
@@ -176,22 +177,15 @@ class MeshHandshakeCancellationCloseTest {
     /**
      * The admission-rejection route's close count is **unchanged** by the #2587 fix — it stays two.
      *
-     * Measured rather than reasoned about, because the audit that produced this change predicted a
-     * *third* close here and that prediction is wrong: `admitLink` runs **after** `handshakeLink` has
-     * already returned a `Link`, so the new failure-close is never on this path. The two are
-     * `admitLink`'s own rejection close and [acceptPump]'s `onFailure` close on the resulting
-     * `LinkRejectedException`, and both predate this change.
-     *
-     * Worth pinning rather than deleting once measured: it is the one route where a *successful*
-     * handshake is followed by a close, so it is where a future "close in `handshakeLink`'s `finally`
-     * instead of its `catch`" refactor would first show up as an over-reach.
+     * The two are the greeting's own cut and [acceptPump]'s `onFailure` close on the resulting
+     * `LinkRejectedException`.
      */
     @Test
     fun anAdmissionRejectionClosesTheConnExactlyTwice() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val hub = hubMesh(
-                selfId = PeerId("hub"),
+                memory = LinkMemory(PeerId("hub")),
                 connections = emptyList(),
                 dispatcher = dispatcher,
                 random = Random(7),
@@ -211,7 +205,7 @@ class MeshHandshakeCancellationCloseTest {
             // Complete the far end's half of the preamble so the handshake SUCCEEDS and admission is
             // reached — the arms above never get here, which is exactly why they cannot see this route.
             theirs.incoming.first()
-            theirs.send(MeshWire.encodeHello(PeerId("spoke"), meshNonce(1)))
+            theirs.greetMesh(PeerId("spoke"), meshNonce(1))
             runCurrent()
 
             assertAll(
@@ -226,9 +220,7 @@ class MeshHandshakeCancellationCloseTest {
                     assertEquals(
                         2,
                         accepted.closeCalls,
-                        "admitLink closes the rejected link and the pump closes it again on the " +
-                            "LinkRejectedException — both predate #2587, which touches only exits that " +
-                            "produce no Link at all",
+                        "the greeting cuts the rejected link, and the pump closes it again on the LinkRejectedException",
                     )
                 },
             )
@@ -261,7 +253,7 @@ class MeshHandshakeCancellationCloseTest {
     private fun assertPumpCancelledBeforeDispatchClosesTheConn(cancel: PumpCancel) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, Random(7))
+            val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(7))
             val (_, mine) = connectionPair()
             val accepted = CloseCountingConnection(mine)
             val source = OneConnSource(accepted, cancel)
@@ -285,7 +277,12 @@ class MeshHandshakeCancellationCloseTest {
                             "by the handshake's shielded close; HANDSHAKE_CEILING rules out the timeout close",
                     )
                 },
-                { assertTrue(accepted.collectionEnded.isCompleted, "the singleCollection wrapper's pump must stop") },
+                {
+                    assertEquals(
+                        accepted.collectionBegun.isCompleted, accepted.collectionEnded.isCompleted,
+                        "the singleCollection wrapper's pump must stop, if it ran at all",
+                    )
+                },
             )
         }
 
@@ -299,7 +296,7 @@ class MeshHandshakeCancellationCloseTest {
     fun withoutTheCancelTheSameConnIsHandledAndClosedOnTimeout() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, Random(7))
+            val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(7))
             val (_, mine) = connectionPair()
             val accepted = CloseCountingConnection(mine)
             val source = OneConnSource(accepted, PumpCancel.Never)
@@ -386,8 +383,8 @@ internal class CloseCountingConnection(private val raw: Connection) : Connection
      * coroutine is cancelled.
      *
      * This is what separates closing the **wrapper** from closing the **delegate**, and without it that
-     * distinction is unmeasured. `handshakeLink` closes `single`, not `conn`, and its KDoc argues for
-     * exactly that: the wrapper owns a pump on its own *unparented* `SupervisorJob`, so closing the
+     * distinction is unmeasured. `FormedLink.greet` cuts `single`, not `conn`, since
+     * the wrapper owns a pump on its own *unparented* `SupervisorJob`, so closing the
      * wrapper cancels the pump and then closes the delegate, while closing the delegate alone leaves the
      * pump collecting forever — a coroutine leak `runTest`'s own leaked-coroutine check cannot see,
      * because the scope is unparented. [closed] and [closeCalls] are both blind to it: a refactor to
@@ -396,11 +393,14 @@ internal class CloseCountingConnection(private val raw: Connection) : Connection
      */
     val collectionEnded: CompletableDeferred<Unit> = CompletableDeferred()
 
+    /** Completes when collection of [incoming] begins. A link cut at once may never get that far. */
+    val collectionBegun: CompletableDeferred<Unit> = CompletableDeferred()
+
     /** How many times [close] has been called on this end. */
     val closeCalls: Int get() = calls.value
 
     override val traits: LinkTraits get() = raw.traits
-    override val incoming: Flow<ByteArray> = raw.incoming.onCompletion { collectionEnded.complete(Unit) }
+    override val incoming: Flow<ByteArray> = raw.incoming.onStart { collectionBegun.complete(Unit) }.onCompletion { collectionEnded.complete(Unit) }
     override suspend fun send(frame: ByteArray) = raw.send(frame)
 
     /** Records the call **before** delegating (the obligation is that we were closed, not that the

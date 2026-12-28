@@ -51,13 +51,8 @@ import kotlin.time.Duration
  * reach is a dial cancelled *as it resumes*: the continuation takes the cancellation instead of the
  * connection, so no handle ever reaches this file.
  *
- * The next step, `mesh.addLink`, has its own unbounded read — it blocks on the `MeshHello` first frame
- * of the handshake — so a sever mid-`addLink` (after `dial` returns `101` but before the hello arrives)
- * could wedge the single-flight loop just as a hung `dial` would. That read is not `dialTimeout`-bounded,
- * but it is *not* a wedge: the established session is now ping-covered, so a mid-handshake half-open is
- * reaped by the client ping within ~`pingInterval + pongTimeout`, which unblocks the `firstFrame` read
- * and lets the loop retry. So the loop's liveness rests on **both** bounds — `dialTimeout` on the
- * pre-`101` negotiation and the client ping on the post-`101` `addLink` read — not on `dialTimeout` alone.
+ * The next step, `mesh.addLink`, greets the far end, and the greeting has a limit of 10 s of its own. So a sever in the
+ * middle of it (after `dial` returns `101`) fails that `addLink`, and the loop retries.
  */
 internal fun CoroutineScope.superviseVoterReconnection(
     mesh: Mesh,

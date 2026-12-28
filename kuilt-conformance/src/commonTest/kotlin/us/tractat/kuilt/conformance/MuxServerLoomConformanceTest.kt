@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -248,7 +249,7 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
     private suspend fun dial(clientId: PeerId, dispatcher: ContinuationInterceptor): Seam {
         val (serverEnd, clientEnd) = connectionPair(maxFrameBytes = LINK_LIMIT, enforcesFrameCeiling = true)
         source.offer(serverEnd)
-        return peerMesh(clientId, listOf(clientEnd), dispatcher, Random(99L))
+        return peerMesh(LinkMemory(clientId), listOf(clientEnd), dispatcher, Random(99L))
     }
 
     private fun server(): Loom = server ?: run {

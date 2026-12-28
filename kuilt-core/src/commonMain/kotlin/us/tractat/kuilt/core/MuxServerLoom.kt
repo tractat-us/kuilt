@@ -18,7 +18,7 @@ import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
-import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -144,7 +144,7 @@ import kotlin.time.Duration.Companion.seconds
  *   from [scope] so virtual-time tests share the test dispatcher automatically.
  * @param random seeded [Random] for mesh-seam nonce generation.
  * @param handshakeTimeout ceiling on a single accepted connection's handshake+admit; a connection
- *   that connects but never completes its `MeshHello` handshake is abandoned and closed after this,
+ *   that connects but never completes its greeting is abandoned and closed after this,
  *   so it can never wedge the accept loop. Each accepted connection is admitted concurrently in its
  *   own child coroutine (all shared state is lock-guarded), so a slow handshake never starves later
  *   connections either.
@@ -311,6 +311,9 @@ public class MuxServerLoom(
     /** Snapshot of every pump this loom has launched into its owned scope — for lifecycle tests. */
     internal val backgroundJobsForTest: List<Job> get() = lock.withLock { launchedJobs.toList() }
 
+    /** One for every spoke's link, since each gets a mesh of its own and it is this hub that lets a spoke go. */
+    private val memory = LinkMemory(selfId)
+
     private val _framesRead = MutableStateFlow(0)
 
     /**
@@ -332,7 +335,7 @@ public class MuxServerLoom(
         var registered = false
         try {
             val seam = hubMesh(
-                selfId = selfId,
+                memory = memory,
                 connections = emptyList(),
                 dispatcher = dispatcher,
                 random = random,
@@ -464,7 +467,7 @@ public class MuxServerLoom(
             confirmsFlush = Claim.No("a hub cannot tell what its spokes' links still hold"),
             watchesPath = Claim.No("a hub does not follow its spokes' paths"),
             reach = Reach.ROUTED,
-            features = LinkFeatures.none("a hub does not open its links with the shared layer (#4572)"),
+            features = HUB_FEATURES,
         )
 
     /**

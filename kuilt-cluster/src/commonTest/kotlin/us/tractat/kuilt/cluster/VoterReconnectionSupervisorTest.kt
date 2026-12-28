@@ -29,6 +29,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -244,8 +245,8 @@ class VoterReconnectionSupervisorTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             // A real, start-empty mesh: `p` is absent from t0, so the supervisor redials immediately and
-            // then suspends inside the real MeshHello exchange.
-            val mesh = hubMesh(self, emptyList(), dispatcher, Random(7))
+            // then suspends inside the real greeting.
+            val mesh = hubMesh(LinkMemory(self), emptyList(), dispatcher, Random(7))
             val (mine, theirs) = connectionPair()
             val dialed = CloseRecordingConnection(mine)
 
@@ -262,7 +263,7 @@ class VoterReconnectionSupervisorTest {
             // never published — i.e. the redial is suspended inside the handshake right now.
             val preamble = theirs.incoming.first()
             assertAll(
-                { assertTrue(preamble.isNotEmpty(), "the far end received the redial's MeshHello preamble") },
+                { assertTrue(preamble.isNotEmpty(), "the far end received the redial's greeting") },
                 { assertTrue(p !in mesh.peers.value, "the handshake never completed, so $p is not in the roster") },
                 { assertEquals(0, dialed.closeCalls, "nothing has closed the dialed conn yet") },
             )

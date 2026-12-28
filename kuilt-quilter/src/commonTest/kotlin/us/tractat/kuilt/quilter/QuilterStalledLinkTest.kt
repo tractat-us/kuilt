@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.gossip.GossipSeam
@@ -90,7 +91,7 @@ class QuilterStalledLinkTest {
         val quilters = arrayOfNulls<Quilter<GSet<String>>>(links.size)
         links.forEachIndexed { i, ends ->
             backgroundScope.launch {
-                val base = peerMesh(PeerId("device-$i"), ends, StandardTestDispatcher(testScheduler), Random(i))
+                val base = peerMesh(LinkMemory(PeerId("device-$i")), ends, StandardTestDispatcher(testScheduler), Random(i))
                 val seam = GossipSeam(base, Random(i), { Instant.fromEpochMilliseconds(0) }, jitter = Duration.ZERO..Duration.ZERO)
                 seam.start(backgroundScope)
                 quilters[i] = Quilter(

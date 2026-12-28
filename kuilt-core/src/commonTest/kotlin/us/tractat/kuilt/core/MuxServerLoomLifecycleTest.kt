@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -71,7 +72,7 @@ class MuxServerLoomLifecycleTest {
     ): Seam {
         val (serverConn, clientConn) = connectionPair()
         source.offer(serverConn)
-        val seam = hubMesh(peer, listOf(clientConn), dispatcher, Random(seed))
+        val seam = hubMesh(LinkMemory(peer), listOf(clientConn), dispatcher, Random(seed))
         NamedMux(seam, this).channel(roomName).broadcast(byteArrayOf())
         room.peers.first { peer in it }
         return seam

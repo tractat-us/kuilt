@@ -209,7 +209,7 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
             "the ?peer= query and the server's in the tag - so there is no code path on which this joiner " +
             "LEARNS its counterparty, and splitting the harness into two processes would change nothing. " +
             "Only giving the fabric a preamble would, which is a different fabric: KtorMeshClientLoom dials " +
-            "a MuxServerLoom hub with MeshSeam's in-band MeshHello and learns the hub's PeerId from the " +
+            "a MuxServerLoom hub with MeshSeam's in-band Hello and learns the hub's PeerId from the " +
             "preamble it gets back, explicitly NOT from WebSocketAdvertisement.serverPeerId - so the " +
             "contrast is a deliberate design split, not an oversight here. That hub's own harness, " +
             "MuxServerLoomConformanceTest over an in-memory room fabric, declares TheJoinPath on the " +

@@ -82,7 +82,9 @@ internal class FormedLink private constructor(
          *   in there too, whatever becomes of the link afterwards.
          * @param admission decides whether the far end is let in, before this end's `Open`. The far end waits.
          * @param random draws the link's nonce.
-         * @throws HelloFormatException for a far end that says no Hello, a bad one, or nothing within the limit.
+         * @throws HelloFormatException for a far end that says no Hello, or a bad one.
+         * @throws LinkNotOpenedException for a link that breaks, and for a far end that says a good Hello and then does not
+         *   let this end in: it ends the link, or the limit runs out.
          * @throws HelloSelfConnectionException for a far end with this end's own id.
          * @throws LinkFeatureException for a far end that lacks a feature this end needs, or that offers to share one
          *   this end's transport has by itself.
@@ -120,7 +122,7 @@ internal class FormedLink private constructor(
                 }
                 return FormedLink(featured, greeted.remoteId, settings.offers - conn.traits.native, greeted.agreed, conn.attested(), lost)
             } catch (failure: Throwable) {
-                single.cut()
+                greeting.cut()
                 throw failure
             }
         }
@@ -146,6 +148,9 @@ private class Greeting(
     /** What is waited for, for whoever reads that the time ran out. */
     private val waitingFor = atomic("the transport to take this end's Hello")
 
+    /** Whether the far end has said a good Hello. It decides which failure the limit is. */
+    private val saidHello = atomic(false)
+
     /**
      * [exchange], for no longer than [limit].
      *
@@ -157,11 +162,9 @@ private class Greeting(
         val exchange = async { exchange() }
         try {
             withTimeoutOrNull(limit) { exchange.await() }
-                ?: throw HelloAbsentException("the greeting did not end within $limit: it waited for ${waitingFor.value}").also {
-                    exchange.cancel()
-                }
+                ?: throw ranOut(limit).also { exchange.cancel() }
         } catch (failure: Throwable) {
-            link.cut()
+            cut()
             // The caller's own cancellation goes on up. One that the admission or the transport made up must not: the
             // caller is alive, and its coroutine would end without a word.
             currentCoroutineContext().ensureActive()
@@ -170,11 +173,38 @@ private class Greeting(
         }
     }
 
+    private fun ranOut(limit: Duration): Exception {
+        val message = "the greeting did not end within $limit: it waited for ${waitingFor.value}"
+        return if (saidHello.value) LinkNotOpenedException(message) else HelloAbsentException(message)
+    }
+
+    private val isCut = atomic(false)
+
+    /**
+     * Cut the link, which will not be used. Once, however many ways out lead here. Shielded, since the reason may be a
+     * cancellation. So a cancellation in here is one that the link's own abort made up, and it must not hide the reason
+     * either.
+     */
+    suspend fun cut() {
+        if (!isCut.compareAndSet(expect = false, update = true)) return
+        withContext(NonCancellable) {
+            try {
+                link.abort()
+            } catch (_: Throwable) {
+                // The link is given up whether or not its transport manages to say so.
+            }
+        }
+    }
+
     private suspend fun exchange(): Greeted {
         val mine = LinkHello(selfId, settings.offers - native)
-        link.send(Hello.encode(mine))
-        waitingFor.value = "the far end's Hello"
-        val theirs = Hello.read(link.incoming.firstOrNull() ?: throw HelloAbsentException())
+        val first = onTheLink({ "the link broke before the far end said its Hello" }) {
+            link.send(Hello.encode(mine))
+            waitingFor.value = "the far end's Hello"
+            link.incoming.firstOrNull()
+        }
+        val theirs = Hello.read(first ?: throw HelloAbsentException())
+        saidHello.value = true
         val agreed = AgreedFeatures(mine, theirs)
         refuse(theirs, agreed)
         waitingFor.value = "this end to decide whether to let ${theirs.peerId} in"
@@ -199,31 +229,37 @@ private class Greeting(
     /** Swap the `Open`s, if any feature is on. */
     private suspend fun open(remoteId: PeerId, agreed: AgreedFeatures): Map<LinkFeature, BothEnds> {
         val ours = agreed.open(ownEnd(remoteId)) ?: return emptyMap()
-        waitingFor.value = "the transport to take this end's Open"
-        link.send(ours)
-        waitingFor.value = "$remoteId to let this end in"
-        val theirs = agreed.read(
-            link.incoming.firstOrNull() ?: throw HelloAbsentException("$remoteId closed the link and did not let this end in"),
-        )
+        val theirs = agreed.read(swap(ours, remoteId))
         val mine = agreed.read(ours)
         return agreed.features.associateWith { BothEnds(mine.getValue(it), theirs.getValue(it)) }
     }
-}
 
-/**
- * Cut a link that will not be used. Shielded, since the reason may be a cancellation. So a cancellation in here is one
- * that the link's own abort made up, and it must not hide the reason either.
- */
-private suspend fun Connection.cut() = withContext(NonCancellable) {
-    try {
-        abort()
-    } catch (_: Throwable) {
-        // The link is given up whether or not its transport manages to say so.
+    /**
+     * Send [ours] and return the far end's `Open`. A far end that turns this one away ends the link. The transport tells
+     * that as the end of the stream, or as a failure of the write or of the read.
+     */
+    private suspend fun swap(ours: ByteArray, remoteId: PeerId): ByteArray {
+        val theirs = onTheLink({ "the link to $remoteId broke before $remoteId let this end in" }) {
+            waitingFor.value = "the transport to take this end's Open"
+            link.send(ours)
+            waitingFor.value = "$remoteId to let this end in"
+            link.incoming.firstOrNull()
+        }
+        return theirs ?: throw LinkNotOpenedException("$remoteId closed the link and did not let this end in")
     }
+
+    /** What the transport throws in [use] is the link's failure, a cancellation that it made up included. */
+    private suspend fun <T> onTheLink(broke: () -> String, use: suspend () -> T): T =
+        try {
+            use()
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            throw LinkNotOpenedException(broke(), failure)
+        }
 }
 
 /** The two ends do not agree on [feature], and this end will not do without that. It costs the link. */
-internal class LinkFeatureException(val feature: LinkFeature, message: String) : IllegalStateException(message)
+internal class LinkFeatureException(val feature: LinkFeature, message: String) : LinkNotOpenedException(message)
 
-/** The greeting was broken off by a cancellation that was not its caller's: [LinkAdmission]'s, or the transport's. */
-internal class LinkGreetingException(message: String, cause: Throwable) : IllegalStateException(message, cause)
+/** The greeting was broken off by a cancellation that was not its caller's, such as [LinkAdmission]'s own time limit. */
+internal class LinkGreetingException(message: String, cause: Throwable) : LinkNotOpenedException(message, cause)

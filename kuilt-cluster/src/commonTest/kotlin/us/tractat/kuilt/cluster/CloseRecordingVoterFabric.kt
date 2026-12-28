@@ -59,7 +59,7 @@ internal class CloseRecordingVoterFabric(voters: List<NodeId>) : InMemoryVoterFa
  * [answered] is the fixture's precondition probe. A dialed-but-unanswered edge (the stall this suite is
  * built on) also ends up un-closed, so "not closed" alone cannot distinguish *the seam failed to close a
  * live link* from *there was never a live link here*. A frame arriving means the peer completed its side
- * of the `MeshHello` exchange, i.e. this end really was published into a mesh.
+ * of the greeting, i.e. this end really was published into a mesh.
  *
  * [closeCalls] exists for the opposite direction: an end that *was* published is the mesh's to close, and
  * a teardown that closes it a second time on its own account has over-reached rather than under-reached.

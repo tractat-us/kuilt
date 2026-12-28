@@ -73,7 +73,11 @@ internal fun WebSocketSeam(
  * What a WebSocket loom says before it has a session to ask. The two claims it cannot make for every session are
  * a no here, and a session's own answer may be better.
  */
-internal fun webSocketCapability(roles: Set<TransportRole>, watchesPath: Claim): TransportCapability =
+internal fun webSocketCapability(
+    roles: Set<TransportRole>,
+    watchesPath: Claim,
+    features: LinkFeatures = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
+): TransportCapability =
     TransportCapability(
         roles = roles,
         availability = FabricAvailability.Available,
@@ -81,7 +85,7 @@ internal fun webSocketCapability(roles: Set<TransportRole>, watchesPath: Claim):
         confirmsFlush = Claim.No("that depends on the HTTP engine under the session"),
         watchesPath = watchesPath,
         reach = Reach.DIRECT,
-        features = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
+        features = features,
     )
 
 internal fun ConnectivityObserver.watchesPath(): Claim =

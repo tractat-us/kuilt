@@ -3,6 +3,7 @@ package us.tractat.kuilt.core
 import kotlinx.coroutines.test.TestResult
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRoster
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRosterSourceFailure
+import us.tractat.kuilt.core.fabric.sampleLinkMemory
 import kotlin.test.Test
 
 /**
@@ -93,4 +94,7 @@ class CoreSamplesRunTest {
 
     @Test
     fun rosterGateHolds() = sampleRosterGate()
+
+    @Test
+    fun linkMemoryHolds(): TestResult = sampleLinkMemory()
 }

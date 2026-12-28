@@ -30,7 +30,7 @@ class MeshAdmissionOwnershipTest {
     fun cancellingAdmissionClosesTheUnownedWrapper() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val entered = CompletableDeferred<Unit>()
         val mesh = hubMesh(
-            PeerId("hub"), emptyList(), StandardTestDispatcher(testScheduler), Random(7),
+            LinkMemory(PeerId("hub")), emptyList(), StandardTestDispatcher(testScheduler), Random(7),
             admission = LinkAdmission { _, _ -> entered.complete(Unit); awaitCancellation() },
         )
         val (raw, remote) = connectionPair()
@@ -38,7 +38,7 @@ class MeshAdmissionOwnershipTest {
         val pump = backgroundScope.acceptPump(
             InMemoryConnectionSource().also { it.offer(conn) }, 1.hours,
         ) { mesh.addLink(it) }
-        remote.send(MeshWire.encodeHello(PeerId("peer"), meshNonce(1)))
+        remote.greetMesh(PeerId("peer"), meshNonce(1))
         runCurrent()
         assertAll(
             { assertTrue(entered.isCompleted, "rig: handshake finished and admission suspended") },
@@ -71,7 +71,7 @@ class MeshAdmissionOwnershipTest {
         val overflows = mutableListOf<MeshDisplacement.OrderingHoldOverflowed>()
         val drained = mutableListOf<MeshDisplacement.Drained>()
         val mesh = hubMesh(
-            PeerId("hub"), emptyList(), StandardTestDispatcher(testScheduler), Random(0),
+            LinkMemory(PeerId("hub")), emptyList(), StandardTestDispatcher(testScheduler), Random(0),
             orderingHoldCapacity = 1, drainBound = 1.hours,
             onDisplacement = {
                 when (it) {
@@ -93,7 +93,7 @@ class MeshAdmissionOwnershipTest {
         val received = mutableListOf<Swatch>()
         backgroundScope.launch { mesh.incoming.collect { received += it } }
         backgroundScope.launch { mesh.addLink(a) }
-        remoteA.send(MeshWire.encodeHello(PeerId("peer"), meshNonce(0xFF.toByte())))
+        remoteA.greetMesh(PeerId("peer"), meshNonce(0xFF.toByte()))
         runCurrent()
         val pump = backgroundScope.acceptPump(
             InMemoryConnectionSource().also { it.offer(b) }, 10.seconds,
@@ -103,9 +103,9 @@ class MeshAdmissionOwnershipTest {
         }
         runCurrent()
         advanceTimeBy(9.seconds)
-        remoteB.send(MeshWire.encodeHello(PeerId("peer"), meshNonce(0)))
-        remoteB.send(MeshWire.encodeData(byteArrayOf(1)))
-        remoteB.send(MeshWire.encodeData(byteArrayOf(2)))
+        remoteB.greetMesh(PeerId("peer"), meshNonce(0))
+        remoteB.send(meshData(byteArrayOf(1)))
+        remoteB.send(meshData(byteArrayOf(2)))
         runCurrent()
         runCurrent() // The synchronous callback advanced virtual time while this turn ran.
         try {
@@ -117,9 +117,9 @@ class MeshAdmissionOwnershipTest {
                 { assertEquals(setOf(PeerId("hub"), PeerId("peer")), mesh.peers.value) },
                 { assertEquals(listOf(1, 2), received.map { it.toByteArray().single().toInt() }) },
             )
-            remoteA.send(MeshWire.encodeGoodbye())
+            remoteA.send(meshGoodbye())
             runCurrent()
-            remoteB.send(MeshWire.encodeData(byteArrayOf(3)))
+            remoteB.send(meshData(byteArrayOf(3)))
             runCurrent()
             assertAll(
                 { assertEquals(listOf(1, 2, 3), received.map { it.toByteArray().single().toInt() }, "winner keeps reading") },
@@ -146,7 +146,7 @@ class MeshAdmissionOwnershipTest {
         val drained = mutableListOf<MeshDisplacement.Drained>()
         // One buffered frame and one backpressured frame hold stageMutex without a test-only hook.
         val mesh = hubMesh(
-            PeerId("hub"), emptyList(), dispatcher, Random(0), policy = DeliveryPolicy(capacity = 1),
+            LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(0), policy = DeliveryPolicy(capacity = 1),
             drainBound = 1.hours,
             onDisplacement = { if (it is MeshDisplacement.Drained) drained += it },
         )
@@ -159,26 +159,26 @@ class MeshAdmissionOwnershipTest {
         backgroundScope.launch { remoteA.incoming.collect { outboundA += it } }
         backgroundScope.launch { remoteB.incoming.collect { outboundB += it } }
         backgroundScope.launch { mesh.addLink(a) }
-        remoteA.send(MeshWire.encodeHello(PeerId("peer"), meshNonce(if (replace) 0xFF.toByte() else 0)))
+        remoteA.greetMesh(PeerId("peer"), meshNonce(if (replace) 0xFF.toByte() else 0))
         runCurrent()
-        remoteA.send(MeshWire.encodeData(byteArrayOf(1)))
-        remoteA.send(MeshWire.encodeData(byteArrayOf(2)))
+        remoteA.send(meshData(byteArrayOf(1)))
+        remoteA.send(meshData(byteArrayOf(2)))
         runCurrent()
 
         val pump = backgroundScope.acceptPump(
             InMemoryConnectionSource().also { it.offer(b) }, 1.hours,
         ) { mesh.addLink(it) }
-        remoteB.send(MeshWire.encodeHello(PeerId("peer"), meshNonce(if (replace) 0 else 0xFF.toByte())))
+        remoteB.greetMesh(PeerId("peer"), meshNonce(if (replace) 0 else 0xFF.toByte()))
         runCurrent()
         mesh.sendTo(PeerId("peer"), byteArrayOf(9))
         runCurrent()
         assertAll(
             {
-                assertTrue((if (replace) outboundB else outboundA).any { it.contentEquals(MeshWire.encodeData(byteArrayOf(9))) },
+                assertTrue((if (replace) outboundB else outboundA).any { it.contentEquals(meshData(byteArrayOf(9))) },
                     "rig: dedup already adopted the expected winner")
             },
             {
-                assertFalse((outboundA + outboundB).any { MeshWire.decode(it) == MeshWireFrame.Goodbye },
+                assertFalse((outboundA + outboundB).any { it.contentEquals(meshGoodbye()) },
                     "rig: drain startup is waiting behind the backpressured reader")
             },
             { assertEquals(0, a.closeCalls + b.closeCalls) },
@@ -189,10 +189,10 @@ class MeshAdmissionOwnershipTest {
         runCurrent()
         val loser = if (replace) remoteA else remoteB
         val winner = if (replace) remoteB else remoteA
-        loser.send(MeshWire.encodeData(byteArrayOf(3)))
-        loser.send(MeshWire.encodeGoodbye())
+        loser.send(meshData(byteArrayOf(3)))
+        loser.send(meshGoodbye())
         runCurrent()
-        winner.send(MeshWire.encodeData(byteArrayOf(4)))
+        winner.send(meshData(byteArrayOf(4)))
         runCurrent()
         try {
             assertAll(

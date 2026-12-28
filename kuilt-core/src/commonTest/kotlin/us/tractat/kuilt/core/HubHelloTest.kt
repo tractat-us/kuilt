@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -63,7 +64,7 @@ class HubHelloTest {
         suspend fun link(client: PeerId, seed: Long, serverEnd: (Connection) -> Connection = { it }): Seam {
             val (server, clientEnd) = connectionPair()
             source.offer(serverEnd(server))
-            return hubMesh(client, listOf(clientEnd), dispatcher, Random(seed))
+            return hubMesh(LinkMemory(client), listOf(clientEnd), dispatcher, Random(seed))
         }
 
         /** Wait until the hub has read [n] frames, on every link together. */
@@ -323,7 +324,8 @@ class HubHelloTest {
         val doomed = hub.link(ADA, seed = 5L) { server ->
             object : Connection by server {
                 override suspend fun send(frame: ByteArray) {
-                    if (frame.size == 4 && frame.copyOfRange(1, 4).hex() == HELLO_16) {
+                    // Behind the mesh's type byte and the piece's tag.
+                    if (frame.size == 5 && frame.copyOfRange(2, 5).hex() == HELLO_16) {
                         tore++
                         server.close()
                         error("the link tore as the hub answered")
