@@ -27,6 +27,7 @@ import us.tractat.kuilt.math.plusOrNull
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
+import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 // Explicit, package-qualified name — NOT the `logger {}` lambda form. On
@@ -52,13 +53,6 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpLogRecordEx
  * covered ahead of an outage that refuses the index write too.
  */
 internal const val MINT_LEASE: Long = 1L shl 16
-
-/** How many random hex digits [freshAuthor] adds: 40 bits, so 10,000 runs of one device meet with odds of 1 in 20,000. */
-private const val AUTHOR_DIGITS = 10
-
-/** An id for a new log of [replica]'s, which no other log of its has: the given id, `~`, and random digits. */
-private fun freshAuthor(replica: ReplicaId): ReplicaId =
-    ReplicaId("${replica.value}~${Uuid.random().toHexString().take(AUTHOR_DIGITS)}")
 
 /**
  * How many ops [segment] holds, for the roll threshold.
@@ -99,11 +93,19 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * A record's id in the log is a [ReplicaId] and a count, and the count is only as good as the
  * log it is read from. A device that starts without its log counts from 1 again, and a peer that
  * holds the earlier records would then have two records of one id (#4768). So the id belongs to
- * the log, not to the device: a new log gets the given `replica` value, a `~` and ten random digits,
- * and [LogSegmentIndex.author] keeps it. A log that loads goes on under the id it was written with.
+ * the log, not to the device: a new log gets the given `replica` value, a `~`, and 16 digits for the time
+ * it began and a random number ([freshLogAuthor]). A log that loads goes on under the id it was written with.
  *
  * So a store that lasts costs one id for good, and an [InMemoryDurableStore] costs one for each run.
- * To find a device's records among a peer's, compare what comes before the last `~`.
+ * To find a device's records among a peer's, leave off the `~` and the 16 digits after it.
+ *
+ * The id is stored under `otel.logs.author`, with the `replica` it was made for. A store that was copied
+ * to a device with another `replica` begins a new id there. **A copy that runs under the same `replica` still
+ * repeats ids**: both go on from one count, and nothing here can tell them apart.
+ *
+ * When a [merge] overfills the buffer and it holds several logs of one device, the older log's records
+ * go first ([olderLogsFirst]). Logs of different devices have no such order, and go in list order. So do
+ * the records an [export] drops.
  *
  * ## Key inversion
  *
@@ -356,10 +358,13 @@ public class WarpLogRecordExporter(
 
     /**
      * The id this exporter's records are written under: a new one until recovery finds a log, and
-     * then that log's ([LogSegmentIndex.author]). Never the plain [replica] unless a log written
-     * before #4768 loaded. Guarded by [lock].
+     * then that log's ([authorOf]). Never the plain [replica] unless a log written before #4768
+     * loaded. Guarded by [lock].
      */
-    private var author: ReplicaId = freshAuthor(replica)
+    private var author: ReplicaId = freshLogAuthor(replica, Clock.System.now(), Uuid.random())
+
+    /** Whether the store names [author], or needs not to. [storeTurn] sees to it before any other write. Guarded by [lock]. */
+    private var authorStored: Boolean = false
 
     /** How far a claim reaches past a turn's mints; see [MINT_LEASE]. Set once, at construction. */
     private var mintLease: Long = MINT_LEASE
@@ -791,6 +796,9 @@ public class WarpLogRecordExporter(
         private const val LEGACY_SEGMENT = 0L
 
         private val INDEX_KEY = StoreKey("otel.logs.idx")
+
+        /** Holds a [LogAuthor]. Read only with an index that decodes; without one the log is lost, and its author with it. */
+        private val AUTHOR_KEY = StoreKey("otel.logs.author")
         private const val SEGMENT_KEY_PREFIX = "otel.logs.seg."
         private val cbor = Cbor { alwaysUseByteString = true }
         private val logSerializer = Rga.wireSerializer(LogRecord.serializer())
@@ -1059,8 +1067,10 @@ public class WarpLogRecordExporter(
          */
         val lamportHighWater: Long,
         val seqHighWater: Long,
-        /** Who wrote [log], and goes on writing it. */
+        /** Who writes [log] from here on. */
         val author: ReplicaId,
+        /** Whether the store names [author] already, or it is the plain [replica], which needs no naming. */
+        val authorStored: Boolean,
     )
 
     /**
@@ -1349,6 +1359,10 @@ public class WarpLogRecordExporter(
             // mint the very ids it holds. So the turns wait for it, as they do for the index.
             is SegmentRead.Refused -> return Load.Refused(read.cause)
         }
+        val stored = when (val read = readAuthor()) {
+            is AuthorRead.Refused -> return Load.Refused(read.cause)
+            is AuthorRead.Landed -> read
+        }
         // Only after the index has been read; see sweepLegacyKey for what its presence proves.
         sweepLegacyKey()
         // Finish any retirement a crash interrupted between the ledger write and the delete.
@@ -1386,7 +1400,8 @@ public class WarpLogRecordExporter(
             if (absorbed != null) merged = absorbed
         }
         val loaded = absorb(merged, active, index.active) ?: merged
-        val author = index.author ?: replica
+        val unstored = lock.withLock { author }
+        val author = authorOf(stored, loaded) ?: unstored
         val (lamportHighWater, seqHighWater) =
             highWaterOf(loaded, active, index.lamportHighWater, index.seqHighWater, author)
         return Load.Found(
@@ -1404,8 +1419,60 @@ public class WarpLogRecordExporter(
                 lamportHighWater = lamportHighWater,
                 seqHighWater = seqHighWater,
                 author = author,
+                authorStored = author != unstored,
             ),
         )
+    }
+
+    /** What the store says of the log's author. */
+    private sealed interface AuthorRead {
+        /** [author] is what the key held. Without one, [undecodable] says whether the key held anything. */
+        class Landed(val author: LogAuthor?, val undecodable: Boolean) : AuthorRead
+
+        class Refused(val cause: Throwable) : AuthorRead
+    }
+
+    private suspend fun readAuthor(): AuthorRead {
+        val bytes = try {
+            store.read(AUTHOR_KEY)
+        } catch (cause: Throwable) {
+            currentCoroutineContext().ensureActive()
+            return AuthorRead.Refused(cause)
+        } ?: return AuthorRead.Landed(author = null, undecodable = false)
+        return runCatchingCancellable { cbor.decodeFromByteArray(LogAuthor.serializer(), bytes) }.fold(
+            onSuccess = { AuthorRead.Landed(it, undecodable = false) },
+            onFailure = { cause ->
+                logger.warn(cause) { "otel.logs: the log's author does not decode; writing under a new one" }
+                AuthorRead.Landed(author = null, undecodable = true)
+            },
+        )
+    }
+
+    /**
+     * Who goes on writing [log], whose index decoded, or `null` when it has to be a new author.
+     *
+     * Nothing [stored] means a build before #4768 wrote the log, under the plain [replica]: a build
+     * that uses another author stores it before the index.
+     *
+     * An author made for another replica is not used, since that device may still write under it. Nor is
+     * one that [log] shows no id of. An older build may have lost this author's log and begun its own, which leaves the
+     * key behind, and the index then counts from too low.
+     */
+    private fun authorOf(stored: AuthorRead.Landed, log: Rga<LogRecord>): ReplicaId? {
+        val known = stored.author
+        return when {
+            stored.undecodable -> null
+            known == null -> replica
+            known.replica == replica && log.seqHighWater(known.author) > 0L -> known.author
+            else -> null
+        }
+    }
+
+    /** Store [author], unless it is the plain [replica] or stored already. Throws what the store throws. Must hold [writeMutex]. */
+    private suspend fun storeAuthor() {
+        val owed = lock.withLock { author.takeIf { !authorStored && it != replica } } ?: return
+        store.write(AUTHOR_KEY, cbor.encodeToByteArray(LogAuthor.serializer(), LogAuthor(replica, owed)))
+        lock.withLock { authorStored = true }
     }
 
     /**
@@ -1599,7 +1666,6 @@ public class WarpLogRecordExporter(
             next = LEGACY_SEGMENT + 2,
             lamportHighWater = recovered.lamport,
             seqHighWater = recovered.seqHighWater(author),
-            author = storedAuthor(author),
         )
         // Everything that can fail outside the store, before the commit point: nothing may throw
         // once the index is on disk.
@@ -1616,8 +1682,11 @@ public class WarpLogRecordExporter(
             lamportHighWater = index.lamportHighWater,
             seqHighWater = index.seqHighWater,
             author = author,
+            authorStored = true,
         )
         try {
+            // First, as in every turn; see storeTurn. The plain replica needs no naming.
+            if (author != replica) storeAuthor()
             store.write(segmentKey(LEGACY_SEGMENT), bytes)
             store.write(INDEX_KEY, indexBytes)
         } catch (cause: Throwable) {
@@ -1642,6 +1711,7 @@ public class WarpLogRecordExporter(
      */
     private fun adoptNumberingOnly(recovered: RecoveredState) {
         author = recovered.author
+        authorStored = recovered.authorStored
         log = log.advanceClock(author, recovered.lamportHighWater, recovered.seqHighWater)
         // The index on disk already claims it, so restating it claims nothing new.
         durableSeqHighWater = maxOf(durableSeqHighWater, recovered.seqHighWater)
@@ -1673,6 +1743,7 @@ public class WarpLogRecordExporter(
         suppression: Suppression,
     ) {
         author = recovered.author
+        authorStored = recovered.authorStored
         log = raised
         // What the index read claimed, or more where a segment read holds more: on disk either way.
         durableSeqHighWater = maxOf(durableSeqHighWater, recovered.seqHighWater)
@@ -2582,8 +2653,13 @@ public class WarpLogRecordExporter(
      * Apply one turn's [actions] to [store] in order, stopping at the first that throws; record
      * every key [StoreAction.Sweep] confirmed gone in [swept]. [commit]'s body — see it for the
      * ordering argument.
+     *
+     * [author] is stored before anything else, once. An index without it reads as an older build's,
+     * whose author is the plain [replica], so none may land before it: a refused write here fails
+     * the turn.
      */
     private suspend fun storeTurn(actions: List<StoreAction>, swept: MutableList<Long>) {
+        storeAuthor()
         actions.forEach { action ->
             when (action) {
                 is StoreAction.Put -> store.write(action.key, action.bytes)
@@ -3104,12 +3180,8 @@ public class WarpLogRecordExporter(
             retired = retired.sorted(),
             lamportHighWater = maxOf(log.lamport, claim.lamport),
             seqHighWater = maxOf(seqHighWater, claim.seq),
-            author = storedAuthor(author),
         ),
     )
-
-    /** What the index says of [author]: nothing when it is the plain [replica], so an older build still reads it. */
-    private fun storedAuthor(author: ReplicaId): ReplicaId? = author.takeIf { it != replica }
 
     /** The claim every index write carries: the highest attempted, never lower. Must hold [lock]. */
     private fun restatedClaim(): MintClaim = claimAttempted.atLeast(mintClaim)
@@ -3451,8 +3523,9 @@ public class WarpLogRecordExporter(
 
     /**
      * Every id in [log] that falls outside a retained window of [retain] visible records
-     * — the leading prefix of [Rga.sequence], found by walking back from the end and counting
-     * visible ids. `null` when nothing falls outside. Must hold [lock].
+     * — the leading prefix of [Rga.sequence], once [olderLogsFirst] has put each device's logs in
+     * order, found by walking back from the end and counting visible ids. `null` when nothing falls
+     * outside. Must hold [lock].
      *
      * Tombstones inside the window are retained along with it and counted against nothing;
      * tombstones in the prefix are dropped with it, which is the point — an evicted record's
@@ -3467,7 +3540,7 @@ public class WarpLogRecordExporter(
      * returns `null` (`cut == 0`), so clearing one owes no write.
      */
     private fun idsOutsideWindow(retain: Int): Set<RgaId>? {
-        val sequence = log.sequence
+        val sequence = olderLogsFirst(log.sequence)
         val tombstones = log.tombstones
         var visibleSeen = 0
         var cut = sequence.size

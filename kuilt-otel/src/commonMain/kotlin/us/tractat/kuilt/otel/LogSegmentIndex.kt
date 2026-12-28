@@ -6,7 +6,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
-import us.tractat.kuilt.crdt.ReplicaId
 
 /**
  * The directory of [WarpLogRecordExporter]'s persisted op-log segments.
@@ -91,12 +90,6 @@ import us.tractat.kuilt.crdt.ReplicaId
  *   #3513).
  *
  *   Both default to `0`, which is what an index written before them meant: mint from what was read.
- * @property author The id this log's own records are written under, if it is not the exporter's
- *   `replica` itself. Both high-waters count under it. An index has none when a build before
- *   #4768 began the log, since that build wrote under the plain `replica`, and such a log goes on so.
- *
- *   It is here and not derived from the exporter because it must be lost when the log is: a
- *   run that cannot read this index does not know which ids are taken, and has to use others.
  */
 @Serializable(with = LogSegmentIndexSerializer::class)
 internal data class LogSegmentIndex(
@@ -106,7 +99,6 @@ internal data class LogSegmentIndex(
     val retired: List<Long> = emptyList(),
     val lamportHighWater: Long = 0L,
     val seqHighWater: Long = 0L,
-    val author: ReplicaId? = null,
 ) {
     /**
      * A segment number names a key, so an index that could hand one out twice is an index that
@@ -153,7 +145,6 @@ private class StoredLogSegmentIndex(
     val retired: List<Long> = emptyList(),
     val lamportHighWater: Long = 0L,
     val seqHighWater: Long = 0L,
-    val author: ReplicaId? = null,
 )
 
 /**
@@ -189,7 +180,6 @@ internal object LogSegmentIndexSerializer : KSerializer<LogSegmentIndex> {
                 value.retired,
                 value.lamportHighWater,
                 value.seqHighWater,
-                value.author,
             ),
         )
     }
@@ -206,7 +196,6 @@ internal object LogSegmentIndexSerializer : KSerializer<LogSegmentIndex> {
             retired = retired,
             lamportHighWater = stored.lamportHighWater.coerceAtLeast(0L),
             seqHighWater = stored.seqHighWater.coerceAtLeast(0L),
-            author = stored.author,
         )
     }
 }

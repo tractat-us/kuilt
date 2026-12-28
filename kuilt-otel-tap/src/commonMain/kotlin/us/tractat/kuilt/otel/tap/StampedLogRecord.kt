@@ -19,7 +19,7 @@ import us.tractat.kuilt.otel.LogRecord
  * CRDT rather than read from any clock:
  *
  * - [RgaId.replicaId] — the log that the producing device wrote. It starts with the `ReplicaId` the
- *   device's exporter was given, then has a `~` and random digits, new for each log the device
+ *   device's exporter was given, then has a `~` and 16 digits, new for each log the device
  *   begins. To compare devices, take what comes before the last `~`.
  * - [rgaId] as a whole is the **cross-device total-order key**: [RgaId.compareTo] is
  *   `(lamport, replicaId)`. Sort every record from every device's artifact by [rgaId]

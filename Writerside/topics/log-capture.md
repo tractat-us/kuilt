@@ -54,9 +54,11 @@ val log = KotlinLogging.logger("com.example.Checkout")
 log.info { "user checked out" }
 ```
 
-Give each device a name of its own as its `ReplicaId`. The buffer writes under that name plus a
-random end, and makes a new one whenever it starts without its earlier log. So an app that keeps
-its buffer in memory, as here, can restart, and a server that collects its logs still gets every line.
+Give each device a name of its own as its `ReplicaId`. The buffer writes under that name plus the
+time it began and a random end, and makes a new one whenever it starts without its earlier log. So
+an app that keeps its buffer in memory, as here, can restart without its new lines being taken for
+its old ones. A server that collects its logs keeps both, up to the server's own `maxRecords`. Past
+that, the lines from the device's earlier run go first.
 
 The same call is used on every platform — JVM, Android, iOS, macOS and the
 browser. `CaptureConfig(minLevel = …)` is the only filter in this first

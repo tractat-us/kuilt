@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, kotlin.uuid.ExperimentalUuidApi::class)
 
 package us.tractat.kuilt.otel
 
@@ -10,12 +10,17 @@ import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 /**
- * A device that starts without its earlier log must not give its records the ids that log used.
+ * A device that starts without its earlier log must not give its records the ids that log used (#4768).
  *
  * Its counters start from zero again. A server that merged the earlier records then holds two
  * records of one id, and shows one of them or neither.
@@ -23,6 +28,9 @@ import kotlin.test.assertTrue
 class WarpLogRecordExporterLostLogTest {
 
     private val device = ReplicaId("device")
+    private val indexKey = StoreKey("otel.logs.idx")
+    private val authorKey = StoreKey("otel.logs.author")
+    private val cbor = Cbor { alwaysUseByteString = true }
 
     private fun record(id: Int) = LogRecord(
         recordId = ByteString(ByteArray(8) { i -> (id.toLong() shr (8 * i)).toByte() }),
@@ -30,10 +38,44 @@ class WarpLogRecordExporterLostLogTest {
         observedEpochNanos = 1_700_000_000_000_000_000L,
     )
 
-    private val indexKey = StoreKey("otel.logs.idx")
+    private fun bodies(ids: Iterable<Int>): List<String> = ids.map { "body-$it" }
 
-    private suspend fun indexIn(store: DurableStore): LogSegmentIndex =
-        Cbor.decodeFromByteArray(LogSegmentIndex.serializer(), requireNotNull(store.read(indexKey)))
+    /** The id a log of [replica]'s gets that begins [minute] minutes into the test, with [random] for its random part. */
+    private fun author(replica: ReplicaId, minute: Int, random: Uuid = uuid(minute)): ReplicaId =
+        freshLogAuthor(replica, Instant.parse("2027-01-01T00:00:00Z") + minute.minutes, random)
+
+    private fun uuid(seed: Int): Uuid = Random(seed).let { Uuid.fromLongs(it.nextLong(), it.nextLong()) }
+
+    private fun exporter(
+        store: DurableStore,
+        minute: Int,
+        replica: ReplicaId = device,
+        maxRecords: Int = 100,
+        newAuthor: (ReplicaId) -> ReplicaId = { author(it, minute) },
+    ) = WarpLogRecordExporter(
+        replica,
+        store,
+        maxRecords,
+        BufferPolicy.DROP_OLDEST,
+        segmentOps = 8,
+        appliedOps = AppliedOpSink.Discarding,
+        mintLease = MINT_LEASE,
+        beforeMaterialise = {},
+        newAuthor = newAuthor,
+    )
+
+    private suspend fun WarpLogRecordExporter.write(ids: IntRange): Rga<LogRecord> {
+        recover()
+        for (id in ids) assertEquals(ExportResult.Success, export(record(id)), "the rig: export $id")
+        return snapshot()
+    }
+
+    /** What a server shows that merges [logs] in turn, each with an id of its own to hold [maxRecords]. */
+    private suspend fun server(vararg logs: Rga<LogRecord>, maxRecords: Int = 1_000): List<String> {
+        val server = logExporterWritingAs(ReplicaId("server"), RecordingStore(), maxRecords = maxRecords)
+        for (log in logs) assertEquals(ExportResult.Success, server.merge(log), "the rig: merge")
+        return server.snapshot().toList().map { requireNotNull(it.body) }
+    }
 
     private fun authorsOf(log: Rga<LogRecord>): Set<ReplicaId> = log.entries().map { it.first.replicaId }.toSet()
 
@@ -41,65 +83,104 @@ class WarpLogRecordExporterLostLogTest {
     private fun countsOn(log: Rga<LogRecord>): Boolean =
         log.size == 40 && log.entries().map { it.first.seq }.zipWithNext().all { (a, b) -> a < b }
 
-    private fun bodies(ids: IntRange): List<String> = ids.map { "body-$it" }
-
-    private suspend fun run(store: DurableStore, ids: IntRange, maxRecords: Int = 100): Rga<LogRecord> {
-        val exporter = WarpLogRecordExporter(device, store, maxRecords = maxRecords, segmentOps = 8)
-        exporter.recover()
-        for (id in ids) assertEquals(ExportResult.Success, exporter.export(record(id)), "the rig: export $id")
-        return exporter.snapshot()
-    }
-
-    private suspend fun server(vararg logs: Rga<LogRecord>): List<String> {
-        val server = WarpLogRecordExporter(ReplicaId("server"), RecordingStore(), maxRecords = 1_000)
-        for (log in logs) assertEquals(ExportResult.Success, server.merge(log), "the rig: merge")
-        return server.snapshot().toList().map { requireNotNull(it.body) }.sorted()
-    }
+    // ── A log that is lost ───────────────────────────────────────────────────
 
     @Test
     fun aRestartWithAnEmptyStoreKeepsBothRunsOnAServer() = runTest {
-        val first = run(RecordingStore(), 1..20)
-        val second = run(RecordingStore(), 21..40)
+        val first = exporter(RecordingStore(), minute = 1).write(1..20)
+        val second = exporter(RecordingStore(), minute = 2).write(21..40)
         val oldFirst = server(first, second)
         val newFirst = server(second, first)
         assertAll(
-            { assertEquals(bodies(1..40).sorted(), oldFirst) },
-            { assertEquals(bodies(1..40).sorted(), newFirst) },
+            { assertEquals(bodies(1..40), oldFirst) },
+            { assertEquals(bodies(1..40), newFirst) },
         )
     }
 
     @Test
     fun anIndexThatDoesNotDecodeKeepsBothRunsOnAServer() = runTest {
         val store = RecordingStore()
-        val first = run(store, 1..20)
+        val first = exporter(store, minute = 1).write(1..20)
         store.putRaw(indexKey, byteArrayOf(0x7F))
-        val second = run(store, 21..40)
-        assertEquals(bodies(1..40).sorted(), server(first, second))
+        val second = exporter(store, minute = 2).write(21..40)
+        assertEquals(bodies(1..40), server(first, second))
     }
 
     /** The first run dropped its oldest records, so the server refuses every id up to the newest one dropped. */
     @Test
     fun whatTheFirstRunDroppedDoesNotDropTheSecondRun() = runTest {
-        val first = run(RecordingStore(), 1..100, maxRecords = 10)
-        val second = run(RecordingStore(), 101..110, maxRecords = 10)
+        val first = exporter(RecordingStore(), minute = 1, maxRecords = 10).write(1..100)
+        val second = exporter(RecordingStore(), minute = 2, maxRecords = 10).write(101..110)
         val shown = server(first, second)
         assertAll(
-            { assertTrue(first.entries().map { it.first }.minOf { it.seq } > 10, "the rig: the first run dropped nothing") },
-            { assertEquals(bodies(101..110), shown.filter { it in bodies(101..110) }) },
+            { assertTrue(first.entries().minOf { it.first.seq } > 10, "the rig: the first run dropped nothing") },
+            { assertEquals(bodies(91..110), shown) },
         )
     }
+
+    /** A clock that was reset costs the order of the two runs, and no record. */
+    @Test
+    fun aClockThatWentBackKeepsBothRunsOnAServer() = runTest {
+        val first = exporter(RecordingStore(), minute = 2).write(1..20)
+        val second = exporter(RecordingStore(), minute = 1).write(21..40)
+        val sameInstant = exporter(RecordingStore(), minute = 1, newAuthor = { author(it, minute = 1, random = uuid(9)) }).write(41..60)
+        assertEquals(bodies(1..60).toSet(), server(first, second, sameInstant).toSet())
+    }
+
+    // ── A server that is full ────────────────────────────────────────────────
+
+    /** Both runs start at the front of the list, so what follows the `~` decides which is read first. */
+    @Test
+    fun aFullServerKeepsTheNewestRunWhateverTheRandomDigits() = runTest {
+        val low = Uuid.fromLongs(0L, 0L)
+        val high = Uuid.fromLongs(78_364_164_095L, 0L)
+        val shown = listOf(low to high, high to low).map { (firstDigits, secondDigits) ->
+            val first = exporter(RecordingStore(), minute = 1, newAuthor = { author(it, 1, firstDigits) }).write(1..20)
+            val second = exporter(RecordingStore(), minute = 2, newAuthor = { author(it, 2, secondDigits) }).write(21..120)
+            server(first, second, maxRecords = 20)
+        }
+        assertEquals(List(2) { bodies(101..120) }, shown)
+    }
+
+    /**
+     * The second run dropped its oldest records, so the rest stand at the front of the list, ahead of the first run.
+     * List order alone would keep the first run for good. The first may come from a build that wrote under the plain id.
+     */
+    @Test
+    fun aFullServerKeepsTheNewestRunWhenThatRunDroppedRecords() = runTest {
+        val second = exporter(RecordingStore(), minute = 2, maxRecords = 50).write(21..220)
+        val shown = listOf<(ReplicaId) -> ReplicaId>({ author(it, 1) }, { it }).map { firstAuthor ->
+            val first = exporter(RecordingStore(), minute = 1, newAuthor = firstAuthor).write(1..20)
+            server(first, second, maxRecords = 20)
+        }
+        assertEquals(List(2) { bodies(201..220) }, shown)
+    }
+
+    /** As a tap does it: the server merges every few records, while the device goes on dropping its oldest. */
+    @Test
+    fun aFullServerFollowsTheNewestRunAsItGrows() = runTest {
+        val first = exporter(RecordingStore(), minute = 1).write(1..20)
+        val device = exporter(RecordingStore(), minute = 2, maxRecords = 50)
+        val server = logExporterWritingAs(ReplicaId("server"), RecordingStore(), maxRecords = 20)
+        server.merge(first)
+        val shown = (21..220 step 10).map { from ->
+            server.merge(device.write(from..from + 9))
+            from to server.snapshot().toList().map { it.body }
+        }
+        val newest = (21..220 step 10).map { it to bodies(it - 10..it + 9) }
+        assertEquals(newest, shown)
+    }
+
+    // ── A log that loads ─────────────────────────────────────────────────────
 
     @Test
     fun aLogThatLoadsGoesOnUnderItsOwnId() = runTest {
         val store = RecordingStore()
-        val before = run(store, 1..20)
-        val stored = indexIn(store).author
-        val after = run(store, 21..40)
+        val before = exporter(store, minute = 1).write(1..20)
+        val after = exporter(store, minute = 2).write(21..40)
         assertAll(
-            { assertEquals(1, authorsOf(before).size, "the first run wrote under one id") },
-            { assertEquals(authorsOf(before), authorsOf(after)) },
-            { assertEquals(authorsOf(before).single(), stored, "the index names it") },
-            { assertTrue(requireNotNull(stored).value.startsWith("device~"), "$stored does not name the device") },
+            { assertEquals(setOf(author(device, 1)), authorsOf(before)) },
+            { assertEquals(setOf(author(device, 1)), authorsOf(after)) },
             { assertTrue(countsOn(after), "the count started again") },
         )
     }
@@ -107,62 +188,186 @@ class WarpLogRecordExporterLostLogTest {
     @Test
     fun aLogClearedBeforeARestartGoesOnUnderItsOwnId() = runTest {
         val store = RecordingStore()
-        val exporter = WarpLogRecordExporter(device, store)
-        for (id in 1..20) assertEquals(ExportResult.Success, exporter.export(record(id)), "the rig: export $id")
-        val before = exporter.snapshot()
-        assertEquals(ExportResult.Success, exporter.clear(), "the rig: clear")
-        val after = run(store, 21..40)
+        val first = exporter(store, minute = 1)
+        first.write(1..20)
+        assertEquals(ExportResult.Success, first.clear(), "the rig: clear")
+        val after = exporter(store, minute = 2).write(21..40)
         assertAll(
-            { assertEquals(authorsOf(before), authorsOf(after)) },
+            { assertEquals(setOf(author(device, 1)), authorsOf(after)) },
             { assertTrue(after.entries().all { it.first.seq > 20 }, "a cleared record's id was used again") },
         )
     }
 
-    /** A build before #4768 wrote under the plain replica, and its index does not say so. */
+    /** The store of one device is copied to another, and both go on. The plain id of the second may hold a `~` itself. */
+    @Test
+    fun aCopiedStoreGoesOnUnderTheIdOfTheDeviceItIsOn() = runTest {
+        for (other in listOf(ReplicaId("phoneB"), ReplicaId(author(device, 1).value.dropLast(1) + "~"), author(device, 1))) {
+            val store = RecordingStore()
+            exporter(store, minute = 1).write(1..20)
+            val copy = RecordingStore()
+            for (key in store.keys().map(::StoreKey)) copy.putRaw(key, requireNotNull(store.read(key)))
+
+            val first = exporter(store, minute = 2).write(21..40)
+            val second = exporter(copy, minute = 3, replica = other).write(41..60)
+            val again = exporter(copy, minute = 4, replica = other).write(61..80)
+            val shown = server(first, second, again)
+            assertAll(
+                { assertEquals(bodies(1..80).toSet(), shown.toSet(), "a store copied to $other") },
+                { assertEquals(setOf(author(device, 1), author(other, 3)), authorsOf(again)) },
+            )
+        }
+    }
+
+    // ── Builds before #4768 ──────────────────────────────────────────────────
+
+    /** Such a build wrote under the plain replica, and left no author in the store. */
     @Test
     fun aLogFromAnOlderBuildGoesOnUnderThePlainReplica() = runTest {
         val store = RecordingStore()
-        val older = logExporterWritingAs(device, store, maxRecords = 100, segmentOps = 8)
-        for (id in 1..20) assertEquals(ExportResult.Success, older.export(record(id)), "the rig: export $id")
-        val stored = indexIn(store).author
-        val after = run(store, 21..40)
-        val storedAfter = indexIn(store).author
+        exporter(store, minute = 1, newAuthor = { it }).write(1..20)
+        val stored = store.read(authorKey)
+        val after = exporter(store, minute = 2).write(21..40)
         assertAll(
-            { assertEquals(null, stored, "the rig: an older index has no author") },
+            { assertEquals(null, stored, "the rig: an older build stores no author") },
             { assertEquals(setOf(device), authorsOf(after)) },
             { assertTrue(countsOn(after), "the count started again") },
-            { assertEquals(null, storedAfter, "an older build can still read the index") },
         )
+    }
+
+    /** An older build knows nothing of the author's key. It reads the rest, and writes under the plain replica. */
+    @Test
+    fun goingBackToAnOlderBuildAndForwardAgainKeepsEveryRecord() = runTest {
+        val store = RecordingStore()
+        val first = exporter(store, minute = 1).write(1..20)
+        val key = requireNotNull(store.read(authorKey))
+        store.delete(authorKey)
+        val older = exporter(store, minute = 2, newAuthor = { it }).write(21..40)
+        store.putRaw(authorKey, key)
+        val newer = exporter(store, minute = 3).write(41..60)
+        val shown = server(first, older, newer)
+        assertAll(
+            { assertEquals(bodies(1..40), older.toList().map { it.body }, "the older build lost stored records") },
+            { assertEquals(bodies(1..60), newer.toList().map { it.body }) },
+            { assertEquals(bodies(1..60), shown) },
+        )
+    }
+
+    /** The older build lost the index and began a log of its own. The key it left behind is not that log's. */
+    @Test
+    fun anAuthorWhoseLogAnOlderBuildLostIsNotUsedAgain() = runTest {
+        val store = RecordingStore()
+        val first = exporter(store, minute = 1).write(1..20)
+        val key = requireNotNull(store.read(authorKey))
+        store.delete(authorKey)
+        store.putRaw(indexKey, byteArrayOf(0x7F))
+        val older = exporter(store, minute = 2, newAuthor = { it }).write(21..40)
+        store.putRaw(authorKey, key)
+        val newer = exporter(store, minute = 3).write(41..60)
+        assertAll(
+            { assertEquals(setOf(device, author(device, 3)), authorsOf(newer)) },
+            { assertEquals(setOf(device), authorsOf(older), "the rig") },
+        )
+        assertEquals(bodies(1..60).toSet(), server(first, older, newer).toSet())
     }
 
     /** The blob is all there is of its log, unless an index was there and did not decode: then newer segments are lost. */
     @Test
     fun aBlobKeepsItsAuthorOnlyWhenNoIndexWasLost() = runTest {
-        val blob = logExporterWritingAs(device, RecordingStore()).let { older ->
-            for (id in 1..20) assertEquals(ExportResult.Success, older.export(record(id)), "the rig: export $id")
-            Cbor { alwaysUseByteString = true }.encodeToByteArray(Rga.wireSerializer(LogRecord.serializer()), older.snapshot())
-        }
+        val written = exporter(RecordingStore(), minute = 1, newAuthor = { it }).write(1..20)
+        val blob = cbor.encodeToByteArray(Rga.wireSerializer(LogRecord.serializer()), written)
         val blobKey = StoreKey("otel.logs")
-        val whole = run(RecordingStore().apply { putRaw(blobKey, blob) }, 21..40)
-        val indexLost = run(
-            RecordingStore().apply {
-                putRaw(blobKey, blob)
-                putRaw(indexKey, byteArrayOf(0x7F))
-            },
-            21..40,
-        )
+        val whole = exporter(RecordingStore().apply { putRaw(blobKey, blob) }, minute = 2).write(21..40)
+        val store = RecordingStore().apply {
+            putRaw(blobKey, blob)
+            putRaw(indexKey, byteArrayOf(0x7F))
+        }
+        // Migrated and not written to yet, so the next start has only the store to go by.
+        exporter(store, minute = 2).recover()
+        val indexLost = exporter(store, minute = 3).write(21..40)
         assertAll(
             { assertEquals(bodies(1..40), whole.toList().map { it.body }) },
             { assertEquals(setOf(device), authorsOf(whole)) },
             { assertEquals(bodies(1..40), indexLost.toList().map { it.body }) },
-            { assertEquals(setOf(device) + indexLost.entries().last().first.replicaId, authorsOf(indexLost)) },
-            { assertEquals(2, authorsOf(indexLost).size, "the new records went under the blob's id") },
+            { assertEquals(setOf(device, author(device, 3)), authorsOf(indexLost)) },
+        )
+    }
+
+    // ── The author's own key ─────────────────────────────────────────────────
+
+    @Test
+    fun aRefusedAuthorWriteLeavesNoIndexBehind() = runTest {
+        val store = RecordingStore()
+        val refusing = object : DurableStore by store {
+            override suspend fun write(key: StoreKey, bytes: ByteArray) {
+                if (key == authorKey) error("disk full")
+                store.write(key, bytes)
+            }
+        }
+        val first = exporter(refusing, minute = 1)
+        first.recover()
+        val result = first.export(record(1))
+        val second = exporter(store, minute = 2).write(2..20)
+        assertAll(
+            { assertTrue(result is ExportResult.Failure, "the export was reported written") },
+            { assertEquals(setOf(author(device, 2)), authorsOf(second)) },
+        )
+    }
+
+    /** What the key names is unknown for now, so nothing may be written, as with a refused index. */
+    @Test
+    fun aRefusedAuthorReadFailsTheTurnUntilItLands() = runTest {
+        val store = RecordingStore()
+        exporter(store, minute = 1).write(1..20)
+        var refuse = true
+        val flaky = object : DurableStore by store {
+            override suspend fun read(key: StoreKey): ByteArray? {
+                if (refuse && key == authorKey) error("locked")
+                return store.read(key)
+            }
+        }
+        val restarted = exporter(flaky, minute = 2)
+        restarted.recover()
+        // The refusal opens a window of one turn, and the second turn reads again.
+        val refused = List(2) { restarted.export(record(21)) }
+        refuse = false
+        while (restarted.export(record(21)) !is ExportResult.Success) Unit
+        assertAll(
+            { assertTrue(refused.all { it is ExportResult.Failure }, "a turn wrote without knowing the author") },
+            { assertEquals(setOf(author(device, 1)), authorsOf(restarted.snapshot())) },
+            { assertEquals(bodies(1..21), restarted.snapshot().toList().map { it.body }) },
         )
     }
 
     @Test
-    fun twoNewLogsOfOneDeviceHaveDifferentIds() = runTest {
-        val authors = List(50) { authorsOf(run(RecordingStore(), 1..1)).single() }
-        assertEquals(50, authors.toSet().size)
+    fun anAuthorThatDoesNotDecodeIsReplaced() = runTest {
+        val store = RecordingStore()
+        exporter(store, minute = 1).write(1..20)
+        store.putRaw(authorKey, byteArrayOf(0x7F))
+        val second = exporter(store, minute = 2).write(21..40)
+        val third = exporter(store, minute = 3).write(41..60)
+        assertAll(
+            { assertEquals(setOf(author(device, 1), author(device, 2)), authorsOf(second)) },
+            { assertEquals(authorsOf(second), authorsOf(third)) },
+            { assertEquals(bodies(1..60), third.toList().map { it.body }) },
+        )
+    }
+
+    /** The bytes are fixed: a server compares the ids of old logs with new ones. */
+    @Test
+    fun anIdHasSixteenDigitsAndALaterOneIsLower() {
+        val at = Instant.parse("2027-01-01T00:00:00Z")
+        val none = Uuid.fromLongs(0L, 0L)
+        val ids = listOf(at, at + 1.minutes, Instant.DISTANT_FUTURE).map { freshLogAuthor(device, it, none) }
+        assertAll(
+            { assertEquals(GOLDEN, ids.first().value) },
+            { assertTrue(ids.all { it.value.length == "device~".length + 16 }, "$ids") },
+            { assertEquals(ids.sortedDescending(), ids) },
+            { assertNotEquals(ids.first(), freshLogAuthor(device, at, uuid(1))) },
+            { assertEquals("device~zzzzzzzzz0000000", freshLogAuthor(device, Instant.DISTANT_PAST, none).value) },
+        )
+    }
+
+    private companion object {
+        const val GOLDEN = "device~zd1nrsanz0000000"
     }
 }
