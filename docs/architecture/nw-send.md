@@ -289,6 +289,18 @@ The new rule is nw's, told by `PACED`'s reports:
    the swap, and the close is what tells it.
 3. After 30 s in all it is cut.
 
+**A link that is probably dead has 2 s and not 10.** Say a phone wakes. Its peer has let it go and dialled again, and the phone has just sent
+something on the old link, which is dead. Step 1 alone would keep that link for 10 s, and the phone would hear nothing on the new one until then. But each
+`Open` says how often its sender has let a peer go. If the far end said a higher count on another link than on the old one, it has let a peer go
+since. Then the old link has 2 s to show a report, or if it owes none, the next piece of its frame. One is enough: after it, the link has the full 10 s again,
+inside the 30 s. This goes for every older link that is still there.
+
+**What that can cost.** The count does not say who was let go. If it was somebody else, the old link may be healthy, and it is cut all the same when
+nothing is reported for 2 s. Its far app may be busy for that long, or a piece of 64 KiB may take that long on a slow link. Then the
+frames that were handed over and not reported are lost, one window at most. A frame that was still waiting is not sent either: `sendTo` tells its caller, and
+`broadcast` does not. A count
+for each peer would end this, but it would need a change on the wire.
+
 **Our own goodbye does not count in step 1.** A cut loses nothing with it, since the end of the link says the same. If it counted, a dead link
 would hold back its peer's new one for 10 s and not 2 s. That was found while building it.
 
