@@ -7,7 +7,8 @@ notices and dials again. The other has not noticed yet.
 Which link is the live one now, and in what order do the frames on three links belong? The code answers
 with a queue for each link, a hand-over of the queue, a hold at the receiver and four timers (#4368). A
 review of the first version found three orders of events that it got wrong. This model tries every order. It
-was used to choose the fixes, and it now has the merged code as a variant.
+was used to choose the fixes, and it now has the merged code as a variant. It also has the design that comes next,
+with one queue for each peer, and there it [found a late frame, which a new rule ends](#one-queue-for-each-peer-4572-2026-12-28).
 
 `NwLinkLoss.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
 searches everything within the limits below and proves nothing beyond them. The gates stay
@@ -40,6 +41,105 @@ With both left out, the order holds at two links and at three (`mergedBothTwo`, 
 **The code and the model differ in two places.** The code keeps the place in the order of a live link it has lost,
 which matters only once there is a fourth link. And after a first stall whose path broke, the code lets the peer back
 at once, where the model refuses it after every stall. `NwReplacedLinkTest` has tests for both.
+
+## One queue for each peer (#4572, 2026-12-28)
+
+`:kuilt-nw` is to move onto the shared mesh, as [`nw-send.md`](../../../architecture/nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh)
+says. The `peer…` variants are that design, before any code. The queue belongs to the peer (`Queue = "peer"`). One writer
+takes a frame and sends it on the link that is live by then. A replaced link is cut by the new rule. A link is used once
+both `Open`s are through, and they carry the drop count.
+
+**What holds, at two links and at three (`peerTwo`, `peer`):** the order, no frame twice, and none lost without an excuse. At
+two links, nothing follows a goodbye, no frame from before a drop is sent on after it, both ends agree on a link, and
+every drain ends. A dead link that only one end knows of still keeps nobody out (`peerDeadOne`, `peerDeadTwo`), and a restart costs one
+round as before (`peerRestartOne`).
+
+### What had arrived on an older link comes first
+
+A frame can have arrived on a link that is gone while the app has not read it yet. The mesh still delivers it (`Leftover`).
+**The rule (`TailWaits`): newer links' frames from that peer wait until the app has the last frame that had arrived on the older
+link,** however that link ended, and whether or not the peer left `peers` meanwhile. Only the receiver has to know it.
+
+Without the rule two orders fail. The first was known; the model found the second, and the design had nothing for it:
+
+- **A replaced link is cut** (`peerLeftCutTwo`, 24 steps). `MeshSeam.endDrain` describes it.
+- **A live link is lost** (`peerLeftLiveTwo`, 25 steps):
+  1. `a` sends all of `m1` on link 1, and `m2` is still queued. `m1` has arrived at `b`, whose app has not read it yet.
+  2. Link 1 dies. `b` notices first and lets `a` go. `m1` stays in the buffer.
+  3. Link 2 opens, and `a` sends `m2` on it.
+  4. To `b`, link 2 is the only link, so `m2` waits for nothing. `b` delivers `[m2, m1]`.
+
+The mesh does the second today, over any transport: in a throwaway test of `MeshSeam`, 1 to 5 went on a link that then failed and 6
+to 8 on the next, and a slow app got 1, 2, 6, 3, 7, 4, 8, 5. `NwSeam` does not, as far as its code shows: one loop there reads
+the bytes of every link in the order they came.
+
+**With the rule** both orders hold, and nothing waits for ever if the app keeps reading (`NothingHeld`, two links). The model's hold has
+no limit.
+
+**One late frame is left: an `Open` read late** (`peerLateTwo`, 24 steps), the late hello of the merged code. #4481 would end
+it. The other rows leave it out: `b` reads no frame while the `Open` of a link that `a` already uses is unread. That goes
+for a lost link's frames too. Three links showed it: until `ReadTail` had that condition, `peer NoReorder` failed in 29 steps.
+
+### The rigs
+
+Each breaks one rule of the design, and has to fail.
+
+| Variant | The rule it breaks | What fails |
+|---|---|---|
+| `peerLinkQueueTwo` | The queue is the peer's. Here it goes with its link. | `NothingLost` |
+| `peerNoResendTwo` | A frame whose last piece was not offered is sent again. | `NothingLost` |
+| `peerResendLastTwo` | A frame whose last piece was offered is not. | `NoDup` |
+| `peerNoWaitTwo` | The writer finishes the frame in hand before it takes the next. | `NoReorder` |
+| `peerOldFramesTwo` | The queue ends with the peer's place in `peers`. | `NoOldFrames` |
+| `peerEarlyByeTwo` | The goodbye waits for the frame in hand. | `ByeLast`, `NoReorder`, `NothingLost` |
+| `peerSplitChoiceTwo` | Choosing a link and marking it in use are one step. | `ByeLast`, `NoReorder`, `NothingLost` |
+| `peerCutAtSwapTwo` | The 2 s start once everything is reported. Here they start at the swap, as in a mesh today. | `NothingLost` |
+| `peerCloseNowTwo` | A link with both goodbyes through still waits for the reports. Here it closes at once, as in a mesh today. | `NothingLost` |
+| `peerDrainsFree` | Of two draining links, the newer waits for the older. Here it does not, as in a mesh today. Three links. | `NoReorder` |
+| `peerTailStuckTwo` | The last frame of an older link lets the newer ones go. Here it does not. | `NothingHeld`, `Accounted` |
+| `peerDeadNonceOne` | The drop count chooses the link. Here only the nonce does. | `Rejoin`, `NoDeadKept` |
+| `peerDeadFirstOne` | Every link waits for its `Open`. Here a first link does not. | `Rejoin` |
+
+**Two rigs show less than they seem to.** `peerCutAtSwapTwo` and `peerCloseNowTwo` fail because they end a link as if nothing could be lost by it, when
+something can. The same cut is allowed at any moment if it is called `window`, and with that name both rows hold (tried in the review of #4757). So
+they show that the quiet cut and the close need their conditions. They do not show that the design loses fewer frames than a mesh today. That takes
+time, and so tests on virtual time.
+
+**`peerCloseNowTwo` decides how to read one sentence.** The design gives a replaced link its own clock while something on it is
+unreported, and says nothing of a goodbye that is already in. The variants take that to mean that the link stays. If it is closed on the
+two goodbyes alone, and the close drops what is on its way, as it can on Apple's binding, a whole frame is lost.
+The goodbyes need not even cross. With the wait, `byeClose` is no longer reached at all.
+
+**What these variants add to the picture:**
+
+| In the model | In the design |
+|---|---|
+| `WriterTake` | the writer takes a frame, chooses the live link and marks it in use |
+| `PeerForget` | a link ends. The frame in hand goes back to the front, or the peer's queue and writer end |
+| `Unread` | something of `a`'s is unreported. The model lets `a` know the moment `b` has read it, which only makes a cut come sooner |
+| `CutQuiet` | 2 s with everything reported and no goodbye |
+| `CutLate` | 10 s without a report or a piece, or 30 s in all |
+| `CloseA` | both goodbyes are through, and everything is reported |
+| `ReadTail` | the app gets a frame that had arrived on a link `b` has let go |
+
+A frame that a link is in the middle of when its peer is let go is finished by the link itself, as `PacedConnection` does. It
+is excused as `lastLink`, and may still arrive.
+
+**Not modelled here:**
+
+- **Which clock cut a link.** Time is abstract, so 2 s, 10 s and 30 s are steps that may happen whenever their condition
+  holds. That a slow link is not cut in the middle of a frame needs a test on virtual time.
+- **How much a cut loses.** `window` excuses any frame not yet read. That it is 256 KiB at most is `PACED`'s to keep.
+- **`sendTo` beside `broadcast`:** the wait for the transport, the cancelled frame that leaves the queue, and the turns of
+  senders that wait for room. Nor `flush`, `close` and the 4 MiB.
+- **The hold's 256 frames.** Here it has no limit. What a full one does is in
+  [`nw-send.md`](../../../architecture/nw-send.md#what-had-arrived-on-an-older-link-comes-first). It is a matter of time, so tests of the mesh on virtual
+  time are to cover it, in the PR that builds the rule: a slow app with frames of 1 KiB and of 100 bytes, where nobody is cut and the order holds; an app that stops with the hold
+  full, where the far end does cut; and the most the hold can keep.
+- **The back-off at the second stall.** An end may refuse its peer after any stall, which covers it for safety. How soon a
+  phone is back is not checked.
+- **Data from `b` to `a`,** more than one peer, a third frame, and a second failure. `ByeLast`, agreement and the dead link at three
+  links. `NothingHeld` at three links.
 
 ## A link that only one end knows is dead (#4372, 2026-12-26)
 
@@ -322,6 +422,9 @@ A frame above a gap is held while some link might still bring the gap.
 | `DrainsEnd` | liveness | in the end no link is being drained |
 | `Agree` | liveness | in the end, if any link is up, both ends have it as their live link |
 | `Accounted` | liveness | in the end every frame `a` queued is delivered or excused: no sender waits for ever |
+| `ByeLast` | invariant | nothing follows `a`'s goodbye on a link (`peer…`) |
+| `NoOldFrames` | invariant | no frame from before `a` let `b` go is sent on after it (`peer…`) |
+| `NothingHeld` | liveness | in the end no frame that arrived is still waiting for the app (`peer…`) |
 | `Rejoin` | liveness | in the end each end has the other on the same link, and neither changes it again |
 | `NoDeadKept` | invariant | no end retires the link the other lives on, to keep a dead link both once lived on |
 | `NoDeadFirst` | invariant | the same, where the dead link is one that only this end ever read a hello on |
@@ -339,6 +442,8 @@ The excuses are the losses `docs/architecture/nw-send.md` admits, one tag each:
 | `byeClose` | unread when the far end closed after the goodbyes: goodbyes that cross |
 | `drainBound` | unread on a retired link that was cut after a silent pause |
 | `cap` | a finished frame unread on a link cut off at the 30 s limit |
+| `refused` | handed to a link that the far end then refused, having let the peer go while it was opening. The merged code has it too |
+| `window` | `peer…` only: unread on a replaced link that was cut. It takes the place of `drainBound` and `cap` |
 | `gapLost` | `numbered` with `GapBound` only: it arrived after `b` had given its number up. **Not in `nw-send.md`** |
 | `orphanDrain` | part-written on a draining link that outlived its peer's eviction, and then went. **Not in `nw-send.md`** |
 | `suspect` | `cutBoth` only: unread on the kept link when it was let go for the refused link's missing goodbye. **Not in `nw-send.md`** |
@@ -367,10 +472,11 @@ failing is a difference too. `VARIANTS="mergedTwo f1wireTwo"` limits it to those
 two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 103 two-link
 rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A three-link row that
 holds takes several minutes: see `expected.txt`. `TIMEOUT`, in seconds, fences one run, and a run that does
-not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and all 193 rows about 40.
+not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and those 193 rows about 40. With
+the `peer…` rows there are 330. They took 36 minutes with `JOBS=6`, on a machine busy with other work.
 
 The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
-reach the same number of states as before them.
+reach the same number of states as before them. After the first three of the four of #4572, the 40 rows that hold in ten older variants do too.
 
 ## The scene
 
@@ -403,11 +509,12 @@ reach the same number of states as before them.
 |---|---|
 | `Drain` | `anyHeard`, as first reviewed: anything heard restarts the drain bound. `f1`, merged: only our writer, or a frame in progress |
 | `Hold` | `nonce`: as first reviewed. `genLocal`: F2, each end's own eviction count, then the nonce. `genWire`: both ends' counts from the hellos |
+| | `ranked`: #4572. As `liveWaits`, but the counts and then the nonce order the draining links |
 | | `liveWaits`: merged. `main`: before #4368. `numbered`: #4481. See *The last two candidates* |
 | `StartMark`, `GapBound`, `ResendLast` | options of `numbered` |
 | `OneSided` | `FALSE` leaves out states where one end has evicted more often than the other |
 | `Cap` | the 30 s limit on a replaced link. `reviewed` is a38d9adab9, without it; `reviewedCapTwo` is 8d49f2c36e |
-| `Mutant` | `dropChain`: H3 |
+| `Mutant` | `dropChain`: H3. The others are under *The rigs* |
 | `RefuseStale` | merged: refuse a link whose own hello predates the eviction |
 | `EvictCuts` | not merged: an end that evicts the peer cuts its draining links before it takes a new one |
 | `LateHello` | `b` may read data on one link before the hello on another that `a` has used |
@@ -418,6 +525,7 @@ reach the same number of states as before them.
 | `Run` | a run number ranked before the counts. `rises`: the new run has the higher one. `fell`: the lower |
 | `Tell`, `Late`, `Guess`, `Third` | when a count is written, and who can know it: see *When each end can know its reader* |
 | `Echo`, `Lie` | each hello says the highest count read from its reader; `Lie`: `a` may say another number |
+| `Queue`, `CloseWaits`, `Leftover`, `TailWaits` | #4572: see *One queue for each peer*. `run-tlc.sh` gives them to the variants that do not name them |
 | `Dedup` | which link the duplicate-dial rule keeps. `asHold`: the nonce, or the counts under `genWire`. `count`: the counts, whatever the hold. `links`: counts of every link let go. `quiet`, `cutBoth`: the two rules with no wire change |
 
 ## What it leaves out

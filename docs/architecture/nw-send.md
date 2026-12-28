@@ -274,7 +274,9 @@ first learns what `NwSeam` does better, in parts 1 and 2.
 - **A cancelled `sendTo` takes its frame out of the queue,** unless its first piece was offered. Otherwise a relay that
   gives up on one frame and sends the next would pile them up. A `broadcast` frame that is queued stays.
 - **From `NwOutbox` come** the turns of senders that wait for room, and a frame over 4 MiB, which goes onto an empty queue alone.
-- **With two old links draining, the newer one's frames wait for the older one's tail.** nw does that and the mesh does not.
+- **What had arrived on an older link comes first.** Newer links' frames from that peer wait until the app has it all, however the old
+  link ended. [The rule](#what-had-arrived-on-an-older-link-comes-first) is below. With two old links draining, the newer one's frames wait
+  for the older one's tail too. nw does that and the mesh does not.
 - **`close` throws the queues away, and `flush` waits for them.** `Seam.close` must not wait. So an app that
   broadcasts and closes has to call `flush` in between, as on nw today.
 
@@ -286,8 +288,15 @@ The new rule is nw's, told by `PACED`'s reports:
    the swap, and the close is what tells it.
 3. After 30 s in all it is cut.
 
+**Both goodbyes do not end the wait.** Such a link stays until what we wrote on it is reported, within the same 10 s and 30 s. A mesh closes it at
+once today, and a transport whose close drops what is on its way then loses whole frames.
+
 A cut can lose up to one window, 256 KiB, of frames that were handed over and never reported. They are not sent again, since
 some may have arrived.
+
+**When the peer itself is let go in the middle of a frame,** what happens to the frame depends on its link. The live link has just ended, and
+the rest of the frame goes with it. A replaced link that is still there finishes the frame, as `PacedConnection` does today, and it may still
+arrive. In neither case is it sent again when the peer comes back.
 
 **What part 1 costs.** A broadcast frame can now be lost while it is queued, where a TCP or WebSocket mesh had already given it to the
 transport. `broadcast` never reported a lost frame, so no exception goes away. A server may hold up to 4 MiB for each client: for 10 s if it has
@@ -342,8 +351,9 @@ stays without a back-off, as now.
 
 **The order to build it in.** Each is a PR of its own, and only the fifth changes a wire.
 
-1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. It has to show the order, that no frame comes twice, and
-   that none is lost without an excuse. It runs before any code.
+1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. Run on 2026-12-28, before any code. No frame comes
+   twice and none is lost without an excuse, at two links and at three. The order holds too, but for an `Open` that is
+   read late. The model found [one more late frame](#what-had-arrived-on-an-older-link-comes-first), and part 1 now has a rule for it.
 2. The peer's queue and the new cut in the mesh. `aMemberThatStopsReading` then also asks that the others keep hearing while one peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
 4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests.
@@ -355,8 +365,60 @@ stays without a back-off, as now.
 2.6 MB. Today nothing limits it but the transport. Each end names its own window, so nw can ask for a larger one if the
 phones show the need. No run has been made over AWDL.
 
-**What stays as it is.** Two orders of events can still deliver a late frame out of place, and #4481 would end them. A frame
-whose last piece was on a link that broke can still go missing.
+**What stays as it is.** One order of events can still deliver a late frame out of place, and #4481 would end it: an `Open`
+that is read late. A frame whose last piece was on a link that broke can still go missing.
+
+#### What had arrived on an older link comes first
+
+A phone sends "1" and its link breaks. "1" has arrived, but the app at the other end is busy and has not read it. That end lets the phone go.
+The phone dials again and sends "2". The app gets "2" and then "1".
+
+The meshes do this today. Nothing is draining, so the new link's frames wait for nothing, while "1" is still in the lost link's
+buffer. `NwSeam` does not, since one loop reads all its links in the order the bytes came. Part 3 gives each link a buffer of
+its own, and so would bring it to nw. [The model](../superpowers/formal/nw-link-loss/README.md#one-queue-for-each-peer-4572-2026-12-28) found it (`peerLeftLiveTwo`).
+
+**The rule.** An older link is finished only when the last frame that had arrived on it is in the app's inbox. Until then, newer links' frames from that peer
+wait in the hold. It does not matter how the link ended, or whether the peer left `peers` meanwhile. Only the receiver has to know, so
+no wire changes. The rule also ends a second order, which was known: what had arrived on a replaced link that was then cut.
+
+**What the hold does.** It keeps 256 frames for each peer, and a frame counts as read once the hold has it. When the hold is full, the next frame waits in the
+link's own room and does not count. The far end then sees no progress, and cuts the link after 10 s. So how the hold empties and what
+it does when full decide whether a healthy link lives.
+
+- **It empties one frame at a time.** What arrives meanwhile goes behind. No lock of the whole seam is held while a frame waits for the app.
+- **Full, it still takes one more frame now and then:** every third of this seam's own `stallBound`, about 3 s. The far end then
+  hears of progress, and keeps the link.
+- **But not when the app has stopped.** It takes the extra frame only if a frame has gone to the app since the last one, or none was waiting to. So an app
+  that has stopped is found out 10 s after the last report, as on any link.
+
+**Whose progress counts: the seam's.** The app may be reading the other members while this one's old link stands still. That
+is no fault of the app, and has one cause. The older link is still open, and its last frame is still on its way, for 30 s at most. Frames that
+have arrived do not stand still, because the links take turns at the app's inbox. If only this member's progress counted, a slow old link would get the healthy
+new one cut. The same goes for an app that has nothing to read and waits.
+
+**How large the hold can get.** An older link leaves one window at most, 256 KiB. A small frame counts for at least 65 bytes, so that is up to 4,032
+frames, and the frame that was in hand.
+
+| The app takes | The tail lasts | The hold grows to |
+|---|---|---|
+| 20 frames a second, all from this tail | 3.4 minutes | about 317 |
+| one frame each 3.4 s, all from this tail | 3.8 hours | about 4,300 |
+| one frame each 3.4 s, and seven other members are as busy | 30 hours | about 32,500 |
+
+**So there is no fixed limit,** in frames or in bytes. The hold grows by one frame each third of `stallBound` at most, for as long as the tail lasts. A tail lasts
+longer with a slower app, and with every other link that takes its turn. If the newer link ends as well, what it left is one more tail.
+
+**The limit.** The far end cuts by its own `stallBound`. If that is much shorter than ours, 3 s say, it can still cut a healthy link while the hold is
+full.
+
+**Measured on 2026-12-28,** in throwaway tests of `MeshSeam` on virtual time: two peers flood a hub, one's link is replaced, and the
+app takes 20 frames a second.
+
+| The hold | Frames of 1 KiB | Frames of 100 bytes |
+|---|---|---|
+| empties at once under the seam's lock, and early at 256, as today | **both peers cut** | **both peers cut**, and out of order |
+| empties one at a time, and waits when full | nobody cut | **the new link cut** |
+| the same, and takes one more frame every 3 s | nobody cut | nobody cut, 277 frames held at most |
 
 ### #4513: the in-memory fabric, and what the other meshes do
 
@@ -427,6 +489,9 @@ second stall, and the queue in every mesh.
   `NwOutbox`, where a sender can be waiting on one queue while its frame goes to another.
 - **Every mesh gets the queue.** Rejected: a switch for nw and Nearby alone. Then what a returned `broadcast` means would depend on
   the fabric.
+- **Newer links' frames wait for all that had arrived on an older one,** and a full hold still takes a frame every third of `stallBound` while the app
+  reads. Rejected: releasing the hold early when it is full, as before, which breaks the order; only waiting, which gets a healthy link cut; and
+  dropping the rest of the tail, which loses frames that had arrived.
 - **There is a queue, and not only the window of `PACED`.** The window alone takes 256 KiB before a sender waits, which is enough for small
   messages. A phone that streams 640 KB a second fills it in under half a second, and the others then wait out the 10 s.
 

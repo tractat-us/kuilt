@@ -224,8 +224,8 @@ takes one frame in 10 s keeps one flooding peer, not five.
 
 **What counts as read.** A frame counts when the seam has taken it off the link and put it in the inbox
 that the app collects from. It does not wait for the app to collect it. A frame that the seam is holding
-back to keep order, as `:kuilt-nw` does while a link is replaced, counts when the hold takes it. That
-hold has its own limit, `replacementBound`.
+back to keep order, as `:kuilt-nw` does while a link is replaced, counts when the hold takes it. A full hold
+takes few: [`nw-send.md`](nw-send.md#what-had-arrived-on-an-older-link-comes-first) has the rule.
 
 | The far app | What happens |
 |---|---|
@@ -421,7 +421,7 @@ the start, in one loop. So no link there is listed or chosen before the far end 
 was read from `NwSeam`'s KDoc and not traced.
 
 **None of this has a model.** The model has one link. [`nw-link-loss`](../superpowers/formal/nw-link-loss/README.md)
-has two, but for `:kuilt-nw`, which lacks this state. So step 2b has these tests, on virtual time, in `MeshLinkGreetingTest` and `MeshSeamStallTest`. The last one waits for what is
+has two, but for `:kuilt-nw`, which lacks this state. Its `peer` variants, for step 5 of #4572, wait for each `Open`. So step 2b has these tests, on virtual time, in `MeshLinkGreetingTest` and `MeshSeamStallTest`. The last one waits for what is
 not built:
 
 - a second link that wins the choice and never opens: broadcasts go on over the first link, the peer
@@ -808,7 +808,7 @@ code.
 - **A link is used once both `Open`s are through,** and not from its hello. That holds for
   a second link to a listed peer, and a mesh built from several links takes each as it opens.
 - **A window is at least 64 KiB, and a full piece carries 65,472 bytes.**
-- **A replaced link** has reports after a goodbye, and closes on both goodbyes, in a mesh too.
+- **A replaced link** has reports after a goodbye, and closes on both goodbyes, in a mesh too. From step 5 of #4572 on, what we sent there has to be reported as well.
 - **Time is bought by the byte.** Part 4 as first worded kept less than it said.
 - **On `:kuilt-nw`:** the clock on every hand-over, room for each link and turns between links.
 - **The clock tells the seam directly.**
