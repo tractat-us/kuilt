@@ -138,8 +138,9 @@ internal val HUB_FEATURES: LinkFeatures = LinkFeatures.of { feature ->
  * Both halves are refused together: the roster entry and the sender.
  *
  * - **"Its link lives" means registered here**: from the frame that registered the link until
- *   [deregister], or a send that finds it dead. The hub cannot tell a dead link it has not noticed from a quiet one, so an id stays
- *   held until the transport reports the drop. That wait falls only on a *different* principal.
+ *   [deregister], or a send that finds it dead. The hub cannot tell a dead link it has not noticed
+ *   from a quiet one, so an id stays held until one of the two. That wait falls only on a *different*
+ *   principal, and through a [MuxServerLoom] it lasts until the teardown.
  * - **The same principal replaces its own link on its first frame**, noticed dead or not. So a
  *   principal must be stable across a peer's reconnects: one naming a session or a token, not an
  *   account or a device, locks a returning peer out until its old link is noticed dead.

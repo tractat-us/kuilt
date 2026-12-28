@@ -200,14 +200,28 @@ class RoomHubSeamSendToTest {
         alice.link.onSend = { error("the link is dead") }
 
         room.hub.broadcast(frame(1))
-        val atOnce = room.hub.peers.value
         runCurrent()
 
         assertAll(
             { assertEquals(1, alice.link.refused, "rig: the frame reached the dead link") },
-            { assertEquals(setOf(SERVER, BOB), atOnce, "a broadcast lets her go as a send to her does") },
             { assertContentEquals(frame(1), bob.heard.single()) },
             { assertEquals(setOf(SERVER, BOB), room.hub.peers.value) },
+        )
+    }
+
+    /** With nobody else to write to, the loom has had no turn to tear her link down when the broadcast returns. */
+    @Test
+    fun aBroadcastLetsADeadMemberGoAsASendDoes(): TestResult = test {
+        val room = loomRoom()
+        val alice = join(room, ALICE)
+        alice.link.onSend = { error("the link is dead") }
+
+        room.hub.broadcast(frame(1))
+
+        assertAll(
+            { assertEquals(1, alice.link.refused, "rig: the frame reached the dead link") },
+            { assertEquals(setOf(ALICE), room.loom.connectedPeers.value, "rig: the loom has not noticed") },
+            { assertEquals(setOf(SERVER), room.hub.peers.value) },
         )
     }
 
