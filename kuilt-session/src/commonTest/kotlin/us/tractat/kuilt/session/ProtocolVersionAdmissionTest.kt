@@ -18,6 +18,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HelloWireForm
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.RejectCode
@@ -50,6 +51,7 @@ class ProtocolVersionAdmissionTest {
      * is **not** admitted — the host roster stays empty and the joiner observes a loud
      * [AdmitMessage.Reject] carrying [RejectCode.ProtocolMismatch], never a silent drop.
      */
+    @OptIn(HelloWireForm::class)
     @Test
     fun `joiner on an unsupported protocol version is rejected with ProtocolMismatch`() =
         runTest {
@@ -95,6 +97,7 @@ class ProtocolVersionAdmissionTest {
      * This test previously pinned the opposite ("a version-less hello must admit"). It is inverted
      * rather than deleted so the policy flip stays visible and cannot silently flip back.
      */
+    @OptIn(HelloWireForm::class)
     @Test
     fun `version-less joiner is refused since protocol version 2`() =
         runTest {
@@ -132,6 +135,38 @@ class ProtocolVersionAdmissionTest {
 
             legacySeam.close()
             currentSeam.close()
+            host.leave()
+        }
+
+    /**
+     * The version alone gets a Hello refused (#2117). This frame carries a key and a nonce and no
+     * version key at all, so nothing else is missing: a decoder that filled the gap with the current
+     * version would have the host challenge this joiner. It is raw bytes, since this build's encoder
+     * would follow such a change and hide it.
+     */
+    @Test
+    fun `a frame with a key and a nonce but no version is refused`() =
+        runTest {
+            val loom = InMemoryLoom()
+            val host = factory(loom, backgroundScope).host(Pattern("HostA"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val frame = (
+                "619f6568656c6c6fbf6b646973706c61794e616d65634164616973657373696f6e496463732d31636b657978396469643a6b" +
+                    "65793a7a446e616557646d794b465a72686176384b6664667659366f4c6147677072564b594654366864726e454d34315169" +
+                    "357a6b6a6f696e65724e6f6e636550000102030405060708090a0b0c0d0e0fffff"
+                ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val hello = AdmitMessage.decode(frame) as AdmitMessage.Hello
+
+            val joiner = loom.join(InMemoryTag("Ada"))
+            joiner.broadcast(frame)
+            val reject = withTimeoutOrNull(5.seconds) { firstReject(joiner) }
+
+            assertAll(
+                { assertEquals(TEST_KEY_A, hello.key, "rig: the frame names a key") },
+                { assertEquals(AdmitMessage.Hello.JOINER_NONCE_SIZE, hello.joinerNonce?.size, "rig: and a nonce") },
+                { assertEquals(RejectCode.ProtocolMismatch, reject?.code, "refused for its missing version") },
+                { assertEquals(emptySet(), host.roster.value) },
+            )
+            joiner.close()
             host.leave()
         }
 
@@ -209,6 +244,34 @@ class ProtocolVersionAdmissionTest {
         seam.incoming
             .mapNotNull { AdmitMessage.decode(it.toByteArray()) as? AdmitMessage.Reject }
             .first()
+
+    /**
+     * A joiner written by hand, whose author names no version, is admitted (#2117): the constructor
+     * for a Hello to send stamps [ProtocolVersion.CURRENT]. A host that refused it would leave the
+     * roster empty and the wait below would time out.
+     */
+    @Test
+    fun `a hand-built hello that names no version is admitted`() =
+        runTest {
+            val loom = InMemoryLoom()
+            val host = factory(loom, backgroundScope).host(Pattern("HostA"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joiner = loom.join(InMemoryTag("Bob"))
+            val hello = AdmitMessage.Hello(
+                displayName = "Bob",
+                sessionId = "session-bob",
+                key = TEST_KEY_A,
+                joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE),
+            )
+
+            val admitted = withTimeoutOrNull(5.seconds) {
+                joiner.helloAndProve(hello)
+                host.roster.first { it.isNotEmpty() }
+            }
+
+            assertEquals(listOf("Bob"), admitted?.map { it.identity.displayName }, "the host admits it")
+            joiner.close()
+            host.leave()
+        }
 
     /**
      * The happy path: a joiner on the current protocol version — the normal `join()` path, which now

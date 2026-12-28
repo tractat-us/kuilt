@@ -22,6 +22,7 @@ import kotlin.test.assertNull
  * - **new → old**: a [AdmitMessage.Hello] carrying no version must still encode to those same
  *   bytes, so a new joiner that omits the field puts nothing new on the wire at all.
  */
+@OptIn(HelloWireForm::class) // it stands in for builds that named no version, or no key
 class HelloVersionWireCompatTest {
 
     /** `AdmitMessage.encode(Hello("Ada", "s-1", targetRoom = "room-7"))` before #1569 added the version. */
