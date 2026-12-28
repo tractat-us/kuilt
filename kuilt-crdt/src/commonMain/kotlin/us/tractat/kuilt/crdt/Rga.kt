@@ -68,8 +68,8 @@ public sealed interface RgaOp<out V> {
      * [after] is always lower than [id], which was made once [after] had been seen (#4722).
      *
      * No honest author mints two inserts with one [id]. If a peer sends them, the element stands after the
-     * highest [after]. If their values differ it is not visible, on any replica (#4743). [V] needs value
-     * equality for this.
+     * highest [after]. If their values differ it is not visible, on any replica, and stays so (#4743).
+     * [V] needs value equality for this.
      *
      * @throws IllegalArgumentException if [after] is not lower than [id], or the [RgaId.seq] of [id] is
      *   below 1.
@@ -225,7 +225,10 @@ internal data class RgaCache<V>(
  * new op increments it and records the current maximum observed across all
  * received ops.
  *
- * @param V the element type. Must be serializable for wire transport.
+ * @param V the element type. Must be serializable for wire transport, and `equals` must compare content, so
+ *   that a value equals its decoded copy. Two copies of one element with values that are not equal hide it
+ *   (#4743). A `ByteArray` compares by identity and does not work: wrap it in a class that
+ *   compares its bytes.
  *
  * @sample us.tractat.kuilt.crdt.sampleRga
  */
@@ -457,7 +460,7 @@ public class Rga<V> private constructor(
      * id-carrying form of [toList] (`toList() == entries().map { it.second }`).
      *
      * Each pair is `(id, value)`. The [RgaId] is the element's total-order key:
-     * [RgaId.compareTo] is `(lamport, replicaId)`, so a consumer holding entries
+     * [RgaId.compareTo] is `(lamport, replicaId, seq)`, so a consumer holding entries
      * from several replicas can interleave them into one deterministic order, and
      * [RgaId.dot] gives the causal `(replicaId, seq)` handle. Use this instead of
      * hand-zipping [sequence] against [toList] when you need each element's origin

@@ -218,10 +218,14 @@ internal fun <Id> nearestPresentAncestor(
 /**
  * The inserts of an op-log, one for each id, and the ids whose inserts carry different values (#4743).
  *
- * An honest author mints an id once. A faulty or hostile peer can send two inserts of one id, and every
- * replica has to settle that alone, from the ops and not from the order they came in. So [placed] holds the
- * insert that places the element, the highest by the caller's order. A value has no order to choose by, and
- * the value of a forged insert must not replace the author's. So an id in [contested] shows none.
+ * An honest author mints an id once. A faulty peer can send two inserts of one id, and every replica has to
+ * settle that alone, from the ops and not from the order they came in. So [placed] holds the insert that
+ * places the element, the highest by the caller's order. The values have no order: neither [Rga] nor [Fugue]
+ * asks its element type for one or holds a serializer to make one. Any choice between them would follow
+ * arrival, and replicas would part. So an id in [contested] shows none.
+ *
+ * It stays so. Nothing here removes a contested id, since `removeAt` reaches visible elements only and
+ * `compact` collects removed ones. Only a window drop of an [Rga] forgets it.
  *
  * [plus] is associative, commutative and idempotent in both parts, up to the value of a contested insert.
  */

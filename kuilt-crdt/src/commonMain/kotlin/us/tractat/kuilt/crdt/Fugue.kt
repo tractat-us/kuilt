@@ -92,7 +92,7 @@ public sealed interface FugueOp<out V> {
      *
      * No honest author mints two inserts with one [id]. If a peer sends them, the element stands where the one
      * with the highest [parent] puts it, then the right one, then the highest [rightOrigin]. If their values
-     * differ it is not visible, on any replica (#4743). [V] needs value equality for this.
+     * differ it is not visible, on any replica, and stays so (#4743). [V] needs value equality for this.
      *
      * @throws IllegalArgumentException if [parent] is not lower than [id], or the [FugueId.seq] of [id]
      *   is below 1.
@@ -252,7 +252,10 @@ private sealed interface FugueTraversalStep {
  * **Serialization.** Use [wireSerializer] rather than the compiler-generated
  * serializer to correctly thread the element-type serializer through the op-log.
  *
- * @param V the element type. Must be serializable for wire transport.
+ * @param V the element type. Must be serializable for wire transport, and `equals` must compare content, so
+ *   that a value equals its decoded copy. Two copies of one element with values that are not equal hide it
+ *   (#4743). A `ByteArray` compares by identity and does not work: wrap it in a class that
+ *   compares its bytes.
  *
  * @sample us.tractat.kuilt.crdt.sampleFugue
  */

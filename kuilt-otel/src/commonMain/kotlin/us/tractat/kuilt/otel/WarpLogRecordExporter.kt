@@ -1277,7 +1277,7 @@ public class WarpLogRecordExporter(
      * next export writes, so installing it as empty wrote over its records. Sealing it and opening
      * a new one does not help either: the ids minted next come from the loaded log, and the active
      * segment holds this replica's newest, so they would reuse its ids and the next start's union
-     * would keep one record of each pair. The cost is the index's: a key the store refuses forever
+     * would show neither record of a pair (#4743). The cost is the index's: a key the store refuses forever
      * stops log writes. An **undecodable** active segment is written over, since nothing in it was
      * readable.
      *
@@ -1405,7 +1405,7 @@ public class WarpLogRecordExporter(
      * **The high-water goes with the index** ([LogSegmentIndex.lamportHighWater]). Minting starts
      * from the blob's clock, or from zero with no blob, so the ids minted next can be ids the lost
      * segments hold. Nothing here reads those segments again, so this replica keeps no pair. A peer
-     * that merged their records does, and once it holds both it shows neither record of a pair (#4743).
+     * that merged their records does, and its next [merge] here keeps one record of each pair.
      *
      * **The blob loads verbatim, and that is a trade.** What made this replica forget its records
      * since the migration — the floor, the deletes, the `Compact`s — lived in segments the lost
