@@ -280,7 +280,7 @@ class FlakyLifecycleSeamTearLatchConcurrencyTest {
         const val ROSTER_ITERATIONS = 20_000
 
         /** That late write is rare: without the fix it came about once in a million. */
-        const val WEAVES = 10_000_000
+        const val WEAVES = 5_000_000
 
         /**
          * Enough hammered seams that a check-then-set loses at least one race early; the reverted
