@@ -203,7 +203,7 @@ one order of moves through Raft. @keddie ruled on 2026-12-28 that the floor cove
 did not hear of. So a change that an older end merely misses is safe. A change that it half understands is not. But an older end misses
 it every time, and not once. So the group also has to go on without it: still share its data, elect a leader and commit.
 
-**What changes in the floor release.** Raft's bytes stay as they are. `Quilter`'s change once:
+**What changes in the floor release.** Raft's bytes stay as they are. `Quilter`'s change once, and that is built:
 
 - **A `QuiltMessage` carries its state as a byte string.** kuilt reads the message around it with a codec that skips unknown
   fields. It then reads the state with the app's `binaryFormat`, strict unless the app says otherwise. This costs one
@@ -222,7 +222,8 @@ it every time, and not once. So the group also has to go on without it: still sh
 The floor build is the one that will be old, so it has to know this rule from the start:
 
 - **In `Quilter`,** each kind that carries a state has an optional number, `needs`, 0 when absent. If it is above what this build knows, the state is not read and not
-  acked, whatever the app's format skips. The app is told which peer is ahead, and can ask its user to update.
+  acked, whatever the app's format skips. The app is told which peer is ahead (`Quilter.peersAhead`), and can ask its user to update.
+  The newer build then sends it no more states, but goes on asking for its whole state in about every other round. A later build can stop asking.
 - **In Raft,** `LogEntry` has the same number. What is new in such an entry goes in its `command`, so an older node stores it and passes it on whole. It applies nothing
   from there on, tells the app, and does not stand for election, but still stores, acks and votes. Today it would hand the entry to the app as a move.
   The bytes of today's entries do not change. The stored log gets a new format version, which also reads the old one.

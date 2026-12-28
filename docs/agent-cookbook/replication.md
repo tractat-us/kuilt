@@ -258,7 +258,7 @@ internal fun sampleQuilterSetup() = runTest(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+        stateSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = cfg,
         // Under runTest, read the test's clock and a seeded random, never the real ones.
@@ -308,6 +308,16 @@ Use plain `mutate { … }` when the transform always writes.
 
 It promises the frame was **handed to the seam**, not delivered. A send that failed, or that was cancelled because the seam tore or someone else closed the replica, also counts as finished, and a seam's own close may still drop what it accepted.
 
+**Intent:** notice that somebody in the room runs a newer kuilt than this one can follow, and ask the user to update. You are about to put a version number of your own into the shared state.
+**Primitive:** `Quilter.peersAhead`, a `StateFlow` of those peers. Nothing of their newer states is applied, while local writes go on. It says nothing about your app's own values: a value that an older version of your app cannot read is dropped there with one warning in the log.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterPeersAhead -->
+```kotlin
+        tally.peersAhead.collect { ahead ->
+            if (ahead.isNotEmpty()) notices += "Update this app to see what ${ahead.size} player(s) add"
+        }
+```
+
 **Intent:** a type that wraps a `Quilter` and takes a clock of its own. You are about to build a default from `TimeSource.Monotonic`.
 **Primitive:** `MonotonicMillis.System`, the very object `Quilter`'s own defaults name. Default your parameter to it and pass it on; a copy reads the same time but is a different object, so a check that recognises the default clock by identity cannot see through your wrapper. Treat a `random` parameter the same way, defaulting it to `Random.Default`. Under a `TestDispatcher`, inject `MonotonicMillis { testScheduler.currentTime }` and a seeded `Random`: the defaults read real time and draw differently on every run, and `Quilter` throws at construction when it finds either, naming what to inject, whatever `QuilterConfig` says (`expectVirtualTime` and `strictTestGuard` govern only the separate dispatcher warning).
 
@@ -343,7 +353,7 @@ private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMil
     replica = ReplicaId(room.selfId.value),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
-    messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
+    stateSerializer = GSet.serializer(String.serializer()),
     scope = scope,
     config = quilterConfig,
     clock = clock,

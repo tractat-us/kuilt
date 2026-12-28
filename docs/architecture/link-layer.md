@@ -430,7 +430,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 7 | Built: TCP between two peers. | a flag |
 | 8 | WebSocket between two peers (#4565) | that link |
 | 9 | Built: the range at admission, and the test that runs a released build. | the room's Hello and `Challenge` |
-| 9b | `Quilter` and Raft across versions | `QuiltMessage` |
+| 9b | `Quilter` across versions is built. Raft is not yet. | `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
 Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. `RosterGate` will hold #4277's

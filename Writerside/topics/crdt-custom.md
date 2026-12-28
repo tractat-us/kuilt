@@ -71,7 +71,7 @@ val replicator = Quilter(
     replica = ReplicaId("node-1"),
     seam = seam,
     initial = MaxInt(0),
-    messageSerializer = QuiltMessage.serializer(MaxInt.serializer()),
+    stateSerializer = MaxInt.serializer(),
     scope = scope,
 )
 replicator.apply(Patch(MaxInt(42)))

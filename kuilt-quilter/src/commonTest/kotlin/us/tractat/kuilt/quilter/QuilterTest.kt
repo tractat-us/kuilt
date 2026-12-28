@@ -176,7 +176,7 @@ class QuilterTest {
      * the tick fired. It asserted a value that was true one line earlier, stayed green with
      * the whole anti-entropy reconcile deleted, and pinned nothing.
      *
-     * And post-#1955 the tick ships a [QuiltMessage.RootDigest], not state: two converged
+     * And post-#1955 the tick ships a [QuiltMessage.VectorDigest], not state: two converged
      * peers now agree on the root and **no [QuiltMessage.FullState] is sent at all**. A
      * dominated FullState is only reachable when the two states genuinely differ, so this
      * test must construct that divergence rather than assume it.

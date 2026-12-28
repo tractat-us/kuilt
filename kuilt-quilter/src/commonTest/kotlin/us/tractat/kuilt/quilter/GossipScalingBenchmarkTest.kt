@@ -236,7 +236,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
     }
 
     // Lift the partition. The burst is over, so anti-entropy is the only path left:
-    // RootDigest → FullStateRequest → FullState. 4 rounds * 50ms = 200ms of virtual time.
+    // VectorDigest → FullStateRequest → FullState. 4 rounds * 50ms = 200ms of virtual time.
     observerPartitioned = false
     repeat(4) {
         testScheduler.advanceTimeBy(ANTI_ENTROPY_INTERVAL_MS + 1)
