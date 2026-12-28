@@ -5,6 +5,7 @@ package us.tractat.kuilt.crdt
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.json.Json
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -49,6 +50,21 @@ class OpSeqBelowOneTest {
             { assertRefusedOnceSeqIsZero("fugue remove", fugues, Fugue.empty<String>().apply(FugueOp.Remove(fugueInsert.id))) },
             { assertRefusedOnceSeqIsZero("fugue compact", fugues, Fugue.empty<String>().apply(FugueOp.Compact(mapOf(fugueInsert.id to FugueId.HEAD)))) },
             { assertRefusedOnceSeqIsZero("move", MoveOp.serializer(String.serializer()), MoveOp(ts = 1, replica = a, node = "n", newParent = "p", value = "v", seq = 1)) },
+        )
+    }
+
+    /** One such entry for a replica that had not written yet used to make its every write throw. */
+    @Test
+    fun aMovableTreeWithSuchAHighWaterDoesNotDecode() {
+        val trees = MovableTree.serializer(String.serializer())
+        fun tree(seq: Long) = """{"log":[],"seqByReplica":{"a":$seq},"compactedDots":[]}"""
+        assertAll(
+            { assertRefused("zero") { Json.decodeFromString(trees, tree(0)) } },
+            { assertRefused("negative") { Json.decodeFromString(trees, tree(-1)) } },
+            {
+                val held = Json.decodeFromString(trees, tree(1))
+                assertEquals(setOf(Dot(a, 2)), held.addNode(a, ts = 1, parent = MovableTree.ROOT_ID, value = "v").tree.causalDots(), "control")
+            },
         )
     }
 
