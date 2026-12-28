@@ -535,7 +535,7 @@ class PersonaAdmissionTest {
     private suspend fun RawHost.knockAsPersona(from: PeerId, device: DeviceKey, claimed: PersonaId?, statements: List<ByteArray>, nonce: Byte) {
         say(from, hello(from.value, device.id, nonce))
         val challenge = assertNotNull(challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
-        assertEquals(3, challenge.version, "rig: a v11 Hello is challenged with version 3")
+        assertEquals(3, challenge.version, "rig: a current Hello is challenged with version 3")
         val proof = AdmissionProof.signV2(
             device, claimed, challenge.roomId, challenge.hostKey, challenge.hostPersona, KEY_SEAT_HOST.value, from.value, null, challenge.hostNonce,
         )

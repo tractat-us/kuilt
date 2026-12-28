@@ -185,8 +185,8 @@ guests back in.
 
 Not everybody updates on the same day. Each joiner says the oldest and the newest version of the room's
 protocol it speaks, and the host lets it in when that range meets its own. When the two have nothing in common, the joiner hears
-`RejectCode.ProtocolMismatch`, and trying again won't help. The host signs both ranges, so nobody on the path can change what
-either one heard. `ProtocolVersion.SUPPORTED` is the range of the build you have.
+`RejectCode.ProtocolMismatch`, and trying again won't help. The host signs both ranges, so a range that somebody on
+the path has changed gets nobody in. It can still keep a phone out. `ProtocolVersion.SUPPORTED` is the range of the build you have.
 
 ## Underneath
 

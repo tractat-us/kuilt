@@ -391,11 +391,10 @@ Known gaps:
 - The rule that a pass given on a delegation is good only beside a matching one (`Grant.basis`, #4261)
   is not modelled, since passes are opaque here. `RoomDelegationTest` covers it.
 - An endorsement by a stolen trusted device is the graph rules' problem, and out of scope here.
-- A downgrade of the Hello. The protocol version is not signed, so a path can rewrite it. Since
-  protocol 20 a host admits 20 alone and refuses any other with `ProtocolMismatch`, and signs no
-  `HostWelcome` before version 3; a joiner's `checkWelcome` accepts only version 3 all the same
-  (`WelcomeV3Test`). So the rewrite costs the joiner its admission, not the binding. The model has
-  one Welcome version per run and does not see this.
+- Whether the two version ranges meet. The model shows that both ends agree on the ranges (B9), and leaves out
+  the comparison. A path that rewrites the range in a Hello can still have the joiner refused, since the
+  refusal is unsigned. The model also has one Welcome version per run; a joiner's `checkWelcome` accepts
+  only version 3 (`WelcomeV3Test`).
 
 ## The host's statements (ProVerif and TLA+)
 

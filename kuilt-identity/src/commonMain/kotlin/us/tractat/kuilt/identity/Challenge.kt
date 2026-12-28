@@ -35,8 +35,9 @@ package us.tractat.kuilt.identity
  *
  * The [joinerVersions] echo the range the joiner's Hello stated, as the host heard it, for the same reason.
  * A joiner answers only a challenge that repeats its own, and its proof signs the [hostNonce] beside them,
- * so each end knows what the other really speaks. The [hostVersions] turn nothing on: they tell the joiner
- * what this host knows.
+ * so neither end takes a range that was changed on the way for the other's. The [hostVersions] turn nothing on:
+ * they tell the joiner what this host knows. They are worth as much as the [hostKey], which anybody can put here on a
+ * first join. So read them only once the `Welcome` over this same challenge has been checked.
  *
  * [decode] reads the layout only; it does not check the signature. [isSignedByHost] does that, under
  * the [hostKey] the challenge itself names — which proves the challenge came from whoever holds that

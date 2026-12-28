@@ -355,12 +355,12 @@ class AdmissionProofTest {
     }
 
     @Test
-    fun aVersion2ChallengeIsNotAVersion2Proof() = runTest {
+    fun aChallengeIsNotAProof() = runTest {
         val challenge = Challenge.signV3(DeviceKey.generate(), HOST_PERSONA, ROOM, EchoedTarget.ofOrNull("lobby"), VersionRange(1, 1), VersionRange(1, 1), HOST_PEER, JOINER_PEER, countingBytes(0x10, 16), HOST_NONCE)
         val proof = signV2(DeviceKey.generate(), JOINER_PERSONA, HOST_PERSONA)
         assertAll(
-            { assertNull(AdmissionProof.decode(challenge.wire), "a v2 challenge's wire is not a proof") },
-            { assertNull(Challenge.decode(proof.wire), "a v2 proof's wire is not a challenge") },
+            { assertNull(AdmissionProof.decode(challenge.wire), "a challenge's wire is not a proof") },
+            { assertNull(Challenge.decode(proof.wire), "a proof's wire is not a challenge") },
             { assertNotNull(AdmissionProof.decode(proof.wire), "the control: the proof decodes as one") },
         )
     }

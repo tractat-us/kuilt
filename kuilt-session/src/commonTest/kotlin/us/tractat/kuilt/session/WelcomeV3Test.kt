@@ -142,7 +142,7 @@ class WelcomeV3Test {
     }
 
     /**
-     * A downgrade on the path: the protocol version is not signed, so a rewritten Hello could once
+     * A downgrade on the path: the Hello is not signed, so a rewritten one could once
      * draw a version-1 signed welcome. No host signs one now, and a current joiner cannot read one:
      * this one is signed by the challenge key over the exchange it answered, so only its version is
      * wrong. The control is the joiner's own welcome, as sent.

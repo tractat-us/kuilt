@@ -76,7 +76,7 @@ class SignedWelcomeReplayTest {
             test.testScheduler.runCurrent()
         }
 
-        /** Challenge [hello] with version 2 under [hostNonce], as the host would; the joiner answers it. */
+        /** Challenge [hello] with version 3 under [hostNonce], as the host would; the joiner answers it. */
         suspend fun challenge(hello: AdmitMessage.Hello, hostNonce: Byte): Challenge {
             val before = proofs()
             val signed = Challenge.signV3(
