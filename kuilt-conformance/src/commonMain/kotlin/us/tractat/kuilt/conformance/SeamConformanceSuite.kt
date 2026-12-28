@@ -45,6 +45,9 @@ import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeature
+import us.tractat.kuilt.core.fabric.Paced
+import us.tractat.kuilt.core.fabric.Replaceable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.SendHold
@@ -488,6 +491,9 @@ public abstract class SeamConformanceSuite {
      * a held send, so [FlushFixture.Holdable] is what makes the suite able to fail; see [FlushFixture].
      */
     public open fun flushFixture(): FlushFixture = FlushFixture.Unsupported(CapabilityGaps.FLUSH)
+
+    /** How the cases of [Paced] run here. They run where the looms that [newLoomPair] gives say they have it. */
+    public open fun pacedRig(): PacedRig = PacedRig()
 
     /**
      * Drive [newLoomPair] to a connected host/joiner pair and hand both live [Seam]s to
@@ -1254,6 +1260,70 @@ public abstract class SeamConformanceSuite {
             { assertTrue(seam.reach <= loom.reach, "the $end's loom said ${loom.reach}, and its seam says ${seam.reach}") },
         )
     }
+
+    // ── (6c) a feature does what the loom that declares it says ─────────────
+    //
+    // What a loom declares picks what runs. Where both have the feature, its own cases do. Where only one has it, or both,
+    // the frames have to cross as if nobody had heard of it: a harness gives such a pair by switching it off at one end.
+    // A loom that claims a feature and lacks it fails that feature's cases.
+
+    private enum class FeatureCase { SLOW_READER_KEPT, STOPPED_READER_LET_GO }
+
+    /** No `else`: a new feature does not compile until somebody says here which cases hold it to its word. */
+    private fun casesOf(feature: LinkFeature): Set<FeatureCase> = when (feature) {
+        Paced -> setOf(FeatureCase.SLOW_READER_KEPT, FeatureCase.STOPPED_READER_LET_GO)
+        // It chooses between two links to one peer, and this suite makes one: `MeshConformanceSuite` has its case.
+        Replaceable -> emptySet()
+    }
+
+    private fun Loom.has(feature: LinkFeature): Boolean = capability().features[feature] !is FeatureSupport.None
+
+    private suspend fun TestScope.whereBothHave(case: FeatureCase, block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit) {
+        val looms = newLoomPair(this)
+        val features = looms.first.capability().features.support.keys.filter { looms.first.has(it) && looms.second.has(it) }
+        if (features.none { case in casesOf(it) }) return
+        featurePair(looms, block)
+    }
+
+    private fun bothWays(host: Seam, joiner: Seam) = listOf(OneWay(host, joiner), OneWay(joiner, host, joinHandshakeFramesAtHost()))
+
+    private suspend fun TestScope.featurePair(looms: Pair<Loom, Loom>, block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit) {
+        wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), looms) { host, joiner ->
+            withContext(pacedRig().context) { block(host, joiner) }
+        }
+    }
+
+    internal suspend fun runSlowReadersAreKept(scope: TestScope): Unit =
+        scope.whereBothHave(FeatureCase.SLOW_READER_KEPT) { host, joiner -> slowReadersAreKept(bothWays(host, joiner), pacedRig().stallBound) }
+
+    /** An app that reads slowly keeps its place, though the far end sends more than it takes (#4546). */
+    @Test
+    public fun slowReadersAreKept(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runSlowReadersAreKept(this) }
+
+    internal suspend fun runAStoppedJoinerIsLetGo(scope: TestScope): Unit =
+        scope.whereBothHave(FeatureCase.STOPPED_READER_LET_GO) { host, joiner -> aStoppedReaderIsLetGo(host, joiner.selfId, pacedRig().stallBound) }
+
+    /** An app that stops reading is let go, and does not hold the far end up for ever (#4526). */
+    @Test
+    public fun aStoppedJoinerIsLetGo(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runAStoppedJoinerIsLetGo(this) }
+
+    internal suspend fun runAStoppedHostIsLetGo(scope: TestScope): Unit =
+        scope.whereBothHave(FeatureCase.STOPPED_READER_LET_GO) { host, joiner -> aStoppedReaderIsLetGo(joiner, host.selfId, pacedRig().stallBound) }
+
+    /** [aStoppedJoinerIsLetGo], the other way round: the two ends of a fabric are often different code. */
+    @Test
+    public fun aStoppedHostIsLetGo(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runAStoppedHostIsLetGo(this) }
+
+    internal suspend fun runFramesCrossOnceInOrderWhoeverHasAFeature(scope: TestScope) {
+        val looms = newLoomPair(scope)
+        if (looms.first.capability().features.support.keys.none { looms.first.has(it) || looms.second.has(it) }) return
+        scope.featurePair(looms) { host, joiner -> framesCrossOnceInOrder(bothWays(host, joiner), pacedRig().stallBound) }
+    }
+
+    /** Frames cross both ways, each once and in order, whether both ends have a feature or only one does. */
+    @Test
+    public fun framesCrossOnceInOrderWhoeverHasAFeature(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runFramesCrossOnceInOrderWhoeverHasAFeature(this) }
 
     // ── (6b) live capability is honest about whether it is observed ─────────
     //
