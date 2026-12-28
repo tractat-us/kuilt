@@ -779,7 +779,8 @@ public class Fugue<V> private constructor(
 
         // Sort ascending by id — parents always have lower lamport than children,
         // so ascending order guarantees topological order (parent before child).
-        val sortedInserts = insertsById.values.sortedWith(compareBy({ it.id.lamport }, { it.id.replicaId.value }))
+        // Every sibling list starts out in this order, and ties in later sorts keep it.
+        val sortedInserts = insertsById.values.sortedWith(treeOrder)
         for (insert in sortedInserts) {
             val effectiveParentId = if (insert.parent == FugueId.HEAD || insert.parent in present) {
                 insert.parent
@@ -817,10 +818,13 @@ public class Fugue<V> private constructor(
      */
     private fun sortChildrenRecursive(node: FugueNode) {
         // Iterative (explicit LIFO stack) so a degenerate single-spine tree — a
-        // long append-only chain — cannot overflow the native stack (#1207). The
-        // sort comparators read only the node currently being visited, so any
-        // top-down DFS order is correct; we push rightChildren then leftChildren
-        // (each reversed) so a node's left subtree is visited before its right —
+        // long append-only chain — cannot overflow the native stack (#1207).
+        //
+        // The visiting order is part of the result, so do not change it. The right
+        // comparator reads the child list where two right origins' branches meet,
+        // which can be any list in the tree, sorted already or not. Every replica
+        // must have it in the same state. We push rightChildren then leftChildren
+        // (each reversed) so a node's left subtree is visited before its right,
         // matching the previous recursive order.
         val stack = ArrayDeque<FugueNode>()
         stack.addLast(node)
@@ -841,11 +845,11 @@ public class Fugue<V> private constructor(
      * Sort [node]'s right children by [rightSiblingComparator], comparing against the unsorted list.
      *
      * The comparator walks the tree to see which of two right origins comes first. When both sit
-     * under [node]'s own right children, it reads their places in the list being sorted. Our own
-     * [insertAt] never mints such an op, but a peer can send one (#4730). Sorted in place, the list
-     * changed under the comparator: the JVM threw, or gave another order than Kotlin/Native.
-     * [sortedWith] sorts a copy, so the comparator always sees the order [buildTree] added the
-     * children in, ascending by id, which every replica shares.
+     * under [node]'s own right children, it reads their places in the list being sorted. [insertAt]
+     * never mints such an op, but compaction makes one when it moves a child up beside its right
+     * origin, and a peer can send one (#4730). Sorted in place, the list changed under the
+     * comparator: the JVM threw, or gave another order than Kotlin/Native. [sortedWith] sorts a
+     * copy, so the comparator always sees [treeOrder], which every replica shares.
      */
     private fun sortRightChildren(node: FugueNode) {
         val sorted = node.rightChildren.sortedWith(rightSiblingComparator())
@@ -1020,11 +1024,12 @@ public class Fugue<V> private constructor(
     // ── Test-only differential oracle (#1207) ───────────────────────────────
     //
     // Not used by buildTree/rebuildSeqState above (production). Preserves the
-    // pre-#1207 *recursive* tree-build/sort/traverse exactly, but for sharing
-    // sortRightChildren (#4730), so a differential test can assert the iterative rewrite produces identical output to this
-    // oracle across many randomized trees. Recursion depth here is only ever
-    // bounded by the depth of the bushy (not deep-chain) trees such a test
-    // generates — never call this against a real, potentially-deep op-log.
+    // pre-#1207 *recursive* tree-build/sort/traverse, but for sharing treeOrder and
+    // sortRightChildren (#4730), so a differential test can assert the iterative
+    // rewrite produces identical output to this oracle across many randomized
+    // trees. Recursion depth here is only ever bounded by the depth of the bushy
+    // (not deep-chain) trees such a test generates — never call this against a
+    // real, potentially-deep op-log.
 
     /**
      * Test-only oracle for the materialized sequence ([toList]): rebuilds the
@@ -1050,7 +1055,7 @@ public class Fugue<V> private constructor(
         val headNode = FugueNode(id = FugueId.HEAD, parent = null, side = FugueSide.Right, rightOrigin = null)
         nodes[FugueId.HEAD] = headNode
 
-        val sortedInserts = insertsById.values.sortedWith(compareBy({ it.id.lamport }, { it.id.replicaId.value }))
+        val sortedInserts = insertsById.values.sortedWith(treeOrder)
         for (insert in sortedInserts) {
             val effectiveParentId = if (insert.parent == FugueId.HEAD || insert.parent in present) {
                 insert.parent
@@ -1093,6 +1098,13 @@ public class Fugue<V> private constructor(
     }
 
     public companion object {
+        /**
+         * The order [buildTree] adds inserts in: ascending by id, then by [FugueId.seq]. Two ids that
+         * differ only in `seq` compare equal, and without it they would keep their arrival order.
+         */
+        private val treeOrder: Comparator<FugueOp.Insert<*>> =
+            compareBy<FugueOp.Insert<*>> { it.id }.thenBy { it.id.seq }
+
         /** The empty sequence with no ops. */
         public fun <V> empty(): Fugue<V> = Fugue(
             ops = emptySet(),
