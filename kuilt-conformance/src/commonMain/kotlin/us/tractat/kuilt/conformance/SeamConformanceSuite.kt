@@ -3,6 +3,7 @@ package us.tractat.kuilt.conformance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -2930,29 +2931,50 @@ public abstract class SeamConformanceSuite {
     //
     // Widened by #2568 from "an
     // un-proven obligation is tracked" to "whichever of the four arms you declare, the suite checks
-    // it". [injectMidSessionDeath]'s own return value is the cross-check the harness cannot fake
-    // without actually injecting; [ObligationDeclaration]'s KDoc carries the arm-by-arm contract and
-    // states what each arm still cannot detect.
+    // it". [injectMidSessionDeath]'s return value is a claim, so the two arms that say an event was
+    // injected are checked against what the seams did (#2640); [ObligationDeclaration]'s KDoc carries
+    // the arm-by-arm contract and states what each arm still cannot detect.
 
     @Test
     public fun midSessionDeathDeclarationIsHonest(): TestResult =
-        runTest { runMidSessionDeathDeclarationIsHonest(this) }
+        // Twice the wait inside, so a rig that cut nothing fails by name before `runTest` gives up.
+        runTest(timeout = TEST_WEDGE_BACKSTOP * 2) { runMidSessionDeathDeclarationIsHonest(this) }
 
     /**
      * The body of [midSessionDeathDeclarationIsHonest], separated so `ObligationDeclarationRigTest`
      * can drive it against deliberately-lying harnesses inside ONE `runTest` (a nested `runTest`
      * returns an un-awaited Promise on wasmJs/JS). Every check lives here, never in the wrapper.
+     *
+     * @param tearBudget how long, in real time, a [ObligationDeclaration.Proven] rig's cut may take to
+     *   reach both seams. A rig test whose seams can never tear passes a short one.
      */
-    internal suspend fun runMidSessionDeathDeclarationIsHonest(scope: TestScope): Unit =
+    internal suspend fun runMidSessionDeathDeclarationIsHonest(
+        scope: TestScope,
+        tearBudget: Duration = TEST_WEDGE_BACKSTOP,
+    ): Unit =
         scope.connectedPair { host, joiner ->
             when (val declared = midSessionDeathDeclaration()) {
-                is ObligationDeclaration.Proven ->
+                is ObligationDeclaration.Proven -> {
+                    assertTrue(
+                        host.state.value !is SeamState.Torn && joiner.state.value !is SeamState.Torn,
+                        "a seam was already Torn before injectMidSessionDeath ran, so a tear seen after it " +
+                            "would say nothing about the rig; got ${statesOf(host, joiner)}",
+                    )
                     assertTrue(
                         injectMidSessionDeath(host, joiner),
                         "Proven claims incomingCompletesOnInjectedMidSessionDeath ran — but " +
                             "injectMidSessionDeath returned false, so it early-returned and asserted " +
                             "nothing. Override the hook, or declare Gap/NotApplicable.",
                     )
+                    assertTrue(
+                        bothTearWithin(tearBudget, host, joiner),
+                        "${this@SeamConformanceSuite::class.simpleName ?: "this harness"}." +
+                            "injectMidSessionDeath returned true, but after $tearBudget both seams were not " +
+                            "Torn: ${statesOf(host, joiner)}. Either the rig did not cut the transport under " +
+                            "both ends, or this fabric does not tear when it dies. Fix the rig, or declare " +
+                            "ContractDiffers if the fabric does this on purpose (#2640)",
+                    )
+                }
 
                 is ObligationDeclaration.Gap -> {
                     val injected = injectMidSessionDeath(host, joiner)
@@ -3037,6 +3059,24 @@ public abstract class SeamConformanceSuite {
                 }
             }
         }
+
+    /**
+     * Whether both seams reach [SeamState.Torn] within [budget] of **real** time.
+     *
+     * `Dispatchers.Default` is there for its clock. A bound on `runTest`'s own dispatcher is virtual: it
+     * expires as soon as the test is idle, while a real socket is still carrying the disconnect
+     * (#3483). An in-memory harness tears within milliseconds, so it never waits the budget out.
+     */
+    private suspend fun bothTearWithin(budget: Duration, host: Seam, joiner: Seam): Boolean =
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(budget) {
+                host.state.first { it is SeamState.Torn }
+                joiner.state.first { it is SeamState.Torn }
+            }
+        } != null
+
+    private fun statesOf(host: Seam, joiner: Seam): String =
+        "host=${host.state.value}, joiner=${joiner.state.value}"
 
     // ── (17) the membership-drain declaration is honest ──────────────────────
     //

@@ -589,14 +589,10 @@ Key points:
   fabric's public surface changes. Two things make the rig honest rather than merely
   green — assert both seams were live *before* the kill, and return how many links you
   **actually** severed, so a partial injection reads as unproven (#1442, #2637).
-- **A real-IO rig needs a real-time barrier before it returns.** The suite's assertions
-  are bounded by `withTimeout` on `runTest`'s **virtual** clock, which fast-forwards the
-  whole bound the instant the test coroutine parks — so an injection whose effect lands
-  asynchronously (a socket FIN crossing loopback into two read loops) times out at
-  `time="0.008"` on a fabric that is working perfectly. Wait for the tear inside the
-  injector under `withContext(Dispatchers.IO)`, where the delay is real. Keep that wait
-  `withTimeoutOrNull` and keep it **out of** the return value: it is a synchronisation
-  barrier, not the verdict, so a fabric that stops tearing still reds the obligation.
+- **The rig need not wait for the tear.** For a harness that declares `Proven`, the suite
+  waits in real time for both seams to reach `Torn`, so a socket FIN still crossing loopback
+  is not a failure. If the tear never comes, `midSessionDeathDeclarationIsHonest` fails and
+  names the harness (#2640).
 
 ### A seam that wraps another
 

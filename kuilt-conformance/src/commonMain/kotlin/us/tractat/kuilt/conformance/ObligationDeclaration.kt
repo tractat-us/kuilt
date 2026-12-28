@@ -23,12 +23,12 @@ package us.tractat.kuilt.conformance
  * harder to see."* A [NotApplicable] arm the suite simply **believed** would be strictly worse than
  * the tracked gap it replaces — it converts a visible, listed shortfall into an invisible,
  * self-certified green. So no arm is taken on trust. Every arm, on the injectable obligations, is
- * cross-checked against the harness's own injection hook, whose return value the harness cannot fake
- * without actually injecting:
+ * cross-checked against the harness's own injection hook. The hook's return value is itself only a
+ * claim, so for a mid-session death the suite also watches what the seams do (#2640):
  *
  * | Arm | Injection hook must | And the suite additionally asserts |
  * |---|---|---|
- * | [Proven] | inject (`true`) | the obligation itself runs and passes |
+ * | [Proven] | inject (`true`) | the obligation itself runs and passes; *mid-session death only:* both seams were live before the injection and are `Torn` after it |
  * | [Gap] | **not** inject (`false`) | the URL is non-blank |
  * | [NotApplicable.ContractDiffers] | inject (`true`) | the obligation's own postcondition **fails** |
  * | [NotApplicable.NotConstructible] | **not** inject (`false`) | the reason is not cheaply refutable — *mid-session death only* |
@@ -46,6 +46,8 @@ package us.tractat.kuilt.conformance
  *
  * ## What the arms cannot detect
  *
+ *  - [Proven] on the other obligations still takes the hook's `true` as given in its declaration check.
+ *    A rig that injects nothing there is caught only by the obligation itself.
  *  - [NotApplicable.NotConstructible] is the **honest weak arm**. Nothing can prove a negative
  *    existential — "no injection of this event exists under this harness" — so what the suite does
  *    instead is refute the one way the claim is cheaply false, per obligation (for a mid-session death:
@@ -80,7 +82,8 @@ public sealed interface ObligationDeclaration {
      *
      * The suite requires the matching injection hook to return `true`: a harness declaring [Proven]
      * while its hook returns `false` has an obligation that early-returned and asserted nothing, which
-     * is the silent skip this whole mechanism exists to prevent.
+     * is the silent skip this whole mechanism exists to prevent. For a mid-session death it also waits
+     * for both seams to reach `Torn`, so a hook that returns `true` and cuts nothing fails too.
      */
     public data object Proven : ObligationDeclaration
 

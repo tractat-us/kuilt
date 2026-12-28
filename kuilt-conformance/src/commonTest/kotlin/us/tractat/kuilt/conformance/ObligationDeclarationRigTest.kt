@@ -30,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -307,7 +308,9 @@ class ObligationDeclarationRigTest {
     }
 
     private suspend fun TestScope.assertRefusesTheRig(harness: SeamConformanceSuite) {
-        val failure = assertFailsWith<AssertionError> { harness.runMidSessionDeathDeclarationIsHonest(this) }
+        val failure = assertFailsWith<AssertionError> {
+            harness.runMidSessionDeathDeclarationIsHonest(this, tearBudget = NEVER_TEARS_BUDGET)
+        }
         assertTrue(
             "injectMidSessionDeath returned true" in failure.message.orEmpty(),
             "the red must name the rig that did not cut both ends; got: ${failure.message}",
@@ -428,6 +431,9 @@ class ObligationDeclarationRigTest {
     }
 
     private companion object {
+        /** Real time. The end these rigs leave alone can never tear, so a longer wait would find nothing more. */
+        val NEVER_TEARS_BUDGET = 100.milliseconds
+
         const val SOME_URL = "https://github.com/tractat-us/kuilt/issues/1442"
 
         val CONTRACT_DIFFERS = ObligationDeclaration.NotApplicable.ContractDiffers(
