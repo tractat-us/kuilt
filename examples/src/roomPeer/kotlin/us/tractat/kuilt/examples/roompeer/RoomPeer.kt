@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -30,6 +32,7 @@ import us.tractat.kuilt.session.partition.RoomId
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
@@ -48,13 +51,22 @@ fun main(args: Array<String>) {
     val options = Options(args.associate { it.substringBefore('=') to it.substringAfter('=') })
     say("running", jarOf(Room::class.java))
     val dying = CoroutineExceptionHandler { _, failure -> die(failure) }
-    val peer = RoomPeer(options, CoroutineScope(SupervisorJob() + Dispatchers.Default + dying))
+    val peer = RoomPeer(options, CoroutineScope(SupervisorJob() + Dispatchers.Default + dying), told = stdin())
     try {
         runBlocking { peer.run() }
     } catch (failure: Exception) {
         die(failure)
     }
-    exitProcess(0)
+}
+
+/** The lines of stdin. It is read from the start, so that its end ends this process whatever that is waiting for. */
+private fun stdin(): ReceiveChannel<String> {
+    val lines = Channel<String>(Channel.UNLIMITED)
+    thread(isDaemon = true, name = "stdin") {
+        generateSequence(::readlnOrNull).forEach { lines.trySend(it) }
+        exitProcess(0)
+    }
+    return lines
 }
 
 private const val SAYS = "@"
@@ -83,7 +95,7 @@ private class Options(private val given: Map<String, String>) {
     val misspell = given["misspell"]?.let { it.substringBefore(':').encodeToByteArray() to it.substringAfter(':').encodeToByteArray() }
 }
 
-private class RoomPeer(private val options: Options, private val scope: CoroutineScope) {
+private class RoomPeer(private val options: Options, private val scope: CoroutineScope, private val told: ReceiveChannel<String>) {
     private val factory = SeamRoomFactory(
         // Never woven: this program opens its own links and hands the room a seam.
         loom = InMemoryLoom(),
@@ -122,10 +134,7 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
         scope.launch { room.roster.collect { members -> say("roster", members.map { it.id.value + it.liveness.mark }.sorted().joinToString(",")) } }
         scope.launch { room.incoming.collect { say("heard", it.sender.value, it.payload.decodeToString()) } }
         scope.launch { room.events.collect(::sayEvent) }
-        while (true) {
-            val line = withContext(Dispatchers.IO) { readlnOrNull() } ?: return
-            commands.getValue(line.substringBefore(' '))(line.substringAfter(' ', ""))
-        }
+        for (line in told) commands.getValue(line.substringBefore(' '))(line.substringAfter(' ', ""))
     }
 
     private val Liveness.mark get() = if (this is Liveness.Connected) "" else ":away"
