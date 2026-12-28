@@ -27,7 +27,6 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -52,7 +51,7 @@ class QuilterRestartedReplicaTest {
 
     private val reused = ReplicaId("reused")
     private val self = PeerId("self")
-    private val peer = PeerId("peer-1")
+    private val peer = PeerId("rejoiner")
 
     private fun TestScope.quilterOn(
         seam: Seam,
@@ -95,6 +94,12 @@ class QuilterRestartedReplicaTest {
 
     private fun delta(seq: Long, element: String): ByteArray =
         encodeMsg(QuiltMessage.Delta(sender = reused, seq = seq, delta = GSet.of(element)))
+
+    /** Delivers each frame and lets its answer leave, since acks that wait together are sent as one. */
+    private suspend fun TestScope.deliverEach(seam: FakeSeam, frames: Iterable<ByteArray>) = frames.forEach {
+        seam.deliver(peer, it)
+        settle()
+    }
 
     private fun FakeSeam.received(): List<QuiltMessage<GSet<String>>> = directed.map { decodeMsg(it.second) }
 
@@ -181,17 +186,15 @@ class QuilterRestartedReplicaTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
             val quilter = quilterOn(seam)
-            (1L..5L).forEach { seam.deliver(peer, delta(it, "old-$it")) }
             settle()
+            deliverEach(seam, (1L..5L).map { delta(it, "old-$it") })
             val before = seam.received().size
             assertEquals(listOf(1L, 2L, 3L, 4L, 5L), seam.received().acks(), "rig: the old numbering reached 5")
 
             seam.deliver(peer, delta(3L, "new-3"))
             settle()
             val onThird = seam.received().drop(before)
-            seam.deliver(peer, delta(1L, "new-1"))
-            seam.deliver(peer, delta(2L, "new-2"))
-            settle()
+            deliverEach(seam, listOf(delta(1L, "new-1"), delta(2L, "new-2")))
             val all = seam.received().drop(before)
             val old = (1..5).map { "old-$it" }.toSet()
 
@@ -199,7 +202,7 @@ class QuilterRestartedReplicaTest {
                 { assertEquals(listOf(1L..2L), onThird.resends(), "asks for the two it never heard") },
                 { assertEquals(emptyList(), onThird.acks(), "acks nothing while they are missing") },
                 { assertEquals(old + setOf("new-1", "new-2", "new-3"), quilter.state.value.elements) },
-                { assertEquals(listOf(1L, 2L, 3L), all.acks(), "then acks each in turn") },
+                { assertEquals(listOf(1L, 3L), all.acks(), "then acks 1, and 3 once 2 closed the gap") },
                 { assertEquals(1, all.resends().size, "and asks only once") },
             )
         }
@@ -212,17 +215,15 @@ class QuilterRestartedReplicaTest {
             settle()
             val before = seam.received().size
             // 3 overtakes 2, so one Resend is due; the late 2 closes that gap.
-            listOf(1L, 3L, 2L, 4L, 5L).forEach { seam.deliver(peer, delta(it, "e-$it")) }
-            settle()
+            deliverEach(seam, listOf(1L, 3L, 2L, 4L, 5L).map { delta(it, "e-$it") })
             val inOrder = seam.received().drop(before)
-            repeat(20) { (5L downTo 1L).forEach { seam.deliver(peer, delta(it, "e-$it")) } }
-            settle()
+            repeat(20) { deliverEach(seam, (5L downTo 1L).map { delta(it, "e-$it") }) }
             val again = seam.received().drop(before + inOrder.size)
 
             assertAll(
                 { assertEquals(listOf(2L..2L), inOrder.resends(), "rig: the reorder opened one gap") },
-                { assertTrue(again.isNotEmpty(), "rig: the duplicates were heard") },
-                { assertEquals(again.size, again.acks().size, "a duplicate draws an ack and nothing else") },
+                { assertEquals(100, again.size, "one frame for each duplicate") },
+                { assertEquals(100, again.acks().size, "and that frame is an ack") },
                 { assertEquals((1..5).map { "e-$it" }.toSet(), quilter.state.value.elements) },
             )
             seam.deliver(peer, delta(6L, "e-6"))
@@ -236,6 +237,7 @@ class QuilterRestartedReplicaTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
             val quilter = quilterOn(seam, replica = reused)
+            settle()
             quilter.add("a")
             settle()
             fun ack(seq: Long) = encodeMsg(QuiltMessage.Ack(acker = ReplicaId(peer.value), sender = reused, seq = seq))

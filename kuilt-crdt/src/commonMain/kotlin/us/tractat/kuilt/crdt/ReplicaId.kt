@@ -27,7 +27,8 @@ import kotlin.jvm.JvmInline
  * when the state it resumes from is known to be complete, such as a document
  * persisted after every mutation and restored before the next. Never derive an id
  * from a counter that can wrap or restart. A `Quilter`'s replica id (in
- * `kuilt-quilter`) is stricter still: it must never be reused at all.
+ * `kuilt-quilter`) also names its stream of deltas, and is best not reused even
+ * then: its `replica` parameter says what reuse costs.
  *
  * Implements [Comparable] so that serializers can emit entries in a canonical,
  * delivery-order-independent order (lexicographic on [value]).
