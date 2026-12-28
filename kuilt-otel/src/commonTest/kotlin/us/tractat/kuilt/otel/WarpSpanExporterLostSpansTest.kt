@@ -211,6 +211,26 @@ class WarpSpanExporterLostSpansTest {
         )
     }
 
+    /** Both entries load and are behind what a peer holds. The merge that hands the spans back raises the clock. */
+    @Test
+    fun aStorePutBackFromABackupCountsAboveWhatAPeerHandsBack() = runTest {
+        val store = RecordingStore()
+        run(store, 1..20, minute = 1)
+        val backup = RecordingStore()
+        for (key in store.keys().map(::StoreKey)) backup.putRaw(key, requireNotNull(store.read(key)))
+        val held = server(run(store, 21..40, minute = 2))
+
+        val restored = exporter(backup, minute = 3)
+        assertEquals(ExportResult.Success, restored.merge(held), "the rig: merge")
+        val after = restored.write(41..60)
+        val shown = namesIn(server(held, after))
+        assertAll(
+            { assertEquals(names(1..60), shown) },
+            { assertEquals(setOf<ReplicaId?>(clockAuthor(device, 1)), stampedBy(after, 41..60)) },
+            { assertEquals(emptySet(), repeatedStamps(held, after)) },
+        )
+    }
+
     // ── Builds before #4769 ──────────────────────────────────────────────────
 
     /** The clock's entry as those builds declare it. Their decoder refuses a field that it does not know. */

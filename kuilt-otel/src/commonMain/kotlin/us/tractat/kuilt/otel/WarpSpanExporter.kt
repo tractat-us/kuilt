@@ -81,8 +81,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpSpanExporte
  *
  * A [WarpCausalClock] does the same for the dots in [SpanRecord.causalStamp], under an id of its own. A store that was
  * copied to a device with another `replica` begins new ids there. **A copy that runs under the same `replica` still
- * repeats ids.** An [InMemoryDurableStore] costs two ids for each run. Nothing removes a lost run's spans from a peer
- * but the peer's own [maxSpans].
+ * repeats ids.** An [InMemoryDurableStore] costs two ids for each run. A peer keeps the spans of every
+ * run, and [merge] does not evict, so a peer that only merges grows with each.
  *
  * @param replica Names this device or process, and must be unique to it (a UUID is recommended).
  *   Its spans are added under an id that starts with this one; see above.

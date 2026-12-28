@@ -81,8 +81,8 @@ the clock. Those retries back off on the same doubling window as the exporter's 
 `k` capped at 6. `recover()` always reads. A clock whose read has landed keeps going through a later refusal, since this
 device wrote every `seq` its store can hold.
 
-Starting fresh is not starting unused: the stored spans still carry this device's old dots.
-So when the span exporter's read of its stored spans lands, at startup or on the first export
+An entry that loads can still be behind the spans, in a store that was put back from a backup,
+say. So when the span exporter's read of its stored spans lands, at startup or on the first export
 after the store heals, it raises the clock above the highest dot of this device's it found,
 before that export stamps anything. It counts a span's own dot and the earlier dots the span
 names. A merge raises the clock the same way, from the spans a peer sends, and so does a span
@@ -94,8 +94,8 @@ have held and, once the clock has read its own entry, the clock's number when th
 The floor is the larger of that mark and the highest dot the stored spans carry. The mark is read
 from the running clock as the write is made, so it covers every dot minted before that write.
 
-Two gaps remain. If both saved entries are corrupt, the floor starts at zero. And a corrupt span
-entry starts fresh and loses its mark. A sound clock entry still covers every dot an export or
+If both saved entries are corrupt, the floor starts at zero, and the clock's new id keeps its dots
+apart from the old ones. One gap remains: a corrupt span entry loses its mark. A sound clock entry still covers every dot an export or
 clear wrote, since those write the clock first, but not a dot a merge wrote before any clock
 write: a merge never writes the clock.
 
