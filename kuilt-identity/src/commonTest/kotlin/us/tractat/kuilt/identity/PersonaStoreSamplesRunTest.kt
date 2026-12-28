@@ -114,4 +114,30 @@ class PersonaStoreSamplesRunTest {
             { assertEquals(emptyList(), handles) },
         )
     }
+
+    /** The sample keeps one persona and forgets the rest, one [PersonaStore.personas] leaves out included. */
+    @Test
+    fun withheldPersonasSampleRuns() = runTest {
+        val durable = InMemoryDurableStore()
+        val keys = InMemoryDeviceKeyStore()
+        val personas = PersonaStore.open(durable, keys, KeyScheme.P256)
+        val kept = personas.mint(Random(4560))
+        val shown = personas.mint(Random(4561))
+        val hidden = personas.mint(Random(4562))
+        keys.forgetPersonaKey(hidden.key.handle) // its key is lost, so the next launch leaves it out
+        val nextLaunch = PersonaStore.open(durable, keys, KeyScheme.P256)
+        val shownBefore = nextLaunch.personas().map { it.id }.toSet()
+        val clean = sampleWithheldPersonas(nextLaunch, keys, keep = setOf(kept.id))
+        val left = nextLaunch.personas().map { it.id }
+        val withheld = nextLaunch.withheldPersonas()
+        keys.forgetPersonaKey(kept.key.handle)
+        val afterLoss = sampleWithheldPersonas(nextLaunch, keys, keep = setOf(kept.id))
+        assertAll(
+            { assertEquals(setOf(kept.id, shown.id), shownBefore, "rig: one persona is hidden") },
+            { assertEquals(true, clean, "nothing else is left, and the kept persona's key is there") },
+            { assertEquals(listOf(kept.id), left) },
+            { assertEquals(emptyList(), withheld) },
+            { assertEquals(false, afterLoss, "a kept persona's key the key store lost") },
+        )
+    }
 }

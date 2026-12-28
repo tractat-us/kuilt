@@ -1445,6 +1445,7 @@ public final class us/tractat/kuilt/identity/PersonaStore {
 	public static synthetic fun forgetAll$default (Lus/tractat/kuilt/identity/PersonaStore;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun forgetPersonas (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun graph (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
+	public final fun keyHandles (Lus/tractat/kuilt/identity/PersonaId;)Ljava/util/List;
 	public final fun merge (Lus/tractat/kuilt/identity/PersonaId;Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun mint (Lkotlin/random/Random;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun mint$default (Lus/tractat/kuilt/identity/PersonaStore;Lkotlin/random/Random;Ljava/util/List;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
@@ -1466,6 +1467,7 @@ public final class us/tractat/kuilt/identity/PersonaStore {
 	public static synthetic fun revokeAsRecovery-CjZOU3Y$default (Lus/tractat/kuilt/identity/PersonaStore;Lus/tractat/kuilt/identity/PersonaId;Lus/tractat/kuilt/identity/StatementSigner;Ljava/lang/String;Ljava/util/Set;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public fun toString ()Ljava/lang/String;
 	public final fun tombstone (Lus/tractat/kuilt/identity/PersonaId;)Lus/tractat/kuilt/identity/PersonaGraph;
+	public final fun withheldPersonas ()Ljava/util/List;
 }
 
 public final class us/tractat/kuilt/identity/PersonaStore$Companion {
@@ -1797,5 +1799,19 @@ public final class us/tractat/kuilt/identity/WebAuthnSignature {
 	public fun hashCode ()I
 	public final fun toStatementSignature-gv087Q4 (Ljava/lang/String;)Lus/tractat/kuilt/identity/StatementSignature;
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/WithheldPersona {
+	public final fun getId ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getReason ()Lus/tractat/kuilt/identity/WithheldReason;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/WithheldReason : java/lang/Enum {
+	public static final field CurrentKeyNotRead Lus/tractat/kuilt/identity/WithheldReason;
+	public static final field ForgetUnfinished Lus/tractat/kuilt/identity/WithheldReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/identity/WithheldReason;
+	public static fun values ()[Lus/tractat/kuilt/identity/WithheldReason;
 }
 
