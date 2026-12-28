@@ -240,6 +240,17 @@ public class RoutedRaftTransport internal constructor(
     override val incoming: Flow<RaftEnvelope> = inbound.incoming
 
     /**
+     * What this server forwards. Raft sends again what is lost, except a forwarded proposal and its answer, and the
+     * caller behind those has a time limit of its own. A member that is far behind is sent much more than its share,
+     * and is also the one most likely to have stopped, so this must not wait for it.
+     *
+     * Above [relayJob], which can use it as soon as it is made.
+     */
+    private val forwards = HopOutboxes<NodeId>(HopOutboxes.WhenFull.DropOldest) { hop, frame ->
+        relayChannel.sendTo(PeerId(hop.value), frame)
+    }
+
+    /**
      * One-shot latch so a mis-wired multi-peer relay channel is warned at most once
      * (a per-frame warn would flood). Atomic so the warn fires exactly once even
      * under a multi-threaded dispatcher.
@@ -399,10 +410,9 @@ public class RoutedRaftTransport internal constructor(
         }
     }
 
-    /** Hand [relay] one hop onward to [hop], preserving its origin. Best-effort. */
+    /** Hand [relay] one hop onward to [hop], preserving its origin. Best-effort, and it does not wait for [hop]. */
     private suspend fun forward(hop: NodeId, relay: RaftRelay) {
-        runCatchingCancellable { relayChannel.sendTo(PeerId(hop.value), RaftRelay.encode(relay)) }
-            .onFailure { log.debug { "raft-relay: $selfId forward to $hop failed" } }
+        forwards.send(hop, RaftRelay.encode(relay))
     }
 
     /**

@@ -112,6 +112,12 @@ public class RoutedUnicastRouter internal constructor(
     private val localSpokes: MutableMap<PeerId, Seam> = mutableMapOf()
 
     /**
+     * What has come across the core for each local player. Nobody sends a lost frame again, so a full outbox makes the
+     * relay wait. Above [relayJob], which can use it as soon as it is made.
+     */
+    private val arrivals = HopOutboxes(HopOutboxes.WhenFull.Wait, deliver = ::deliverLocal)
+
+    /**
      * The relay: pull routing envelopes off the core seam and hand each one down to
      * the single local player it names. Sole collector of [coreSeam]'s `incoming`.
      */
@@ -120,7 +126,7 @@ public class RoutedUnicastRouter internal constructor(
             coreSeam.incoming.collect { swatch ->
                 val envelope = runCatchingCancellable { RoutingEnvelope.decode(swatch.toByteArray()) }.getOrNull()
                     ?: return@collect
-                deliverLocal(envelope.recipient, envelope.payload)
+                arrivals.send(envelope.recipient, envelope.payload)
             }
         }.onFailure { log.debug { "routed-unicast: $self relay ended: ${it.message}" } }
     }
