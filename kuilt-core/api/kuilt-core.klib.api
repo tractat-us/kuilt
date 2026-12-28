@@ -1249,6 +1249,9 @@ sealed class us.tractat.kuilt.core.fabric/LinkFeature // us.tractat.kuilt.core.f
 sealed class us.tractat.kuilt.core.fabric/OnOneLink : us.tractat.kuilt.core.fabric/LinkFeature // us.tractat.kuilt.core.fabric/OnOneLink|null[0]
 
 final object us.tractat.kuilt.core.fabric/Hello { // us.tractat.kuilt.core.fabric/Hello|null[0]
+    final const val MAX_BYTES // us.tractat.kuilt.core.fabric/Hello.MAX_BYTES|{}MAX_BYTES[0]
+        final fun <get-MAX_BYTES>(): kotlin/Int // us.tractat.kuilt.core.fabric/Hello.MAX_BYTES.<get-MAX_BYTES>|<get-MAX_BYTES>(){}[0]
+
     final fun decode(kotlin/ByteArray): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/Hello.decode|decode(kotlin.ByteArray){}[0]
     final fun encode(us.tractat.kuilt.core/PeerId): kotlin/ByteArray // us.tractat.kuilt.core.fabric/Hello.encode|encode(us.tractat.kuilt.core.PeerId){}[0]
 }

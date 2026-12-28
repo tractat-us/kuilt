@@ -74,7 +74,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorServerLoo
  *
  * **Set your own `maxFrameSize`.** Ktor sets none by default, and holds as much memory as a frame's header names. Until a client
  * has said its Hello, this loom lowers the session's limit to the largest Hello, so a longer frame is refused by its
- * header, with 1009. The limit you gave your own `install(WebSockets)` is back after that. It is also the only one for a
+ * header, with 1009. So a program that sends a larger frame right behind its Hello, and does not wait for the answer, can be
+ * refused too. No kuilt does that. The limit you gave your own `install(WebSockets)` is back after the Hello. It is also the only one for a
  * header that comes right behind the request, which Ktor can read before this loom has the session (#3145).
  *
  * **One weave is one client at a time.** It holds that client until the greeting is over, which is a round trip, and up to 10 s

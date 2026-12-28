@@ -1008,6 +1008,7 @@ public final class us/tractat/kuilt/core/fabric/HandshakingKt {
 
 public final class us/tractat/kuilt/core/fabric/Hello {
 	public static final field INSTANCE Lus/tractat/kuilt/core/fabric/Hello;
+	public static final field MAX_BYTES I
 	public final fun decode-5rZ9Wqc ([B)Ljava/lang/String;
 	public final fun encode-ngToHgY (Ljava/lang/String;)[B
 }
