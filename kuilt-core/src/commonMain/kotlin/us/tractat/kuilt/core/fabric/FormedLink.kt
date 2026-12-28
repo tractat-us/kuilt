@@ -36,7 +36,6 @@ import kotlin.time.TimeSource
  * @property window how much it takes in on one link before the far end has to wait.
  * @property stallBound how long a far end that takes nothing is waited for, once the link is formed.
  * @property greetingBound how long the whole greeting may take, this end's own [LinkAdmission] included.
- * @property time what the features on a link read the time from. A test under virtual time gives its own.
  */
 public class LinkSettings internal constructor(
     internal val offers: Set<LinkFeature>,
@@ -44,8 +43,11 @@ public class LinkSettings internal constructor(
     internal val window: LinkWindow = LinkWindow.DEFAULT,
     internal val stallBound: Duration = 10.seconds,
     public val greetingBound: Duration = 10.seconds,
-    internal val time: TimeSource = TimeSource.Monotonic,
 ) {
+    /** What the features on a link read the time from. A test under virtual time gives its own ([withTime]). */
+    internal var time: TimeSource = TimeSource.Monotonic
+        private set
+
     public constructor(greetingBound: Duration = 10.seconds) :
         this(offers = setOf(Paced), needs = emptySet(), greetingBound = greetingBound)
 
@@ -60,12 +62,16 @@ public class LinkSettings internal constructor(
      */
     @CoreInternalApi
     public fun without(feature: LinkFeature): LinkSettings =
-        LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound, time)
+        LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound).withTime(time)
 
     /** These settings with another limit on a far end that takes nothing. For a test over a real transport, which would wait out all 10 s. */
     @CoreInternalApi
     public fun withStallBound(stallBound: Duration): LinkSettings =
-        LinkSettings(offers, needs, window, stallBound, greetingBound, time)
+        LinkSettings(offers, needs, window, stallBound, greetingBound).withTime(time)
+
+    // No constructor parameter: that would show in the public API, as the constructor's defaults do.
+    internal fun withTime(time: TimeSource): LinkSettings =
+        LinkSettings(offers, needs, window, stallBound, greetingBound).also { it.time = time }
 }
 
 /** What the two ends said about one feature that is on. */

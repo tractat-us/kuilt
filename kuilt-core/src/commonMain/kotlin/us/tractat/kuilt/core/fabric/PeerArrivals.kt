@@ -151,7 +151,7 @@ internal class PeerArrivals<L : Any>(
     }
 
     private suspend fun awaitRoom(link: L) {
-        changes.first { lock.withLock { held < capacity || (!emptying && line.firstOrNull()?.link == link) || line.none { it.link == link } } }
+        changes.first { lock.withLock { held < capacity || (!emptying && line.firstOrNull()?.link == link) } }
     }
 
     /** Let whoever is first now have the app. MUST be called with [lock] held. */

@@ -431,7 +431,7 @@ internal suspend fun buildMesh(
         "orderingHoldCapacity must be positive (got $orderingHoldCapacity): a hold of zero depth " +
             "disables the mesh's send-order guarantee across a dedup swap rather than tuning it"
     }
-    val settings = LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = stallBound, time = time)
+    val settings = LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = stallBound).withTime(time)
     return MeshSeam(
         memory, dispatcher, random, policy, admission, latchTornWhenDrained,
         drainBound, orderingHoldCapacity, onDisplacement, settings,

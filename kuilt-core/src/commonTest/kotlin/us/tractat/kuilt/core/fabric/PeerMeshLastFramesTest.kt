@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -68,6 +69,21 @@ class PeerMeshLastFramesTest {
             // The app takes the 29th then, so there is room for the last.
             { assertEquals(28 * 50L, rig.tornAt) },
         )
+    }
+
+    /** With nothing left to read, nobody ever sees a live seam that has no peer. */
+    @Test
+    fun aPeerThatLeavesNothingBehindEndsTheSeamInOneStep(): TestResult = test {
+        val rig = rig()
+        rig.appReads()
+        rig.far.broadcast(byteArrayOf(1))
+        runCurrent()
+        val seen = mutableListOf<SeamState>()
+        // Unconfined, so that it runs inside each change.
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { rig.us.peers.collect { if (it.size == 1) seen += rig.us.state.value } }
+        rig.far.close()
+        runCurrent()
+        assertEquals(listOf<SeamState>(SeamState.Torn(CloseReason.RemoteRequested)), seen)
     }
 
     @Test
