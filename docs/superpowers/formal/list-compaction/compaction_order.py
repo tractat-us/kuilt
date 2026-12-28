@@ -9,11 +9,17 @@ The tree and its sort are those of Fugue.kt and Rga.kt. What a compacted element
   none     nothing is ever compacted. Must pass: it checks the search and the list itself.
   today    its parent. Its children move up to the nearest ancestor left, and keep their own side.
   side     its parent and side. Its children move up and take its side: what #4750 first suggested.
+  no ro    its parent and side, and it stays in the tree. Must fail: it shows that the right origin is needed.
   place    all that places it (parent, side, right origin). It stays in the tree and is not read.
 
 "barrier" allows a compaction only when every replica holds the insert, as the stable cut does. An insert the
 compactor has not heard of never stops it: that is what a peer's silence looks like. "anchors" keeps an
 element that a live insert names, as today. "place" is also searched without either, which allows more histories.
+
+Two more checks go past that. "right_origin" is one history, written by hand, that the search is too small to
+reach. "deliveries" sends each op by itself, in any order, and compares every list with the same ops when nothing
+is thrown away. Its replicas count a compacted id in their clock, which Fugue.applyCompact does not do today:
+"clock fix" off shows what that costs.
 
 Run it with no argument for the rules, or with --deep for larger scopes. It exits 1 on an answer that is not
 the expected one.
@@ -25,6 +31,7 @@ from functools import cmp_to_key, lru_cache
 
 HEAD = (0, 0)  # an id is (lamport, replica)
 L, R = 0, 1
+STAYS = ("place", "no ro")  # the rules that keep a compacted element in the tree
 
 
 class Fugue:
@@ -32,7 +39,7 @@ class Fugue:
 
     @staticmethod
     def leave(op, rule):
-        return {"today": (op[0], op[1]), "side": (op[0], op[1], op[2]), "place": op}[rule]
+        return {"today": (op[0], op[1]), "side": op[:3], "no ro": op[:3] + (None,), "place": op}[rule]
 
     @staticmethod
     def names(op):
@@ -44,7 +51,7 @@ class Fugue:
         """Every element in the tree, in reading order, and the tree itself."""
         ops = list(inserts)
         gone = {}
-        if rule == "place":
+        if rule in STAYS:
             ops += compacted
         else:
             gone = {c[0]: c for c in compacted}
@@ -160,7 +167,7 @@ class Rga:
     def order(inserts, compacted, rule):
         ops = list(inserts)
         gone = {}
-        if rule == "place":
+        if rule in STAYS:
             ops += compacted
         else:
             gone = dict(compacted)
@@ -297,6 +304,82 @@ def walks(kind, rule, barrier, anchors, replicas, limits, depth, count, seed):
     return failed, compactions
 
 
+def right_origin():
+    """Six inserts that need the right origin of a compacted element. Each rule's list before and after M goes."""
+
+    def ins(s, who, name, at):
+        order, kids = Fugue.order(s[0], s[2], "place")
+        seen = visible(Fugue, s, "place")
+        op = Fugue.mint((clock(s) + 1, who), seen[at - 1] if at else HEAD, order, kids)
+        names[op[0]] = name
+        return (s[0] | {op}, s[1], s[2]), op
+
+    names = {}
+    a, _ = ins(EMPTY, 1, "P", 0)
+    c, _ = ins(a, 3, "Z", 0)  # before P, by someone who has not seen L
+    a, _ = ins(a, 1, "L", 0)
+    b, _ = ins(a, 2, "N", 1)  # after L, by someone who does not see Z
+    a = merge(a, c)
+    a, m = ins(a, 1, "M", 1)  # after L, by someone who does
+    a, _ = ins(a, 1, "y", 2)  # after M
+    s = merge(a, b)
+    before = (s[0], frozenset({m[0]}), s[2])
+    read = lambda t, rule: "".join(names[i] for i in visible(Fugue, t, rule))
+    return {rule: (read(before, rule), read((s[0] - {m}, frozenset(), frozenset({Fugue.leave(m, rule)})), rule))
+            for rule in STAYS}
+
+
+def deliveries(kind, rule, causal, clock_fix, count, seed):
+    """Random histories in which each op travels by itself, in any order or in causal order, and any removed
+    element may be compacted. Returns how many read a list other than the one with nothing thrown away, how
+    many mint an op that names an id no older than its own, and how many ops named a compacted element."""
+    rnd = random.Random(seed)
+    differ = refused = named = 0
+    for _ in range(count):
+        ops, held, mints = [], [set() for _ in range(rnd.choice((3, 4)))], {}
+        wrong = younger = False
+
+        def state(h, whole=False):
+            ins = {ops[i][1] for i in h if ops[i][0] == "insert"}
+            rem = {ops[i][1] for i in h if ops[i][0] == "remove"}
+            left = {ops[i][1] for i in h if ops[i][0] == "compact"}
+            gone = {c[0] for c in left}
+            if whole:  # a compaction is read as the insert and its removal
+                return frozenset(ins | {mints[i] for i in gone}), frozenset(rem | gone), frozenset()
+            return frozenset(o for o in ins if o[0] not in gone), frozenset(rem - gone), frozenset(left)
+
+        for _ in range(60):
+            r = rnd.randrange(len(held))
+            h, dice = held[r], rnd.random()
+            s = state(h)
+            seen = visible(kind, s, rule)
+            new = None
+            if dice < 0.3 and len(mints) < 14:
+                at = rnd.randrange(len(seen) + 1)
+                i = (clock(s if clock_fix else (s[0], s[1], frozenset())) + 1, r + 1)
+                if i in mints:  # without the clock fix. The seq keeps such ids apart in the code
+                    continue
+                op = kind.mint(i, seen[at - 1] if at else HEAD, *kind.order(s[0], s[2], rule))
+                named += any(n in {c[0] for c in s[2]} for n in kind.names(op))
+                if any(n is not None and n[0] >= i[0] for n in kind.names(op)):
+                    younger = True
+                    break
+                mints[i], new = op, ("insert", op)
+            elif dice < 0.42 and seen:
+                new = ("remove", rnd.choice(seen))
+            elif dice < 0.55 and (can := sorted((o for o in s[0] if o[0] in s[1]), key=lambda o: o[0])):
+                new = ("compact", kind.leave(rnd.choice(can), rule))
+            elif missing := [i for i in range(len(ops)) if i not in h and (not causal or ops[i][2] <= h)]:
+                h.add(rnd.choice(missing))
+            if new:
+                ops.append(new + (frozenset(h),))
+                h.add(len(ops) - 1)
+            wrong |= visible(kind, state(h), rule) != visible(kind, state(h, whole=True), "none")
+        differ += wrong
+        refused += younger
+    return differ, refused, named
+
+
 def deep():
     """The proposed rule in larger scopes: about a minute and a half on one core."""
     ok = True
@@ -311,11 +394,12 @@ def deep():
 def main():
     if "--deep" in sys.argv:
         return deep()
-    scale = 7
+    depth = 7
     rows = [  # kind, rule, barrier, anchors, must pass
         (Fugue, "none", True, True, True),
         (Fugue, "today", True, True, False),
         (Fugue, "side", True, True, False),
+        (Fugue, "no ro", False, False, False),
         (Fugue, "place", True, True, True),
         (Fugue, "place", False, False, True),
         (Rga, "none", True, True, True),
@@ -325,7 +409,7 @@ def main():
     ok = True
     for kind, rule, barrier, anchors, must in rows:
         t = time.time()
-        worlds, path, before, after = exhaustive(kind, rule, barrier, anchors, 2, (4, 2), scale)
+        worlds, path, before, after = exhaustive(kind, rule, barrier, anchors, 2, (4, 2), depth)
         failed, compactions = walks(kind, rule, barrier, anchors, 3, (9, 5), 30, 1500, 1)
         passed = path is None and failed == 0
         ok &= passed == must
@@ -337,6 +421,28 @@ def main():
             for step in path:
                 print("        ", *step)
             print("         read", before, "then", after)
+
+    lists = right_origin()
+    good = lists == {"place": ("LNyZP", "LNyZP"), "no ro": ("LNyZP", "LyNZP")}
+    ok &= good
+    print(f"right origin, before and after: {lists}; {'as expected' if good else 'NOT AS EXPECTED'}")
+
+    for kind, rule, causal, fix, must in (
+        (Fugue, "today", True, True, False),
+        (Fugue, "no ro", False, True, False),
+        (Fugue, "place", True, True, True),
+        (Fugue, "place", False, True, True),
+        (Fugue, "place", False, False, False),
+        (Rga, "today", True, True, False),
+        (Rga, "place", True, True, True),
+        (Rga, "place", False, True, True),
+    ):
+        differ, refused, named = deliveries(kind, rule, causal, fix, 1000, 1)
+        good = (differ + refused == 0) == must
+        ok &= good
+        print(f"{kind.__name__:5} {rule:5} op by op, {'causal' if causal else 'any'} order, clock fix={fix!s:5} "
+              f"{differ} of 1000 read another list; {refused} name an id that is not older; "
+              f"{named} inserts name a compacted element; {'as expected' if good else 'NOT AS EXPECTED'}", flush=True)
     return 0 if ok else 1
 
 
