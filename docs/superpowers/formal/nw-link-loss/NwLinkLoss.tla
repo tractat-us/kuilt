@@ -58,7 +58,7 @@ CONSTANTS
   Queue,        \* "link": NwOutbox, a queue for each link | "peer": #4572 step 5, one queue and one writer for the peer
   CloseWaits,   \* "peer": a link whose goodbyes are both through is closed once b has read all of a's. FALSE: at once
   Leftover,     \* "peer": what had arrived on a link when b let it go. "none": it is thrown away
-                \* | "cut": still delivered, for a replaced link | "all": and for the live link too
+                \* | "cut": still delivered, for a replaced link | "live": the same, for the live link, with which a leaves b's peers
   Watch         \* a loss tag, for NeverLostAs
 Peers == {"a", "b"}
 Msgs == 1..M
@@ -207,8 +207,8 @@ Remove(p, l, cut) ==
           /\ awaiting' = aw2 /\ held' = KeepH(aw2) /\ got' = got \o FlushH(aw2) /\ seen' = [seen EXCEPT ![l] = 0]
           \* Leftover: the first n of the whole frames on the wire had arrived, and are still to be delivered
           /\ LET whole == SelectSeq(wire[l], LAMBDA x : x[2] = 2) IN
-             \E n \in (IF Leftover = "all" \/ (Leftover = "cut" /\ ~evict) THEN 0..Len(whole) ELSE {0}) :
-               /\ tail' = tail \o SubSeq(whole, 1, n)
+             \E n \in (IF Leftover = (IF evict THEN "live" ELSE "cut") THEN 0..Len(whole) ELSE {0}) :
+               /\ tail' = tail \o [i \in 1..n |-> <<l, whole[i][1]>>]
                /\ excuse' = [m \in Msgs |-> excuse[m] \cup
                                (IF \E i \in DOMAIN whole : i > n /\ whole[i][1] = m THEN Adm(cut) ELSE {})]
           /\ UNCHANGED <<outbox, pq, hl, after>>
@@ -526,9 +526,15 @@ ReadData(l) ==
         ELSE IF MustWait(l, awaiting) THEN held' = Append(held, <<l, m>>) /\ UNCHANGED <<got, excuse>>
         ELSE got' = Append(got, m) /\ UNCHANGED <<held, excuse>>
   /\ UNCHANGED <<pv, alive, cutBy, ov, conns, win, drn, gen, awaiting, outbox, fgt, sc>>
-ReadTail ==  \* what had arrived on a link that b has let go. Nothing waits for it any more, and it waits for nothing
-  /\ tail # <<>> /\ got' = Append(got, Head(tail)[1]) /\ tail' = Rest(tail)
-  /\ UNCHANGED <<pq, hl, after, alive, cutBy, ov, conns, win, drn, gen, awaiting, held, seen, partial, wire, outbox, excuse, fgt, sc>>
+ReadTail ==  \* what had arrived on a link that b has let go. It waits for older links, as before. No link waits for it.
+  \E i \in DOMAIN tail :
+    LET l == tail[i][1]
+        m == tail[i][2] IN
+    /\ \A j \in 1..(i - 1) : tail[j][1] # l
+    /\ tail' = SubSeq(tail, 1, i - 1) \o SubSeq(tail, i + 1, Len(tail))
+    /\ IF MustWait(l, awaiting) THEN held' = Append(held, <<l, m>>) /\ UNCHANGED got
+       ELSE got' = Append(got, m) /\ UNCHANGED held
+    /\ UNCHANGED <<pq, hl, after, alive, cutBy, ov, conns, win, drn, gen, awaiting, seen, partial, wire, outbox, excuse, fgt, sc>>
 Unhold ==  \* numbered: the next number is here, or no link might still bring the gap, or the timer ran out
   /\ Num /\ held # <<>>
   /\ MinHeld = Hw + 1 \/ GapBound \/ ~\E x \in conns["b"] : Might(x, MinHeld)
@@ -617,7 +623,7 @@ Pending(m) ==  \* still on its way somewhere
   \/ \E l \in Links : (\E i \in DOMAIN queue[l] : queue[l][i] = m) \/ started[l] = m
   \/ \E l \in conns["b"] : \E i \in DOMAIN wire[l] : wire[l][i] = <<m, 2>>
   \/ \E i \in DOMAIN held : held[i][2] = m
-  \/ m \in Range(pq) \/ \E i \in DOMAIN tail : tail[i][1] = m
+  \/ m \in Range(pq) \/ \E i \in DOMAIN tail : tail[i][2] = m
 Lost(m) == m < next /\ ~Got(m) /\ ~Pending(m)
 NothingLost == \A m \in Msgs : Lost(m) => excuse[m] # {}       \* no loss but those nw-send.md admits
 \* "peer": nothing follows a goodbye on a link, and a frame from before a let the peer go is never sent on after it.
