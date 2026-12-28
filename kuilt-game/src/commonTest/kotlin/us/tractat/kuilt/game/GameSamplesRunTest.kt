@@ -59,6 +59,9 @@ class GameSamplesRunTest {
     fun turnSequencerHolds(): TestResult = sampleTurnSequencer()
 
     @Test
+    fun restoreFromLogHolds(): TestResult = sampleRestoreFromLog()
+
+    @Test
     fun speculativeSequencerHolds(): TestResult = sampleSpeculativeSequencer()
 
     @Test

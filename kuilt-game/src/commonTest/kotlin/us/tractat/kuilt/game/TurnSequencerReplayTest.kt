@@ -83,6 +83,20 @@ class TurnSequencerReplayTest {
         assertEquals(listOf(10, 20, 30), seen.await().actions())
     }
 
+    /** What a restarted host does: a new process, the same storage, and an empty game to rebuild. */
+    @Test
+    fun aRestartedNodeReplaysTheTurnsFromItsLog() = raftSimTest(n = 1) { sim ->
+        val before = sim.awaitGame()
+        val proposed = listOf(10, 20, 30).map { before.propose(it) }
+        val id = sim.nodes.keys.single()
+        sim.crash(id)
+        sim.restart(id)
+
+        val replayed = TurnSequencer(sim.nodes.getValue(id), Int.serializer()).eventsFrom(1L).arrivals(3)
+
+        assertEquals(proposed.map { TurnEvent.Committed(it) }, replayed)
+    }
+
     @Test
     fun belowTheCompactionFloorAResetComesBeforeTheTurnsAboveIt() = raftSimTest(n = 1) { sim ->
         val game = sim.awaitGame()

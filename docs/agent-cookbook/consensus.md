@@ -89,6 +89,36 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
 }
 ```
 
+### Rebuilding a game from the log
+
+**Intent:** a restarted or replaced host starts with an empty game and must catch up on the moves already agreed, then follow the new ones.
+**Primitive:** `TurnSequencer.eventsFrom(fromIndex)`. It replays the committed log from `fromIndex`, then carries on live, with no gap and no duplicate where the two meet. `events` delivers only what commits after you collect it, so don't pair it with a replay of your own.
+
+If the log below `fromIndex` has been compacted into a snapshot, the first event is `TurnEvent.Reset`: load that snapshot, then apply the turns that follow. To resume a game already applied up to index `i`, pass `i + 1`.
+
+<!-- verbatim from kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt#sampleRestoreFromLog -->
+```kotlin
+internal fun sampleRestoreFromLog() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    val node = FakeRaftNode()
+    node.setRole(RaftRole.Leader)
+    val game = TurnSequencer(node, Int.serializer())
+    listOf(5, 7, 1).forEach { game.propose(it) }
+
+    val scores = mutableListOf<Int>()
+    game.eventsFrom(1L).take(3).collect { event ->
+        when (event) {
+            is TurnEvent.Committed -> scores += event.indexed.action
+            // The log below the snapshot is gone: start again from the snapshot, then carry on.
+            is TurnEvent.Reset -> {
+                scores.clear()
+                scores += event.snapshot.state.map { it.toInt() }
+            }
+        }
+    }
+    assertEquals(listOf(5, 7, 1), scores)
+}
+```
+
 ## When one of the peers is a server
 
 Sometimes the peers are not symmetric. A handful of machines hold the authoritative record
