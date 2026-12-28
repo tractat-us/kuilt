@@ -5,12 +5,18 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.crdt.BoundedCounter
 import us.tractat.kuilt.crdt.Patch
+import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.quilter.VersionRoom.Companion.DISAGREE
@@ -18,11 +24,13 @@ import us.tractat.kuilt.quilter.VersionRoom.Companion.NEVER_STOPS
 import us.tractat.kuilt.quilter.VersionRoom.Companion.STATES_GO_ROUND
 import us.tractat.kuilt.quilter.VersionRoom.Companion.UNACKED
 import us.tractat.kuilt.quilter.VersionRoom.Companion.WHOLE_STATES
+import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -345,6 +353,40 @@ class OlderMemberTest {
         )
     }
 
+    // ---- the transfer coordinator's one message follows the same table ----
+
+    @Test
+    fun aTransferRequestWithAFieldNobodyKnowsIsStillAnswered() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val self = PeerId("holder")
+        val asker = PeerId("asker")
+        val request = Cbor.encodeToByteArray(
+            BoundedCounterCoordMessage.serializer(),
+            BoundedCounterCoordMessage.TransferRequest(ReplicaId(asker.value), 5L),
+        )
+        suspend fun transfersAfter(frame: ByteArray): Int {
+            val seam = FakeSeam(self, setOf(self, asker))
+            var transfers = 0
+            BoundedCounterTransferCoordinator(
+                coordSeam = seam,
+                state = MutableStateFlow(BoundedCounter.init(mapOf(ReplicaId(self.value) to 100L))),
+                self = ReplicaId(self.value),
+                applyTransfer = { transfers++ },
+                scope = backgroundScope,
+            )
+            testScheduler.runCurrent()
+            seam.deliver(asker, frame)
+            testScheduler.runCurrent()
+            return transfers
+        }
+
+        val transfers = listOf(request, withUnknownField(request), unknownKind("offer")).map { transfersAfter(it) }
+
+        assertAll(
+            { assertFailsWith<SerializationException>("rig: a strict codec refuses it") { Cbor.decodeFromByteArray(BoundedCounterCoordMessage.serializer(), withUnknownField(request)) } },
+            { assertEquals(listOf(1, 1, 0), transfers, "as sent, grown, and of an unknown kind") },
+        )
+    }
+
     // ---- when two members can never agree ----
 
     /**
@@ -384,7 +426,7 @@ class OlderMemberTest {
     private fun grownState(message: QuiltMessage) = message.withState(change = ::stateWithUnknownField, needs = { 0 })
 
     private fun readsStrictly(frame: ByteArray): Boolean =
-        runCatching { Cbor.decodeFromByteArray(QuiltMessage.serializer(), frame) }.isSuccess
+        runCatchingCancellable { Cbor.decodeFromByteArray(QuiltMessage.serializer(), frame) }.isSuccess
 
     private fun kindOf(frame: ByteArray): String = frame.decodeToString(2, 2 + (frame[1] - 0x60))
 

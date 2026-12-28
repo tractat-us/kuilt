@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -18,7 +19,9 @@ import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -36,7 +39,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Convenience [Quilter] factory + [Quilter.mutate]:
- * pass the value serializer directly; the message serializer is derived internally.
+ * pass the serializer of the state.
  * Replica id defaults to `ReplicaId(seam.selfId.value)`.
  */
 @Suppress("unused")
@@ -110,6 +113,45 @@ internal fun sampleQuilterMutateOrSkip() = runTest(
     assertEquals(true, claim("north", "alice", 1L), "the seat was free — published")
     assertEquals(false, claim("north", "bob", 2L), "already taken — nothing published, no frame sent")
     assertEquals("alice", seats.state.value["north"])
+}
+
+// ── A peer on a newer build ──────────────────────────────────────────────────
+
+/**
+ * [Quilter.peersAhead]: tell the user to update when somebody in the room runs a kuilt too new for
+ * this one to follow.
+ *
+ * The newer peer is made up here: it sends a state that says it needs a newer reader. Nothing of it
+ * is applied, and local writes go on.
+ */
+@Suppress("unused")
+internal fun sampleQuilterPeersAhead() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    val me = PeerId("alice")
+    val newerPeer = PeerId("bob")
+    val seam = FakeSeam(selfId = me, initialPeers = setOf(me, newerPeer))
+    val tally = Quilter(
+        seam, PNCounter.ZERO, PNCounter.serializer(), backgroundScope,
+        config = QuilterConfig(expectVirtualTime = true),
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
+    )
+
+    val notices = mutableListOf<String>()
+    backgroundScope.launch {
+        tally.peersAhead.collect { ahead ->
+            if (ahead.isNotEmpty()) notices += "Update this app to see what ${ahead.size} player(s) add"
+        }
+    }
+
+    val fromANewerBuild = QuiltMessage.FullState(ReplicaId(newerPeer.value), state = byteArrayOf(), needs = Int.MAX_VALUE)
+    seam.deliver(newerPeer, Cbor.encodeToByteArray(QuiltMessage.serializer(), fromANewerBuild))
+    kotlinx.coroutines.delay(1)
+
+    assertEquals(setOf(newerPeer), tally.peersAhead.value)
+    assertEquals(listOf("Update this app to see what 1 player(s) add"), notices)
 }
 
 // ── Quilter teardown ──────────────────────────────────────────────────────────
