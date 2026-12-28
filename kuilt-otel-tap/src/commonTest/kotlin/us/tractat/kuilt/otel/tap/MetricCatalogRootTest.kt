@@ -5,6 +5,7 @@ package us.tractat.kuilt.otel.tap
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
@@ -71,8 +72,8 @@ class MetricCatalogRootTest {
         seam.addPeer(PeerId("peer"))
         testScheduler.runCurrent()
         return seam.directed
-            .map { (_, frame) -> TapCbor.decodeFromByteArray(QuiltMessage.serializer(serializer), frame) }
-            .filterIsInstance<QuiltMessage.RootDigest<MetricCatalog>>()
+            .map { (_, frame) -> Cbor.decodeFromByteArray(QuiltMessage.serializer(), frame) }
+            .filterIsInstance<QuiltMessage.VectorDigest>()
             .single()
             .root
     }

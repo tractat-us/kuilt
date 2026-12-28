@@ -37,7 +37,6 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.BoundedCounterTransferConfig
 import us.tractat.kuilt.quilter.BoundedCounterTransferCoordinator
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import kotlin.random.Random
@@ -176,7 +175,7 @@ private fun bcQuilter(
         replica = self,
         seam = mux.channel(0x00),
         initial = initial,
-        messageSerializer = QuiltMessage.serializer(BoundedCounter.serializer()),
+        stateSerializer = BoundedCounter.serializer(),
         scope = scope,
         config = QUILTER_TEST_CFG,
         clock = clock,

@@ -1548,8 +1548,7 @@ public class Rga<V> private constructor(
          *
          * Usage:
          * ```kotlin
-         * val msgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
-         * val replicator = Quilter(..., messageSerializer = msgSer)
+         * val replicator = Quilter(..., stateSerializer = Rga.wireSerializer(serializer<String>()))
          * ```
          *
          * @param vSerializer the [kotlinx.serialization.KSerializer] for element type [V].

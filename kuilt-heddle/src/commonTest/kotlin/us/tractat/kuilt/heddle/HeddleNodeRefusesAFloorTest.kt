@@ -75,20 +75,18 @@ class HeddleNodeRefusesAFloorTest {
         advanceTimeBy(200L)
         runCurrent()
 
-        val messages = QuiltMessage.serializer(EntitlementLedger.serializer())
-        suspend fun send(bytes: ByteArray) {
-            ledgerChannel.sendTo(seam.selfId, bytes)
+        suspend fun send(message: QuiltMessage) {
+            ledgerChannel.sendTo(seam.selfId, Cbor.encodeToByteArray(QuiltMessage.serializer(), message))
             advanceTimeBy(200L)
             runCurrent()
         }
-        val fullState = Cbor.encodeToByteArray(messages, QuiltMessage.FullState(rogue, gauged))
-        val delta = Cbor.encodeToByteArray(messages, QuiltMessage.Delta(rogue, 1L, gauged))
+        val ledger = Cbor.encodeToByteArray(EntitlementLedger.serializer(), gauged)
         val before = node.ledger.value
-        send(withLegacyFloor(fullState))
-        send(withLegacyFloor(delta))
+        send(QuiltMessage.FullState(rogue, withLegacyFloor(ledger)))
+        send(QuiltMessage.Delta(rogue, 1L, withLegacyFloor(ledger)))
         val afterFloors = node.ledger.value
         // The same delta with no floor, at the same sequence number: a dropped frame never advanced it.
-        send(delta)
+        send(QuiltMessage.Delta(rogue, 1L, ledger))
 
         assertAll(
             { assertNull(before.gauge(edge), "the rig: the node holds no gauge on the edge") },
