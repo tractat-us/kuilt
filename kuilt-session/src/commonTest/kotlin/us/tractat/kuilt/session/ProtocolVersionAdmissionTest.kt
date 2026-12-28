@@ -211,6 +211,34 @@ class ProtocolVersionAdmissionTest {
             .first()
 
     /**
+     * A joiner written by hand, whose author names no version, is admitted (#2117): the constructor
+     * for a Hello to send stamps [ProtocolVersion.CURRENT]. A host that refused it would leave the
+     * roster empty and the wait below would time out.
+     */
+    @Test
+    fun `a hand-built hello that names no version is admitted`() =
+        runTest {
+            val loom = InMemoryLoom()
+            val host = factory(loom, backgroundScope).host(Pattern("HostA"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val joiner = loom.join(InMemoryTag("Bob"))
+            val hello = AdmitMessage.Hello(
+                displayName = "Bob",
+                sessionId = "session-bob",
+                key = TEST_KEY_A,
+                joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE),
+            )
+
+            val admitted = withTimeoutOrNull(5.seconds) {
+                joiner.helloAndProve(hello)
+                host.roster.first { it.isNotEmpty() }
+            }
+
+            assertEquals(listOf("Bob"), admitted?.map { it.identity.displayName }, "the host admits it")
+            joiner.close()
+            host.leave()
+        }
+
+    /**
      * The happy path: a joiner on the current protocol version — the normal `join()` path, which now
      * stamps [ProtocolVersion.CURRENT] into its `Hello` — completes the handshake normally.
      */
