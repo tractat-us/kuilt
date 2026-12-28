@@ -30,7 +30,8 @@ These are the accepted design's. None has an enforcer yet: each names the one it
 1. **A peer whose end keeps taking frames is never let go for being slow.** Enforcer: the conformance test
    `aMemberThatReadsSlowlyIsKept`, and the model.
 2. **A peer that has stopped is let go within `stallBound` of the first frame it does not take.** Enforcer:
-   `aMemberThatStopsReading`, which exists, and the model.
+   `aMemberThatStopsReading`, which exists, and the model. One exception: on a link that is told about its path,
+   the clock stands while the path is out, and one outage ends the link after its own limit, 30 s.
 3. **Nobody else waits longer than that for it.** Enforcer: the same test.
 4. **The loop that reads a link never waits for the app.** So a report is never stuck behind data that
    nobody takes. Enforcer: a type, `PacedConnection`, which owns the loop.

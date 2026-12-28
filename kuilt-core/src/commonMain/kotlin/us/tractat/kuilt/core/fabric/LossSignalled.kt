@@ -9,7 +9,7 @@ package us.tractat.kuilt.core.fabric
  * then ends at once, with [us.tractat.kuilt.core.CloseReason.Error], and cuts the link with [Connection.abort].
  *
  * A seam of two and a mesh both hear it. In a mesh it costs that one link. It is read off the connection that a fabric
- * brings, and `withPrincipal` passes it on. A wrapper of your own has to do that too.
+ * brings, and `withPrincipal` passes it on. A wrapper of your own has to do that too. [handshaking] does not pass it on.
  */
 public interface LossSignalled {
     /** Suspends until the link is lost, and returns why. It may wait for ever, and is cancelled when the seam ends. */
