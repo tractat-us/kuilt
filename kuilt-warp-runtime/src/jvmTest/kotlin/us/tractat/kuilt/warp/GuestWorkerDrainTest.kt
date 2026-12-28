@@ -5,9 +5,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
-import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -15,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertSame
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -34,17 +33,18 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A guest that ignores its interrupt is the definition of something you cannot wait for, so
  * testing it with real time is how you get a flake instead of a proof. [GuestExecutor] is the seam
- * that removes the clock: a fake worker either answers a queued task immediately or never answers
- * at all, and the drain has to tell those two apart. No thread, no `delay`, no `Thread.sleep`.
+ * that removes the clock: a fake guest answers at once, stops when interrupted, or never leaves the
+ * worker, and the drain has to tell the last two apart. No thread, no `delay`, no `Thread.sleep`.
  *
- * The bounded wait itself is observable rather than inferred — [FakeGuestExecutor.waits] records
- * the millisecond budget every `Future.get` was asked for, so the tests pin that the barrier got
- * its own grace and not a share of the caller's budget.
+ * The bounded waits are observable rather than inferred — [FakeGuestExecutor.waits] records each one
+ * with its limit, so the tests pin that the drain got its own grace and not a share of the caller's
+ * budget. What a task sees of others in the queue is in [GuestWorkerQueueTest].
  */
 class GuestWorkerDrainTest {
 
     private val grace = 250.milliseconds
     private val budget = 200.milliseconds
+    private val queueLimit = 10.seconds
 
     /**
      * The reason the drain has to be *bounded*: a guest that never honours its interrupt would
@@ -55,9 +55,9 @@ class GuestWorkerDrainTest {
     @Test
     fun aWorkerThatNeverAnswersIsDiscardedSoTheNextOpStartsFree() {
         val spawned = mutableListOf<FakeGuestExecutor>()
-        // Worker 0 never answers anything: the runaway ignores its interrupt. Worker 1 is healthy.
-        val worker = GuestWorker(drainGrace = grace) {
-            FakeGuestExecutor(hangsOnSubmit = { spawned.size == 1 }).also { spawned += it }
+        // On worker 0 the runaway ignores its interrupt. Worker 1 is healthy.
+        val worker = GuestWorker(drainGrace = grace, queueLimit = queueLimit) {
+            FakeGuestExecutor(if (spawned.isEmpty()) Guest.IGNORES_INTERRUPT else Guest.ANSWERS).also { spawned += it }
         }
 
         assertFailsWith<TimeoutException> { worker.run(budget, Callable { ByteArray(0) }) }
@@ -66,8 +66,8 @@ class GuestWorkerDrainTest {
         assertAll(
             { assertEquals(2, spawned.size, "the poisoned worker was discarded and a fresh one spawned") },
             { assertEquals(1, spawned[0].shutdowns, "the poisoned worker was shut down, not leaked") },
-            { assertEquals(2, spawned[0].submits, "the runaway task, then the drain barrier behind it") },
-            { assertEquals(listOf(200L, 250L), spawned[0].waits, "the barrier got its own bounded grace") },
+            { assertEquals(1, spawned[0].submits, "only the runaway went to the poisoned worker") },
+            { assertEquals(stopped, spawned[0].waits, "the drain got its own bounded grace") },
             { assertContentEquals(byteArrayOf(7), next, "the next op ran, on the fresh worker") },
             { assertEquals(1, spawned[1].submits, "the next op went to the fresh worker") },
         )
@@ -75,16 +75,15 @@ class GuestWorkerDrainTest {
 
     /**
      * The complementary arm, and the reason the drain is a *grace* rather than an unconditional
-     * discard: a conforming worker honours its interrupt promptly, answers the barrier well inside
-     * the grace, and must then be **kept**. A drain that threw the worker away every time would
+     * discard: a conforming guest honours its interrupt promptly and leaves the worker well inside
+     * the grace, and the worker must then be **kept**. A drain that threw the worker away every time would
      * pass the arm above and fail here.
      */
     @Test
     fun aWorkerThatAnswersWithinTheGraceIsKeptRatherThanThrownAway() {
         val spawned = mutableListOf<FakeGuestExecutor>()
-        // The runaway (submit #1) hangs; the worker then frees itself and answers the barrier.
-        val worker = GuestWorker(drainGrace = grace) {
-            FakeGuestExecutor(hangsOnSubmit = { it == 1 }).also { spawned += it }
+        val worker = GuestWorker(drainGrace = grace, queueLimit = queueLimit) {
+            FakeGuestExecutor(Guest.STOPS_WHEN_INTERRUPTED, Guest.ANSWERS).also { spawned += it }
         }
 
         assertFailsWith<TimeoutException> { worker.run(budget, Callable { ByteArray(0) }) }
@@ -93,22 +92,21 @@ class GuestWorkerDrainTest {
         assertAll(
             { assertEquals(1, spawned.size, "a worker that drained was not respawned") },
             { assertEquals(0, spawned[0].shutdowns, "and was not shut down") },
-            { assertEquals(3, spawned[0].submits, "runaway, barrier, then the next op on the same worker") },
-            { assertEquals(listOf(200L, 250L, 200L), spawned[0].waits, "the barrier's wait was the grace") },
+            { assertEquals(2, spawned[0].submits, "the runaway, then the next op on the same worker") },
+            { assertEquals(stopped + answered, spawned[0].waits, "the drain's wait was the grace") },
             { assertContentEquals(byteArrayOf(7), next, "the next op ran on the drained worker") },
         )
     }
 
     /**
-     * The drain is timeout-only. An ordinary completion must not submit a barrier, must not wait
-     * out a grace, and must not churn the worker — otherwise every healthy invocation would pay
+     * The drain is timeout-only. An ordinary completion must not wait out a grace, and must not churn the worker — otherwise every healthy invocation would pay
      * for the runaway case.
      */
     @Test
     fun anOrdinaryCompletionNeitherDrainsNorRespawns() {
         val spawned = mutableListOf<FakeGuestExecutor>()
-        val worker = GuestWorker(drainGrace = grace) {
-            FakeGuestExecutor(hangsOnSubmit = { false }).also { spawned += it }
+        val worker = GuestWorker(drainGrace = grace, queueLimit = queueLimit) {
+            FakeGuestExecutor(Guest.ANSWERS).also { spawned += it }
         }
 
         val first = worker.run(budget, Callable { byteArrayOf(1) })
@@ -118,8 +116,8 @@ class GuestWorkerDrainTest {
             { assertContentEquals(byteArrayOf(1), first) },
             { assertContentEquals(byteArrayOf(2), second) },
             { assertEquals(1, spawned.size, "one worker served both") },
-            { assertEquals(2, spawned[0].submits, "two tasks, no barrier") },
-            { assertEquals(listOf(200L, 200L), spawned[0].waits, "no grace was ever waited out") },
+            { assertEquals(2, spawned[0].submits) },
+            { assertEquals(answered + answered, spawned[0].waits, "no grace was ever waited out") },
         )
     }
 
@@ -127,8 +125,8 @@ class GuestWorkerDrainTest {
     @Test
     fun closeShutsDownTheWorkerThatIsLiveAtTheTime() {
         val spawned = mutableListOf<FakeGuestExecutor>()
-        val worker = GuestWorker(drainGrace = grace) {
-            FakeGuestExecutor(hangsOnSubmit = { spawned.size == 1 }).also { spawned += it }
+        val worker = GuestWorker(drainGrace = grace, queueLimit = queueLimit) {
+            FakeGuestExecutor(if (spawned.isEmpty()) Guest.IGNORES_INTERRUPT else Guest.ANSWERS).also { spawned += it }
         }
 
         assertFailsWith<TimeoutException> { worker.run(budget, Callable { ByteArray(0) }) }
@@ -151,7 +149,7 @@ class GuestWorkerDrainTest {
     @Test
     fun closeRefusesATaskThatIsStillQueued() {
         val bothQueued = CountDownLatch(2)
-        val worker = GuestWorker(drainGrace = grace) {
+        val worker = GuestWorker(drainGrace = grace, queueLimit = queueLimit) {
             val real = realGuestExecutor()
             object : GuestExecutor by real {
                 override fun submit(task: Callable<ByteArray>) = real.submit(task).also { bothQueued.countDown() }
@@ -187,17 +185,18 @@ class GuestWorkerDrainTest {
      */
     @Test
     fun aTimeoutIsStillATimeoutIfTheWorkerClosesDuringTheDrain() {
-        val executor = object : GuestExecutor {
-            var submits = 0
-            override fun submit(task: Callable<ByteArray>): Future<ByteArray> =
-                if (submits++ == 0) UnansweredFuture(mutableListOf()) else throw RejectedExecutionException("closed")
-
-            override fun shutdownNow() = Unit
+        val spawned = mutableListOf<FakeGuestExecutor>()
+        lateinit var worker: GuestWorker
+        worker = GuestWorker(drainGrace = grace, queueLimit = queueLimit) {
+            FakeGuestExecutor(Guest.IGNORES_INTERRUPT, onDrain = { worker.close() }).also { spawned += it }
         }
-        val worker = GuestWorker(drainGrace = grace) { executor }
 
         assertFailsWith<TimeoutException> { worker.run(budget) { ByteArray(0) } }
-        assertEquals(2, executor.submits, "the task, then the barrier the closed worker refused")
+
+        assertAll(
+            { assertEquals(1, spawned.size, "a closed runner spawns no new worker") },
+            { assertEquals(1, spawned[0].shutdowns, "the close, and no discard after it") },
+        )
     }
 
     /**
@@ -207,7 +206,7 @@ class GuestWorkerDrainTest {
      */
     @Test
     fun aFailingGuestTaskSurfacesUnwrapped() {
-        val worker = GuestWorker(drainGrace = grace) { FakeGuestExecutor(hangsOnSubmit = { false }) }
+        val worker = GuestWorker(drainGrace = grace, queueLimit = queueLimit) { FakeGuestExecutor(Guest.ANSWERS) }
 
         val boom = IllegalStateException("guest blew up")
         val thrown = assertFailsWith<IllegalStateException> {
@@ -216,19 +215,29 @@ class GuestWorkerDrainTest {
 
         assertSame(boom, thrown, "the original exception, not an ExecutionException wrapper")
     }
+
+    /** The waits behind a guest that answers. */
+    private val answered = listOf("start" to queueLimit, "result" to budget)
+
+    /** The waits behind a guest that uses up its budget. */
+    private val stopped = answered + ("end" to grace)
 }
 
-/**
- * A [GuestExecutor] whose worker either answers a queued task immediately or never answers it —
- * the two states [GuestWorker]'s drain has to tell apart. Entirely synchronous: no thread is
- * started and no wall-clock time passes, so a "never answers" future simply reports the timeout it
- * was asked to wait for.
- *
- * @param hangsOnSubmit Given the 1-based submit count, whether that task goes unanswered.
- */
-private class FakeGuestExecutor(private val hangsOnSubmit: (Int) -> Boolean) : GuestExecutor {
+/** What a [FakeGuestExecutor] has a task do. */
+private enum class Guest { ANSWERS, STOPS_WHEN_INTERRUPTED, IGNORES_INTERRUPT }
 
-    /** How many tasks were queued — a drain barrier is one of them. */
+/**
+ * A [GuestExecutor] with no thread and no clock: a wait that would run out reports so at once.
+ *
+ * @param guests What each task does, in the order they are submitted. The last one repeats.
+ * @param onDrain Runs when [GuestWorker] starts to wait for an interrupted task to end.
+ */
+private class FakeGuestExecutor(
+    private vararg val guests: Guest,
+    private val onDrain: () -> Unit = {},
+) : GuestExecutor {
+
+    /** How many tasks were queued. */
     var submits: Int = 0
         private set
 
@@ -236,46 +245,44 @@ private class FakeGuestExecutor(private val hangsOnSubmit: (Int) -> Boolean) : G
     var shutdowns: Int = 0
         private set
 
-    /** Every millisecond budget a `Future.get` was asked to wait, in order. */
-    val waits: MutableList<Long> = mutableListOf()
+    /** What each bounded wait was for, and its limit, in order. */
+    val waits: MutableList<Pair<String, Duration>> = mutableListOf()
 
-    override fun submit(task: Callable<ByteArray>): Future<ByteArray> {
-        submits++
-        return if (hangsOnSubmit(submits)) UnansweredFuture(waits) else AnsweredFuture(task, waits)
-    }
+    override fun submit(task: Callable<ByteArray>): GuestTask =
+        FakeGuestTask(guests.getOrElse(submits++) { guests.last() }, task)
 
     override fun shutdownNow() {
         shutdowns++
     }
-}
 
-/** The base a fake [Future] shares: the parts of the contract [GuestWorker] never exercises. */
-private abstract class FakeFuture(protected val waits: MutableList<Long>) : Future<ByteArray> {
-    override fun cancel(mayInterruptIfRunning: Boolean): Boolean = true
-    override fun isCancelled(): Boolean = false
-    override fun isDone(): Boolean = false
-    override fun get(): ByteArray = throw UnsupportedOperationException("GuestWorker always waits with a bound")
-}
+    private inner class FakeGuestTask(private val guest: Guest, private val task: Callable<ByteArray>) : GuestTask {
+        private var interrupted = false
 
-/** A worker that never gets back to us: every bounded wait expires. */
-private class UnansweredFuture(waits: MutableList<Long>) : FakeFuture(waits) {
-    override fun get(timeout: Long, unit: TimeUnit): ByteArray {
-        waits += unit.toMillis(timeout)
-        throw TimeoutException("worker did not answer")
-    }
-}
+        override fun awaitStart(limit: Duration): Boolean {
+            waits += "start" to limit
+            return true
+        }
 
-/** A worker that ran the task: the bounded wait returns its result, or its failure wrapped. */
-private class AnsweredFuture(
-    private val task: Callable<ByteArray>,
-    waits: MutableList<Long>,
-) : FakeFuture(waits) {
-    override fun get(timeout: Long, unit: TimeUnit): ByteArray {
-        waits += unit.toMillis(timeout)
-        return try {
-            task.call()
-        } catch (e: Exception) {
-            throw ExecutionException(e)
+        override fun withdraw(): Boolean = false
+
+        override fun result(limit: Duration): ByteArray {
+            waits += "result" to limit
+            if (guest != Guest.ANSWERS) throw TimeoutException("the guest did not answer")
+            return try {
+                task.call()
+            } catch (e: Exception) {
+                throw ExecutionException(e)
+            }
+        }
+
+        override fun interrupt() {
+            interrupted = true
+        }
+
+        override fun awaitEnd(limit: Duration): Boolean {
+            waits += "end" to limit
+            onDrain()
+            return interrupted && guest == Guest.STOPS_WHEN_INTERRUPTED
         }
     }
 }

@@ -17,11 +17,11 @@ import kotlin.time.Duration
  *
  * [ChicoryWasmRuntime] fails the task for good on a [TimeoutException], and lets any other exception
  * the runner raises on its own account through for the task to be retried. So a runner that was shut
- * down, or whose calling thread was interrupted, must not report a timeout.
+ * down, whose calling thread was interrupted, or that could not start [task], must not report a timeout.
  *
  * **Production:** [ChicoryWasmRuntime] provides a default backed by its dedicated single-thread
- * executor. The real implementation submits [task] to the guest executor, calls
- * `Future.get(timeout)`, interrupts the worker on [TimeoutException] so Chicory's interpreter
+ * executor. The real implementation submits [task] to the guest executor, gives it [timeout] from
+ * the moment it starts, interrupts the worker on [TimeoutException] so Chicory's interpreter
  * terminates the runaway guest, and unwraps any [java.util.concurrent.ExecutionException] before
  * rethrowing.
  *
@@ -31,6 +31,6 @@ import kotlin.time.Duration
  * @see ChicoryWasmRuntime
  */
 public fun interface TimedGuestRunner {
-    /** @throws TimeoutException if [task] does not finish within [timeout]. */
+    /** @throws TimeoutException if [task] does not finish within [timeout] of starting. */
     public fun run(timeout: Duration, task: Callable<ByteArray>): ByteArray
 }
