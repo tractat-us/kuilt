@@ -11,8 +11,8 @@ import us.tractat.kuilt.test.assertAll
  * Differential regression tests for #1211: the incremental [Fugue.insertAt]
  * fast path (threaded [FugueSeqState], no per-insert tree rebuild) must be
  * observationally identical to the pre-#1211 rebuild-per-insert
- * implementation, which is preserved verbatim as
- * [Fugue.insertOpViaRebuildOracle].
+ * implementation, which is kept as [Fugue.insertOpViaRebuildOracle] (#4742 added
+ * one case to both).
  *
  * Three properties are pinned across randomized multi-replica workloads
  * (local inserts at head/middle/tail, local removes, staggered remote

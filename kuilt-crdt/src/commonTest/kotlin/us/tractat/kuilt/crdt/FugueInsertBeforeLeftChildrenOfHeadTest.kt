@@ -34,14 +34,18 @@ class FugueInsertBeforeLeftChildrenOfHeadTest {
         )
     }
 
-    /** Any tree a peer can send: an insert lands where it was asked to, and stays there when the list is rebuilt. */
+    /** Any tree a peer can send, some of it removed: an insert lands where it was asked to, and stays there when the list is rebuilt. */
     @Test
     fun `an insert keeps its place in a rebuild whatever hangs off HEAD`() {
+        var beforeRemovedFirst = 0
         for (seed in 0L until 200L) {
             val random = Random(seed)
             val ops = randomTree(random, count = 12)
             check(ops.any { it.parent == FugueId.HEAD && it.side == FugueSide.Left }) { "rig: seed=$seed" }
-            var list = Fugue.fromOps<Int>(ops.toSet(), lamport = ops.size.toLong())
+            val all = Fugue.fromOps<Int>(ops.toSet(), lamport = ops.size.toLong())
+            val removes = ops.filter { random.nextInt(4) == 0 }.map { FugueOp.Remove<Int>(it.id) }
+            var list = Fugue.fromOps(ops.toSet() + removes, lamport = ops.size.toLong())
+            if (list.toList().firstOrNull() != all.toList().first()) beforeRemovedFirst++
             for (value in 100 until 110) {
                 val index = if (random.nextInt(3) == 0) 0 else random.nextInt(list.toList().size + 1)
                 val expected = list.toList().toMutableList().also { it.add(index, value) }
@@ -55,6 +59,7 @@ class FugueInsertBeforeLeftChildrenOfHeadTest {
                 list = next
             }
         }
+        check(beforeRemovedFirst > 0) { "rig: no list starts with a removed element" }
     }
 
     /** The first element hangs to the left of HEAD; each later one hangs anywhere, on either side. */

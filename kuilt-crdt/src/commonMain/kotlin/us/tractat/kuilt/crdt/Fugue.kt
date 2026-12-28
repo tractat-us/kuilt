@@ -646,9 +646,9 @@ public class Fugue<V> private constructor(
     // ── Test-only differential oracle (#1211) ─────────────────────────────────
 
     /**
-     * Test-only oracle preserving the pre-#1211 rebuild-per-insert [insertAt] op
-     * derivation verbatim: build the whole tree, materialise the visible
-     * sequence from it, and derive the op via [buildInsertOp]. `internal` purely
+     * Test-only oracle: the rebuild-per-insert [insertAt] op derivation from before
+     * #1211, with the case #4742 added. It builds the whole tree, materialises the visible
+     * sequence from it, and derives the op via [buildInsertOp]. `internal` purely
      * so a differential test can assert the incremental fast path mints
      * bit-identical ops. Does not mutate or consume the incremental state.
      */
