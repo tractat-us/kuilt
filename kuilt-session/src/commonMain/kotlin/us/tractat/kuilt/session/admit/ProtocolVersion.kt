@@ -398,6 +398,15 @@ import us.tractat.kuilt.identity.VersionRange
  * both ends offer it they go on as a WebRTC link does. An older build does not offer it and gets the link it knows. The
  * bytes are in `docs/tcp-wire.md`. So [MIN_SUPPORTED] stays, and a v25 and a v26 build let each other in.
  *
+ * ## Version 28 — shared data that can be read across versions (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is every message of `Quilter`, which keeps shared data equal
+ * between members: the data in it is now a byte string, and a field that a member does not know is skipped. From here on this line
+ * counts those messages too. What a later change to them may be is in `docs/architecture/session.md`.
+ *
+ * An older build reads none of the new messages, and this one reads none of the old, so two such members would share a room
+ * and never share data. So [MIN_SUPPORTED] moves up to 28, and a v27 joiner is refused with [RejectCode.ProtocolMismatch].
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -409,10 +418,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 26
+    public const val CURRENT: Int = 28
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 25
+    public const val MIN_SUPPORTED: Int = 28
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,

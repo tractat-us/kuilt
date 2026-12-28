@@ -78,16 +78,18 @@ import kotlin.test.assertEquals
  * v26 (#4572) offers to pace a TCP link between two peers. An end that does not offer it still gets a link, so v25
  * stays admitted.
  *
+ * v28 (#4572) changes how `Quilter` writes shared data. An older member could join and never share any, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 26 and admits 25 and 26`() {
+    fun `the version line is 28 and admits nothing older`() {
         assertAll(
-            { assertEquals(26, ProtocolVersion.CURRENT) },
-            { assertEquals(25, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(25, 26), ProtocolVersion.SUPPORTED) },
+            { assertEquals(28, ProtocolVersion.CURRENT) },
+            { assertEquals(28, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(28, 28), ProtocolVersion.SUPPORTED) },
         )
     }
 }
