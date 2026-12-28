@@ -26,9 +26,8 @@ the same `Seam` API. The split is:
 ```kotlin
 val server = KtorServerLoom(application, path = "/live", selfPeerId = PeerId("server-1"))
 scope.launch {
-    while (isActive) {
-        val seam = server.nextLink()  // suspends until a client connects
-        handleConnection(seam)
+    server.links().collect { seam ->       // one seam for each client that connects
+        launch { handleConnection(seam) }  // or the next client has to wait
     }
 }
 ```
@@ -47,7 +46,8 @@ val seam = client.join(
 ```
 
 The advertisement includes the server's `PeerId`, and the client refuses a server that says it is another. `join` returns
-once the server's app has called `nextLink()` for this client, and throws after 10 s without that.
+once the server's app has let this client in, and throws after 10 s without that. An app that collects `links()` lets every
+client in as it comes.
 
 ## mDNS discovery (`kuilt-mdns`, JVM/Android)
 

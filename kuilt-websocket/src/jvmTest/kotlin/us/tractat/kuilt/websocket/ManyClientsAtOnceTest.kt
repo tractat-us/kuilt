@@ -104,7 +104,13 @@ class ManyClientsAtOnceTest {
 
     private fun links(application: Application): suspend () -> Unit {
         val loom = KtorServerLoom(application, PATH, HOST)
-        return { coroutineScope { loom.links().collect { seam -> launch { seam.incoming.collect { } } } } }
+        return {
+            coroutineScope {
+                loom.links().collect { seam ->
+                    launch { seam.incoming.collect { } }
+                }
+            }
+        }
     }
 
     private fun hosting(mount: (Application) -> (suspend () -> Unit), body: suspend CoroutineScope.(port: Int) -> Unit) {

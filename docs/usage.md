@@ -193,9 +193,8 @@ connections off it:
 ```kotlin
 val server = KtorServerLoom(application, path = "/live", selfPeerId = PeerId("server-1"))
 scope.launch {
-    while (isActive) {
-        val seam = server.nextLink()           // suspends until a client connects
-        handleConnection(seam)
+    server.links().collect { seam ->           // one seam for each client that connects
+        launch { handleConnection(seam) }      // in its own coroutine, so the next client is not kept waiting
     }
 }
 ```
@@ -215,8 +214,9 @@ val seam = client.join(
 ```
 
 **`join` returns once the server's app has let the client in.** The two ends greet each other first, and the server's half
-of that waits for its app to call `nextLink()` or `host`. So call it again as soon as it returns, as the loop above does, and hand
-the seam to another coroutine if it takes long. A client waits 10 s for the whole greeting, and then `join` throws. Put a shorter
+of that waits for its app to collect `links()`, or to call `nextLink()` or `host`. `links()` greets every client as it comes, so a
+slow one holds up nobody. `nextLink()` lets one client in, and a loop of it lets them in one after another. While the block you
+collect with is busy, nobody is let in, so hand each seam to a coroutine of its own as above. A client waits 10 s for the whole greeting, and then `join` throws. Put a shorter
 `withTimeout` round `join` if your app cannot wait that long: the socket is closed, and the server never sees that client.
 
 The client refuses a server that is not the one that `serverPeerId` names (`HelloUnexpectedPeerException`). The server takes the

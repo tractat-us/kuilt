@@ -583,21 +583,28 @@ under wrong ids. Now both clients refuse, and the weaves wait for the next ones.
 | Caller | Reaches it through | Can it suspend? |
 |---|---|---|
 | any app, the browser (wasmJs) and Apple included | `KtorClientLoom.weave` | Yes. It suspends for the dial already. |
-| `KtorRoomHost` | `KtorServerLoom` | Yes, in `nextLink` |
+| `KtorRoomHost` | `KtorServerLoom` | Yes, for each client in a coroutine of its own |
 | `:kuilt-mdns`: `MDNSPeerLinkFactory`, `MDNSMultiAcceptHost` | both looms | Yes |
 
 The server's own id is known only at the weave. So the two halves of the greeting come apart there:
 
 - the connection's handler reads the client's Hello, with a time limit, before it offers the connection to a weave.
-  A client that sends none never reaches a weave, and holds up nobody else's. The Close frame says why it is refused, and so does the log;
+  A client that sends none never reaches a weave, and holds up nobody else's. The Close frame says why it is refused, and so does the log.
+  The log tells a client that left from one that ran out of time;
 - the weave sends the server's Hello and its `Open`, and then waits for the client's `Open`, with the
   same limit. A link that fails there is let go, and the weave takes the next one.
 
 **Nothing is queued.** A client that has said its Hello is offered to a weave, hand to hand. One that gives up, or that nobody takes within
 the limit, is gone. A weave that comes later never hears of it.
 
-**A client that greets and then goes silent holds one weave** until the limit has passed. A server that lets its clients in one after the
-other, as `KtorRoomHost` does, keeps the next ones waiting for that long. Weaves that run at the same time do not wait for each other.
+**One weave is one client at a time.** It holds that client for a round trip, and for the whole limit if the client greets and then goes
+silent. So a server with many clients does not loop over weaves: at a round trip of 200 ms, the 10 s would let in about fifty of them.
+It takes each client in one quick step and greets it in a coroutine of its own. `KtorRoomHost` does this, and so do
+`KtorServerLoom.links()` and `MDNSMultiAcceptHost.seams()`, for an app that runs its own server. No client that has said its Hello waits
+for another one's greeting. As many greetings run at once as there are clients connected.
+
+`links()` takes nobody while its collector is busy with a link. Otherwise a client would be let in and then wait for ever, at an app that
+handles each link where it collects them. This way it is told after 10 s that nobody took it.
 
 A client therefore waits for the server's Hello until the server's app weaves. Before, its `weave` returned
 as soon as the socket was up, and it could hold a link that nobody read.

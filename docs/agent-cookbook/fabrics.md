@@ -309,6 +309,26 @@ The seam goes on advertising and accepting, and turns `Woven` when the first pee
 keeps the default still returns once it has reached this one, so only the device that may be first needs the
 option. The weave timeout still bounds the wait for a previous session to finish closing.
 
+## A WebSocket server with many clients
+
+**Intent:** your server calls `nextLink()` in a loop, or runs several such loops, and clients on a slow
+network time out, or two silent ones shut everybody else out.
+**Primitive:** `KtorServerLoom.links()` (`:kuilt-websocket`, JVM and Android), a `Flow` with one `Seam` for
+each client that connects. For a `Room` for each client, `KtorRoomHost` does the same.
+
+<!-- verbatim from kuilt-websocket/src/jvmTest/kotlin/us/tractat/kuilt/websocket/ManyClientsAtOnceTest.kt -->
+```kotlin
+loom.links().collect { seam ->
+    launch { seam.incoming.collect { } }
+}
+```
+
+`nextLink()` greets one client at a time, and a greeting takes a round trip, or 10 s for a client that says its
+`Hello` and then nothing. A client waits 10 s in all. `links()` greets them side by side.
+
+**Give each seam a coroutine of its own.** While the block is busy, no other client is taken, and one that waits
+10 s is turned away. Close the seams you are given: `links()` closes only those it never gave you.
+
 ## A cancelled dial
 
 **Intent:** you are opening a WebSocket with Ktor's `webSocketSession`, or you wrote a wrapper to stop
