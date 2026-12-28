@@ -2,6 +2,7 @@ package us.tractat.kuilt.test
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -13,6 +14,8 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportRole
 import kotlin.test.Test
@@ -169,6 +172,36 @@ class FlakyLifecycleSeamTest {
             assertAll(
                 { assertTrue(seam.selfId in peers) },
                 { assertTrue(delegateB.selfId in peers) },
+            )
+        }
+
+    /**
+     * [FlakyLifecycleSeam.recover] is stopped where it reads the delegate's roster, and the seam is torn there. The
+     * real-thread arms are in `:kuilt-core`'s `FlakyLifecycleSeamTearLatchConcurrencyTest`; this one is the same every time.
+     */
+    @Test
+    fun `a tear in the middle of recover leaves nobody in peers`() =
+        runTest {
+            val remote = PeerId("remote")
+            val inner = FakeSeam(initialPeers = setOf(PeerId("self"), remote))
+            var onRosterRead = {}
+            val delegate = object : Seam by inner {
+                override val peers: StateFlow<Set<PeerId>> get() = inner.peers.also { onRosterRead() }
+            }
+            val seam = FlakyLifecycleSeam(delegate, backgroundScope)
+            seam.enterWeaving()
+            var tears = 0
+            onRosterRead = {
+                tears++
+                seam.tear(CloseReason.Normal)
+            }
+
+            seam.recover()
+
+            assertAll(
+                { assertTrue(tears > 0, "the rig did not fire: recover never read the delegate's roster") },
+                { assertIs<SeamState.Torn>(seam.state.value) },
+                { assertEquals(setOf(seam.selfId), seam.peers.value, "a torn seam names a peer") },
             )
         }
 
