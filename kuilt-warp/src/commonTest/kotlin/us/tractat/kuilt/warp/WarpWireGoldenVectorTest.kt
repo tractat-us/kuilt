@@ -31,7 +31,7 @@ import kotlin.time.Instant
 
 /**
  * The committed bytes of what one [WarpNode] sends another (#2557): a task, its result, a compile
- * request, a bobbin fetch and the capability board. `WarpStatsCanonicalEncodingTest` pins the stats.
+ * request, a bobbin fetch, a line of the bobbin manifest and the capability board. `WarpStatsCanonicalEncodingTest` pins the stats.
  *
  * A task and a result travel inside a queue or results board, whose own encoding `:kuilt-crdt` and
  * `:kuilt-quilter` pin. [aNodeSendsTheCommittedBytes] and [anExchangeSendsTheCommittedBytes] find
@@ -132,6 +132,17 @@ class WarpWireGoldenVectorTest {
         { assertEquals(OptLevel.entries, compiles.values.map { it.optLevel }, "one vector for each level") },
     )
 
+    /** A raw bobbin's null [BobbinMeta.variantOf] is written as an empty map, `a0`. */
+    @Test
+    fun aManifestEntryIsItsCommittedBytesBothWays() {
+        val variant = BobbinMeta(BobbinHash("cd34"), VariantKey(BobbinHash("ab12"), Target.Jvm, OptLevel.O0))
+        assertAll(
+            { assertBothWays(RAW_BOBBIN, BobbinMeta.serializer(), BobbinMeta(BobbinHash("ab12"), variantOf = null)) },
+            { assertBothWays(COMPILED_BOBBIN, BobbinMeta.serializer(), variant) },
+            { assertEquals(emptyList(), fieldsLeftOut(BobbinMeta.serializer(), variant), "a new field needs a vector") },
+        )
+    }
+
     @Test
     fun aCapabilityBoardIsItsCommittedBytesBothWays() = assertAll(
         { assertEquals(BOARD, Cbor.encodeToByteArray(boardSerializer, board).toHexString()) },
@@ -186,17 +197,24 @@ class WarpWireGoldenVectorTest {
     fun anExchangeSendsTheCommittedBytes() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val asking = FakeSeam(selfId = PeerId("peer-a"), initialPeers = setOf(PeerId("peer-a"), PeerId("peer-b")))
         val holding = FakeSeam(selfId = PeerId("peer-b"), initialPeers = setOf(PeerId("peer-a"), PeerId("peer-b")))
-        val hash = exchange(holding).put(payload)
+        val holder = exchange(holding)
+        val hash = holder.put(payload)
+        val compiled = holder.putVariant(byteArrayOf(1), VariantKey(BobbinHash("ab12"), Target.Jvm, OptLevel.O0))
         val asker = exchange(asking)
         backgroundScope.launch { asker.fetch(hash) }
         runCurrent()
         asking.broadcasts.forEach { holding.deliver(from = PeerId("peer-a"), payload = it) }
         runCurrent()
-        // The vectors name a short hash. A real one is 64 characters, which CBOR frames as `7840`.
-        val realHash = "7840" + hash.value.encodeToByteArray().toHexString()
+        // The vectors name a short hash. A real one is 64 characters.
+        val realHash = hash.value.cborText()
         assertAll(
             { assertTrue(asking.sent(REQUEST.replace(SHORT_HASH, realHash)), "the request's committed bytes") },
             { assertTrue(holding.sent(RESPONSE.replace(SHORT_HASH, realHash)), "the response's committed bytes") },
+            { assertTrue(holding.sent(RAW_BOBBIN.replace(SHORT_HASH, realHash)), "the raw bobbin's manifest entry") },
+            {
+                val entry = COMPILED_BOBBIN.replace(COMPILED_HASH, compiled.value.cborText())
+                assertTrue(holding.sent(entry), "the compiled bobbin's manifest entry")
+            },
         )
     }
 
@@ -222,7 +240,7 @@ class WarpWireGoldenVectorTest {
         sealed.descriptor.getElementDescriptor(1).elementNames
             .filterNot { it.cborText() in hex }
 
-    /** A CBOR text string of 24 to 255 bytes, which every tag here is. */
+    /** A CBOR text string of 24 to 255 bytes, which every tag and every real hash is. */
     private fun String.cborText(): String = "78" + length.toByte().toHexString() + encodeToByteArray().toHexString()
 
     private companion object {
@@ -230,6 +248,9 @@ class WarpWireGoldenVectorTest {
 
         /** `ab12` as a CBOR text string. */
         const val SHORT_HASH = "6461623132"
+
+        /** `cd34`, the same way. */
+        const val COMPILED_HASH = "6463643334"
 
         const val TASK =
             "bf626f7066726573697a6564617267739f00171818187f387f20ff6b7472616365706172656e747030302d74726163652d73" +
@@ -249,6 +270,10 @@ class WarpWireGoldenVectorTest {
         const val RESPONSE =
             "9f782b75732e747261637461742e6b75696c742e776172702e46657463684d6573736167652e526573706f6e7365bf646861" +
             "736864616231326562797465739f00171818187f387f20ffffff"
+        const val RAW_BOBBIN = "bf646861736864616231326976617269616e744f66a0ff"
+        const val COMPILED_BOBBIN =
+            "bf646861736864636433346976617269616e744f66bf6a736f7572636548617368646162313266746172676574634a766d68" +
+                "6f70744c6576656c624f30ffff"
         const val COMPILE_JVM = "bf6a736f7572636548617368646162313266746172676574634a766d686f70744c6576656c624f30ff"
         const val COMPILE_BROWSER = "bf6a736f75726365486173686461623132667461726765746742726f77736572686f70744c6576656c624f32ff"
         const val COMPILE_MACOS = "bf6a736f75726365486173686461623132667461726765746a4d61636f7341726d3634686f70744c6576656c624f33ff"
