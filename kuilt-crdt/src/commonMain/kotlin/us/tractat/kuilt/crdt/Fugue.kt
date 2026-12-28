@@ -427,11 +427,9 @@ public class Fugue<V> private constructor(
      * Derive the [FugueOp.Insert] for a new element after [leftOrigin], reading
      * the incrementally-maintained tree instead of a fresh rebuild. Mirrors
      * [buildInsertOp] exactly (differentially pinned against it):
-     * - No right children → RIGHT child of [leftOrigin]; its rightOrigin is
-     *   [nextNonDescendantId], with an O(1) shortcut — when [leftOrigin] is the
-     *   last node in the traversal the walk provably returns `null` (every walk
-     *   branch would name a node emitted after [leftOrigin]'s subtree, which
-     *   cannot exist).
+     * - No right children → RIGHT child of [leftOrigin]; its rightOrigin is the next node that does not
+     *   descend from [leftOrigin]. With no right children nothing after it does, so that is the traversal
+     *   successor [FugueNode.next], or `null` at the end of the list (#4752).
      * - Right children present → LEFT child of the leftmost descendant of the
      *   first right child, which **is** the traversal successor
      *   [FugueNode.next] of [leftOrigin] (the first node emitted after it).
@@ -440,8 +438,7 @@ public class Fugue<V> private constructor(
      */
     private fun buildInsertOpIncremental(id: FugueId, value: V, leftOrigin: FugueNode): FugueOp.Insert<V> =
         if (leftOrigin.rightChildren.isEmpty() && !hasLeftChildrenOfHead(leftOrigin)) {
-            val rightOriginId = if (leftOrigin.next == null) null else nextNonDescendantId(leftOrigin)
-            FugueOp.Insert(id = id, value = value, parent = leftOrigin.id, side = FugueSide.Right, rightOrigin = rightOriginId)
+            FugueOp.Insert(id = id, value = value, parent = leftOrigin.id, side = FugueSide.Right, rightOrigin = leftOrigin.next?.id)
         } else {
             val parent = checkNotNull(leftOrigin.next) {
                 "Fugue incremental insert: ${leftOrigin.id} has children to insert before but no traversal successor"
@@ -1029,7 +1026,10 @@ public class Fugue<V> private constructor(
     /**
      * Returns the [FugueId] of the next node after [node] in the depth-first
      * traversal that is NOT a descendant of [node], or null (for HEAD sentinel =
-     * "end of list").
+     * "end of list"). [node] has no right children.
+     *
+     * Only [insertOpViaRebuildOracle] walks the tree for it: [insertAt] reads [FugueNode.next], so each
+     * checks the other.
      */
     private fun nextNonDescendantId(node: FugueNode): FugueId? {
         var current = node
@@ -1041,12 +1041,10 @@ public class Fugue<V> private constructor(
                 // The next sibling's subtree immediately follows.
                 return leftmostDescendant(siblings[idx + 1]).id
             }
-            // If we just finished the left children, the parent itself is next. HEAD is no element, so it is the end.
-            if (current.side == FugueSide.Left && parentNode.rightChildren.isEmpty()) {
-                return parentNode.id.takeUnless { it == FugueId.HEAD }
-            }
+            // If we just finished the left children, the parent itself is next. HEAD is no element: its first right child is.
             if (current.side == FugueSide.Left) {
-                return leftmostDescendant(parentNode.rightChildren.first()).id
+                if (parentNode.id != FugueId.HEAD) return parentNode.id
+                return parentNode.rightChildren.firstOrNull()?.let { leftmostDescendant(it).id }
             }
             current = parentNode
         }
