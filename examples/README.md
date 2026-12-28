@@ -47,6 +47,7 @@ self-contained JVM test (`@Test`), compiled from `examples/src/test/kotlin/`.
 | File | What it teaches |
 |------|-----------------|
 | `RelayRoomTest.kt` | `KtorRoomHost` relay-room topology — a single-voter Raft node behind a real WebSocket relay, learner admitted via `changeMembership` |
+| `roompeer/ReleasedBuildRoomTest.kt` | A released kuilt and this one in one room, each in a process of its own. A test and not a pattern to copy; how to add a release is in [`session.md`](../docs/architecture/session.md#the-released-build-in-a-room-with-a-newer-one) |
 
 ## Cluster / server-side E2E (real Ktor WebSocket sockets)
 

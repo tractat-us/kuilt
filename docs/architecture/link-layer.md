@@ -387,8 +387,8 @@ The greeting removes the first cause of the breaks. The other two need this:
 - **`ProtocolVersion` still steps with each wire change, as ruled.** A step no longer turns anybody away.
 
 Built, as [the version range at admission](session.md#the-version-range-at-admission). That says what signs the
-range, and what a room change may be from the floor on. How a released build is tested against a newer one
-is [still to build](session.md#the-released-build-in-a-room-with-a-newer-one). The range ships in the
+range, and what a room change may be from the floor on. A test
+puts [a released build in a room with a newer one](session.md#the-released-build-in-a-room-with-a-newer-one). The range ships in the
 same release as the greeting, since a host without it still refuses a newer number.
 
 The floor also covers the frames that `Quilter` and Raft send through a room, as ruled on 2026-12-28. That has
@@ -405,7 +405,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 5 | `:kuilt-nw` onto the mesh | nw |
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
 | 7, 8 | TCP, then WebSocket between two peers (#4565) | a flag; that link |
-| 9 | Built: the range at admission. Left: the test that runs a released build. | the room's Hello and `Challenge` |
+| 9 | Built: the range at admission, and the test that runs a released build. | the room's Hello and `Challenge` |
 | 9b | `Quilter` and Raft across versions. Starts with a design. | perhaps `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
