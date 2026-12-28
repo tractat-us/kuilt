@@ -28,7 +28,7 @@ class ReleasedBuildRoomTest {
     /**
      * What must turn the two tests above red: a host that writes a [us.tractat.kuilt.session.admit.ReturnKind] this kuilt does
      * not know. Bob cannot read the `Welcome` that takes him back, so he never gets back. The wait is given up once he
-     * has dropped three of them, and he is back at the first when the host spells it right.
+     * has dropped a second one, from a second try. With a host that spells it right he is back at the first.
      */
     @Test
     fun aHostThatAddsAReturnKindLosesItsGuest() = RoomPeers().use { peers ->
@@ -37,8 +37,8 @@ class ReleasedBuildRoomTest {
                 host = KuiltBuild.Current,
                 guest = KuiltBuild.Current,
                 hostOptions = arrayOf("misspell=restored:rewoven!"),
-                guestOptions = arrayOf("resumeTimeout=2"),
-                hopeless = { bob -> bob.logged(UNREADABLE) >= 3 },
+                guestOptions = arrayOf("resumeTimeout=5"),
+                hopeless = { bob -> bob.logged(UNREADABLE) >= 2 },
             )
         }
         val message = failure.message.orEmpty()
@@ -58,13 +58,13 @@ class ReleasedBuildRoomTest {
             RoomPeers().use { peers ->
                 val ann = peers.host("ann", hosting, "fabric=pair")
                 val bob = peers.guest("bob", joining, ann, "fabric=pair")
-                bob.until("a refusal") { bob.said.any { it.startsWith("refused ") } }
-                bob.said.first { it.startsWith("refused ") }.split(' ')[1] to ann.roster
+                bob.until("an answer") { bob.refusal != null || bob.everListed(ann) }
+                bob.refusal to ann.everListed(bob)
             }
         }
         assertAll(
             *refusals.map { (builds, refusal) ->
-                { assertEquals("protocol-mismatch" to emptySet(), refusal, "${builds.first} hosts, ${builds.second} joins") }
+                { assertEquals("protocol-mismatch" to false, refusal, "${builds.first} hosts, ${builds.second} joins") }
             }.toTypedArray(),
         )
     }

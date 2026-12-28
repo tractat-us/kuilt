@@ -1,6 +1,7 @@
 package us.tractat.kuilt.examples.roompeer
 
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -87,8 +88,15 @@ internal class RoomPeerProcess(
     val jar: String? get() = last("running")
     val port: String? get() = last("port")
 
+    /** The code of the refusal it got, if it got one. */
+    val refusal: String? get() = last("refused")?.substringBefore(' ')
+
     /** Who it lists now, itself left out, each with `:away` while its link is down. */
     val roster: Set<String> get() = last("roster").orEmpty().split(',').filter { it.isNotEmpty() }.toSet()
+
+    /** Whether it has ever listed [other], here or away. */
+    fun everListed(other: RoomPeerProcess): Boolean =
+        said.filter { it.startsWith("roster ") }.any { line -> line.removePrefix("roster ").split(',').any { it.substringBefore(':') == other.id } }
 
     fun heard(from: RoomPeerProcess, text: String): Boolean = "heard ${from.id} $text" in said
 
@@ -96,9 +104,13 @@ internal class RoomPeerProcess(
     fun logged(text: String): Int = lock.withLock { output.count { text in it } }
 
     fun tell(command: String) {
-        process.outputStream.apply {
-            write("$command\n".encodeToByteArray())
-            flush()
+        try {
+            process.outputStream.apply {
+                write("$command\n".encodeToByteArray())
+                flush()
+            }
+        } catch (closed: IOException) {
+            throw AssertionError("$id: could not be told to $command, since its process has ended\n${everybody()}", closed)
         }
     }
 
@@ -128,7 +140,11 @@ internal class RoomPeerProcess(
 
     /** Ends it, by its stdin and then by force, and waits. */
     fun stop() {
-        process.outputStream.close()
+        try {
+            process.outputStream.close()
+        } catch (_: IOException) {
+            // It has ended already, with a command unread.
+        }
         if (!process.waitFor(GRACE_SECONDS, TimeUnit.SECONDS)) process.destroyForcibly().waitFor()
     }
 
