@@ -74,7 +74,7 @@ to 8 on the next, and a slow app got 1, 2, 6, 3, 7, 4, 8, 5. `NwSeam` does not, 
 the bytes of every link in the order they came.
 
 **With the rule** both orders hold, and nothing waits for ever if the app keeps reading (`NothingHeld`, two links). The model's hold has
-no limit. What a real one does when it is full is not modelled.
+no limit.
 
 **One late frame is left: an `Open` read late** (`peerLateTwo`, 24 steps), the late hello of the merged code. #4481 would end
 it. The other rows leave it out: `b` reads no frame while the `Open` of a link that `a` already uses is unread. That goes
@@ -126,7 +126,11 @@ is excused as `lastLink`, and may still arrive.
   holds. That a slow link is not cut in the middle of a frame needs a test on virtual time.
 - **How much a cut loses.** `window` excuses any frame not yet read. That it is 256 KiB at most is `PACED`'s to keep.
 - **`sendTo` beside `broadcast`:** the wait for the transport, the cancelled frame that leaves the queue, and the turns of
-  senders that wait for room. Nor `flush`, `close`, the 4 MiB, and the hold's 256 frames.
+  senders that wait for room. Nor `flush`, `close` and the 4 MiB.
+- **The hold's 256 frames.** Here it has no limit. What a full one does is in
+  [`nw-send.md`](../../../architecture/nw-send.md#what-had-arrived-on-an-older-link-comes-first). It is a matter of time, so tests of the mesh on virtual
+  time are to cover it, in the PR that builds the rule: a slow app with frames of 1 KiB and of 100 bytes, where nobody is cut and the order holds; an app that stops with the hold
+  full, where the far end does cut; and the most the hold can keep.
 - **The back-off at the second stall.** An end may refuse its peer after any stall, which covers it for safety. How soon a
   phone is back is not checked.
 - **Data from `b` to `a`,** more than one peer, a third frame, and a second failure. `ByeLast`, agreement and the dead link at three
