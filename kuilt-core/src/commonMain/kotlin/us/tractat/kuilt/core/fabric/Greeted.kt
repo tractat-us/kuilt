@@ -1,5 +1,8 @@
 package us.tractat.kuilt.core.fabric
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -24,6 +27,8 @@ import kotlin.coroutines.CoroutineContext
  * - [LinkNotOpenedException] for a link that broke, and for a far end that said a good Hello and then did not let this
  *   end in or broke the rules.
  *
+ * An end that was told whom it will reach passes that id too, and refuses anybody else.
+ *
  * To compare: [handshaking] is this with no feature offered, and [identified] opens a link with nothing at all.
  *
  * @param dispatcher Runs the link's and the seam's loops. The greeting's time limit runs on the caller's own, so a
@@ -38,7 +43,56 @@ public suspend fun greeted(
     roles: Set<TransportRole>,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     settings: LinkSettings = LinkSettings(),
+): Seam = greet(conn, selfId, expected = null, dispatcher, roles, policy, settings)
+
+/**
+ * [greeted], for an end that was told beforehand who it will reach. A far end with any other id than [remoteId] is
+ * refused before it is let in, with a [HelloUnexpectedPeerException].
+ */
+public suspend fun greeted(
+    conn: Connection,
+    selfId: PeerId,
+    remoteId: PeerId,
+    dispatcher: CoroutineContext,
+    roles: Set<TransportRole>,
+    policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    settings: LinkSettings = LinkSettings(),
+): Seam = greet(conn, selfId, remoteId, dispatcher, roles, policy, settings)
+
+private suspend fun greet(
+    conn: Connection,
+    selfId: PeerId,
+    expected: PeerId?,
+    dispatcher: CoroutineContext,
+    roles: Set<TransportRole>,
+    policy: DeliveryPolicy,
+    settings: LinkSettings,
 ): Seam {
-    val link = FormedLink.greet(conn, LinkMemory(selfId), settings, LinkAdmission.AcceptAll, dispatcher)
+    val link = FormedLink.greet(conn, LinkMemory(selfId), settings, LinkAdmission.AcceptAll, dispatcher, expected = expected)
     return LinkSeam(link, selfId, dispatcher, policy, roles)
+}
+
+/**
+ * Run [open], which makes a seam of this link, on [clock], and return the seam. For a loom over a real transport:
+ * [greeted]'s time limit runs on its caller's clock, and a test's virtual clock would jump past it while the transport is
+ * still at work.
+ *
+ * A caller can be cancelled on the way to [clock], when [open] never runs, or on the way back, when the seam is up and
+ * nobody gets it. Neither leaves the link open: the first cuts it, and the second closes the seam.
+ */
+@CoreInternalApi
+public suspend fun Connection.openOn(clock: CoroutineContext, open: suspend () -> Seam): Seam {
+    var opened: Seam? = null
+    return try {
+        withContext(clock) { open().also { opened = it } }
+    } catch (failure: Throwable) {
+        withContext(NonCancellable) {
+            try {
+                opened?.close() ?: abort()
+            } catch (_: Throwable) {
+                // The failure in hand is the one to report.
+            }
+        }
+        throw failure
+    }
 }

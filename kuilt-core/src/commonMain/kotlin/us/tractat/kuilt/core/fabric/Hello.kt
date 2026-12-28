@@ -230,6 +230,17 @@ public class HelloSelfConnectionException(
 ) : IllegalArgumentException("handshaking refused a self-connection: remote resolved to selfId=${selfId.value}")
 
 /**
+ * The remote's hello names another peer than the one this end was told it would reach: a stale address, or an answer
+ * from the wrong server. Not a format error: the bytes were a valid hello.
+ */
+public class HelloUnexpectedPeerException(
+    /** Who this end was told it would reach. */
+    public val expected: PeerId,
+    /** Who answered. */
+    public val received: PeerId,
+) : IllegalArgumentException("the far end is ${received.value}, and this link was to reach ${expected.value}")
+
+/**
  * [Hello.encode] cannot represent this peer's own id as UTF-8 — it holds a lone surrogate. Not a
  * format error: it is raised locally, before anything is sent.
  */
