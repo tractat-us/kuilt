@@ -3,7 +3,7 @@
 Bridge an app's existing OpenTelemetry setup into kuilt's offline-first
 telemetry buffer — on the JVM and Android.
 
-Three optional, additive pieces, all for apps that already run OpenTelemetry:
+Four optional, additive pieces, all for apps that already run OpenTelemetry:
 
 - `OtelSdkTraceContextProvider` lets kuilt's log capture follow your tracing
   sampler: logs emitted inside a sampled span are kept and stamped with their
@@ -31,6 +31,13 @@ Three optional, additive pieces, all for apps that already run OpenTelemetry:
   - one whose values spread so wide that the SDK lowered its scale below
     kuilt's (raise `maxBuckets` if that is normal for you);
   - a summary.
+- `KuiltSpanExporter` does the same for traces: give it a span processor of its
+  own and every sampled span also lands in the durable buffer. It keeps the ids,
+  the parent, the name, the kind, the times, the status and the attributes (as
+  text). A buffered span has no place for **events**, **links** or **trace
+  state**, so the span lands without them. That includes the stack trace
+  `recordException` adds. The first loss of each kind logs a warning. The
+  resource and the instrumentation scope are not kept either.
 
 None is required for kuilt telemetry; off the JVM there is nothing here. What
 the metric bridge sends a collector, and where kuilt fits on a server, is in the

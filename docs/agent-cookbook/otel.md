@@ -70,6 +70,30 @@ exporter.record(listOf(interval)) // a delta: the next interval adds, it does no
 check(exporter.histogramSnapshot(latency).count == 20L)
 ```
 
+**Intent:** keep the spans an app's OpenTelemetry SDK already makes through an outage or a restart — without writing a `SpanExporter` that maps `SpanData` by hand, blocks on the write, or leaves the SDK waiting on a result code nobody completes.
+**Primitive:** `KuiltSpanExporter` (`:kuilt-otel-sdk`, JVM and Android) over `WarpSpanExporter` (`:kuilt-otel`). `KuiltLogRecordExporter` and `KuiltMetricExporter` are its log and metric twins.
+
+`export` queues the batch and returns; its code succeeds once every span is on disk. Keep the scope alive until `shutdown` completes: cancelling it fails whatever is still queued. Events, links and trace state are not kept, because a `SpanRecord` has no field for them, and attribute values are kept as text. Each span costs one write of the whole buffer, so set `maxSpans` with that in mind on a busy process.
+
+<!-- verbatim from kuilt-otel-sdk/src/commonSamples/kotlin/us/tractat/kuilt/otel/sdk/Samples.kt#sampleKuiltSpanExporter -->
+```kotlin
+val scope = backgroundScope // in an app: a scope that outlives the tracer provider
+val buffer = WarpSpanExporter(ReplicaId("device-uuid-abc123"), InMemoryDurableStore())
+buffer.recover()
+
+// Beside the processors the app already has, not in place of them.
+val tracing = SdkTracerProvider.builder()
+    .addSpanProcessor(SimpleSpanProcessor.create(KuiltSpanExporter(buffer, scope)))
+    .build()
+
+tracing.get("shop").spanBuilder("checkout").startSpan().end()
+
+val stopped = tracing.shutdown() // drains what is queued
+runCurrent() // virtual time, for this sample only
+check(stopped.isSuccess)
+check(buffer.snapshot().elements.single().name == "checkout")
+```
+
 **Intent:** stamp which session / game / request / screen a log line belongs to — an MDC equivalent, a "logger context". Don't keep a mutable global holding "the current session" for a `CaptureConfig.attributeMapper` to read.
 **Primitive:** `withLogContext(attributes) { … }` (`:kuilt-otel-logging`).
 
