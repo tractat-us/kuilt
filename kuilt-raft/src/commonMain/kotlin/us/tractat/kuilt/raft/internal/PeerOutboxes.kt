@@ -2,14 +2,20 @@
 
 package us.tractat.kuilt.raft.internal
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftTransport
+
+private val log = KotlinLogging.logger("us.tractat.kuilt.raft.PeerOutboxes")
 
 /**
  * Sends to each peer on its own, so a peer that has stopped reading holds up nobody else (#4572).
@@ -27,7 +33,9 @@ import us.tractat.kuilt.raft.RaftTransport
  *
  * Safe to call from any coroutine: the engine's loop sends, and so does the reply to a forward.
  *
- * @param failed told of anything that [transport] throws. After it, nothing more is sent to that peer.
+ * @param failed told of what [transport] throws, never as a cancellation: thrown again, one would end the engine without
+ *   a word. After it, nothing more is sent to that peer. Only a refused [RaftMessage.ForwardResponse] is not told of. It
+ *   is one caller's answer, that caller has its own time limit, and the leader goes on.
  */
 internal class PeerOutboxes(
     private val transport: RaftTransport,
@@ -54,12 +62,34 @@ internal class PeerOutboxes(
         try {
             var next: RaftMessage? = first
             while (next != null) {
-                transport.sendTo(peer, raftCbor.encodeToByteArray(next))
+                deliver(peer, next)
                 next = takeNext(peer)
             }
         } catch (failure: Throwable) {
-            failed(failure)
+            currentCoroutineContext().ensureActive()
+            failed(
+                if (failure is CancellationException) IllegalStateException("the transport cancelled a send", failure)
+                else failure,
+            )
         }
+    }
+
+    private suspend fun deliver(peer: NodeId, message: RaftMessage) {
+        try {
+            transport.sendTo(peer, raftCbor.encodeToByteArray(message))
+        } catch (refused: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (message !is RaftMessage.ForwardResponse) throw refused
+            log.debug(refused) { "the answer to a forward from ${peer.value} is lost: the transport refused it" }
+        }
+    }
+
+    /**
+     * Take back a [RaftMessage.TimeoutNow] that still waits for [peer], since the transfer it belongs to has ended. Sent
+     * later it would unseat a leader that has told its caller that it stays.
+     */
+    fun withdrawTimeoutNow(peer: NodeId) {
+        lock.withLock { waiting[peer]?.removeAll { it is RaftMessage.TimeoutNow } }
     }
 
     private fun takeNext(peer: NodeId): RaftMessage? = lock.withLock {

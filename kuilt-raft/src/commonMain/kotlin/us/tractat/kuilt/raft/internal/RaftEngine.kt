@@ -4323,6 +4323,7 @@ internal class RaftEngine(
      */
     private suspend fun onTransferTimeout(epoch: Long) {
         val target = transfer.onTimeout(epoch) ?: return   // already resolved or superseded — ignore stale timer
+        outboxes.withdrawTimeoutNow(target)
         debug { "onTransferTimeout: transfer to ${target.value} timed out — resuming normal operation" }
         emitTrace(RaftTraceEvent.LeadershipTransferAbandoned(
             nextClock(), transport.selfId, target, LeadershipTransferAbandonReason.Timeout,
@@ -4334,6 +4335,7 @@ internal class RaftEngine(
      */
     private suspend fun onCancelTransfer() {
         val target = transfer.onCancel() ?: return   // nothing in flight — no-op
+        outboxes.withdrawTimeoutNow(target)
         debug { "onCancelTransfer: transfer to ${target.value} cancelled" }
         emitTrace(RaftTraceEvent.LeadershipTransferAbandoned(
             nextClock(), transport.selfId, target, LeadershipTransferAbandonReason.Cancelled,
