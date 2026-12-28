@@ -830,11 +830,27 @@ public class Fugue<V> private constructor(
             cur.leftChildren.sortWith(compareBy { it.id })
             // Right children: reverse rightOrigin order (later rightOrigin comes first),
             // tiebreak by sender-id descending.
-            cur.rightChildren.sortWith(rightSiblingComparator())
+            sortRightChildren(cur)
 
             for (i in cur.rightChildren.indices.reversed()) stack.addLast(cur.rightChildren[i])
             for (i in cur.leftChildren.indices.reversed()) stack.addLast(cur.leftChildren[i])
         }
+    }
+
+    /**
+     * Sort [node]'s right children by [rightSiblingComparator], comparing against the unsorted list.
+     *
+     * The comparator walks the tree to see which of two right origins comes first. When both sit
+     * under [node]'s own right children, it reads their places in the list being sorted. Our own
+     * [insertAt] never mints such an op, but a peer can send one (#4730). Sorted in place, the list
+     * changed under the comparator: the JVM threw, or gave another order than Kotlin/Native.
+     * [sortedWith] sorts a copy, so the comparator always sees the order [buildTree] added the
+     * children in, ascending by id, which every replica shares.
+     */
+    private fun sortRightChildren(node: FugueNode) {
+        val sorted = node.rightChildren.sortedWith(rightSiblingComparator())
+        node.rightChildren.clear()
+        node.rightChildren.addAll(sorted)
     }
 
     /**
@@ -1004,8 +1020,8 @@ public class Fugue<V> private constructor(
     // ── Test-only differential oracle (#1207) ───────────────────────────────
     //
     // Not used by buildTree/rebuildSeqState above (production). Preserves the
-    // pre-#1207 *recursive* tree-build/sort/traverse exactly, so a differential
-    // test can assert the iterative rewrite produces identical output to this
+    // pre-#1207 *recursive* tree-build/sort/traverse exactly, but for sharing
+    // sortRightChildren (#4730), so a differential test can assert the iterative rewrite produces identical output to this
     // oracle across many randomized trees. Recursion depth here is only ever
     // bounded by the depth of the bushy (not deep-chain) trees such a test
     // generates — never call this against a real, potentially-deep op-log.
@@ -1061,7 +1077,7 @@ public class Fugue<V> private constructor(
 
     private fun sortChildrenRecursiveOracle(node: FugueNode) {
         node.leftChildren.sortWith(compareBy { it.id })
-        node.rightChildren.sortWith(rightSiblingComparator())
+        sortRightChildren(node)
         for (child in node.leftChildren) sortChildrenRecursiveOracle(child)
         for (child in node.rightChildren) sortChildrenRecursiveOracle(child)
     }
