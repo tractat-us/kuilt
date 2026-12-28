@@ -414,8 +414,8 @@ range, and what a room change may be from the floor on. A test
 puts [a released build in a room with a newer one](session.md#the-released-build-in-a-room-with-a-newer-one). The range ships in the
 same release as the greeting, since a host without it still refuses a newer number.
 
-The floor also covers the frames that `Quilter` and Raft send through a room, as ruled on 2026-12-28. That has
-[a design still to write](session.md#the-floor-covers-quilter-and-raft-too).
+The floor also covers the frames that `Quilter` and Raft send through a room, as ruled on 2026-12-28. The design says
+[what a change to each may be](session.md#the-floor-covers-quilter-and-raft-too).
 
 ### 6. The order
 
@@ -430,7 +430,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 7 | Built: TCP between two peers. | a flag |
 | 8 | WebSocket between two peers (#4565) | that link |
 | 9 | Built: the range at admission, and the test that runs a released build. | the room's Hello and `Challenge` |
-| 9b | `Quilter` and Raft across versions. Starts with a design. | perhaps `QuiltMessage` |
+| 9b | `Quilter` and Raft across versions | `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
 Steps 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. `RosterGate` will hold #4277's
@@ -481,8 +481,9 @@ One minor release takes all of it, with #4277 and #3048.
 - *Kotlin:* `Connection.traits` and `abort`, `Seam.flush`, `Seam.capability` and `Loom.capability()` became
   required. `Connection`'s three members and `Seam.relaysBroadcasts` went. `TransportCapability` has five new required
   fields.
-  The suite's `SeamCapabilities` and `capabilityGaps()` went. `Seam.peers` changes type.
-- *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. Not TCP.
+  The suite's `SeamCapabilities` and `capabilityGaps()` went. `Seam.peers` changes type. `Quilter`'s constructor takes the
+  state's serializer.
+- *Wire:* mesh, nw, WebRTC, Nearby, and WebSocket as ruled. `QuiltMessage`, by step 9b. Not TCP, and not Raft.
 
 The scan that `reach` replaced had ruled out a required member, because it would break every consumer's `Seam` for one
 rare answer. Here one member answers for everything, in a release that breaks them anyway.
