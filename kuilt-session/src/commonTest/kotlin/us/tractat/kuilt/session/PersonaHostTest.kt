@@ -136,7 +136,7 @@ class PersonaHostTest {
     /**
      * The host signs what only seating decides (spec § A9), so a joiner's `Welcome` is signed after
      * it is seated. A host that cannot sign it sends none of the burst, releases the seat it had just
-     * announced, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its Hello,
+     * given, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its Hello,
      * as it does a challenge it cannot sign. A joiner says its first Hello once, so an
      * unanswered one would end its join for good. The control's signer works, and its `Welcome` is
      * signed.
@@ -149,7 +149,7 @@ class PersonaHostTest {
         val refused = heard.filterIsInstance<AdmitMessage.Reject>().singleOrNull()
         assertAll(
             { assertEquals(1, fired, "rig: the host was asked to sign the Welcome once") },
-            { assertNull(seated, "the seat it had just announced is released") },
+            { assertNull(seated, "the seat it had just given is released") },
             { assertEquals(RejectCode.HostFailed, refused?.code, "and the joiner is refused: $heard") },
             { assertTrue(refused?.code?.retryable == true, "retryably") },
             { assertTrue(heard.none { it is AdmitMessage.Welcome }, "with no Welcome of the burst sent: $heard") },

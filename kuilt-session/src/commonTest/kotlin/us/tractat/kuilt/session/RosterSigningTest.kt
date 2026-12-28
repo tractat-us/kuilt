@@ -32,12 +32,13 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * What a host does when the roster entry it signs for a joiner (#4123) cannot be signed, or is
- * signed too late: the joiner is refused, and no member is ever told of its seat. Every party that
- * sends the entry shares one outcome, so the rosters cannot split.
+ * What a host does when the roster entry it signs for a joiner (#4123), or the joiner's direct
+ * `Welcome` (#4130), cannot be signed, or is signed too late: the joiner is refused, and no member is
+ * ever told of its seat. Every party that sends the entry shares one outcome, so the rosters cannot
+ * split.
  *
  * Real rooms over an [InMemoryLoom]. The host's [FakeKeyScheme] reaches only Bob's entry, by the
- * display name the entry signs.
+ * display name the entry signs, and the second direct `Welcome`, which answers him.
  */
 class RosterSigningTest {
     private val config = HeartbeatConfig(interval = 1.seconds, timeout = 4.seconds, reconnectWindow = 6.seconds)
@@ -50,12 +51,17 @@ class RosterSigningTest {
     }
 
     /**
-     * Carol is admitted, then Bob joins, with [beforeBobsEntry] run as the host signs Bob's entry.
+     * Carol is admitted, then Bob joins, with [beforeBobsEntry] run as the host signs Bob's entry and
+     * [beforeBobsWelcome] as it signs the direct `Welcome` that answers him.
      * Carol's events are collected from before Bob says Hello.
      */
-    private suspend fun TestScope.rooms(beforeBobsEntry: suspend () -> Unit): Rooms {
+    private suspend fun TestScope.rooms(beforeBobsWelcome: suspend () -> Unit = {}, beforeBobsEntry: suspend () -> Unit = {}): Rooms {
+        var welcomes = 0
         val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { op ->
-            if (op is FakeKeyOperation.Sign && op.message.decodeToString().let { "kuilt/roster-entry" in it && "Bob" in it }) beforeBobsEntry()
+            val signed = (op as? FakeKeyOperation.Sign)?.message?.decodeToString().orEmpty()
+            if ("kuilt/roster-entry" in signed && "Bob" in signed) beforeBobsEntry()
+            // A direct Welcome signs no joiner's name: Carol's is the first, Bob's the second.
+            if ("kuilt/welcome" in signed && ++welcomes == 2) beforeBobsWelcome()
         }
         val loom = InMemoryLoom()
         fun factory(index: Int, store: DeviceKeyStore = fakeKeyStore(index)) =
@@ -142,6 +148,34 @@ class RosterSigningTest {
             { assertTrue(slow.host.roster.value.none { it.identity.displayName == "Bob" }, "the host holds no seat for him") },
             { assertTrue("Bob" !in slow.carolHeard.joinedNames(), "Carol never hears Bob join: ${slow.carolHeard}") },
             { assertTrue(slow.carol.roster.value.none { it.identity.displayName == "Bob" }, "and holds no Bob") },
+        )
+        slow.leave()
+    }
+
+    /**
+     * Bob's direct `Welcome` shares the budget his entry is signed in (#4130). His entry signs at once,
+     * but his `Welcome` comes too late: Bob is refused and Carol never hears of him. The control's
+     * `Welcome` takes a while and lands inside the budget, and Carol hears Bob join.
+     */
+    @Test
+    fun aWelcomeSignedLaterThanTheBudgetNamesTheJoinerToNobody() = runTest {
+        val fast = rooms(beforeBobsWelcome = { delay(2.seconds) })
+        withTimeoutOrNull(budget) { fast.carol.roster.first { roster -> roster.any { it.identity.displayName == "Bob" } } }
+        val fastBobOnCarol = "Bob" in fast.carolHeard.joinedNames()
+        fast.leave()
+
+        var entrySigned = false
+        val slow = rooms(beforeBobsWelcome = { delay(budget + 5.seconds) }, beforeBobsEntry = { entrySigned = true })
+        val failed = refusalOf(slow.bob)
+        delay(budget)
+        runCurrent()
+        val code = (failed?.reason as? AdmissionFailure.Rejected)?.code
+        assertAll(
+            { assertTrue(fastBobOnCarol, "control: a Welcome signed inside the budget lets Carol hear Bob join") },
+            { assertTrue(entrySigned, "rig: Bob's entry was signed") },
+            { assertEquals(RejectCode.HostFailed, code, "a late Welcome refuses Bob: $failed") },
+            { assertTrue(slow.host.roster.value.none { it.identity.displayName == "Bob" }, "the host holds no seat for him") },
+            { assertTrue("Bob" !in slow.carolHeard.joinedNames(), "Carol never hears Bob join: ${slow.carolHeard}") },
         )
         slow.leave()
     }
