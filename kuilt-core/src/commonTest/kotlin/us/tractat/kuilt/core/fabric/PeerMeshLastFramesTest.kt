@@ -142,6 +142,23 @@ class PeerMeshLastFramesTest {
         )
     }
 
+    /** The app's time starts again when the peer that came has left as well. */
+    @Test
+    fun aPeerThatCameAndLeftGivesTheAppItsTimeAgain(): TestResult = test {
+        val rig = rig()
+        rig.sendOnTwoLinks()
+        rig.far.close()
+        delay(5.seconds)
+        val other = testMesh("other", Random(3))
+        join(rig.us, other)
+        delay(2.seconds)
+        other.close()
+        val from = currentTime
+        advanceTimeBy(60.seconds)
+        runCurrent()
+        assertEquals(10_000L, rig.tornAt?.minus(from))
+    }
+
     /** The first of two peers to leave had frames held. The second one's leaving must not cost them. */
     @Test
     fun aPeerThatLeftBeforeTheLastOneIsHeardToo(): TestResult = test {
@@ -168,19 +185,24 @@ class PeerMeshLastFramesTest {
         val links = List(2) { connectionPair() }
         val (silent, _) = connectionPair()
         backgroundScope.launch {
-            links.forEach { far.addLink(it.second) }
-            for (n in 1..30) far.broadcast(byteArrayOf(n.toByte()))
+            // The first ones on the older link. So the peer has left, and its last frames wait behind that link's.
+            far.addLink(links[0].second)
+            for (n in 1..10) far.broadcast(byteArrayOf(n.toByte()))
+            far.addLink(links[1].second)
+            for (n in 11..30) far.broadcast(byteArrayOf(n.toByte()))
             far.close()
         }
         val us = testMesh(
             "us", Random(1), endsWithItsLastPeer = true, DeliveryPolicy(capacity = 1), connections = links.map { it.first } + silent,
-        )
+        ).also { opened += it }
         val rig = Rig(this, us, far)
         val state = us.state.value
+        val peers = us.peers.value
         rig.appReads()
         advanceTimeBy(20.seconds)
         runCurrent()
         assertAll(
+            { assertEquals(setOf(us.selfId), peers, "rig: the peer has left") },
             { assertEquals(SeamState.Woven, state) },
             { assertEquals((1..30).toList(), rig.got) },
             { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), us.state.value) },
@@ -235,13 +257,22 @@ class PeerMeshLastFramesTest {
     }
 
     private suspend fun TestScope.rig(): Rig {
-        val us = testMesh("us", Random(1), endsWithItsLastPeer = true, DeliveryPolicy(capacity = 1))
+        val us = testMesh("us", Random(1), endsWithItsLastPeer = true, DeliveryPolicy(capacity = 1)).also { opened += it }
         val far = testMesh("far", Random(7))
         join(us, far)
         return Rig(this, us, far).also { runCurrent() }
     }
 
-    private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP, testBody = body)
+    /** The meshes under test. One that does not end by itself would keep the test's clock running for ever. */
+    private val opened = mutableListOf<Mesh>()
+
+    private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        try {
+            body()
+        } finally {
+            opened.forEach { it.close() }
+        }
+    }
 }
 
 /** One new link between [one] and [other], opened. Returns [one]'s end. */
