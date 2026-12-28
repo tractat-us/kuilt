@@ -1867,6 +1867,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     final fun differentKeyOnLiveIdIsRefused() // us.tractat.kuilt.conformance/RoomConformanceSuite.differentKeyOnLiveIdIsRefused|differentKeyOnLiveIdIsRefused(){}[0]
 
     // Targets: [apple]
+    final fun everyMemberNamesTheHost() // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberNamesTheHost|everyMemberNamesTheHost(){}[0]
+
+    // Targets: [apple]
     final fun everyMemberSeesMemberPersona() // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberSeesMemberPersona|everyMemberSeesMemberPersona(){}[0]
 
     // Targets: [apple]
@@ -2060,6 +2063,9 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun differentKeyOnLiveIdIsRefused(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.differentKeyOnLiveIdIsRefused|differentKeyOnLiveIdIsRefused(){}[0]
+
+    // Targets: [wasmJs]
+    final fun everyMemberNamesTheHost(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberNamesTheHost|everyMemberNamesTheHost(){}[0]
 
     // Targets: [wasmJs]
     final fun everyMemberSeesMemberPersona(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.everyMemberSeesMemberPersona|everyMemberSeesMemberPersona(){}[0]
