@@ -257,8 +257,11 @@ heard it from the old one never gets the field. (Read in the code, not run.)
 `kuilt-raft/module.md` then says that builds from the floor on can share a group. It keeps today's warning for older ones.
 
 **`GamePresence` is shared data as well.** Its voter list is a bare list and cannot take a field. A new word in a phone's slot is no better: an
-old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old phone no longer sees a host there. Something new
-goes in a slot or a channel of its own.
+old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old
+phone no longer sees a host there. Something new goes in a slot or a channel of its own.
+
+**Two small layouts are simply fixed.** `:kuilt-game` uses the heartbeat's ping and pong words, and can run over a `GossipFrame`, which has no room for a
+field. An older member hands a `GossipFrame` with another version number to the app. So a change to either raises the floor.
 
 **What stays the app's job:** its own values, moves and snapshots. Until every member has updated, it must not write a value, propose an action or
 take a snapshot that an older version of the app cannot read, or change what an existing action does. New facts can go under a new key, or in a
@@ -320,6 +323,5 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
 ## Open
 
 - **Which other formats does the floor cover?** `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` send strict formats of their own.
-  Nobody has read them for this. The proposal is to leave them out, and to say so in `usage.md`. `:kuilt-liveness` and `:kuilt-gossip` are another matter: `:kuilt-game`
-  uses the first and can run over the second, so their frames have to be read for this with step 9b.
+  Nobody has read them for this. The proposal is to leave them out, and to say so in `usage.md`.
 - **What should a second collector of a raw seam do?** That is wider than sessions: #2741 and #3096.
