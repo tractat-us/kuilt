@@ -39,7 +39,7 @@ class WarpLogRecordExporterUnreadSealedSegmentIdsTest {
     )
 
     /** Room for every record, so nothing is evicted; eight ops to a segment, so 8 exports roll. */
-    private fun exporterFor(store: DurableStore) = WarpLogRecordExporter(
+    private fun exporterFor(store: DurableStore) = logExporterWritingAs(
         replica = replica,
         store = store,
         maxRecords = 100,
@@ -186,7 +186,7 @@ class WarpLogRecordExporterUnreadSealedSegmentIdsTest {
     @Test
     fun everyIndexWrittenCoversTheIdsOfEverySegmentItNamesSealed() = runTest {
         val backing = RecordingStore()
-        val writer = WarpLogRecordExporter(replica, backing, maxRecords = 10, segmentOps = 8)
+        val writer = logExporterWritingAs(replica, backing, maxRecords = 10, segmentOps = 8)
         repeat(30) { writer.export(record(it)) }
         val (peerLog, _) = Rga.empty<LogRecord>().insertAllAfter(ReplicaId("B"), RgaId.HEAD, listOf(record(900)))
         assertEquals(ExportResult.Success, writer.merge(peerLog))

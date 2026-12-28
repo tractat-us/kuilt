@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, kotlin.uuid.ExperimentalUuidApi::class)
 
 package us.tractat.kuilt.otel
 
@@ -27,6 +27,7 @@ import us.tractat.kuilt.math.plusOrNull
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
+import kotlin.uuid.Uuid
 
 // Explicit, package-qualified name — NOT the `logger {}` lambda form. On
 // Kotlin/Native the lambda form resolves to an EMPTY logger name, which would make
@@ -38,6 +39,13 @@ import us.tractat.kuilt.store.StoreKey
 // would be re-captured and re-exported, feeding itself. Keep this name stable and
 // under the kuilt package.
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpLogRecordExporter")
+
+/** How many random hex digits [freshAuthor] adds: 40 bits, so 10,000 runs of one device meet with odds of 1 in 20,000. */
+private const val AUTHOR_DIGITS = 10
+
+/** An id for a new log of [replica]'s, which no other log of its has: the given id, `~`, and random digits. */
+private fun freshAuthor(replica: ReplicaId): ReplicaId =
+    ReplicaId("${replica.value}~${Uuid.random().toHexString().take(AUTHOR_DIGITS)}")
 
 /**
  * How many ops [segment] holds, for the roll threshold.
@@ -72,6 +80,17 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * A re-export is not always free: if the first attempt's write never landed (it was
  * refused, or the call was cancelled), the re-export writes the record before it
  * reports [ExportResult.Success].
+ *
+ * ## The id its records are written under
+ *
+ * A record's id in the log is a [ReplicaId] and a count, and the count is only as good as the
+ * log it is read from. A device that starts without its log counts from 1 again, and a peer that
+ * holds the earlier records would then have two records of one id (#4768). So the id belongs to
+ * the log, not to the device: a new log gets the given `replica` value, a `~` and ten random digits,
+ * and [LogSegmentIndex.author] keeps it. A log that loads goes on under the id it was written with.
+ *
+ * So a store that lasts costs one id for good, and an [InMemoryDurableStore] costs one for each run.
+ * To find a device's records among a peer's, compare what comes before the last `~`.
  *
  * ## Key inversion
  *
@@ -259,8 +278,8 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * pinned segment's `Compact` forward so the segment itself can go — is the obvious escape and is
  * deliberately absent: §9 of the design declined it, and nothing implements it.
  *
- * @param replica The [ReplicaId] for this device/process. Must be unique and stable
- *   across restarts (a UUID is recommended).
+ * @param replica Names this device or process, and must be unique to it (a UUID is recommended).
+ *   Its records are written under an id that starts with this one; see above.
  * @param store The [DurableStore] to persist CRDT state. Use [InMemoryDurableStore]
  *   in tests; wire a platform WAL (JVM file, IndexedDB, etc.) in production.
  * @param maxRecords Maximum number of records buffered in memory before eviction.
@@ -301,6 +320,9 @@ public class WarpLogRecordExporter(
      * [beforeMaterialise] runs as recovery starts to build the loaded log's entries. A test throws
      * from it to reach [adoptNumberingOnly], which nothing a store does can reach: a store failure
      * is handled where the call is made (#2181).
+     *
+     * [newAuthor] makes the id a new log's records are written under. A test that asserts on ids
+     * passes one that returns what it is given.
      */
     internal constructor(
         replica: ReplicaId,
@@ -309,13 +331,22 @@ public class WarpLogRecordExporter(
         bufferPolicy: BufferPolicy,
         segmentOps: Int,
         appliedOps: AppliedOpSink,
-        mintLease: Long,
-        beforeMaterialise: () -> Unit,
+        mintLease: Long = MINT_LEASE,
+        beforeMaterialise: () -> Unit = {},
+        newAuthor: (ReplicaId) -> ReplicaId = ::freshAuthor,
     ) : this(replica, store, maxRecords, bufferPolicy, segmentOps, appliedOps) {
         require(mintLease >= 2L) { "mintLease must be at least 2; got $mintLease" }
         this.mintLease = mintLease
         this.beforeMaterialise = beforeMaterialise
+        this.author = newAuthor(replica)
     }
+
+    /**
+     * The id this exporter's records are written under: a new one until recovery finds a log, and
+     * then that log's ([LogSegmentIndex.author]). Never the plain [replica] unless a log written
+     * before #4768 loaded. Guarded by [lock].
+     */
+    private var author: ReplicaId = freshAuthor(replica)
 
     /** How far a claim reaches past a turn's mints; see [MINT_LEASE]. Set once, at construction. */
     private var mintLease: Long = MINT_LEASE
@@ -1028,6 +1059,8 @@ public class WarpLogRecordExporter(
          */
         val lamportHighWater: Long,
         val seqHighWater: Long,
+        /** Who wrote [log], and goes on writing it. */
+        val author: ReplicaId,
     )
 
     /**
@@ -1106,7 +1139,8 @@ public class WarpLogRecordExporter(
      * Rebuilds the dedup map from the op-log so that re-export of previously
      * persisted records remains a no-op after a process restart.
      *
-     * If no persisted state exists, the exporter starts with an empty log.
+     * If no persisted state exists, the exporter starts with an empty log, under a new id
+     * (*The id its records are written under*, above).
      *
      * Deliberately **not** serialized by [writeMutex], unlike [export] and [merge]. Mutual
      * exclusion here would order the store writes while suggesting a safety it cannot deliver: an
@@ -1121,7 +1155,7 @@ public class WarpLogRecordExporter(
      * the whole process lifetime, on every launch, with nothing written and nothing logged (#1860).
      * What a failure costs instead depends on its kind:
      *
-     * - **An undecodable entry** is bad data. The exporter starts fresh.
+     * - **An undecodable entry** is bad data. The exporter starts fresh, under a new id.
      * - **A refused store call** — a throw, or a `CancellationException` the [store] mints at this
      *   live caller from its own `withTimeout` — leaves what is on disk unknown. The exporter
      *   **fails closed**: an [export], [merge] or [clear] reads again first, or, inside the backoff
@@ -1237,7 +1271,7 @@ public class WarpLogRecordExporter(
             // its ids: the next export mints past them rather than from what was read (#3410).
             // Raising past seqs the loaded log lacks leaves a hole, which the window's floor
             // crosses (windowPass); see LogSegmentIndex.seqHighWater.
-            val raised = recovered.log.advanceClock(replica, recovered.lamportHighWater, recovered.seqHighWater)
+            val raised = recovered.log.advanceClock(recovered.author, recovered.lamportHighWater, recovered.seqHighWater)
             beforeMaterialise()
             val entries = raised.entries()
             val suppression = Suppression.of(raised)
@@ -1296,7 +1330,8 @@ public class WarpLogRecordExporter(
             currentCoroutineContext().ensureActive()
             return Load.Refused(cause)
         }
-        if (indexBytes == null) return migrateLegacyBlob()
+        // A blob from before the segments was written under the plain replica, and all of it is here.
+        if (indexBytes == null) return migrateLegacyBlob(author = replica)
         val index = runCatchingCancellable { cbor.decodeFromByteArray(indexSerializer, indexBytes) }
             .getOrElse { cause -> return migrateBehindUndecodableIndex(cause) }
         // The active segment before anything else, so a refusal returns having deleted nothing
@@ -1351,7 +1386,9 @@ public class WarpLogRecordExporter(
             if (absorbed != null) merged = absorbed
         }
         val loaded = absorb(merged, active, index.active) ?: merged
-        val (lamportHighWater, seqHighWater) = highWaterOf(loaded, active, index.lamportHighWater, index.seqHighWater)
+        val author = index.author ?: replica
+        val (lamportHighWater, seqHighWater) =
+            highWaterOf(loaded, active, index.lamportHighWater, index.seqHighWater, author)
         return Load.Found(
             RecoveredState(
                 log = loaded,
@@ -1366,13 +1403,14 @@ public class WarpLogRecordExporter(
                 nextSegmentNumber = index.next,
                 lamportHighWater = lamportHighWater,
                 seqHighWater = seqHighWater,
+                author = author,
             ),
         )
     }
 
     /**
      * The highest of a high-water [lamport]/[seq] read from an index, [log]'s own clock and seq for
-     * this replica, and the [active] segment's. Guarded, since it runs past the point where
+     * [author], and the [active] segment's. Guarded, since it runs past the point where
      * recovery may not throw: a throw keeps the index's pair, which covers every sealed segment it
      * names.
      *
@@ -1381,10 +1419,16 @@ public class WarpLogRecordExporter(
      * [active] is read on its own as well as through [log] because [log] lacks it when absorbing
      * it threw.
      */
-    private fun highWaterOf(log: Rga<LogRecord>, active: Rga<LogRecord>, lamport: Long, seq: Long): Pair<Long, Long> =
+    private fun highWaterOf(
+        log: Rga<LogRecord>,
+        active: Rga<LogRecord>,
+        lamport: Long,
+        seq: Long,
+        author: ReplicaId,
+    ): Pair<Long, Long> =
         runCatchingCancellable {
             maxOf(lamport, log.lamport, active.lamport) to
-                maxOf(seq, log.seqHighWater(replica), active.seqHighWater(replica))
+                maxOf(seq, log.seqHighWater(author), active.seqHighWater(author))
         }.getOrElse { lamport to seq }
 
     /**
@@ -1402,10 +1446,11 @@ public class WarpLogRecordExporter(
      * The records a later index named are not recovered either way; nothing names their segments
      * any more. So the undecodable index is reported even when the blob loads.
      *
-     * **The high-water goes with the index** ([LogSegmentIndex.lamportHighWater]). Minting starts
-     * from the blob's clock, or from zero with no blob, so the ids minted next can be ids the lost
-     * segments hold. Nothing here reads those segments again, so this replica keeps no pair. A peer
-     * that merged their records does, and its next [merge] here keeps one record of each pair.
+     * **The high-water goes with the index** ([LogSegmentIndex.lamportHighWater]), and so does the
+     * name of the log's author. Nothing says how far the lost segments counted, and a peer may hold
+     * their records. So what this run writes goes under a new [author], the blob's log included
+     * (#4768). The blob's own records are then another author's, and dropping them costs what
+     * dropping a peer's does.
      *
      * **The blob loads verbatim, and that is a trade.** What made this replica forget its records
      * since the migration — the floor, the deletes, the `Compact`s — lived in segments the lost
@@ -1415,7 +1460,7 @@ public class WarpLogRecordExporter(
      * back is a smaller harm than losing logs nothing ever evicted.
      */
     private suspend fun migrateBehindUndecodableIndex(cause: Throwable): Load =
-        when (val legacy = migrateLegacyBlob()) {
+        when (val legacy = migrateLegacyBlob(lock.withLock { author })) {
             Load.Absent -> Load.Undecodable(cause)
             is Load.Found -> {
                 logger.error(cause) { "otel.logs: index does not decode; recovered the legacy entry it superseded" }
@@ -1536,7 +1581,7 @@ public class WarpLogRecordExporter(
      * had read, was superseded (#3384). Past the index write, the legacy delete is best-effort,
      * as on every later start.
      */
-    private suspend fun migrateLegacyBlob(): Load {
+    private suspend fun migrateLegacyBlob(author: ReplicaId): Load {
         val bytes = try {
             store.read(LEGACY_KEY)
         } catch (cause: Throwable) {
@@ -1553,7 +1598,8 @@ public class WarpLogRecordExporter(
             active = LEGACY_SEGMENT + 1,
             next = LEGACY_SEGMENT + 2,
             lamportHighWater = recovered.lamport,
-            seqHighWater = recovered.seqHighWater(replica),
+            seqHighWater = recovered.seqHighWater(author),
+            author = storedAuthor(author),
         )
         // Everything that can fail outside the store, before the commit point: nothing may throw
         // once the index is on disk.
@@ -1569,6 +1615,7 @@ public class WarpLogRecordExporter(
             nextSegmentNumber = index.next,
             lamportHighWater = index.lamportHighWater,
             seqHighWater = index.seqHighWater,
+            author = author,
         )
         try {
             store.write(segmentKey(LEGACY_SEGMENT), bytes)
@@ -1594,7 +1641,8 @@ public class WarpLogRecordExporter(
      * no id in a segment left on disk is minted again (#3410).
      */
     private fun adoptNumberingOnly(recovered: RecoveredState) {
-        log = log.advanceClock(replica, recovered.lamportHighWater, recovered.seqHighWater)
+        author = recovered.author
+        log = log.advanceClock(author, recovered.lamportHighWater, recovered.seqHighWater)
         // The index on disk already claims it, so restating it claims nothing new.
         durableSeqHighWater = maxOf(durableSeqHighWater, recovered.seqHighWater)
         mintClaim = mintClaim.atLeast(MintClaim(recovered.seqHighWater, recovered.lamportHighWater))
@@ -1624,6 +1672,7 @@ public class WarpLogRecordExporter(
         entries: List<Pair<RgaId, LogRecord>>,
         suppression: Suppression,
     ) {
+        author = recovered.author
         log = raised
         // What the index read claimed, or more where a segment read holds more: on disk either way.
         durableSeqHighWater = maxOf(durableSeqHighWater, recovered.seqHighWater)
@@ -1927,7 +1976,7 @@ public class WarpLogRecordExporter(
                 .toLong()
             if (mints == 0L) return
             // Past the ceiling the insert refuses the turn, which must then have written nothing.
-            val seq = log.seqHighWater(replica).plusOrNull(mints) ?: return
+            val seq = log.seqHighWater(author).plusOrNull(mints) ?: return
             val lamport = log.lamport.plusOrNull(mints) ?: return
             val needed = MintClaim(seq, lamport)
             if (mintClaim.covers(needed.plus(mintLease / 2))) return
@@ -2033,7 +2082,7 @@ public class WarpLogRecordExporter(
         // never reached them, and an export-only log at `maxRecords = 1` grew without bound (#3522).
         val after = tail
         // The one call that can refuse, with nothing committed yet.
-        val (newLog, inserts) = (eviction?.log ?: log).insertAllAfter(replica = replica, after = after, values = admitted)
+        val (newLog, inserts) = (eviction?.log ?: log).insertAllAfter(replica = author, after = after, values = admitted)
         val applied = (eviction?.removes ?: emptyList()) + inserts
         // The tombstones and inserts ride in the active segment, and folding them in is a CRDT
         // mutation too, so it is built here, on a local, with the other two.
@@ -2747,7 +2796,7 @@ public class WarpLogRecordExporter(
         activeSegment,
         // Every seq this replica minted since the last roll is in the active segment, and the
         // floor a window pass raised is pieced into it, so this is what the write puts on disk.
-        activeSegment.seqHighWater(replica),
+        activeSegment.seqHighWater(author),
     )
 
     /**
@@ -2915,7 +2964,7 @@ public class WarpLogRecordExporter(
         }
         val number = nextSegmentNumber++
         val suppression = Suppression.of(remote)
-        val seqHighWater = remote.seqHighWater(replica)
+        val seqHighWater = remote.seqHighWater(author)
         return PendingAdopt(
             number = number,
             suppression = suppression,
@@ -3055,8 +3104,12 @@ public class WarpLogRecordExporter(
             retired = retired.sorted(),
             lamportHighWater = maxOf(log.lamport, claim.lamport),
             seqHighWater = maxOf(seqHighWater, claim.seq),
+            author = storedAuthor(author),
         ),
     )
+
+    /** What the index says of [author]: nothing when it is the plain [replica], so an older build still reads it. */
+    private fun storedAuthor(author: ReplicaId): ReplicaId? = author.takeIf { it != replica }
 
     /** The claim every index write carries: the highest attempted, never lower. Must hold [lock]. */
     private fun restatedClaim(): MintClaim = claimAttempted.atLeast(mintClaim)
@@ -3332,7 +3385,7 @@ public class WarpLogRecordExporter(
         // own drop into a Compact that pins its segment for good (#3447). withOlderOwn is what
         // makes crossing it right: the pass drops every own record that arrived before one it
         // drops, so the hole's records, which arrived earlier still, are dropped with them.
-        val (newLog, delta) = log.dropWindowPastUnheld(replica, dropped) ?: return false
+        val (newLog, delta) = log.dropWindowPastUnheld(author, dropped) ?: return false
         // dropWindow returns null only for an EMPTY drop set; a set that changes nothing —
         // ids already under the floor, or never delivered here — comes back as this very
         // state with an inert delta. Persisting that would rewrite the segment for nothing.
@@ -3356,7 +3409,7 @@ public class WarpLogRecordExporter(
      * HEAD, as one anchored on a held id the pass dropped already does.
      */
     private fun dropUnheldOwn() {
-        val (newLog, delta) = log.dropAllOwn(replica) ?: return
+        val (newLog, delta) = log.dropAllOwn(author) ?: return
         installDrop(newLog, delta)
     }
 
@@ -3390,9 +3443,9 @@ public class WarpLogRecordExporter(
      * records a pass over a merged log drops are not: they are older than records already dropped.
      */
     private fun withOlderOwn(outside: Set<RgaId>): Set<RgaId> {
-        val newestDropped = outside.maxOfOrNull { if (it.replicaId == replica) it.seq else 0L } ?: return outside
+        val newestDropped = outside.maxOfOrNull { if (it.replicaId == author) it.seq else 0L } ?: return outside
         if (newestDropped == 0L) return outside
-        val older = log.sequence.filter { it.replicaId == replica && it.seq < newestDropped && it !in outside }
+        val older = log.sequence.filter { it.replicaId == author && it.seq < newestDropped && it !in outside }
         return if (older.isEmpty()) outside else outside + older
     }
 

@@ -56,6 +56,7 @@ class WarpLogRecordExporterAdoptNumberingOnlyTest {
         appliedOps = AppliedOpSink.Discarding,
         mintLease = MINT_LEASE_FOR_TEST,
         beforeMaterialise = beforeMaterialise,
+        newAuthor = { it },
     )
 
     private suspend fun indexOf(store: RecordingStore): LogSegmentIndex =

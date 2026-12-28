@@ -95,8 +95,8 @@ class LogTapConvergenceTest {
             { assertEquals(sent, stamped.map { it.record }, "records match plain pull() exactly") },
             {
                 assertTrue(
-                    stamped.all { it.rgaId.replicaId == ReplicaId("device") },
-                    "every stamp carries the producing device's ReplicaId",
+                    stamped.all { it.rgaId.replicaId.value.substringBeforeLast('~') == "device" },
+                    "every stamp names the producing device",
                 )
             },
             {
@@ -175,8 +175,8 @@ class LogTapConvergenceTest {
             { assertEquals(streamed.map { it.record.recordId }.toSet().size, 6, "no duplicates") },
             {
                 assertTrue(
-                    streamed.all { it.rgaId.replicaId == ReplicaId("device") },
-                    "every streamed record carries the producing device's ReplicaId",
+                    streamed.all { it.rgaId.replicaId.value.substringBeforeLast('~') == "device" },
+                    "every streamed record names the producing device",
                 )
             },
             {
