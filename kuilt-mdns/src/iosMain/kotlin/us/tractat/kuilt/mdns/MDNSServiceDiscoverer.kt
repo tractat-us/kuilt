@@ -46,7 +46,7 @@ public class MDNSServiceDiscoverer internal constructor(
 
     public constructor(
         serviceType: MDNSServiceType,
-    ) : this(serviceType, NetServiceBonjourBrowser, Dispatchers.Main)
+    ) : this(serviceType, NetServiceBonjourBrowser(), Dispatchers.Main)
 
     override val kind: DiscoveryKind = DiscoveryKind.Mdns
 

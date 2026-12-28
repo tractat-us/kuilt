@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -44,11 +45,10 @@ import kotlin.time.TimeSource
  *
  * **What this covers that the fake-based tests cannot.** A `BonjourBrowser` seam now exists, so
  * `MDNSDiscoverySourceConformanceIosTest` drives the flow logic against a fake browser and
- * `BonjourServiceDetachTest` drives the real `ServiceDelegate` with synthetic services. Neither
- * runs a real [NSNetServiceBrowser]: only this test exercises live Bonjour end to end —
- * `NSNetServiceBrowser → delegate → callbackFlow → MDNSAdvertisement` — and it covers
- * `discoveries()` alone. Nothing yet drives a real `didRemoveService`, which is the departures path
- * (#2407).
+ * `BonjourServiceDetachTest` and `NetServiceBonjourBrowserTest` drive the real `ServiceDelegate` and
+ * browser wiring with synthetic services. None of them hears from Bonjour: only this test runs both
+ * feeds live, `NSNetServiceBrowser → delegate → callbackFlow`, so only this test shows that the
+ * platform calls `didRemoveService` at all, and with the name the resolution carried.
  *
  * **Run-loop discipline:** K/N iOS tests run on the **main thread**.
  * `runBlocking` on the main thread blocks the main `CFRunLoop`, which starves
@@ -116,6 +116,36 @@ class MDNSServiceDiscovererIosTest {
         )
     }
 
+    /**
+     * Withdraws a live service and asserts that [MDNSServiceDiscoverer.departures], collected alone,
+     * emits its peer id.
+     *
+     * [MDNSServiceDiscoverer.departures] emits nothing when it learns a peer, so there is no signal
+     * for "now withdraw it". The service is withdrawn and re-published until a departure arrives: an
+     * early withdrawal costs one round, not the verdict.
+     */
+    @Test
+    fun a_withdrawn_service_departs_under_its_peer_id() {
+        val expectedPeerId = PeerId("ios-test-peer-departing")
+        var departed: String? = null
+        testScope.launch {
+            MDNSServiceDiscoverer(MDNSServiceType(SERVICE_TYPE_CANONICAL))
+                .departures()
+                .collect { if (it == expectedPeerId.value) departed = it }
+        }
+
+        repeat(DEPARTURE_ROUNDS) {
+            if (departed != null) return@repeat
+            advertiseService(peerId = expectedPeerId)
+            spinMainRunLoop(DEPARTURE_HALF_ROUND_MS) { departed != null }
+            stopAdvertisedService()
+            spinMainRunLoop(DEPARTURE_HALF_ROUND_MS) { departed != null }
+        }
+        testScope.assertNoneEscaped()
+
+        assertEquals(expectedPeerId.value, departed, "withdrawing the service must emit its peer id")
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /**
@@ -181,6 +211,8 @@ class MDNSServiceDiscovererIosTest {
         const val TEST_PORT: Int = 19500
         const val DISCOVERY_TIMEOUT_MS: Long = 15_000L
         const val RUN_LOOP_SLICE_S: Double = 0.1
+        const val DEPARTURE_ROUNDS: Int = 5
+        const val DEPARTURE_HALF_ROUND_MS: Long = 3_000L
     }
 }
 
