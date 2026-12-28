@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.fabric.Connection
@@ -58,20 +59,99 @@ class RoomHubSeamSendToTest {
         )
     }
 
-    /** The room lists a member until the loom has noticed that its link ended. A frame in that window is lost too. */
+    /** A room lets a member go with the send that finds her link dead, and does not wait for the loom to notice (#4587). */
     @Test
-    fun aFrameForAMemberWhoseLinkHasGoneThrowsBeforeTheRoomNotices(): TestResult = test {
+    fun aMemberWhoseLinkHasDiedIsGoneWhenTheSendThrows(): TestResult = test {
         val room = loomRoom()
         val alice = join(room, ALICE)
         alice.link.onSend = { error("the link is dead") }
-        runCatchingCancellable { room.hub.sendTo(ALICE, frame(1)) }
-        assertTrue(ALICE in room.hub.peers.value, "rig: the room has not noticed yet")
 
-        assertFailsWith<PeerNotConnected> { room.hub.sendTo(ALICE, frame(2)) }
-        assertEquals(1, alice.link.refused, "rig: the second frame found no link to go to")
+        assertFailsWith<PeerNotConnected> { room.hub.sendTo(ALICE, frame(1)) }
 
+        assertAll(
+            { assertEquals(1, alice.link.refused, "rig: the frame reached the link") },
+            { assertEquals(setOf(SERVER), room.hub.peers.value) },
+        )
+    }
+
+    /** Only the room that sent has noticed. Her other room lists her until it sends too, or the loom tears her link down. */
+    @Test
+    fun aMemberIsLetGoByOneRoomAtATime(): TestResult = test {
+        val room = loomRoom()
+        val other = room.loom.host(Pattern(OTHER_ROOM))
+        val alice = join(room, ALICE)
+        alice.says(OTHER_ROOM, frame(0))
         runCurrent()
-        assertEquals(setOf(SERVER), room.hub.peers.value, "and then it does")
+        assertTrue(ALICE in other.peers.value, "rig: she is in both rooms")
+        alice.link.onSend = { error("the link is dead") }
+
+        assertFailsWith<PeerNotConnected> { room.hub.sendTo(ALICE, frame(1)) }
+        val listedAfterOneSend = other.peers.value
+        assertFailsWith<PeerNotConnected> { other.sendTo(ALICE, frame(2)) }
+
+        assertAll(
+            { assertEquals(setOf(SERVER, ALICE), listedAfterOneSend) },
+            { assertEquals(1, alice.link.refused, "rig: the second room's frame found no link to go to") },
+            { assertEquals(setOf(SERVER), other.peers.value) },
+        )
+    }
+
+    /**
+     * A frame she sent before her link died is still on its way to the room when the send fails. It is read, and does not
+     * bring her back, so she leaves once and not again with the loom's teardown.
+     */
+    @Test
+    fun aMemberLetGoLeavesOnce(): TestResult = test {
+        val gate = CompletableDeferred<Boolean>()
+        val room = loomRoom(RoomAuthorizer { _, name -> if (name == OTHER_ROOM) gate.await() else true })
+        room.loom.host(Pattern(OTHER_ROOM))
+        val rosters = mutableListOf<Set<PeerId>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { room.hub.peers.collect { rosters += it } }
+        val alice = join(room, ALICE)
+        val read = room.hub.collected(this)
+        // The loom reads a link one frame at a time, so the second waits for the other room to decide.
+        alice.says(OTHER_ROOM, frame(0))
+        alice.says(ROOM, frame(7))
+        runCurrent()
+        val readBefore = read.toList()
+        alice.link.onSend = { error("the link is dead") }
+
+        assertFailsWith<PeerNotConnected> { room.hub.sendTo(ALICE, frame(1)) }
+        gate.complete(false)
+        runCurrent()
+
+        assertAll(
+            { assertEquals(listOf(emptyList()), readBefore, "rig: her last frame had not reached the room") },
+            { assertEquals(listOf(emptyList(), listOf<Byte>(7)), read, "and it did") },
+            { assertEquals(emptySet(), room.loom.connectedPeers.value, "rig: the loom has torn her link down") },
+            { assertEquals(listOf(setOf(SERVER), setOf(SERVER, ALICE), setOf(SERVER)), rosters) },
+        )
+    }
+
+    /** Her old link loses its frame only once she is back on a new one, so the room has nobody to let go. */
+    @Test
+    fun aMemberBackOnANewLinkOutlivesTheOldOne(): TestResult = test {
+        val cut = CompletableDeferred<Unit>()
+        val room = loomRoom()
+        val old = join(room, ALICE)
+        old.link.onSend = { cut.await(); error("the old link is dead") }
+        val sending = watched { room.hub.sendTo(ALICE, frame(1)) }
+        runCurrent()
+        val new = join(room, ALICE)
+        val rosters = mutableListOf<Set<PeerId>>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { room.hub.peers.collect { rosters += it } }
+
+        cut.complete(Unit)
+        runCurrent()
+        room.hub.sendTo(ALICE, frame(2))
+        runCurrent()
+
+        assertAll(
+            { assertIs<PeerNotConnected>(sending.ended) },
+            { assertEquals(1, old.link.refused, "rig: the frame was lost on the old link") },
+            { assertEquals(listOf(setOf(SERVER, ALICE)), rosters, "she never left") },
+            { assertContentEquals(frame(2), new.heard.single()) },
+        )
     }
 
     /** The numbers are the room's own: what it published, and what every layer below holds back. */
@@ -126,6 +206,22 @@ class RoomHubSeamSendToTest {
             { assertEquals(1, alice.link.refused, "rig: the frame reached the dead link") },
             { assertContentEquals(frame(1), bob.heard.single()) },
             { assertEquals(setOf(SERVER, BOB), room.hub.peers.value) },
+        )
+    }
+
+    /** With nobody else to write to, the loom has had no turn to tear her link down when the broadcast returns. */
+    @Test
+    fun aBroadcastLetsADeadMemberGoAsASendDoes(): TestResult = test {
+        val room = loomRoom()
+        val alice = join(room, ALICE)
+        alice.link.onSend = { error("the link is dead") }
+
+        room.hub.broadcast(frame(1))
+
+        assertAll(
+            { assertEquals(1, alice.link.refused, "rig: the frame reached the dead link") },
+            { assertEquals(setOf(ALICE), room.loom.connectedPeers.value, "rig: the loom has not noticed") },
+            { assertEquals(setOf(SERVER), room.hub.peers.value) },
         )
     }
 
@@ -203,11 +299,50 @@ class RoomHubSeamSendToTest {
         assertEquals(listOf(2), onTheNewLink, "the next frame has her new link")
     }
 
+    /** A far end that left in good order takes no more frames, and its last ones are still to be read. */
+    @Test
+    fun aMemberWhoseLinkStillHasHerStays(): TestResult = test {
+        val hub = hubWith(DyingLink(lost = false))
+        assertFailsWith<PeerNotConnected> { hub.sendTo(ALICE, frame(1)) }
+        hub.broadcast(frame(2))
+        assertEquals(setOf(SERVER, ALICE), hub.peers.value)
+    }
+
+    /** Once she is let go her id is free, and a frame she left behind is not the next holder's. */
+    @Test
+    fun aFrameLeftBehindIsNotCreditedToTheNextHolder(): TestResult = test {
+        val hub = RoomHubSeam(ROOM, SERVER, RoomAuthorizer.AllowAll)
+        val read = hub.collected(this)
+        val dying = DyingLink(lost = true)
+        val next = OutboundSender { }
+        hub.deliver(ALICE, Swatch(payload = frame(1), sender = ALICE), dying, Principal("alice"))
+        assertFailsWith<PeerNotConnected> { hub.sendTo(ALICE, frame(0)) }
+        hub.deliver(ALICE, Swatch(payload = frame(2), sender = ALICE), next, Principal("mallory"))
+        hub.deliver(ALICE, Swatch(payload = frame(3), sender = ALICE), dying, Principal("alice"))
+        runCurrent()
+
+        assertAll(
+            { assertEquals(listOf(listOf<Byte>(1), listOf<Byte>(2)), read) },
+            { assertEquals(mapOf(ALICE to Principal("mallory")), hub.attestedPrincipals.value) },
+        )
+    }
+
     // ── rig ──────────────────────────────────────────────────────────────────────
 
-    private class LoomRoom(val source: InMemoryConnectionSource, val hub: Seam)
+    private class LoomRoom(val source: InMemoryConnectionSource, val loom: MuxServerLoom, val hub: Seam)
 
-    private class Member(val link: Link, val heard: List<ByteArray>)
+    private class Member(val link: Link, private val mux: NamedMux, val heard: List<ByteArray>) {
+        suspend fun says(room: String, payload: ByteArray) = mux.channel(room).broadcast(payload)
+    }
+
+    /** A link that takes nothing, and says whether it has let the member go. */
+    private class DyingLink(override val lost: Boolean) : OutboundSender {
+        override suspend fun send(payload: ByteArray): Unit = error("the link takes no more")
+    }
+
+    private fun Seam.collected(scope: TestScope): List<List<Byte>> = mutableListOf<List<Byte>>().also { read ->
+        scope.backgroundScope.launch { incoming.collect { read += it.toByteArray().toList() } }
+    }
 
     /** The server's end of a member's link, whose sends do [onSend] first. */
     private class Link(private val delegate: Connection) : Connection by delegate {
@@ -230,17 +365,17 @@ class RoomHubSeamSendToTest {
     private fun test(body: suspend TestScope.() -> Unit): TestResult =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP, testBody = body)
 
-    private suspend fun TestScope.loomRoom(): LoomRoom {
+    private suspend fun TestScope.loomRoom(authorizer: RoomAuthorizer = RoomAuthorizer.AllowAll): LoomRoom {
         val source = InMemoryConnectionSource()
         val loom = MuxServerLoom(
             source = source,
             scope = backgroundScope,
             selfId = SERVER,
-            authorizer = RoomAuthorizer.AllowAll,
+            authorizer = authorizer,
             dispatcher = StandardTestDispatcher(testScheduler),
             random = Random(13L),
         )
-        return LoomRoom(source, loom.host(Pattern(ROOM)))
+        return LoomRoom(source, loom, loom.host(Pattern(ROOM)))
     }
 
     private suspend fun TestScope.join(room: LoomRoom, id: PeerId, maxFrameBytes: Int? = null): Member {
@@ -248,14 +383,15 @@ class RoomHubSeamSendToTest {
         val link = Link(serverEnd)
         room.source.offer(link)
         val base = hubMesh(LinkMemory(id), listOf(clientEnd), StandardTestDispatcher(testScheduler), Random(id.hashCode()))
-        val channel = NamedMux(base, backgroundScope).channel(ROOM)
+        val mux = NamedMux(base, backgroundScope)
+        val channel = mux.channel(ROOM)
         val heard = mutableListOf<ByteArray>()
         backgroundScope.launch { channel.incoming.collect { heard += it.toByteArray() } }
         // A hub admits a link on its first frame for the room.
         channel.broadcast(byteArrayOf())
         room.hub.peers.first { id in it }
         runCurrent()
-        return Member(link, heard)
+        return Member(link, mux, heard)
     }
 
     private suspend fun hubWith(alice: OutboundSender): RoomHubSeam =
@@ -283,6 +419,7 @@ class RoomHubSeamSendToTest {
 
     private companion object {
         const val ROOM = "table-7"
+        const val OTHER_ROOM = "table-9"
         const val LINK_LIMIT = 256
         val SERVER = PeerId("server")
         val ALICE = PeerId("alice")

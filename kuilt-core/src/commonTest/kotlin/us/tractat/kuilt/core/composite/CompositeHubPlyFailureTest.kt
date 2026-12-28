@@ -83,6 +83,20 @@ class CompositeHubPlyFailureTest {
         )
     }
 
+    /** A member whose link has died is an ordinary departure, and says nothing about the ply (#4587). */
+    @Test
+    fun aMemberWhoseLinkHasDiedIsNoFaultOfTheHub(): TestResult = overAHubAndAMesh { rig ->
+        rig.hub.failing = true
+        rig.host.sendTo(rig.joiner.selfId, byteArrayOf(1))
+        runCurrent()
+
+        assertAll(
+            { assertTrue(rig.hub.refused > 0, "rig: the hub's link refused a frame") },
+            { assertEquals(listOf(1), rig.heard, "rig: the other ply took it") },
+            { assertEquals(emptyList(), rig.reports.map { it.plyId to it.phase }) },
+        )
+    }
+
     private class FailingLink(private val delegate: Connection) : Connection by delegate {
         var failing = false
         var refused = 0
@@ -103,6 +117,8 @@ class CompositeHubPlyFailureTest {
         val host: Seam,
         val joiner: Seam,
         val heard: List<Int>,
+        /** What the host's composite said of its plies. */
+        val reports: List<PlyReconcileException>,
     )
 
     private fun overAHubAndAMesh(body: suspend TestScope.(Rig) -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -114,12 +130,14 @@ class CompositeHubPlyFailureTest {
         val source = InMemoryConnectionSource().also { it.offer(hubLink) }
         val server = MuxServerLoom(source, backgroundScope, PeerId("host-hub"), RoomAuthorizer.AllowAll, dispatcher = dispatcher, random = Random(1))
 
+        val reports = mutableListOf<PlyReconcileException>()
         val hosting = async {
-            composite("host", dispatcher, server.host(Pattern(ROOM)), peerMesh(LinkMemory(PeerId("host-mesh")), listOf(meshLink), dispatcher, Random(2)))
+            val mesh = peerMesh(LinkMemory(PeerId("host-mesh")), listOf(meshLink), dispatcher, Random(2))
+            composite("host", dispatcher, server.host(Pattern(ROOM)), mesh) { reports += it }
         }
         val joining = async {
             val spoke = hubMesh(LinkMemory(PeerId("joiner-hub")), listOf(spokeEnd), dispatcher, Random(3))
-            composite("joiner", dispatcher, room(spoke, backgroundScope), peerMesh(LinkMemory(PeerId("joiner-mesh")), listOf(joinerEnd), dispatcher, Random(4)))
+            composite("joiner", dispatcher, room(spoke, backgroundScope), peerMesh(LinkMemory(PeerId("joiner-mesh")), listOf(joinerEnd), dispatcher, Random(4))) {}
         }
         val host = hosting.await()
         val joiner = joining.await()
@@ -133,13 +151,21 @@ class CompositeHubPlyFailureTest {
         assertEquals(listOf(0), heard, "rig: the two ends talk")
         heard.clear()
 
-        body(Rig(hubLink, meshLink, host, joiner, heard))
+        body(Rig(hubLink, meshLink, host, joiner, heard, reports))
         host.close()
         joiner.close()
     }
 
-    private suspend fun composite(id: String, dispatcher: CoroutineDispatcher, hub: Seam, mesh: Seam): Seam =
-        CompositeLoom(listOf(PlyId("hub") to given(hub), PlyId("mesh") to given(mesh)), dispatcher = dispatcher).host(Pattern(id))
+    private suspend fun composite(
+        id: String,
+        dispatcher: CoroutineDispatcher,
+        hub: Seam,
+        mesh: Seam,
+        onPlyFailure: (PlyReconcileException) -> Unit,
+    ): Seam {
+        val plies = listOf(PlyId("hub") to given(hub), PlyId("mesh") to given(mesh))
+        return CompositeLoom(plies, dispatcher = dispatcher, onPlyFailure = onPlyFailure).host(Pattern(id))
+    }
 
     /** The joiner's view of the room, which the hub admits on its first frame. */
     private suspend fun room(spoke: Seam, scope: CoroutineScope): Seam =

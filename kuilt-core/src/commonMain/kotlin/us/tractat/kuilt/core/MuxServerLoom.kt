@@ -281,6 +281,9 @@ public class MuxServerLoom(
                         } else {
                             SpokeWire.Legacy
                         }
+
+                    /** The link's mesh has one link, so a peer it no longer lists does not come back to it. */
+                    override val lost: Boolean get() = connPeerId !in rawSeam.peers.value
                 }
             }
         }

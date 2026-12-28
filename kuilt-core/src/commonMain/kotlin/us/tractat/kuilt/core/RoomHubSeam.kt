@@ -47,6 +47,15 @@ internal fun interface OutboundSender {
      * hand-built sender in a test.
      */
     val wire: SpokeWire get() = SpokeWire.Legacy
+
+    /**
+     * Whether this link has let its far end go, for good. A failed [send] does not say so by itself. Once the far end's
+     * stream has ended, in good order or not, the link takes no more frames, and its far end stays until the ones it
+     * sent have been read.
+     *
+     * `false`, the default, is a sender that never says, and its member stays until [RoomHubSeam.deregister].
+     */
+    val lost: Boolean get() = false
 }
 
 /**
@@ -111,7 +120,9 @@ internal val HUB_FEATURES: LinkFeatures = LinkFeatures.of { feature ->
  *    registered. All subsequent frames from that connection on this channel are then
  *    forwarded to [incoming] and the connection appears in [peers].
  *
- * A connection is deregistered via [deregister] when its underlying link tears.
+ * A connection is deregistered via [deregister] when its underlying link tears. A send that finds the link dead first
+ * ([OutboundSender.lost]) takes the member out at once, from this room only: its other rooms list it until a send of
+ * their own, or the teardown. What it had sent before is still read here, and does not bring it back (#4587).
  *
  * ## Reconnect / resume
  *
@@ -128,8 +139,9 @@ internal val HUB_FEATURES: LinkFeatures = LinkFeatures.of { feature ->
  * Both halves are refused together: the roster entry and the sender.
  *
  * - **"Its link lives" means registered here**: from the frame that registered the link until
- *   [deregister]. The hub cannot tell a dead link it has not noticed from a quiet one, so an id stays
- *   held until the transport reports the drop. That wait falls only on a *different* principal.
+ *   [deregister], or a send that finds it dead. The hub cannot tell a dead link it has not noticed
+ *   from a quiet one, so an id stays held until one of the two. That wait falls only on a *different*
+ *   principal, and through a [MuxServerLoom] it lasts until the teardown.
  * - **The same principal replaces its own link on its first frame**, noticed dead or not. So a
  *   principal must be stable across a peer's reconnects: one naming a session or a token, not an
  *   account or a device, locks a returning peer out until its old link is noticed dead.
@@ -234,7 +246,7 @@ public class RoomHubSeam internal constructor(
      * Host-verified principals of currently-registered peers ([PrincipalRoster]). Maintained under
      * [lock] in the SAME critical sections that mutate [registered] and [roster], so its key set can
      * never desync from the live membership: an entry is added only alongside a registration and
-     * removed only alongside a deregistration or [close].
+     * removed only in [unregisterLocked] or [close].
      *
      * A peer that has **never** been admitted with an attestation is absent from the map — never a
      * `null`-valued entry.
@@ -256,6 +268,12 @@ public class RoomHubSeam internal constructor(
      * leaves at that link's [deregister], and the set empties at [close].
      */
     private val refusedOldClients = mutableSetOf<OutboundSender>()
+
+    /**
+     * The links a send has found dead ([letGoIfLost]) that the loom has not torn down yet. Guarded by [lock]. Only a
+     * registered link enters, so its [deregister] is still to come and takes it out. The set empties at [close].
+     */
+    private val letGo = mutableSetOf<OutboundSender>()
 
     // The hub is a peer in its own room (#1506), and it is as good between joiners as with them.
     private val roster = RosterGate(selfId, EmptyRoster.SaysNothing)
@@ -340,8 +358,12 @@ public class RoomHubSeam internal constructor(
         principal: Principal?,
     ) {
         if (state.value is SeamState.Torn) return
-        val alreadyRegistered = lock.withLock { registered[connPeerId] === sender }
-        if (!alreadyRegistered) {
+        val (alreadyRegistered, isLetGo) = lock.withLock { (registered[connPeerId] === sender) to (sender in letGo) }
+        if (isLetGo) {
+            // Sent before its link died, so it is read. Registered again, a member who has left would come back until the
+            // loom's teardown. Somebody else may hold the id by now, and the frame is not theirs.
+            if (lock.withLock { refusesLocked(connPeerId, principal) }) return
+        } else if (!alreadyRegistered) {
             // A spoke dialing as the room's own id would be listed as the room itself. Refused first,
             // so nothing about the room, its id included, is ever sent to it.
             if (connPeerId == selfId) return
@@ -396,7 +418,7 @@ public class RoomHubSeam internal constructor(
         // the security-conscious pattern — flips from accidentally fail-CLOSED to fail-OPEN.
         //
         // Keyed on [principals] alone: `principals`' keys are a subset of `registered`'s by
-        // construction (both are mutated only in [deliver], [deregister] and [close], and an
+        // construction (both are mutated only in [deliver], [unregisterLocked] and [close], and an
         // entry is only ever added in [deliver] alongside a registration), so an entry IS a live
         // attested link. A peer whose link dropped is out of both maps and rejoins freely,
         // attested or not.
@@ -467,20 +489,36 @@ public class RoomHubSeam internal constructor(
     internal fun deregister(connPeerId: PeerId, sender: OutboundSender) {
         lock.withLock {
             refusedOldClients.remove(sender)
-            if (registered[connPeerId] === sender) {
-                registered.remove(connPeerId)
-                roster.update { it - connPeerId }
-                if (principals.remove(connPeerId) != null) _attestedPrincipals.value = principals.toMap()
-            }
+            letGo.remove(sender)
+            unregisterLocked(connPeerId, sender)
         }
+    }
+
+    /**
+     * Take [connPeerId] out after a send to it failed, if its link is [OutboundSender.lost]. A member who has come back on
+     * another link meanwhile stays. The loom's [deregister] follows, and finds nobody to remove.
+     */
+    private fun letGoIfLost(connPeerId: PeerId, sender: OutboundSender) {
+        // Read outside [lock], as every answer of a sender's is.
+        if (!sender.lost) return
+        lock.withLock { if (unregisterLocked(connPeerId, sender)) letGo += sender }
+    }
+
+    /** Remove [connPeerId] if [sender] is still its registered link, and say whether it was. Caller holds [lock]. */
+    private fun unregisterLocked(connPeerId: PeerId, sender: OutboundSender): Boolean {
+        if (registered[connPeerId] !== sender) return false
+        registered.remove(connPeerId)
+        roster.update { it - connPeerId }
+        if (principals.remove(connPeerId) != null) _attestedPrincipals.value = principals.toMap()
+        return true
     }
 
     override suspend fun broadcast(payload: ByteArray) {
         checkOpen()
-        val targets = lock.withLock { registered.values.toList() }
-        targets.forEach { sender ->
-            runCatchingCancellable { sender.send(payload) }
-                .onFailure { /* best-effort: torn spoke — ignore */ }
+        val targets = lock.withLock { registered.toList() }
+        targets.forEach { (peer, sender) ->
+            // Best-effort: the caller is not told of a spoke that did not take it.
+            runCatchingCancellable { sender.send(payload) }.onFailure { letGoIfLost(peer, sender) }
         }
     }
 
@@ -491,7 +529,8 @@ public class RoomHubSeam internal constructor(
      * - **Any other exception is [PeerNotConnected], with the link's own as its cause.** A link that will not
      *   take a frame is news about that member and never about this room, whatever type it came as. A torn link
      *   throws an [IllegalStateException] and may make up a cancellation. Passed on as they are, the first would
-     *   say that this room is closed, and the second would end the caller without a word.
+     *   say that this room is closed, and the second would end the caller without a word. If the link has let the member
+     *   go, so has this room by the time it throws, and [peers] does not name a member no frame can reach (#4587).
      * - **After [close] it is the closed room's [IllegalStateException]** (#2448).
      * - **The caller's own cancellation stays one**, whatever the link threw because of it.
      *
@@ -512,6 +551,7 @@ public class RoomHubSeam internal constructor(
         } catch (refused: Exception) {
             currentCoroutineContext().ensureActive()
             if (state.value is SeamState.Torn) throw IllegalStateException(closedMessage, refused)
+            letGoIfLost(peer, target)
             throw PeerNotConnected(peer, refused)
         }
     }
@@ -535,6 +575,7 @@ public class RoomHubSeam internal constructor(
             registered.clear()
             principals.clear()
             refusedOldClients.clear()
+            letGo.clear()
             _attestedPrincipals.value = emptyMap()
         }
         if (!ended) return
