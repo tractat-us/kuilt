@@ -9,6 +9,8 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ThreadContextElement
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -22,6 +24,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -79,13 +82,36 @@ class NwFormationStuckDumpTest {
     }
 
     /**
+     * [runTest] for a test that weaves, which fails if [body] leaves a session running (#3082).
+     *
+     * A session runs on a `Job` with no parent, so ending the test does not end it. Its timers re-arm for
+     * ever, and once [body] returns [runTest] runs the scheduler until it is idle, outside its own
+     * `timeout`. Such a test never ends, and what it logs meanwhile takes the Gradle daemon out of memory:
+     * no result is written, and other builds on that daemon fail with it. The seam can be one that
+     * [NwLoom.weave] never returned, so [body] may have nothing to close. This finds it by its `Job`.
+     */
+    private fun loomTest(body: suspend TestScope.() -> Unit) {
+        val roots = RootJobs()
+        runTest(StandardTestDispatcher() + roots, timeout = TEST_WEDGE_BACKSTOP) {
+            var leftRunning = emptyList<Job>()
+            try {
+                body()
+            } finally {
+                // runTest ends these two itself.
+                leftRunning = roots.cancelAllExcept(setOf(coroutineContext.job.root(), backgroundScope.coroutineContext.job.root()))
+            }
+            assertEquals(emptyList(), leftRunning, "the test ended with a session still running, now cancelled")
+        }
+    }
+
+    /**
      * End a still-pending [NwLoom.weave] and let its cleanup run — **mandatory** in every arm here, and
      * not merely tidiness.
      *
      * `weave` builds the seam on a parentless `SupervisorJob` scope precisely so a consumer cancelling the
      * caller does not kill the session, so `runTest` cancelling `backgroundScope` does not reach it either.
      * Left running, the redial loop and the formation-stuck loop keep re-arming timers on the test
-     * scheduler, which then never goes idle — under `runTest` that is a **hang, not a failure**. Cancelling
+     * scheduler, which then never goes idle. [loomTest] fails a test that leaves them running. Cancelling
      * the weave takes the documented back-out path (`weave` closes the unreturned seam under
      * `NonCancellable`), which cancels the whole scope.
      */
@@ -113,7 +139,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun aLoomThatCanSeeAPeerAndHasNotConnectedDumpsItsStateAtWarn() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             withCapture { appender ->
                 val tag = "stuck"
                 val radio = FakeNwRadio()
@@ -207,7 +233,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun anIdleLoomWithNobodyAroundNeverDumps() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             withCapture { appender ->
                 val tag = "idle"
                 val radio = FakeNwRadio()
@@ -262,7 +288,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun theWeaveTimeoutDumpsTheStateThatExplainsItBeforeTheSeamIsDiscarded() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             withCapture { appender ->
                 val tag = "timeout"
                 val radio = FakeNwRadio()
@@ -338,7 +364,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun theWeaveTimeoutFailureCarriesTheFormationStateAndNotJustTheDeadline() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             withCapture { appender ->
                 val tag = "xmsg"
                 val radio = FakeNwRadio()
@@ -428,7 +454,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun theDumpStopsWhileWovenAndReArmsGeometricallyOnTheReForm() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             withCapture { appender ->
                 val tag = "reform"
                 val radio = FakeNwRadio()
@@ -559,7 +585,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun theDumpNamesAnMdnsRenameOfThisDevicesOwnAdvertisement() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             withCapture { appender ->
                 val tag = "rename"
                 val radio = FakeNwRadio()
@@ -631,7 +657,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun aRedialerThatReachesTheBackOffCeilingReportsItOnceAtWarn() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             withCapture { appender ->
                 val tag = "ceiling"
                 val radio = FakeNwRadio()
@@ -717,7 +743,7 @@ class NwFormationStuckDumpTest {
      */
     @Test
     fun theDumpIsCallableOnDemandAndReportsWhenThereIsNoLiveFormation() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        loomTest {
             val tag = "ondemand"
             val radio = FakeNwRadio()
             val loomApi = FakeNwApi(radio, deviceId = "$tag-dev-a", serviceName = "$tag-peer-a")
@@ -790,3 +816,27 @@ class NwFormationStuckDumpTest {
         }
     }
 }
+
+/**
+ * Remembers the topmost `Job` of every coroutine that runs with this in its context. A scope built as
+ * `currentCoroutineContext() + SupervisorJob()` replaces the `Job` and keeps this.
+ */
+private class RootJobs : ThreadContextElement<Unit> {
+    private val seen = mutableSetOf<Job>()
+
+    override val key: CoroutineContext.Key<RootJobs> get() = Key
+
+    override fun updateThreadContext(context: CoroutineContext) {
+        context[Job]?.let { seen += it.root() }
+    }
+
+    override fun restoreThreadContext(context: CoroutineContext, oldState: Unit) = Unit
+
+    /** Cancels those still active, apart from [own], and returns them. */
+    fun cancelAllExcept(own: Set<Job>): List<Job> =
+        seen.filter { it !in own && it.isActive }.onEach { it.cancel() }
+
+    companion object Key : CoroutineContext.Key<RootJobs>
+}
+
+private fun Job.root(): Job = generateSequence(this) { it.parent }.last()
