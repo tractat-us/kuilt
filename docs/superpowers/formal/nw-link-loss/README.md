@@ -8,7 +8,7 @@ Which link is the live one now, and in what order do the frames on three links b
 with a queue for each link, a hand-over of the queue, a hold at the receiver and four timers (#4368). A
 review of the first version found three orders of events that it got wrong. This model tries every order. It
 was used to choose the fixes, and it now has the merged code as a variant. It also has the design that comes next,
-with one queue for each peer, and there it has [found one order that is still open](#one-queue-for-each-peer-4572-2026-12-28).
+with one queue for each peer, and there it [found a late frame, which a new rule ends](#one-queue-for-each-peer-4572-2026-12-28).
 
 `NwLinkLoss.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
 searches everything within the limits below and proves nothing beyond them. The gates stay
@@ -54,28 +54,31 @@ two links, nothing follows a goodbye, no frame from before a drop is sent on aft
 every drain ends. A dead link that only one end knows of still keeps nobody out (`peerDeadOne`, `peerDeadTwo`), and a restart costs one
 round as before (`peerRestartOne`).
 
-**All of that assumes that what had arrived on a link goes when the link does.** In the mesh it stays, and an app that
-reads slowly gets it later. `Leftover` lets it stay, and then the order fails.
+### What had arrived on an older link comes first
 
-### Open: what had arrived on a lost link comes after newer frames
+A frame can have arrived on a link that is gone while the app has not read it yet. The mesh still delivers it (`Leftover`).
+**The rule (`TailWaits`): newer links' frames from that peer wait until the app has the last frame that had arrived on the older
+link,** however that link ended, and whether or not the peer left `peers` meanwhile. Only the receiver has to know it.
 
-`peerLeftLiveTwo NoReorder`, 25 steps. **This one is new.** No rule of the design covers it.
+Without the rule two orders fail. The first was known; the model found the second, and the design had nothing for it:
 
-1. `a` sends all of `m1` on link 1, and `m2` is still queued. `m1` has arrived at `b`, whose app has not read it yet.
-2. Link 1 dies. `b` notices first and lets `a` go. `m1` stays in the buffer, still to be delivered.
-3. Link 2 opens. `b` has counted a drop, so `a` moves there, and its writer sends `m2` on it.
-4. To `b`, link 2 is the only link. Nothing is draining, so `m2` waits for nothing. `b` delivers `[m2, m1]`.
+- **A replaced link is cut** (`peerLeftCutTwo`, 24 steps). `MeshSeam.endDrain` describes it.
+- **A live link is lost** (`peerLeftLiveTwo`, 25 steps):
+  1. `a` sends all of `m1` on link 1, and `m2` is still queued. `m1` has arrived at `b`, whose app has not read it yet.
+  2. Link 1 dies. `b` notices first and lets `a` go. `m1` stays in the buffer.
+  3. Link 2 opens, and `a` sends `m2` on it.
+  4. To `b`, link 2 is the only link, so `m2` waits for nothing. `b` delivers `[m2, m1]`.
 
-Nothing is lost and nothing comes twice. The mesh does this today, over any transport: a throwaway test of `MeshSeam` sent
-1 to 5 on a link that then failed and 6 to 8 on the next, and a slow app got 1, 2, 6, 3, 7, 4, 8, 5. `NwSeam` does
-not. One loop there reads the bytes of every link in the order they came, and puts the frames in one line for the app. So `m1` is in that line before `m2`.
-That was read and not run. In the design each link has a buffer of its own.
-So as designed, the move would bring this order to `:kuilt-nw`.
+The mesh does the second today, over any transport: in a throwaway test of `MeshSeam`, 1 to 5 went on a link that then failed and 6
+to 8 on the next, and a slow app got 1, 2, 6, 3, 7, 4, 8, 5. `NwSeam` does not, as far as its code shows: one loop there reads
+the bytes of every link in the order they came.
 
-**Two late frames were known before,** and #4481 would end them:
+**With the rule** both orders hold, and nothing waits for ever if the app keeps reading (`NothingHeld`, two links). The model's hold has
+no limit. What a real one does when it is full is not modelled.
 
-- **An `Open` read late** (`peerLateTwo`, 24 steps). It is the late hello of the merged code.
-- **What had arrived on a replaced link that was then cut** (`peerLeftCutTwo`, 23 steps). `MeshSeam.endDrain` says so.
+**One late frame is left: an `Open` read late** (`peerLateTwo`, 24 steps), the late hello of the merged code. #4481 would end
+it. The other rows leave it out: `b` reads no frame while the `Open` of a link that `a` already uses is unread. That goes
+for a lost link's frames too. Three links showed it: until `ReadTail` had that condition, `peer NoReorder` failed in 29 steps.
 
 ### The rigs
 
@@ -93,6 +96,7 @@ Each breaks one rule of the design, and has to fail.
 | `peerCutAtSwapTwo` | The 2 s start once everything is reported. Here they start at the swap, as in a mesh today. | `NothingLost` |
 | `peerCloseNowTwo` | A link with both goodbyes through still waits for the reports. Here it closes at once, as in a mesh today. | `NothingLost` |
 | `peerDrainsFree` | Of two draining links, the newer waits for the older. Here it does not, as in a mesh today. Three links. | `NoReorder` |
+| `peerTailStuckTwo` | The last frame of an older link lets the newer ones go. Here it does not. | `NothingHeld`, `Accounted` |
 | `peerDeadNonceOne` | The drop count chooses the link. Here only the nonce does. | `Rejoin`, `NoDeadKept` |
 | `peerDeadFirstOne` | Every link waits for its `Open`. Here a first link does not. | `Rejoin` |
 
@@ -126,7 +130,7 @@ is excused as `lastLink`, and may still arrive.
 - **The back-off at the second stall.** An end may refuse its peer after any stall, which covers it for safety. How soon a
   phone is back is not checked.
 - **Data from `b` to `a`,** more than one peer, a third frame, and a second failure. `ByeLast`, agreement and the dead link at three
-  links. `Leftover` at three links, and together with redials.
+  links. `NothingHeld` at three links.
 
 ## A link that only one end knows is dead (#4372, 2026-12-26)
 
@@ -411,6 +415,7 @@ A frame above a gap is held while some link might still bring the gap.
 | `Accounted` | liveness | in the end every frame `a` queued is delivered or excused: no sender waits for ever |
 | `ByeLast` | invariant | nothing follows `a`'s goodbye on a link (`peer…`) |
 | `NoOldFrames` | invariant | no frame from before `a` let `b` go is sent on after it (`peer…`) |
+| `NothingHeld` | liveness | in the end no frame that arrived is still waiting for the app (`peer…`) |
 | `Rejoin` | liveness | in the end each end has the other on the same link, and neither changes it again |
 | `NoDeadKept` | invariant | no end retires the link the other lives on, to keep a dead link both once lived on |
 | `NoDeadFirst` | invariant | the same, where the dead link is one that only this end ever read a hello on |
@@ -511,7 +516,7 @@ reach the same number of states as before them. After the three of #4572, the 40
 | `Run` | a run number ranked before the counts. `rises`: the new run has the higher one. `fell`: the lower |
 | `Tell`, `Late`, `Guess`, `Third` | when a count is written, and who can know it: see *When each end can know its reader* |
 | `Echo`, `Lie` | each hello says the highest count read from its reader; `Lie`: `a` may say another number |
-| `Queue`, `CloseWaits`, `Leftover` | #4572: see *One queue for each peer*. `run-tlc.sh` gives them to the variants that do not name them |
+| `Queue`, `CloseWaits`, `Leftover`, `TailWaits` | #4572: see *One queue for each peer*. `run-tlc.sh` gives them to the variants that do not name them |
 | `Dedup` | which link the duplicate-dial rule keeps. `asHold`: the nonce, or the counts under `genWire`. `count`: the counts, whatever the hold. `links`: counts of every link let go. `quiet`, `cutBoth`: the two rules with no wire change |
 
 ## What it leaves out
