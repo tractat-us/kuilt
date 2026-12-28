@@ -1,0 +1,104 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
+package us.tractat.kuilt.crdt
+
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/**
+ * An op names only predecessors older than its element (#4722).
+ *
+ * Two removed elements that name each other used to hang every read of an [Rga] or a [Fugue], and the
+ * op that said so was kept and passed on. A [Fugue] insert under a later parent made every read throw.
+ * No test here reads such a state, since on a build without the rule that read never ends.
+ */
+class OpPredecessorOrderTest {
+    private val a = ReplicaId("a")
+    private val b = ReplicaId("b")
+
+    @Test
+    fun anRgaOpThatNamesALaterElementOrItselfIsRefused() {
+        val old = RgaId(1, a, 1)
+        val new = RgaId(2, b, 1)
+        assertAll(
+            { assertFailsWith<IllegalArgumentException>("later") { RgaOp.Insert(old, "v", after = new) } },
+            { assertFailsWith<IllegalArgumentException>("itself") { RgaOp.Insert(old, "v", after = old) } },
+            { assertFailsWith<IllegalArgumentException>("each other") { RgaOp.Compact(mapOf(old to new, new to old)) } },
+            { assertFailsWith<IllegalArgumentException>("itself") { RgaOp.Compact(mapOf(old to old)) } },
+            { assertEquals(new, RgaOp.Insert(new, "v", after = old).id, "an older one is fine") },
+            { assertEquals(2, RgaOp.Compact(mapOf(old to RgaId.HEAD, new to old)).positions.size, "so are older ones") },
+        )
+    }
+
+    @Test
+    fun aFugueOpThatNamesALaterElementOrItselfIsRefused() {
+        val old = FugueId(1, a, 1)
+        val new = FugueId(2, b, 1)
+        fun insert(id: FugueId, parent: FugueId) = FugueOp.Insert(id, "v", parent, FugueSide.Right, rightOrigin = null)
+        assertAll(
+            { assertFailsWith<IllegalArgumentException>("later") { insert(old, parent = new) } },
+            { assertFailsWith<IllegalArgumentException>("itself") { insert(old, parent = old) } },
+            { assertFailsWith<IllegalArgumentException>("each other") { FugueOp.Compact(mapOf(old to new, new to old)) } },
+            { assertFailsWith<IllegalArgumentException>("itself") { FugueOp.Compact(mapOf(old to old)) } },
+            { assertEquals(new, insert(new, parent = old).id, "an older one is fine") },
+            { assertEquals(2, FugueOp.Compact(mapOf(old to FugueId.HEAD, new to old)).positions.size, "so are older ones") },
+        )
+    }
+
+    /** The bytes a build without the rule wrote for each bad op, and for the good form of the insert. */
+    @Test
+    fun aLogThatHoldsSuchAnOpDoesNotDecode() {
+        val rga = Rga.wireSerializer(String.serializer())
+        val fugue = Fugue.wireSerializer(String.serializer())
+        assertAll(
+            { assertFailsWith<IllegalArgumentException>("rga insert") { Cbor.decodeFromByteArray(rga, RGA_INSERT.hexToByteArray()) } },
+            { assertFailsWith<IllegalArgumentException>("rga compact") { Cbor.decodeFromByteArray(rga, RGA_COMPACT.hexToByteArray()) } },
+            { assertFailsWith<IllegalArgumentException>("fugue insert") { Cbor.decodeFromByteArray(fugue, FUGUE_INSERT.hexToByteArray()) } },
+            { assertFailsWith<IllegalArgumentException>("fugue compact") { Cbor.decodeFromByteArray(fugue, FUGUE_COMPACT.hexToByteArray()) } },
+            { assertEquals(listOf("v"), Cbor.decodeFromByteArray(rga, RGA_GOOD_INSERT.hexToByteArray()).toList(), "rga control") },
+            { assertEquals(listOf("v"), Cbor.decodeFromByteArray(fugue, FUGUE_GOOD_INSERT.hexToByteArray()).toList(), "fugue control") },
+        )
+    }
+
+    /** [Rga.insertAfter] takes any id, one this state has not seen included. The clock moves past it, as if it had. */
+    @Test
+    fun insertingAfterAnUnseenElementMintsALaterId() {
+        val unseen = RgaId(9, a, 1)
+        val (one, insert) = Rga.empty<String>().insertAfter(b, unseen, "v")
+        val (run, inserts) = Rga.empty<String>().insertAllAfter(b, unseen, listOf("v", "w"))
+        assertAll(
+            { assertEquals(RgaId(10, b, 1), insert.id) },
+            { assertEquals(10, one.lamport) },
+            { assertEquals(listOf(RgaId(10, b, 1), RgaId(11, b, 2)), inserts.map { it.id }) },
+            { assertEquals(11, run.lamport) },
+        )
+    }
+
+    private companion object {
+        const val RGA_COMPACT =
+            "bf636f70739fbf61740263706f73bfbf676c616d706f727401697265706c696361496461616373657101ffbf676c616d706f" +
+                "727402697265706c696361496461626373657101ffbf676c616d706f727402697265706c69636149646162637365" +
+                "7101ffbf676c616d706f727401697265706c696361496461616373657101ffffffff6e636f6d7061637465644265" +
+                "6c6f77bfffff"
+        const val RGA_INSERT =
+            "bf636f70739fbf617400626964bf676c616d706f727401697265706c696361496461616373657101ff617661766161bf676c" +
+                "616d706f727402697265706c696361496461626373657101ffffff6e636f6d70616374656442656c6f77bfffff"
+        const val RGA_GOOD_INSERT =
+            "bf636f70739fbf617400626964bf676c616d706f727402697265706c696361496461626373657101ff617661766161bf676c" +
+                "616d706f727401697265706c696361496461616373657101ffffff6e636f6d70616374656442656c6f77bfffff"
+        const val FUGUE_COMPACT =
+            "bf636f70739fbf61740263706f73bfbf676c616d706f727401697265706c696361496461616373657101ffbf676c616d706f" +
+                "727402697265706c696361496461626373657101ffbf676c616d706f727402697265706c69636149646162637365" +
+                "7101ffbf676c616d706f727401697265706c696361496461616373657101ffffffffff"
+        const val FUGUE_INSERT =
+            "bf636f70739fbf617400626964bf676c616d706f727401697265706c696361496461616373657101ff617661766170bf676c" +
+                "616d706f727402697265706c696361496461626373657101ff6173655269676874ffffff"
+        const val FUGUE_GOOD_INSERT =
+            "bf636f70739fbf617400626964bf676c616d706f727402697265706c696361496461626373657101ff617661766170bf676c" +
+                "616d706f727401697265706c696361496461616373657101ff6173655269676874ffffff"
+    }
+}
