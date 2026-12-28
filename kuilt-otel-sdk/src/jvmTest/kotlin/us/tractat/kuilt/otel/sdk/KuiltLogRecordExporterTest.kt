@@ -9,17 +9,21 @@ import io.opentelemetry.sdk.common.InstrumentationScopeInfo
 import io.opentelemetry.sdk.logs.data.LogRecordData
 import io.opentelemetry.sdk.resources.Resource
 import io.opentelemetry.sdk.testing.logs.TestLogRecordData
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.otel.WarpLogRecordExporter
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
+import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KuiltLogRecordExporterTest {
@@ -91,5 +95,41 @@ class KuiltLogRecordExporterTest {
         testScheduler.runCurrent()
         assertTrue(down.isSuccess)
         assertEquals(1, warp.snapshot().toList().size)
+    }
+
+    @Test
+    fun aCancelledScopeFailsTheWriteInFlightTheQueueAndShutdown() = runTest {
+        val scope = ownScope()
+        val store = GatedStore()
+        val bridge = KuiltLogRecordExporter(WarpLogRecordExporter(ReplicaId("p"), store), Random(0), scope)
+        val inFlight = bridge.export(listOf(data()))
+        val queued = bridge.export(listOf(data()))
+        val flush = bridge.flush()
+        runCurrent()
+        assertEquals(1, store.waiting)
+        val down = bridge.shutdown()
+        assertNull(listOf(inFlight, queued, flush, down).firstOrNull { it.isDone })
+
+        scope.cancel()
+        runCurrent()
+        val codes = listOf(inFlight, queued, flush, down)
+        assertAll(
+            { assertEquals(List(4) { true }, codes.map { it.isDone }, "in flight, queued, flush, shutdown: done") },
+            { assertEquals(List(4) { false }, codes.map { it.isSuccess }, "in flight, queued, flush, shutdown: succeeded") },
+        )
+    }
+
+    @Test
+    fun aScopeCancelledBeforeTheDrainStartsStillCompletesEveryCode() = runTest {
+        val scope = ownScope()
+        val bridge = KuiltLogRecordExporter(WarpLogRecordExporter(ReplicaId("p"), InMemoryDurableStore()), Random(0), scope)
+        val queued = bridge.export(listOf(data()))
+        scope.cancel()
+        runCurrent()
+        val codes = listOf(queued, bridge.export(listOf(data())), bridge.flush(), bridge.shutdown())
+        assertAll(
+            { assertEquals(List(4) { true }, codes.map { it.isDone }, "queued, late export, flush, shutdown: done") },
+            { assertEquals(List(4) { false }, codes.map { it.isSuccess }, "queued, late export, flush, shutdown: succeeded") },
+        )
     }
 }
