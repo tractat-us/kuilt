@@ -1707,6 +1707,13 @@ public class PersonaStore private constructor(
         public val DEFAULT_STORE_KEY: StoreKey = StoreKey("kuilt.identity.personas")
 
         /**
+         * The most delegations to one agent a person holds at once, those not yet run out, before a
+         * renewal is put to the approver again. Only what has run out is ever dropped, so this is what
+         * keeps an agent that asks without end from growing the store without the person.
+         */
+        internal const val MAX_LIVE_RENEWALS: Int = 256
+
+        /**
          * The personas kept in [store] under [key], with their keys in [keys], their statements
          * checked in the scheme [keys] answers: [KeyScheme.P256], for every store an app builds.
          *
