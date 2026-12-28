@@ -730,10 +730,10 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$GrantRenewal$Comp
 public final class us/tractat/kuilt/session/admit/AdmitMessage$Hello : us/tractat/kuilt/session/admit/AdmitMessage {
 	public static final field Companion Lus/tractat/kuilt/session/admit/AdmitMessage$Hello$Companion;
 	public static final field JOINER_NONCE_SIZE I
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BLjava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BLjava/lang/Integer;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/VersionRange;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[BLjava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/identity/VersionRange;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
@@ -741,16 +741,19 @@ public final class us/tractat/kuilt/session/admit/AdmitMessage$Hello : us/tracta
 	public final fun component5 ()Ljava/lang/Integer;
 	public final fun component6-tRT31r8 ()Ljava/lang/String;
 	public final fun component7 ()[B
-	public final fun copy-Zlxf07w (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[B)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
-	public static synthetic fun copy-Zlxf07w$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
+	public final fun component8 ()Ljava/lang/Integer;
+	public final fun copy-Y8hrB1w (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BLjava/lang/Integer;)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
+	public static synthetic fun copy-Y8hrB1w$default (Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;[BLjava/lang/Integer;ILjava/lang/Object;)Lus/tractat/kuilt/session/admit/AdmitMessage$Hello;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDeviceId ()Ljava/lang/String;
 	public final fun getDisplayName ()Ljava/lang/String;
 	public final fun getJoinerNonce ()[B
 	public final fun getKey-tRT31r8 ()Ljava/lang/String;
+	public final fun getOldestVersion ()Ljava/lang/Integer;
 	public final fun getProtocolVersion ()Ljava/lang/Integer;
 	public final fun getSessionId ()Ljava/lang/String;
 	public final fun getTargetRoom ()Ljava/lang/String;
+	public final fun getVersions ()Lus/tractat/kuilt/identity/VersionRange;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -956,9 +959,8 @@ public final class us/tractat/kuilt/session/admit/HostAdmission {
 public final class us/tractat/kuilt/session/admit/ProtocolVersion {
 	public static final field CURRENT I
 	public static final field INSTANCE Lus/tractat/kuilt/session/admit/ProtocolVersion;
-	public static final field MAX_SUPPORTED I
 	public static final field MIN_SUPPORTED I
-	public final fun isSupported (Ljava/lang/Integer;)Z
+	public final fun getSUPPORTED ()Lus/tractat/kuilt/identity/VersionRange;
 }
 
 public abstract interface class us/tractat/kuilt/session/admit/RejectCode {

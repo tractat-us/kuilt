@@ -359,8 +359,8 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
     }
 
     final class Hello : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Hello|null[0]
-        constructor <init>(kotlin/String, kotlin/String, kotlin/String? = ..., kotlin/String? = ..., kotlin/Int? = ..., us.tractat.kuilt.identity/DidKey? = ..., kotlin/ByteArray? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Hello.<init>|<init>(kotlin.String;kotlin.String;kotlin.String?;kotlin.String?;kotlin.Int?;us.tractat.kuilt.identity.DidKey?;kotlin.ByteArray?){}[0]
-        constructor <init>(kotlin/String, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/ByteArray, kotlin/String? = ..., kotlin/String? = ..., kotlin/Int = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Hello.<init>|<init>(kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.ByteArray;kotlin.String?;kotlin.String?;kotlin.Int){}[0]
+        constructor <init>(kotlin/String, kotlin/String, kotlin/String? = ..., kotlin/String? = ..., kotlin/Int? = ..., us.tractat.kuilt.identity/DidKey? = ..., kotlin/ByteArray? = ..., kotlin/Int? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Hello.<init>|<init>(kotlin.String;kotlin.String;kotlin.String?;kotlin.String?;kotlin.Int?;us.tractat.kuilt.identity.DidKey?;kotlin.ByteArray?;kotlin.Int?){}[0]
+        constructor <init>(kotlin/String, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/ByteArray, kotlin/String? = ..., kotlin/String? = ..., us.tractat.kuilt.identity/VersionRange = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Hello.<init>|<init>(kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.ByteArray;kotlin.String?;kotlin.String?;us.tractat.kuilt.identity.VersionRange){}[0]
 
         final val deviceId // us.tractat.kuilt.session.admit/AdmitMessage.Hello.deviceId|{}deviceId[0]
             final fun <get-deviceId>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.deviceId.<get-deviceId>|<get-deviceId>(){}[0]
@@ -370,12 +370,16 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
             final fun <get-joinerNonce>(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.joinerNonce.<get-joinerNonce>|<get-joinerNonce>(){}[0]
         final val key // us.tractat.kuilt.session.admit/AdmitMessage.Hello.key|{}key[0]
             final fun <get-key>(): us.tractat.kuilt.identity/DidKey? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.key.<get-key>|<get-key>(){}[0]
+        final val oldestVersion // us.tractat.kuilt.session.admit/AdmitMessage.Hello.oldestVersion|{}oldestVersion[0]
+            final fun <get-oldestVersion>(): kotlin/Int? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.oldestVersion.<get-oldestVersion>|<get-oldestVersion>(){}[0]
         final val protocolVersion // us.tractat.kuilt.session.admit/AdmitMessage.Hello.protocolVersion|{}protocolVersion[0]
             final fun <get-protocolVersion>(): kotlin/Int? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.protocolVersion.<get-protocolVersion>|<get-protocolVersion>(){}[0]
         final val sessionId // us.tractat.kuilt.session.admit/AdmitMessage.Hello.sessionId|{}sessionId[0]
             final fun <get-sessionId>(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Hello.sessionId.<get-sessionId>|<get-sessionId>(){}[0]
         final val targetRoom // us.tractat.kuilt.session.admit/AdmitMessage.Hello.targetRoom|{}targetRoom[0]
             final fun <get-targetRoom>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.targetRoom.<get-targetRoom>|<get-targetRoom>(){}[0]
+        final val versions // us.tractat.kuilt.session.admit/AdmitMessage.Hello.versions|{}versions[0]
+            final fun <get-versions>(): us.tractat.kuilt.identity/VersionRange? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.versions.<get-versions>|<get-versions>(){}[0]
 
         final fun component1(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Hello.component1|component1(){}[0]
         final fun component2(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Hello.component2|component2(){}[0]
@@ -384,7 +388,8 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
         final fun component5(): kotlin/Int? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.component5|component5(){}[0]
         final fun component6(): us.tractat.kuilt.identity/DidKey? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.component6|component6(){}[0]
         final fun component7(): kotlin/ByteArray? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.component7|component7(){}[0]
-        final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/Int? = ..., us.tractat.kuilt.identity/DidKey? = ..., kotlin/ByteArray? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Hello // us.tractat.kuilt.session.admit/AdmitMessage.Hello.copy|copy(kotlin.String;kotlin.String;kotlin.String?;kotlin.String?;kotlin.Int?;us.tractat.kuilt.identity.DidKey?;kotlin.ByteArray?){}[0]
+        final fun component8(): kotlin/Int? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.component8|component8(){}[0]
+        final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String? = ..., kotlin/String? = ..., kotlin/Int? = ..., us.tractat.kuilt.identity/DidKey? = ..., kotlin/ByteArray? = ..., kotlin/Int? = ...): us.tractat.kuilt.session.admit/AdmitMessage.Hello // us.tractat.kuilt.session.admit/AdmitMessage.Hello.copy|copy(kotlin.String;kotlin.String;kotlin.String?;kotlin.String?;kotlin.Int?;us.tractat.kuilt.identity.DidKey?;kotlin.ByteArray?;kotlin.Int?){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.session.admit/AdmitMessage.Hello.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.session.admit/AdmitMessage.Hello.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.session.admit/AdmitMessage.Hello.toString|toString(){}[0]
@@ -1541,12 +1546,11 @@ final value class us.tractat.kuilt.session.partition/RoomId { // us.tractat.kuil
 final object us.tractat.kuilt.session.admit/ProtocolVersion { // us.tractat.kuilt.session.admit/ProtocolVersion|null[0]
     final const val CURRENT // us.tractat.kuilt.session.admit/ProtocolVersion.CURRENT|{}CURRENT[0]
         final fun <get-CURRENT>(): kotlin/Int // us.tractat.kuilt.session.admit/ProtocolVersion.CURRENT.<get-CURRENT>|<get-CURRENT>(){}[0]
-    final const val MAX_SUPPORTED // us.tractat.kuilt.session.admit/ProtocolVersion.MAX_SUPPORTED|{}MAX_SUPPORTED[0]
-        final fun <get-MAX_SUPPORTED>(): kotlin/Int // us.tractat.kuilt.session.admit/ProtocolVersion.MAX_SUPPORTED.<get-MAX_SUPPORTED>|<get-MAX_SUPPORTED>(){}[0]
     final const val MIN_SUPPORTED // us.tractat.kuilt.session.admit/ProtocolVersion.MIN_SUPPORTED|{}MIN_SUPPORTED[0]
         final fun <get-MIN_SUPPORTED>(): kotlin/Int // us.tractat.kuilt.session.admit/ProtocolVersion.MIN_SUPPORTED.<get-MIN_SUPPORTED>|<get-MIN_SUPPORTED>(){}[0]
 
-    final fun isSupported(kotlin/Int?): kotlin/Boolean // us.tractat.kuilt.session.admit/ProtocolVersion.isSupported|isSupported(kotlin.Int?){}[0]
+    final val SUPPORTED // us.tractat.kuilt.session.admit/ProtocolVersion.SUPPORTED|{}SUPPORTED[0]
+        final fun <get-SUPPORTED>(): us.tractat.kuilt.identity/VersionRange // us.tractat.kuilt.session.admit/ProtocolVersion.SUPPORTED.<get-SUPPORTED>|<get-SUPPORTED>(){}[0]
 }
 
 final object us.tractat.kuilt.session/RoomChannel { // us.tractat.kuilt.session/RoomChannel|null[0]

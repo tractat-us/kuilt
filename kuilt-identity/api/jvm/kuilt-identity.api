@@ -116,8 +116,10 @@ public final class us/tractat/kuilt/identity/Challenge {
 	public final fun getHostNonce ()[B
 	public final fun getHostPeerId ()Ljava/lang/String;
 	public final fun getHostPersona ()Lus/tractat/kuilt/identity/PersonaId;
+	public final fun getHostVersions ()Lus/tractat/kuilt/identity/VersionRange;
 	public final fun getJoinerNonce ()[B
 	public final fun getJoinerPeerId ()Ljava/lang/String;
+	public final fun getJoinerVersions ()Lus/tractat/kuilt/identity/VersionRange;
 	public final fun getRoomId ()Ljava/lang/String;
 	public final fun getTargetRoom ()Ljava/lang/String;
 	public final fun getVersion ()I
@@ -130,7 +132,7 @@ public final class us/tractat/kuilt/identity/Challenge {
 
 public final class us/tractat/kuilt/identity/Challenge$Companion {
 	public final fun decode ([B)Lus/tractat/kuilt/identity/Challenge;
-	public final fun signV2 (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/identity/EchoedTarget;Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun signV3 (Lus/tractat/kuilt/identity/DeviceKey;Lus/tractat/kuilt/identity/PersonaId;Ljava/lang/String;Lus/tractat/kuilt/identity/EchoedTarget;Lus/tractat/kuilt/identity/VersionRange;Lus/tractat/kuilt/identity/VersionRange;Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/Commitment : java/lang/Comparable {
@@ -1792,6 +1794,21 @@ public final class us/tractat/kuilt/identity/UnfinishedMintException : java/lang
 
 public final class us/tractat/kuilt/identity/UnreadableMintKeyException : java/lang/IllegalStateException {
 	public final fun getHandle ()Lus/tractat/kuilt/identity/PersonaKeyHandle;
+}
+
+public final class us/tractat/kuilt/identity/VersionRange {
+	public static final field Companion Lus/tractat/kuilt/identity/VersionRange$Companion;
+	public fun <init> (II)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNewest ()I
+	public final fun getOldest ()I
+	public fun hashCode ()I
+	public final fun meets (Lus/tractat/kuilt/identity/VersionRange;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/identity/VersionRange$Companion {
+	public final fun ofOrNull (II)Lus/tractat/kuilt/identity/VersionRange;
 }
 
 public final class us/tractat/kuilt/identity/WebAuthnSignature {

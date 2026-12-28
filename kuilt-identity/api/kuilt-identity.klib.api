@@ -937,10 +937,14 @@ final class us.tractat.kuilt.identity/Challenge { // us.tractat.kuilt.identity/C
         final fun <get-hostPeerId>(): kotlin/String // us.tractat.kuilt.identity/Challenge.hostPeerId.<get-hostPeerId>|<get-hostPeerId>(){}[0]
     final val hostPersona // us.tractat.kuilt.identity/Challenge.hostPersona|{}hostPersona[0]
         final fun <get-hostPersona>(): us.tractat.kuilt.identity/PersonaId? // us.tractat.kuilt.identity/Challenge.hostPersona.<get-hostPersona>|<get-hostPersona>(){}[0]
+    final val hostVersions // us.tractat.kuilt.identity/Challenge.hostVersions|{}hostVersions[0]
+        final fun <get-hostVersions>(): us.tractat.kuilt.identity/VersionRange // us.tractat.kuilt.identity/Challenge.hostVersions.<get-hostVersions>|<get-hostVersions>(){}[0]
     final val joinerNonce // us.tractat.kuilt.identity/Challenge.joinerNonce|{}joinerNonce[0]
         final fun <get-joinerNonce>(): kotlin/ByteArray // us.tractat.kuilt.identity/Challenge.joinerNonce.<get-joinerNonce>|<get-joinerNonce>(){}[0]
     final val joinerPeerId // us.tractat.kuilt.identity/Challenge.joinerPeerId|{}joinerPeerId[0]
         final fun <get-joinerPeerId>(): kotlin/String // us.tractat.kuilt.identity/Challenge.joinerPeerId.<get-joinerPeerId>|<get-joinerPeerId>(){}[0]
+    final val joinerVersions // us.tractat.kuilt.identity/Challenge.joinerVersions|{}joinerVersions[0]
+        final fun <get-joinerVersions>(): us.tractat.kuilt.identity/VersionRange // us.tractat.kuilt.identity/Challenge.joinerVersions.<get-joinerVersions>|<get-joinerVersions>(){}[0]
     final val roomId // us.tractat.kuilt.identity/Challenge.roomId|{}roomId[0]
         final fun <get-roomId>(): kotlin/String // us.tractat.kuilt.identity/Challenge.roomId.<get-roomId>|<get-roomId>(){}[0]
     final val targetRoom // us.tractat.kuilt.identity/Challenge.targetRoom|{}targetRoom[0]
@@ -961,7 +965,7 @@ final class us.tractat.kuilt.identity/Challenge { // us.tractat.kuilt.identity/C
             final fun <get-NONCE_SIZE>(): kotlin/Int // us.tractat.kuilt.identity/Challenge.Companion.NONCE_SIZE.<get-NONCE_SIZE>|<get-NONCE_SIZE>(){}[0]
 
         final fun decode(kotlin/ByteArray): us.tractat.kuilt.identity/Challenge? // us.tractat.kuilt.identity/Challenge.Companion.decode|decode(kotlin.ByteArray){}[0]
-        final suspend fun signV2(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/PersonaId?, kotlin/String, us.tractat.kuilt.identity/EchoedTarget?, kotlin/String, kotlin/String, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/Challenge // us.tractat.kuilt.identity/Challenge.Companion.signV2|signV2(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.PersonaId?;kotlin.String;us.tractat.kuilt.identity.EchoedTarget?;kotlin.String;kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
+        final suspend fun signV3(us.tractat.kuilt.identity/DeviceKey, us.tractat.kuilt.identity/PersonaId?, kotlin/String, us.tractat.kuilt.identity/EchoedTarget?, us.tractat.kuilt.identity/VersionRange, us.tractat.kuilt.identity/VersionRange, kotlin/String, kotlin/String, kotlin/ByteArray, kotlin/ByteArray): us.tractat.kuilt.identity/Challenge // us.tractat.kuilt.identity/Challenge.Companion.signV3|signV3(us.tractat.kuilt.identity.DeviceKey;us.tractat.kuilt.identity.PersonaId?;kotlin.String;us.tractat.kuilt.identity.EchoedTarget?;us.tractat.kuilt.identity.VersionRange;us.tractat.kuilt.identity.VersionRange;kotlin.String;kotlin.String;kotlin.ByteArray;kotlin.ByteArray){}[0]
     }
 }
 
@@ -1957,6 +1961,24 @@ final class us.tractat.kuilt.identity/UnfinishedMintException : kotlin/IllegalSt
 final class us.tractat.kuilt.identity/UnreadableMintKeyException : kotlin/IllegalStateException { // us.tractat.kuilt.identity/UnreadableMintKeyException|null[0]
     final val handle // us.tractat.kuilt.identity/UnreadableMintKeyException.handle|{}handle[0]
         final fun <get-handle>(): us.tractat.kuilt.identity/PersonaKeyHandle // us.tractat.kuilt.identity/UnreadableMintKeyException.handle.<get-handle>|<get-handle>(){}[0]
+}
+
+final class us.tractat.kuilt.identity/VersionRange { // us.tractat.kuilt.identity/VersionRange|null[0]
+    constructor <init>(kotlin/Int, kotlin/Int) // us.tractat.kuilt.identity/VersionRange.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
+
+    final val newest // us.tractat.kuilt.identity/VersionRange.newest|{}newest[0]
+        final fun <get-newest>(): kotlin/Int // us.tractat.kuilt.identity/VersionRange.newest.<get-newest>|<get-newest>(){}[0]
+    final val oldest // us.tractat.kuilt.identity/VersionRange.oldest|{}oldest[0]
+        final fun <get-oldest>(): kotlin/Int // us.tractat.kuilt.identity/VersionRange.oldest.<get-oldest>|<get-oldest>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/VersionRange.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/VersionRange.hashCode|hashCode(){}[0]
+    final fun meets(us.tractat.kuilt.identity/VersionRange): kotlin/Boolean // us.tractat.kuilt.identity/VersionRange.meets|meets(us.tractat.kuilt.identity.VersionRange){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.identity/VersionRange.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.identity/VersionRange.Companion|null[0]
+        final fun ofOrNull(kotlin/Int, kotlin/Int): us.tractat.kuilt.identity/VersionRange? // us.tractat.kuilt.identity/VersionRange.Companion.ofOrNull|ofOrNull(kotlin.Int;kotlin.Int){}[0]
+    }
 }
 
 final class us.tractat.kuilt.identity/WebAuthnSignature { // us.tractat.kuilt.identity/WebAuthnSignature|null[0]
