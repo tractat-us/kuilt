@@ -2937,8 +2937,9 @@ public abstract class SeamConformanceSuite {
 
     @Test
     public fun midSessionDeathDeclarationIsHonest(): TestResult =
-        // Twice the wait inside, so a rig that cut nothing fails by name before `runTest` gives up.
-        runTest(timeout = TEST_WEDGE_BACKSTOP * 2) { runMidSessionDeathDeclarationIsHonest(this) }
+        // `runTest`'s own 60 s, not TEST_WEDGE_BACKSTOP: the wait inside takes up to that long, and a rig
+        // that cut nothing must fail by name before `runTest` gives up.
+        runTest { runMidSessionDeathDeclarationIsHonest(this) }
 
     /**
      * The body of [midSessionDeathDeclarationIsHonest], separated so `ObligationDeclarationRigTest`
