@@ -390,6 +390,11 @@ this device and tells no one, `forgetPersonas` erases every persona and keeps th
 `forgetAll` erases the device key too, for an app's "delete my account", keeping only the personas it
 is told to keep.
 
+A persona can be on the device and not in `personas()`: its key did not read, or the key store
+refused to finish forgetting it. `withheldPersonas()` lists each one with its id and the reason, so an
+app can say truthfully that none is left. `keyHandles` lists a persona's keys on this device, former
+ones included, whether `personas()` shows it or not.
+
 ### Further down: the name and the statements
 
 A persona is named by a `PersonaId`, a string like `persona:z…`, and described by signed statements,

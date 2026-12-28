@@ -1593,6 +1593,23 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
 }
 ```
 
+**Which personas are still here, the hidden ones included:** `PersonaStore.withheldPersonas` and `keyHandles`. You want to tell someone that no profile is left on their device, and you are reaching for an empty `personas()`, or for guessing at a hidden one from the key handles no profile names. `personas()` leaves out a persona whose current key is gone or did not read at `open` (`WithheldReason.CurrentKeyNotRead`), and one whose forget the key store refused (`ForgetUnfinished`). `withheldPersonas()` lists each with its id, which `forget` takes. `keyHandles(persona)` lists this device's keys for one persona, former keys first and the current one last, for shown and hidden personas alike. It is what the store recorded, so a handle that `personaKeyHandles()` no longer lists is a key the device has lost. Do not count keys from `StoredPersona.generation`: a former key that `open` found leaves it unchanged. While a `forgetAll` is unfinished, what it is erasing is in neither list; `pending()` lists the keys not erased yet.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleWithheldPersonas -->
+```kotlin
+internal suspend fun sampleWithheldPersonas(personas: PersonaStore, keys: DeviceKeyStore, keep: Set<PersonaId>): Boolean {
+    // Forget every persona but the ones to keep, with the device's own key left alone. personas() leaves
+    // out one whose key did not read, and one whose forget never finished; withheldPersonas() lists both.
+    val held = personas.personas().map { it.id } + personas.withheldPersonas().map { it.id }
+    held.filter { it !in keep }.forEach { personas.forget(it) }
+
+    // A kept persona's keys, former ones included. One the key store no longer lists is lost.
+    val listed = keys.personaKeyHandles().toSet()
+    val lost = keep.flatMap { personas.keyHandles(it) }.filter { it !in listed }
+    return lost.isEmpty() && personas.withheldPersonas().isEmpty()
+}
+```
+
 **Retiring a persona:** `PersonaStore.retire` and `retireAsRecovery` → `RetirementOutcome`. You want to end a persona for good when its board is deleted, so no key speaks for it again and every pass it holds or issued is void, and you are reaching for a "deleted" flag of your own, a list of servers to notify kept by hand, or deleting its passes yourself. `retire(persona, by)` signs with one of this device's keys for a persona that commits no recovery method; one that commits one is retired only by `retireAsRecovery(persona, by)`, so a stolen device cannot. Either completes on this device alone, with no host reachable: the retirement is kept, the passes naming the persona or its keys are erased, and the persona stays held, retired, so a room acting as it still carries the retirement to a host. `Retired` names the hosts to tell, the issuer of every pass the persona held, read before those passes are erased, so keep the list until each has heard: nothing on the device can answer it again. A host that never hears still admits a device holding an unexpired pass from it. It also names the recovery methods nothing else here needs. `Refused` means nothing was signed: the persona was retired already, or the signer had no authority. An ephemeral persona is never retired; it ends with its process. `forget` it afterwards to keep only its `tombstone`. End the rooms acting as the persona first, as for `forget`: a pass a room keeps mid-retirement is erased without its host named. And a call that throws once the retirement is kept, from the erase or a crash, loses the hosts: a retry is `Refused`, and the next `open` erases the passes they are read from (#4177 tracks keeping them).
 
 <!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/PersonaStoreSamples.kt#sampleRetirePersona -->

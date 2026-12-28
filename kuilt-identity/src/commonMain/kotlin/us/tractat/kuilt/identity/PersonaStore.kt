@@ -489,7 +489,7 @@ public class PersonaStore private constructor(
      * leaves out are [withheldPersonas].
      */
     public fun personas(): List<StoredPersona> = state.value.let { s ->
-        s.entries.values.filter { !it.forgetting }.mapNotNull { entry -> s.keys[entry.current.handle]?.let { entry.stored(it) } }
+        s.entries.values.filter { s.withheld(it) == null }.map { it.stored(s.keys.getValue(it.current.handle)) }
     }
 
     /**
@@ -505,7 +505,9 @@ public class PersonaStore private constructor(
      *
      * @sample us.tractat.kuilt.identity.sampleWithheldPersonas
      */
-    public fun withheldPersonas(): List<WithheldPersona> = emptyList()
+    public fun withheldPersonas(): List<WithheldPersona> = state.value.let { s ->
+        s.entries.values.mapNotNull { entry -> s.withheld(entry)?.let { WithheldPersona(entry.persona, it) } }
+    }
 
     /**
      * The handles of this device's keys for [persona]: its former keys, then its current one, last.
@@ -520,7 +522,7 @@ public class PersonaStore private constructor(
      *
      * @sample us.tractat.kuilt.identity.sampleWithheldPersonas
      */
-    public fun keyHandles(persona: PersonaId): List<PersonaKeyHandle> = emptyList()
+    public fun keyHandles(persona: PersonaId): List<PersonaKeyHandle> = state.value.entries[persona]?.handles.orEmpty()
 
     /** [persona]'s graph as this device holds it, or `null` for a persona it does not hold. */
     public fun graph(persona: PersonaId): PersonaGraph? = state.value.held(persona)?.graph
@@ -1604,6 +1606,13 @@ public class PersonaStore private constructor(
 
         /** [persona]'s entry, unless it is not here or is being forgotten. */
         fun held(persona: PersonaId): Entry? = entries[persona]?.takeUnless { it.forgetting }
+
+        /** Why [personas] leaves [entry] out, or `null` when it lists it: the one rule both lists read. */
+        fun withheld(entry: Entry): WithheldReason? = when {
+            entry.forgetting -> WithheldReason.ForgetUnfinished
+            entry.current.handle !in keys -> WithheldReason.CurrentKeyNotRead
+            else -> null
+        }
 
         fun with(entry: Entry, key: PersonaDeviceKey? = null): State {
             val all = (entries + (entry.persona to entry)).toList().sortedBy { it.first.value }.toMap()
