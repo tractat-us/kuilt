@@ -10,12 +10,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.testLinkTraits
@@ -26,13 +28,18 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-/** A no-op [Connection] identified only by [id]; the test never sends or receives on it. */
+/** A no-op [Connection] identified only by [id], which counts its closes; the test never sends or receives on it. */
 private class FakeConnection(val id: String) : Connection {
     override val traits: LinkTraits = testLinkTraits()
 
+    var closes = 0
+        private set
+
     override suspend fun send(frame: ByteArray) = Unit
     override val incoming: Flow<ByteArray> = emptyFlow()
-    override suspend fun close() = Unit
+    override suspend fun close() {
+        closes++
+    }
 
     override suspend fun abort(): Unit = close()
 }
@@ -201,6 +208,129 @@ class AcceptPumpTest {
                 { assertTrue(job.isCompleted && job.isCancelled, "the cancelled pump must finish") },
                 { assertEquals(1, attempts, "a cancelled accept must not be retried") },
                 { assertTrue(failures.isEmpty(), "the pump's cancellation must propagate before reporting") },
+            )
+        }
+
+    @Test
+    fun aReporterThatThrowsOnAHandleFailureDoesNotStopThePump() =
+        assertHandleRecovery(reporterThrows = IllegalStateException("reporter failed")) { throw IllegalStateException("handle failed") }
+
+    @Test
+    fun aReporterThatThrowsOnAHandshakeTimeoutDoesNotStopThePump() =
+        assertHandleRecovery(reporterThrows = IllegalStateException("reporter failed")) { awaitCancellation() }
+
+    @Test
+    fun aReporterThatMintsACancellationStillGetsTheConnectionClosed() =
+        assertHandleRecovery(reporterThrows = CancellationException("reporter failed")) { throw IllegalStateException("handle failed") }
+
+    /** The pump is alive, so this is the handler's own failure: nobody else will close the connection or say why. */
+    @Test
+    fun aHandleMintedCancellationIsReportedAndClosed() =
+        assertHandleRecovery(reporterThrows = null) { throw CancellationException("the handler gave up on its own") }
+
+    @Test
+    fun aHandleMintedTimeoutIsReportedAndClosed() =
+        assertHandleRecovery(reporterThrows = null) { withTimeout(1.milliseconds) { awaitCancellation() } }
+
+    /** The first connection's handler does [failing]; the pump must close it, report once and serve the second. */
+    private fun assertHandleRecovery(reporterThrows: Exception?, failing: suspend () -> Unit) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val unhandled = mutableListOf<Throwable>()
+            val supervisor = SupervisorJob()
+            val scope = CoroutineScope(coroutineContext + supervisor + CoroutineExceptionHandler { _, e -> unhandled += e })
+            val bad = FakeConnection("bad")
+            val good = FakeConnection("good")
+            // The second connection arrives only once the first has failed, so a pump that died of it never sees it.
+            val source = object : ConnectionSource {
+                private var accepts = 0
+                override suspend fun accept(): Connection = when (++accepts) {
+                    1 -> bad
+                    2 -> good.also { delay(3.seconds) }
+                    else -> awaitCancellation()
+                }
+            }
+            val handled = mutableListOf<Connection>()
+            val reported = mutableListOf<Throwable>()
+            try {
+                val job = scope.acceptPump(source, handshakeTimeout = 2.seconds, onFailure = {
+                    reported += it
+                    reporterThrows?.let { failure -> throw failure }
+                }) { conn -> if (conn === bad) failing() else handled += conn }
+                advanceTimeBy(4.seconds)
+                runCurrent()
+                assertAll(
+                    { assertEquals(1, reported.size, "the failure must be reported once: $reported") },
+                    { assertEquals(1, bad.closes, "the failed connection must be closed once") },
+                    { assertEquals(listOf<Connection>(good), handled, "the next connection must be handled") },
+                    { assertEquals(0, good.closes, "and left open") },
+                    { assertTrue(job.isActive, "the pump must survive") },
+                    { assertTrue(unhandled.isEmpty(), "nothing may escape to the scope handler: $unhandled") },
+                )
+            } finally {
+                supervisor.cancel()
+            }
+        }
+
+    @Test
+    fun anErrorFromHandleFailsThePumpUnreported() = assertFatalHandleFailure(fromReporter = false)
+
+    @Test
+    fun anErrorFromTheHandleReporterEscapes() = assertFatalHandleFailure(fromReporter = true)
+
+    private fun assertFatalHandleFailure(fromReporter: Boolean) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val fatal = Error("fatal handle path")
+            val recoverable = IllegalStateException("handle failed")
+            val unhandled = mutableListOf<Throwable>()
+            val reported = mutableListOf<Throwable>()
+            val supervisor = SupervisorJob()
+            val scope = CoroutineScope(coroutineContext + supervisor + CoroutineExceptionHandler { _, e -> unhandled += e })
+            var accepts = 0
+            val source = object : ConnectionSource {
+                override suspend fun accept(): Connection =
+                    if (++accepts == 1) FakeConnection("fatal") else awaitCancellation()
+            }
+            try {
+                val job = scope.acceptPump(source, handshakeTimeout = 2.seconds, onFailure = {
+                    reported += it
+                    if (fromReporter) throw fatal
+                }) { throw if (fromReporter) recoverable else fatal }
+                runCurrent()
+                assertAll(
+                    { assertTrue(job.isCompleted && job.isCancelled, "an Error must fail the pump") },
+                    // By message: the handshake timeout's own scope may hand on a copy with a fuller stack trace.
+                    { assertEquals(listOf(fatal.message), unhandled.map { it.message }, "the Error must escape to the scope handler") },
+                    { assertEquals(if (fromReporter) listOf(recoverable.message) else emptyList(), reported.map { it.message },
+                        "the Error must never be reported as a recoverable failure") },
+                )
+            } finally {
+                supervisor.cancel()
+            }
+        }
+
+    /** The control on the minted cancellation above: the pump's own is the handler's to clean up, not a failure. */
+    @Test
+    fun cancellingThePumpDuringHandleIsNotReported() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val conn = FakeConnection("in-flight")
+            var accepts = 0
+            val source = object : ConnectionSource {
+                override suspend fun accept(): Connection = if (++accepts == 1) conn else awaitCancellation()
+            }
+            val reported = mutableListOf<Throwable>()
+            var handling = false
+            val job = backgroundScope.acceptPump(source, handshakeTimeout = 2.seconds, onFailure = { reported += it }) {
+                handling = true
+                awaitCancellation()
+            }
+            runCurrent()
+            assertTrue(handling, "rig: the handler holds the connection")
+            job.cancel()
+            runCurrent()
+            assertAll(
+                { assertTrue(job.isCompleted, "the pump must finish") },
+                { assertEquals(emptyList(), reported, "the pump's own cancellation is not a failure") },
+                { assertEquals(0, conn.closes, "and the connection is left to the handler") },
             )
         }
 
