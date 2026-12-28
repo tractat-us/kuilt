@@ -2,16 +2,20 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocketSession
+import io.ktor.http.encodeURLParameter
 import io.ktor.server.application.Application
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.CloseReason
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
+import io.ktor.websocket.close
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: testApplication runs its server on real threads, and the looms' limits are on the same clock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeout
@@ -35,8 +39,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** Whom a WebSocket session of two lets in, and what becomes of the rest. */
@@ -67,7 +71,7 @@ class WebSocketGreetingTest {
 
     @Test
     fun aClientThatSaysNothingIsRefusedWhenItsTimeIsUp() =
-        aStrangerIsRefused(CloseReason.Codes.VIOLATED_POLICY, "no Hello within 300ms", SOON) { }
+        aStrangerIsRefused(CloseReason.Codes.VIOLATED_POLICY, "no Hello within $SOON", SOON) { }
 
     /** The weave is waiting before the stranger comes, so it is the stranger's to hold up. */
     private fun aStrangerIsRefused(
@@ -167,7 +171,7 @@ class WebSocketGreetingTest {
         val client = clientLoom("friend").join(advertisement())
         assertAll(
             { assertEquals(CloseReason.Codes.TRY_AGAIN_LATER, reason?.knownReason) },
-            { assertEquals("nobody took the link within 300ms", reason?.message) },
+            { assertEquals("nobody took the link within $SOON", reason?.message) },
         )
         assertEquals(setOf(HOST, PeerId("friend")), woven.await().peers.value, "a weave that comes later never hears of it")
         client.close()
@@ -178,16 +182,62 @@ class WebSocketGreetingTest {
         assertFailsWith<HelloAbsentException> { clientLoom("early", SOON).join(advertisement()) }
     }
 
-    /** The caller's own limit is shorter than the greeting's, and no weave is there. */
+    /**
+     * The caller's own limit is shorter than the greeting's, and no weave is there. The server lets go of the client as
+     * soon as it leaves, and not at the end of the 10 s. So a weave that comes later never meets it, dead or alive.
+     */
     @Test
-    fun aClientThatGivesUpFirstLeavesNoGhost() = greetingTest(LONG) { server ->
-        assertNull(withTimeoutOrNull(SOON) { clientLoom("gave-up").join(advertisement()) }, "rig: nobody wove")
-        assertEquals(listOf<String?>("gave-up"), attested.toList(), "rig: it had said its Hello")
+    fun aClientThatGivesUpFirstLeavesNoGhost() = ServerLog().use { log ->
+        greetingTest(LONG) { server ->
+            assertNull(withTimeoutOrNull(SOON) { clientLoom("gave-up").join(advertisement()) }, "rig: nobody wove")
+            assertEquals(listOf<String?>("gave-up"), attested.toList(), "rig: it had said its Hello")
+            val left = "ws.link.left path=$PATH peer=gave-up: it waited for a weave"
+            assertNotNull(withTimeoutOrNull(FAR_BELOW_LONG) { log.lines.first { left in it } }, "the server still waits: ${log.linesAbout("gave-up")}")
 
-        val woven = async { server.nextLink() }
-        val client = clientLoom("friend").join(advertisement())
-        assertEquals(setOf(HOST, PeerId("friend")), woven.await().peers.value)
-        client.close()
+            val woven = async { server.nextLink() }
+            val client = clientLoom("friend").join(advertisement())
+            assertEquals(setOf(HOST, PeerId("friend")), woven.await().peers.value)
+            assertEquals(listOf(left), log.linesAbout("gave-up"), "the weave met a client that had left")
+            client.close()
+        }
+    }
+
+    // ── What the log says ────────────────────────────────────────────────────
+
+    /** A health check, say, or a client whose app was closed. It ran out of no time, and nobody refused it. */
+    @Test
+    fun aClientThatLeavesBeforeItsHelloIsNotSaidToBeSlow() = ServerLog().use { log ->
+        greetingTest(LONG) {
+            dial("left-at-once").close()
+            val left = "ws.link.left path=$PATH peer=left-at-once: it had not said its Hello"
+            assertNotNull(withTimeoutOrNull(FAR_BELOW_LONG) { log.lines.first { left in it } }, "${log.lines.value}")
+            assertEquals(listOf(left), log.linesAbout("left-at-once"))
+        }
+    }
+
+    /** Both ids are the client's own choice: the one in the URL and the one in the Hello. */
+    @Test
+    fun aClientCannotWriteLinesOfItsOwnIntoTheLog() = ServerLog().use { log ->
+        greetingTest(LONG) { server ->
+            val forged = "x)\n16:00 forged-line" + "y".repeat(2_000)
+            val twoNames = dial("two-names")
+            twoNames.send(Frame.Binary(true, Hello.encode(PeerId(forged))))
+            twoNames.closeReason.await()
+
+            // This one is let as far as the greeting, and ends it.
+            val weaving = async { server.nextLink() }
+            val inTheUrl = dial(forged.encodeURLParameter())
+            inTheUrl.send(Frame.Binary(true, Hello.encode(PeerId(forged)).also { it[FLAGS_LOW_BYTE] = PACED }))
+            assertNotNull(inTheUrl.incoming.receiveCatching().getOrNull(), "rig: the weave answered it")
+            inTheUrl.close()
+
+            val lines = withTimeout(FAR_BELOW_LONG) { log.lines.map { all -> all.filter { "forged-line" in it } }.first { it.size == 2 } }
+            lines.forEach { line ->
+                assertFalse('\n' in line, "a line of its own: $line")
+                assertTrue(line.length < 500, "${line.length} characters")
+            }
+            weaving.cancel()
+        }
     }
 
     // ── Frames that come early ───────────────────────────────────────────────
@@ -281,11 +331,14 @@ class WebSocketGreetingTest {
         val HOST = PeerId("the-host")
         const val EARLY = 400
 
-        /** A limit that a test waits out. */
-        val SOON = 300.milliseconds
+        /** A limit that a test waits out. The friend that comes next has no more than this either, on a busy machine too. */
+        val SOON = 2.seconds
 
         /** The fabric's own limit, which no test here comes near. */
         val LONG = 10.seconds
+
+        /** What need not wait for [LONG] is over by then, on a busy machine too. */
+        val FAR_BELOW_LONG = 5.seconds
 
         /** The `Hello`'s two bytes of flags come after its magic and its version, and pacing is the lowest bit. */
         const val FLAGS_LOW_BYTE = 6
