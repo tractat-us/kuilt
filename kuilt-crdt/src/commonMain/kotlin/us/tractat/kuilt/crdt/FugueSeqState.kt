@@ -13,19 +13,21 @@ package us.tractat.kuilt.crdt
  * new [Fugue] instance.
  *
  * **Why a local insert is O(1) tree work.** [Fugue.insertAt] places the new
- * element by the Fugue insertion rule, and in *both* of its cases the new
+ * element by the Fugue insertion rule, and in *each* of its cases the new
  * node joins an **empty** sibling list:
  * - left origin has no right children → the new node becomes its **only**
  *   right child;
  * - left origin has right children → the new node becomes the **only** left
  *   child of the left origin's traversal successor (which, being the leftmost
- *   descendant of the first right child, has no left children).
+ *   descendant of the first right child, has no left children);
+ * - left origin is HEAD and has left children → the same, since its traversal
+ *   successor is then the first node of the list, a leftmost descendant too.
  *
  * So no sibling list ever needs re-sorting, and no existing node's
  * depth/side/sibling-index — the inputs to the right-sibling comparator —
  * changes. The incrementally-maintained tree is therefore structurally
  * identical to what `buildTree()` would reconstruct from the op-log, and in
- * both cases the new element's traversal position is **immediately after the
+ * each case the new element's traversal position is **immediately after the
  * left origin** — a single [FugueNode.next] link splice.
  *
  * **Ownership contract (single-owner steal).** [Fugue] instances are
@@ -63,7 +65,7 @@ internal class FugueSeqState(
                 }
             }
             FugueSide.Left -> checkNotNull(leftOrigin.next) {
-                "Fugue incremental insert: left origin ${leftOrigin.id} has right children but no successor"
+                "Fugue incremental insert: left origin ${leftOrigin.id} has children to insert before but no successor"
             }.also {
                 check(it.leftChildren.isEmpty()) {
                     "Fugue incremental insert: left-side parent ${it.id} already has left children"
