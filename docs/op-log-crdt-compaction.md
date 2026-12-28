@@ -47,7 +47,7 @@ The floor can only describe a *downward-closed* compacted set. Everything `dropW
 
 A tombstoned `Insert(id)` is eligible to be dropped when ALL of:
 
-1. **Tombstoned** — a `Remove(id)` is in the log.
+1. **Tombstoned** — a `Remove(id)` is in the log. Its `Insert` is held too: a `Remove` may arrive first, or name an `Insert` that never comes.
 2. **Causally stable** — `id.seq ≤ S[id.author]`.
 3. **Frontier-complete** — self has delivered every op below every known frontier (`delivered[x] ≥ F[x]` for all x). This rules out the existence of a concurrent `Insert(J, after=id)` anywhere in the system.
 4. **No surviving successor** — no live `Insert` has `after == id`. Dropping `id` while something points to it as its predecessor would orphan that successor.
@@ -90,7 +90,7 @@ Op-log CRDTs carry one more implementation constraint: any traversal that *mater
 
 A `FugueOp.Insert(id, ...)` paired with a `FugueOp.Remove(id)` is a candidate once:
 
-1. **Tombstoned** — `Remove(id)` is in the log.
+1. **Tombstoned** — `Remove(id)` is in the log. Its `Insert` is held too: a `Remove` may arrive first, or name an `Insert` that never comes.
 2. **Causally stable** — `id.seq ≤ S[id.replicaId]`.
 3. **Frontier-complete** — `delivered[x] ≥ F[x]` for all authors `x`. (Same as `Rga`: rules out a concurrent `Insert` anywhere in the system that references this node as its tree parent.)
 4. **No surviving tree anchor** — no live `Insert` has `parent == id` OR `rightOrigin == id`. Dropping a node while another node still references it as its tree parent would orphan that subtree; dropping a node that is still a `rightOrigin` would change the sibling-ordering comparator result for the right children of that parent, breaking non-interleaving.

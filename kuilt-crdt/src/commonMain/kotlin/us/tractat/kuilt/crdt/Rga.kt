@@ -799,7 +799,8 @@ public class Rga<V> private constructor(
      * eviction-safe causal-stability barrier (ADR-003 addendum v3, #262).
      *
      * A tombstoned element with dot `(r, sᵢ)` is purged iff **all** hold:
-     * 1. **Tombstoned** — implied (only [tombstones] are candidates).
+     * 1. **Tombstoned, with its insert held** — a [RgaOp.Remove] may arrive before its insert, or
+     *    name one that never comes, and there is nothing to purge for it.
      * 2. **Causally stable** — `sᵢ ≤ stableCut[r]`: every live peer has delivered it.
      * 3. **Frontier-complete** — `∀x: delivered[x] ≥ frontierMax[x]`: this replica
      *    has delivered every op below every known frontier, so condition 4 below is
@@ -833,7 +834,7 @@ public class Rga<V> private constructor(
         if (!delivered.dominates(frontierMax)) return null // condition 3 — frontier-complete
         val predecessors = insertsById.values.mapTo(mutableSetOf()) { it.after }
         val gcIds = tombstones
-            .filter { id -> stableCut.contains(id.dot) && id !in predecessors } // (2) + (4)
+            .filter { id -> id in insertsById && stableCut.contains(id.dot) && id !in predecessors } // (1) + (2) + (4)
             .toSet()
         if (gcIds.isEmpty()) return null
         val positions = gcIds.associateWith { id -> insertsById.getValue(id).after }
