@@ -33,7 +33,9 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
@@ -62,6 +64,19 @@ class ManyClientsAtOnceTest {
 
     @Test
     fun aRoomHostLetsAFriendInBesideClientsThatHaveGoneSilent() = aFriendGetsInBesideSilentClients { roomHost(it) }
+
+    /** The host took this client and then could not make its room. The client must not wait out its 10 s for that. */
+    @Test
+    fun aClientWhoseRoomCannotBeMadeIsLetGo() = hosting({ roomHost(it, actAs = { error("no persona today") }).orFail("no persona today") }) { port ->
+        val client = http.webSocketSession("ws://127.0.0.1:$port$PATH")
+        client.send(Frame.Binary(true, Hello.encode(PeerId("let-go"))))
+        val heard = assertNotNull(withTimeoutOrNull(FAR_BELOW_A_GREETING) { client.incoming.receiveCatching() }, "its socket is still open")
+        assertTrue(heard.isClosed, "and nobody greeted it")
+    }
+
+    private fun (suspend () -> Unit).orFail(why: String): suspend () -> Unit = {
+        assertEquals(why, assertFailsWith<IllegalStateException> { this() }.message)
+    }
 
     @Test
     fun linksLetsACrowdInOverASlowNetwork() = aCrowdGetsInOverASlowNetwork { links(it) }
@@ -93,10 +108,10 @@ class ManyClientsAtOnceTest {
 
     // ── Rig ──────────────────────────────────────────────────────────────────
 
-    private fun roomHost(application: Application): suspend () -> Unit {
+    private fun roomHost(application: Application, actAs: suspend () -> ActAs = { ActAs.Device }): suspend () -> Unit {
         val host = KtorRoomHost(
             application, PATH, HOST, Pattern("crowd"), InMemoryDeviceKeyStore(),
-            actAs = { ActAs.Device },
+            actAs = actAs,
             admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(CROWD)),
         )
         return { host.start { awaitCancellation() } }
