@@ -1048,6 +1048,11 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
  *     permanent learner.
  *   - Otherwise → publish spectators-closed and exit.
  *
+ * A voter who left and came back to watch can still hold his seat (#3684). While the gallery is open he
+ * waits, without holding up anyone else or taking a place, until the seat is free. The liveness monitor
+ * frees it. With no monitor nobody does, so he stays a voter: he follows the game as one, and never
+ * enters the gallery. A closed gallery turns him away at once, seated or not.
+ *
  * Rejection is REACTIVE, not proactive: the `:sc` signal is only published AFTER a would-be
  * spectator has declared, guaranteeing that its Quilter is already subscribed and will receive
  * the rejection Delta. Publishing `:sc` eagerly (before any declaration) would race against the
@@ -1063,12 +1068,15 @@ private fun CoroutineScope.launchSpectatorManagement(
     launch {
         membership.keepAdmitting {
             while (true) {
-                val spectatorId = nextSpectatorPeer(presence, seam, membership.spectators)
-                if (!allowSpectators || membership.spectators.value.size >= maxSpectators) {
+                // Only this loop admits spectators, so the answer holds while it waits for the next one.
+                val open = allowSpectators && membership.spectators.value.size < maxSpectators
+                if (!open) {
+                    nextSpectatorPeer(presence, seam, excluded = membership.spectators)
                     presence.declareSpectatorsClosed()
                     break
                 }
-                membership.admitSpectator(spectatorId)
+                val placed = combine(membership.spectators, membership.voters) { spectators, voters -> spectators + voters }
+                membership.admitSpectator(nextSpectatorPeer(presence, seam, excluded = placed))
             }
         }
     }
@@ -1130,7 +1138,7 @@ private class NextVoter(val rosterFull: Boolean, val joiner: NodeId?)
 
 /**
  * Suspends until a new spectator-intending peer appears in [presence.spectators] whose NodeId
- * is not already in [admitted], then returns that peer's [NodeId].
+ * is not in [excluded], then returns that peer's [NodeId]. [excluded] is read again as it changes.
  *
  * Matches presence declarations to connected peers via [seam.peers] to ensure the declaring
  * replica is actually reachable before trying to admit it.
@@ -1138,14 +1146,14 @@ private class NextVoter(val rosterFull: Boolean, val joiner: NodeId?)
 private suspend fun nextSpectatorPeer(
     presence: GamePresence,
     seam: Seam,
-    admitted: StateFlow<Set<NodeId>>,
+    excluded: Flow<Set<NodeId>>,
 ): NodeId {
     // Combine spectator declarations with connected peers so the result stays fresh as
     // new declarations arrive, a returning peer's included, or new peers connect.
-    return combine(presence.spectating, seam.peers, admitted) { spectators, peerSet, admittedIds ->
+    return combine(presence.spectating, seam.peers, excluded) { spectators, peerSet, excludedIds ->
         val spectatorNodeIds = spectators.map { NodeId(it.value) }.toSet()
         val connectedPeerIds = peerSet.map { NodeId(it.value) }.toSet()
-        (spectatorNodeIds intersect connectedPeerIds - admittedIds).firstOrNull()
+        (spectatorNodeIds intersect connectedPeerIds - excludedIds).firstOrNull()
     }
         .filterNotNull()
         .first()

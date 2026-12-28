@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
@@ -41,8 +42,9 @@ internal sealed interface EvictionRequest {
 
     /**
      * [voter] said it is leaving. Its own statement rather than a detector's report, so no detector
-     * is checked: it counts while [voter] is still a voter and the board still shows it vacating
-     * (#3684). A vacate it has taken back by the time the eviction loop reaches this does not count.
+     * is checked: it counts while [voter] is still a voter and the board still shows that it wants no
+     * seat (#3684). A vacate it has taken back by the time the eviction loop reaches this does not
+     * count. Coming back to watch does not take it back.
      */
     class Vacated(override val voter: NodeId) : EvictionRequest
 }
@@ -79,8 +81,8 @@ internal sealed interface EvictionRequest {
  * seat can still be on its way, from a detector's collector that lost its thread before sending it.
  * Acted on, it would evict a voter whose link is healthy, and then he is kept out of
  * the seat for good. A vacate is the voter's own word, not a detector's, so it is
- * checked against the voter set and against the board: it counts only while [GamePresence.vacaters]
- * still names him when the eviction loop acts on it (#3684). An eviction ahead of it can take
+ * checked against the voter set and against the board: it counts only while
+ * [GamePresence.wantsNoSeat] still says so when the eviction loop acts on it (#3684). An eviction ahead of it can take
  * as long as its membership change does, and a vacate queued behind that may have been taken back.
  *
  * **An eviction can fail with nothing wrong with the host.** It needs a majority of the old config,
@@ -274,8 +276,8 @@ internal class VoterLivenessMonitor(
      * section that unregisters it (#3672). This loop is the only one that evicts a voter, and it
      * marks him as being evicted there too, so nothing watches him again until the eviction has ended.
      *
-     * A vacate counts only while the board still shows the voter vacating, read in the same section
-     * (#3684). One he has taken back is dropped, and if the watcher stopped his detector when it saw
+     * A vacate counts only while the board still shows that the voter wants no seat, read in the same
+     * section (#3684): he is leaving, or he has come back through [gameSpectate]. One he has taken back is dropped, and if the watcher stopped his detector when it saw
      * the vacate, a new one watches him. That covers only a vacate this loop reads as leader: on a
      * host that is not leading, the role check skips the vacate first, and a detector the watcher
      * stopped stays registered and cancelled, so that voter's seat is left unwatched.
@@ -300,7 +302,7 @@ internal class VoterLivenessMonitor(
                 val current = when (request) {
                     is EvictionRequest.Lost -> detectorJobs[lostId] === request.detector
                     // Skip a vacate the voter has taken back: read the board now, not when it was queued.
-                    is EvictionRequest.Vacated -> presence.vacaters().any { it.value == lostId.value }
+                    is EvictionRequest.Vacated -> presence.wantsNoSeat(ReplicaId(lostId.value))
                 }
                 if (current) {
                     stopped = detectorJobs.remove(lostId)
@@ -319,7 +321,7 @@ internal class VoterLivenessMonitor(
                     is EvictionRequest.Lost ->
                         logger.debug { "eviction.stale-detector voter=${lostId.value}: the detector that lost it no longer watches it" }
                     is EvictionRequest.Vacated ->
-                        logger.debug { "eviction.stale-vacate voter=${lostId.value}: no longer vacating, rewatch=$unwatched" }
+                        logger.debug { "eviction.stale-vacate voter=${lostId.value}: he wants his seat again, rewatch=$unwatched" }
                 }
                 if (unwatched) watch(lostId)
                 continue

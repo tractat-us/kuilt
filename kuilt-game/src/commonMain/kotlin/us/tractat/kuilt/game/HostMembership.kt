@@ -108,8 +108,21 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
         _voters.update { it + joiner }
     }
 
-    /** Admit [spectator] as a permanent, non-voting learner. Every other member is kept. */
+    /**
+     * Admit [spectator] as a permanent, non-voting learner. Every other member is kept.
+     *
+     * A seated voter is left alone, so nobody is a voter and a learner at once (#3684). It is checked
+     * under the lock and on the node, as [admitVoter] counts seats, and [voters] is brought up to date
+     * the same way, so a caller that waits for him to leave [voters] does wait. When this host does not
+     * lead, this throws [NotLeaderException].
+     */
     suspend fun admitSpectator(spectator: NodeId): Unit = lock.withLock {
+        val seated = node.membership.value.voters
+        if (spectator in seated) {
+            if (node.role.value !is RaftRole.Leader) throw NotLeaderException()
+            _voters.value = seated
+            return@withLock
+        }
         commit { it.copy(learners = it.learners + spectator) }
         _spectators.update { it + spectator }
     }

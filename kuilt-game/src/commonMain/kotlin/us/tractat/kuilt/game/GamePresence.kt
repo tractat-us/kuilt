@@ -310,6 +310,14 @@ public class GamePresence(
             .keys
 
     /**
+     * Whether [replica]'s slot says it wants no seat: it is leaving, or it has come back to watch. A
+     * voter whose slot says either has given his seat up. Declaring present takes that back; declaring
+     * a spectator does not (#3684).
+     */
+    internal fun wantsNoSeat(replica: ReplicaId): Boolean =
+        slotOf(replica)?.value.let { it == VACATE_DECLARED || it == SPECTATE_DECLARED }
+
+    /**
      * Re-opens admission by reverting the host's slot to [HOST_DECLARED], keeping
      * [SPECTATORS_CLOSED_SUFFIX] if the board carries it.
      *
@@ -403,7 +411,7 @@ public class GamePresence(
      */
     internal fun selfSlot(): EphemeralEntry<String>? = slotOf(quilter.replica)
 
-    /** [selfSlot] for any [replica]: what this peer's board says about it. Test observability only. */
+    /** [selfSlot] for any [replica]: what this peer's board says about it. */
     internal fun slotOf(replica: ReplicaId): EphemeralEntry<String>? = quilter.state.value.entries[replica]
 
     /**

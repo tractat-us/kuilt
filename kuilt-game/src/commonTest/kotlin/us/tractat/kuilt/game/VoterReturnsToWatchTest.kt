@@ -81,6 +81,7 @@ class VoterReturnsToWatchTest {
             returnToWatch(t)
             advance(PAST_THE_WINDOW)
             val whileAlone = t.table.node.membership.value
+            val turnedAwayWhileAlone = t.hostPresence.spectatorsClosed.value
 
             val spectator = spectatingPeer(t.table.loom.join(InMemoryTag("spectator")), seed = 9L)
             advance(FRAME_TIME)
@@ -89,7 +90,7 @@ class VoterReturnsToWatchTest {
                 { assertEquals(setOf(t.table.hostId, t.xavier), whileAlone.voters, "he keeps his seat") },
                 { assertEquals(emptySet(), whileAlone.learners, "and is not in the gallery as well") },
                 { assertEquals(setOf(spectator), t.table.node.membership.value.learners, "whose place is still free") },
-                { assertFalse(t.hostPresence.spectatorsClosed.value, "and nobody was turned away") },
+                { assertFalse(turnedAwayWhileAlone, "and he was not turned away while it was") },
             )
         }
 
