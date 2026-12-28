@@ -46,8 +46,8 @@ val seam = client.join(
 )
 ```
 
-The advertisement includes the server's `PeerId`, so both ends get the same
-membership view without an extra handshake message.
+The advertisement includes the server's `PeerId`, and the client refuses a server that says it is another. `join` returns
+once the server's app has called `nextLink()` for this client, and throws after 10 s without that.
 
 ## mDNS discovery (`kuilt-mdns`, JVM/Android)
 

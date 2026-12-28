@@ -142,7 +142,7 @@ An `ActAs.Ephemeral` room derives its id the same way, from its in-memory key. A
 derives nothing: `derivedPeerId` returns `null`, and the room keeps the id the app gave its loom. A
 host reads its own with `SeamHostRoomFactory.derivedPeerId(actAs, pattern, loom)`, and a WebSocket
 host acting as a persona tells its clients that id, `KtorRoomHost.advertisedPeerId`, since a client
-signs the id it was told into its proof. Every fabric presents the derived id. The room it dials is the session name, peer
+refuses a host that greets it by any other. Every fabric presents the derived id. The room it dials is the session name, peer
 key and room key of the tag or pattern, never a hub's address, so two hubs that name a room alike
 give one persona the same id at both. The exception is a hub link declared per hub: there a stored
 persona's id names that hub and no room, so each hub gets its own. An id the caller passes to `join(tag, memberName, peerId)` is
