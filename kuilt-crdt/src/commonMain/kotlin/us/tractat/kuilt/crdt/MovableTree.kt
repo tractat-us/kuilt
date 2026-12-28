@@ -90,6 +90,12 @@ public class MovableTree<V> private constructor(
     private val cachedParents: Map<String, String>? = null,
 ) : Quilted<MovableTree<V>> {
 
+    init {
+        // Every entry is a seq its replica minted. One below 1 would make that replica's next mint
+        // throw, and every one after it (#4746).
+        seqByReplica.values.forEach(::requireDotSeq)
+    }
+
     /**
      * The effective parent map. Computed from [cachedParents] when available (the common
      * path — avoids a full replay on every [piece] call), or lazily replayed from [log]
@@ -501,6 +507,8 @@ public data class AddNodeResult<V>(
  *
  * **Wire-format note:** adding [seq] is a breaking change. This is intentional
  * and cheap pre-1.0 (see docs/op-log-crdt-compaction.md, #725).
+ *
+ * @throws IllegalArgumentException if [seq] is below 1.
  */
 @Serializable
 public class MoveOp<V>(
@@ -512,6 +520,10 @@ public class MoveOp<V>(
     /** Dense per-replica delivery sequence number. Used by [MovableTree.causalDots] for GC. */
     public val seq: Long,
 ) {
+    init {
+        requireDotSeq(seq)
+    }
+
     /** This op's causal [Dot] — `(replica, seq)`. The key into causal-stability VVs. */
     public val dot: Dot get() = Dot(replica, seq)
 

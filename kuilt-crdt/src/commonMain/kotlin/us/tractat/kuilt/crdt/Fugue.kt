@@ -87,7 +87,8 @@ public sealed interface FugueOp<out V> {
      *
      * [parent] is always lower than [id], which was made once [parent] had been seen (#4722).
      *
-     * @throws IllegalArgumentException if [parent] is not lower than [id].
+     * @throws IllegalArgumentException if [parent] is not lower than [id], or the [FugueId.seq] of [id]
+     *   is below 1.
      */
     @Serializable
     public data class Insert<V>(
@@ -99,17 +100,24 @@ public sealed interface FugueOp<out V> {
         public val rightOrigin: FugueId?,
     ) : FugueOp<V> {
         init {
+            requireDotSeq(id.seq)
             requireOlder(id, parent)
         }
     }
 
     /**
      * Tombstone the element with [id].
+     *
+     * @throws IllegalArgumentException if the [FugueId.seq] of [id] is below 1, as [FugueId.HEAD]'s is.
      */
     @Serializable
     public data class Remove<V>(
         override val id: FugueId,
-    ) : FugueOp<V>
+    ) : FugueOp<V> {
+        init {
+            requireDotSeq(id.seq)
+        }
+    }
 
     /**
      * Records that the [positions] entries have been garbage-collected from the op-log.
@@ -131,7 +139,8 @@ public sealed interface FugueOp<out V> {
      * Every parent is lower than the id it is recorded for, as in the [Insert] it came from. So
      * following them always ends: two that named each other would hang [Fugue.toList] (#4722).
      *
-     * @throws IllegalArgumentException if a parent is not lower than its id.
+     * @throws IllegalArgumentException if a parent is not lower than its id, or an id's [FugueId.seq] is
+     *   below 1.
      */
     @Serializable
     public data class Compact(
@@ -149,7 +158,10 @@ public sealed interface FugueOp<out V> {
         override val id: FugueId get() = FugueId.HEAD
 
         init {
-            positions.forEach { (id, parent) -> requireOlder(id, parent) }
+            positions.forEach { (id, parent) ->
+                requireDotSeq(id.seq)
+                requireOlder(id, parent)
+            }
         }
     }
 }
