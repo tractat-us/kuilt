@@ -19,13 +19,22 @@ import us.tractat.kuilt.math.plusOrNull
 @Serializable
 public data class Dot(public val replica: ReplicaId, public val seq: Long) : Comparable<Dot> {
     init {
-        require(seq >= 1L) { "Dot seq must be >= 1, was $seq" }
+        requireDotSeq(seq)
     }
 
     override fun compareTo(other: Dot): Int {
         val byReplica = replica.compareTo(other.replica)
         return if (byReplica != 0) byReplica else seq.compareTo(other.seq)
     }
+}
+
+/**
+ * Refuse a [seq] no [Dot] can carry. An op that builds its dot only when asked checks this when it is
+ * made, so one from a peer fails to decode. Left until the dot is wanted, it fails inside a merge,
+ * where a `Quilter` cannot drop the frame it came in (#4746).
+ */
+internal fun requireDotSeq(seq: Long) {
+    require(seq >= 1L) { "Dot seq must be >= 1, was $seq" }
 }
 
 /**

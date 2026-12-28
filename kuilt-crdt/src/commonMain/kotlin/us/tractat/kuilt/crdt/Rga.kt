@@ -64,7 +64,8 @@ public sealed interface RgaOp<out V> {
      *
      * [after] is always lower than [id], which was made once [after] had been seen (#4722).
      *
-     * @throws IllegalArgumentException if [after] is not lower than [id].
+     * @throws IllegalArgumentException if [after] is not lower than [id], or the [RgaId.seq] of [id] is
+     *   below 1.
      */
     @Serializable
     public data class Insert<V>(
@@ -73,6 +74,7 @@ public sealed interface RgaOp<out V> {
         public val after: RgaId,
     ) : RgaOp<V> {
         init {
+            requireDotSeq(id.seq)
             requireOlder(id, after)
         }
     }
@@ -80,11 +82,17 @@ public sealed interface RgaOp<out V> {
     /**
      * Tombstone the element with [id]. Tombstones are retained in the op-log so
      * that future causal references to [id] remain resolvable.
+     *
+     * @throws IllegalArgumentException if the [RgaId.seq] of [id] is below 1, as [RgaId.HEAD]'s is.
      */
     @Serializable
     public data class Remove<V>(
         public val id: RgaId,
-    ) : RgaOp<V>
+    ) : RgaOp<V> {
+        init {
+            requireDotSeq(id.seq)
+        }
+    }
 
     /**
      * Records that the [positions] entries have been garbage-collected from the op-log.
@@ -103,7 +111,8 @@ public sealed interface RgaOp<out V> {
      * Every predecessor is lower than the id it is recorded for, as in the [Insert] it came from. So
      * following them always ends: two that named each other would hang [Rga.toList] (#4722).
      *
-     * @throws IllegalArgumentException if a predecessor is not lower than its id.
+     * @throws IllegalArgumentException if a predecessor is not lower than its id, or an id's [RgaId.seq]
+     *   is below 1.
      */
     @Serializable
     public data class Compact(
@@ -118,7 +127,10 @@ public sealed interface RgaOp<out V> {
         public val positions: Map<RgaId, RgaId>,
     ) : RgaOp<Nothing> {
         init {
-            positions.forEach { (id, after) -> requireOlder(id, after) }
+            positions.forEach { (id, after) ->
+                requireDotSeq(id.seq)
+                requireOlder(id, after)
+            }
         }
     }
 }
