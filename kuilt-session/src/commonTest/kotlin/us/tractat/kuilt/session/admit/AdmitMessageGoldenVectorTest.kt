@@ -5,10 +5,15 @@ package us.tractat.kuilt.session.admit
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.descriptors.elementNames
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.VersionRange
 import us.tractat.kuilt.session.fieldsLeftOut
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 /**
  * The committed bytes of every [AdmitMessage], with every field set (#2557), written and read by
@@ -43,6 +48,33 @@ class AdmitMessageGoldenVectorTest {
             *(full() + short()).map { (hex, message) ->
                 { assertEquals(message, AdmitMessage.decode(hex.hexToByteArray()), "$message") }
             }.toTypedArray(),
+        )
+    }
+
+    /** A Hello from before the range still decodes, and states none, which every host refuses by name (#4572). */
+    @Test
+    fun aHelloWithOneNumberDecodesAndStatesNoRange() {
+        val hello = assertIs<AdmitMessage.Hello>(AdmitMessage.decode(ONE_NUMBER_HELLO.hexToByteArray()))
+        assertAll(
+            { assertEquals(22, hello.protocolVersion) },
+            { assertNull(hello.versions) },
+        )
+    }
+
+    /**
+     * What a change from the floor on may not be (`docs/architecture/session.md`): a value an older member does
+     * not know. That member loses the whole `Welcome`, and with it its admission. A field it does not know only
+     * goes unread. The two frames are the committed ones, edited by hand as a newer host would write them.
+     */
+    @Test
+    fun anUnknownReturnKindLosesTheWholeWelcome() {
+        val unknownKind = RESTORED_WELCOME.replace("restored".encodeToByteArray().toHexString(), "replaced".encodeToByteArray().toHexString())
+        val unknownField = SHORT_WELCOME.removeSuffix("ffff") + "636e657701" + "ffff" // "new": 1
+        assertAll(
+            { assertNotEquals(RESTORED_WELCOME, unknownKind, "rig: the kind is another one") },
+            { assertNull(AdmitMessage.decode(unknownKind.hexToByteArray()), "a kind this build does not know") },
+            { assertNotNull(AdmitMessage.decode(RESTORED_WELCOME.hexToByteArray()), "control: the same frame with one it knows") },
+            { assertEquals(AdmitMessage.decode(SHORT_WELCOME.hexToByteArray()), AdmitMessage.decode(unknownField.hexToByteArray()), "control: an unknown field is skipped") },
         )
     }
 
@@ -81,7 +113,7 @@ class AdmitMessageGoldenVectorTest {
             joinerNonce = nonce,
             deviceId = "d-1",
             targetRoom = "room-7",
-            protocolVersion = 22,
+            versions = VersionRange(21, 22),
         ),
         WELCOME to AdmitMessage.Welcome(
             assignedPeerId = "peer-1",
@@ -144,6 +176,14 @@ class AdmitMessageGoldenVectorTest {
         val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { it.toByte() }
 
         const val HELLO =
+            "619f6568656c6c6fbf6b646973706c61794e616d65634164616973657373696f6e496463732d31686465766963654964" +
+                "63642d316a746172676574526f6f6d66726f6f6d2d376f70726f746f636f6c56657273696f6e16636b65797839646964" +
+                "3a6b65793a7a446e6165727839437462504a3171333654354c6e35775974334d5159654752473565686e50416d786366" +
+                "356d445a70766b6a6f696e65724e6f6e636550000102030405060708090a0b0c0d0e0f" +
+                "6d6f6c6465737456657273696f6e15ffff"
+
+        /** [HELLO] as builds before the range wrote it, with 22 alone (#4572). Read, so that the host can refuse it. */
+        const val ONE_NUMBER_HELLO =
             "619f6568656c6c6fbf6b646973706c61794e616d65634164616973657373696f6e496463732d31686465766963654964" +
                 "63642d316a746172676574526f6f6d66726f6f6d2d376f70726f746f636f6c56657273696f6e16636b65797839646964" +
                 "3a6b65793a7a446e6165727839437462504a3171333654354c6e35775974334d5159654752473565686e50416d786366" +

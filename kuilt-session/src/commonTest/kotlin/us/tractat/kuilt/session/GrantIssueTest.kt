@@ -50,6 +50,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
  * A host issues every member it seats a pass back in, on the direct `Welcome`, and renews it every
@@ -656,11 +657,13 @@ class GrantIssueTest {
         // to Bob, then hands him a pass under that key. Only the host's renewals count.
         val bobsHello = board.sent(from = bob).filterIsInstance<AdmitMessage.Hello>().last()
         val carolDevice = fakeDeviceKey(9)
-        val stray = Challenge.signV2(
+        val stray = Challenge.signV3(
             carolDevice,
             null,
             KEY_SEAT_ROOM.value,
             null,
+            ProtocolVersion.SUPPORTED,
+            ProtocolVersion.SUPPORTED,
             hostPeerId = carol.value,
             joinerPeerId = bob.value,
             joinerNonce = assertNotNull(bobsHello.joinerNonce),

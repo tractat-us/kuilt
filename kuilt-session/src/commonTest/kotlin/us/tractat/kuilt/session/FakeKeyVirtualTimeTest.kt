@@ -28,6 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
  * Room tests that do key work still run on virtual time, on every target, when their devices' stores
@@ -55,7 +56,7 @@ class FakeKeyVirtualTimeTest {
     fun aRoomTestThatSignsFirstStillDeliversItsFrame() = runTest(UnconfinedTestDispatcher()) {
         val key = store.deviceKey()
         val nonce = ByteArray(Challenge.NONCE_SIZE)
-        val challenge = Challenge.signV2(key, null, "room", null, "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
+        val challenge = Challenge.signV3(key, null, "room", null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
         val signedAndChecked = challenge.isSignedByHost(store.keyScheme)
 
         val loom = InMemoryLoom()
@@ -101,7 +102,7 @@ class FakeKeyVirtualTimeTest {
 
         val key = store.deviceKey()
         val nonce = ByteArray(Challenge.NONCE_SIZE)
-        val challenge = Challenge.signV2(key, null, "room", null, "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
+        val challenge = Challenge.signV3(key, null, "room", null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, "host", "joiner", joinerNonce = nonce, hostNonce = nonce)
         val signedAndChecked = challenge.isSignedByHost(store.keyScheme)
         val afterKeyWork = testScheduler.currentTime
 

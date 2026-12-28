@@ -3,7 +3,8 @@
   (#3990, part of #3987): Challenge v2 and admission proof v2 (plan task 5.1), a joiner admitted
   as a persona (5.2), the host's persona proven in the Welcome (5.3), DeviceProof v2 (7.1), and
   what the signed Welcome covers beside it (5.5, spec § Crypto agility A9), and a member's view of
-  the roster: the roster copy a host sends every other member when it admits one (#4123).
+  the roster: the roster copy a host sends every other member when it admits one (#4123), and the
+  version ranges Challenge v3 adds (#4572, docs/architecture/session.md).
 
   Sources, read 2026-12-02:
     docs/superpowers/specs/2026-12-01-personas-design.md  § Rooms (New statement versions, What a
@@ -18,9 +19,11 @@
   host's key and room (B3, B8). B7 and B8 here are about protocol 18's entry, which names no admission.
 
   The exchange, as the spec gives it:
-    joiner -> host : Hello(key, persona id, joinerNonce, targetRoom, deviceId)     unsigned
-    host -> joiner : Challenge v2 = sign_host(hostKey, hostPersona, room, hostPeer, joinerPeer,
-                                              joinerNonce, hostNonce)
+    joiner -> host : Hello(key, persona id, joinerNonce, targetRoom, deviceId, versions)  unsigned
+    host -> joiner : Challenge v3 = sign_host(hostKey, hostPersona, room, hostPeer, joinerPeer,
+                                              joinerNonce, hostNonce,
+                                              the joiner's versions as heard, the host's own)
+    joiner         : answers only a challenge that repeats the versions its own Hello stated
     joiner -> host : Proof v2     = sign_joiner(room, hostKey, sender, joinerPeer, deviceId,
                                                 hostNonce, joinerPersona)  + its graph part
     host           : checks the proof as v1 does, then that the graph shows the key valid in the
@@ -62,6 +65,11 @@
     the gap was found; both true is the ruling, which the room ships. A host restarted under the
     same peer id with another key or room is refused with the forger, since nothing on the wire
     tells the two apart; that the join then ends by a deadline is timing, which is not modelled.
+  - What the challenge says of versions (#4572). A Hello states the range of versions its build speaks,
+    unsigned, and Challenge v3 signs the range the host heard and the host's own. A range is a name here: which ranges meet is one comparison, left out, so the model's host goes on for
+    any, which only gives the attacker more. JOINER_RANGE_IN_CHALLENGE and HOST_RANGE_IN_CHALLENGE put
+    each inside the signed bytes, and JOINER_CHECKS_RANGE is the joiner's comparison with its own. All
+    three default true, as shipped.
   - The plan's hub URL carries "the persona id, the key, the pass and the nonce signature". Read
     literally, the signature might cover the nonce alone. DP_SIGN_PERSONA and the other DP_SIGN_*
     switches cover each field.
@@ -121,6 +129,10 @@ letfun RE_HELLO               = true.   (* a welcomed joiner may say Hello again
 letfun PIN_HOST_KEY           = false.  (* #4427: a re-Hello answers only the first host's key *)
 letfun PIN_HOST_ROOM          = false.  (* #4427: and only for the first room *)
 
+letfun JOINER_RANGE_IN_CHALLENGE = true. (* #4572: the versions the host heard, inside the signed bytes *)
+letfun HOST_RANGE_IN_CHALLENGE = true.  (* #4572: the host's own versions, inside the signed bytes *)
+letfun JOINER_CHECKS_RANGE    = true.   (* #4572: refuse a challenge repeating other versions *)
+
 (* ---------------- primitives ---------------- *)
 (* A `get` runs its branch once, not once per matching row. Without this, ProVerif's abstraction
    lets one host session admit twice through the valid table, and B2 is "cannot be proved". *)
@@ -134,6 +146,8 @@ type nonce.
 type peer.
 type room.
 type persona.
+(* a range of protocol versions, by name *)
+type versions.
 
 fun pk(skey): pkey [private].
 fun sign(bitstring, skey): bitstring.
@@ -150,14 +164,16 @@ const noNonce: nonce.
 const noText: bitstring.
 const noPersona: persona.
 const noPeer: peer.
+const noVersions: versions.
 
 (* Personas the attacker makes: any key it likes may be put in one. *)
 fun attP(bitstring): persona.
 
 table valid(persona, pkey).
 
-fun hello2(pkey, persona, nonce, room, bitstring): bitstring [data].
-fun challenge2(pkey, persona, room, peer, peer, nonce, nonce): bitstring [data].
+fun hello2(pkey, persona, nonce, room, bitstring, versions): bitstring [data].
+(* version 3: version 2's fields, then the joiner's versions as heard and the host's own *)
+fun challenge3(pkey, persona, room, peer, peer, nonce, nonce, versions, versions): bitstring [data].
 fun proof2(room, pkey, peer, peer, bitstring, nonce, persona, persona): bitstring [data].
 (* the joiner nonce it answers, then the membership id and the pass, both unsigned beside it *)
 fun welcome2(nonce, bitstring, bitstring): bitstring [data].
@@ -191,6 +207,10 @@ event MemberLists(pkey, room, pkey, peer, pkey, persona).
 (* member key, FIRST room, FIRST host key, listed peer, listed key, listed persona: a member that said
    Hello again adds the entry, whichever exchange it was welcomed by last *)
 event ReturnedMemberLists(pkey, room, pkey, peer, pkey, persona).
+(* host key, joiner key, host nonce, the joiner's versions as the host heard them, the host's own *)
+event HostAdmitsVersions(pkey, pkey, nonce, versions, versions).
+(* joiner key, host key, host nonce, the versions its Hello stated, the host's as it read them *)
+event JoinerProvesVersions(pkey, pkey, nonce, versions, versions).
 (* persona, key: admitted by a host whose handshake straddled the revocation *)
 event AdmittedAfterRevocation(persona, pkey).
 (* subject, persona, audience, resource, nonce *)
@@ -296,19 +316,34 @@ query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
 query mk: pkey, r: room, hk: pkey, p: peer, k: pkey, P: persona;
   event(ReturnedMemberLists(mk, r, hk, p, k, P)) ==> event(Compromised(hk)).
 
+(* B9 the version ranges (#4572): when a host admits a joiner, the two agree on the joiner's versions and
+   on the host's. So a range written over on the path, in the Hello or in the challenge, gets nobody in.
+   FALSE when either range is outside the signed bytes, or when the joiner does not compare its own. *)
+query hk: pkey, jk: pkey, nH: nonce, jV: versions, hV: versions;
+  event(HostAdmitsVersions(hk, jk, nH, jV, hV)) ==>
+    event(JoinerProvesVersions(jk, hk, nH, jV, hV)) || event(Compromised(jk)) || event(Compromised(hk)).
+
+(* S8 B9's rig, a correspondence as S5 is: a host admits with neither key stolen. Wanted verdict false. *)
+query hk: pkey, jk: pkey, nH: nonce, jV: versions, hV: versions;
+  event(HostAdmitsVersions(hk, jk, nH, jV, hV)) ==> event(Compromised(jk)) || event(Compromised(hk)).
+
 (* ---------------- processes ---------------- *)
 
 (* One exchange. hk0 and r0 are the host key and room the room's first Welcome proved, noKey and noRoom
    for the first exchange itself. Once that welcomed it, the joiner may say Hello again any number of
    times: it hands itself on along the device's private channel `again`, each time with that pin. *)
-let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, hk0: pkey, r0: room, again: channel) =
+let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, jV: versions, hk0: pkey, r0: room, again: channel) =
   new nJ: nonce;
-  out(c, (jp, hello2(pk(skJ), jP, nJ, tgt, did)));
-  ! in(c, (hs: peer, chl: bitstring, chsig: bitstring, hPside: persona));
-    let challenge2(hk: pkey, hPc: persona, r: room, hpc: peer, =jp, =nJ, nH: nonce) = chl in
+  out(c, (jp, hello2(pk(skJ), jP, nJ, tgt, did, jV)));
+  ! in(c, (hs: peer, chl: bitstring, chsig: bitstring, hPside: persona, jVside: versions, hVside: versions));
+    let challenge3(hk: pkey, hPc: persona, r: room, hpc: peer, =jp, =nJ, nH: nonce, jVc: versions, hVc: versions) = chl in
     (* the host persona: from the signed layout, or from beside it *)
     let hP = (if PERSONA_IN_CHALLENGE then hPc else hPside) in
+    (* the ranges: from the signed layout, or from beside it *)
+    let jVheard = (if JOINER_RANGE_IN_CHALLENGE then jVc else jVside) in
+    let hV = (if HOST_RANGE_IN_CHALLENGE then hVc else hVside) in
     if verify(chsig, chl, hk) = true then
+    if JOINER_CHECKS_RANGE = false || jVheard = jV then
     if JOINER_CHECKS_TARGET = false || tgt = anyRoom || tgt = r then
     if PIN_HOST_KEY = false || hk0 = noKey || hk0 = hk then
     if PIN_HOST_ROOM = false || hk0 = noKey || r0 = r then
@@ -320,6 +355,7 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, hk0: pke
         if PERSONA_IN_PROOF then jP else noPersona,
         if HOST_PERSONA_IN_PROOF then hP else noPersona) in
     event JoinerProves(pk(skJ), jP, r, hk, hP, hs, jp, nH);
+    event JoinerProvesVersions(pk(skJ), hk, nH, jV, hV);
     out(c, (jp, pr, sign(pr, skJ), jP));
     in(c, (=hs, w: bitstring, wsig: bitstring));
     let welcome2(=nJ, m: bitstring, g: bitstring) = w in
@@ -331,7 +367,7 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, hk0: pke
     event JoinerWelcomed(pk(skJ), jP, tgt, r, hk, hP, nH);
     event JoinerKeeps(pk(skJ), jP, hk, hP, nH, m, g);
     ( ( if tgt <> anyRoom then event JoinerInRoom(tgt, r) )
-    | ( if RE_HELLO then if hk0 = noKey then ! out(again, (jp, did, tgt, hk, r)) )
+    | ( if RE_HELLO then if hk0 = noKey then ! out(again, (jp, did, tgt, jV, hk, r)) )
     (* a member now: it adds every roster copy from its host's peer id that checks *)
     | ( ! in(c, (=hs, rc: bitstring, rsig: bitstring));
           let rosterCopy(mp: peer, mk: pkey, mP: persona) = rc in
@@ -341,14 +377,16 @@ let Joiner(skJ: skey, jP: persona, jp: peer, did: bitstring, tgt: room, hk0: pke
           event MemberLists(pk(skJ), r, hk, mp, mk, mP);
           if hk0 <> noKey then event ReturnedMemberLists(pk(skJ), r0, hk0, mp, mk, mP) ) ).
 
-let Host(skH: skey, hP: persona, hp: peer, r: room) =
+let Host(skH: skey, hP: persona, hp: peer, r: room, hV: versions) =
   ! in(c, (jp: peer, hm: bitstring));
-    let hello2(jk: pkey, jPc: persona, nJ: nonce, tgt: room, did: bitstring) = hm in
+    let hello2(jk: pkey, jPc: persona, nJ: nonce, tgt: room, did: bitstring, jV: versions) = hm in
     if tgt = anyRoom || tgt = r then
     new nH: nonce;
-    let chl = challenge2(pk(skH), if PERSONA_IN_CHALLENGE then hP else noPersona, r, hp, jp, nJ, nH) in
+    let chl = challenge3(pk(skH), if PERSONA_IN_CHALLENGE then hP else noPersona, r, hp, jp, nJ, nH,
+                         if JOINER_RANGE_IN_CHALLENGE then jV else noVersions,
+                         if HOST_RANGE_IN_CHALLENGE then hV else noVersions) in
     event HostChallenges(pk(skH), hP, r, hp, jp, nJ, nH);
-    out(c, (hp, chl, sign(chl, skH), hP));
+    out(c, (hp, chl, sign(chl, skH), hP, jV, hV));
     in(c, (=jp, pr: bitstring, prsig: bitstring, jPside: persona));
     let proof2(pr_r: room, pr_hk: pkey, =hp, =jp, =did, pr_n: nonce, pr_jP: persona, pr_hP: persona) = pr in
     if pr_r = (if SIGN_ROOM then r else noRoom) then
@@ -362,6 +400,7 @@ let Host(skH: skey, hP: persona, hp: peer, r: room) =
     if jP = jPc then
     get valid(=jP, =jk) [precise] in
     event HostAdmits(pk(skH), hP, r, jk, jP, hp, jp, nH);
+    event HostAdmitsVersions(pk(skH), jk, nH, jV, hV);
     (* a membership id minted for this admission, and the pass issued with it *)
     new m: bitstring;
     new g: bitstring;
@@ -411,9 +450,9 @@ let PersonaDevice(p: persona) =
   insert valid(p, pk(skD));
   out(c, pk(skD));
   new again: channel;
-  ( ( ! in(c, (jp: peer, did: bitstring, tgt: room)); Joiner(skD, p, jp, did, tgt, noKey, noRoom, again) )
-  | ( ! in(again, (jp: peer, did: bitstring, tgt: room, hk0: pkey, r0: room)); Joiner(skD, p, jp, did, tgt, hk0, r0, again) )
-  | ( ! in(c, (hp: peer, r: room)); Host(skD, p, hp, r) )
+  ( ( ! in(c, (jp: peer, did: bitstring, tgt: room, jV: versions)); Joiner(skD, p, jp, did, tgt, jV, noKey, noRoom, again) )
+  | ( ! in(again, (jp: peer, did: bitstring, tgt: room, jV: versions, hk0: pkey, r0: room)); Joiner(skD, p, jp, did, tgt, jV, hk0, r0, again) )
+  | ( ! in(c, (hp: peer, r: room, hV: versions)); Host(skD, p, hp, r, hV) )
   | Device(skD, p)
   | ( event Compromised(pk(skD)); out(c, skD) ) ).
 
@@ -422,13 +461,13 @@ let PersonaDevice(p: persona) =
    Hello, it runs in phase 0, before the revocation has reached the host, so it finds nothing and
    is left out; made at the decision, it runs in phase 1. Its own key and persona are honest and
    fresh; the lemmas above cover its other properties, so this process carries only what BR needs. *)
-let RevHost(skH: skey, hP: persona, hp: peer, r: room) =
+let RevHost(skH: skey, hP: persona, hp: peer, r: room, hV: versions) =
   ! in(c, (jp: peer, hm: bitstring));
-    let hello2(jk: pkey, jPc: persona, nJ: nonce, tgt: room, did: bitstring) = hm in
+    let hello2(jk: pkey, jPc: persona, nJ: nonce, tgt: room, did: bitstring, jV: versions) = hm in
     new nH: nonce;
-    let chl = challenge2(pk(skH), hP, r, hp, jp, nJ, nH) in
+    let chl = challenge3(pk(skH), hP, r, hp, jp, nJ, nH, jV, hV) in
     event HostChallenges(pk(skH), hP, r, hp, jp, nJ, nH);
-    out(c, (hp, chl, sign(chl, skH), hP));
+    out(c, (hp, chl, sign(chl, skH), hP, jV, hV));
     phase 1;
     in(c, (=jp, pr: bitstring, prsig: bitstring, jPside: persona));
     let proof2(=r, =pk(skH), =hp, =jp, =did, =nH, jP: persona, =noPersona) = pr in
@@ -441,6 +480,6 @@ let RevHost(skH: skey, hP: persona, hp: peer, r: room) =
 process
     ( ! new p: persona; out(c, p); ! PersonaDevice(p) )
   | ( insert valid(pR, pk(skR)); out(c, pk(skR)); event Compromised(pk(skR)); out(c, skR) )
-  | ( new skH: skey; new hP: persona; out(c, pk(skH)); ! in(c, (hp: peer, r: room)); RevHost(skH, hP, hp, r) )
+  | ( new skH: skey; new hP: persona; out(c, pk(skH)); ! in(c, (hp: peer, r: room, hV: versions)); RevHost(skH, hP, hp, r, hV) )
   | ( ! in(c, (x: bitstring, k: pkey)); insert valid(attP(x), k) )
   | ( ! new aud: bitstring; out(c, aud); Server(aud) )

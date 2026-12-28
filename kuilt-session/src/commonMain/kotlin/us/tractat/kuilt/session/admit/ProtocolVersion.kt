@@ -1,15 +1,18 @@
 package us.tractat.kuilt.session.admit
 
+import us.tractat.kuilt.identity.VersionRange
+
 /**
- * The admit-handshake protocol version this build speaks, and the range of versions it can admit.
+ * The admit-handshake protocol versions this build speaks.
  *
  * Two peers running incompatible kuilt builds otherwise complete the handshake and then fail
- * later, opaquely, on the first frame neither side can decode. A joiner declares its version in
- * [AdmitMessage.Hello.protocolVersion]; the host compares it against [MIN_SUPPORTED]..[MAX_SUPPORTED]
- * and rejects a mismatch at admit time with [RejectCode.ProtocolMismatch] (#1569).
+ * later, opaquely, on the first frame neither side can decode. So a joiner states the oldest and the
+ * newest version it speaks in its [AdmitMessage.Hello], and the host lets it in when that range meets
+ * its own ([SUPPORTED]). Otherwise it refuses it at admit time with [RejectCode.ProtocolMismatch]
+ * (#1569, #4572). Nobody picks a version from the two ranges, and none turns anything on: a range says
+ * what its holder understands.
  *
- * **The version is the single source of truth** — never a magic number scattered across call
- * sites. A joiner stamps [CURRENT]; the host gates on [isSupported].
+ * **Never a magic number scattered across call sites.** Both sides read [SUPPORTED].
  *
  * Each section below describes its version as it was when that version was [CURRENT]. A line there
  * saying an older joiner "is still admitted", or that something holds "until version 1 is dropped",
@@ -378,6 +381,17 @@ package us.tractat.kuilt.session.admit
  * On such a link an older build is refused by name at its first frame, and neither end can talk to the other. Every
  * other link works as before, which is why [MIN_SUPPORTED] stays.
  *
+ * ## Version 25 — a joiner says which versions it speaks (#4572)
+ *
+ * Until 25 a Hello named one version, and a host refused any number above its own, so each step shut new builds out of
+ * older hosts' rooms. Now the Hello also carries [AdmitMessage.Hello.oldestVersion], and the host lets a joiner in when
+ * its range meets [SUPPORTED]. The Hello is unsigned, so version 3 of the `Challenge` signs the range the host heard and
+ * the host's own, and a joiner answers only a challenge that repeats what it said. What a later change may be, so that an
+ * older member can miss it, is in `docs/architecture/session.md`.
+ *
+ * No older build reads that `Challenge`, so [MIN_SUPPORTED] moves up to [CURRENT]: a v24 joiner, which names one
+ * version, is refused with [RejectCode.ProtocolMismatch], and a v24 host refuses a v25 joiner the same way.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -388,21 +402,15 @@ package us.tractat.kuilt.session.admit
  * defend that case — it is documented, not fixed.
  */
 public object ProtocolVersion {
-    /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 24
+    /** The newest version this build speaks. It goes up with each wire change. */
+    public const val CURRENT: Int = 25
 
-    /** Oldest declared version this build will admit. */
-    public const val MIN_SUPPORTED: Int = 22
-
-    /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 24
+    /** The oldest version this build speaks. Raising it turns older builds away. */
+    public const val MIN_SUPPORTED: Int = 25
 
     /**
-     * Whether a joiner's declared [version] is one this host can admit.
-     *
-     * `null` — a peer predating the version field — is **refused**. See the class KDoc for why the
-     * pre-v2 permissive carve-out was closed rather than kept.
+     * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
+     * and a host lets a joiner in when the joiner's range meets it.
      */
-    public fun isSupported(version: Int?): Boolean =
-        version != null && version in MIN_SUPPORTED..MAX_SUPPORTED
+    public val SUPPORTED: VersionRange = VersionRange(MIN_SUPPORTED, CURRENT)
 }

@@ -4,7 +4,6 @@ import us.tractat.kuilt.session.GOLDEN_V2_HELLO_HEX
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -104,7 +103,7 @@ class HelloVersionWireCompatTest {
             { assertEquals(2, hello.protocolVersion) },
             { assertNull(hello.key, "a v2 hello names no key") },
             { assertNull(hello.joinerNonce, "a v2 hello carries no nonce") },
-            { assertFalse(ProtocolVersion.isSupported(hello.protocolVersion), "and the gate refuses v2") },
+            { assertNull(hello.versions, "and it states no range, which the gate refuses") },
         )
     }
 

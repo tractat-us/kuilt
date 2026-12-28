@@ -27,6 +27,7 @@ import us.tractat.kuilt.identity.HostWelcomeV3
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.LiveAdmission
+import us.tractat.kuilt.identity.VersionRange
 import us.tractat.kuilt.identity.platform
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -115,7 +116,7 @@ public class StormCostProbe {
             HostMemberNotice.sign(host, ROOM, admission(member), peer(member), number, news)
 
         suspend fun challenge(member: Int) =
-            Challenge.signV2(host, null, ROOM, null, "host-peer", peer(member), nonce, nonce)
+            Challenge.signV3(host, null, ROOM, null, VersionRange(1, 1), VersionRange(1, 1), "host-peer", peer(member), nonce, nonce)
 
         suspend fun entry(member: Int) = HostRosterEntryV2.sign(
             host = host, roomId = ROOM, peerId = peer(member), memberKey = members[member].id, memberPersona = null,

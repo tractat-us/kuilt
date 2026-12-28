@@ -26,6 +26,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import us.tractat.kuilt.identity.HostMemberNotice.News
+import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
  * A roster copy is the host's word that a member is in the room (#4123). Anyone who can put a frame
@@ -84,8 +85,8 @@ class SignedRosterCopyTest {
 
     /** The host's challenge for [hello]. */
     private suspend fun challengeFor(hello: AdmitMessage.Hello, key: us.tractat.kuilt.identity.DeviceKey = hostDevice): Challenge =
-        Challenge.signV2(
-            key, null, roomId.value, null, hostId.value, bob.value,
+        Challenge.signV3(
+            key, null, roomId.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, bob.value,
             assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
         )
 
@@ -241,8 +242,8 @@ class SignedRosterCopyTest {
         val s = unadmitted()
         val hello = s.hello()
         val forger = fakeDeviceKey(9)
-        val forged = Challenge.signV2(
-            forger, null, "room-evil", null, hostId.value, bob.value,
+        val forged = Challenge.signV3(
+            forger, null, "room-evil", null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, bob.value,
             assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
         )
         s.from(hostId, AdmitMessage.Challenge(forged.wire))
@@ -393,8 +394,8 @@ class SignedRosterCopyTest {
         val s = unadmitted()
         val hello = s.hello()
         val forger = fakeDeviceKey(9)
-        val blankRoom = Challenge.signV2(
-            forger, null, "", null, hostId.value, bob.value,
+        val blankRoom = Challenge.signV3(
+            forger, null, "", null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, bob.value,
             assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
         )
         s.from(hostId, AdmitMessage.Challenge(blankRoom.wire))

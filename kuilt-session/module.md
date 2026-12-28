@@ -181,6 +181,13 @@ different device id under each persona, beside the different peer id above. A ho
 persona's name, so any of the persona's devices can host the next game and still let the same
 guests back in.
 
+## Phones that run different versions of kuilt
+
+Not everybody updates on the same day. Each joiner says the oldest and the newest version of the room's
+protocol it speaks, and the host lets it in when that range meets its own. When the two have nothing in common, the joiner hears
+`RejectCode.ProtocolMismatch`, and trying again won't help. The host signs both ranges, so a range that somebody on
+the path has changed gets nobody in. It can still keep a phone out. `ProtocolVersion.SUPPORTED` is the range of the build you have.
+
 ## Underneath
 
 The admission exchange is a signed challenge and proof. The host signs a challenge naming the room,

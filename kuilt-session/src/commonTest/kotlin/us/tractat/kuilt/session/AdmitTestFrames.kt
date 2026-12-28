@@ -59,8 +59,8 @@ internal val TEST_DEVICE_B: DeviceKey = fakeDeviceKey(101)
 
 /**
  * A Hello as a current joiner sends it, for tests that drive the admit wire by hand: the current
- * [ProtocolVersion], a device key and a joiner nonce. Since v3 (#3210) a Hello missing the key or
- * the nonce is refused before any other gate runs, so a raw Hello built without them tests that
+ * versions ([ProtocolVersion.SUPPORTED]), a device key and a joiner nonce. A Hello missing the key, the
+ * nonce or a version is refused before any other gate runs, so a raw Hello built without them tests that
  * refusal and nothing else.
  *
  * [key] defaults to [TEST_KEY_A]; a test admitting two of these as two devices passes [TEST_KEY_B] to
@@ -76,7 +76,6 @@ internal fun currentHello(
     displayName = displayName,
     sessionId = sessionId,
     targetRoom = targetRoom,
-    protocolVersion = ProtocolVersion.CURRENT,
     key = key,
     joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE),
 )
@@ -93,11 +92,13 @@ internal suspend fun handChallenge(
     host: DeviceKey = TEST_DEVICE_B,
     roomId: String = "",
 ): AdmitMessage.Challenge = AdmitMessage.Challenge(
-    Challenge.signV2(
+    Challenge.signV3(
         host,
         null,
         roomId,
         null,
+        checkNotNull(hello.versions) { "a current Hello states its versions" },
+        ProtocolVersion.SUPPORTED,
         hostPeerId.value,
         joiner.value,
         checkNotNull(hello.joinerNonce) { "a current Hello carries a nonce" },

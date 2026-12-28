@@ -35,8 +35,9 @@ These are the accepted design's. Each names the enforcer it gets, under *Future*
 **Why each wire change has broken older builds.** There are three causes, and all three have to go:
 
 - **Links.** A `:kuilt-nw` hello names one version, and each end refuses any other. A mesh's did too, until version 23.
-- **Rooms.** A joiner names one `ProtocolVersion`, and a host refuses a number above its own. So even version
-  19, where everything new was optional, kept a new phone out of an older host's room.
+- **Rooms.** A joiner named one `ProtocolVersion`, and a host refused a number above its own. So even version
+  19, where everything new was optional, kept a new phone out of an older host's room. Step 9 ended that: a joiner
+  states a range.
 - **Habit.** Versions 21 and 22 changed only what goes on below the room. They raised the room's minimum
   "all the same".
 
@@ -385,8 +386,9 @@ The greeting removes the first cause of the breaks. The other two need this:
   nothing to agree again.
 - **`ProtocolVersion` still steps with each wire change, as ruled.** A step no longer turns anybody away.
 
-The design is [the version range at admission](session.md#the-version-range-at-admission). It says what signs the
-range, what a room change may be from the floor on, and how a released build is tested against a newer one. It ships in the
+Built, as [the version range at admission](session.md#the-version-range-at-admission). That says what signs the
+range, and what a room change may be from the floor on. How a released build is tested against a newer one
+is [still to build](session.md#the-released-build-in-a-room-with-a-newer-one). The range ships in the
 same release as the greeting, since a host without it still refuses a newer number.
 
 The floor also covers the frames that `Quilter` and Raft send through a room, as ruled on 2026-12-28. That has
@@ -403,7 +405,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 5 | `:kuilt-nw` onto the mesh | nw |
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
 | 7, 8 | TCP, then WebSocket between two peers (#4565) | a flag; that link |
-| 9 | The range at admission | the room's Hello |
+| 9 | Built: the range at admission. Left: the test that runs a released build. | the room's Hello and `Challenge` |
 | 9b | `Quilter` and Raft across versions. Starts with a design. | perhaps `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 

@@ -122,6 +122,17 @@ internal object StatementCodec {
         return bytes.fold(0) { acc, byte -> (acc shl Byte.SIZE_BITS) or (byte.toInt() and 0xFF) }
     }
 
+    /** A [VersionRange] in a layout is its oldest version, then its newest, each as [int32] writes it. */
+    fun versions(range: VersionRange): ByteArray = int32(range.oldest) + int32(range.newest)
+
+    /** The range [bytes] holds, as [versions] wrote it, or `null` when [bytes] is not eight bytes or is upside down. */
+    fun versionsOrNull(bytes: ByteArray): VersionRange? {
+        if (bytes.size != 2 * Int.SIZE_BYTES) return null
+        val oldest = int32OrNull(bytes.copyOfRange(0, Int.SIZE_BYTES)) ?: return null
+        val newest = int32OrNull(bytes.copyOfRange(Int.SIZE_BYTES, bytes.size)) ?: return null
+        return VersionRange.ofOrNull(oldest, newest)
+    }
+
     /**
      * [layout] followed by [signer]'s signature over it: a statement's wire form. The bytes signed
      * are the bytes sent, so a verifier never re-encodes anything to check them.

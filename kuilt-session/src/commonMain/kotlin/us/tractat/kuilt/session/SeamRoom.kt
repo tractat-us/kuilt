@@ -1340,7 +1340,7 @@ internal class SeamRoom(
      *
      * Null (the default) is permissive on both sides: a host without a declared room
      * key can't gate; a joiner without one names no target and is admitted anywhere. A host
-     * without one also signs no target into its version-2 challenge, so a joiner that named
+     * without one also signs no target into its challenge, so a joiner that named
      * one refuses it rather than take an unchecked echo for the room it asked for (F4, #4086).
      */
     private val roomKey: String? = null,
@@ -2385,22 +2385,18 @@ internal class SeamRoom(
                 if (_role.value == SessionRole.Host) {
                     val target = msg.targetRoom
                     val keyed = msg.keyed()
-                    // Protocol-version gate (#1569, tightened for #1994). A joiner declaring a
-                    // version outside this build's supported range is refused at admit time with a
-                    // terminal ProtocolMismatch — better than completing the handshake and failing
-                    // later on a frame neither side can decode. Since v2 a version-LESS Hello is
-                    // refused too: no declared version means the peer predates #1569 and therefore
-                    // cannot relay, which is exactly the population the bump excludes. See
-                    // ProtocolVersion's KDoc, including why a pre-#1569 HOST is undefendable.
-                    if (!ProtocolVersion.isSupported(msg.protocolVersion)) {
-                        logger.debug {
-                            "Rejecting Hello from $sender: protocol-mismatch (${msg.protocolVersion})"
-                        }
+                    // Protocol-version gate (#1569, a range since #4572). A joiner whose range does not
+                    // meet this build's is refused at admit time with a terminal ProtocolMismatch:
+                    // better than completing the handshake and failing later on a frame neither side
+                    // can decode. So is one that states no range, since its build sent one number or
+                    // none. See ProtocolVersion's KDoc, including why a pre-#1569 HOST is undefendable.
+                    if (msg.versions?.meets(ProtocolVersion.SUPPORTED) != true) {
+                        val spoken = "oldest ${msg.oldestVersion}, newest ${msg.protocolVersion}"
+                        logger.debug { "Rejecting Hello from $sender: protocol-mismatch ($spoken)" }
                         scope.launch {
                             val rejectBytes = AdmitMessage.encode(
                                 AdmitMessage.Reject(
-                                    "protocol-mismatch: ${msg.protocolVersion} not in " +
-                                        "${ProtocolVersion.MIN_SUPPORTED}..${ProtocolVersion.MAX_SUPPORTED}",
+                                    "protocol-mismatch: the joiner speaks $spoken, and this host ${ProtocolVersion.SUPPORTED}",
                                     RejectCode.ProtocolMismatch,
                                     answers = msg.joinerNonce,
                                 ),
@@ -4246,7 +4242,7 @@ internal class SeamRoom(
             sessionId = selfId.value,
             deviceId = deviceId,
             targetRoom = roomKey,
-            protocolVersion = ProtocolVersion.CURRENT,
+            versions = ProtocolVersion.SUPPORTED,
             key = device.key.id,
             joinerNonce = nonce,
         )
@@ -4294,7 +4290,7 @@ internal class SeamRoom(
         val statement = try {
             // The Hello gate refused a Hello whose target cannot be echoed, so this always has a form.
             val form = checkNotNull(KeyAdmission.challengeForm(keyed.hello, roomKey)) { "the Hello gate lets through only a Hello it can challenge" }
-            KeyAdmission.signChallenge(device.key, device.persona, form, signedRoomId(), selfId, sender, keyed.joinerNonce, hostNonce)
+            KeyAdmission.signChallenge(device.key, device.persona, form, keyed.versions, signedRoomId(), selfId, sender, keyed.joinerNonce, hostNonce)
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
             logger.warn(failure) { "room.challenge.sign-failed peer=${sender.value}" }
@@ -4895,7 +4891,7 @@ internal class SeamRoom(
             KeyAdmission.answerChallenge(
                 statement = msg.statement,
                 latestNonce = nonce,
-                // What every Hello this room sends names ([newHello]): the echo a version-2 challenge must carry (F4).
+                // What every Hello this room sends names ([newHello]): the echo a challenge must carry (F4).
                 helloTarget = roomKey,
                 selfId = selfId,
                 sender = sender,

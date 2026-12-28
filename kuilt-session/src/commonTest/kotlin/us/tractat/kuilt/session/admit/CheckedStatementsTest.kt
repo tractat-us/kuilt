@@ -94,7 +94,7 @@ class CheckedStatementsTest {
         joinerNonce: ByteArray = hello(1),
         hostNonce: ByteArray = hello(2),
     ): StatementCheck<CheckedWelcome> {
-        val challenge = Challenge.signV2(host, null, "room", null, "host", WATCHER, hello(1), hello(2))
+        val challenge = Challenge.signV3(host, null, "room", null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, "host", WATCHER, hello(1), hello(2))
         val welcome = HostWelcomeV3.sign(
             by, roomId, joiner, hostPersona, joinerPersona, joinerNonce, hostNonce, admission, null, null, null, 1, emptyList(), "Host", "s",
         )

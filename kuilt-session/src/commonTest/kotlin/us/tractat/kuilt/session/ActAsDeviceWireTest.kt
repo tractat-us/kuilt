@@ -33,9 +33,11 @@ import kotlin.time.Instant
  * delegation beside its proof (#4261), which a device never does, and `14` since a host signs every
  * statement it makes about a member (#4425), `15` since bonded paths greet and number their
  * frames (#4518), `16` since a `:kuilt-nw` hello says how many peers its sender has dropped (#4372), `17` since a mesh link opens with the
- * shared greeting, and `1818` since a WebRTC link does (#4572). In CBOR 24 takes two bytes.
+ * shared greeting, `1818` since a WebRTC link does, and `1819` since a joiner states a range (#4572). In CBOR 24 takes two bytes.
+ * Since that range the Hello also ends with `oldestVersion` (`…56657273696f6e1819`), and the challenge is version 3 and ends with two fields more: the joiner's range as the host heard it, then the
+ * host's own.
  * Version 11 also challenges a current joiner
- * with a version-2 challenge, and has it answer with a version-2 proof: each frame's version byte is `02`, and each ends with the fields
+ * with a version-2 challenge, and has it answer with a version-2 proof: the proof's version byte is `02`, and each has the fields
  * version 2 adds, absent here, since this host and joiner act as devices and the joiner's Hello named no
  * room. Version 12 signs the direct Welcome: it ends with `hostWelcome`, a `kuilt/welcome` statement
  * whose two personas are empty and whose signer list holds the host's one signature. Version 13 signs
@@ -75,14 +77,16 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e1818636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e1819636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
-                "6e65724e6f6e636550................................ffff",
+                "6e65724e6f6e636550................................" +
+                "6d6f6c6465737456657273696f6e1819ffff",
             "host>peer-2 " +
-                "619f696368616c6c656e6765bf6973746174656d656e7458b8000f6b75696c742f6368616c6c656e676502002102f50d" +
+                "619f696368616c6c656e6765bf6973746174656d656e7458cc000f6b75696c742f6368616c6c656e676503002102f50d" +
                 "04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0009726f6f6d2d776972650006706565722d" +
                 "310006706565722d320010................................0010................................000000" +
-                "00.............................................................................................." +
+                "00" + "00080000001900000019" + "00080000001900000019" +
+                ".............................................................................................." +
                 "..................................ffff",
             "joiner>peer-1 " +
                 "619f6570726f6f66bf6973746174656d656e7458b400116b75696c742f61646d69742d70726f6f66020009726f6f6d2d" +

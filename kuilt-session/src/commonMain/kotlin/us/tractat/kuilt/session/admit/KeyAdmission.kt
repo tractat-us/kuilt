@@ -17,6 +17,7 @@ import us.tractat.kuilt.identity.PersonaScopedStatement
 import us.tractat.kuilt.identity.PersonaStatement
 import us.tractat.kuilt.identity.StatementDecoding
 import us.tractat.kuilt.identity.StatementRefusal
+import us.tractat.kuilt.identity.VersionRange
 import us.tractat.kuilt.identity.listsOneSignature
 import us.tractat.kuilt.identity.merge
 import us.tractat.kuilt.identity.requireSignableText
@@ -40,8 +41,8 @@ import us.tractat.kuilt.session.partition.RoomId
  * cannot run on this platform throws `IllegalStateException` out of either; a bad signature is never
  * a throw.
  *
- * The challenge and the proof are version 2 (personas Task 5.2), which carry the target room and
- * the personas; version 1 is neither signed nor read since protocol 17 (personas Task 10.1). A
+ * The challenge and the proof carry the target room and the personas (personas Task 5.2), and the
+ * challenge both ends' version ranges (#4572). Earlier versions of either are neither signed nor read. A
  * joiner admitted as a persona shows the statements behind it beside the proof, and [judgePersona] is
  * the host's check of them.
  *
@@ -114,8 +115,8 @@ internal object KeyAdmission {
     /**
      * The wire form of the challenge [host] signs for [joiner]'s Hello, which sent [joinerNonce]:
      * this room ([roomId]), this host's peer id ([hostPeerId]), and the fresh [hostNonce] the proof
-     * must sign over, as a version-2 challenge, which also signs [hostPersona], the persona this host
-     * acts as, and [form]'s target.
+     * must sign over. The challenge also signs [hostPersona], the persona this host acts as, [form]'s target,
+     * and both version ranges: [heard], the one the Hello stated, and [ProtocolVersion.SUPPORTED].
      *
      * @throws IllegalArgumentException when a string cannot be signed (an unpaired surrogate, or
      *   longer than a layout field).
@@ -125,12 +126,24 @@ internal object KeyAdmission {
         host: DeviceKey,
         hostPersona: PersonaId?,
         form: ChallengeForm,
+        heard: VersionRange,
         roomId: String,
         hostPeerId: PeerId,
         joiner: PeerId,
         joinerNonce: ByteArray,
         hostNonce: ByteArray,
-    ): ByteArray = Challenge.signV2(host, hostPersona, roomId, form.target, hostPeerId.value, joiner.value, joinerNonce, hostNonce).wire
+    ): ByteArray = Challenge.signV3(
+        host = host,
+        hostPersona = hostPersona,
+        roomId = roomId,
+        targetRoom = form.target,
+        joinerVersions = heard,
+        hostVersions = ProtocolVersion.SUPPORTED,
+        hostPeerId = hostPeerId.value,
+        joinerPeerId = joiner.value,
+        joinerNonce = joinerNonce,
+        hostNonce = hostNonce,
+    ).wire
 
     /** Why a [checkProof] refused a proof. Logged, never sent: the joiner hears only `BadProof`. */
     internal enum class ProofFault {
@@ -213,9 +226,12 @@ internal object KeyAdmission {
      * joiner asks to be admitted as, `null` when it joins as its device) and the host persona the
      * challenge named.
      *
-     * A version-1 challenge, which signs no target, does not decode, so it is never answered
-     * (personas Task 10.1): an attacker who rewrites a device joiner's Hello to an older version draws
-     * a refusal, never a challenge this joiner would answer.
+     * It also repeats the version range the host heard, and the joiner answers only one that repeats its
+     * own ([ProtocolVersion.SUPPORTED], what every Hello of this build states): a range written over on the
+     * path gets nobody in (#4572). The host's own range is signed beside it, so the joiner knows both.
+     *
+     * A challenge of an earlier version, which signs no version range or no target, does not decode, so it
+     * is never answered (personas Task 10.1, #4572).
      *
      * The proof names [sender] as the host's peer id — never the id the challenge carries — so a
      * challenge forwarded from somewhere else proves nothing to the host it was forwarded to. Every
@@ -243,6 +259,9 @@ internal object KeyAdmission {
         if (challenge.joinerPeerId != selfId.value) return ChallengeAnswer.Ignored("it names another joiner")
         if (challenge.targetRoom != helloTarget) {
             return ChallengeAnswer.Ignored("it is signed for another room than this joiner's Hello named")
+        }
+        if (challenge.joinerVersions != ProtocolVersion.SUPPORTED) {
+            return ChallengeAnswer.Ignored("it repeats versions ${challenge.joinerVersions}, and this joiner's Hello stated ${ProtocolVersion.SUPPORTED}")
         }
         if (!challenge.isSignedByHost(scheme)) return ChallengeAnswer.Ignored("it is not signed by the key it names")
         val proof = AdmissionProof.signV2(

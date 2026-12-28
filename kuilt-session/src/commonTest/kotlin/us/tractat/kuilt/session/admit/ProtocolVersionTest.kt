@@ -1,13 +1,12 @@
 package us.tractat.kuilt.session.admit
 
+import us.tractat.kuilt.identity.VersionRange
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /**
- * The admit-time version gate after the supersession bump (#3213).
+ * The versions this build speaks, and what each step of the line changed.
  *
  * v3 added the device key and the joiner nonce to the Hello (#3210); v4 makes admission wait on the
  * joiner's signed proof of that key (#3211); v5 decides that proof against the seats the host holds,
@@ -73,49 +72,19 @@ import kotlin.test.assertTrue
  *
  * v24 (#4572) changes how a WebRTC link opens, and nothing else. So v22 and v23 stay admitted.
  *
+ * v25 (#4572) has the joiner state a range of versions, and the host sign both ranges in version 3 of the
+ * challenge. A v24 joiner states one number and cannot read that challenge, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 24 and admits 22 to 24`() {
+    fun `the version line is 25 and admits 25 alone`() {
         assertAll(
-            { assertEquals(24, ProtocolVersion.CURRENT) },
-            { assertEquals(22, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(24, ProtocolVersion.MAX_SUPPORTED) },
-        )
-    }
-
-    @Test
-    fun `only versions 22 to 24 are admitted`() {
-        assertAll(
-            // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(24)) },
-            { assertTrue(ProtocolVersion.isSupported(23), "only its WebRTC links differ") },
-            { assertTrue(ProtocolVersion.isSupported(22), "a v22 peer reads everything but the links of a mesh or of WebRTC") },
-            { assertFalse(ProtocolVersion.isSupported(null)) },
-            { assertFalse(ProtocolVersion.isSupported(1)) },
-            { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
-            { assertFalse(ProtocolVersion.isSupported(3), "a v3 peer sends no proof of its key") },
-            { assertFalse(ProtocolVersion.isSupported(4), "a v4 peer reads no restored seat") },
-            { assertFalse(ProtocolVersion.isSupported(5), "a v5 peer reads no supersession") },
-            { assertFalse(ProtocolVersion.isSupported(6), "a v6 peer checks no answer against its Hello") },
-            { assertFalse(ProtocolVersion.isSupported(7), "a v7 peer keeps no pass, and retries an app's terminal refusal") },
-            { assertFalse(ProtocolVersion.isSupported(8), "a v8 peer presents no pass") },
-            { assertFalse(ProtocolVersion.isSupported(9), "a v9 peer answers only a version-1 challenge") },
-            { assertFalse(ProtocolVersion.isSupported(10), "and so does a v10 peer") },
-            { assertFalse(ProtocolVersion.isSupported(11), "a v11 peer reads no signed Welcome") },
-            { assertFalse(ProtocolVersion.isSupported(12), "a v12 peer reads only a version-1 signed Welcome") },
-            { assertFalse(ProtocolVersion.isSupported(13), "a v13 peer still reads version 1, and answers it") },
-            { assertFalse(ProtocolVersion.isSupported(14)) },
-            { assertFalse(ProtocolVersion.isSupported(15)) },
-            { assertFalse(ProtocolVersion.isSupported(16), "a v16 peer still answers a version-1 challenge") },
-            { assertFalse(ProtocolVersion.isSupported(17), "a v17 peer checks no roster entry") },
-            { assertFalse(ProtocolVersion.isSupported(18), "a v18 peer takes an unsigned departure") },
-            { assertFalse(ProtocolVersion.isSupported(19), "and so does a v19 peer") },
-            { assertFalse(ProtocolVersion.isSupported(20), "a v20 peer cannot read a v21 peer's bonded paths") },
-            { assertFalse(ProtocolVersion.isSupported(21), "a v21 peer cannot read a v22 peer's hello over :kuilt-nw") },
-            { assertFalse(ProtocolVersion.isSupported(25)) },
+            { assertEquals(25, ProtocolVersion.CURRENT) },
+            { assertEquals(25, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(25, 25), ProtocolVersion.SUPPORTED) },
         )
     }
 }

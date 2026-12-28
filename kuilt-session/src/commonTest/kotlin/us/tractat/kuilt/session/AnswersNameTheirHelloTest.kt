@@ -98,7 +98,7 @@ class AnswersNameTheirHelloTest {
     @Test
     fun aRefusalAtTheHelloGateNamesTheHello() = runTest {
         val host = rawHost(joiners = setOf(bob, carol))
-        host.say(bob, host.hello("bob", bobKey.id, nonce = 4).copy(protocolVersion = 6))
+        host.say(bob, host.hello("bob", bobKey.id, nonce = 4).copy(protocolVersion = 6, oldestVersion = 6))
         host.say(carol, host.hello("carol", carolKey.id, nonce = 5).copy(key = null))
 
         val toBob = host.rejectsTo(bob).single()

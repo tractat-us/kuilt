@@ -166,7 +166,7 @@ class DeviceProofTest {
         val key = DeviceKey.generate()
         val proof = sign(key)
         val admission = AdmissionProof.signV2(key, null, "room", GENERATOR_KEY, null, "h", "j", "dev", countingBytes(0x20, Challenge.NONCE_SIZE))
-        val challenge = Challenge.signV2(key, null, "room", null, "h", "j", countingBytes(0x10, Challenge.NONCE_SIZE), countingBytes(0x20, Challenge.NONCE_SIZE))
+        val challenge = Challenge.signV3(key, null, "room", null, VersionRange(1, 1), VersionRange(1, 1), "h", "j", countingBytes(0x10, Challenge.NONCE_SIZE), countingBytes(0x20, Challenge.NONCE_SIZE))
         val grant = Grant.issue(key, GENERATOR_KEY, GrantScope.AnyRoomOfIssuer, issuedAt = 0, notAfter = 1)
         // A signApp output, assembled the way its signed bytes are: app header, message, signature.
         val appMessage = proof.wire.copyOfRange(0, proof.wire.size - Layout.SIGNATURE_SIZE)
