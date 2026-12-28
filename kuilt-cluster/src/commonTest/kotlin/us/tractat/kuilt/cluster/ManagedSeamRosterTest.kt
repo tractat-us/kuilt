@@ -2,19 +2,14 @@
 
 package us.tractat.kuilt.cluster
 
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.raft.NoPeerRaftTransport
 import us.tractat.kuilt.raft.NodeId
-import us.tractat.kuilt.raft.RaftEnvelope
-import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -184,7 +179,7 @@ class ManagedSeamRosterTest {
             val leader = NodeId("distant-leader-voter")
             val managed = ManagedSeam(scope = backgroundScope, selfId = stableId)
             val transport = playerRelayTransport(
-                inner = NoPeerInner(clientNode),
+                inner = NoPeerRaftTransport(clientNode),
                 relayChannel = managed,
                 voters = { setOf(leader) },
                 scope = backgroundScope,
@@ -247,11 +242,4 @@ class ManagedSeamRosterTest {
                 },
             )
         }
-
-    /** A no-peer inner transport: forces every send through the relay channel. */
-    private class NoPeerInner(override val selfId: NodeId) : RaftTransport {
-        override val peers: StateFlow<Set<NodeId>> = MutableStateFlow(emptySet())
-        override val incoming: Flow<RaftEnvelope> = emptyFlow()
-        override suspend fun sendTo(peer: NodeId, message: ByteArray) = Unit
-    }
 }

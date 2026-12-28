@@ -23,6 +23,25 @@ val seam: Seam = loom.host(Pattern("raft-cluster"))
 val transport = SeamRaftTransport(seam)
 ```
 
+A server can also run a group of one, with nobody to talk to. It is its own
+majority, so it leads and commits alone. Give it `NoPeerRaftTransport` and the
+same `NodeId` after every restart:
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleNoPeerRaftTransport -->
+```kotlin
+// Fixed, and the same on every boot: the records on disk are written under this id.
+val self = NodeId("server")
+// The platform's crash-safe store in production. A sample uses the in-memory one.
+val store: DurableStore = InMemoryDurableStore()
+
+suspend fun boot(): RaftNode = scope.raftNode(
+    clusterConfig = ClusterConfig.ofVoters(listOf(self)),
+    transport = NoPeerRaftTransport(self),
+    storage = DurableStoreRaftStorage.open(store),
+    raftConfig = raftConfig,
+)
+```
+
 Implement `RaftTransport` directly to plug in WebRTC, gRPC, or another
 transport.
 

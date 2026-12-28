@@ -112,7 +112,7 @@ withTimeout(5.seconds) { clientRoom.roster.first { it.isNotEmpty() } }
 val clientNode = clientScope.raftNode(
     clusterConfig = learnerConfig,
     transport = playerRelayTransport(
-        inner = noPeerInnerTransport(clientNodeId),
+        inner = NoPeerRaftTransport(clientNodeId),
         relayChannel = clientSeam,
         voters = { setOf(voterId) },
         scope = clientScope,

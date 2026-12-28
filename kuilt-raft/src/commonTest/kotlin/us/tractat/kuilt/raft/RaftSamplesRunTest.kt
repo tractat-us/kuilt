@@ -6,7 +6,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 
 /**
- * Runs every zero-argument `@sample` in `:kuilt-raft`. Mirrors `StoreSamplesRunTest`.
+ * Runs every `@sample` in `:kuilt-raft`. Mirrors `StoreSamplesRunTest`.
  *
  * A sample is *compiled* as part of `commonTest`, so a stale API breaks the build — but its
  * `check(…)` calls execute only if something calls the function. The citation gate answers
@@ -30,4 +30,9 @@ class RaftSamplesRunTest {
 
     @Test
     fun durableClientIdentityHolds(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { sampleDurableClientIdentity() }
+
+    @Test
+    fun noPeerRaftTransportHolds(): TestResult = raftRunTest {
+        sampleNoPeerRaftTransport(backgroundScope, fastRaftConfig())
+    }
 }

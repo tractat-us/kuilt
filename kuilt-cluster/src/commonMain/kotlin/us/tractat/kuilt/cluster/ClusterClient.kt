@@ -20,9 +20,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,9 +36,9 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.LogEntry
+import us.tractat.kuilt.raft.NoPeerRaftTransport
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
-import us.tractat.kuilt.raft.RaftEnvelope
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.RaftTransport
@@ -331,7 +329,8 @@ public fun CoroutineScope.clusterClient(
  * every send is wrapped as `RaftRelay(origin = clientId, dest = <leader NodeId>)` and
  * addressed to the single relay server; every inbound relay frame surfaces as
  * `RaftEnvelope(from = relay.origin)` — the **true voter**, never the relay id. The inner
- * transport is a [NoPeerRaftTransport] so every Raft send is forced through the relay.
+ * transport is a [NoPeerRaftTransport] so every Raft send is forced through the relay: [RoutedRaftTransport]
+ * reads an empty inner-peer set as "relay everything."
  *
  * A down-frame is trusted only when its `origin` is a **current voter**, read live from
  * [RaftNode.membership] per frame (see [playerRelayTransport]) — so the relay server need
@@ -473,20 +472,3 @@ private suspend fun leaveShielded(room: Room) {
 @OptIn(ExperimentalCoroutinesApi::class)
 private fun Job.isOrDescendsFrom(ancestor: Job): Boolean =
     generateSequence(this) { it.parent }.any { it === ancestor }
-
-/**
- * A [RaftTransport] with no peers of its own: [RoutedRaftTransport] wraps it so every
- * Raft send (addressed to a node that is never a direct peer) is relayed, and every
- * inbound frame arrives via the relay rather than this empty [incoming].
- *
- * Safe because nothing in kuilt-raft's engine internals reads `transport.peers`; only the
- * [RoutedRaftTransport] decorator does, and it reads an empty inner-peer set as
- * "relay everything."
- */
-private class NoPeerRaftTransport(override val selfId: NodeId) : RaftTransport {
-    override val peers: StateFlow<Set<NodeId>> = MutableStateFlow(emptySet())
-    override val incoming: Flow<RaftEnvelope> = emptyFlow()
-    override suspend fun sendTo(peer: NodeId, message: ByteArray) {
-        log.debug { "cluster-client: no-peer inner drop to $peer (all sends go via the relay)" }
-    }
-}

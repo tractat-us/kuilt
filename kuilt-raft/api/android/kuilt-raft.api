@@ -359,6 +359,15 @@ public final class us/tractat/kuilt/raft/MembershipRetryKt {
 	public static synthetic fun changeMembershipWithRetry-zkXUZaI$default (Lus/tractat/kuilt/raft/RaftNode;Lus/tractat/kuilt/raft/ClusterConfig;IJLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/raft/NoPeerRaftTransport : us/tractat/kuilt/raft/RaftTransport {
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
+	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
+	public fun getPeers ()Lkotlinx/coroutines/flow/StateFlow;
+	public fun getSelfId-Kplb3d8 ()Ljava/lang/String;
+	public fun sendTo-0If1x5M (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/raft/NodeId {
 	public static final field Companion Lus/tractat/kuilt/raft/NodeId$Companion;
 	public static final synthetic fun box-impl (Ljava/lang/String;)Lus/tractat/kuilt/raft/NodeId;

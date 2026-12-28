@@ -225,3 +225,40 @@ check(restarted.term() == 4L)
 check(restarted.votedFor() == NodeId("node-a"))
 check(restarted.entries().single().command.contentEquals(byteArrayOf(7, 8, 9)))
 ```
+
+## A Raft group of one
+
+**Intent:** keep one server's decisions in a Raft log that survives a restart, with no other voter to talk to. Don't write a `RaftTransport` with an empty peer set, and don't host a `Seam` nobody joins to get one.
+**Primitive:** `NoPeerRaftTransport(selfId)` (`:kuilt-raft`) with a one-voter `ClusterConfig` and `DurableStoreRaftStorage`.
+
+**Pass the same `NodeId` on every boot.** The vote and the term's leader are stored under it, and the one-voter config names it. `SeamRaftTransport` takes its id from the seam, which may be new each session, so a restarted server would be a stranger to its own records.
+
+It cannot serve two or more voters: a node that reaches nobody never gets a majority, so it never leads and its `propose` waits forever. For those use `SeamRaftTransport`.
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleNoPeerRaftTransport -->
+```kotlin
+// Fixed, and the same on every boot: the records on disk are written under this id.
+val self = NodeId("server")
+// The platform's crash-safe store in production. A sample uses the in-memory one.
+val store: DurableStore = InMemoryDurableStore()
+
+suspend fun boot(): RaftNode = scope.raftNode(
+    clusterConfig = ClusterConfig.ofVoters(listOf(self)),
+    transport = NoPeerRaftTransport(self),
+    storage = DurableStoreRaftStorage.open(store),
+    raftConfig = raftConfig,
+)
+
+// A group of one is its own majority, so it leads and commits with nobody to talk to.
+val node = boot()
+node.awaitLeadership()
+val first = node.propose("open the table".encodeToByteArray())
+node.close()
+
+// A restart: the same id over the same store carries on from the log it left.
+val restarted = boot()
+restarted.awaitLeadership()
+val second = restarted.propose("deal".encodeToByteArray())
+check(second.index > first.index)
+check(restarted.leader.value == self)
+```
