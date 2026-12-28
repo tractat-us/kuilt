@@ -143,6 +143,17 @@ class RecreatedKeyProbesTest {
         assertEquals(list(11, 33), ProposedDocument.poll(both))
     }
 
+    /** The search writes no list of more than one element, so this does: all in one go, and then changed while it is removed. */
+    @Test
+    fun aListWrittenInOneGoKeepsItsOrder() {
+        val written = Json.List((1..4).map(::stamped))
+        val both = merged(ProposedDocument, { does(Edit.Put(poll, written)) }, { remove(poll) }, { put(poll + Go.Index(3), 40); put(poll + Go.Index(1), 20) })
+        assertAll(
+            { assertEquals(list(1, 2, 3, 4), ProposedDocument.poll(Person(ProposedDocument, a, ProposedDocument.empty).apply { does(Edit.Put(poll, written)) }.doc)) },
+            { assertEquals(list(20, 40), ProposedDocument.poll(both)) },
+        )
+    }
+
     /** An object stays when its last field goes, also if somebody took it away while that field was written. */
     @Test
     fun anObjectStaysWhenItsLastFieldGoes() {
