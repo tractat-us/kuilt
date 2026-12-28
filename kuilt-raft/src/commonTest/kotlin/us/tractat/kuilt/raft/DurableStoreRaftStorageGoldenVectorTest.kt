@@ -64,9 +64,11 @@ class DurableStoreRaftStorageGoldenVectorTest {
         val meta = aMetaRecord()
         val log = aLogRecordWithAConfigAndADedupKey()
         val snapshot = aSnapshotRecordWithAJointConfig()
+        val noOpLog = writtenBytes(DurableStoreRaftStorage.LOG_KEY) { it.appendEntries(listOf(noOpEntry)) }
         assertAll(
             { assertEquals(META, meta, "meta") },
             { assertEquals(LOG, log, "log") },
+            { assertEquals(NO_OP_LOG, noOpLog, "a log holding a leader's no-op") },
             { assertEquals(SNAPSHOT, snapshot, "snapshot") },
         )
     }
@@ -101,7 +103,36 @@ class DurableStoreRaftStorageGoldenVectorTest {
         )
     }
 
+    /**
+     * A disk holding only the committed bytes, as an upgraded node finds it. The test above decodes
+     * what this build just wrote, so it would follow the format if it moved.
+     */
+    @Test
+    fun aStoreHoldingTheCommittedBytesOpensToWhatWroteThem(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val store = InMemoryDurableStore()
+        store.write(DurableStoreRaftStorage.META_KEY, META.hexToByteArray())
+        store.write(DurableStoreRaftStorage.LOG_KEY, NO_OP_LOG.hexToByteArray())
+        store.write(DurableStoreRaftStorage.SNAPSHOT_KEY, SNAPSHOT.hexToByteArray())
+        val storage = DurableStoreRaftStorage.open(store)
+        val snapshot = assertNotNull(storage.loadSnapshot(), "the snapshot came back")
+        val term = storage.term()
+        val votedFor = storage.votedFor()
+        val leader = storage.leaderForTerm()
+        val entries = storage.entries()
+        assertAll(
+            { assertEquals(TERM, term, "term") },
+            { assertEquals(NodeId(VOTED_FOR), votedFor, "vote") },
+            { assertEquals(LeaderForTerm(LEADER_TERM, NodeId(LEADER)), leader, "leader pin") },
+            { assertEquals(listOf(noOpEntry), entries, "log") },
+            { assertEquals(snapshotVectorMeta(), snapshot.meta, "snapshot baseline and config") },
+            { assertEquals(SNAPSHOT_STATE.toList(), snapshot.state.toList(), "snapshot state bytes") },
+        )
+    }
+
     // ── Constructions ─────────────────────────────────────────────────────────
+
+    /** What a new leader appends first, and the one entry whose `isNoOp` is true. */
+    private val noOpEntry = LogEntry(index = 10L, term = 7L, command = ByteArray(0), isNoOp = true)
 
     private suspend fun aMetaRecord(): String =
         writtenBytes(DurableStoreRaftStorage.META_KEY) { it.writeTheMetaVector() }
@@ -207,6 +238,9 @@ class DurableStoreRaftStorageGoldenVectorTest {
             "6e6b6565ffff6864656475704b6579a0ffbf65696e64657802647465726d0367636f6d6d616e6444007f80ff" +
             "6669734e6f4f70f466636f6e666967a06864656475704b6579bf68636c69656e7449646b636c69656e742d6b" +
             "696c6f69726571756573744964182affffffff"
+        const val NO_OP_LOG =
+            "bf6776657273696f6e0167656e74726965739fbf65696e6465780a647465726d0767636f6d6d616e64406669734e6f4f" +
+                "70f566636f6e666967a06864656475704b6579a0ffffff"
         const val SNAPSHOT =
             "bf6776657273696f6e01716c617374496e636c75646564496e64657809706c617374496e636c756465645465" +
             "726d0366636f6e666967bf696f6c64566f746572739f65616c706861647a756c75ff6b6f6c644c6561726e65" +
