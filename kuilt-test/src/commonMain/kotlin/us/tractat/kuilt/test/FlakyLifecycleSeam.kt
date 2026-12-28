@@ -1,23 +1,26 @@
 package us.tractat.kuilt.test
 
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.RosterGate
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
@@ -66,6 +69,16 @@ import kotlin.time.Duration
  * the consumer-facing contract on its own `state`; the inner [FaultySeam] applies
  * frame-level faults to whatever flows while [SeamState.Woven].
  *
+ * ## Thread safety
+ *
+ * [peers] goes with [state] on any dispatcher, by two means (#2714):
+ * - [tear] is final in both gates, so nothing that was under way can bring a peer or a state back.
+ * - Weaving ends again, so neither gate can hold it. [enterWeaving], [recover] and the collector of the delegate's
+ *   roster each check the state and write the roster under one lock.
+ *
+ * Both are still written before the call returns. A roster derived from [state] and the delegate's in a coroutine
+ * would lag it.
+ *
  * **Determinism guarantee:** all timing goes through [kotlinx.coroutines.delay]
  * so [kotlinx.coroutines.test.runTest] controls virtual time. [FlapSchedule]
  * jitter is seeded — same seed, same flap pattern.
@@ -75,7 +88,12 @@ public class FlakyLifecycleSeam(
     private val scope: CoroutineScope,
 ) : Seam {
     private val stateGate = SeamStateGate(initialLifecycleState(delegate.state.value))
-    private val _peers = MutableStateFlow(delegate.peers.value)
+
+    // Only its roster is used: this seam weaves when it is told to, and not by who is there.
+    private val roster = RosterGate(delegate.selfId, EmptyRoster.SaysNothing, delegate.peers.value)
+
+    // Held from a look at `stateGate` to the roster write that rests on it. [tear] needs none: both gates end for good.
+    private val weavingLock = reentrantLock()
     private val mutex = Mutex()
 
     private val isTorn: Boolean get() = stateGate.state.value is SeamState.Torn
@@ -87,18 +105,17 @@ public class FlakyLifecycleSeam(
         // the next `update` would still revive it. Latching here makes "born torn" and "torn by
         // [tear]" the same state. `tear` republishes an equal `Torn(reason)`, and `MutableStateFlow`
         // conflates equal values, so no spurious emission is produced.
-        (stateGate.state.value as? SeamState.Torn)?.let { stateGate.tear(it.reason) }
+        (stateGate.state.value as? SeamState.Torn)?.let {
+            roster.tear(it.reason)
+            stateGate.tear(it.reason)
+        }
 
-        // While Woven, forward delegate membership changes to _peers.
-        // The Woven check is evaluated only once per emission (the collector lambda has no
-        // suspension point), so under a single-threaded or confined dispatcher this is atomic with
-        // respect to the enterWeaving/recover `_peers` writes. NOTE the scope of that claim: it is
-        // about `_peers`, which is NOT a `SeamState` flow and is deliberately out of this class's
-        // migration to [SeamStateGate] — the terminal `SeamState` can no longer be lost on any
-        // dispatcher, while this roster collector's check-then-write is unchanged (#2633).
+        // While Woven, forward delegate membership changes to the roster.
         scope.launch {
             delegate.peers.collect { delegatePeers ->
-                if (stateGate.state.value is SeamState.Woven) _peers.value = delegatePeers
+                weavingLock.withLock {
+                    if (stateGate.state.value is SeamState.Woven) roster.update { delegatePeers }
+                }
             }
         }
     }
@@ -111,7 +128,7 @@ public class FlakyLifecycleSeam(
 
     override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
 
-    override val peers: StateFlow<Set<PeerId>> get() = _peers.asStateFlow()
+    override val peers: StateFlow<Set<PeerId>> get() = roster.peers
 
     override val state: StateFlow<SeamState> = stateGate.state
 
@@ -138,7 +155,7 @@ public class FlakyLifecycleSeam(
 
     override suspend fun broadcast(payload: ByteArray) {
         mutex.withLock { checkNotTorn() }
-        if (stateGate.state.value is SeamState.Weaving || _peers.value.size <= 1) return
+        if (stateGate.state.value is SeamState.Weaving || peers.value.size <= 1) return
         delegate.broadcast(payload)
     }
 
@@ -147,7 +164,7 @@ public class FlakyLifecycleSeam(
         payload: ByteArray,
     ) {
         mutex.withLock { checkNotTorn() }
-        if (peer !in _peers.value) throw PeerNotConnected(peer)
+        if (peer !in peers.value) throw PeerNotConnected(peer)
         delegate.sendTo(peer, payload)
     }
 
@@ -167,13 +184,8 @@ public class FlakyLifecycleSeam(
      *
      * No-op if already [SeamState.Weaving] or [SeamState.Torn].
      *
-     * Publishes the state before `_peers` so that the delegate-peers collector, on its next
-     * emission, sees [SeamState.Weaving] and skips — **narrowing** the roster dual-write window.
-     *
-     * The state write itself goes through [SeamStateGate.update], so a concurrent [tear] can no
-     * longer be clobbered by this transition **on any dispatcher**: once [tear] latches, this
-     * `update` is a no-op. That is the whole of #2633; what remains is the narrower `_peers` window
-     * described in the constructor, which is about the roster and not about the terminal state.
+     * A no-op once [tear] has latched the gates, on any dispatcher: neither [SeamStateGate.update] nor
+     * [RosterGate.update] changes anything after that.
      *
      * `onEnterWeaving` returns its argument *identically* for every non-transition — already
      * [SeamState.Weaving], or terminal [SeamState.Torn] — so `next !== current` narrows `next` to
@@ -181,11 +193,13 @@ public class FlakyLifecycleSeam(
      * construction, not by convention.
      */
     public fun enterWeaving() {
-        val current = stateGate.state.value
-        val next = onEnterWeaving(current)
-        if (next === current) return
-        stateGate.update(next)
-        _peers.value = setOf(selfId)
+        weavingLock.withLock {
+            val current = stateGate.state.value
+            val next = onEnterWeaving(current)
+            if (next === current) return
+            stateGate.update(next)
+            roster.update { emptySet() }
+        }
     }
 
     /**
@@ -196,13 +210,19 @@ public class FlakyLifecycleSeam(
      * once [tear] has latched the gate, whichever dispatcher the two ran on. `onRecover` returns its
      * argument identically for every non-transition, so `next !== current` narrows `next` to
      * [SeamState.Woven] and [SeamStateGate.update] can never be handed a `Torn`.
+     *
+     * The delegate's roster is read under the lock. A change after that read waits in the collector until this is
+     * done, so it is not skipped as one that came while [SeamState.Weaving].
      */
     public fun recover() {
-        val current = stateGate.state.value
-        val next = onRecover(current)
-        if (next === current) return
-        _peers.value = delegate.peers.value
-        stateGate.update(next)
+        weavingLock.withLock {
+            val current = stateGate.state.value
+            val next = onRecover(current)
+            if (next === current) return
+            val delegatePeers = delegate.peers.value
+            roster.update { delegatePeers }
+            stateGate.update(next)
+        }
     }
 
     /**
@@ -215,15 +235,9 @@ public class FlakyLifecycleSeam(
      * terminates, which lets the [incoming] flow exit cleanly.
      */
     public fun tear(reason: CloseReason = CloseReason.Unreachable) {
-        // `{ selfId }`, never `emptySet()`: `Seam.peers` always includes this peer's own id, so a Torn
-        // roster collapses to exactly `{ selfId }` — the same collapse [enterWeaving] already performs.
-        // Written before the terminal publish so a consumer woken by `Torn` cannot read the pre-tear
-        // roster (#1854). It is UNCONDITIONAL — [SeamStateGate.tear] fuses the "already torn?" check
-        // with the publish, so there is no pre-check left to hang this write behind, and none is
-        // wanted: after a tear `_peers` is stably `{ selfId }`, so a second call re-writes an equal
-        // value that `MutableStateFlow` conflates away. The one case where it is not equal is the
-        // roster collector having clobbered it, which this repairs rather than preserves.
-        _peers.value = setOf(selfId)
+        // The roster first, so whoever is woken by `Torn` finds it empty but for this peer (#1854). It is final: a
+        // recover() or a roster change that was under way is refused, and that is why this takes no lock.
+        roster.tear(reason)
         // Single-shot and atomic: the losing caller of two concurrent tears gets `false` and does
         // not re-close the delegate, which is what the old `onTear(…) === current` pre-check bought
         // non-atomically. That pure helper is gone with this call — a terminal transition is a
