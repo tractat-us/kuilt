@@ -1385,13 +1385,19 @@ class ProvenRestoreConcurrencyTest {
             room.start()
             stage.at("setup: the reconnect loop subscribes") { snapshot() }
             controller.flow.subscriptionCount.first { it > 0 }
-            for ((peer, device, key) in listOf(Triple(bob, TEST_DEVICE_A, TEST_KEY_A), Triple(carol, TEST_DEVICE_B, TEST_KEY_B))) {
+            // Carol first, so what tells her of bob goes on her lane, which a flush waits for. Admitted after him,
+            // she would hear of him in the rest of her own burst, which nothing waits for, and that could land
+            // among round 0's frames.
+            for ((peer, device, key) in listOf(Triple(carol, TEST_DEVICE_B, TEST_KEY_B), Triple(bob, TEST_DEVICE_A, TEST_KEY_A))) {
                 val welcomes = welcomesTo(peer)
                 prove(peer, device, key)
                 stage.at("setup: ${peer.value} is admitted") { snapshot() }
                 events.first { events -> events.any { it is MembershipEvent.Joined && it.member.id == peer } }
                 awaitWelcomes(peer, welcomes + 1)
             }
+            stage.at("setup: carol is told of bob") { snapshot() }
+            flushLanes()
+            check(framesToCarolNaming(bob).any { it is AdmitMessage.Welcome }) { "carol was never told of bob: ${snapshot()}" }
         }
 
         /** A Hello from [peer] under bob's key, and the challenge it drew. */
@@ -1517,6 +1523,11 @@ class ProvenRestoreConcurrencyTest {
             pendingExpiry = null
             controller.flow.emit(JoinerReconnectEvent.Resumed(sentinel, 0))
             controller.flow.emit(JoinerReconnectEvent.WindowExpired(sentinel, 0, 0))
+            flushLanes()
+        }
+
+        /** Every frame put on a lane before this has been sent. */
+        private suspend fun flushLanes() {
             val flushed = room.flush(Duration.INFINITE)
             // This rig's seam has no barrier of its own, and the room asks it only once the lanes have passed theirs.
             check(flushed == FlushOutcome.Unsupported) { "the lanes were not flushed: $flushed" }
