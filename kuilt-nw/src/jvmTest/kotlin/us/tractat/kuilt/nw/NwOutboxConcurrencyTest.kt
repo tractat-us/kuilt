@@ -112,6 +112,8 @@ class NwOutboxConcurrencyTest {
         stallBound = 5.minutes,
         replacementBound = 15.minutes,
         maxQueuedBytes = MESSAGE_BYTES * 3,
+        // Room to hold every message. A full hold gives up send order rather than stall the receive loop.
+        orderingHoldCapacity = SENDERS * EACH,
     )
 
     /** Mints a smaller nonce for each link, so that the newest of several links to one peer always wins. */
