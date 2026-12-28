@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.crdt.Fugue
+import us.tractat.kuilt.crdt.FugueOp
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.VersionVector
@@ -114,6 +115,31 @@ class FugueGcCoordinatorTest {
 
         assertEquals(1, sink.patches.size, "one compaction patch expected")
         assertEquals(emptyList<String>(), sink.stateFlow.value.toList())
+    }
+
+    @Test
+    fun aRemoveOfAnElementNobodyHoldsDoesNotStopCleanUp() = runTest(UnconfinedTestDispatcher()) {
+        // Same dot as "a", another Lamport time: the dot is stable, and no such insert exists (#4729).
+        val (s0, opA) = Fugue.empty<String>().insertAt(alice, 0, "a")
+        val stray = FugueOp.Remove<String>(opA.id.copy(lamport = 99L))
+        val sink = FuguePatchSink(s0)
+        val stable = vv(alice to opA.id.seq)
+
+        FugueGcCoordinator(
+            state = sink.stateFlow,
+            cutFrontier = MutableStateFlow(CutFrontier(stableCut = stable, frontierMax = stable)),
+            delivered = MutableStateFlow(stable),
+            applyCompaction = sink::apply,
+            scope = backgroundScope,
+        )
+        sink.stateFlow.value = sink.stateFlow.value.apply(stray)
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, sink.patches.size, "the stray remove alone gives nothing to collect")
+
+        sink.stateFlow.value = sink.stateFlow.value.apply(FugueOp.Remove(opA.id))
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(1, sink.patches.size, "clean-up still runs after it")
     }
 
     // ---- the key diagnostic: refuses when frontier-incomplete ----

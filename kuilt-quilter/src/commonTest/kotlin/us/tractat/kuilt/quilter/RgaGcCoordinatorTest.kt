@@ -20,6 +20,7 @@ import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
+import us.tractat.kuilt.crdt.RgaOp
 import us.tractat.kuilt.crdt.VersionVector
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -115,6 +116,31 @@ class RgaGcCoordinatorTest {
         assertEquals(1, sink.patches.size, "one compaction patch expected")
         assertEquals(emptyList(), sink.stateFlow.value.toList())
         assertTrue(sink.stateFlow.value.tombstones.isEmpty(), "tombstone GC'd")
+    }
+
+    @Test
+    fun aRemoveOfAnElementNobodyHoldsDoesNotStopCleanUp() = runTest(UnconfinedTestDispatcher()) {
+        // Same dot as "a", another Lamport time: the dot is stable, and no such insert exists (#4729).
+        val (s0, opA) = Rga.empty<String>().insertAt(alice, 0, "a")
+        val stray = RgaOp.Remove<String>(opA.id.copy(lamport = 99L))
+        val sink = PatchSink(s0)
+        val stable = vv(alice to opA.id.seq)
+
+        RgaGcCoordinator(
+            state = sink.stateFlow,
+            cutFrontier = MutableStateFlow(CutFrontier(stableCut = stable, frontierMax = stable)),
+            delivered = MutableStateFlow(stable),
+            applyCompaction = sink::apply,
+            scope = backgroundScope,
+        )
+        sink.stateFlow.value = sink.stateFlow.value.apply(stray)
+        testScheduler.advanceUntilIdle()
+        assertEquals(0, sink.patches.size, "the stray remove alone gives nothing to collect")
+
+        sink.stateFlow.value = sink.stateFlow.value.apply(RgaOp.Remove(opA.id))
+        testScheduler.advanceUntilIdle()
+
+        assertEquals(1, sink.patches.size, "clean-up still runs after it")
     }
 
     // ---- the key diagnostic: refuses when frontier-incomplete ----
