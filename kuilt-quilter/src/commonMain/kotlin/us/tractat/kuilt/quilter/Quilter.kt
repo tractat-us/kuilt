@@ -740,6 +740,9 @@ public class Quilter<S : Quilted<S>>(
     /** Exposed internally so tests can observe known-peer state. */
     internal val knownPeersForTest: Set<PeerId> get() = knownPeers
 
+    /** Test-only view of the buffered out-of-order deltas: the seqs held for each author. */
+    internal val pendingInboundForTest: Map<ReplicaId, Set<Long>> get() = lock.section { pendingInbound.mapValues { it.value.keys.toSet() } }
+
     /** Exposed internally so tests can observe which peers hold a whole-state send slot. */
     internal val fullStateSlotsForTest: Set<PeerId> get() = lock.section { fullStateSlots.keys.toSet() }
 

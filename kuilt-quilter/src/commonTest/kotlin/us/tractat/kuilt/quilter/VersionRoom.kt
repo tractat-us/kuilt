@@ -114,10 +114,29 @@ internal class VersionRoom<S : Quilted<S>>(
 
     suspend fun open(): VersionRoom<S> {
         val first = Member("new-1", loom.host(Pattern("versions")), newerBuild, seed = 1)
-        olderMember = Member("old", loom.join(InMemoryTag("old")), olderBuild, seed = 2)
+        admitOlder()
         newerMembers = listOf(first, Member("new-2", loom.join(InMemoryTag("new-2")), newerBuild, seed = 3))
         settle()
         return this
+    }
+
+    /** The two newer members only. The older one comes with [admitOlder]. */
+    suspend fun openWithoutOlder(): VersionRoom<S> {
+        val first = Member("new-1", loom.host(Pattern("versions")), newerBuild, seed = 1)
+        newerMembers = listOf(first, Member("new-2", loom.join(InMemoryTag("new-2")), newerBuild, seed = 3))
+        settle()
+        return this
+    }
+
+    suspend fun admitOlder() {
+        olderMember = Member("old", loom.join(InMemoryTag("old")), olderBuild, seed = 2)
+    }
+
+    /** How many whole states the newer members send while [during] runs. */
+    fun wholeStatesFromNewer(during: () -> Unit): Int {
+        val before = newer.map { it.sentKinds.size }
+        during()
+        return newer.zip(before).sumOf { (member, sent) -> member.sentKinds.drop(sent).count { it in WHOLE_STATES } }
     }
 
     fun settle() {
@@ -172,10 +191,18 @@ internal class VersionRoom<S : Quilted<S>>(
  */
 internal class Entries(val notes: Map<Dot, String>, private val rules: Rules) : Quilted<Entries> {
 
-    /** @property tie the note kept when one dot has two, which no build should ever write. */
-    class Rules(val keeps: (Dot, String) -> Boolean = { _, _ -> true }, val tie: (String, String) -> String = { mine, _ -> mine })
+    /**
+     * @property tie the note kept when one dot has two, which no build should ever write.
+     * @property failure what merging a state with this note throws, if anything.
+     */
+    class Rules(
+        val keeps: (Dot, String) -> Boolean = { _, _ -> true },
+        val failure: (String) -> Throwable? = { null },
+        val tie: (String, String) -> String = { mine, _ -> mine },
+    )
 
     override fun piece(other: Entries): Entries {
+        other.notes.values.firstNotNullOfOrNull(rules.failure)?.let { throw it }
         val joined = (notes.keys + other.notes.keys).associateWith { dot ->
             val mine = notes[dot]
             val theirs = other.notes[dot]

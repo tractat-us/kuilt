@@ -23,7 +23,6 @@ import us.tractat.kuilt.quilter.VersionRoom.Companion.DISAGREE
 import us.tractat.kuilt.quilter.VersionRoom.Companion.NEVER_STOPS
 import us.tractat.kuilt.quilter.VersionRoom.Companion.STATES_GO_ROUND
 import us.tractat.kuilt.quilter.VersionRoom.Companion.UNACKED
-import us.tractat.kuilt.quilter.VersionRoom.Companion.WHOLE_STATES
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -181,9 +180,7 @@ class OlderMemberTest {
         room.settle()
         val aheadAtOnce = room.older.quilter.peersAhead.value
         val problems = room.problems()
-        val sentBefore = room.newer.map { it.sentKinds.size }
-        room.rounds()
-        val statesFromNewer = room.newer.zip(sentBefore).sumOf { (it, before) -> it.sentKinds.drop(before).count { kind -> kind in WHOLE_STATES } }
+        val statesFromNewer = room.wholeStatesFromNewer { room.rounds() }
 
         val notes = room.older.state.notes.values
         val silent = session(needingBuild(saysSo = false))
