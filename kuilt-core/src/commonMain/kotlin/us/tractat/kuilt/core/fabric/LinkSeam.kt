@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -104,6 +105,10 @@ public fun identified(
  *
  * A link that a feature finds lost ends the seam at once ([FormedLink.lost]). The read loop would not notice while the
  * app is not collecting. A far end that has stopped or broken the rules tears it with [CloseReason.Error].
+ *
+ * A far end that leaves ends the seam once the app has read every frame that came before. An app that has stopped reading
+ * would never get there. So the seam ends as well when the app takes nothing for [FormedLink.stallBound] after that,
+ * with [CloseReason.Error], since frames are lost.
  */
 internal class LinkSeam(
     private val link: FormedLink,
@@ -169,6 +174,9 @@ internal class LinkSeam(
     // Confined to readLoop's single collector; not shared across threads.
     private var seq = 0L
 
+    /** How many frames have found room in the inbox. It stands still while the app takes nothing. */
+    private val delivered = atomic(0L)
+
     // Single-shot latch for `conn.close()`: whichever path flips it closes the conn, and completes
     // `connClosed` so a concurrent `close()` that lost the race can still wait for the close to land.
     private val connCloseClaimed = atomic(false)
@@ -183,6 +191,7 @@ internal class LinkSeam(
         }
         scope.launch { readLoop() }
         if (link.canTellLoss) scope.launch { endWhenLost() }
+        scope.launch { endWhenTheAppStopsAfterTheFarEndLeft() }
     }
 
     private val closedMessage get() = "Seam for $selfId is closed"
@@ -332,6 +341,8 @@ internal class LinkSeam(
     private suspend fun writeLoop() {
         var farEndLeft = false
         for (item in outbox) {
+            // Its frames may still be unread. A send now could only fail, and that would cost the app the rest of them.
+            farEndLeft = farEndLeft || link.streamEnded.isCompleted
             when (item) {
                 is Outbound.Barrier -> item.reached.complete(!farEndLeft)
                 is Outbound.Frame -> if (!farEndLeft) {
@@ -370,6 +381,7 @@ internal class LinkSeam(
                     // readLoop pauses until the consumer drains, propagating backpressure from the
                     // inbox spool back to the wire. No lock is held here, so suspension is safe.
                     inbox.deliver(Swatch(payload = bytes, sender = remoteId, sequence = ++seq))
+                    delivered.incrementAndGet()
                 }
             }
         } catch (e: CancellationException) {
@@ -398,6 +410,26 @@ internal class LinkSeam(
         closeConnOnce(loss)
     }
 
+    /**
+     * The read loop ends the seam behind the last frame, unless the app takes none: then it is stuck in the inbox for
+     * ever. Counted in slices, so that a device that slept through the whole time does not wake up to a seam that ends
+     * before its app can run.
+     */
+    private suspend fun endWhenTheAppStopsAfterTheFarEndLeft() {
+        link.streamEnded.join()
+        var before = delivered.value
+        var still = 0
+        while (still < APP_SLICES) {
+            delay(link.stallBound / APP_SLICES)
+            if (state.value is SeamState.Torn) return
+            val now = delivered.value
+            still = if (now == before) still + 1 else 0
+            before = now
+        }
+        tearDown(CloseReason.Error(IllegalStateException("$remoteId has left, and the app took none of its last frames for ${link.stallBound}")))
+        closeConnOnce()
+    }
+
     // Collapse the roster BEFORE publishing Torn (peers-before-state: a consumer observing Torn must
     // already see the collapsed roster). The `_peers.update` is idempotent (always setOf(selfId)), so
     // running it on a losing caller is harmless; `stateGate.tear` is the single-shot latch that gates
@@ -413,6 +445,9 @@ internal class LinkSeam(
         inbox.close()
     }
 }
+
+/** The parts in which [LinkSeam] counts how long the app has taken nothing. */
+private const val APP_SLICES = 10
 
 /** Why a seam ends with its link. A send that merely failed, with no loss or a refused piece, is a far end that went. */
 private fun LinkLoss?.asCloseReason(): CloseReason = when (this) {

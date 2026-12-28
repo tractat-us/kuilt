@@ -215,7 +215,13 @@ class GreetedLinkSeamTest {
      * frames, and she is not held up, or an app that answers each frame it reads would never get to the end.
      */
     @Test
-    fun aSendToAPeerThatLeftCostsNoFrameItSent(): TestResult = seams(PACES, PACES) { a, b ->
+    fun aSendToAPeerThatLeftCostsNoFrameItSent(): TestResult = seams(PACES, PACES, body = ::sendsAfterItLeft)
+
+    /** The transport refuses each such send, and without a pace nothing else is there to say that it was no loss. */
+    @Test
+    fun aSendToAPeerThatLeftCostsNoFrameThoughItIsNotPaced(): TestResult = seams(PACES, PLAIN, body = ::sendsAfterItLeft)
+
+    private suspend fun sendsAfterItLeft(scope: TestScope, a: Seam, b: Seam) = with(scope) {
         repeat(MORE_THAN_AN_INBOX) { b.broadcast(ByteArray(1)) }
         runCurrent()
         b.close()

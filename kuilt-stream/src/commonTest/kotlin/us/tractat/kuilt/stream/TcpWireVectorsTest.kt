@@ -1,5 +1,9 @@
 package us.tractat.kuilt.stream
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -16,6 +20,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Hello
 import us.tractat.kuilt.core.fabric.HelloAbsentException
 import us.tractat.kuilt.core.fabric.HelloBadMagicException
@@ -34,6 +39,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The drift guard for the TCP wire contract (`docs/tcp-wire.md`).
@@ -189,12 +195,15 @@ class TcpWireVectorsTest {
         val b = transcript.getValue("b").jsonObject
         listOf(a to b, b to a).forEach { (self, other) ->
             val written = Buffer()
+            val saidAll = CompletableDeferred<Unit>()
             val seam = handshaking(
-                conn = framed(source = bufferOf(other.str("bytes")), sink = written),
+                conn = StaysUntil(saidAll, framed(source = bufferOf(other.str("bytes")), sink = written)),
                 selfId = PeerId(self.str("peerId")),
                 dispatcher = StandardTestDispatcher(testScheduler),
             )
             self.hexList("sends").forEach { seam.broadcast(it.hexToByteArray()) }
+            seam.flush(1.seconds)
+            saidAll.complete(Unit)
             // The other side's bytes end at a frame boundary, so the seam tears down and incoming completes.
             val received = seam.incoming.toList()
             val selfName = self.str("peerId")
@@ -268,6 +277,11 @@ class TcpWireVectorsTest {
                 { assertEquals(1, sink.closes, "$name closed the transport") },
             )
         }
+    }
+
+    /** Ends its stream only once [leave] is there. To a far end whose stream has ended, nothing more is sent. */
+    private class StaysUntil(private val leave: Job, private val delegate: Connection) : Connection by delegate {
+        override val incoming: Flow<ByteArray> = delegate.incoming.onCompletion { leave.join() }
     }
 
     /** A sink that records how often it was closed; what is written to it is discarded. */

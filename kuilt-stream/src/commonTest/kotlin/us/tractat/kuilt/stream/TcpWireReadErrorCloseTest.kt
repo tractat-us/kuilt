@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkNotOpenedException
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.handshaking
 import us.tractat.kuilt.test.assertAll
@@ -92,14 +93,18 @@ class TcpWireReadErrorCloseTest {
 
     /**
      * The same distinction one frame earlier: a Hello frame cut short is a broken stream, so the
-     * handshake throws the read error itself rather than reporting the Hello as merely absent, and
+     * handshake reports the read error as the cause rather than the Hello as merely absent, and
      * still closes the transport.
      */
     @Test
-    fun aHelloCutShortThrowsTheReadErrorAndCloses() = runTest {
+    fun aHelloCutShortNamesTheReadErrorAndCloses() = runTest {
         val cutHello = remoteHello.str("frame").dropLast(4)
         val conn = CountingConnection(framed(source = bufferOf(cutHello), sink = Buffer()))
-        assertFailsWith<EOFException> { handshaking(conn, PeerId("zoe"), StandardTestDispatcher(testScheduler)) }
+        val refused = assertFailsWith<LinkNotOpenedException> {
+            handshaking(conn, PeerId("zoe"), StandardTestDispatcher(testScheduler))
+        }
+        // The chain and not the cause: a debug run on the JVM puts a copy of the exception on top of it.
+        assertTrue(generateSequence(refused.cause) { it.cause }.any { it is EOFException }, "$refused")
         assertEquals(1, conn.closes, "a refused handshake closes the transport")
     }
 

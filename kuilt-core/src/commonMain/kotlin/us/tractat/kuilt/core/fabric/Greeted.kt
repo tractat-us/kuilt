@@ -24,7 +24,7 @@ import kotlin.coroutines.CoroutineContext
  * - [LinkNotOpenedException] for a link that broke, and for a far end that said a good Hello and then did not let this
  *   end in or broke the rules.
  *
- * To compare: [handshaking] opens a link with TCP's `Hello` alone and no feature, and [identified] with nothing at all.
+ * To compare: [handshaking] is this with no feature offered, and [identified] opens a link with nothing at all.
  *
  * @param dispatcher Runs the link's and the seam's loops. The greeting's time limit runs on the caller's own, so a
  *   test gives the caller's.

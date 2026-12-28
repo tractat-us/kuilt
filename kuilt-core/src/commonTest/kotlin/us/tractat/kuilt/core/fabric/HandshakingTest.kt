@@ -88,7 +88,9 @@ class HandshakingTest {
     @Test
     fun aFailedHelloSendClosesTheLink() = runTest {
         val conn = ScriptedConnection(hangUp = false, failSend = true)
-        assertFailsWith<SendFailed> { handshaking(conn, PeerId("A"), dispatcher()) }
+        val refused = assertFailsWith<LinkNotOpenedException> { handshaking(conn, PeerId("A"), dispatcher()) }
+        // The chain and not the cause: a debug run on the JVM puts a copy of the exception on top of it.
+        assertTrue(generateSequence(refused.cause) { it.cause }.any { it is SendFailed }, "$refused")
         assertEquals(1, conn.closes.value, "a failed send must close the link")
     }
 
