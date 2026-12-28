@@ -278,6 +278,15 @@ class LinkPaceTest {
         assertAll({ assertEquals(false, before) }, { assertTrue(pace.isQuiet()) })
     }
 
+    /** The far end's goodbye may be behind it, with no room to come in. */
+    @Test
+    fun aLinkIsNotQuietWhileWhatArrivedIsNotCounted() {
+        assertNull(pace.pieceArrived(1, now), "rig: the piece was within the window")
+        val before = pace.isQuiet()
+        pace.pieceCounted(now)
+        assertAll({ assertEquals(false, before) }, { assertTrue(pace.isQuiet()) })
+    }
+
     @Test
     fun oneHandOverAtATime() {
         assertTrue(pace.offer(1, now))
