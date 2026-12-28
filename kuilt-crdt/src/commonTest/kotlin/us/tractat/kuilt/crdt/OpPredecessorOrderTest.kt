@@ -6,6 +6,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
@@ -25,10 +26,10 @@ class OpPredecessorOrderTest {
         val old = RgaId(1, a, 1)
         val new = RgaId(2, b, 1)
         assertAll(
-            { assertFailsWith<IllegalArgumentException>("later") { RgaOp.Insert(old, "v", after = new) } },
-            { assertFailsWith<IllegalArgumentException>("itself") { RgaOp.Insert(old, "v", after = old) } },
-            { assertFailsWith<IllegalArgumentException>("each other") { RgaOp.Compact(mapOf(old to new, new to old)) } },
-            { assertFailsWith<IllegalArgumentException>("itself") { RgaOp.Compact(mapOf(old to old)) } },
+            { assertRefused("later") { RgaOp.Insert(old, "v", after = new) } },
+            { assertRefused("itself") { RgaOp.Insert(old, "v", after = old) } },
+            { assertRefused("each other") { RgaOp.Compact(mapOf(old to new, new to old)) } },
+            { assertRefused("itself") { RgaOp.Compact(mapOf(old to old)) } },
             { assertEquals(new, RgaOp.Insert(new, "v", after = old).id, "an older one is fine") },
             { assertEquals(2, RgaOp.Compact(mapOf(old to RgaId.HEAD, new to old)).positions.size, "so are older ones") },
         )
@@ -40,10 +41,10 @@ class OpPredecessorOrderTest {
         val new = FugueId(2, b, 1)
         fun insert(id: FugueId, parent: FugueId) = FugueOp.Insert(id, "v", parent, FugueSide.Right, rightOrigin = null)
         assertAll(
-            { assertFailsWith<IllegalArgumentException>("later") { insert(old, parent = new) } },
-            { assertFailsWith<IllegalArgumentException>("itself") { insert(old, parent = old) } },
-            { assertFailsWith<IllegalArgumentException>("each other") { FugueOp.Compact(mapOf(old to new, new to old)) } },
-            { assertFailsWith<IllegalArgumentException>("itself") { FugueOp.Compact(mapOf(old to old)) } },
+            { assertRefused("later") { insert(old, parent = new) } },
+            { assertRefused("itself") { insert(old, parent = old) } },
+            { assertRefused("each other") { FugueOp.Compact(mapOf(old to new, new to old)) } },
+            { assertRefused("itself") { FugueOp.Compact(mapOf(old to old)) } },
             { assertEquals(new, insert(new, parent = old).id, "an older one is fine") },
             { assertEquals(2, FugueOp.Compact(mapOf(old to FugueId.HEAD, new to old)).positions.size, "so are older ones") },
         )
@@ -55,10 +56,10 @@ class OpPredecessorOrderTest {
         val rga = Rga.wireSerializer(String.serializer())
         val fugue = Fugue.wireSerializer(String.serializer())
         assertAll(
-            { assertFailsWith<IllegalArgumentException>("rga insert") { Cbor.decodeFromByteArray(rga, RGA_INSERT.hexToByteArray()) } },
-            { assertFailsWith<IllegalArgumentException>("rga compact") { Cbor.decodeFromByteArray(rga, RGA_COMPACT.hexToByteArray()) } },
-            { assertFailsWith<IllegalArgumentException>("fugue insert") { Cbor.decodeFromByteArray(fugue, FUGUE_INSERT.hexToByteArray()) } },
-            { assertFailsWith<IllegalArgumentException>("fugue compact") { Cbor.decodeFromByteArray(fugue, FUGUE_COMPACT.hexToByteArray()) } },
+            { assertRefused("rga insert") { Cbor.decodeFromByteArray(rga, RGA_INSERT.hexToByteArray()) } },
+            { assertRefused("rga compact") { Cbor.decodeFromByteArray(rga, RGA_COMPACT.hexToByteArray()) } },
+            { assertRefused("fugue insert") { Cbor.decodeFromByteArray(fugue, FUGUE_INSERT.hexToByteArray()) } },
+            { assertRefused("fugue compact") { Cbor.decodeFromByteArray(fugue, FUGUE_COMPACT.hexToByteArray()) } },
             { assertEquals(listOf("v"), Cbor.decodeFromByteArray(rga, RGA_GOOD_INSERT.hexToByteArray()).toList(), "rga control") },
             { assertEquals(listOf("v"), Cbor.decodeFromByteArray(fugue, FUGUE_GOOD_INSERT.hexToByteArray()).toList(), "fugue control") },
         )
@@ -76,6 +77,12 @@ class OpPredecessorOrderTest {
             { assertEquals(listOf(RgaId(10, b, 1), RgaId(11, b, 2)), inserts.map { it.id }) },
             { assertEquals(11, run.lamport) },
         )
+    }
+
+    /** The message matters: a decoder's own failure is an [IllegalArgumentException] too. */
+    private fun assertRefused(what: String, block: () -> Unit) {
+        val message = assertFailsWith<IllegalArgumentException>(what, block).message.orEmpty()
+        assertContains(message, "predecessor must have a lower id", message = what)
     }
 
     private companion object {

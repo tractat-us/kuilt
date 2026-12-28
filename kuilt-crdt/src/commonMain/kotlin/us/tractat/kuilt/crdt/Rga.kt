@@ -643,8 +643,9 @@ public class Rga<V> private constructor(
      * An empty [values] returns `this` — the same instance, not a copy.
      *
      * @return the new state, and the ops to broadcast **in append order**.
-     * @throws ArithmeticException if the run would carry the Lamport clock or [replica]'s seq past
-     *   [Long.MAX_VALUE] (#3417). The whole run is refused; no prefix of it is minted.
+     * @throws ArithmeticException if the run would carry the Lamport clock, which first moves past
+     *   that of [after], or [replica]'s seq past [Long.MAX_VALUE] (#3417). The whole run is refused;
+     *   no prefix of it is minted.
      */
     public fun insertAllAfter(
         replica: ReplicaId,
@@ -1363,10 +1364,9 @@ public class Rga<V> private constructor(
      * a GC'd element stays below the GC'd element's own surviving predecessor rather than
      * floating to the top.
      *
-     * The chain-walk is bounded: compaction only removes causally-stable tombstones (barrier
-     * condition 4 ensures no surviving successor exists for the element being GC'd when it
-     * is GC'd by [compact]), so the positions map is acyclic and terminates at HEAD or a
-     * live element within at most O(compacted depth) steps.
+     * The chain-walk ends: every entry in `positions` names a lower id than its own, because
+     * [RgaOp.Compact] refuses any other ([requireOlder]). It therefore reaches HEAD or a live
+     * element within at most O(compacted depth) steps.
      *
      * **A [compactedBelow] floor does not get this.** A floor records no positions — that map
      * is the Θ(elements ever) cost the floor exists to eliminate — so [compactPositions] has no
