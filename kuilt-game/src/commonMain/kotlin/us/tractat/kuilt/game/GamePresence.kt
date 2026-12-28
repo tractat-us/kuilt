@@ -361,7 +361,10 @@ public class GamePresence(
      * collectors have not run, so [admissionClosed] / [spectatorsClosed] still hold their
      * construction-time seed (#2083).
      */
-    internal fun selfSlot(): EphemeralEntry<String>? = quilter.state.value.entries[quilter.replica]
+    internal fun selfSlot(): EphemeralEntry<String>? = slotOf(quilter.replica)
+
+    /** [selfSlot] for any [replica]: what this peer's board says about it. Test observability only. */
+    internal fun slotOf(replica: ReplicaId): EphemeralEntry<String>? = quilter.state.value.entries[replica]
 
     /**
      * The converged set of replicas that have declared themselves host.
