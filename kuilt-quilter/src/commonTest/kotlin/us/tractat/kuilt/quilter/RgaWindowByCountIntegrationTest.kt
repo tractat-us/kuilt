@@ -39,7 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private val WIN_CFG = QuilterConfig(expectVirtualTime = true)
-private val WIN_MSG_SER = QuiltMessage.serializer(Rga.wireSerializer(serializer<Int>()))
+private val WIN_MSG_SER = QuiltCodec(Rga.wireSerializer(serializer<Int>()))
 
 class RgaWindowByCountIntegrationTest {
 
@@ -52,7 +52,7 @@ class RgaWindowByCountIntegrationTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = Rga.empty(),
-            messageSerializer = WIN_MSG_SER,
+            stateSerializer = WIN_MSG_SER.stateSerializer,
             scope = scope,
             config = WIN_CFG,
             clock = virtualClock(scope),

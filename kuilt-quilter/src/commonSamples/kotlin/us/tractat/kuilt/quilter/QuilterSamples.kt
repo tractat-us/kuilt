@@ -48,7 +48,7 @@ internal fun sampleQuilterConvenience() = runTest(
     val seamAlice = loom.host(Pattern("vote-tally"))
     val seamBob = loom.join(InMemoryTag("bob"))
 
-    // No manual QuiltMessage.serializer(...) wrapping needed.
+    // No manual QuiltCodec(...) wrapping needed.
     // Under runTest, read the test's clock and a seeded random, never the real ones.
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
@@ -173,7 +173,7 @@ internal fun sampleQuilterSetup() = runTest(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+        stateSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = cfg,
         // Under runTest, read the test's clock and a seeded random, never the real ones.
@@ -208,13 +208,13 @@ internal fun sampleQuilterSessionMetadata() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
-    val msgSer = QuiltMessage.serializer(LWWMap.serializer(PeerId.serializer(), serializer<String>()))
+    val msgSer = QuiltCodec(LWWMap.serializer(PeerId.serializer(), serializer<String>()))
 
     val aliceRep = Quilter(
         replica = ReplicaId(seamAlice.selfId.value),
         seam = seamAlice,
         initial = LWWMap.empty<PeerId, String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,
@@ -224,7 +224,7 @@ internal fun sampleQuilterSessionMetadata() = runTest(
         replica = ReplicaId(seamBob.selfId.value),
         seam = seamBob,
         initial = LWWMap.empty<PeerId, String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,
@@ -266,7 +266,7 @@ internal fun sampleRgaChatReplicator() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
-    val msgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+    val msgSer = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 
     val alice = ReplicaId(seamAlice.selfId.value)
     val bob = ReplicaId(seamBob.selfId.value)
@@ -275,7 +275,7 @@ internal fun sampleRgaChatReplicator() = runTest(
         replica = alice,
         seam = seamAlice,
         initial = Rga.empty<String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,
@@ -285,7 +285,7 @@ internal fun sampleRgaChatReplicator() = runTest(
         replica = bob,
         seam = seamBob,
         initial = Rga.empty<String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,

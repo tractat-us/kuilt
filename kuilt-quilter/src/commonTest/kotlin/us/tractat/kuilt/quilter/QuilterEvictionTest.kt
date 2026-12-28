@@ -30,7 +30,7 @@ import kotlin.time.Duration.Companion.minutes
 
 class QuilterEvictionTest {
 
-    private val msgSer = QuiltMessage.serializer(GCounter.serializer())
+    private val msgSer = QuiltCodec(GCounter.serializer())
 
     /**
      * A controllable [MonotonicMillis] for tests: call [advanceBy] to simulate
@@ -50,7 +50,7 @@ class QuilterEvictionTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = scope,
         config = config,
         clock = clock,

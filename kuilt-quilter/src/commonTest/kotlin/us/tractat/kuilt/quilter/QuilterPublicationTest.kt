@@ -31,7 +31,7 @@ class QuilterPublicationTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+        stateSerializer = GCounter.serializer(),
         scope = scope,
         config = QuilterConfig(expectVirtualTime = true),
         clock = virtualClock(scope),

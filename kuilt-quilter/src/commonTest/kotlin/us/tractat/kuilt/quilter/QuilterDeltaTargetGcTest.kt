@@ -34,7 +34,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private val DELTA_TARGET_CONFIG = QuilterConfig(expectVirtualTime = true)
 
-private val MSG_SER = QuiltMessage.serializer(GCounter.serializer())
+private val MSG_SER = QuiltCodec(GCounter.serializer())
 
 class QuilterDeltaTargetGcTest {
 
@@ -63,7 +63,7 @@ class QuilterDeltaTargetGcTest {
             replica = ReplicaId(rawSeamA.selfId.value),
             seam = seamA,
             initial = GCounter.ZERO,
-            messageSerializer = MSG_SER,
+            stateSerializer = MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = DELTA_TARGET_CONFIG,
             deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
@@ -74,7 +74,7 @@ class QuilterDeltaTargetGcTest {
             replica = ReplicaId(seamB.selfId.value),
             seam = seamB,
             initial = GCounter.ZERO,
-            messageSerializer = MSG_SER,
+            stateSerializer = MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = DELTA_TARGET_CONFIG,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -119,7 +119,7 @@ class QuilterDeltaTargetGcTest {
             replica = ReplicaId(rawSeamA.selfId.value),
             seam = seamA,
             initial = GCounter.ZERO,
-            messageSerializer = MSG_SER,
+            stateSerializer = MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
@@ -130,7 +130,7 @@ class QuilterDeltaTargetGcTest {
             replica = ReplicaId(seamB.selfId.value),
             seam = seamB,
             initial = GCounter.ZERO,
-            messageSerializer = MSG_SER,
+            stateSerializer = MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },

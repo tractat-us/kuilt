@@ -31,7 +31,7 @@ class UndecodableFrameLogTest {
                 replica = ReplicaId(self.value),
                 seam = seam,
                 initial = GCounter.ZERO,
-                messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+                stateSerializer = GCounter.serializer(),
                 scope = backgroundScope,
                 clock = MonotonicMillis { testScheduler.currentTime },
                 random = Random(7),

@@ -33,7 +33,7 @@ import kotlin.test.assertTrue
  */
 class QuilterFullStateResyncTest {
 
-    private val gsetSer = QuiltMessage.serializer(
+    private val gsetSer = QuiltCodec(
         GSet.serializer(kotlinx.serialization.serializer<String>()),
     )
 
@@ -41,7 +41,7 @@ class QuilterFullStateResyncTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GSet.empty<String>(),
-        messageSerializer = gsetSer,
+        stateSerializer = gsetSer.stateSerializer,
         scope = scope,
         config = QuilterConfig(expectVirtualTime = true),
         clock = virtualClock(scope),

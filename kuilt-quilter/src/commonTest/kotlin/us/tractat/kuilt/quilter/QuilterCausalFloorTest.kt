@@ -130,7 +130,7 @@ class QuilterCausalFloorTest {
             replica = a,
             seam = seam,
             initial = Rga.empty<String>(),
-            messageSerializer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>())),
+            stateSerializer = Rga.wireSerializer(serializer<String>()),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },
