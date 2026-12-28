@@ -468,7 +468,7 @@ two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>
 rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A three-link row that
 holds takes several minutes: see `expected.txt`. `TIMEOUT`, in seconds, fences one run, and a run that does
 not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and those 193 rows about 40. With
-the `peer…` rows there are 326. They took 50 minutes in three parts, with four runs at a time on a machine busy with other work.
+the `peer…` rows there are 330. They took 36 minutes with `JOBS=6`, on a machine busy with other work.
 
 The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
 reach the same number of states as before them. After the three of #4572, the 40 rows that hold in ten older variants do too.
