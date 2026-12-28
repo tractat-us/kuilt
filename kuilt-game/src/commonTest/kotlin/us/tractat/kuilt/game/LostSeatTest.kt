@@ -3,6 +3,8 @@
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -244,9 +246,20 @@ class LostSeatTest {
     @Test
     fun `a newcomer cannot take a seat the node says is held`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val overfilled = (0..12).filter { yields -> undoneRemovalWithANewcomer(yields).voters.size != 3 }
+            val overfilled = (0..12).filter { yields -> endingWhatItStarts { undoneRemovalWithANewcomer(yields) }.voters.size != 3 }
             assertEquals(emptyList(), overfilled, "yields before the host leads again that give four voters at three seats")
         }
+
+    /**
+     * Run [round], then end everything it left on the background scope. A table goes on beating and
+     * gossiping for as long as the test does, so in a sweep each round would also run every table before it.
+     */
+    private suspend fun <T> TestScope.endingWhatItStarts(round: suspend TestScope.() -> T): T {
+        val running = backgroundScope.coroutineContext.job.children.toSet()
+        return round().also {
+            (backgroundScope.coroutineContext.job.children.toSet() - running).forEach { it.cancelAndJoin() }
+        }
+    }
 
     private suspend fun TestScope.undoneRemovalWithANewcomer(yields: Int): RiggedTable {
         val table = liveTable(seatCount = 3)
