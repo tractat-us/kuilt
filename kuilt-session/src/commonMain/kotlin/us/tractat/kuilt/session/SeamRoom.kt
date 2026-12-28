@@ -1414,6 +1414,10 @@ internal class SeamRoom(
     private val _roomId = MutableStateFlow(roomId)
     override val roomId: StateFlow<RoomId?> = _roomId.asStateFlow()
 
+    /** A host is born knowing it. A joiner's moves once, with [hostPeerId] in [takeDirectWelcome]. */
+    private val _hostId = MutableStateFlow(selfId.takeIf { role == SessionRole.Host })
+    override val hostId: StateFlow<PeerId?> = _hostId.asStateFlow()
+
     /**
      * The id this room was **constructed** with — the host's minted-or-supplied [RoomId], or null
      * for a joiner. Distinct from [roomId], which a joiner moves on admission; this one never
@@ -5177,6 +5181,7 @@ internal class SeamRoom(
             answered.welcomed = true
             welcomedChallenges[sender] = answered.challenge
             hostPeerId = sender
+            _hostId.value = sender
             // Write-once, and from this frame alone: it was checked against the exchange it closes (#1594, #4427).
             adoptRoomIdIfAbsent(welcome.room)
             // The host explicitly admitted us — disarm the admit deadline (#1178).

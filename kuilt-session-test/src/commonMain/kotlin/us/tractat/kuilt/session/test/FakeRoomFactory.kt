@@ -62,8 +62,8 @@ public class FakeRoomFactory : RoomFactory {
  * into the other room's [Room.incoming], matching the behaviour of a real two-peer room.
  *
  * - Each side's roster is seeded with the other as a [Liveness.Connected] [Member].
- * - Both sides report the **same** [Room.roomId] — the pair models a completed handshake, and a
- *   real joiner has learned the host's id by that point.
+ * - Both sides report the **same** [Room.roomId] and [Room.hostId] — the pair models a completed handshake, and a
+ *   real joiner has learned both by that point.
  * - A [FakeRoom.broadcast] on one side delivers a [RoomFrame] into the other's [Room.incoming].
  * - The broadcast is also recorded in the sender's [FakeRoom.broadcasts] list.
  * - Delivery is synchronous — no separate coroutine substrate required.
@@ -82,6 +82,7 @@ public suspend fun fakeRoomPair(
     val host = FakeRoom(selfId = hostId, initialRole = SessionRole.Host)
     val joiner = FakeRoom(selfId = joinerId, initialRole = SessionRole.Joiner)
     joiner.setRoomId(host.roomId.value)
+    joiner.setHostId(hostId)
     // Two devices, so two keys: each side's roster entry for the other carries the other's. Fake
     // keys, named without suspending, so a pair on wasmJs never waits on WebCrypto for one.
     seedRoster(room = host, peerId = joinerId, displayName = joinerId.value, key = fakeDidKey(JOINER_DEVICE))

@@ -356,6 +356,21 @@ public interface Room {
     public val roomId: StateFlow<RoomId?>
 
     /**
+     * **Which member hosts this room**, or null while this peer does not know it yet.
+     *
+     * For an app whose host is the authority for something: compare it with [RoomFrame.sender] to tell the host's
+     * frames from another member's, and pass it to [sendTo] for what is meant for the host alone.
+     *
+     * - **Host** — this peer's own [selfId], from construction.
+     * - **Joiner** — **null until admitted**, then the peer whose `Welcome` admitted it. It moves that once. The room is
+     *   pinned to one host for its life ([roomId]), so a resume or a readmission leaves it as it was, and it still
+     *   names that host after [MembershipEvent.HostLost]. A room joined afresh learns its own.
+     *
+     * Has no interface default, for the reason [roomId] gives.
+     */
+    public val hostId: StateFlow<PeerId?>
+
+    /**
      * Returns a [Seam] view scoped to this channel [id].
      *
      * The returned [Seam] provides:
