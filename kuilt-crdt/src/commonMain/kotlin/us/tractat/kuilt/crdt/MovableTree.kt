@@ -90,6 +90,12 @@ public class MovableTree<V> private constructor(
     private val cachedParents: Map<String, String>? = null,
 ) : Quilted<MovableTree<V>> {
 
+    init {
+        // Every entry is a seq its replica minted. One below 1 would make that replica's next mint
+        // throw, and every one after it (#4746).
+        seqByReplica.values.forEach(::requireDotSeq)
+    }
+
     /**
      * The effective parent map. Computed from [cachedParents] when available (the common
      * path — avoids a full replay on every [piece] call), or lazily replayed from [log]
