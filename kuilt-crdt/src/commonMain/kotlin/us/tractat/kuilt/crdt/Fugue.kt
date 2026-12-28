@@ -395,7 +395,7 @@ public class Fugue<V> private constructor(
             releaseSeqState(state)
             return this to op
         }
-        state.applyLocalInsert(op, leftOrigin, index)
+        state.applyLocalInsert(op, leftOrigin, index, removed = op.id in tombstones)
         val newCache = FugueCache(
             insertsById = insertsById + (op.id to op),
             tombstones = tombstones,
