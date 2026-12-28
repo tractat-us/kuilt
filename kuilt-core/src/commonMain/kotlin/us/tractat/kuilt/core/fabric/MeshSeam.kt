@@ -147,6 +147,15 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds) {
 
     suspend fun awaitLost(): LinkLoss = formed.awaitLost()
 
+    /** Whether a feature of the link has found it lost. Then [awaitQuiet] returns too. */
+    val isLost: Boolean get() = formed.lost.isCompleted
+
+    /** Send [frame], after which this end sends nothing here. */
+    suspend fun sendLast(frame: ByteArray): Unit = when (conn) {
+        is PacedConnection -> conn.sendLast(frame)
+        else -> conn.send(frame)
+    }
+
     /** Suspends until nothing is under way here ([PacedConnection.awaitQuiet]). A transport that paces by itself does not say. */
     suspend fun awaitQuiet() {
         (conn as? PacedConnection)?.awaitQuiet()
@@ -863,8 +872,10 @@ private class MeshSeam(
      *
      * What cancelling the caller does is on [Mesh].
      */
-    private suspend fun deliver(link: Link, frame: ByteArray): Boolean = try {
-        link.conn.send(frame)
+    private suspend fun deliver(link: Link, frame: ByteArray): Boolean = delivered(link) { link.conn.send(frame) }
+
+    private suspend inline fun delivered(link: Link, send: () -> Unit): Boolean = try {
+        send()
         true
     } catch (failure: Throwable) {
         // Our caller's own cancellation says nothing about the link.
@@ -941,24 +952,36 @@ private class MeshSeam(
     /**
      * Say goodbye on [link], wait for what is still under way there, and end it.
      *
-     *  1. **While something of ours is unreported, or the far end is in the middle of a frame,** the link stays. Its own
-     *     clock lets it go if nothing moves for the stall bound, and that ends the drain as a lost link.
+     *  1. **While a frame of ours is unreported, or the far end is in the middle of one, or has sent what our app has still
+     *     to read,** the link stays. Its own clock lets it go if nothing moves for the stall bound, and that ends the drain as
+     *     a lost link. Our goodbye does not count: on a dead link it would hold the peer's new one back for all that time.
      *  2. **Then the far end has [drainBound] to say goodbye.** Whole frames that go on coming do not extend that: they say
      *     that the far end has not heard of the other link, and the end of this one is what tells it.
      *  3. **After [DRAIN_LIMIT] in all** it is cut whatever goes on.
      *
-     * A link with both goodbyes through waits in step 1 too. A close may drop what is still on its way.
+     * A link with both goodbyes through waits in step 1 too, since a close may drop what is still on its way.
      */
     private suspend fun drainOut(link: Link) {
-        val ended = withTimeoutOrNull(DRAIN_LIMIT) {
-            if (!deliver(link, MeshWire.encodeGoodbye())) return@withTimeoutOrNull MeshDisplacement.Outcome.LinkLoss
+        // Its own coroutine, since a transport that is stuck may never take it. Undispatched, so that it is in its place
+        // behind what was sent before.
+        val goodbye = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (!delivered(link) { link.sendLast(MeshWire.encodeGoodbye()) }) endDrain(link, MeshDisplacement.Outcome.LinkLoss)
+        }
+        withTimeoutOrNull(DRAIN_LIMIT) {
             link.awaitQuiet()
-            withTimeoutOrNull(drainBound) { link.farGoodbye.await() }
+            withTimeoutOrNull(drainBound) {
+                link.farGoodbye.await()
+                goodbye.join()
+            }
             // A frame that has begun meanwhile is let through.
             link.awaitQuiet()
-            if (link.farGoodbye.isCompleted) MeshDisplacement.Outcome.Goodbye else MeshDisplacement.Outcome.Bound
         }
-        endDrain(link, ended ?: MeshDisplacement.Outcome.Bound)
+        val outcome = when {
+            link.farGoodbye.isCompleted && goodbye.isCompleted -> MeshDisplacement.Outcome.Goodbye
+            link.isLost -> MeshDisplacement.Outcome.LinkLoss
+            else -> MeshDisplacement.Outcome.Bound
+        }
+        endDrain(link, outcome)
     }
 
     /**

@@ -129,6 +129,9 @@ internal class LinkPace(
 
     // The end of a link that is being replaced.
     private var retired = false
+
+    /** How many pieces have to be reported before the link is quiet, once the last has been offered. */
+    private var owed: Long? = null
     private var insideTheirFrame = false
 
     // The path.
@@ -139,15 +142,18 @@ internal class LinkPace(
     /**
      * Start to hand over a piece of data, if the window has room for it. False means wait: a report will make room.
      *
+     * [last] says that nothing follows, and that nobody minds whether it arrives ([isQuiet]).
+     *
      * Call it straight before the transport's own send, and [handedOver] when that returns. A hand-over that fails
      * ends its link, so there is no way to take one back.
      */
-    fun offer(payloadBytes: Int, now: Duration): Boolean = lock.withLock {
+    fun offer(payloadBytes: Int, now: Duration, last: Boolean = false): Boolean = lock.withLock {
         require(payloadBytes in 0..MAX_PIECE_BYTES) { "a piece carries at most $MAX_PIECE_BYTES bytes, was $payloadBytes" }
         val weight = pieceWeight(payloadBytes)
         if (unreportedWeight + weight > farWindow.bytes) return@withLock false
         begin(HandOver.Piece, now)
         offered++
+        if (last) owed = offered - 1
         unreported.addLast(weight)
         unreportedWeight += weight
         true
@@ -250,10 +256,10 @@ internal class LinkPace(
     }
 
     /**
-     * Whether nothing is under way. The far end has reported all that was offered and is not in the middle of a frame, and
-     * all that it sent is counted here. Until then it may have more to send and no room for it.
+     * Whether nothing is under way. The far end has reported all that was offered, but for a last piece, and is not in the
+     * middle of a frame. And all that it sent is counted here. Until then it may have more to send and no room for it.
      */
-    fun isQuiet(): Boolean = lock.withLock { !awaitsTheirReport() && !insideTheirFrame && uncounted.isEmpty() }
+    fun isQuiet(): Boolean = lock.withLock { reported >= (owed ?: offered) && !insideTheirFrame && uncounted.isEmpty() }
 
     /** The path under the link is [out], or it is back. Saying the same twice changes nothing. */
     fun path(out: Boolean, now: Duration): Unit = lock.withLock {

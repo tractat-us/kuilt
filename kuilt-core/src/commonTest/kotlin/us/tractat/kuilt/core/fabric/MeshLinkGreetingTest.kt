@@ -386,10 +386,14 @@ class MeshLinkGreetingTest {
         val closedEarly = first.end.gone
         first.report()
         runCurrent()
+        val closedUnread = first.end.gone
+        first.report()
+        runCurrent()
         assertAll(
             { assertTrue(waiting, "rig: the frame is longer than the room there is") },
             { assertEquals(0, closedEarly, "not while our frame waits") },
             { assertEquals(1 + big.size + 1, first.pieceBytes, "all of the frame came, then the goodbye") },
+            { assertEquals(0, closedUnread, "nor while the far end has still to say that it read the last piece") },
             { assertEquals(1, first.end.gone, "and then it is closed, well before the drain's own limit") },
         )
     }

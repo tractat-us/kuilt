@@ -131,7 +131,7 @@ internal class PacedConnection(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /** A frame on its way out. Guarded by [lock], but for [done]. */
-    private class Outgoing(val frame: ByteArray) {
+    private class Outgoing(val frame: ByteArray, val last: Boolean) {
         val done = CompletableDeferred<Unit>()
         var next = 0
         var begun = false
@@ -155,9 +155,17 @@ internal class PacedConnection(
     private val reader: Job
     private val writer: Job
 
-    override suspend fun send(frame: ByteArray) {
+    override suspend fun send(frame: ByteArray): Unit = send(frame, last = false)
+
+    /**
+     * [send] for the last frame on this link, of one piece. [awaitQuiet] does not wait for it: the far end learns as much
+     * from the end of the link.
+     */
+    suspend fun sendLast(frame: ByteArray): Unit = send(frame, last = true)
+
+    private suspend fun send(frame: ByteArray, last: Boolean) {
         require(frame.size <= maxFrameBytes) { "a frame of ${frame.size} bytes is over this link's $maxFrameBytes" }
-        val outgoing = Outgoing(frame)
+        val outgoing = Outgoing(frame, last)
         lock.withLock {
             sendsOver?.let { throw PacedLinkException(it.message.orEmpty(), it.cause, it.loss) }
             outbox.addLast(outgoing)
@@ -312,7 +320,7 @@ internal class PacedConnection(
             val head = outbox.firstOrNull() ?: return@withLock null
             from = head.next
             to = minOf(from + pieceBytes, head.frame.size)
-            if (!pace.offer(to - from, time.now())) return@withLock null
+            if (!pace.offer(to - from, time.now(), last = head.last)) return@withLock null
             head.begun = true
             head.next = to
             head
@@ -364,7 +372,7 @@ internal class PacedConnection(
 
     private fun lookWhetherQuiet() {
         val said = quiet.value ?: return
-        lock.withLock { said.value = outbox.isEmpty() && pace.isQuiet() }
+        lock.withLock { said.value = outbox.all { it.last } && pace.isQuiet() }
     }
 
     // ── the clock, and the end ─────────────────────────────────────────────

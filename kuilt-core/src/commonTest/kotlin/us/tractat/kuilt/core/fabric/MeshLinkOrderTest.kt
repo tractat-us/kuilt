@@ -22,6 +22,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -68,13 +69,13 @@ class MeshLinkOrderTest {
     }
 
     @Test
-    fun aSlowAppKeepsEverybodyWhenALinkIsReplacedAndFramesAreLarge(): TestResult = slowApp(frameBytes = 1_024, holdFills = false)
+    fun aSlowAppKeepsEverybodyWhenALinkIsReplacedAndFramesAreLarge(): TestResult = slowApp(frameBytes = 1_024)
 
-    /** Small frames fill the hold long before the old link's tail is read. */
+    /** The hold is full for over a minute, since a window has room for 1,598 of these. */
     @Test
-    fun aSlowAppKeepsEverybodyWhenALinkIsReplacedAndFramesAreSmall(): TestResult = slowApp(frameBytes = 100, holdFills = true)
+    fun aSlowAppKeepsEverybodyWhenALinkIsReplacedAndFramesAreSmall(): TestResult = slowApp(frameBytes = 100)
 
-    private fun slowApp(frameBytes: Int, holdFills: Boolean): TestResult = test {
+    private fun slowApp(frameBytes: Int): TestResult = test {
         val rig = flood(frameBytes)
         val app = rig.appTakesOneEvery(50.milliseconds)
         advanceTimeBy(5.seconds)
@@ -86,10 +87,10 @@ class MeshLinkOrderTest {
         val numbers = rig.got.groupBy({ it.sender }, { it.number })
         assertAll(
             { assertEquals(1, rig.events.filterIsInstance<MeshDisplacement.Drained>().size, "rig: a link was replaced: ${rig.events}") },
-            { assertEquals(holdFills, rig.events.any { it is MeshDisplacement.OrderingHoldOverflowed }, "rig: whether the hold filled") },
+            { assertTrue(rig.events.any { it is MeshDisplacement.OrderingHoldOverflowed }, "rig: the hold filled up: ${rig.events}") },
             { assertEquals(emptyList(), rig.leftAt, "nobody is let go, by either end") },
-            { assertEquals((0 until numbers.getValue(rig.a.selfId).size).toList(), numbers[rig.a.selfId], "a's frames: all, in order") },
-            { assertEquals((0 until numbers.getValue(rig.c.selfId).size).toList(), numbers[rig.c.selfId], "c's frames: all, in order") },
+            { assertNull(numbers.getValue(rig.a.selfId).firstOutOfPlace(), "a's frames: all, in order") },
+            { assertNull(numbers.getValue(rig.c.selfId).firstOutOfPlace(), "c's frames: all, in order") },
         )
         rig.close()
     }
@@ -184,6 +185,10 @@ class MeshLinkOrderTest {
         override suspend fun send(frame: ByteArray) = if (broken) throw IllegalStateException("reset") else inner.send(frame)
     }
 }
+
+/** The first frame that is not the next one, or null. */
+private fun List<Int>.firstOutOfPlace(): String? =
+    withIndex().firstOrNull { (at, number) -> number != at }?.let { (at, number) -> "frame $number came where $at was due" }
 
 private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP, testBody = body)
 
