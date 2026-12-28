@@ -2,10 +2,13 @@
 
 package us.tractat.kuilt.core
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.fabric.LinkMemory
@@ -154,20 +157,77 @@ class HubMovesToTheLaterLinkTest {
         assertEquals(setOf(server), hub.peers.value)
     }
 
+    /** Two threads: one is about to register the older link again, and on the other a send finds that link dead. */
+    @Test
+    fun aSendThatFindsTheOlderLinkDeadAsItSpeaksKeepsItOut(): TestResult = test {
+        val hub = hub()
+        val older = Link()
+        val later = Link()
+        val failSend = stuckSend(hub, on = older)
+        hub.hears(on = later)
+        older.whenAsked = failSend
+        hub.hears(on = older)
+        hub.deregister(phone, older)
+        val here = hub.peers.value
+        if (phone in here) hub.sendTo(phone, byteArrayOf(1))
+        assertAll(
+            { assertEquals(setOf(server, phone), here) },
+            { assertEquals(1, later.sent) },
+        )
+    }
+
+    /** She has left by her later link. The older one, found dead while she was on that, still has a frame to read. */
+    @Test
+    fun aLinkFoundDeadAfterSheMovedOnDoesNotBringHerBack(): TestResult = test {
+        val hub = hub()
+        val older = Link()
+        val later = Link()
+        val failSend = stuckSend(hub, on = older)
+        hub.hears(on = later)
+        failSend()
+        hub.deregister(phone, later)
+        val left = hub.peers.value
+        hub.hears(on = older)
+        assertAll(
+            { assertEquals(setOf(server), left, "rig: she had left") },
+            { assertEquals(setOf(server), hub.peers.value) },
+        )
+    }
+
+    /** Registers [on] and leaves a send waiting on it. The answer makes that link dead, and the send fail, at once. */
+    private suspend fun TestScope.stuckSend(hub: RoomHubSeam, on: Link): () -> Unit {
+        val gate = CompletableDeferred<Unit>()
+        hub.hears(on = on)
+        on.gate = gate
+        val send = backgroundScope.async(UnconfinedTestDispatcher(testScheduler)) {
+            assertFailsWith<PeerNotConnected> { hub.sendTo(phone, byteArrayOf(1)) }
+        }
+        return {
+            on.lost = true
+            gate.complete(Unit)
+            check(send.isCompleted) { "rig: the send is still waiting" }
+        }
+    }
+
     private fun hub() = RoomHubSeam("table", server, RoomAuthorizer.AllowAll)
 
     private class Link : OutboundSender {
         var sent = 0
+        var gate: CompletableDeferred<Unit>? = null
+
+        /** Runs once, after the next answer about [lost] is settled and before the hub has it. */
         var whenAsked: () -> Unit = {}
         override var lost: Boolean = false
             get() {
+                val answer = field
                 val ask = whenAsked
                 whenAsked = {}
                 ask()
-                return field
+                return answer
             }
 
         override suspend fun send(payload: ByteArray) {
+            gate?.await()
             check(!lost) { "the link is dead" }
             sent++
         }
