@@ -143,14 +143,23 @@ Follow(v, t) ==      \* v learns of a later term
     /\ role' = [role EXCEPT ![v] = "F"]
     /\ votes' = [votes EXCEPT ![v] = {}]
 
+\* The vote that makes a majority also makes the leader, in one step.
+Wins(i, from) ==
+    /\ Quorum(from, CfgOf(log[i]))
+    /\ log' = IF TooOld(i) /\ Stand = "caretaker" /\ ~AddsNoOp THEN log
+              ELSE [log EXCEPT ![i] = Append(@, NoOp(term[i]))]
+
 Vote(i, v) ==
     /\ up[i] /\ role[i] = "C" /\ v # i /\ v \in VotersOf(CfgOf(log[i])) /\ v \notin votes[i]
     /\ CouldVote(i, v)
+    /\ LET from == votes[i] \cup {v}
+           won == Quorum(from, CfgOf(log[i]))
+       IN /\ role' = [role EXCEPT ![v] = "F", ![i] = IF won THEN "L" ELSE "C"]
+          /\ votes' = [votes EXCEPT ![v] = {}, ![i] = IF won THEN {} ELSE from]
+          /\ IF won THEN Wins(i, from) ELSE log' = log
     /\ term' = [term EXCEPT ![v] = term[i]]
-    /\ role' = [role EXCEPT ![v] = "F"]
-    /\ votes' = [votes EXCEPT ![v] = {}, ![i] = @ \cup {v}]
     /\ voted' = [voted EXCEPT ![v] = i]
-    /\ UNCHANGED <<log, base, snap, up, commit, tn, chosen, lost, budgets>>
+    /\ UNCHANGED <<base, snap, up, commit, tn, chosen, lost, budgets>>
 
 \* v has a later term than leader or candidate i, or refuses it a vote and takes its term
 Learns(i, v) ==
@@ -161,13 +170,6 @@ Deposed(l, v) ==
     /\ Leads(l) /\ up[v] /\ v \in Targets(l) /\ term[v] > term[l]
     /\ Follow(l, term[v]) /\ voted' = [voted EXCEPT ![l] = NoNode]
     /\ UNCHANGED <<log, base, snap, up, commit, tn, chosen, lost, budgets>>
-
-Win(i) ==
-    /\ up[i] /\ role[i] = "C" /\ Quorum(votes[i], CfgOf(log[i]))
-    /\ role' = [role EXCEPT ![i] = "L"] /\ votes' = [votes EXCEPT ![i] = {}]
-    /\ log' = IF TooOld(i) /\ Stand = "caretaker" /\ ~AddsNoOp THEN log
-              ELSE [log EXCEPT ![i] = Append(@, NoOp(term[i]))]
-    /\ UNCHANGED <<term, voted, base, snap, up, commit, tn, chosen, lost, budgets>>
 
 StopLeading(l) ==
     /\ Leads(l)
@@ -277,7 +279,7 @@ Restart(i) ==
 
 -----------------------------------------------------------------------------
 Quiet ==
-    \/ \E i \in Nodes : Timeout(i) \/ Win(i) \/ StopLeading(i) \/ TakeOver(i) \/ FinishChange(i) \/ CommitFrom(i, Up)
+    \/ \E i \in Nodes : Timeout(i) \/ StopLeading(i) \/ TakeOver(i) \/ FinishChange(i) \/ CommitFrom(i, Up)
     \/ \E i, j \in Nodes : Vote(i, j) \/ Learns(i, j) \/ Deposed(i, j) \/ Copy(i, j) \/ Hand(i, j)
 
 Next ==

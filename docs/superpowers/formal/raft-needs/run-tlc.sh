@@ -55,6 +55,11 @@ nodes="n1, n2, o1" old="o1" mid="" first= next= learners="" same="n1, n2"
 moves=2 crashes=2 flaps=0 losses=0 compacts=0 changes=0 terms=9
 case $2 in
     three) ;;
+    s11) moves=1 crashes=1 ;;
+    s21) moves=2 crashes=1 ;;
+    s12) moves=1 crashes=2 ;;
+    s03) moves=1 crashes=1 losses=1 ;;
+    f11) moves=1 crashes=0 flaps=1 ;;
     flaps) moves=1 crashes=1 flaps=2 losses=1 ;;
     twoOld) nodes="n1, o1, o2" old="o1, o2" same="n1" losses=1 ;;
     threeBuilds) nodes="n1, m1, o1" mid="m1" same="n1" ;;
