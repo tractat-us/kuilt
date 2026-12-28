@@ -114,7 +114,7 @@ class AdmitMessageGoldenVectorTest {
         GRANT_RENEWAL to AdmitMessage.GrantRenewal(statement),
     )
 
-    /** The messages with optional fields that no other test pins without them. */
+    /** A Welcome and a Proof without their optional fields, and a Welcome with the other return kind. */
     private suspend fun short(): Map<String, AdmitMessage> = mapOf(
         SHORT_WELCOME to AdmitMessage.Welcome(
             assignedPeerId = "peer-1",
