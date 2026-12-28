@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runCurrent
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
@@ -193,12 +194,14 @@ internal suspend fun TestScope.riggedTable(seatCount: Int): RiggedTable =
 /**
  * A table of [seatCount] seats with [seated] of them taken, host included, each by a [peer], as the
  * host returns. Under [ReturnPolicy.Quorum] with fewer seated, the latecomer loop is waiting to fill the rest.
+ * With no [livenessConfig] nobody evicts anybody.
  */
 internal suspend fun TestScope.riggedTable(
     seatCount: Int,
     seated: Int,
     returnAt: ReturnPolicy,
     maxSpectators: Int = 0,
+    livenessConfig: HeartbeatConfig? = fastLivenessConfig(),
     peer: TestScope.(Seam, Long) -> NodeId,
 ): RiggedTable {
     val loom = InMemoryLoom()
@@ -216,7 +219,7 @@ internal suspend fun TestScope.riggedTable(
         allowSpectators = maxSpectators > 0,
         maxSpectators = maxSpectators,
         raftConfig = fastRaftConfig(seed = 1L),
-        livenessConfig = fastLivenessConfig(),
+        livenessConfig = livenessConfig,
         clock = clock(),
         hostDeclarationTimeout = FRAME_TIME,
         placement = ConsensusPlacement.preBuilt(node),

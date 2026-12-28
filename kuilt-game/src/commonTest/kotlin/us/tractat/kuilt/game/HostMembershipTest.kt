@@ -13,12 +13,15 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.NodeId
+import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
+import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 /**
  * Unit tests for [HostMembership], the host's single membership writer (#3135).
@@ -80,6 +83,36 @@ class HostMembershipTest {
                     "changes must arrive one at a time, each built on the last",
                 )
             },
+        )
+    }
+
+    /**
+     * Whoever still holds a seat is not added to the gallery as well (#3684). The node has him seated
+     * and [HostMembership.voters] does not yet, so the refusal has to bring the snapshot up to date, or
+     * a loop that reads it would pick him again at once.
+     */
+    @Test
+    fun aSeatedVoterIsNotAdmittedAsASpectator() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val host = NodeId("host")
+        val seated = NodeId("seated")
+        val config = ClusterConfig(voters = setOf(host, seated))
+        val leader = GatedMembershipNode(config, FakeRaftNode(host, initialRole = RaftRole.Leader))
+        val leading = HostMembership(leader, host)
+        leader.gate.complete(Unit)
+        assertEquals(setOf(host), leading.voters.value, "rig: the snapshot is behind the node")
+
+        leading.admitSpectator(seated)
+
+        val follower = GatedMembershipNode(config, FakeRaftNode(host, initialRole = RaftRole.Follower))
+        follower.gate.complete(Unit)
+        val notLeading = HostMembership(follower, host)
+        assertFailsWith<NotLeaderException>("its config may be undone") { notLeading.admitSpectator(seated) }
+
+        assertAll(
+            { assertEquals(emptyList(), leader.requested.value, "no change was asked for") },
+            { assertEquals(emptySet(), leading.spectators.value, "he takes no place in the gallery") },
+            { assertEquals(setOf(host, seated), leading.voters.value, "and the snapshot shows his seat") },
+            { assertEquals(setOf(host), notLeading.voters.value, "but not while the host does not lead") },
         )
     }
 }
