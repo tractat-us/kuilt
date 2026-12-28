@@ -385,8 +385,9 @@ The greeting removes the first cause of the breaks. The other two need this:
   nothing to agree again.
 - **`ProtocolVersion` still steps with each wire change, as ruled.** A step no longer turns anybody away.
 
-This needs a design PR of its own, against [`session.md`](session.md), which also says what signs the
-range, so that nobody on the path can talk a room down. It ships in the same release as the greeting, since a host without it still refuses a newer number.
+The design is [the version range at admission](session.md#the-version-range-at-admission). It says what signs the
+range, what a room change may be from the floor on, and how a released build is tested against a newer one. It ships in the
+same release as the greeting, since a host without it still refuses a newer number.
 
 ### 6. The order
 
