@@ -139,6 +139,38 @@ class ProtocolVersionAdmissionTest {
         }
 
     /**
+     * The version alone gets a Hello refused (#2117). This frame carries a key and a nonce and no
+     * version key at all, so nothing else is missing: a decoder that filled the gap with the current
+     * version would have the host challenge this joiner. It is raw bytes, since this build's encoder
+     * would follow such a change and hide it.
+     */
+    @Test
+    fun `a frame with a key and a nonce but no version is refused`() =
+        runTest {
+            val loom = InMemoryLoom()
+            val host = factory(loom, backgroundScope).host(Pattern("HostA"), memberName = "HostA", admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
+            val frame = (
+                "619f6568656c6c6fbf6b646973706c61794e616d65634164616973657373696f6e496463732d31636b657978396469643a6b" +
+                    "65793a7a446e616557646d794b465a72686176384b6664667659366f4c6147677072564b594654366864726e454d34315169" +
+                    "357a6b6a6f696e65724e6f6e636550000102030405060708090a0b0c0d0e0fffff"
+                ).chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val hello = AdmitMessage.decode(frame) as AdmitMessage.Hello
+
+            val joiner = loom.join(InMemoryTag("Ada"))
+            joiner.broadcast(frame)
+            val reject = withTimeoutOrNull(5.seconds) { firstReject(joiner) }
+
+            assertAll(
+                { assertEquals(TEST_KEY_A, hello.key, "rig: the frame names a key") },
+                { assertEquals(AdmitMessage.Hello.JOINER_NONCE_SIZE, hello.joinerNonce?.size, "rig: and a nonce") },
+                { assertEquals(RejectCode.ProtocolMismatch, reject?.code, "refused for its missing version") },
+                { assertEquals(emptySet(), host.roster.value) },
+            )
+            joiner.close()
+            host.leave()
+        }
+
+    /**
      * A v2 joiner, sending the bytes a v2 build sends (a version of 2, no key, no nonce), is told
      * [RejectCode.ProtocolMismatch] (#3210). It is not dropped: the Hello still decodes, because the
      * key and nonce are optional on the wire, so the gate reads its version and answers. Were either
