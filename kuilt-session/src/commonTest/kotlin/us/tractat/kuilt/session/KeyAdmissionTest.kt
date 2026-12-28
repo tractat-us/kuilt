@@ -85,11 +85,10 @@ class KeyAdmissionTest {
         return seam to room
     }
 
-    private fun hello(name: String, key: DidKey, nonce: Byte, deviceId: String? = null, protocolVersion: Int = ProtocolVersion.CURRENT) = AdmitMessage.Hello(
+    private fun hello(name: String, key: DidKey, nonce: Byte, deviceId: String? = null) = AdmitMessage.Hello(
         displayName = name,
         sessionId = "session-$name",
         deviceId = deviceId,
-        protocolVersion = protocolVersion,
         key = key,
         joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { nonce },
     )
@@ -267,8 +266,8 @@ class KeyAdmissionTest {
                 when (val msg = AdmitMessage.decode(swatch.toByteArray())) {
                     is AdmitMessage.Hello -> {
                         val sender = swatch.sender ?: return@collect
-                        val stray = Challenge.signV2(
-                            fakeDeviceKey(203), null, "stray-room", null, coJoiner.selfId.value, sender.value,
+                        val stray = Challenge.signV3(
+                            fakeDeviceKey(203), null, "stray-room", null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, coJoiner.selfId.value, sender.value,
                             assertNotNull(msg.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 9 },
                         )
                         coJoiner.sendTo(sender, AdmitMessage.encode(AdmitMessage.Challenge(stray.wire)))
@@ -443,7 +442,7 @@ class KeyAdmissionTest {
         say(seam, bob, proof(challenge, joiner = bobKey, version = 1))
 
         assertAll(
-            { assertEquals(2, challenge.version, "rig: the host asked in version 2") },
+            { assertEquals(3, challenge.version, "rig: the host asked in version 3") },
             { assertEquals(listOf(RejectCode.BadProof), seam.rejectsTo(bob).map { it.code }, "a version-1 answer is refused") },
             { assertTrue(seam.rejectsTo(bob).singleOrNull()?.reason.orEmpty().contains("Undecodable"), "as undecodable") },
             { assertTrue(room.roster.value.isEmpty()) },
@@ -615,7 +614,7 @@ class KeyAdmissionTest {
 
     private suspend fun challengeFor(hello: AdmitMessage.Hello, host: DeviceKey, joinerNonce: ByteArray? = hello.joinerNonce) =
         AdmitMessage.Challenge(
-            Challenge.signV2(host, null, ROOM.value, null, hostId.value, bob.value, assertNotNull(joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 7 }).wire,
+            Challenge.signV3(host, null, ROOM.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, bob.value, assertNotNull(joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 7 }).wire,
         )
 
     private fun FakeSeam.proofsTo(peer: PeerId): List<AdmissionProof> =
@@ -685,8 +684,8 @@ class KeyAdmissionTest {
     fun joinerIgnoresAChallengeNamingAnotherJoiner() = runTest {
         val (seam, room, hello) = joinerRoom()
         val forCarol = AdmitMessage.Challenge(
-            Challenge.signV2(
-                fakeDeviceKey(204), null, ROOM.value, null, hostId.value, "carol",
+            Challenge.signV3(
+                fakeDeviceKey(204), null, ROOM.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, "carol",
                 assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 7 },
             ).wire,
         )

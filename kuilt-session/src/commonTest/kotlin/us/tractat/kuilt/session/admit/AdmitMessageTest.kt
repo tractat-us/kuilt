@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.identity.DidKey
+import us.tractat.kuilt.identity.VersionRange
 import us.tractat.kuilt.identity.PublishedRevocations
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -422,7 +423,7 @@ class AdmitMessageTest {
     fun `every new shape round-trips`() = runTest {
         val key = DidKey.parse(KEY_A)
         val shapes = listOf(
-            AdmitMessage.Hello("Ada", "s-1", deviceId = "d-1", protocolVersion = 3, key = key, joinerNonce = nonce(1)),
+            AdmitMessage.Hello("Ada", "s-1", deviceId = "d-1", versions = VersionRange(2, 3), key = key, joinerNonce = nonce(1)),
             AdmitMessage.Welcome("peer-1", "Ada", "s-1", key = key, deviceId = "d-1", roomId = "room-9"),
             AdmitMessage.Challenge(statement = byteArrayOf(1, 2, 3)),
             AdmitMessage.Proof(statement = byteArrayOf(4, 5)),
@@ -505,7 +506,7 @@ class AdmitMessageTest {
     @Test
     fun `byte fields compare by content`() = runTest {
         val key = DidKey.parse(KEY_A)
-        val hello = AdmitMessage.Hello("Ada", "s-1", protocolVersion = 3, key = key, joinerNonce = nonce(1))
+        val hello = AdmitMessage.Hello("Ada", "s-1", versions = VersionRange(2, 3), key = key, joinerNonce = nonce(1))
         val challenge = AdmitMessage.Challenge(byteArrayOf(1, 2, 3))
         val proof = AdmitMessage.Proof(byteArrayOf(4, 5), grants = listOf(byteArrayOf(6)))
         assertAll(
@@ -537,7 +538,7 @@ class AdmitMessageTest {
     fun `bytes travel as CBOR byte strings`() = runTest {
         val key = DidKey.parse(KEY_A)
         val helloWire = AdmitMessage.encode(
-            AdmitMessage.Hello("Ada", "s-1", protocolVersion = 3, key = key, joinerNonce = nonce(1)),
+            AdmitMessage.Hello("Ada", "s-1", versions = VersionRange(2, 3), key = key, joinerNonce = nonce(1)),
         )
         val proofWire = AdmitMessage.encode(AdmitMessage.Proof(byteArrayOf(4, 5), grants = listOf(byteArrayOf(6, 7, 8))))
         assertAll(
@@ -560,7 +561,7 @@ class AdmitMessageTest {
     @Test
     fun `a hello with a malformed key decodes to null`() = runTest {
         val frame = AdmitMessage.encode(
-            AdmitMessage.Hello("Ada", "s-1", protocolVersion = 3, key = DidKey.parse(KEY_A), joinerNonce = nonce(1)),
+            AdmitMessage.Hello("Ada", "s-1", versions = VersionRange(2, 3), key = DidKey.parse(KEY_A), joinerNonce = nonce(1)),
         )
         val at = frame.indexOf(KEY_A.encodeToByteArray())
         val malformed = frame.copyOf().also { it[at + "did:key:z".length] = 'X'.code.toByte() }

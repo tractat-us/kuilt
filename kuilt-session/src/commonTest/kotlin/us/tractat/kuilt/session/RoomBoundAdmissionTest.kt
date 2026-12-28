@@ -159,7 +159,7 @@ class RoomBoundAdmissionTest {
             val challenge = challengeFor(loom, targetRoom = "room-A")
 
             assertAll(
-                { assertEquals(2, challenge.version, "rig: a current Hello gets the version-2 challenge, which carries a target") },
+                { assertEquals(3, challenge.version, "rig: a current Hello gets the version-3 challenge, which carries a target") },
                 { assertEquals(null, challenge.targetRoom, "a host with no room key must not vouch for the room the Hello named") },
             )
             host.leave()
@@ -175,7 +175,7 @@ class RoomBoundAdmissionTest {
             val challenge = challengeFor(loom, targetRoom = "room-A")
 
             assertAll(
-                { assertEquals(2, challenge.version, "rig: a version-2 challenge") },
+                { assertEquals(3, challenge.version, "rig: a version-3 challenge") },
                 { assertEquals("room-A", challenge.targetRoom, "the host signs the target it checked against its own room") },
             )
             host.leave()

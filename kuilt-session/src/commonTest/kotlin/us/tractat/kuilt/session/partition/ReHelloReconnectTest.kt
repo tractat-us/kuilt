@@ -71,6 +71,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import us.tractat.kuilt.identity.HostMemberNotice.News
 import us.tractat.kuilt.identity.LiveAdmission
+import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.handAdmission
 import us.tractat.kuilt.session.handNotice
 
@@ -145,8 +146,8 @@ class ReHelloReconnectTest {
         /** Challenge [hello] under the host's peer id as [signer] for [room], and say whether the joiner answered it. */
         suspend fun answersChallenge(hello: AdmitMessage.Hello, signer: DeviceKey = hostDevice, room: RoomId = roomId): Boolean {
             val before = sentToHost().count { it is AdmitMessage.Proof }
-            val signed = Challenge.signV2(
-                signer, null, room.value, null, hostId.value, bob.value,
+            val signed = Challenge.signV3(
+                signer, null, room.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, bob.value,
                 assertNotNull(hello.joinerNonce), HOST_NONCE,
             )
             fromHost(AdmitMessage.Challenge(signed.wire))

@@ -20,7 +20,6 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.FakeSeam
@@ -87,7 +86,6 @@ class RealKeyAdmitTest {
         val hello = AdmitMessage.Hello(
             displayName = "Bob",
             sessionId = "session-bob",
-            protocolVersion = ProtocolVersion.CURRENT,
             key = bobKey.id,
             joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { 1 },
         )

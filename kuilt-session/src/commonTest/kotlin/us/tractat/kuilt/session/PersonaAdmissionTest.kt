@@ -51,6 +51,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
+import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
  * A joiner admitted as a persona (personas Task 5.2): it signs the persona into its version-2 proof,
@@ -69,15 +70,15 @@ class PersonaAdmissionTest {
     // ── The joiner's checks on the challenge ──────────────────────────────────
 
     /**
-     * F4: a joiner whose Hello named room A answers a version-2 challenge only when its signed target
+     * F4: a joiner whose Hello named room A answers a version-3 challenge only when its signed target
      * is A. The same challenge signed for room B draws no proof; the control, signed for A, draws one.
      */
     @Test
     fun joinerRefusesAChallengeForAnotherRoom() = runTest {
         val j = challengedJoiner(ActAs.Device, roomKey = "room-A")
-        j.challenge(version = 2, target = "room-B", nonce = 1)
+        j.challenge(version = 3, target = "room-B", nonce = 1)
         val forB = j.proofs()
-        j.challenge(version = 2, target = "room-A", nonce = 2)
+        j.challenge(version = 3, target = "room-A", nonce = 2)
         val forA = j.proofs()
         assertAll(
             { assertEquals(0, forB, "the challenge signed for another room drew no proof") },
@@ -89,17 +90,17 @@ class PersonaAdmissionTest {
     /**
      * A device joiner refuses a version-1 challenge, which signs no target (personas Task 10.1): an
      * attacker who rewrote its Hello's version downward could otherwise draw one, so F4 is now
-     * enforced for a device too. The control, a version-2 challenge echoing its target, is answered.
+     * enforced for a device too. The control, a version-3 challenge echoing its target, is answered.
      */
     @Test
     fun deviceJoinerRefusesAVersionOneChallenge() = runTest {
         val j = challengedJoiner(ActAs.Device, roomKey = "room-A")
         j.challenge(version = 1, target = null, nonce = 1)
         val toV1 = j.proofs()
-        j.challenge(version = 2, target = "room-A", nonce = 2)
+        j.challenge(version = 3, target = "room-A", nonce = 2)
         assertAll(
             { assertEquals(0, toV1, "the version-1 challenge drew no proof") },
-            { assertEquals(1, j.proofs(), "control: the version-2 challenge drew one") },
+            { assertEquals(1, j.proofs(), "control: the version-3 challenge drew one") },
             { assertEquals(2, AdmissionProof.decode(j.lastProof().statement)?.version, "control: a version-2 proof") },
         )
         j.room.leave()
@@ -107,7 +108,7 @@ class PersonaAdmissionTest {
 
     /**
      * A persona joiner never answers a version-1 challenge, which cannot carry its persona: the old
-     * host would admit its key alone. The control, a version-2 challenge, is answered as the persona.
+     * host would admit its key alone. The control, a version-3 challenge, is answered as the persona.
      */
     @Test
     fun personaJoinerRefusesAVersionOneChallenge() = runTest {
@@ -115,11 +116,11 @@ class PersonaAdmissionTest {
         val j = challengedJoiner(ActAs.Persona(stored, personas), roomKey = null, store = null)
         j.challenge(version = 1, target = null, nonce = 1)
         val toV1 = j.proofs()
-        j.challenge(version = 2, target = null, nonce = 2)
+        j.challenge(version = 3, target = null, nonce = 2)
         val proof = AdmissionProof.decode(j.lastProof().statement)
         assertAll(
             { assertEquals(0, toV1, "the version-1 challenge drew no proof") },
-            { assertEquals(1, j.proofs(), "control: the version-2 challenge drew one") },
+            { assertEquals(1, j.proofs(), "control: the version-3 challenge drew one") },
             { assertEquals(stored.id, proof?.joinerPersona, "control: signed as the persona") },
         )
         j.room.leave()
@@ -423,38 +424,44 @@ class PersonaAdmissionTest {
     // ── An older joiner, replayed ─────────────────────────────────────────────
 
     /**
-     * A device joiner of protocol 9, 10 or 16 is refused [RejectCode.ProtocolMismatch] before it is
-     * challenged (personas Task 10.1): each answers a version-1 challenge, which this build no longer
-     * signs or reads. So is one of protocol 17, which checks no roster entry (#4123). Its Hello is
-     * replayed byte for byte from a recording of the protocol-10 build, with the version byte
-     * changed. The control is the same recording declaring 22, which is challenged with version 2.
+     * A device joiner of a build before the version range (#4572) is refused [RejectCode.ProtocolMismatch]
+     * before it is challenged, whatever number it says: its Hello has that one number, and it could not read
+     * the challenge. Its Hello is replayed byte for byte from a recording of the protocol-10 build, with the
+     * version changed. The control is the same recording saying this build's number and, last, `oldestVersion`.
      *
      * The recording is [RECORDED_HELLO]: the joiner's first frame of `ActAsDeviceWireTest`'s capture
      * as it stood at protocol 10 (a `..` is a byte drawn from the random source).
      */
     @Test
     fun anOlderDeviceJoinerIsRefused() = runTest {
-        suspend fun replayed(version: String): AdmitMessage {
+        suspend fun replayed(newest: Int, oldest: Int? = null): AdmitMessage {
             val loom = InMemoryLoom()
             val host = SeamHostRoomFactory(loom, backgroundScope, clock, fakeKeyStore(40), actAs = { ActAs.Device })
                 .host(Pattern("wire"), memberName = "Alice", roomId = RoomId("room-wire"), admission = open)
             val raw = loom.join(InMemoryTag("wire"))
-            val hello = RECORDED_HELLO.replace("56657273696f6e0a", "56657273696f6e$version").replace("..", "00")
+            val range = oldest?.let { "6d" + "oldestVersion".encodeToByteArray().toHexString() + cborInt(it) }.orEmpty()
+            val hello = RECORDED_HELLO
+                .replace("56657273696f6e0a", "56657273696f6e" + cborInt(newest))
+                .replace("..", "00")
+                .removeSuffix("ffff") + range + "ffff"
             raw.broadcast(hello.hexToByteArray())
             val answer = raw.incoming.first { AdmitMessage.decode(it.toByteArray()).let { m -> m is AdmitMessage.Challenge || m is AdmitMessage.Reject } }
             raw.close()
             host.leave()
             return assertNotNull(AdmitMessage.decode(answer.toByteArray()))
         }
-        val older = listOf("09", "0a", "10", "11", "12", "13", "14", "15").associateWith { replayed(it) }
-        val current = replayed("16")
+        val older = (listOf(9, 10) + (16..ProtocolVersion.CURRENT)).associateWith { replayed(it) }
+        val current = replayed(ProtocolVersion.CURRENT, oldest = ProtocolVersion.CURRENT)
         assertAll(
             *older.map { (version, answer) ->
-                { assertEquals(RejectCode.ProtocolMismatch, (answer as? AdmitMessage.Reject)?.code, "0x$version: refused, not challenged") }
+                { assertEquals(RejectCode.ProtocolMismatch, (answer as? AdmitMessage.Reject)?.code, "$version alone: refused, not challenged") }
             }.toTypedArray(),
-            { assertEquals(2, (current as? AdmitMessage.Challenge)?.let { Challenge.decode(it.statement) }?.version, "control: 22 is challenged with version 2") },
+            { assertEquals(3, (current as? AdmitMessage.Challenge)?.let { Challenge.decode(it.statement) }?.version, "control: a range is challenged with version 3") },
         )
     }
+
+    /** [n], 0 to 255, as CBOR writes it. */
+    private fun cborInt(n: Int): String = if (n < 24) n.toByte().toHexString() else "18" + n.toByte().toHexString()
 
     // ── Rigs ──────────────────────────────────────────────────────────────────
 
@@ -528,7 +535,7 @@ class PersonaAdmissionTest {
     private suspend fun RawHost.knockAsPersona(from: PeerId, device: DeviceKey, claimed: PersonaId?, statements: List<ByteArray>, nonce: Byte) {
         say(from, hello(from.value, device.id, nonce))
         val challenge = assertNotNull(challengesTo(from).lastOrNull(), "rig: ${from.value}'s Hello drew a challenge")
-        assertEquals(2, challenge.version, "rig: a v11 Hello is challenged with version 2")
+        assertEquals(3, challenge.version, "rig: a v11 Hello is challenged with version 3")
         val proof = AdmissionProof.signV2(
             device, claimed, challenge.roomId, challenge.hostKey, challenge.hostPersona, KEY_SEAT_HOST.value, from.value, null, challenge.hostNonce,
         )
@@ -545,7 +552,7 @@ class PersonaAdmissionTest {
             val statement = if (version == 1) {
                 legacyV1Challenge(TEST_DEVICE_B, "", KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
             } else {
-                Challenge.signV2(TEST_DEVICE_B, null, "", target?.let { checkNotNull(EchoedTarget.ofOrNull(it)) }, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce).wire
+                Challenge.signV3(TEST_DEVICE_B, null, "", target?.let { checkNotNull(EchoedTarget.ofOrNull(it)) }, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce).wire
             }
             board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Challenge(statement))
             test.testScheduler.runCurrent()

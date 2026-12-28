@@ -548,7 +548,7 @@ class PersonaCacheRoomTest {
 
     /** [from] answers [challenge] with a version-2 proof signed by [device] claiming [claimed], showing [statements]. */
     private suspend fun RawHost.prove(from: PeerId, device: DeviceKey, claimed: PersonaId, statements: List<ByteArray>, challenge: Challenge, grants: List<Grant> = emptyList()) {
-        assertEquals(2, challenge.version, "rig: a current Hello is challenged with version 2")
+        assertEquals(3, challenge.version, "rig: a current Hello is challenged with version 3")
         val proof = AdmissionProof.signV2(
             device, claimed, challenge.roomId, challenge.hostKey, challenge.hostPersona, KEY_SEAT_HOST.value, from.value, null, challenge.hostNonce,
         )

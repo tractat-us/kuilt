@@ -53,6 +53,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Instant
 import us.tractat.kuilt.identity.HostWelcomeV3
+import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.StatementCheck
 
 /**
@@ -264,7 +265,7 @@ class PersonaHostTest {
     // ── What the joiner accepts ───────────────────────────────────────────────
 
     /**
-     * F3: after a version-2 challenge, a joiner refuses a direct `Welcome` the challenge key did not
+     * F3: after a version-3 challenge, a joiner refuses a direct `Welcome` the challenge key did not
      * sign: one with no signature (today's Welcome), one signed by another key, and one whose signature
      * was tampered with. The control is signed by the challenge key. A version-1 exchange, whose
      * unsigned Welcome a device joiner took until protocol 17, admits nobody: its challenge goes
@@ -282,7 +283,7 @@ class PersonaHostTest {
         val honest = handHost().apply { val c = challenge(host); welcome(c, signed = sign(host, c)) }
         val versionOne = handHost().apply { versionOneExchange(host) }
         assertAll(
-            { assertEquals(false, unsigned.admitted(), "an unsigned Welcome after a version-2 challenge admits nobody") },
+            { assertEquals(false, unsigned.admitted(), "an unsigned Welcome after a version-3 challenge admits nobody") },
             { assertEquals(false, otherKey.admitted(), "nor one signed by another key") },
             { assertEquals(false, tampered.admitted(), "nor one whose signature was tampered with") },
             { assertEquals(true, honest.admitted(), "control: signed by the challenge key, it admits") },
@@ -405,7 +406,7 @@ class PersonaHostTest {
         val nonce = ByteArray(Challenge.NONCE_SIZE) { 3 }
         val other = ByteArray(Challenge.NONCE_SIZE) { 9 }
         val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
-        val challenge = Challenge.signV2(TEST_DEVICE_B, null, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, nonce, hostNonce)
+        val challenge = Challenge.signV3(TEST_DEVICE_B, null, KEY_SEAT_ROOM.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, KEY_SEAT_HOST.value, bob.value, nonce, hostNonce)
         suspend fun signedOver(joinerNonce: ByteArray) = signedV3(TEST_DEVICE_B, KEY_SEAT_ROOM.value, joiner, null, null, joinerNonce, hostNonce).wire
         suspend fun verdict(answers: ByteArray, signed: ByteArray) =
             KeyAdmission.checkWelcome(AdmitMessage.Welcome(bob.value, "Bob", "s", joiner, roomId = KEY_SEAT_ROOM.value, answers = answers, hostWelcome = signed), challenge, joiner, null, scheme)
@@ -432,7 +433,7 @@ class PersonaHostTest {
         val joiner = fakeKeyStore(41).deviceKey().id
         val joinerNonce = ByteArray(Challenge.NONCE_SIZE) { 3 }
         val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
-        val challenge = Challenge.signV2(stored.key, stored.id, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
+        val challenge = Challenge.signV3(stored.key, stored.id, KEY_SEAT_ROOM.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
         val sound = signedV3(stored.key, KEY_SEAT_ROOM.value, joiner, stored.id, null, joinerNonce, hostNonce).wire
         val tampered = sound.copyOf().also { it[it.lastIndex] = (it[it.lastIndex] + 1).toByte() }
         val oversized = listOf(ByteArray(KeyAdmission.MAX_PERSONA_PROOF_BYTES + 1))
@@ -611,7 +612,7 @@ class PersonaHostTest {
         suspend fun challenge(host: DeviceKey, hostPersona: PersonaId? = null): Challenge {
             val joinerNonce = checkNotNull(hello.joinerNonce)
             val hostNonce = ByteArray(Challenge.NONCE_SIZE) { 7 }
-            val statement = Challenge.signV2(host, hostPersona, KEY_SEAT_ROOM.value, null, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
+            val statement = Challenge.signV3(host, hostPersona, KEY_SEAT_ROOM.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, KEY_SEAT_HOST.value, bob.value, joinerNonce, hostNonce)
             board.inject(KEY_SEAT_HOST, bob, AdmitMessage.Challenge(statement.wire))
             test.testScheduler.runCurrent()
             assertEquals(1, proofs(), "rig: the joiner answered the challenge")

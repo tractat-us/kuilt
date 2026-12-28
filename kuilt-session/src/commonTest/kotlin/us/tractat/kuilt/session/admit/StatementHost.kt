@@ -76,7 +76,7 @@ internal class StatementHost(run: Int = 1, key: Int = 1, private val roomId: Str
     /** The answer to the `Hello` that carried [nonce], seating the watcher as [own]. */
     suspend fun welcome(nonce: ByteArray, own: Long, admitted: Long, vararg live: LiveAdmission): CheckedWelcome {
         val hostNonce = hello(99)
-        val challenge = Challenge.signV2(key, null, roomId, null, "host", WATCHER, nonce, hostNonce)
+        val challenge = Challenge.signV3(key, null, roomId, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, "host", WATCHER, nonce, hostNonce)
         val welcome = HostWelcomeV3.sign(
             host = key,
             roomId = roomId,

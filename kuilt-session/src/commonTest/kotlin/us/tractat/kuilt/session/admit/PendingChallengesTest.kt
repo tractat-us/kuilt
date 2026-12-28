@@ -30,6 +30,7 @@ class PendingChallengesTest {
         Hello(displayName = name, sessionId = "session-$name", key = TEST_KEY_A, joinerNonce = ByteArray(Hello.JOINER_NONCE_SIZE)),
         TEST_KEY_A,
         ByteArray(Hello.JOINER_NONCE_SIZE),
+        ProtocolVersion.SUPPORTED,
     )
 
     @Test

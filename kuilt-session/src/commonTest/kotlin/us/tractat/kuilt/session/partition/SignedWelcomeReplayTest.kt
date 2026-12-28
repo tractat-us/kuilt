@@ -36,6 +36,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.signedBy
 
 /**
@@ -78,8 +79,8 @@ class SignedWelcomeReplayTest {
         /** Challenge [hello] with version 2 under [hostNonce], as the host would; the joiner answers it. */
         suspend fun challenge(hello: AdmitMessage.Hello, hostNonce: Byte): Challenge {
             val before = proofs()
-            val signed = Challenge.signV2(
-                hostDevice, null, roomId.value, null, hostId.value, bob.value,
+            val signed = Challenge.signV3(
+                hostDevice, null, roomId.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, bob.value,
                 assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { hostNonce },
             )
             fromHost(AdmitMessage.Challenge(signed.wire))

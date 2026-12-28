@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 
 /**
  * Protocol-version negotiation in the admit handshake (#1569). A host compares a joiner's
- * declared [AdmitMessage.Hello.protocolVersion] against its supported range ([ProtocolVersion])
+ * declared range, [AdmitMessage.Hello.versions], against its own ([ProtocolVersion.SUPPORTED])
  * and, on a mismatch, rejects at admit time with [RejectCode.ProtocolMismatch] — terminal, so the
  * joiner surfaces it through [AdmissionFailure.Rejected] and stops rather than retrying a version
  * it can never speak.
@@ -66,7 +66,8 @@ class ProtocolVersionAdmissionTest {
                     AdmitMessage.Hello(
                         displayName = "Bob",
                         sessionId = "session-bob",
-                        protocolVersion = ProtocolVersion.MAX_SUPPORTED + 999,
+                        protocolVersion = ProtocolVersion.CURRENT + 999,
+                        oldestVersion = ProtocolVersion.CURRENT + 999,
                     ),
                 ),
             )
@@ -247,7 +248,7 @@ class ProtocolVersionAdmissionTest {
 
     /**
      * A joiner written by hand, whose author names no version, is admitted (#2117): the constructor
-     * for a Hello to send stamps [ProtocolVersion.CURRENT]. A host that refused it would leave the
+     * for a Hello to send states [ProtocolVersion.SUPPORTED]. A host that refused it would leave the
      * roster empty and the wait below would time out.
      */
     @Test
@@ -275,7 +276,7 @@ class ProtocolVersionAdmissionTest {
 
     /**
      * The happy path: a joiner on the current protocol version — the normal `join()` path, which now
-     * stamps [ProtocolVersion.CURRENT] into its `Hello` — completes the handshake normally.
+     * states [ProtocolVersion.SUPPORTED] in its `Hello` — completes the handshake normally.
      */
     @Test
     fun `joiner on the current protocol version is admitted`() =

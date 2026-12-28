@@ -22,7 +22,6 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.GrantTerms
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.RejectCode
 import us.tractat.kuilt.session.admit.ReturnKind
 import us.tractat.kuilt.session.partition.ResumeResult
@@ -369,7 +368,6 @@ class ProvenRestoreTest {
             message = AdmitMessage.Hello(
                 displayName = "Eve",
                 sessionId = "session-eve",
-                protocolVersion = ProtocolVersion.CURRENT,
                 key = eveKey.id,
                 joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { 9 },
             ),

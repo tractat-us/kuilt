@@ -131,7 +131,7 @@ class WelcomeV3Test {
     @Test
     fun aV12JoinerIsRefused() = runTest {
         val host = rawHost(joiners = setOf(bob, dave))
-        host.say(bob, host.hello(bob.value, TEST_DEVICE_A.id, 1).copy(protocolVersion = 12))
+        host.say(bob, host.hello(bob.value, TEST_DEVICE_A.id, 1).copy(protocolVersion = 12, oldestVersion = 12))
         val current = admitted(host, dave, nonce = 2)
         host.room.leave()
         assertAll(

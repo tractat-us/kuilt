@@ -42,6 +42,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
  * The joiner's refusal loop must **say so while it is happening**.
@@ -86,8 +87,8 @@ class ResumeRefusalReportingTest {
         }
 
         suspend fun challenge(hello: AdmitMessage.Hello) {
-            val signed = Challenge.signV2(
-                fakeDeviceKey(0), null, roomId.value, null, hostId.value, joinerId.value,
+            val signed = Challenge.signV3(
+                fakeDeviceKey(0), null, roomId.value, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, hostId.value, joinerId.value,
                 assertNotNull(hello.joinerNonce), ByteArray(Challenge.NONCE_SIZE) { 3 },
             )
             fromHost(AdmitMessage.Challenge(signed.wire))

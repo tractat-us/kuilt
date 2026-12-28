@@ -36,7 +36,6 @@ import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.partition.DefaultJoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerReconnectController
 import us.tractat.kuilt.session.partition.ProvenResume
@@ -305,7 +304,6 @@ internal class RawHost(
         displayName = name,
         sessionId = "session-$name-$nonce",
         deviceId = deviceId,
-        protocolVersion = ProtocolVersion.CURRENT,
         key = key,
         joinerNonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { nonce },
     )

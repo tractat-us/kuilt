@@ -70,7 +70,6 @@ class HelloNonceWireCodecTest : WireCodecConformanceSuite() {
             AdmitMessage.Hello(
                 displayName = DISPLAY_NAME,
                 sessionId = SESSION_ID,
-                protocolVersion = ProtocolVersion.CURRENT,
                 key = DidKey.parse(KEY),
                 joinerNonce = ByteArray(width),
             ),
@@ -97,6 +96,7 @@ class HelloNonceWireCodecTest : WireCodecConformanceSuite() {
                 protocolVersion = ProtocolVersion.CURRENT,
                 key = KEY,
                 joinerNonce = ByteArray(width),
+                oldestVersion = ProtocolVersion.MIN_SUPPORTED,
             ),
         )
         return byteArrayOf(AdmitMessage.PREFIX_BYTE) + body
@@ -136,6 +136,7 @@ private sealed interface UnconstrainedAdmitMessage {
         val protocolVersion: Int? = null,
         val key: String? = null,
         val joinerNonce: ByteArray? = null,
+        val oldestVersion: Int? = null,
     ) : UnconstrainedAdmitMessage {
         override fun equals(other: Any?): Boolean = other is Hello && joinerNonce.contentEquals(other.joinerNonce)
         override fun hashCode(): Int = joinerNonce.contentHashCode()

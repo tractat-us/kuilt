@@ -33,6 +33,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.session.admit.ProtocolVersion
 
 /**
  * A joiner's room loses no frame when its link heals in place and it says Hello again (#4334).
@@ -175,8 +176,8 @@ class ResumeReaderTest {
         runCurrent()
         val hello = rig.fake.broadcasts.mapNotNull { AdmitMessage.decode(it) as? AdmitMessage.Hello }.single()
         val nonce = ByteArray(Challenge.NONCE_SIZE) { 3 }
-        val challenge = Challenge.signV2(
-            fakeDeviceKey(0), null, ROOM, null, HOST.value, JOINER.value, assertNotNull(hello.joinerNonce), nonce,
+        val challenge = Challenge.signV3(
+            fakeDeviceKey(0), null, ROOM, null, ProtocolVersion.SUPPORTED, ProtocolVersion.SUPPORTED, HOST.value, JOINER.value, assertNotNull(hello.joinerNonce), nonce,
         )
         rig.fromHost(AdmitMessage.encode(AdmitMessage.Challenge(challenge.wire)))
         rig.fromHost(
