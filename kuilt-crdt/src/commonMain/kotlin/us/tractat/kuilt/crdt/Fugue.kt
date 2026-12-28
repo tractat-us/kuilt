@@ -84,6 +84,10 @@ public sealed interface FugueOp<out V> {
      * - [side] = [FugueSide.Right]: right child of [parent] (inserted into
      *   [parent]'s open right slot). [rightOrigin] records the next element in
      *   the traversal at insert time, used to sort right siblings.
+     *
+     * [parent] is always lower than [id], which was made once [parent] had been seen (#4722).
+     *
+     * @throws IllegalArgumentException if [parent] is not lower than [id].
      */
     @Serializable
     public data class Insert<V>(
@@ -93,7 +97,11 @@ public sealed interface FugueOp<out V> {
         public val side: FugueSide,
         /** Non-null only when [side] == [FugueSide.Right]. */
         public val rightOrigin: FugueId?,
-    ) : FugueOp<V>
+    ) : FugueOp<V> {
+        init {
+            requireOlder(id, parent)
+        }
+    }
 
     /**
      * Tombstone the element with [id].
@@ -119,6 +127,11 @@ public sealed interface FugueOp<out V> {
      *
      * [id] is the sentinel [FugueId.HEAD] — a [Compact] carries no element id of its own
      * but must satisfy the [FugueOp] contract.
+     *
+     * Every parent is lower than the id it is recorded for, as in the [Insert] it came from. So
+     * following them always ends: two that named each other would hang [Fugue.toList] (#4722).
+     *
+     * @throws IllegalArgumentException if a parent is not lower than its id.
      */
     @Serializable
     public data class Compact(
@@ -134,6 +147,10 @@ public sealed interface FugueOp<out V> {
         public val positions: Map<FugueId, FugueId>,
     ) : FugueOp<Nothing> {
         override val id: FugueId get() = FugueId.HEAD
+
+        init {
+            positions.forEach { (id, parent) -> requireOlder(id, parent) }
+        }
     }
 }
 
