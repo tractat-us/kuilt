@@ -283,10 +283,14 @@ first learns what `NwSeam` does better, in parts 1 and 2.
 **When a replaced link is cut.** A mesh cuts it 2 s after the swap, whatever it is doing, and so cuts slow links in the middle of a frame.
 The new rule is nw's, told by `PACED`'s reports:
 
-1. While something of ours on it is unreported, or the far end is inside a frame, the link has its own 10 s stall clock.
+1. While a frame of ours on it is unreported, or the far end is inside a frame, the link has its own 10 s stall clock. It also stays while our
+   app has still to read what arrived there, since the far end may have no room for the rest.
 2. After that it has 2 s for the far end's goodbye. Whole frames do not extend this: they say that the far end has not heard of
    the swap, and the close is what tells it.
 3. After 30 s in all it is cut.
+
+**Our own goodbye does not count in step 1.** A cut loses nothing with it, since the end of the link says the same. If it counted, a dead link
+would hold back its peer's new one for 10 s and not 2 s. That was found while building it.
 
 **Both goodbyes do not end the wait.** Such a link stays until what we wrote on it is reported, within the same 10 s and 30 s. A mesh closes it at
 once today, and a transport whose close drops what is on its way then loses whole frames.

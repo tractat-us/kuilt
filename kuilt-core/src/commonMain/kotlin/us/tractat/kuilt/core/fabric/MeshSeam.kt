@@ -220,17 +220,12 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds) {
  *   built from the surviving links — one rejected joiner never fails construction nor cancels the
  *   concurrent sibling greetings. A rejected link is never published, so it can never contend in
  *   dedup, join [Seam.peers], or land in the [attestedPrincipals] roster.
- * @param drainBound how long a deduplicated loser is drained before the seam gives up on the
- *   remote's goodbye and disposes of the link anyway (#2474). A **zombie-link backstop**, never the
- *   mechanism: the healthy path terminates in-band on the goodbye, milliseconds after the swap, with
- *   no timer involved. Production default [DEFAULT_MESH_DRAIN_BOUND]; tests inject a small value and
- *   drive it with `advanceTimeBy`. Runs on [dispatcher], so it advances under virtual time.
- * @param orderingHoldCapacity how many live-link frames a peer's receiver ordering hold buffers
- *   before it releases early and accepts the reorder (#2474). Bounded, never unbounded;
- *   backpressuring instead would stall staging on a release only the drained link can perform.
- *   Production default [DEFAULT_MESH_ORDERING_HOLD_CAPACITY].
+ * @param drainBound how long a link that another has replaced waits for the far end's goodbye, once nothing is under way
+ *   on it. See [DEFAULT_MESH_DRAIN_BOUND].
+ * @param orderingHoldCapacity how many frames of a peer's newer link are held while the app has still to read what arrived
+ *   on an older one. See [DEFAULT_MESH_ORDERING_HOLD_CAPACITY].
  * @param onDisplacement raised when a displaced link finishes draining, and when a peer's ordering
- *   hold overflows. `kuilt-core` is logger-free, so this is how those surface to a consumer's own
+ *   hold is full. `kuilt-core` is logger-free, so this is how those surface to a consumer's own
  *   logger. Best-effort and non-suspending; defaults to a silent absorb. See [MeshDisplacement].
  */
 @Deprecated(
@@ -349,22 +344,19 @@ public suspend fun hubMesh(
 )
 
 /**
- * How long a deduplicated loser is drained before the seam gives up on the remote's goodbye (#2474).
+ * How long a link that another has replaced waits for the far end's goodbye: 2 seconds.
  *
- * A **zombie-link backstop**, not the mechanism: a healthy drain terminates in-band on the goodbye,
- * milliseconds after the swap, with no timer involved. Two seconds because the drain holds two things
- * open while it runs — a connection, and the peer's receiver ordering hold — and frame-scale transport
- * hiccups are milliseconds, so this never truncates a real drain.
+ * It starts once nothing is under way there: the far end has read all that was sent to it and is not in the middle of a frame,
+ * and the app here has read what arrived. So a slow link is not cut in the middle of a frame, for 30 seconds at most
+ * (#4572). A goodbye mostly comes at once, and this is for a link that is dead.
  */
 public val DEFAULT_MESH_DRAIN_BOUND: Duration = 2.seconds
 
 /**
- * Default depth of a peer's receiver ordering hold (#2474): how far the live link may run ahead of a
- * drained link's tail before the seam gives up on ordering the two and releases early.
+ * How many frames of a peer's newer link are held while the app has still to read what arrived on an older one: 256.
  *
- * The same shape as [DeliveryPolicy.DEFAULT_CAPACITY] because it absorbs the same kind of transient.
- * Bounded, never unbounded — see [MeshDisplacement.OrderingHoldOverflowed] for why backpressuring at
- * the bound is the one option not available.
+ * When that many wait, the newer link's far end has to wait too, and the order stays. So that it is not taken for a stall, one more
+ * frame is held every so often while the app goes on. `docs/architecture/nw-send.md` has the figures (#4572).
  */
 public const val DEFAULT_MESH_ORDERING_HOLD_CAPACITY: Int = DeliveryPolicy.DEFAULT_CAPACITY
 
@@ -802,6 +794,7 @@ private class MeshSeam(
             peer, orderingHoldCapacity, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope,
             onFull = { held -> onDisplacement(MeshDisplacement.OrderingHoldOverflowed(peer, held, orderingHoldCapacity)) },
             onRefused = { link -> letGo(link, loss = null) },
+            onEmpty = { lock.withLock { if (arrivals[peer]?.isEmpty == true) arrivals.remove(peer) } },
         )
     }
 
@@ -939,10 +932,7 @@ private class MeshSeam(
             letGo(link, loss)
             endDrain(link, if (link.farGoodbye.isCompleted) MeshDisplacement.Outcome.Goodbye else MeshDisplacement.Outcome.LinkLoss)
             peer.leave(link)
-            val drained = lock.withLock {
-                if (peer.isEmpty && arrivals[link.remoteId] === peer) arrivals.remove(link.remoteId)
-                draining.remove(link)
-            }
+            val drained = lock.withLock { draining.remove(link) }
             drained?.outcome?.let { onDisplacement(MeshDisplacement.Drained(link.remoteId, drained.arm, it, drained.frames)) }
         }
     }

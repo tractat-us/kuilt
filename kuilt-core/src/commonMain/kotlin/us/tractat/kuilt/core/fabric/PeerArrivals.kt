@@ -39,6 +39,7 @@ import kotlin.time.Duration
  * @param onFull called when the hold fills up, with the number of frames in it, and not again until it has been empty. Must not
  *   suspend or throw.
  * @param onRefused the app's own [us.tractat.kuilt.core.DeliveryPolicy] refused a held frame of this link.
+ * @param onEmpty every link has left. One may have joined again by the time this is called.
  */
 internal class PeerArrivals<L : Any>(
     private val peer: PeerId,
@@ -48,6 +49,7 @@ internal class PeerArrivals<L : Any>(
     private val scope: CoroutineScope,
     private val onFull: (held: Int) -> Unit = {},
     private val onRefused: (link: L) -> Unit = {},
+    private val onEmpty: () -> Unit = {},
 ) {
     private class Place<L>(val link: L) {
         val held = ArrayDeque<ByteArray>()
@@ -95,6 +97,7 @@ internal class PeerArrivals<L : Any>(
             line.firstOrNull { it.link == link }?.read = true
             advance()
         }
+        if (isEmpty) onEmpty()
     }
 
     /** The next frame of [link]. Returns once the app or the hold has it. */
@@ -107,7 +110,7 @@ internal class PeerArrivals<L : Any>(
                 when {
                     // Only a far end that writes on after its goodbye.
                     place == null || place.read -> true
-                    place === line.first() && !emptying -> true
+                    place === line[0] && !emptying -> true
                     held < capacity || extra -> {
                         place.held.addLast(frame)
                         held++
@@ -149,7 +152,7 @@ internal class PeerArrivals<L : Any>(
 
     /** Let whoever is first now have the app. MUST be called with [lock] held. */
     private fun advance() {
-        while (!emptying && line.isNotEmpty() && line.first().let { it.read && it.held.isEmpty() }) line.removeAt(0)
+        while (!emptying && line.isNotEmpty() && line[0].let { it.read && it.held.isEmpty() }) line.removeAt(0)
         if (!emptying && line.firstOrNull()?.held?.isNotEmpty() == true) {
             emptying = true
             scope.launch { empty() }
@@ -160,19 +163,25 @@ internal class PeerArrivals<L : Any>(
     /** Give the app what the first link held, one frame at a time, until there is none. */
     private suspend fun empty() {
         while (true) {
-            val (link, frame) = lock.withLock {
-                val first = line.first()
+            val next = lock.withLock {
+                val first = line[0]
                 val frame = first.held.removeFirstOrNull()
                 if (frame == null) {
                     emptying = false
                     advance()
-                    return
+                    null
+                } else {
+                    held--
+                    if (held == 0) full = false
+                    changes.update { it + 1 }
+                    first.link to frame
                 }
-                held--
-                if (held == 0) full = false
-                changes.update { it + 1 }
-                first.link to frame
             }
+            if (next == null) {
+                if (isEmpty) onEmpty()
+                return
+            }
+            val (link, frame) = next
             try {
                 inbox.deliver(peer, frame)
             } catch (_: Exception) {
@@ -185,7 +194,7 @@ internal class PeerArrivals<L : Any>(
     }
 
     private fun drop(link: L) {
-        val place = line.first { it.link == link }
+        val place = line.firstOrNull { it.link == link } ?: return
         held -= place.held.size
         if (held == 0) full = false
         place.held.clear()

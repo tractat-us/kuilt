@@ -8,9 +8,7 @@ import us.tractat.kuilt.core.PeerId
  * `kuilt-core` is logger-free by contract, so a mesh takes an `onDisplacement` callback the way
  * [CompositeLoom] takes `onPlyFailure`: the seam raises the event, the consumer records it. Both
  * cases below are *conditions*, not faults — the mesh keeps working through either — but each is
- * the only externally visible trace of a decision that moved a peer's frames between links, and
- * [OrderingHoldOverflowed] in particular records a moment at which [us.tractat.kuilt.core.Seam.incoming]'s
- * send-order promise was deliberately traded for liveness (#2474).
+ * the only externally visible trace of a decision that moved a peer's frames between links.
  *
  * Every field is an identity or a state, never a size alone: a count says *that* something happened,
  * the identities say *what*.
@@ -40,12 +38,12 @@ public sealed interface MeshDisplacement {
         /** The link died under the drain — closed, errored, or refused the goodbye. */
         LinkLoss,
 
-        /** The drain bound expired with no goodbye and no close: a zombie link, backstopped. */
+        /** No goodbye came in time, so the link was cut. */
         Bound,
     }
 
     /**
-     * A displaced link finished draining and was disposed of.
+     * A displaced link finished draining and was disposed of, and the app has had all that arrived on it.
      *
      * [framesDrained] is what the drain actually *saved*: frames the remote delivered on that link
      * after this seam had already moved the peer off it, which the pre-#2474 abrupt close destroyed.
@@ -59,13 +57,12 @@ public sealed interface MeshDisplacement {
     ) : MeshDisplacement
 
     /**
-     * The receiver ordering hold for [peer] hit [capacity] and released early, **delivering out of
-     * send order** for that peer rather than backpressuring.
+     * The hold for [peer] is full: [buffered] frames of its newer link wait until the app has read what arrived on an
+     * older one. **The order stays, and nothing is lost.** The peer has to wait before it can send much more, so its
+     * sends get slow. It mostly means that the app reads slowly.
      *
-     * Backpressure is the one option not available at the bound: the hold is applied while staging a
-     * frame for delivery, and suspending there would stall every link's staging on a release that
-     * only the drained link's own goodbye can perform. So the reorder is accepted and reported,
-     * loudly and boundedly, in preference to a silent wedge.
+     * It is told once, and not again until the hold has been empty. Before #4572 a full hold let its frames go early and
+     * out of order.
      */
     public data class OrderingHoldOverflowed(
         override val peer: PeerId,
