@@ -242,31 +242,52 @@ first learns what `NwSeam` does better, in parts 1 and 2.
 **What a person sees change:**
 
 - **A slow phone stays.** It says how much it has read, so it is no longer cut for being slow (#4546).
-- **A phone that wakes is back at once.** Today the others refuse it for 10 s or more, and longer each time.
-- **A phone that is asleep is not listed.** A peer joins `peers` once it has answered. Today its greeting is enough.
+- **A phone that wakes waits out no refusal.** Today the others refuse it for at least 10 s after they let it go. That now
+  starts only when a phone stalls twice within two minutes.
+- **A phone joins `peers` once it has answered.** Today its greeting is enough, whether or not it has read ours.
 - **A new link carries data one crossing later.** Both ends wait for the other's `Open`.
 - **Old and new builds do not meet over `:kuilt-nw`.** Each refuses the other's first frame. It is one `ProtocolVersion` step.
 
 **Part 1: the mesh gets a queue for each peer.** This changes every mesh, TCP and WebSocket included, and no wire.
 
-- **`broadcast` and `sendTo` return once the frame is queued,** and wait while a peer's queue is full. That is
-  `maxQueuedBytes`, 4 MiB, as ruled for nw. Today a mesh's `broadcast` waits for its slowest peer, up to 10 s.
+- **`broadcast` returns once the frame is queued for every peer.** It offers the frame to each queue before it waits for
+  any, and it waits while a queue is full. That is `maxQueuedBytes`, 4 MiB, as ruled for nw. Today a mesh's `broadcast` waits until its
+  slowest peer has room.
+- **`sendTo` still returns once the transport has the whole frame,** and throws `PeerNotConnected` if the link breaks first.
+  It takes its turn behind what is queued. It holds up nobody but its caller, so it needs no slack. Three senders in this
+  repository count on that wait to drop stale messages in favour of newer ones: `Quilter`'s acks, `SeamRoom`'s relay and
+  `GossipSeam`. On nw this is new: there `sendTo` returns from the queue today.
 - **The queue belongs to the peer, not to a link.** One writer for each peer takes a frame and sends it on the link that
-  is live by then. So when a link is replaced nothing has to move, and frames keep their order. Today's hand-over
-  between two queues goes, and so do its locks.
+  is live by then. So when a link is replaced, nothing has to move, and frames keep their order.
+- **It lasts as long as the peer is in `peers`.** The step that takes a peer off ends its queue and its writer. A peer that
+  comes back gets a new one, and never old frames.
 - **The frame in hand stays on the old link.** The writer waits for it. If the old link ends before the last piece was
   offered to the transport, the writer sends the whole frame again on the new one. If the last piece was offered, nobody can know, so it
-  is not sent again. That is today's rule.
-- **A replaced link is cut after 2 s in which nothing arrives on it,** neither a report nor data, and after 30 s in all.
-  Today nw gives an old link up to 30 s to finish one frame, though it may be dead. The mesh gives it 2 s flat, which cuts off a slow one.
+  is not sent again. That is today's rule. `PacedConnection` has to say which it was.
+- **Nothing can follow a goodbye.** Choosing a link and marking it in use are one step under the lock. The writer
+  puts the goodbye behind its last frame as it leaves a link, and does not wait for it. Today a mesh's frame can
+  fall behind the goodbye when a link is replaced at the wrong moment.
+- **From `NwOutbox` come** the turns of senders that wait, the withdrawal of one that gives up, and a frame over 4 MiB, which
+  goes onto an empty queue alone.
 - **With two old links draining, the newer one's frames wait for the older one's tail.** nw does that and the mesh does not.
-- **`close` first gives the queues up to 2 s to empty.** Today nw throws them away. With nothing queued it does not wait.
-- **`flush` waits for the queues,** and then answers `Unsupported`, as nw's does.
+- **`close` throws the queues away, and `flush` waits for them.** `Seam.close` must not wait. So an app that
+  broadcasts and closes has to call `flush` in between, as on nw today.
 
-What it costs a TCP or WebSocket mesh: **a `sendTo` that has returned no longer means that the transport has the frame.** If
-the link breaks after that, the frame is lost without `PeerNotConnected`, as on nw today. That exception stays for a peer that is not there, or that
-leaves while the caller waits for room. A server may hold 4 MiB for each client that has
-stopped, for the 10 s until it is let go. The setting is on every factory.
+**When a replaced link is cut.** A mesh cuts it 2 s after the swap, whatever it is doing, and so cuts slow links in the middle of a frame.
+The new rule is nw's, told by `PACED`'s reports:
+
+1. While something of ours on it is unreported, or the far end is inside a frame, the link has its own 10 s stall clock.
+2. After that it has 2 s for the far end's goodbye. Whole frames do not extend this: they say that the far end has not heard of
+   the swap, and the close is what tells it.
+3. After 30 s in all it is cut.
+
+A cut can lose up to one window, 256 KiB, of frames that were handed over and never reported. They are not sent again, since
+some may have arrived.
+
+**What part 1 costs.** A broadcast frame can now be lost while it is queued, where a TCP or WebSocket mesh had already given it to the
+transport. `broadcast` never reported a lost frame, so no exception goes away. A server may hold up to 4 MiB for each client: for 10 s if it has
+stopped, and for as long as it is slow if it is slow. Once a slow peer's queue is full, it sets the pace of every
+broadcast, as it does today. The size is a setting on every factory.
 
 **Part 2: a way in for a fabric that has many links,** beside `greeted` for two peers. Nearby takes it too.
 
@@ -275,7 +296,7 @@ stopped, for the 10 s until it is let go. The setting is on every factory.
 | each `Connection`, as it opens | what became of it: live, a duplicate, this very peer, from before the peer was let go, or not opened and why |
 | `EmptyRoster.Waits`: the session is `Weaving` while nobody is there | `peers` and `state` |
 | its roles and its availability, which change while it lives | `capability`, with the rest worked out from the links |
-| its limits: the stall, one path outage (10 s for nw), the queue | an event for each stall, swap, dropped frame and failed link, for the fabric to log |
+| its limits: the stall, one path outage (10 s for nw), the queue | an event for each stall, swap, dropped frame and failed link, for the fabric to log, and a snapshot of each link for `dumpFormationState` |
 
 **Part 3: what `:kuilt-nw` keeps.**
 
@@ -285,31 +306,35 @@ stopped, for the 10 s until it is let go. The setting is on every factory.
 - **`LinkTraits`:** encrypted, no answer to a flush, and a path that is watched from `connectionStates`.
 - **`NwLoom`** dials, listens and redials as now. It keeps the map from an endpoint to a peer, so `settledEndpoints` moves
   there. It holds the `LinkMemory`, so a new session remembers what the last one counted.
-- **One dial for each endpoint at a time.** The next waits until the last one has opened or failed. Otherwise a sleeping phone
-  would collect a half-open link every few seconds. The redial jitter stays, because both ends dial.
+- **One dial for each endpoint at a time.** The next waits until the last one has opened or failed, and 10 s at most, since a
+  dial can hang with neither. Otherwise a sleeping phone would collect a half-open link every few seconds. The redial jitter
+  stays, because both ends dial.
+- **`maxPayloadBytes` is `null` until a link is open,** as on every mesh. On nw it is a constant today.
+- **The settings keep their names.** `replacementBound` is the 30 s above.
 
 **What goes, and why it is safe:**
 
 | Goes | Because |
 |---|---|
 | `NwHello`, `Echo`, the count in the seam, `NwLinkRank` | `Hello` and `Open` carry them, and `LinkMemory` keeps them |
-| `NwLinkOrder` | one writer for each peer; `Open` comes before data by construction |
+| `NwLinkOrder` | `Open` comes before data by construction, and part 1 says what keeps the goodbye last |
 | `NwOutbox` and its hand-over | the peer's queue |
-| **the back-off after a stall** | see below |
+| the back-off after a first stall | see below |
 | the registry audit and the `nw.seam.inbound-silent` warning | They look for a peer that is listed and cannot be reached. `Open` keeps such a peer out, and `PACED` ends such a link 10 s after anything is sent on it. |
 
-**The back-off was ruled in on 2026-12-24, and its reason has gone.** Without it, a frozen phone would have come and gone
-every 250 ms: it was listed as soon as its greeting arrived. The way round that was to list a peer only once it had
-answered. That was turned down for its extra crossing, which every link now makes anyway. A frozen phone answers nothing, so it is not
-listed. One case is left: an app that hangs while its networking runs on. It can come and go, but each round takes more
-than 10 s, and TCP and WebSocket meshes do the same today. In return, a phone that wakes is let in at its first
-try. In the runs on real phones it had to wait for the back-off to end, and was back 4 to 11 s after it woke.
+**The back-off starts at the second stall.** It was ruled in on 2026-12-24 for a peer that goes on greeting and reads nothing.
+That is an app that hangs while its networking runs on. It would come back at each redial, take a window of data, and be let go
+10 s later, for ever. A frozen phone is another matter. It answers nothing, so once let go it is not listed again until it is
+awake. The two look alike at the first stall and not after it. So the first one costs no refusal, as already on nw
+when the path had been out. A second within two minutes refuses the peer for 10 s, and each one after that doubles it, up to
+2 minutes. In the runs on real phones, a woken phone had to wait for the back-off to end, and was back 4 to 11 s after it woke. Now
+it waits for the next dial, at most about 6 s. The mesh applies this, so TCP and WebSocket get it too. Today they have no back-off.
 
 **The order to build it in.** Each is a PR of its own, and the first two change no wire.
 
 1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. It has to show the order, that no frame comes twice, and
    that none is lost without an excuse. It runs before any code.
-2. The peer's queue and the new cut in the mesh. `aMemberThatStopsReading` then also asks that the others wait for nothing.
+2. The peer's queue and the new cut in the mesh. `aMemberThatStopsReading` then also asks that the others keep hearing while one peer's window is full.
 3. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests.
 4. `:kuilt-nw` moves, and the old classes go in the same PR. Each test of `NwSeam` moves, or the PR says what covers it now.
 5. Two iPhones and a Mac run `spike/stalled-reader.sh` again, before the release. It measures how long a woken phone takes, and how fast one large
@@ -341,8 +366,8 @@ short says in which way, and the test checks that claim. What was measured on 20
   dropped, so it has no queue of its own, and a stalled peer delays the next frame by one limit at most. The limit is
   `stallBound` on `peerMesh` and `hubMesh`, 10 s. It runs from the last sign that the far end still reads, so a peer that reads slowly but
   steadily stays (#4546, [`link-stall.md`](link-stall.md)). A `sendTo`
-  whose link is dropped or fails throws `PeerNotConnected` (#4519). Rejected: a queue for each link as here, since `broadcast` would
-  then mean "queued" and need a real `flush`, a back-off and a rule for replaced links.
+  whose link is dropped or fails throws `PeerNotConnected` (#4519). A queue as here was rejected for it then, since `broadcast` would
+  mean "queued" and need a real `flush`, a back-off and a rule for replaced links. Step 5 above overturns that: nw needs all three, and moves onto it.
 - **Between two peers over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
   stalled peer pile up in memory until something ends its session. On a mesh link at most one window waits there. That is a Netty server's write timeout
   after 10 s, or on any engine `KtorConnectionSource`'s ping after two periods, 30 s by default. A dialler
@@ -381,12 +406,15 @@ Ruled on 2026-12-24 (#4368):
 
 With the move to the shared mesh (#4572, step 5):
 
-- **The back-off after a stall goes.** *Future* says why its reason no longer holds. Rejected: carrying it into the mesh, where it
-  would keep out phones that have woken.
+- **The back-off starts at the second stall.** Rejected: from the first, which keeps out a phone that has just woken. Also rejected:
+  none, since an app that hangs would then come and go for ever.
+- **`sendTo` waits for the transport, and `broadcast` for the queue.** Rejected: both return from the queue, as on nw before. Then a sender that
+  keeps only its newest message piles up old ones.
+- **`close` does not wait for the queues.** `Seam.close` forbids it, and the suite checks.
 - **The queue belongs to the peer.** Rejected: a queue for each link, whose frames move when the link is replaced. That is
   `NwOutbox`, where a sender can be waiting on one queue while its frame goes to another.
-- **Every mesh gets the queue.** Rejected: a switch for nw and Nearby alone. Then what a returned `sendTo` means would depend on
-  the fabric, and the suite would have to hold two rules.
+- **Every mesh gets the queue.** Rejected: a switch for nw and Nearby alone. Then what a returned `broadcast` means would depend on
+  the fabric.
 - **There is a queue, and not only the window of `PACED`.** The window alone takes 256 KiB before a sender waits, which is enough for small
   messages. A phone that streams 640 KB a second fills it in under half a second, and the others then wait out the 10 s.
 
