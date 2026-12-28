@@ -58,6 +58,12 @@ third, `RenewalLoss`, makes a device's link lose the pass renewals its host
 sends while carrying everything else, so the rows reach a device holding an
 older pass than the one its host signed last.
 
+`newPayloadLimitHarness` binds the payload-limit rows: rooms on a fabric that
+refuses a frame over a size, side by side and on a star. They check that a payload
+of exactly `Room.maxPayloadBytes` arrives on both routes. The hook has a default,
+so an older subclass still compiles, but the default fails both rows until the
+harness returns a rig or an `Unsupported` that names an issue.
+
 ## The cluster harness
 
 `MultiNodeRaftSim` (published in `:kuilt-raft-test`) is the harness to reach for from

@@ -20,9 +20,14 @@ import kotlinx.coroutines.test.TestScope
  *
  * The persona rows run on [referencePersonaHarness]: rooms over one in-memory loom, one of them acting
  * as a persona its device minted.
+ *
+ * The payload-limit rows run on [ReferencePayloadLimitRig]: rooms whose links refuse a frame over a size,
+ * two of them next to each other and two of them on a star.
  */
 class InMemoryRoomConformanceTest : RoomConformanceSuite() {
     override fun newReturnHarness(scope: TestScope): ReturnFixture = ReturnFixture.Supported(scope.referenceReturnHarness())
 
     override suspend fun newPersonaHarness(scope: TestScope): PersonaFixture = PersonaFixture.Supported(scope.referencePersonaHarness())
+
+    override fun newPayloadLimitHarness(scope: TestScope): PayloadLimitFixture = PayloadLimitFixture.Supported(ReferencePayloadLimitRig(scope).harness)
 }
