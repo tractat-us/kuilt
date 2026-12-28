@@ -67,6 +67,7 @@ internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
  *
  * @property connection the link with every agreed feature on it. It carries what the seam above sends.
  * @property agreed the features that both ends offered, with what each said.
+ * @property offered the features this end offered, whether or not the far end did.
  * @property principal who the transport says is at the far end, where it says so. It is read off the raw link, so no
  *   wrapper can hide it.
  * @property lost completes when a feature finds that the link is lost. The app may have stopped reading by then, and
@@ -75,6 +76,7 @@ internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
 internal class FormedLink private constructor(
     val connection: Connection,
     val remoteId: PeerId,
+    val offered: Set<LinkFeature>,
     val agreed: Map<LinkFeature, BothEnds>,
     val principal: Principal?,
     val lost: Deferred<LinkLoss>,
@@ -82,7 +84,7 @@ internal class FormedLink private constructor(
     companion object {
         /** A link with no greeting and so with no feature: for tests, and for a fabric that knows both ids already. */
         fun ungreeted(conn: Connection, remoteId: PeerId): FormedLink =
-            FormedLink(conn, remoteId, emptyMap(), conn.attested(), CompletableDeferred())
+            FormedLink(conn, remoteId, emptySet(), emptyMap(), conn.attested(), CompletableDeferred())
 
         /**
          * Open [conn] with the far end. Each end says who it is and what it offers ([Hello]), and then, if any
@@ -129,7 +131,7 @@ internal class FormedLink private constructor(
                         is AcrossLinks -> link
                     }
                 }
-                return FormedLink(featured, greeted.remoteId, greeted.agreed, conn.attested(), lost)
+                return FormedLink(featured, greeted.remoteId, settings.offers - conn.traits.native, greeted.agreed, conn.attested(), lost)
             } catch (failure: Throwable) {
                 single.cut()
                 throw failure

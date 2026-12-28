@@ -27,6 +27,7 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.webrtc.UNOBSERVED_ICE_AVAILABILITY
 import us.tractat.kuilt.webrtc.WEBRTC_ROLES
 import us.tractat.kuilt.webrtc.toAvailability
@@ -259,4 +260,5 @@ internal fun webRtcCapability(availability: FabricAvailability): TransportCapabi
     confirmsFlush = Claim.No("this seam does not ask the data channel what it still holds"),
     watchesPath = Claim.Yes,
     reach = Reach.DIRECT,
+    features = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
 )

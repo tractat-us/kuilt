@@ -36,6 +36,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -1617,4 +1618,5 @@ internal fun nwCapability(
     confirmsFlush = Claim.No("the transport does not say whether a disconnect throws away what it has taken"),
     watchesPath = watchesPath,
     reach = Reach.DIRECT,
+    features = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
 )

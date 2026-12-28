@@ -8,6 +8,7 @@ import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 
 /**
  * What a hand-written test loom says it can do: nothing, unless the test names it.
@@ -21,7 +22,8 @@ public fun testCapability(
     confirmsFlush: Claim = Claim.No(REASON),
     watchesPath: Claim = Claim.No(REASON),
     reach: Reach = Reach.DIRECT,
-): TransportCapability = TransportCapability(roles, availability, encrypted, confirmsFlush, watchesPath, reach)
+    features: LinkFeatures = LinkFeatures.none(REASON),
+): TransportCapability = TransportCapability(roles, availability, encrypted, confirmsFlush, watchesPath, reach, features)
 
 private const val REASON = "a test fabric, and the test does not say"
 

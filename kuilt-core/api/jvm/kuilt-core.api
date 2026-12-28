@@ -664,26 +664,28 @@ public final class us/tractat/kuilt/core/TieredSeamKt {
 }
 
 public final class us/tractat/kuilt/core/TransportCapability {
-	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;)V
-	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;ZLus/tractat/kuilt/core/DerivedIdScope;)V
-	public synthetic fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;ZLus/tractat/kuilt/core/DerivedIdScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;)V
+	public fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;ZLus/tractat/kuilt/core/DerivedIdScope;)V
+	public synthetic fun <init> (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;ZLus/tractat/kuilt/core/DerivedIdScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/Set;
 	public final fun component2 ()Lus/tractat/kuilt/core/FabricAvailability;
 	public final fun component3 ()Lus/tractat/kuilt/core/fabric/Claim;
 	public final fun component4 ()Lus/tractat/kuilt/core/fabric/Claim;
 	public final fun component5 ()Lus/tractat/kuilt/core/fabric/Claim;
 	public final fun component6 ()Lus/tractat/kuilt/core/Reach;
-	public final fun component7 ()Z
-	public final fun component8 ()Lus/tractat/kuilt/core/DerivedIdScope;
-	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;)Lus/tractat/kuilt/core/TransportCapability;
-	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;ZLus/tractat/kuilt/core/DerivedIdScope;)Lus/tractat/kuilt/core/TransportCapability;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;ZLus/tractat/kuilt/core/DerivedIdScope;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
+	public final fun component7 ()Lus/tractat/kuilt/core/fabric/LinkFeatures;
+	public final fun component8 ()Z
+	public final fun component9 ()Lus/tractat/kuilt/core/DerivedIdScope;
+	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;)Lus/tractat/kuilt/core/TransportCapability;
+	public final fun copy (Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;ZLus/tractat/kuilt/core/DerivedIdScope;)Lus/tractat/kuilt/core/TransportCapability;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/TransportCapability;Ljava/util/Set;Lus/tractat/kuilt/core/FabricAvailability;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/Reach;Lus/tractat/kuilt/core/fabric/LinkFeatures;ZLus/tractat/kuilt/core/DerivedIdScope;ILjava/lang/Object;)Lus/tractat/kuilt/core/TransportCapability;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAvailability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public final fun getConfirmsFlush ()Lus/tractat/kuilt/core/fabric/Claim;
 	public final fun getDerivedIdScope ()Lus/tractat/kuilt/core/DerivedIdScope;
 	public final fun getEncrypted ()Lus/tractat/kuilt/core/fabric/Claim;
+	public final fun getFeatures ()Lus/tractat/kuilt/core/fabric/LinkFeatures;
 	public final fun getKeyedPeerIds ()Z
 	public final fun getReach ()Lus/tractat/kuilt/core/Reach;
 	public final fun getRoles ()Ljava/util/Set;
@@ -850,6 +852,34 @@ public abstract interface class us/tractat/kuilt/core/fabric/ConnectionSource {
 	public abstract fun accept (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public abstract interface class us/tractat/kuilt/core/fabric/FeatureSupport {
+}
+
+public final class us/tractat/kuilt/core/fabric/FeatureSupport$Native : us/tractat/kuilt/core/fabric/FeatureSupport {
+	public static final field INSTANCE Lus/tractat/kuilt/core/fabric/FeatureSupport$Native;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/FeatureSupport$None : us/tractat/kuilt/core/fabric/FeatureSupport {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/core/fabric/FeatureSupport$None;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/core/fabric/FeatureSupport$None;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/FeatureSupport$None;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getWhy ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/FeatureSupport$Shared : us/tractat/kuilt/core/fabric/FeatureSupport {
+	public static final field INSTANCE Lus/tractat/kuilt/core/fabric/FeatureSupport$Shared;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class us/tractat/kuilt/core/fabric/Flush {
 	public fun getClaim ()Lus/tractat/kuilt/core/fabric/Claim;
 }
@@ -980,6 +1010,20 @@ public final class us/tractat/kuilt/core/fabric/LinkAdmission$Companion {
 }
 
 public abstract class us/tractat/kuilt/core/fabric/LinkFeature {
+}
+
+public final class us/tractat/kuilt/core/fabric/LinkFeatures {
+	public static final field Companion Lus/tractat/kuilt/core/fabric/LinkFeatures$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun get (Lus/tractat/kuilt/core/fabric/LinkFeature;)Lus/tractat/kuilt/core/fabric/FeatureSupport;
+	public final fun getSupport ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/LinkFeatures$Companion {
+	public final fun none (Ljava/lang/String;)Lus/tractat/kuilt/core/fabric/LinkFeatures;
+	public final fun of (Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/core/fabric/LinkFeatures;
 }
 
 public final class us/tractat/kuilt/core/fabric/LinkRejectedException : java/lang/Exception {

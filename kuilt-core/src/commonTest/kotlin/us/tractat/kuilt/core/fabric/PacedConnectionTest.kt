@@ -70,15 +70,20 @@ class PacedConnectionTest {
             val (nearRaw, farRaw) = steppedConnectionPair(roomBytes = 1024 * KIB)
             val far = Far(farRaw).also { it.collectIn(this) }
             val near = Near(this, nearRaw)
-            // The app takes one frame and no more. The joiner has to run for two of these cases.
-            near.read { awaitCancellation() }
+            // The app takes one frame and no more, until the link is lost. The joiner has to run for two of these cases.
+            val readsOn = CompletableDeferred<Unit>()
+            near.read { readsOn.await() }
             frames.forEach { farRaw.send(it) }
             runCurrent()
-            near.losses.singleOrNull() to far.ended
+            val told = near.losses.singleOrNull()
+            readsOn.complete(Unit)
+            runCurrent()
+            Triple(told, (near.readEnded?.exceptionOrNull() as? PacedLinkException)?.loss, far.ended)
         }
         assertAll(
             *outcomes.map { (name, outcome) ->
-                { assertTrue(outcome.first is LinkLoss.BrokenRules && outcome.second, "$name: $outcome") }
+                val (told, read, ended) = outcome
+                { assertTrue(told is LinkLoss.BrokenRules && read == told && ended, "$name: $outcome") }
             }.toTypedArray(),
         )
     }

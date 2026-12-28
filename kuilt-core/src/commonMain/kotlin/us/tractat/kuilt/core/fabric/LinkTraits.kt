@@ -135,4 +135,4 @@ public sealed interface Path {
     }
 }
 
-private fun requireReason(why: String) = require(why.isNotBlank()) { "a no needs its reason" }
+internal fun requireReason(why: String) = require(why.isNotBlank()) { "a no needs its reason" }

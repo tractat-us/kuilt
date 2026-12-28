@@ -176,6 +176,7 @@ internal class TieredSeam(
                 confirmsFlush = up.map { it.confirmsFlush }.least(NO_TIER),
                 watchesPath = up.map { it.watchesPath }.least(NO_TIER),
                 reach = up.maxOfOrNull { it.reach } ?: Reach.DIRECT,
+                features = up.map { it.features }.least(NO_TIER),
             )
         }
 

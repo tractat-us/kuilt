@@ -93,19 +93,26 @@ public fun identified(
     remoteId: PeerId,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Seam = LinkSeam(conn, selfId, remoteId, dispatcher, policy)
+): Seam = LinkSeam(FormedLink.ungreeted(conn, remoteId), selfId, dispatcher, policy)
 
+/**
+ * What [identified] and the greeting both weave: a session of two over a [FormedLink].
+ *
+ * A link that a feature finds lost ends the seam at once ([FormedLink.lost]). The read loop would not notice while the
+ * app is not collecting. A far end that has stopped or broken the rules tears it with [CloseReason.Error].
+ */
 internal class LinkSeam(
-    private val conn: Connection,
+    private val link: FormedLink,
     override val selfId: PeerId,
-    private val remoteId: PeerId,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
 ) : Seam {
+    private val conn: Connection = link.connection
+    private val remoteId: PeerId = link.remoteId
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     private val _peers = MutableStateFlow(setOf(selfId, remoteId))
-    override val capability: StateFlow<TransportCapability> = conn.traits.asCapability()
+    override val capability: StateFlow<TransportCapability> = link.asCapability()
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
 
     private val stateGate = SeamStateGate(SeamState.Woven)
@@ -143,7 +150,7 @@ internal class LinkSeam(
      */
     private sealed interface Outbound {
         class Frame(val bytes: ByteArray) : Outbound
-        class Barrier(val reached: CompletableDeferred<Unit>) : Outbound
+        class Barrier(val reached: CompletableDeferred<Boolean>) : Outbound
     }
 
     // Wakes a waiting flush: completed by the path that wins the tear, and by the writer's job if the
@@ -170,6 +177,7 @@ internal class LinkSeam(
             torn.complete(Unit)
         }
         scope.launch { readLoop() }
+        if (link.agreed.isNotEmpty()) scope.launch { endWhenLost() }
     }
 
     private val closedMessage get() = "Seam for $selfId is closed"
@@ -255,7 +263,8 @@ internal class LinkSeam(
     }
 
     /**
-     * `true` once the writer reached a marker queued now; `false` if the seam tore first. A `true` does
+     * `true` once the writer reached a marker queued now; `false` if the seam tore first, or if the writer had begun
+     * to drop frames because the far end has left. A `true` does
      * not mean the frames ahead of the marker went anywhere: see [flush].
      *
      * **Both selects watch [torn], so that a tear ends the wait.** The first cannot wait on the channel
@@ -264,7 +273,7 @@ internal class LinkSeam(
      * the same reason. The second covers a writer stuck in [Connection.send] that a close has not yet unstuck.
      */
     private suspend fun outboxDrained(): Boolean {
-        val reached = CompletableDeferred<Unit>()
+        val reached = CompletableDeferred<Boolean>()
         val queued = try {
             select {
                 torn.onAwait { false }
@@ -275,7 +284,7 @@ internal class LinkSeam(
         }
         return queued && select {
             torn.onAwait { false }
-            reached.onAwait { true }
+            reached.onAwait { it }
         }
     }
 
@@ -294,15 +303,19 @@ internal class LinkSeam(
      * report a failure to, so it is absorbed. Shielded, so it runs even when the path ending is a
      * cancellation; inside the shield every cancellation is one `conn.close()` minted, so the catch in
      * [closeConn] is plain (#1803/#1824).
+     *
+     * With [loss] a far end that stopped or broke the rules, it cuts instead. A polite close could wait for that far
+     * end, on the very thread that [PacedConnection] needs for its own cut.
      */
-    private suspend fun closeConnOnce() {
-        if (connCloseClaimed.compareAndSet(expect = false, update = true)) closeConn()
+    private suspend fun closeConnOnce(loss: LinkLoss? = null) {
+        val cut = loss == LinkLoss.Stalled || loss is LinkLoss.BrokenRules
+        if (connCloseClaimed.compareAndSet(expect = false, update = true)) closeConn(cut)
     }
 
-    /** Close [conn] under [NonCancellable]; returns the failure, if any, and always settles [connClosed]. */
-    private suspend fun closeConn(): Throwable? = withContext(NonCancellable) {
+    /** End [conn] under [NonCancellable]; returns the failure, if any, and always settles [connClosed]. */
+    private suspend fun closeConn(cut: Boolean = false): Throwable? = withContext(NonCancellable) {
         try {
-            conn.close()
+            if (cut) conn.abort() else conn.close()
             null
         } catch (failure: Throwable) {
             failure
@@ -312,20 +325,29 @@ internal class LinkSeam(
     }
 
     private suspend fun writeLoop() {
+        var farEndLeft = false
         for (item in outbox) {
             when (item) {
-                is Outbound.Barrier -> item.reached.complete(Unit)
-                is Outbound.Frame -> {
+                is Outbound.Barrier -> item.reached.complete(!farEndLeft)
+                is Outbound.Frame -> if (!farEndLeft) {
                     // A frame can be enqueued moments before the wire tears (a broadcast racing a remote
                     // drop). `conn.send` then throws (e.g. "Sink is closed"); left uncaught it escapes into
                     // this seam's scope and leaks across into a later coroutine. Treat a send failure as a
                     // remote drop — tear down (single-shot) and stop — exactly as `readLoop` handles a conn
                     // error. Cancellation is rethrown by runCatchingCancellable, never swallowed.
-                    val sent = runCatchingCancellable { conn.send(item.bytes) }
-                    if (sent.isFailure) {
-                        writeFailure.value = sent.exceptionOrNull()
-                        tearDown(CloseReason.RemoteRequested)
-                        closeConnOnce()
+                    val refusal = runCatchingCancellable { conn.send(item.bytes) }.exceptionOrNull() ?: continue
+                    writeFailure.value = refusal
+                    val paced = refusal as? PacedLinkException
+                    if (paced != null && paced.loss == null) {
+                        // The far end's stream has ended, and frames it sent may still be unread. `readLoop` gives
+                        // them to the app and then knows whether the stream was cut. Until then a frame sent here is
+                        // dropped, as one that was on its way would be. It must not wait: the app that sends it may
+                        // be the one that has to read.
+                        farEndLeft = true
+                    } else {
+                        // A stall fails the send in hand before `lost` is heard of. The reason has to be the same.
+                        tearDown(paced?.loss.asCloseReason())
+                        closeConnOnce(paced?.loss)
                         return
                     }
                 }
@@ -335,6 +357,7 @@ internal class LinkSeam(
 
     private suspend fun readLoop() {
         var reason: CloseReason = CloseReason.RemoteRequested
+        var loss: LinkLoss? = null
         try {
             conn.incoming.collect { bytes ->
                 if (state.value !is SeamState.Torn) {
@@ -349,6 +372,7 @@ internal class LinkSeam(
         } catch (e: Exception) {
             // The read failed rather than ended: a cut or refused stream, not a clean close (#2898).
             reason = CloseReason.Error(e)
+            loss = (e as? PacedLinkException)?.loss
         } finally {
             tearDown(reason)
             // The remote is gone or refused, so this side closes now and sends nothing more
@@ -356,8 +380,17 @@ internal class LinkSeam(
             // that has stopped reading would never finish one, and the socket would stay open (#2898).
             // Closing unsticks it instead — its send fails and its own teardown is a no-op. Shielded so
             // the close still lands if this loop is cancelled.
-            withContext(NonCancellable) { closeConnOnce() }
+            withContext(NonCancellable) { closeConnOnce(loss) }
         }
+    }
+
+    private suspend fun endWhenLost() {
+        val loss = select<LinkLoss?> {
+            torn.onAwait { null }
+            link.lost.onAwait { it }
+        } ?: return
+        tearDown(loss.asCloseReason())
+        closeConnOnce(loss)
     }
 
     // Collapse the roster BEFORE publishing Torn (peers-before-state: a consumer observing Torn must
@@ -376,17 +409,38 @@ internal class LinkSeam(
     }
 }
 
+/** Why a seam ends with its link. A send that merely failed, with no loss or a refused piece, is a far end that went. */
+private fun LinkLoss?.asCloseReason(): CloseReason = when (this) {
+    null, is LinkLoss.SendFailed -> CloseReason.RemoteRequested
+    LinkLoss.Stalled, is LinkLoss.BrokenRules -> CloseReason.Error(PacedLinkException("the link is lost: $this", loss = this))
+}
+
+/** What a seam of two has of each feature over this link. */
+private fun FormedLink.features(): LinkFeatures = LinkFeatures.of { feature ->
+    when (feature) {
+        is AcrossLinks -> FeatureSupport.None("a session of two has one link")
+        is OnOneLink -> when (feature) {
+            in connection.traits.native -> FeatureSupport.Native
+            in offered -> FeatureSupport.Shared
+            else -> FeatureSupport.None("this end did not offer it when the link opened")
+        }
+    }
+}
+
 /** What a seam over this one link says: the link's own claims, and its path where it watches one. */
-private fun LinkTraits.asCapability(): StateFlow<TransportCapability> {
+private fun FormedLink.asCapability(): StateFlow<TransportCapability> {
+    val traits = connection.traits
+    val features = features()
     fun with(availability: FabricAvailability) = TransportCapability(
         roles = emptySet(),
         availability = availability,
-        encrypted = encrypted,
-        confirmsFlush = flush.claim,
-        watchesPath = path.claim,
+        encrypted = traits.encrypted,
+        confirmsFlush = traits.flush.claim,
+        watchesPath = traits.path.claim,
         reach = Reach.DIRECT,
+        features = features,
     )
-    return when (val path = path) {
+    return when (val path = traits.path) {
         is Path.No -> MutableStateFlow(with(FabricAvailability.Unknown("no live path observer on this fabric"))).asStateFlow()
         is Path.Watched -> MappedStateFlow(path.usable) { usable ->
             with(if (usable) FabricAvailability.Available else FabricAvailability.Unavailable("the path under this link is out"))

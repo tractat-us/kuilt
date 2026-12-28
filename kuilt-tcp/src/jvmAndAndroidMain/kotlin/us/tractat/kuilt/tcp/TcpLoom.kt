@@ -17,6 +17,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.checkNotUnderTestDispatcher
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.handshaking
 import kotlin.coroutines.CoroutineContext
 
@@ -65,6 +66,7 @@ public class TcpLoom private constructor(
             confirmsFlush = Claim.Yes,
             watchesPath = Claim.No("a socket is not told when the network under it goes"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
         )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {

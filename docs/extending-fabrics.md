@@ -105,7 +105,7 @@ public fun identified(
     remoteId: PeerId,
     dispatcher: CoroutineContext,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-): Seam = LinkSeam(conn, selfId, remoteId, dispatcher, policy)
+): Seam = LinkSeam(FormedLink.ungreeted(conn, remoteId), selfId, dispatcher, policy)
 ```
 
 **In-band identity** — if peers must negotiate IDs over the wire, use
@@ -183,6 +183,7 @@ class MyRpcLoom(private val selfId: PeerId, private val dispatcher: CoroutineCon
             confirmsFlush = Claim.No("my RPC does not say when its queue is empty"),
             watchesPath = Claim.No("my RPC is not told when the network goes"),
             reach = Reach.DIRECT,
+            features = LinkFeatures.none("my fabric opens its own links"),
         )
 
     override suspend fun weave(rendezvous: Rendezvous): Seam {

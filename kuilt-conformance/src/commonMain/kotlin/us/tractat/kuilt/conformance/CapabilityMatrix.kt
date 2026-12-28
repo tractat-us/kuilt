@@ -3,6 +3,7 @@ package us.tractat.kuilt.conformance
 import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
 
 /**
  * One fabric's row in the table that [renderMatrix] makes.
@@ -37,14 +38,23 @@ public fun renderMatrix(entries: List<MatrixEntry>): String {
             says.confirmsFlush.cell(),
             says.watchesPath.cell(),
             says.reach.name,
+            says.features.support.entries.joinToString("; ") { (feature, support) -> "$feature ${support.cell()}" },
             entry.meshEvidence.orEmpty(),
         )
     }
-    val header = listOf("Fabric", "encrypted", "confirmsFlush", "watchesPath", "reach", "mesh evidence")
+    val header = listOf("Fabric", "encrypted", "confirmsFlush", "watchesPath", "reach", "features", "mesh evidence")
     return (listOf(header, header.map { "---" }) + rows).joinToString("\n") { it.joinToString(" | ", "| ", " |") }
 }
 
 private fun Claim.cell(): String = when (this) {
     Claim.Yes -> "✓"
-    is Claim.No -> "– ${why.replace("|", "\\|")}"
+    is Claim.No -> no(why)
 }
+
+private fun FeatureSupport.cell(): String = when (this) {
+    FeatureSupport.Native -> "native"
+    FeatureSupport.Shared -> "shared"
+    is FeatureSupport.None -> no(why)
+}
+
+private fun no(why: String): String = "– ${why.replace("|", "\\|")}"

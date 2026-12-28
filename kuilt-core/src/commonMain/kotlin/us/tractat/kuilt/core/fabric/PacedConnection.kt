@@ -37,7 +37,12 @@ internal sealed interface LinkLoss {
 }
 
 /** A send on, or a read of, a paced link that is no more. */
-internal class PacedLinkException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+internal class PacedLinkException(
+    message: String,
+    cause: Throwable? = null,
+    /** Set where the link was lost, and not where a stream ended or this end closed. */
+    val loss: LinkLoss? = null,
+) : IllegalStateException(message, cause)
 
 /**
  * A [Connection] on which each end tells the other how much it has read, so that a slow far end is kept and a
@@ -133,7 +138,7 @@ internal class PacedConnection(
         require(frame.size <= maxFrameBytes) { "a frame of ${frame.size} bytes is over this link's $maxFrameBytes" }
         val outgoing = Outgoing(frame)
         lock.withLock {
-            sendsOver?.let { throw PacedLinkException(it.message.orEmpty(), it.cause) }
+            sendsOver?.let { throw PacedLinkException(it.message.orEmpty(), it.cause, it.loss) }
             outbox.addLast(outgoing)
         }
         writerWake.trySend(Unit)
@@ -154,8 +159,9 @@ internal class PacedConnection(
                 JoinedPiece.Partial -> Unit
                 is JoinedPiece.Whole -> emit(joined.frame)
                 is JoinedPiece.Refused -> {
-                    lose(LinkLoss.BrokenRules(joined.reason.toString()))
-                    throw PacedLinkException("the far end sent a bad piece: ${joined.reason}")
+                    val loss = LinkLoss.BrokenRules(joined.reason.toString())
+                    lose(loss)
+                    throw PacedLinkException("the far end sent a bad piece: ${joined.reason}", loss = loss)
                 }
             }
             counted()
@@ -192,9 +198,10 @@ internal class PacedConnection(
         } catch (cause: CancellationException) {
             currentCoroutineContext().ensureActive()
             // The transport's own way of saying that it ended.
-            lock.withLock { failure = PacedLinkException("the link ended", cause) }
+            lock.withLock { failure = failure ?: PacedLinkException("the link ended", cause) }
         } catch (cause: Throwable) {
-            lock.withLock { failure = cause }
+            // What [lose] has said already is the reason, and this only what came of it.
+            lock.withLock { failure = failure ?: cause }
         }
     }
 
@@ -332,9 +339,9 @@ internal class PacedConnection(
         // After the stream has ended or this end has closed, a stuck hand-over is still cut, but it is no news.
         val news = lock.withLock { (!lossTold && !closed && sendsOver == null).also { if (it) lossTold = true } }
         val cause = (loss as? LinkLoss.SendFailed)?.cause
-        endSends(PacedLinkException("the link is lost: $loss", cause))
+        endSends(PacedLinkException("the link is lost: $loss", cause, loss))
         if (loss !is LinkLoss.SendFailed) {
-            lock.withLock { if (failure == null && !closed) failure = PacedLinkException("the link is lost: $loss") }
+            lock.withLock { if (failure == null && !closed) failure = PacedLinkException("the link is lost: $loss", loss = loss) }
             // Its own coroutine: nobody is to wait for whatever this transport does in `abort`. First, so that a
             // write stuck on another thread is freed too.
             scope.launch { bestEffort { delegate.abort() } }

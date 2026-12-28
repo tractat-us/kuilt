@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.identified
 import kotlin.coroutines.CoroutineContext
 
@@ -80,6 +81,7 @@ internal fun webSocketCapability(roles: Set<TransportRole>, watchesPath: Claim):
         confirmsFlush = Claim.No("that depends on the HTTP engine under the session"),
         watchesPath = watchesPath,
         reach = Reach.DIRECT,
+        features = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
     )
 
 internal fun ConnectivityObserver.watchesPath(): Claim =

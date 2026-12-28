@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.time.Duration
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 
 /**
  * Outbound delivery handle for one registered connection in a room — the server's way to send
@@ -261,6 +262,7 @@ public class RoomHubSeam internal constructor(
             confirmsFlush = Claim.No("a hub cannot tell what its spokes' links still hold"),
             watchesPath = Claim.No("a hub does not follow its spokes' paths"),
             reach = Reach.ROUTED,
+            features = LinkFeatures.none("a hub does not open its links with the shared layer (#4572)"),
         ),
     ).asStateFlow()
     override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()

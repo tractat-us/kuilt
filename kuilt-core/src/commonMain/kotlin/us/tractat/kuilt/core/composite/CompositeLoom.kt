@@ -165,6 +165,7 @@ public class CompositeLoom(
             confirmsFlush = caps.map { it.confirmsFlush }.least(NO_PLY),
             watchesPath = caps.map { it.watchesPath }.least(NO_PLY),
             reach = Reach.DIRECT,
+            features = caps.map { it.features }.least(NO_PLY),
             keyedPeerIds = caps.any { it.keyedPeerIds },
             derivedIdScope = DerivedIdScope.PerRoom,
         )

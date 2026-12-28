@@ -189,6 +189,33 @@ sealed interface us.tractat.kuilt.core.fabric/Claim { // us.tractat.kuilt.core.f
     }
 }
 
+sealed interface us.tractat.kuilt.core.fabric/FeatureSupport { // us.tractat.kuilt.core.fabric/FeatureSupport|null[0]
+    final class None : us.tractat.kuilt.core.fabric/FeatureSupport { // us.tractat.kuilt.core.fabric/FeatureSupport.None|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.core.fabric/FeatureSupport.None.<init>|<init>(kotlin.String){}[0]
+
+        final val why // us.tractat.kuilt.core.fabric/FeatureSupport.None.why|{}why[0]
+            final fun <get-why>(): kotlin/String // us.tractat.kuilt.core.fabric/FeatureSupport.None.why.<get-why>|<get-why>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.core.fabric/FeatureSupport.None.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.core.fabric/FeatureSupport.None // us.tractat.kuilt.core.fabric/FeatureSupport.None.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/FeatureSupport.None.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/FeatureSupport.None.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/FeatureSupport.None.toString|toString(){}[0]
+    }
+
+    final object Native : us.tractat.kuilt.core.fabric/FeatureSupport { // us.tractat.kuilt.core.fabric/FeatureSupport.Native|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/FeatureSupport.Native.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/FeatureSupport.Native.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/FeatureSupport.Native.toString|toString(){}[0]
+    }
+
+    final object Shared : us.tractat.kuilt.core.fabric/FeatureSupport { // us.tractat.kuilt.core.fabric/FeatureSupport.Shared|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/FeatureSupport.Shared.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/FeatureSupport.Shared.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/FeatureSupport.Shared.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.core.fabric/Flush { // us.tractat.kuilt.core.fabric/Flush|null[0]
     open val claim // us.tractat.kuilt.core.fabric/Flush.claim|{}claim[0]
         open fun <get-claim>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core.fabric/Flush.claim.<get-claim>|<get-claim>(){}[0]
@@ -716,6 +743,21 @@ final class us.tractat.kuilt.core.fabric/HelloUnsupportedVersionException : us.t
         final fun <get-supportedVersion>(): kotlin/Int // us.tractat.kuilt.core.fabric/HelloUnsupportedVersionException.supportedVersion.<get-supportedVersion>|<get-supportedVersion>(){}[0]
 }
 
+final class us.tractat.kuilt.core.fabric/LinkFeatures { // us.tractat.kuilt.core.fabric/LinkFeatures|null[0]
+    final val support // us.tractat.kuilt.core.fabric/LinkFeatures.support|{}support[0]
+        final fun <get-support>(): kotlin.collections/Map<us.tractat.kuilt.core.fabric/LinkFeature, us.tractat.kuilt.core.fabric/FeatureSupport> // us.tractat.kuilt.core.fabric/LinkFeatures.support.<get-support>|<get-support>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/LinkFeatures.equals|equals(kotlin.Any?){}[0]
+    final fun get(us.tractat.kuilt.core.fabric/LinkFeature): us.tractat.kuilt.core.fabric/FeatureSupport // us.tractat.kuilt.core.fabric/LinkFeatures.get|get(us.tractat.kuilt.core.fabric.LinkFeature){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/LinkFeatures.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/LinkFeatures.toString|toString(){}[0]
+
+    final object Companion { // us.tractat.kuilt.core.fabric/LinkFeatures.Companion|null[0]
+        final fun none(kotlin/String): us.tractat.kuilt.core.fabric/LinkFeatures // us.tractat.kuilt.core.fabric/LinkFeatures.Companion.none|none(kotlin.String){}[0]
+        final fun of(kotlin/Function1<us.tractat.kuilt.core.fabric/LinkFeature, us.tractat.kuilt.core.fabric/FeatureSupport>): us.tractat.kuilt.core.fabric/LinkFeatures // us.tractat.kuilt.core.fabric/LinkFeatures.Companion.of|of(kotlin.Function1<us.tractat.kuilt.core.fabric.LinkFeature,us.tractat.kuilt.core.fabric.FeatureSupport>){}[0]
+    }
+}
+
 final class us.tractat.kuilt.core.fabric/LinkRejectedException : kotlin/Exception { // us.tractat.kuilt.core.fabric/LinkRejectedException|null[0]
     constructor <init>(us.tractat.kuilt.core/PeerId, kotlin/Boolean) // us.tractat.kuilt.core.fabric/LinkRejectedException.<init>|<init>(us.tractat.kuilt.core.PeerId;kotlin.Boolean){}[0]
 
@@ -1014,8 +1056,8 @@ final class us.tractat.kuilt.core/Swatch { // us.tractat.kuilt.core/Swatch|null[
 }
 
 final class us.tractat.kuilt.core/TransportCapability { // us.tractat.kuilt.core/TransportCapability|null[0]
-    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core/Reach) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach){}[0]
-    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core/Reach, kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core/Reach, us.tractat.kuilt.core.fabric/LinkFeatures) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;us.tractat.kuilt.core.fabric.LinkFeatures){}[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/FabricAvailability, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core.fabric/Claim, us.tractat.kuilt.core/Reach, us.tractat.kuilt.core.fabric/LinkFeatures, kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...) // us.tractat.kuilt.core/TransportCapability.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;us.tractat.kuilt.core.fabric.LinkFeatures;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
 
     final val availability // us.tractat.kuilt.core/TransportCapability.availability|{}availability[0]
         final fun <get-availability>(): us.tractat.kuilt.core/FabricAvailability // us.tractat.kuilt.core/TransportCapability.availability.<get-availability>|<get-availability>(){}[0]
@@ -1025,6 +1067,8 @@ final class us.tractat.kuilt.core/TransportCapability { // us.tractat.kuilt.core
         final fun <get-derivedIdScope>(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.derivedIdScope.<get-derivedIdScope>|<get-derivedIdScope>(){}[0]
     final val encrypted // us.tractat.kuilt.core/TransportCapability.encrypted|{}encrypted[0]
         final fun <get-encrypted>(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.encrypted.<get-encrypted>|<get-encrypted>(){}[0]
+    final val features // us.tractat.kuilt.core/TransportCapability.features|{}features[0]
+        final fun <get-features>(): us.tractat.kuilt.core.fabric/LinkFeatures // us.tractat.kuilt.core/TransportCapability.features.<get-features>|<get-features>(){}[0]
     final val keyedPeerIds // us.tractat.kuilt.core/TransportCapability.keyedPeerIds|{}keyedPeerIds[0]
         final fun <get-keyedPeerIds>(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.keyedPeerIds.<get-keyedPeerIds>|<get-keyedPeerIds>(){}[0]
     final val reach // us.tractat.kuilt.core/TransportCapability.reach|{}reach[0]
@@ -1040,10 +1084,11 @@ final class us.tractat.kuilt.core/TransportCapability { // us.tractat.kuilt.core
     final fun component4(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.component4|component4(){}[0]
     final fun component5(): us.tractat.kuilt.core.fabric/Claim // us.tractat.kuilt.core/TransportCapability.component5|component5(){}[0]
     final fun component6(): us.tractat.kuilt.core/Reach // us.tractat.kuilt.core/TransportCapability.component6|component6(){}[0]
-    final fun component7(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.component7|component7(){}[0]
-    final fun component8(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.component8|component8(){}[0]
-    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core/Reach = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach){}[0]
-    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core/Reach = ..., kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
+    final fun component7(): us.tractat.kuilt.core.fabric/LinkFeatures // us.tractat.kuilt.core/TransportCapability.component7|component7(){}[0]
+    final fun component8(): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.component8|component8(){}[0]
+    final fun component9(): us.tractat.kuilt.core/DerivedIdScope // us.tractat.kuilt.core/TransportCapability.component9|component9(){}[0]
+    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core/Reach = ..., us.tractat.kuilt.core.fabric/LinkFeatures = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;us.tractat.kuilt.core.fabric.LinkFeatures){}[0]
+    final fun copy(kotlin.collections/Set<us.tractat.kuilt.core/TransportRole> = ..., us.tractat.kuilt.core/FabricAvailability = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core.fabric/Claim = ..., us.tractat.kuilt.core/Reach = ..., us.tractat.kuilt.core.fabric/LinkFeatures = ..., kotlin/Boolean = ..., us.tractat.kuilt.core/DerivedIdScope = ...): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.core/TransportCapability.copy|copy(kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.FabricAvailability;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.fabric.Claim;us.tractat.kuilt.core.Reach;us.tractat.kuilt.core.fabric.LinkFeatures;kotlin.Boolean;us.tractat.kuilt.core.DerivedIdScope){}[0]
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/TransportCapability.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/TransportCapability.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.core/TransportCapability.toString|toString(){}[0]

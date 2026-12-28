@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.LinkFeatures
 
 /**
  * What a fabric is, whether it is usable now, and what it promises: said before a connection by [Loom.capability],
@@ -16,7 +17,7 @@ import us.tractat.kuilt.core.fabric.Claim
  *
  * **A loom's three claims are a floor.** It says [Claim.Yes] only where every seam it weaves will, once that seam
  * has a link. A seam may then say more, such as that this one is encrypted. A seam over other seams, or over
- * several links, says the least that any of them does, and the furthest [reach].
+ * several links, says the least that any of them does, [features] included, and the furthest [reach].
  *
  * @property roles what the fabric is for.
  * @property availability whether it is usable now, or cannot tell.
@@ -25,6 +26,8 @@ import us.tractat.kuilt.core.fabric.Claim
  * @property watchesPath whether [availability] follows the device's network path. A no means that it stays as it is,
  *   or, over several links, that one of them is not followed.
  * @property reach how frames get to the peers.
+ * @property features for each [us.tractat.kuilt.core.fabric.LinkFeature], whether this end offers it. A peer may still
+ *   lack it, unless it is [us.tractat.kuilt.core.fabric.FeatureSupport.Native].
  */
 public data class TransportCapability(
     public val roles: Set<TransportRole>,
@@ -33,6 +36,7 @@ public data class TransportCapability(
     public val confirmsFlush: Claim,
     public val watchesPath: Claim,
     public val reach: Reach,
+    public val features: LinkFeatures,
     /**
      * Whether a link this loom weaves proves a device key to a hub that admits an announced peer id
      * only when it is keyed under that key: the key's `did:key`, a `/`, and a label. A hub link loom
