@@ -37,7 +37,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -57,11 +56,11 @@ class MeshSeamStallTest {
         val sending = launch { rig.mesh.broadcast(frame(1)) }
         runCurrent()
         val heardAtOnce = rig.b.sent.toList()
-        advanceTimeBy(DEFAULT_MESH_STALL_BOUND - 1.milliseconds)
+        advanceTimeBy(DEFAULT_MESH_STALL_BOUND - MARGIN)
         runCurrent()
         val before = rig.mesh.peers.value
         val waiting = sending.isActive
-        advanceTimeBy(1.milliseconds)
+        advanceTimeBy(MARGIN)
         runCurrent()
         assertAll(
             { assertEquals(listOf(1), heardAtOnce, "the other peer hears it with no wait") },
@@ -93,7 +92,7 @@ class MeshSeamStallTest {
     @Test
     fun aSlowPeerIsKeptAndGetsEveryFrameInOrder(): TestResult = test {
         val rig = rig()
-        rig.a.onSend = { delay(DEFAULT_MESH_STALL_BOUND - 1.milliseconds) }
+        rig.a.onSend = { delay(DEFAULT_MESH_STALL_BOUND - MARGIN) }
         val sending = List(5) { launch { rig.mesh.broadcast(frame(it)) } }
         sending.forEach { it.join() }
         assertAll(
@@ -109,10 +108,10 @@ class MeshSeamStallTest {
         val rig = rig(stallBound = 3.seconds)
         rig.a.onSend = { NEVER.await() }
         val sending = List(2) { async { runCatchingCancellable { rig.mesh.sendTo(a, frame(it)) }.exceptionOrNull() } }
-        advanceTimeBy(3.seconds - 1.milliseconds)
+        advanceTimeBy(3.seconds - MARGIN)
         runCurrent()
         val before = sending.any { it.isCompleted }
-        advanceTimeBy(1.milliseconds)
+        advanceTimeBy(MARGIN)
         runCurrent()
         assertAll(
             { assertFalse(before, "not before the limit") },
@@ -207,7 +206,7 @@ class MeshSeamStallTest {
         behind.cancel()
         runCurrent()
         val ended = sending.isCompleted && behind.isCompleted
-        advanceTimeBy(DEFAULT_MESH_STALL_BOUND - 1.milliseconds)
+        advanceTimeBy(DEFAULT_MESH_STALL_BOUND - MARGIN)
         takes.complete(Unit)
         rig.mesh.broadcast(frame(3))
         assertAll(
@@ -373,5 +372,11 @@ class MeshSeamStallTest {
 
     private companion object {
         val NEVER = CompletableDeferred<Unit>()
+
+        /**
+         * How far short of the limit counts as before it. A link's clock ([LinkClock]) adds the real time a test takes to the
+         * virtual time it waits, so the limit falls early by that much, and 1 ms was too little on a busy machine.
+         */
+        val MARGIN = 1.seconds
     }
 }
