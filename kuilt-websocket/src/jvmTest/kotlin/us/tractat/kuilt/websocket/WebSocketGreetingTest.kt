@@ -10,14 +10,17 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.close
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: testApplication runs its server on real threads, and the looms' limits are on the same clock
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.DeliveryPolicy
@@ -175,6 +178,26 @@ class WebSocketGreetingTest {
         )
         assertEquals(setOf(HOST, PeerId("friend")), woven.await().peers.value, "a weave that comes later never hears of it")
         client.close()
+    }
+
+    /** An app that handles a link where it collects them. The next client is told so, and is not let in to wait for ever. */
+    @Test
+    fun aClientIsTurnedAwayWhileTheCollectorOfLinksIsBusy() = greetingTest(SOON) { server ->
+        val busyWith = CompletableDeferred<Seam>()
+        val collecting = launch {
+            server.links().collect { seam ->
+                busyWith.complete(seam)
+                awaitCancellation()
+            }
+        }
+        val first = clientLoom("first").join(advertisement())
+        assertEquals(setOf(HOST, PeerId("first")), busyWith.await().peers.value)
+
+        val second = dial("second")
+        second.send(Frame.Binary(true, Hello.encode(PeerId("second"))))
+        assertEquals("nobody took the link within $SOON", second.closeReason.await()?.message)
+        collecting.cancel()
+        first.close()
     }
 
     @Test

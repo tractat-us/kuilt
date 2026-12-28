@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
@@ -416,6 +417,7 @@ internal class LinkSeam(
      * ever. Counted in slices, so that a device that slept through the whole time does not wake up to a seam that ends
      * before its app can run.
      */
+    @OptIn(CoreInternalApi::class)
     private suspend fun endWhenTheAppStopsAfterTheFarEndLeft() {
         val closedFirst = merge(
             flow { awaitTorn(); emit(true) },
@@ -430,7 +432,7 @@ internal class LinkSeam(
             still = if (now == before) still + 1 else 0
             before = now
         }
-        tearDown(CloseReason.Error(IllegalStateException("$remoteId has left, and the app took none of its last frames for ${link.stallBound}")))
+        tearDown(CloseReason.Error(IllegalStateException("${remoteId.forLog()} has left, and the app took none of its last frames for ${link.stallBound}")))
         closeConnOnce()
     }
 

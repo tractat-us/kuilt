@@ -4,7 +4,6 @@ import io.ktor.server.application.Application
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -32,7 +31,7 @@ import javax.jmdns.JmDNS
  *
  * This helper separates the two primitives it composes:
  *  - [KtorServerLoom] mounts the WebSocket route once at construction, and every
- *    joiner waits there for a [nextSeam], which can be called repeatedly — accept-N.
+ *    joiner waits there for [seams], or for a [nextSeam], which can be called repeatedly — accept-N.
  *  - [MDNSServiceAdvertiser] is the advertise-once primitive: [advertise] registers
  *    the service a single time; [close] unregisters it.
  *
@@ -47,7 +46,9 @@ import javax.jmdns.JmDNS
  *     pattern = Pattern("My Session"),
  * )
  * host.advertise()                     // register the mDNS service exactly once
- * host.seams().collect { seam -> handle(seam) }   // one Seam per joiner
+ * scope.launch {
+ *     host.seams().collect { seam -> launch { handle(seam) } }   // one Seam per joiner
+ * }
  * // …later…
  * host.close()                         // unregister the service
  * ```
@@ -141,16 +142,19 @@ public class MDNSMultiAcceptHost(
      * dial its own host (the #1466 recipe, one transport up). The link's greeting refuses
      * a peer that has this end's own id, and this method goes on waiting for a genuine joiner.
      *
-     * A joiner is let in by the call that returns its [Seam], and waits up to 10 s for that. Call this
-     * again as soon as it returns.
+     * A joiner is let in by the call that returns its [Seam], and waits up to 10 s for that. One call greets
+     * one joiner at a time, so a loop of calls has each wait for those before it. For many joiners use [seams].
      */
     public suspend fun nextSeam(): Seam = server.nextLink()
 
     /**
-     * A cold stream of accepted seams — repeatedly calls [nextSeam], emitting one
-     * [Seam] per joiner. Convenience over an explicit accept-loop.
+     * Every joiner that connects while this is collected, one [Seam] each, as [KtorServerLoom.links] gives them.
+     * The joiners are greeted side by side, so one that is slow, or silent, holds up nobody else.
+     *
+     * **Handle each seam in a coroutine of its own**: `seams().collect { seam -> launch { handle(seam) } }`. While the
+     * collector is busy with one, no other joiner is taken, and one that waits for 10 s is turned away.
      */
-    public fun seams(): Flow<Seam> = flow { while (true) emit(nextSeam()) }
+    public fun seams(): Flow<Seam> = server.links()
 
     /**
      * Unregisters the mDNS service. Does **not** close [jmdns] or stop the server —

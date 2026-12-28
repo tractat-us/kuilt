@@ -15,11 +15,20 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real sockets, whose reads block their thread
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.Hello
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import java.util.concurrent.CopyOnWriteArrayList
@@ -103,6 +112,33 @@ class WebSocketAbandonedJoinTest {
             .let { assertTrue(it.isClosed, "and no Hello was said") }
     }
 
+    /**
+     * Two clients are in their greetings at once, and the collector is busy with the first that comes out of it. The
+     * other link is open too by then, and nobody but [KtorServerLoom.links] knows of it.
+     */
+    @Test
+    fun aLinkThatItsCollectorWasNeverGivenIsClosed() = runBlocking {
+        val given = CompletableDeferred<Seam>()
+        val collecting = launch {
+            serverLoom.links().collect { seam ->
+                given.complete(seam)
+                awaitCancellation()
+            }
+        }
+        val http = client(CIO)
+        val joins = listOf("one", "two").map { id -> async(Dispatchers.IO) { KtorClientLoom(http, selfPeerId = PeerId(id)).join(advertisement()) } }
+        held.onceAsked(times = 2) { held.release() }
+        val clients = withTimeout(TEST_WEDGE_BACKSTOP) { joins.awaitAll() }
+        val kept = given.await()
+        collecting.cancelAndJoin()
+
+        val (taken, forgotten) = clients.partition { it.selfId in kept.peers.value }
+        assertEquals(1, forgotten.size, "rig: the collector was given one of the two")
+        assertNotNull(withTimeoutOrNull(SOON) { forgotten.single().state.first { it is SeamState.Torn } }, "the link that nobody has is still open")
+        assertEquals(setOf(HOST, taken.single().selfId), taken.single().peers.value, "the one it was given is the collector's to close")
+        kept.close()
+    }
+
     private fun assertTheServerSawItsSocketClose() {
         assertEquals(1, accepted.size, "rig: it had dialled")
         assertTrue(accepted.single().closeFuture().await(SOON.inWholeMilliseconds, TimeUnit.MILLISECONDS), "the socket is still open")
@@ -114,19 +150,23 @@ class WebSocketAbandonedJoinTest {
 
     /** Holds what it is given until [release], as a full thread pool does. */
     private class HeldDispatcher : CoroutineDispatcher() {
-        private val asked = CompletableDeferred<Unit>()
+        private val asked = MutableStateFlow(0)
         private val released = CompletableDeferred<Unit>()
 
         override fun dispatch(context: CoroutineContext, block: Runnable) {
             released.invokeOnCompletion { Dispatchers.IO.dispatch(context, block) }
-            asked.complete(Unit)
+            asked.update { it + 1 }
         }
 
-        suspend fun cancelOnceItIsAsked(waiting: Job) {
-            withTimeout(TEST_WEDGE_BACKSTOP) { asked.await() }
+        suspend fun cancelOnceItIsAsked(waiting: Job) = onceAsked(times = 1) {
             waiting.cancel()
             release()
             waiting.join()
+        }
+
+        suspend fun onceAsked(times: Int, act: suspend () -> Unit) {
+            withTimeout(TEST_WEDGE_BACKSTOP) { asked.first { it >= times } }
+            act()
         }
 
         fun release() {

@@ -10,6 +10,7 @@ import io.ktor.websocket.CloseReason
 import io.ktor.websocket.close
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
@@ -32,13 +34,16 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.checkNotUnderTestDispatcher
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Hello
+import us.tractat.kuilt.core.fabric.HelloAbsentException
 import us.tractat.kuilt.core.fabric.HelloFormatException
 import us.tractat.kuilt.core.fabric.HelloSelfConnectionException
 import us.tractat.kuilt.core.fabric.HelloUnexpectedPeerException
 import us.tractat.kuilt.core.fabric.LinkNotOpenedException
 import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.forLog
 import us.tractat.kuilt.session.withPrincipal
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -95,8 +100,9 @@ public class KtorServerLoom internal constructor(
 ) : Loom {
     /**
      * @param dispatcher Scheduler for each per-connection seam's read/write loops; the loom
-     *   confines it to a single thread via `limitedParallelism(1)`. Production default is
-     *   [Dispatchers.IO]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
+     *   confines it to a single thread via `limitedParallelism(1)`. It has to be a real one, in tests too, since the
+     *   sockets are real: a `kotlinx.coroutines.test.TestDispatcher` is refused by name. For a test on virtual time
+     *   use a [us.tractat.kuilt.core.InMemoryLoom].
      * @param pingPeriod WebSocket ping period. A ping unanswered past the pong timeout (which tracks
      *   this value) tears the session down, so a **half-open** link — silently dead TCP, no FIN/RST —
      *   is detected in ~2×[pingPeriod] rather than the multi-minute TCP-RTO window, promptly and
@@ -145,6 +151,13 @@ public class KtorServerLoom internal constructor(
     private val greeted = Channel<GreetedClient>(Channel.RENDEZVOUS, onUndeliveredElement = { it.letGo() })
 
     init {
+        checkNotUnderTestDispatcher(
+            scope = CoroutineScope(dispatcher),
+            typeName = "KtorServerLoom",
+            substitute = "an InMemoryLoom",
+            strict = true,
+            expectVirtualTime = false,
+        )
         installWebSocketsIfAbsent(application)
         application.routing {
             webSocket(path) {
@@ -165,18 +178,20 @@ public class KtorServerLoom internal constructor(
         val link = WebSocketConnection(this)
         val announced = call.request.queryParameters[PEER_QUERY_PARAM]?.let { PeerId(it) }
         val hello = try {
-            withTimeoutOrNull(linkSettings.greetingBound) { link.incoming.firstOrNull() }
+            withTimeoutOrNull(linkSettings.greetingBound) { link.incoming.firstOrNull() ?: throw HelloAbsentException() }
+        } catch (_: HelloAbsentException) {
+            return left(announced, "it had not said its Hello")
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            return refuse(CloseReason.Codes.PROTOCOL_ERROR, "not a kuilt Hello", failure)
-        } ?: return refuse(CloseReason.Codes.VIOLATED_POLICY, "no Hello within ${linkSettings.greetingBound}")
+            return refuse(announced, CloseReason.Codes.PROTOCOL_ERROR, "not a kuilt Hello", failure)
+        } ?: return refuse(announced, CloseReason.Codes.VIOLATED_POLICY, "no Hello within ${linkSettings.greetingBound}")
         val peerId = try {
             Hello.decode(hello)
         } catch (failure: HelloFormatException) {
-            return refuse(CloseReason.Codes.PROTOCOL_ERROR, "not a kuilt Hello", failure)
+            return refuse(announced, CloseReason.Codes.PROTOCOL_ERROR, "not a kuilt Hello", failure)
         }
         if (announced != null && peerId != announced) {
-            return refuse(CloseReason.Codes.VIOLATED_POLICY, "the Hello names another peer than ?$PEER_QUERY_PARAM=", HelloUnexpectedPeerException(announced, peerId))
+            return refuse(announced, CloseReason.Codes.VIOLATED_POLICY, "the Hello names another peer than ?$PEER_QUERY_PARAM=", HelloUnexpectedPeerException(announced, peerId))
         }
         return GreetedClient(peerId, link.after(hello), principalExtractor(call))
     }
@@ -185,18 +200,27 @@ public class KtorServerLoom internal constructor(
     private suspend fun DefaultWebSocketServerSession.offer(client: GreetedClient): Boolean {
         val taken = withTimeoutOrNull(linkSettings.greetingBound) {
             select {
-                closeReason.onAwait { false }
+                closeReason.onAwait {
+                    left(client.peerId, "it waited for a weave")
+                    false
+                }
                 greeted.onSend(client) { true }
             }
         }
         // A weave can take the client in the instant that the time runs out, and then the answer above is lost.
         if (taken != null || !client.withdraw()) return taken ?: true
-        refuse(CloseReason.Codes.TRY_AGAIN_LATER, "nobody took the link within ${linkSettings.greetingBound}")
+        refuse(client.peerId, CloseReason.Codes.TRY_AGAIN_LATER, "nobody took the link within ${linkSettings.greetingBound}")
         return false
     }
 
-    private suspend fun DefaultWebSocketServerSession.refuse(code: CloseReason.Codes, why: String, cause: Throwable? = null): GreetedClient? {
-        log.info { "ws.link.refused path=$path: $why${cause?.let { " ($it)" }.orEmpty()}" }
+    /** [client] went away by itself, which is no fault of anybody's. */
+    private fun left(client: PeerId?, meanwhile: String): GreetedClient? {
+        log.info { "ws.link.left path=$path peer=${client.name()}: $meanwhile" }
+        return null
+    }
+
+    private suspend fun DefaultWebSocketServerSession.refuse(client: PeerId?, code: CloseReason.Codes, why: String, cause: Throwable? = null): GreetedClient? {
+        log.info { "ws.link.refused path=$path peer=${client.name()}: $why${cause?.let { " ($it)" }.orEmpty()}" }
         close(CloseReason(code, why))
         return null
     }
@@ -326,7 +350,7 @@ public class KtorServerLoom internal constructor(
             client.letGo()
             currentCoroutineContext().ensureActive()
             if (!failure.isTheClients()) throw failure
-            log.info { "ws.link.refused path=$path peer=${client.peerId.value}: $failure" }
+            log.info { "ws.link.refused path=$path peer=${client.peerId.name()}: $failure" }
             throw ClientTurnedAwayException(failure)
         }
         client.woven.complete(seam)
@@ -355,6 +379,10 @@ internal interface ClientLoom : Loom {
 
 /** One client failed in its greeting, and has been let go. The server is as well as before. */
 internal class ClientTurnedAwayException(cause: Throwable) : Exception(cause)
+
+/** For the log. A client picks its own id, and may give none in its URL. */
+@OptIn(CoreInternalApi::class)
+private fun PeerId?.name(): String = this?.forLog() ?: "(not given)"
 
 /** Whether one client is to blame, so that the next may do better. */
 private fun Throwable.isTheClients(): Boolean =

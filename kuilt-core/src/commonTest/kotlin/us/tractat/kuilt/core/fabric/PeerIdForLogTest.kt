@@ -1,6 +1,5 @@
 @file:OptIn(CoreInternalApi::class)
 
-
 package us.tractat.kuilt.core.fabric
 
 import us.tractat.kuilt.core.CoreInternalApi

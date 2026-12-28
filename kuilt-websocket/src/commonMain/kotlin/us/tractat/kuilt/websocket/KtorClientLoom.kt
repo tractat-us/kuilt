@@ -5,6 +5,7 @@ package us.tractat.kuilt.websocket
 import io.ktor.client.HttpClient
 import io.ktor.client.request.header
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.DerivedIdScope
@@ -15,6 +16,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Weft
+import us.tractat.kuilt.core.checkNotUnderTestDispatcher
 import us.tractat.kuilt.core.fabric.HelloAbsentException
 import us.tractat.kuilt.core.fabric.HelloSelfConnectionException
 import us.tractat.kuilt.core.fabric.HelloUnexpectedPeerException
@@ -82,8 +84,9 @@ public class KtorClientLoom internal constructor(
     /**
      * @param httpClient The Ktor client every dial goes through. The loom does not close it.
      * @param dispatcher Scheduler for the per-connection seam's read/write loops; the loom
-     *   confines it to a single thread via `limitedParallelism(1)`. Production default is
-     *   [Dispatchers.Default]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
+     *   confines it to a single thread via `limitedParallelism(1)`. It has to be a real one, in tests too, since the
+     *   socket is real: [weave] refuses a `kotlinx.coroutines.test.TestDispatcher` by name. For a test on virtual time
+     *   use a [us.tractat.kuilt.core.InMemoryLoom].
      * @param selfPeerId The fabric identity this loom presents on every join whose rendezvous chooses
      *   none. Defaults to a random UUID minted once at construction; supply a deterministic value for
      *   stable cluster-client identity across reconnects.
@@ -140,6 +143,7 @@ public class KtorClientLoom internal constructor(
      * @throws IllegalArgumentException if the tag is not a [WebSocketAdvertisement], or the dial
      *   context carries a device proof made out to another origin or path than its URL. Nothing is
      *   sent then.
+     * @throws IllegalStateException if this loom was given a `kotlinx.coroutines.test.TestDispatcher`.
      * @throws us.tractat.kuilt.core.fabric.HelloFormatException for a server that says no Hello in time, or a bad one.
      * @throws HelloUnexpectedPeerException for a server that is not the one advertised.
      * @throws HelloSelfConnectionException for a server that is this client itself.
@@ -158,6 +162,13 @@ public class KtorClientLoom internal constructor(
                 require(advertisement is WebSocketAdvertisement) {
                     "KtorClientLoom only joins WebSocketAdvertisement, got ${advertisement::class}"
                 }
+                checkNotUnderTestDispatcher(
+                    scope = CoroutineScope(dispatcher),
+                    typeName = "KtorClientLoom",
+                    substitute = "an InMemoryLoom",
+                    strict = true,
+                    expectVirtualTime = false,
+                )
                 requireScopedHub(derivedIdScope, advertisement.url)
                 val selfId = rendezvous.selfId ?: selfPeerId
                 val dialContext = weft()

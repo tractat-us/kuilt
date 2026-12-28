@@ -187,6 +187,7 @@ private fun Connection.attested(): Principal? = (this as? PrincipalAttested)?.pr
 private class Greeted(val remoteId: PeerId, val agreed: Map<LinkFeature, BothEnds>)
 
 /** One end's half of one greeting. */
+@OptIn(CoreInternalApi::class)
 private class Greeting(
     private val link: Connection,
     private val selfId: PeerId,
@@ -260,7 +261,7 @@ private class Greeting(
         saidHello.value = true
         val agreed = AgreedFeatures(mine, theirs)
         refuse(theirs, agreed)
-        waitingFor.value = "this end to decide whether to let ${theirs.peerId} in"
+        waitingFor.value = "this end to decide whether to let ${theirs.peerId.forLog()} in"
         if (!admission.admit(principal, theirs.peerId)) {
             throw LinkRejectedException(theirs.peerId, attested = principal != null)
         }
@@ -272,10 +273,10 @@ private class Greeting(
         if (expected != null && theirs.peerId != expected) throw HelloUnexpectedPeerException(expected, theirs.peerId)
         linkFeatures.forEach { feature ->
             if (feature in native && theirs.offers(feature)) {
-                throw LinkFeatureException(feature, "${theirs.peerId} offers to share $feature, which this end's transport says it has by itself")
+                throw LinkFeatureException(feature, "${theirs.peerId.forLog()} offers to share $feature, which this end's transport says it has by itself")
             }
             if (feature in settings.needs && feature !in native && feature !in agreed.features) {
-                throw LinkFeatureException(feature, "${theirs.peerId} does not offer $feature, which this end needs")
+                throw LinkFeatureException(feature, "${theirs.peerId.forLog()} does not offer $feature, which this end needs")
             }
         }
     }
@@ -293,13 +294,14 @@ private class Greeting(
      * that as the end of the stream, or as a failure of the write or of the read.
      */
     private suspend fun swap(ours: ByteArray, remoteId: PeerId): ByteArray {
-        val theirs = onTheLink({ "the link to $remoteId broke before $remoteId let this end in" }) {
+        val name = remoteId.forLog()
+        val theirs = onTheLink({ "the link to $name broke before $name let this end in" }) {
             waitingFor.value = "the transport to take this end's Open"
             link.send(ours)
-            waitingFor.value = "$remoteId to let this end in"
+            waitingFor.value = "$name to let this end in"
             link.incoming.firstOrNull()
         }
-        return theirs ?: throw LinkNotOpenedException("$remoteId closed the link and did not let this end in")
+        return theirs ?: throw LinkNotOpenedException("$name closed the link and did not let this end in")
     }
 
     /** What the transport throws in [use] is the link's failure, a cancellation that it made up included. */
