@@ -200,32 +200,35 @@ one order of moves through Raft. @keddie ruled on 2026-12-28 that the floor cove
 
 **One question decides every change: what if the older end never got the message?** Both parts already live with lost messages.
 `Quilter` compares digests now and then and sends what is missing. Raft sends again, and never counts a vote or a copy that it
-did not hear of. So a change that an older end merely misses is safe. A change that it half understands is not. What the change
-is for must also still work, or at least wait, while an older member is there.
+did not hear of. So a change that an older end merely misses is safe. A change that it half understands is not. But an older end misses
+it every time, and not once. So the group also has to go on without it: still share its data, elect a leader and commit.
 
 **What changes in the floor release.** Raft's bytes stay as they are. `Quilter`'s change once:
 
 - **A `QuiltMessage` carries its state as a byte string.** kuilt reads the message around it with a codec that skips unknown
   fields. It then reads the state with the app's `binaryFormat`, strict unless the app says otherwise. This costs one
-  copy, and at most 5 bytes in each frame that holds a state.
+  copy, and at most 5 bytes in each frame that holds a state. It has to be a real CBOR byte string. By default `Cbor` writes a `ByteArray` as a
+  list of numbers, at up to twice the size.
 - **The root is the hash of those state bytes alone.** Today it covers a made-up `FullState`, so a new field there that is always written would
   change every root.
 - **`Quilter`'s constructor takes the state's serializer** in place of one for `QuiltMessage<S>`, as the factory function does now.
-- **A state that cannot be read is logged as a warning, once for each peer.** Today it is a debug line, and the app sees two phones that quietly
-  disagree. It is still dropped and not acked.
+- **A state that cannot be read is logged as a warning, once for each peer.** Today it is a debug line. It is still dropped and not
+  acked, and that costs a lot: see *What stays the app's job*.
 - **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
 
 **What a change to `Quilter` may be, from the floor on:**
 
 | Change | An older member | Allowed |
 |---|---|---|
-| a new optional field in a `QuiltMessage` | skips it | yes |
-| a new kind of `QuiltMessage` | drops it | yes, beside the digests, `FullStateRequest` and `FullState`, which repair whatever is missed |
+| a new optional field in a `QuiltMessage` | skips it | yes, if the rest of the message is still true without it. A `FullState` that says "part 1 of 3" is not. |
 | a new meaning for an old field | acts on the old one | no: use a new field |
+| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. |
 | a clean-up that needs to hear something new from every member | never says it | yes, if silence holds the clean-up back |
 | a new field in a CRDT's encoding, or another order | refuses the state; or never has the same root, so whole states go back and forth in every round | no: make a new type |
-| another result from `piece` for the same two states | ends with other data, for good | no: make a new type |
-| a fix to how a state is read, such as the order of a list | shows the old reading until it updates | yes, if nothing is decided by it |
+| refusing a state or message that was read before | goes on sending it, and is refused each time | yes, if no build since the floor can write it |
+| writing one that an older build refuses | loses it each time | no |
+| another result from `piece`, or another choice of what a clean-up drops | ends with other data, for good | no: make a new type |
+| a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
 
 **Why the state stays strict.** An `Rga` that skipped `compactedBelow` could take purged entries back. An app's own values are no
 safer. Say a new phone writes a register whose value has a new field, and an old phone skips the field. Both now hold the same
@@ -236,25 +239,34 @@ heard it from the old one never gets the field. (Read in the code, not run.)
 
 | Change | An older node | Allowed |
 |---|---|---|
-| a new optional field in a message | skips it | yes, if the sender takes no answer about it for "does not know" |
+| a new optional field in a message | skips it | yes, if the rest of the message is still true without it, and the sender takes no answer about it for "does not know". A field that says "these entries are packed" is not. |
+| a new meaning for an old field | acts on the old one | no: use a new field |
 | a new kind of message | drops it, and reports `FrameUndecodable` | yes, if the group gets on without an answer |
-| a new `ForwardOutcome` | cannot read the reply, and the caller waits for its own time limit | no: send `Failed` with a new field |
-| granting a vote, or reporting a copy, in fewer cases | looks like a lost message | yes, if a leader can still be elected |
-| granting a vote, reporting a copy, or committing in more cases | still counts on the old rule | no |
+| a new `ForwardOutcome` | cannot read the reply, and the caller waits for its own time limit | no: send `Failed`, or `NotLeader` if the caller may try again, with a new field |
+| granting a vote, reporting a copy, or committing in fewer cases | looks like a lost message | yes, if a leader can still be elected, and can still commit what an old node sends and acks |
+| any of these in more cases | still counts on the old rule | no |
+| refusing a message that was taken before | goes on sending it, and is refused each time | yes, if no build since the floor can send it |
 | a new field in a `LogEntry` | stores the entry without it. Once it leads, it sends that on, and two nodes hold different entries at one index. | no: put it in the command |
 | a new kind of entry of Raft's own | hands it to the app as a move | no |
-| a new field in `ConfigPayload` or `ClusterConfig` | counts another majority | no |
+| a new field in `ConfigPayload` or `ClusterConfig`, or another moment at which a new membership counts | counts another majority | no |
+| answering a read without hearing from a majority first | may have voted for another leader already | no |
 | new default timers | keeps its own | yes, while each build's heartbeat interval stays well under the other's shortest election timeout |
+| a new default limit, such as `snapshotTotalCeiling` | refuses anything over its own, and is sent it again for ever | yes, if nothing larger is sent than an older node takes |
 | `ClientSessionTable`: its bytes, or which entry counts as a repeat | cannot install the snapshot, or applies a move that others skip | no |
 
 `kuilt-raft/module.md` then says that builds from the floor on can share a group. It keeps today's warning for older ones.
 
-**`GamePresence` is shared data as well.** Its voter list is a bare list and cannot take a field. A new word in a phone's slot replaces "present" there,
-so an old host no longer sees that phone. Something new goes in a slot or a channel of its own.
+**`GamePresence` is shared data as well.** Its voter list is a bare list and cannot take a field. A new word in a phone's slot is no better: an
+old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old phone no longer sees a host there. Something new
+goes in a slot or a channel of its own.
 
-**What stays the app's job:** its own values and moves. It must not write a value, or propose an action, that an older version of the app cannot
-read, until every member has updated. New facts can go under a new key, or in a second `Quilter`. An old member that meets such an action stops
-there: `TurnSequencer.events` fails. That is right, since skipping a move would leave it with another game. `usage.md` has to say all of this.
+**What stays the app's job:** its own values, moves and snapshots. Until every member has updated, it must not write a value, propose an action or
+take a snapshot that an older version of the app cannot read, or change what an existing action does. New facts can go under a new key, or in a
+second `Quilter`. `usage.md` has to say this, and what it costs to get it wrong:
+
+- *One value that an old member cannot read* costs it everything that its author writes afterwards, and every whole state with that value in it. No
+  member can clean up any more, since the old one never says that it has caught up.
+- *One action that it cannot read* stops it there: `TurnSequencer.events` fails. That is right, since skipping a move would leave it with another game.
 
 **The numbers.** `ProtocolVersion` counts these frames too, from the PR that changes `Quilter`'s bytes. That PR raises the minimum to its own number. A
 later change that does not fit a table raises the floor. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
@@ -265,10 +277,15 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **Every kind of frame, with a field nobody knows, reads as if the field were absent.** The kinds are listed from the sealed serializer, so a
   new one cannot be left out. Rig: today's strict codec.
 - **A state with a field nobody knows is refused.** Rig: a codec that skips it, on an `Rga` with purged entries.
-- **The golden vectors of the floor release are never edited.** Those of #2557 are the start.
-- **The released-build test also shares data and a log.** Both builds edit an `Rga` and an `LWWMap`, one purges, and once they agree a round sends no
-  state. Each build leads in turn, commits, hands over, and sends a snapshot. A third node takes its log from the older leader. Rigs: a build that
-  writes a map in another order, and one that adds a field to `LogEntry`.
+- **The golden vectors of the floor release are never edited.** Those of #2557 are the start. They pin bytes and not results. So each `Quilted` type in
+  kuilt also gets two states with the bytes of their `piece`, in both orders, and the bytes after a clean-up if it has one. Rig: another winner at a tie.
+- **The released-build test also shares data and a log.**
+  - *Data:* both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
+  - *Log:* each build leads in turn, commits, takes a move forwarded by the other, answers a read, hands over, and sends a snapshot. A voter and a learner
+    join and leave. A third node takes its log from the older leader. The logs are compared entry by entry, not move by move.
+  - *Rigs:* a build that writes a map in another order, one that adds a field to `LogEntry`, and one that no longer sends `Ack`.
+
+No test sees a rule of Raft that changed without a byte. That stays with review, and the table is what it reviews against.
 
 ## Settled — don't reopen
 
@@ -303,5 +320,6 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 ## Open
 
 - **Which other formats does the floor cover?** `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` send strict formats of their own.
-  Nobody has read them for this. The proposal is to leave them out, and to say so in `usage.md`.
+  Nobody has read them for this. The proposal is to leave them out, and to say so in `usage.md`. `:kuilt-liveness` and `:kuilt-gossip` are another matter: `:kuilt-game`
+  uses the first and can run over the second, so their frames have to be read for this with step 9b.
 - **What should a second collector of a raw seam do?** That is wider than sessions: #2741 and #3096.
