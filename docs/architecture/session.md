@@ -218,7 +218,7 @@ it every time, and not once. So the group also has to go on without it: still sh
 - **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
   shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.
 
-**A build can say "you are too old to read this" (proposed, see *Open*).** Without it an older end can skip and it can drop, but it cannot know that it has been left behind.
+**A build can say "you are too old to read this".** Without it an older end can skip and it can drop, but it cannot know that it has been left behind.
 The floor build is the one that will be old, so it has to know this rule from the start:
 
 - **In `Quilter`,** each kind that carries a state has an optional number, `needs`, 0 when absent. If it is above what this build knows, the state is not read and not
@@ -343,6 +343,11 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
 - **Skip unknown fields in the state too.** See *Why the state stays strict*.
 - **The formats of `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` in the floor too.** They are strict formats of their own, and
   @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
+- **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
+  into the floor release on 2026-12-28.
+- **Two known faults under the floor.** Compacting a `Fugue` can swap visible elements (#4750), and a key that is removed from an `ORMap` or a `JsonCrdt` and written again can
+  lose a write (#3126). Both fixes change what is written or how it merges, so the floor would keep the faults. @keddie ruled on 2026-12-28 that neither is covered until it is fixed.
+  `usage.md` has to say that all members of a room that use them run one build.
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore
   does not need the log. If one is ever needed, a node can say in an optional field that it knows it, and the leader can wait until all have.
 
@@ -360,9 +365,5 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   starting a second reader.
 
 ## Open
-
-- **Does the floor release carry `needs`, in `Quilter` and in Raft?** Proposed: yes. It can only be added now, since a build that is already out cannot learn it.
-- **Are two known faults under the floor?** Compacting a `Fugue` can swap visible elements (#4750), and a key that is removed from an `ORMap` or a `JsonCrdt` and written again can
-  lose a write (#3126). Both fixes change what is written or how it merges. Proposed: neither is covered yet, and `usage.md` says that all members of a room that use them run one build.
 
 - **What should a second collector of a raw seam do?** That is wider than sessions: #2741 and #3096.
