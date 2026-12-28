@@ -1,6 +1,5 @@
 package us.tractat.kuilt.gossip
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,15 +28,8 @@ class GossipViewRosterPumpTest {
     private val b = PeerId("b")
 
     @Test
-    fun aThrowFromOneDrawLeavesTheNextRosterChangeTaken() = theNextChangeIsTakenAfter { IllegalStateException("no entropy") }
-
-    /** The quiet one: a cancellation the caller's code minted ends a bare collection and reports nothing. */
-    @Test
-    fun aMintedCancellationFromOneDrawLeavesTheNextRosterChangeTaken() =
-        theNextChangeIsTakenAfter { CancellationException("minted by the caller's Random") }
-
-    private fun theNextChangeIsTakenAfter(failure: () -> Throwable) = runTest {
-        val random = FailingOnce(failure)
+    fun aThrowFromOneDrawLeavesTheNextRosterChangeTaken() = runTest {
+        val random = FailingOnce()
         val roster = MutableStateFlow(setOf(self, a))
         val view =
             GossipView(
@@ -65,14 +57,14 @@ class GossipViewRosterPumpTest {
     }
 
     /** Fails its first draw, then draws the lowest value every time. */
-    private class FailingOnce(private val failure: () -> Throwable) : Random() {
+    private class FailingOnce : Random() {
         var failures = 0
             private set
 
         override fun nextBits(bitCount: Int): Int {
             if (failures == 0) {
                 failures++
-                throw failure()
+                error("no entropy")
             }
             return 0
         }

@@ -10,16 +10,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.pumpLatestIn
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
@@ -152,6 +153,8 @@ public class GossipView(
      * Starts the view manager on [scope]. Launches the command processor (sole
      * mutator of view state) and the roster watcher (jittered recompute trigger).
      * The view stays empty until the first jittered recompute completes.
+     * A roster change that fails before it is queued, such as a throw from [random], is logged and
+     * lost. The watcher goes on, and the next change brings the whole roster.
      * When the command processor terminates, it empties the active and spare
      * views after its last reconciliation, so no in-flight update can restore them.
      */
@@ -164,11 +167,16 @@ public class GossipView(
                 _active.value = emptySet()
             }
         }
-        scope.launch {
-            roster.collectLatest { current ->
-                delay(jitterMillis())
-                commands.send(Command.RosterChanged(current))
-            }
+        roster.pumpLatestIn(
+            scope,
+            onFailure = { half, cause ->
+                logger.error(cause) { "gossip view: ${selfId.value} could not take a roster change ($half)" }
+                PumpVerdict.CONTINUE
+            },
+            name = "gossip-view-roster[${selfId.value}]",
+        ) { current ->
+            delay(jitterMillis())
+            commands.send(Command.RosterChanged(current))
         }
     }
 
