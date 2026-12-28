@@ -174,6 +174,15 @@ internal fun <Id : Comparable<Id>> compareCompactPositions(a: Map<Id, Id>, b: Ma
 }
 
 /**
+ * Refuse an op that places [id] by [predecessor] when [predecessor] is not older (#4722). A new id takes
+ * a Lamport time above everything its author has seen, so no honest op does. One from a peer could
+ * otherwise tie the walk of [nearestPresentAncestor] into a loop.
+ */
+internal fun <Id : Comparable<Id>> requireOlder(id: Id, predecessor: Id) {
+    require(predecessor < id) { "an element's predecessor must have a lower id than the element: $predecessor is not below $id" }
+}
+
+/**
  * Chain-walk [positions] from [start] to the nearest ancestor that is still
  * [present] — or the [head] sentinel. This is the positional-reroot resolution
  * shared by [Rga]'s `computeSequence` and [Fugue]'s `buildTree`: when an insert's
@@ -184,9 +193,9 @@ internal fun <Id : Comparable<Id>> compareCompactPositions(a: Map<Id, Id>, b: Ma
  * [positions] is the union of every [LogOp.Compact] op's recorded position map
  * (`compactPositions`); [present] is the set of live (non-compacted) ids.
  *
- * The walk is bounded: compaction only removes causally-stable elements with no
- * surviving successor, so [positions] is acyclic and terminates at [head] or a
- * present id within O(compacted depth) steps.
+ * The walk ends because each step goes to a lower id: a [LogOp.Compact] op cannot be built
+ * otherwise ([requireOlder], #4722). It reaches [head] or a present id within O(compacted depth)
+ * steps.
  *
  * Pure `Id`-and-`Map<Id, Id>` logic — it needs neither the op-view nor dot adapters,
  * so it lives as a free function beside [OpLogEngine] rather than as a method on it.

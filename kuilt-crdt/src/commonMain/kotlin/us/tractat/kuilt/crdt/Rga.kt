@@ -61,13 +61,21 @@ public sealed interface RgaOp<out V> {
      *
      * Concurrent inserts after the same [after] are resolved by [id]: the
      * larger id wins the slot immediately after [after]; the smaller id follows.
+     *
+     * [after] is always lower than [id], which was made once [after] had been seen (#4722).
+     *
+     * @throws IllegalArgumentException if [after] is not lower than [id].
      */
     @Serializable
     public data class Insert<V>(
         public val id: RgaId,
         public val value: V,
         public val after: RgaId,
-    ) : RgaOp<V>
+    ) : RgaOp<V> {
+        init {
+            requireOlder(id, after)
+        }
+    }
 
     /**
      * Tombstone the element with [id]. Tombstones are retained in the op-log so
@@ -91,6 +99,11 @@ public sealed interface RgaOp<out V> {
      *
      * Applying a [Compact] removes every [Insert] and [Remove] op whose id is in [positions].keys.
      * Receiving the same [Compact] twice is idempotent.
+     *
+     * Every predecessor is lower than the id it is recorded for, as in the [Insert] it came from. So
+     * following them always ends: two that named each other would hang [Rga.toList] (#4722).
+     *
+     * @throws IllegalArgumentException if a predecessor is not lower than its id.
      */
     @Serializable
     public data class Compact(
@@ -103,7 +116,11 @@ public sealed interface RgaOp<out V> {
          */
         @Serializable(with = CanonicalMapSerializer::class)
         public val positions: Map<RgaId, RgaId>,
-    ) : RgaOp<Nothing>
+    ) : RgaOp<Nothing> {
+        init {
+            positions.forEach { (id, after) -> requireOlder(id, after) }
+        }
+    }
 }
 
 /**
@@ -488,9 +505,11 @@ public class Rga<V> private constructor(
      * Insert [value] immediately after the element with [after] id, minting a
      * new [RgaId] on behalf of [replica].
      *
-     * Returns the new [Rga] state and the [RgaOp.Insert] op to broadcast.
+     * Returns the new [Rga] state and the [RgaOp.Insert] op to broadcast. Its id is later than [after],
+     * even when this state has never seen [after]: the clock moves past it first, as it does for an op
+     * that arrives.
      *
-     * @throws ArithmeticException if the Lamport clock or [replica]'s seq is already at
+     * @throws ArithmeticException if the Lamport clock, that of [after], or [replica]'s seq is already at
      *   [Long.MAX_VALUE], as a decoded op-log or a peer's op can leave it (#3417). The next value
      *   would wrap to [Long.MIN_VALUE], the Lamport time of [RgaId.HEAD].
      */
@@ -513,7 +532,7 @@ public class Rga<V> private constructor(
         value: V,
         base: List<RgaId>?,
     ): Pair<Rga<V>, RgaOp.Insert<V>> {
-        val newLamport = lamport.nextTick { "Rga Lamport clock" }
+        val newLamport = maxOf(lamport, after.lamport).nextTick { "Rga Lamport clock" }
         val seq = nextSeqFor(replica)
         val id = RgaId(lamport = newLamport, replicaId = replica, seq = seq)
         val op = RgaOp.Insert(id = id, value = value, after = after)
@@ -624,8 +643,9 @@ public class Rga<V> private constructor(
      * An empty [values] returns `this` — the same instance, not a copy.
      *
      * @return the new state, and the ops to broadcast **in append order**.
-     * @throws ArithmeticException if the run would carry the Lamport clock or [replica]'s seq past
-     *   [Long.MAX_VALUE] (#3417). The whole run is refused; no prefix of it is minted.
+     * @throws ArithmeticException if the run would carry the Lamport clock, which first moves past
+     *   that of [after], or [replica]'s seq past [Long.MAX_VALUE] (#3417). The whole run is refused;
+     *   no prefix of it is minted.
      */
     public fun insertAllAfter(
         replica: ReplicaId,
@@ -633,7 +653,7 @@ public class Rga<V> private constructor(
         values: List<V>,
     ): Pair<Rga<V>, List<RgaOp.Insert<V>>> {
         if (values.isEmpty()) return this to emptyList()
-        var newLamport = lamport
+        var newLamport = maxOf(lamport, after.lamport)
         var seq = currentSeqFor(replica)
         var predecessor = after
         val minted = ArrayList<RgaOp.Insert<V>>(values.size)
@@ -1344,10 +1364,9 @@ public class Rga<V> private constructor(
      * a GC'd element stays below the GC'd element's own surviving predecessor rather than
      * floating to the top.
      *
-     * The chain-walk is bounded: compaction only removes causally-stable tombstones (barrier
-     * condition 4 ensures no surviving successor exists for the element being GC'd when it
-     * is GC'd by [compact]), so the positions map is acyclic and terminates at HEAD or a
-     * live element within at most O(compacted depth) steps.
+     * The chain-walk ends: every entry in `positions` names a lower id than its own, because
+     * [RgaOp.Compact] refuses any other ([requireOlder]). It therefore reaches HEAD or a live
+     * element within at most O(compacted depth) steps.
      *
      * **A [compactedBelow] floor does not get this.** A floor records no positions — that map
      * is the Θ(elements ever) cost the floor exists to eliminate — so [compactPositions] has no
