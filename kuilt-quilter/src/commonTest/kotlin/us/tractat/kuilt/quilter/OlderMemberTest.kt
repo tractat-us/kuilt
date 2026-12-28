@@ -203,6 +203,60 @@ class OlderMemberTest {
         )
     }
 
+    /**
+     * A member that writes nothing new still sends states that hold what another wrote, and the older
+     * one cannot read those. It can read that member's deltas, so a lost one must not cut it off.
+     */
+    @Test
+    fun aLostDeltaOfAMemberWhoseStatesCannotBeReadComesInTheEnd() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        class Outcome(val name: String, val lacks: Int, val unacked: Int, val states: Int)
+
+        suspend fun losing(minutes: Int, writesMeanwhile: Boolean): Outcome {
+            var losing = false
+            val isPlain = { frame: ByteArray -> (envelope.decode(frame) as? QuiltMessage.Delta)?.sender == ReplicaId("new-2") }
+            val older = Entries.build(reads = { frame -> frame.takeUnless { losing && isPlain(it) } })
+            val room = VersionRoom(this, older, needingBuild(saysSo = true)).open()
+            val (tooNew, plain) = room.newer
+            tooNew.write("$NEW thing")
+            room.rounds()
+            val written = mutableSetOf<String>()
+            fun VersionRoom<Entries>.Member.note(text: String) { written += text; write(text) }
+
+            losing = true
+            plain.note("lost")
+            repeat(minutes) {
+                if (writesMeanwhile) repeat(10) { again -> plain.note("lost too $it $again") }
+                room.rounds(1)
+            }
+            losing = false
+            val states = room.wholeStatesFromNewer {
+                repeat(60) {
+                    plain.note("later $it")
+                    room.rounds(1)
+                }
+            }
+            room.rounds()
+            return Outcome(
+                "$minutes minutes, ${written.size} writes",
+                (written - room.older.state.notes.values.toSet()).size,
+                plain.quilter.pendingDeltasForTest.size,
+                states,
+            )
+        }
+
+        val outcomes = listOf(losing(3, false), losing(10, false), losing(3, true), losing(10, true))
+
+        assertAll(
+            *outcomes.flatMap { outcome ->
+                listOf(
+                    { assertEquals(0, outcome.lacks, "${outcome.name}: how many the older one lacks") },
+                    { assertEquals(0, outcome.unacked, "${outcome.name}: deltas kept back") },
+                    { assertTrue(outcome.states <= 90, "${outcome.name}: ${outcome.states} whole states in 60 rounds") },
+                )
+            }.toTypedArray(),
+        )
+    }
+
     /** After the older member has updated, it takes everything it missed. */
     @Test
     fun aMemberThatUpdatesTakesWhatItMissed() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {

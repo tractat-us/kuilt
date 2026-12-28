@@ -78,12 +78,14 @@ internal class VersionRoom<S : Quilted<S>>(
     private val test: TestScope,
     olderBuild: Build<S>,
     newerBuild: Build<S>,
+    /** What is between a member and the room: nothing, or a link that loses frames. */
+    private val link: (Seam) -> Seam = { it },
 ) {
     inner class Member(val name: String, private val raw: Seam, build: Build<S>, seed: Int) {
         val sentKinds = mutableListOf<String>()
         var refused = 0
             private set
-        private val seam = BuildSeam(raw, build, { frame ->
+        private val seam = BuildSeam(link(raw), build, { frame ->
             sentKinds += kindOf(frame)
             sentKinds.size < ENDLESS
         }, { refused++ })
@@ -104,7 +106,7 @@ internal class VersionRoom<S : Quilted<S>>(
 
     private val loom = InMemoryLoom()
     private lateinit var olderMember: Member
-    private lateinit var newerMembers: List<Member>
+    private var newerMembers: List<Member> = emptyList()
     private val olderBuild = olderBuild
     private val newerBuild = newerBuild
 
@@ -122,10 +124,18 @@ internal class VersionRoom<S : Quilted<S>>(
 
     /** The two newer members only. The older one comes with [admitOlder]. */
     suspend fun openWithoutOlder(): VersionRoom<S> {
-        val first = Member("new-1", loom.host(Pattern("versions")), newerBuild, seed = 1)
-        newerMembers = listOf(first, Member("new-2", loom.join(InMemoryTag("new-2")), newerBuild, seed = 3))
+        openWithFirst()
+        admitSecond()
         settle()
         return this
+    }
+
+    suspend fun openWithFirst() {
+        newerMembers = listOf(Member("new-1", loom.host(Pattern("versions")), newerBuild, seed = 1))
+    }
+
+    suspend fun admitSecond() {
+        newerMembers = newer + Member("new-2", loom.join(InMemoryTag("new-2")), newerBuild, seed = 3)
     }
 
     suspend fun admitOlder() {
@@ -138,6 +148,9 @@ internal class VersionRoom<S : Quilted<S>>(
         during()
         return newer.zip(before).sumOf { (member, sent) -> member.sentKinds.drop(sent).count { it in WHOLE_STATES } }
     }
+
+    /** For a test with many rooms: an open one costs time in every later minute. */
+    fun close(): Unit = all.forEach { it.quilter.close() }
 
     fun settle() {
         test.testScheduler.advanceTimeBy(1_000)
