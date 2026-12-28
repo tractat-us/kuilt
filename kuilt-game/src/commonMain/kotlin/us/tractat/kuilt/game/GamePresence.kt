@@ -7,10 +7,13 @@
 
 package us.tractat.kuilt.game
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.builtins.ListSerializer
@@ -19,7 +22,9 @@ import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.core.BoundedCbor
+import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.crdt.EphemeralEntry
 import us.tractat.kuilt.crdt.EphemeralMap
 import us.tractat.kuilt.crdt.Patch
@@ -30,6 +35,8 @@ import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.NodeId
 import kotlin.random.Random
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.game.GamePresence")
 
 /** Marker value stored under a replica's slot to declare "I am the host". */
 private const val HOST_DECLARED = "host"
@@ -82,6 +89,11 @@ internal fun decodeVoterList(hex: String): List<String> =
  * Carries each peer's host-declaration flag so the game host entry point can fail
  * fast when a duplicate host is detected, and the host's admission-closed signal so
  * [gameJoin] can throw [RosterFullException] when the roster is already full.
+ *
+ * **A returning peer outranks its own old vacate.** A new instance starts with an empty board, so its
+ * first declaration carries clock 1 and loses to a vacate an earlier instance left on the other peers'
+ * boards. When that vacate reaches this board and this instance has not left, it declares again what it
+ * last declared, at a clock above the vacate (#3684).
  *
  * **Dedicated seam required.** Pass a [us.tractat.kuilt.core.MuxSeam] channel, not the
  * Raft seam — [Seam.incoming] is single-collection (ADR-034). Task 6 wires this to
@@ -218,6 +230,12 @@ public class GamePresence(
     private val left = atomic(false)
 
     /**
+     * What this instance last declared, a vacate aside, or `null` before it has declared anything.
+     * Read and written only inside the Quilter's locked section, by [declareIf].
+     */
+    private var standing: String? = null
+
+    /**
      * `true` once this peer has called [declareVacate]. A local fact, never read off the board: the
      * board is replicated and any peer can write a vacate under another peer's slot, so a forged one
      * must not silence a healthy player.
@@ -271,10 +289,14 @@ public class GamePresence(
      * Returns replicas whose current slot value equals [SPECTATE_DECLARED]. Analogous to
      * [declaredHosts] but for the spectate path.
      */
-    public fun spectators(): Set<ReplicaId> =
-        quilter.state.value.entries
-            .filterValues { entry -> entry.value == SPECTATE_DECLARED }
-            .keys
+    public fun spectators(): Set<ReplicaId> = spectatorsFrom(quilter.state.value)
+
+    /**
+     * [spectators] as it changes. [announced] does not stand in for it: a returning peer's slot is
+     * already on the board, so its change to a spectator adds no replica and [announced] stays silent.
+     */
+    internal val spectating: Flow<Set<ReplicaId>> =
+        quilter.state.map { board -> spectatorsFrom(board) }.distinctUntilChanged()
 
     /**
      * The converged set of replicas that have declared a voluntary departure via [declareVacate].
@@ -286,6 +308,14 @@ public class GamePresence(
         quilter.state.value.entries
             .filterValues { entry -> entry.value == VACATE_DECLARED }
             .keys
+
+    /**
+     * Whether [replica]'s slot says it wants no seat: it is leaving, or it has come back to watch. A
+     * voter whose slot says either has given his seat up. Declaring present takes that back; declaring
+     * a spectator does not (#3684).
+     */
+    internal fun wantsNoSeat(replica: ReplicaId): Boolean =
+        slotOf(replica)?.value.let { it == VACATE_DECLARED || it == SPECTATE_DECLARED }
 
     /**
      * Re-opens admission by reverting the host's slot to [HOST_DECLARED], keeping
@@ -331,7 +361,7 @@ public class GamePresence(
      * signal that is documented never to be retracted. Guarding only the write leaves that intact.
      *
      * [next] runs in the Quilter's locked section, so it must stay pure and cheap: derive the
-     * value from [board] only, and do any encoding before the call.
+     * value from [board] and this peer's own state, and do any encoding before the call.
      *
      * A `null` decision publishes nothing at all — [Quilter.mutateOrSkip] returns without touching
      * the board or the wire, and the refusal decision itself stays inside the critical section. The
@@ -344,10 +374,28 @@ public class GamePresence(
     private fun declareIf(next: (EphemeralMap<String>) -> String?) {
         quilter.mutateOrSkip { board ->
             next(board)?.let { value ->
+                if (value != VACATE_DECLARED) standing = value
                 val nextClock = (board.entries[quilter.replica]?.clock ?: 0L) + 1L
                 Patch(board.put(quilter.replica, value, nextClock))
             }
         }
+    }
+
+    /**
+     * Declares [standing] again if this peer's slot says it left and it has not (#3684).
+     *
+     * The vacate is an earlier instance's, or one another peer wrote. [left] is read inside the locked
+     * section, and [declareVacate] sets it before it takes that section, so a leave on its way always
+     * lands after this and stands.
+     *
+     * Only a vacate is answered, never some other value this instance did not write. Two live instances
+     * under one id would otherwise overwrite each other for ever. An instance that has left answers
+     * nothing, so one vacate draws at most one answer from each instance that is still here. That
+     * includes an earlier instance that never left, so a second instance's leave does not free the seat
+     * while the first is still connected.
+     */
+    private fun answerVacate(): Unit = declareIf { board ->
+        standing.takeIf { board.entries[quilter.replica]?.value == VACATE_DECLARED && !left.value }
     }
 
     /**
@@ -361,7 +409,10 @@ public class GamePresence(
      * collectors have not run, so [admissionClosed] / [spectatorsClosed] still hold their
      * construction-time seed (#2083).
      */
-    internal fun selfSlot(): EphemeralEntry<String>? = quilter.state.value.entries[quilter.replica]
+    internal fun selfSlot(): EphemeralEntry<String>? = slotOf(quilter.replica)
+
+    /** [selfSlot] for any [replica]: what this peer's board says about it. */
+    internal fun slotOf(replica: ReplicaId): EphemeralEntry<String>? = quilter.state.value.entries[replica]
 
     /**
      * The converged set of replicas that have declared themselves host.
@@ -386,6 +437,22 @@ public class GamePresence(
             ?.map { NodeId(it) }
             ?.toSet()
 
+    private fun spectatorsFrom(map: EphemeralMap<String>): Set<ReplicaId> =
+        map.entries.filterValues { entry -> entry.value == SPECTATE_DECLARED }.keys
+
     private fun spectatorsClosedFrom(map: EphemeralMap<String>): Boolean =
         map.entries.values.any { entry -> entry.value?.endsWith(SPECTATORS_CLOSED_SUFFIX) == true }
+
+    // Last in the class body: the pump reads [left] and [standing], and may run before this returns.
+    init {
+        quilter.state.pumpIn(
+            scope = presenceScope,
+            onFailure = { failure, cause ->
+                // A closed Quilter refuses the write, so this is routine as the session ends.
+                logger.debug { "presence.answer-vacate.failed replica=${quilter.replica.value} half=$failure: $cause" }
+                PumpVerdict.CONTINUE
+            },
+            name = "game-presence-answer-vacate[${quilter.replica.value}]",
+        ) { answerVacate() }
+    }
 }
