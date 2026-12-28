@@ -7,7 +7,7 @@ listens: one *reader* does, for the whole life of the connection, and passes eac
 of them it is for.
 
 The page also covers what happens when the phones do not all run the same kuilt: who gets into the room, and
-what a newer phone may say to an older one (*Future*).
+what a newer phone may say to an older one.
 
 How the phones agree on a host is in [`host-election-design.md`](../host-election-design.md).
 
@@ -26,8 +26,9 @@ How the phones agree on a host is in [`host-election-design.md`](../host-electio
    place, and a subscriber that has stopped collecting can't keep it from a new connection. Enforcer:
    tests, `ResumeReaderTest` and `StuckConsumerReconnectTest`. `StuckReconnectConcurrencyTest` runs the
    second on real threads, with `-Pconcurrency.stress.tests=true`.
-4. **From the floor release on, a newer kuilt and an older one can share a room, whichever hosts.** Not built.
-   Enforcer: a test that runs the released build itself, see [the range](#the-version-range-at-admission).
+4. **From the floor release on, a newer kuilt and an older one can share a room, whichever hosts.** The room side
+   is built, as [the range](#the-version-range-at-admission). Enforcer, not built: a test that runs
+   [the released build itself](#the-released-build-in-a-room-with-a-newer-one).
 
 ## Current design
 
@@ -117,29 +118,28 @@ moving costs nothing.
 seam says `Torn`, and the resume then heals the connection before anyone has seen it torn. So the reader
 goes by the delivery, which it can see.
 
-## Future
-
 ### The version range at admission
 
-Step 9 of [the shared link layer](link-layer.md#5-the-floor) (#4572). Today a joiner names one version and a host
-refuses any number above its own. So each wire change shuts new phones out of older hosts' rooms.
+Step 9 of [the shared link layer](link-layer.md#5-the-floor) (#4572). A joiner used to name one version, and a host
+refused any number above its own. So each wire change shut new phones out of older hosts' rooms.
 
 **A joiner says the oldest and the newest version it speaks,** and the host lets it in when that range meets its
-own. `Hello` keeps `protocolVersion` for the newest and gains `oldestVersion`. In Kotlin the two are one
-`VersionRange`, which cannot be made upside down, and `MAX_SUPPORTED` and `isSupported` go. A `Hello` without
-`oldestVersion` is from below the floor, and is refused by name as today. So is a newer joiner at a host from before this
-change, which is why this ships in the floor release.
+own. In the `Hello` the newest is `protocolVersion`, where older hosts look for it, and the oldest is `oldestVersion`. In
+Kotlin the two are one `VersionRange`, which cannot be made upside down. A `Hello` with one number is from below the floor. It
+is refused by name, and so is one that arrives upside down. A newer joiner at a host from before this change is
+refused by name too, which is why this ships in the floor release.
 
 **The host signs both ranges, in its `Challenge`.** The `Hello` is unsigned, so somebody on the path can rewrite its
-range. `Challenge` gets a version 3 with two more fields: the joiner's range as the host heard it, and the host's own.
+range. `Challenge` version 3 has two more fields: the joiner's range as the host heard it, and the host's own.
 The joiner ignores a challenge that does not repeat its range, as it does for the target room. Its proof signs
 that challenge's nonce, so the host knows too that its picture of the joiner is right. No other statement
-changes.
+changes. Enforcer: tests, `VersionRangeAdmissionTest`, and
+[a ProVerif model](../superpowers/formal/README.md#the-admission-handshake-and-the-device-proof-proverif), which CI does not run.
 
 **What the signed range is for.** Nobody picks a version from it, and it turns nothing on. It says what the other end
 knows. Say version 30 adds a second signed statement beside the `Welcome`. An older member skips it. Somebody on the
 path could also cut it out, and a newer member would take the host for an old one. The signed range says the
-host knows version 30, so the member sees that something is missing.
+host knows version 30, so the member sees that something is missing. Nothing reads the host's range yet.
 
 **What a room change may be, from the floor on.** An older member has to be able to miss it:
 
@@ -150,22 +150,26 @@ host knows version 30, so the member sees that something is missing.
 | a new value in an enum such as `ReturnKind` | cannot read the frame at all, and a `Welcome` is lost | no: use a new field |
 | a new first byte, for a new family of frames | hands the frame to the app as if a member had sent it | no: use a new kind of admission frame |
 | a new version of a signed statement, or a field in one | cannot read it, since the count of fields is fixed | no: use a second statement beside it |
+| a new kind of key, in a field such as `Hello.key` | cannot read the frame at all | no: use a new field |
 
-A change that does not fit raises the floor, which is a breaking release and @keddie's call.
+A change that does not fit raises the floor, which is a breaking release and @keddie's call. Enforcer: review. Tests pin what
+an older member does with the third and fourth rows, in `AdmitMessageGoldenVectorTest` and `VersionRangeAdmissionTest`.
 
-**The numbers.** The PR that builds this steps `ProtocolVersion`, and raises `MIN_SUPPORTED` to the same number, since
-no older build reads the new `Challenge`. The floor release raises it once more, to its own number. That number is the
-floor. Later steps leave it alone.
+## Future
+
+### The released build in a room with a newer one
+
+**The floor release sets the number.** The change to the `Challenge` stepped `ProtocolVersion` and raised `MIN_SUPPORTED` to
+the same number, since no older build reads it. The floor release raises it once more, to its own number. That number is
+the floor. Later steps leave it alone.
 
 **The test runs the old build itself.** A JVM test starts the released kuilt from Maven Central in a process of its
 own, and puts it in a room with the current one over TCP on this machine. Each hosts in turn. The guest joins,
-hears a third member through the host, loses its link, comes back and leaves. The harness is built with step 9
-and runs the current build against itself. Once the floor is released it runs against that, and against each
+hears a third member through the host, loses its link, comes back and leaves. Until the floor is
+released, the harness runs the current build against itself. Then it runs against the floor, and against each
 release after it. A copy of the old code in the tests could be edited by mistake. A released jar cannot.
 
-- **Must be refused, by name:** a range wholly below the host's, one wholly above it, and a `Hello` with one number.
-- **Must not get in:** a range rewritten on the path, in either direction.
-- **The rig that must fail the released-build test:** a build that adds a value to `ReturnKind`.
+- **The rig that must fail it:** a build that adds a value to `ReturnKind`.
 
 ### The floor covers `Quilter` and Raft too
 

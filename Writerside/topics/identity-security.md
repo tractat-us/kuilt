@@ -164,7 +164,7 @@ signature stays valid.
 
 | Statement | Tag | Signed by | Fields, in order |
 |---|---|---|---|
-| Challenge | `kuilt/challenge` v1 or v2 | The host | host key, room id, host peer id, joiner peer id, joiner nonce, host nonce; at v2 then host persona, and the room the joiner's Hello asked for |
+| Challenge | `kuilt/challenge` v3 | The host | host key, room id, host peer id, joiner peer id, joiner nonce, host nonce, host persona, the room the joiner's Hello asked for, the kuilt versions the joiner said it speaks, the versions the host speaks |
 | Admission proof | `kuilt/admit-proof` v1 or v2 | The joiner | room id, host key, host peer id, joiner peer id, device id (empty when absent), host nonce, channel binding (reserved, empty); at v2 then joiner persona, host persona |
 | Grant, the pass | `kuilt/grant` v1 or v2 | The host, or a device key of its persona | issuer, subject, scope, issued at, not after, 16-byte grant id, parent; at v2 the parent says which delegation an agent was let in on, and is otherwise empty |
 | Welcome | `kuilt/welcome` v3 | The host | room id, joiner key, host key, joiner persona, host persona, both nonces, the joiner's admission, its pass, who else is here, the host's name |
