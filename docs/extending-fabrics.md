@@ -600,6 +600,18 @@ for a cancelled caller in `cancelledCaller()`. `WebSocketConnectionSendConforman
 in-memory pair that drops a frame sent after a close cannot reach the failure, and the
 suite fails a link that never refuses one.
 
+### If your fabric is a mesh: `MeshConformanceSuite`
+
+It runs the contract with more than two peers. One of its questions is easy to miss. A phone sleeps, its peer drops
+the link and dials again, and the phone still holds the dead link. Two links now join the same two peers, and if your
+fabric keeps the dead one, the peer stays out. `deadLink()` says what yours does:
+
+- `LetsThePeerBack` or `KeepsThePeerOut`, with a `DeadLinkRig` that stages it. `OneSidedLink` in `:kuilt-test` kills a
+  link so that only one end finds out.
+- `NeverTwoLinks` or `CannotStage`, with the reason. Nothing is run for these.
+
+`TcpMeshConformanceTest` is a template over real sockets.
+
 ---
 
 ## Running the proprietary-socket example end to end

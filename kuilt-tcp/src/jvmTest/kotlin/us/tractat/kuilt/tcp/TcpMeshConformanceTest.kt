@@ -9,10 +9,16 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real loopback soc
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import us.tractat.kuilt.conformance.DeadLink
+import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.MeshConformanceSuite
+import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
+import us.tractat.kuilt.conformance.meshDeadLinkPair
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
@@ -20,6 +26,7 @@ import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -38,6 +45,7 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
     private val selector = SelectorManager(Dispatchers.IO)
     private lateinit var serverSocket: ServerSocket
     private val sockets = mutableListOf<Socket>()
+    private val dialling = Mutex()
 
     @BeforeTest
     fun listen() {
@@ -61,14 +69,16 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
         links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i), stallBound = STALL_BOUND) } }.awaitAll()
     }
 
-    /** The end that dialed, whose receive buffer is fixed, and the end that accepted. */
-    private suspend fun socketPair(): Pair<Socket, Socket> = withContext(Dispatchers.IO) {
-        val port = (serverSocket.localAddress as InetSocketAddress).port
-        val accepting = async { serverSocket.accept() }
-        val dialed = aSocket(selector).tcp().connect("127.0.0.1", port) { receiveBufferSize = RECEIVE_BUFFER_BYTES }
-        val accepted = accepting.await()
-        sockets += listOf(dialed, accepted)
-        dialed to accepted
+    /** The end that dialed, whose receive buffer is fixed, and the end that accepted. One at a time, since the next one accepted is taken to be this one. */
+    private suspend fun socketPair(): Pair<Socket, Socket> = dialling.withLock {
+        withContext(Dispatchers.IO) {
+            val port = (serverSocket.localAddress as InetSocketAddress).port
+            val accepting = async { serverSocket.accept() }
+            val dialed = aSocket(selector).tcp().connect("127.0.0.1", port) { receiveBufferSize = RECEIVE_BUFFER_BYTES }
+            val accepted = accepting.await()
+            sockets += listOf(dialed, accepted)
+            dialed to accepted
+        }
     }
 
     override fun stalledMember(): StalledMember = StalledMember.IsLetGo(
@@ -81,4 +91,15 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
 
         const val RECEIVE_BUFFER_BYTES = 64 * 1024
     }
+
+    /** A client of a hub, whose seam ends with its one link. So it dials again as a new one, with the same id. */
+    override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
+        DeadLinkRig(step = 2.seconds, patience = 6.seconds, context = Dispatchers.IO) { favours ->
+            meshDeadLinkPair(favours, MeshReturn.ON_A_NEW_SEAM, drainBound = 100.milliseconds) {
+                val (dialed, accepted) = socketPair()
+                tcpConnection(dialed, Dispatchers.IO) to tcpConnection(accepted, Dispatchers.IO)
+            }
+        },
+        reason = "a mesh picks between two links by their nonces alone (#4543)",
+    )
 }

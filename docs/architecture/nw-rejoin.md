@@ -13,8 +13,8 @@ gives the rule that lets it back in at the first try (#4372), and says why it wa
 
 1. **Two peers that can reach each other end on one link, and stay on it.** Once either end has let a dead
    link go, both ends have each other in `peers` again in bounded time, and neither `peers` changes after
-   that while the links are left alone. Enforcer: `NwDeadLinkChoiceTest`, on virtual time. The conformance test
-   that would ask it of every fabric is in [§ Future](#future) (#4543).
+   that while the links are left alone. Enforcers: `NwDeadLinkChoiceTest`, and
+   `MeshConformanceSuite.aLinkThatOneEndKnowsIsDead`, which asks it of every mesh (#4543). On nw both run on virtual time.
 2. **Both ends choose the same link out of any two.** The choice uses only what both hellos on each link
    say. Enforcer: a type, `NwLinkRank`, which is made from the two hellos and nothing else.
 3. **Two links dialled at the same moment are still settled by the nonce,** unless an end dropped some peer
@@ -207,6 +207,17 @@ It ends when a new link happens to draw a smaller nonce, or when the woken phone
 itself. Only a write can tell it: a link that carries nothing is never tested. The old link already won one
 draw when the pair formed, so its nonce tends to be small. One in the lowest tenth takes ten dials on average.
 
+### The conformance test (#4543)
+
+`MeshConformanceSuite.aLinkThatOneEndKnowsIsDead` asks every mesh for invariant 1. The answers of the other fabrics are in
+[`link-layer.md`](link-layer.md#current-design). It differs from the issue's wording in two places:
+
+- **"It holds when the end that did not notice sends all the time"** was green before #4372 too, given long
+  enough: a write finds the dead link. In the suite the dead link swallows what is written to it, so both arms are red
+  for a fabric that has the fault, and only with the dead link favoured.
+- **"Neither `peers` changes again"** is asked after the pair has settled. One round is still
+  allowed in the case above.
+
 ## Future
 
 ### The rest of the hello, for #4546 and #4481
@@ -238,26 +249,6 @@ its own flag day. The fields are in the order above so that each step only adds 
 2. **#4546 next,** as protocol 23: the window and `Report`. Its report counts bytes.
 3. **#4481 later,** if it is built: it changes every data frame, and it is put off until it has its own ruling. The report
    then names the highest frame number taken, as `link-stall.md` says, so that step changes `Report` too.
-
-### The conformance test (#4543)
-
-The test as the issue words it needs three things that no harness has today:
-
-- **A way to kill a link at one end only.** A real socket that closes tells the far end. So a harness needs
-  a link it can make silent: a fake binding, or a relay between the two ends that stops forwarding.
-- **A way to fix the draw.** "Try both outcomes of any random choice" cannot be done from outside. Each
-  harness has to offer the scenario twice: once with the dead link favoured and once with the new one.
-  `NwLoom` takes a `Random`, so its harness can.
-- **A clock it can move.** "In bounded time" is 2 s of drain and a redial with back-off for each round. On
-  real time the test either waits too little or takes minutes.
-
-Two of its wordings should change:
-
-- **"It holds when the end that did not notice sends all the time"** was green before #4372 too, given long
-  enough: a write finds the dead link. Only the silent arm was red, and only with the dead link
-  favoured.
-- **"Neither `peers` changes again"** has to be asked after the pair has settled. One round is still
-  allowed in the case above.
 
 ## Settled — don't reopen
 

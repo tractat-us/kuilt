@@ -32,4 +32,7 @@ class InMemoryLoomMeshConformanceTest : MeshConformanceSuite() {
         staysInPeers = true,
         reason = "a send puts the frame in each member's own buffer in turn, and waits for as long as one is full (#4513)",
     )
+
+    override fun deadLink(): DeadLink =
+        DeadLink.NeverTwoLinks("it has no links: a peer is an entry in the loom's own list, and there is one list for all")
 }

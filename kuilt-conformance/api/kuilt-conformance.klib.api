@@ -18,6 +18,29 @@ final enum class us.tractat.kuilt.conformance/AnonymousWorld : kotlin/Enum<us.tr
     final fun values(): kotlin/Array<us.tractat.kuilt.conformance/AnonymousWorld> // us.tractat.kuilt.conformance/AnonymousWorld.values|values#static(){}[0]
 }
 
+final enum class us.tractat.kuilt.conformance/Favours : kotlin/Enum<us.tractat.kuilt.conformance/Favours> { // us.tractat.kuilt.conformance/Favours|null[0]
+    enum entry THE_NEWER_LINK // us.tractat.kuilt.conformance/Favours.THE_NEWER_LINK|null[0]
+    enum entry THE_OLDER_LINK // us.tractat.kuilt.conformance/Favours.THE_OLDER_LINK|null[0]
+
+    final val entries // us.tractat.kuilt.conformance/Favours.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance/Favours> // us.tractat.kuilt.conformance/Favours.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun nonces(): kotlin.random/Random // us.tractat.kuilt.conformance/Favours.nonces|nonces(){}[0]
+    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/Favours // us.tractat.kuilt.conformance/Favours.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.conformance/Favours> // us.tractat.kuilt.conformance/Favours.values|values#static(){}[0]
+}
+
+final enum class us.tractat.kuilt.conformance/MeshReturn : kotlin/Enum<us.tractat.kuilt.conformance/MeshReturn> { // us.tractat.kuilt.conformance/MeshReturn|null[0]
+    enum entry ON_A_NEW_SEAM // us.tractat.kuilt.conformance/MeshReturn.ON_A_NEW_SEAM|null[0]
+    enum entry ON_THE_SAME_SEAM // us.tractat.kuilt.conformance/MeshReturn.ON_THE_SAME_SEAM|null[0]
+
+    final val entries // us.tractat.kuilt.conformance/MeshReturn.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance/MeshReturn> // us.tractat.kuilt.conformance/MeshReturn.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/MeshReturn // us.tractat.kuilt.conformance/MeshReturn.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.conformance/MeshReturn> // us.tractat.kuilt.conformance/MeshReturn.values|values#static(){}[0]
+}
+
 final enum class us.tractat.kuilt.conformance/TwoPersonaRole : kotlin/Enum<us.tractat.kuilt.conformance/TwoPersonaRole> { // us.tractat.kuilt.conformance/TwoPersonaRole|null[0]
     enum entry PersonaA // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaA|null[0]
     enum entry PersonaB // us.tractat.kuilt.conformance/TwoPersonaRole.PersonaB|null[0]
@@ -85,6 +108,17 @@ abstract interface us.tractat.kuilt.conformance/AnonymousRooms { // us.tractat.k
 
 abstract interface us.tractat.kuilt.conformance/AnonymousRoomsRig { // us.tractat.kuilt.conformance/AnonymousRoomsRig|null[0]
     abstract suspend fun world(us.tractat.kuilt.conformance/AnonymousWorld): us.tractat.kuilt.conformance/AnonymousRooms // us.tractat.kuilt.conformance/AnonymousRoomsRig.world|world(us.tractat.kuilt.conformance.AnonymousWorld){}[0]
+}
+
+abstract interface us.tractat.kuilt.conformance/DeadLinkPair { // us.tractat.kuilt.conformance/DeadLinkPair|null[0]
+    abstract val asleep // us.tractat.kuilt.conformance/DeadLinkPair.asleep|{}asleep[0]
+        abstract fun <get-asleep>(): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/DeadLinkPair.asleep.<get-asleep>|<get-asleep>(){}[0]
+    abstract val awake // us.tractat.kuilt.conformance/DeadLinkPair.awake|{}awake[0]
+        abstract fun <get-awake>(): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/DeadLinkPair.awake.<get-awake>|<get-awake>(){}[0]
+
+    abstract suspend fun dialAgain() // us.tractat.kuilt.conformance/DeadLinkPair.dialAgain|dialAgain(){}[0]
+    abstract suspend fun die() // us.tractat.kuilt.conformance/DeadLinkPair.die|die(){}[0]
+    abstract suspend fun release() // us.tractat.kuilt.conformance/DeadLinkPair.release|release(){}[0]
 }
 
 abstract interface us.tractat.kuilt.conformance/PersonaKeyStoreFixture { // us.tractat.kuilt.conformance/PersonaKeyStoreFixture|null[0]
@@ -211,6 +245,38 @@ sealed interface us.tractat.kuilt.conformance/CancelledCallerFixture { // us.tra
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/CancelledCallerFixture.Observes.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/CancelledCallerFixture.Observes.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.conformance/CancelledCallerFixture.Observes.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/DeadLink { // us.tractat.kuilt.conformance/DeadLink|null[0]
+    final class CannotStage : us.tractat.kuilt.conformance/DeadLink { // us.tractat.kuilt.conformance/DeadLink.CannotStage|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/DeadLink.CannotStage.<init>|<init>(kotlin.String){}[0]
+
+        final val reason // us.tractat.kuilt.conformance/DeadLink.CannotStage.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/DeadLink.CannotStage.reason.<get-reason>|<get-reason>(){}[0]
+    }
+
+    final class KeepsThePeerOut : us.tractat.kuilt.conformance/DeadLink { // us.tractat.kuilt.conformance/DeadLink.KeepsThePeerOut|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/DeadLinkRig, kotlin/String) // us.tractat.kuilt.conformance/DeadLink.KeepsThePeerOut.<init>|<init>(us.tractat.kuilt.conformance.DeadLinkRig;kotlin.String){}[0]
+
+        final val reason // us.tractat.kuilt.conformance/DeadLink.KeepsThePeerOut.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/DeadLink.KeepsThePeerOut.reason.<get-reason>|<get-reason>(){}[0]
+        final val rig // us.tractat.kuilt.conformance/DeadLink.KeepsThePeerOut.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/DeadLinkRig // us.tractat.kuilt.conformance/DeadLink.KeepsThePeerOut.rig.<get-rig>|<get-rig>(){}[0]
+    }
+
+    final class LetsThePeerBack : us.tractat.kuilt.conformance/DeadLink { // us.tractat.kuilt.conformance/DeadLink.LetsThePeerBack|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/DeadLinkRig) // us.tractat.kuilt.conformance/DeadLink.LetsThePeerBack.<init>|<init>(us.tractat.kuilt.conformance.DeadLinkRig){}[0]
+
+        final val rig // us.tractat.kuilt.conformance/DeadLink.LetsThePeerBack.rig|{}rig[0]
+            final fun <get-rig>(): us.tractat.kuilt.conformance/DeadLinkRig // us.tractat.kuilt.conformance/DeadLink.LetsThePeerBack.rig.<get-rig>|<get-rig>(){}[0]
+    }
+
+    final class NeverTwoLinks : us.tractat.kuilt.conformance/DeadLink { // us.tractat.kuilt.conformance/DeadLink.NeverTwoLinks|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/DeadLink.NeverTwoLinks.<init>|<init>(kotlin.String){}[0]
+
+        final val reason // us.tractat.kuilt.conformance/DeadLink.NeverTwoLinks.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/DeadLink.NeverTwoLinks.reason.<get-reason>|<get-reason>(){}[0]
     }
 }
 
@@ -1125,8 +1191,12 @@ abstract class us.tractat.kuilt.conformance/DurableStoreConformanceSuite { // us
 abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat.kuilt.conformance/MeshConformanceSuite|null[0]
     constructor <init>() // us.tractat.kuilt.conformance/MeshConformanceSuite.<init>|<init>(){}[0]
 
+    abstract fun deadLink(): us.tractat.kuilt.conformance/DeadLink // us.tractat.kuilt.conformance/MeshConformanceSuite.deadLink|deadLink(){}[0]
     abstract fun stalledMember(): us.tractat.kuilt.conformance/StalledMember // us.tractat.kuilt.conformance/MeshConformanceSuite.stalledMember|stalledMember(){}[0]
     abstract suspend fun newMeshOfSize(kotlin/Int): kotlin.collections/List<us.tractat.kuilt.core/Seam> // us.tractat.kuilt.conformance/MeshConformanceSuite.newMeshOfSize|newMeshOfSize(kotlin.Int){}[0]
+
+    // Targets: [apple]
+    final fun aLinkThatOneEndKnowsIsDead() // us.tractat.kuilt.conformance/MeshConformanceSuite.aLinkThatOneEndKnowsIsDead|aLinkThatOneEndKnowsIsDead(){}[0]
 
     // Targets: [apple]
     final fun aMemberThatStopsReading() // us.tractat.kuilt.conformance/MeshConformanceSuite.aMemberThatStopsReading|aMemberThatStopsReading(){}[0]
@@ -1154,6 +1224,9 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun sendToRoutesToExactlyOnePeer() // us.tractat.kuilt.conformance/MeshConformanceSuite.sendToRoutesToExactlyOnePeer|sendToRoutesToExactlyOnePeer(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aLinkThatOneEndKnowsIsDead(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aLinkThatOneEndKnowsIsDead|aLinkThatOneEndKnowsIsDead(){}[0]
 
     // Targets: [wasmJs]
     final fun aMemberThatStopsReading(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aMemberThatStopsReading|aMemberThatStopsReading(){}[0]
@@ -2639,6 +2712,19 @@ abstract class us.tractat.kuilt.conformance/WireCodecConformanceSuite { // us.tr
     final fun theHarnessProvesAtLeastOneObligation() // us.tractat.kuilt.conformance/WireCodecConformanceSuite.theHarnessProvesAtLeastOneObligation|theHarnessProvesAtLeastOneObligation(){}[0]
 }
 
+final class us.tractat.kuilt.conformance/DeadLinkRig { // us.tractat.kuilt.conformance/DeadLinkRig|null[0]
+    constructor <init>(kotlin.time/Duration, kotlin.time/Duration, kotlin.coroutines/CoroutineContext = ..., kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/DeadLinkPair>) // us.tractat.kuilt.conformance/DeadLinkRig.<init>|<init>(kotlin.time.Duration;kotlin.time.Duration;kotlin.coroutines.CoroutineContext;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.conformance.Favours,us.tractat.kuilt.conformance.DeadLinkPair>){}[0]
+
+    final val context // us.tractat.kuilt.conformance/DeadLinkRig.context|{}context[0]
+        final fun <get-context>(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.conformance/DeadLinkRig.context.<get-context>|<get-context>(){}[0]
+    final val pair // us.tractat.kuilt.conformance/DeadLinkRig.pair|{}pair[0]
+        final fun <get-pair>(): kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/DeadLinkPair> // us.tractat.kuilt.conformance/DeadLinkRig.pair.<get-pair>|<get-pair>(){}[0]
+    final val patience // us.tractat.kuilt.conformance/DeadLinkRig.patience|{}patience[0]
+        final fun <get-patience>(): kotlin.time/Duration // us.tractat.kuilt.conformance/DeadLinkRig.patience.<get-patience>|<get-patience>(){}[0]
+    final val step // us.tractat.kuilt.conformance/DeadLinkRig.step|{}step[0]
+        final fun <get-step>(): kotlin.time/Duration // us.tractat.kuilt.conformance/DeadLinkRig.step.<get-step>|<get-step>(){}[0]
+}
+
 final class us.tractat.kuilt.conformance/DelayedWovenLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.conformance/DelayedWovenLoom|null[0]
     constructor <init>(us.tractat.kuilt.core/DeliveryPolicy = ...) // us.tractat.kuilt.conformance/DelayedWovenLoom.<init>|<init>(us.tractat.kuilt.core.DeliveryPolicy){}[0]
 
@@ -2861,3 +2947,4 @@ final object us.tractat.kuilt.conformance/CapabilityGaps { // us.tractat.kuilt.c
 
 final fun <#A: kotlin/Any?> us.tractat.kuilt.conformance/canonicalDigest(kotlinx.serialization/KSerializer<#A>, #A): kotlin/Long // us.tractat.kuilt.conformance/canonicalDigest|canonicalDigest(kotlinx.serialization.KSerializer<0:0>;0:0){0§<kotlin.Any?>}[0]
 final fun us.tractat.kuilt.conformance/renderMatrix(kotlin.collections/List<us.tractat.kuilt.conformance/MatrixEntry>): kotlin/String // us.tractat.kuilt.conformance/renderMatrix|renderMatrix(kotlin.collections.List<us.tractat.kuilt.conformance.MatrixEntry>){}[0]
+final suspend fun us.tractat.kuilt.conformance/meshDeadLinkPair(us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/MeshReturn, kotlin.time/Duration, kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.core.fabric/Mesh, us.tractat.kuilt.core/Seam> = ..., kotlin.coroutines/SuspendFunction0<kotlin/Pair<us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core.fabric/Connection>>): us.tractat.kuilt.conformance/DeadLinkPair // us.tractat.kuilt.conformance/meshDeadLinkPair|meshDeadLinkPair(us.tractat.kuilt.conformance.Favours;us.tractat.kuilt.conformance.MeshReturn;kotlin.time.Duration;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.core.fabric.Mesh,us.tractat.kuilt.core.Seam>;kotlin.coroutines.SuspendFunction0<kotlin.Pair<us.tractat.kuilt.core.fabric.Connection,us.tractat.kuilt.core.fabric.Connection>>){}[0]

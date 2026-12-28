@@ -107,6 +107,47 @@ public abstract class us/tractat/kuilt/conformance/ConnectionSendConformanceSuit
 	public final fun sendIntoADeadLinkLeavesACancelledCallerCancelled ()V
 }
 
+public abstract interface class us/tractat/kuilt/conformance/DeadLink {
+}
+
+public final class us/tractat/kuilt/conformance/DeadLink$CannotStage : us/tractat/kuilt/conformance/DeadLink {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/DeadLink$KeepsThePeerOut : us/tractat/kuilt/conformance/DeadLink {
+	public fun <init> (Lus/tractat/kuilt/conformance/DeadLinkRig;Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+	public final fun getRig ()Lus/tractat/kuilt/conformance/DeadLinkRig;
+}
+
+public final class us/tractat/kuilt/conformance/DeadLink$LetsThePeerBack : us/tractat/kuilt/conformance/DeadLink {
+	public fun <init> (Lus/tractat/kuilt/conformance/DeadLinkRig;)V
+	public final fun getRig ()Lus/tractat/kuilt/conformance/DeadLinkRig;
+}
+
+public final class us/tractat/kuilt/conformance/DeadLink$NeverTwoLinks : us/tractat/kuilt/conformance/DeadLink {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/conformance/DeadLinkPair {
+	public abstract fun dialAgain (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun die (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getAsleep ()Lus/tractat/kuilt/core/Seam;
+	public abstract fun getAwake ()Lus/tractat/kuilt/core/Seam;
+	public abstract fun release (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/conformance/DeadLinkRig {
+	public synthetic fun <init> (JJLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getPair ()Lkotlin/jvm/functions/Function2;
+	public final fun getPatience-UwyO8pc ()J
+	public final fun getStep-UwyO8pc ()J
+}
+
 public final class us/tractat/kuilt/conformance/DelayedWovenLoom : us/tractat/kuilt/core/Loom {
 	public fun <init> ()V
 	public fun <init> (Lus/tractat/kuilt/core/DeliveryPolicy;)V
@@ -300,6 +341,15 @@ public final class us/tractat/kuilt/conformance/ExactWidthField {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/conformance/Favours : java/lang/Enum {
+	public static final field THE_NEWER_LINK Lus/tractat/kuilt/conformance/Favours;
+	public static final field THE_OLDER_LINK Lus/tractat/kuilt/conformance/Favours;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun nonces ()Lkotlin/random/Random;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/Favours;
+	public static fun values ()[Lus/tractat/kuilt/conformance/Favours;
+}
+
 public final class us/tractat/kuilt/conformance/FixedWidthHeader {
 	public fun <init> (Ljava/lang/String;ILkotlin/jvm/functions/Function1;)V
 	public final fun getEncodeFrameOfSize ()Lkotlin/jvm/functions/Function1;
@@ -430,17 +480,32 @@ public final class us/tractat/kuilt/conformance/MediumFault$NoMediumToBreak : us
 
 public abstract class us/tractat/kuilt/conformance/MeshConformanceSuite {
 	public fun <init> ()V
+	public final fun aLinkThatOneEndKnowsIsDead ()V
 	public final fun aMemberThatStopsReading ()V
 	public final fun aMeshWhoseMembersAllReadLetsNobodyGo ()V
 	public final fun aSendToAMemberThatIsLetGoThrows ()V
 	public final fun broadcastIsDeliveredExactlyOnceToEveryPeer ()V
 	public final fun broadcastReachesAllPeers ()V
+	public abstract fun deadLink ()Lus/tractat/kuilt/conformance/DeadLink;
 	public final fun eachPeerSeesMeshSize ()V
 	public final fun everyPeerSeesTheWholeRosterInAFourPeerMesh ()V
 	public abstract fun newMeshOfSize (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun peerLeaveUpdatesSurvivorRosters ()V
 	public final fun sendToRoutesToExactlyOnePeer ()V
 	public abstract fun stalledMember ()Lus/tractat/kuilt/conformance/StalledMember;
+}
+
+public final class us/tractat/kuilt/conformance/MeshDeadLinkPairsKt {
+	public static final fun meshDeadLinkPair-WPi__2c (Lus/tractat/kuilt/conformance/Favours;Lus/tractat/kuilt/conformance/MeshReturn;JLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun meshDeadLinkPair-WPi__2c$default (Lus/tractat/kuilt/conformance/Favours;Lus/tractat/kuilt/conformance/MeshReturn;JLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class us/tractat/kuilt/conformance/MeshReturn : java/lang/Enum {
+	public static final field ON_A_NEW_SEAM Lus/tractat/kuilt/conformance/MeshReturn;
+	public static final field ON_THE_SAME_SEAM Lus/tractat/kuilt/conformance/MeshReturn;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/MeshReturn;
+	public static fun values ()[Lus/tractat/kuilt/conformance/MeshReturn;
 }
 
 public abstract interface class us/tractat/kuilt/conformance/ObligationDeclaration {

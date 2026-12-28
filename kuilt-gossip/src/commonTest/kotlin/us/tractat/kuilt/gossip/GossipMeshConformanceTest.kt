@@ -9,13 +9,19 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
+import us.tractat.kuilt.conformance.DeadLink
+import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.MeshConformanceSuite
+import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
+import us.tractat.kuilt.conformance.meshDeadLinkPair
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_STALL_BOUND
+import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -23,6 +29,7 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** A full mesh of [GossipSeam]s, each over a `peerMesh` of its own in-memory links. */
@@ -60,5 +67,20 @@ class GossipMeshConformanceTest : MeshConformanceSuite() {
         return StalledMember.IsLetGo(
             StallRig(patience = DEFAULT_MESH_STALL_BOUND * 2, stop = { _, _ -> link.hold() }, release = { link.releaseAll() }),
         )
+    }
+
+    /** The links are the mesh's below, and so is the choice between two of them. */
+    override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
+        DeadLinkRig(step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds) { favours ->
+            meshDeadLinkPair(favours, MeshReturn.ON_THE_SAME_SEAM, DEFAULT_MESH_DRAIN_BOUND, over = ::gossiping) { connectionPair() }
+        },
+        reason = "the mesh below picks between two links by their nonces alone (#4543)",
+    )
+
+    private suspend fun gossiping(base: Mesh): Seam {
+        val dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) { "no dispatcher in context" }
+        val overlay = SupervisorJob().also { overlays += it }
+        return GossipSeam(base, Random(1), { Instant.fromEpochMilliseconds(0) }, jitter = Duration.ZERO..Duration.ZERO)
+            .also { it.start(CoroutineScope(dispatcher + overlay)) }
     }
 }

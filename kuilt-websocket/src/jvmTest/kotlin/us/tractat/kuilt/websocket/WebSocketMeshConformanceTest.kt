@@ -12,10 +12,16 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real Ktor session
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.conformance.DeadLink
+import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.MeshConformanceSuite
+import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
+import us.tractat.kuilt.conformance.meshDeadLinkPair
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
@@ -24,6 +30,7 @@ import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
@@ -46,6 +53,7 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
     private lateinit var source: KtorConnectionSource
     private lateinit var httpClient: HttpClient
     private lateinit var proxy: PausableTcpProxy
+    private val dialling = Mutex()
 
     @BeforeTest
     fun startServer() {
@@ -101,5 +109,21 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
 
         /** A hub's own default is 15 s. Shorter, but long enough that a busy machine answers in time. */
         val PING_PERIOD = 4.seconds
+    }
+
+    /** A client of a hub, as `KtorHubLinkLoom` makes one: each time it dials it is a new seam, with the same id. */
+    override fun deadLink(): DeadLink = DeadLink.KeepsThePeerOut(
+        DeadLinkRig(step = 2.seconds, patience = 6.seconds, context = Dispatchers.Default) { favours ->
+            meshDeadLinkPair(favours, MeshReturn.ON_A_NEW_SEAM, drainBound = 100.milliseconds) { sessionPair() }
+        },
+        reason = "a mesh picks between two links by their nonces alone (#4543)",
+    )
+
+    /** The client's end and the server's. One at a time, since the server's next session is taken to be this one. */
+    private suspend fun sessionPair(): Pair<Connection, Connection> = dialling.withLock {
+        rigScope.async {
+            val client = httpClient.webSocketSession("ws://$LOOPBACK_HOST:${serverPort()}$PATH")
+            WebSocketConnection(client) to withTimeout(15.seconds) { source.accept() }
+        }.await()
     }
 }

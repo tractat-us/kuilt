@@ -1,15 +1,22 @@
 package us.tractat.kuilt.conformance
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
@@ -76,6 +83,13 @@ public abstract class MeshConformanceSuite {
      * Abstract, so that no fabric leaves it out by saying nothing. See [StalledMember].
      */
     public abstract fun stalledMember(): StalledMember
+
+    /**
+     * What this fabric does when only one end of a link knows that it is dead, and how to stage it.
+     *
+     * Abstract, so that no fabric leaves it out by saying nothing. See [DeadLink].
+     */
+    public abstract fun deadLink(): DeadLink
 
     // ── (1) every peer's `peers` converges to the other n−1 ─────────────────
 
@@ -543,6 +557,126 @@ public abstract class MeshConformanceSuite {
         }
     }
 
+    // ── (8) a link that only one end knows is dead keeps nobody out (#4543) ──
+
+    /**
+     * One end of a link finds it dead and dials again. The other end heard nothing, and still holds the dead link.
+     * The two must soon list each other and go on doing so, and each frame sent from then on arrives once, in order.
+     *
+     * It runs with the draw between the two links going each way, and with the end that heard nothing silent, and
+     * sending all the time. See [DeadLink] for the rule, and for what a fabric that falls short declares.
+     */
+    @Test
+    public fun aLinkThatOneEndKnowsIsDead(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runALinkThatOneEndKnowsIsDead() }
+
+    internal suspend fun runALinkThatOneEndKnowsIsDead() {
+        when (val declared = deadLink()) {
+            is DeadLink.NeverTwoLinks, is DeadLink.CannotStage -> Unit
+            is DeadLink.LetsThePeerBack -> assertAll(
+                *deadLinkRuns(declared.rig).map { run -> { assertEquals(null, run.wrong, "$run") } }.toTypedArray(),
+            )
+            is DeadLink.KeepsThePeerOut -> assertAll(
+                *deadLinkRuns(declared.rig).map { run ->
+                    {
+                        val expected = if (run.favours == Favours.THE_OLDER_LINK) NEVER_BACK else null
+                        assertEquals(expected, run.wrong, "not what the harness declares: $run")
+                    }
+                }.toTypedArray(),
+            )
+        }
+    }
+
+    private class DeadLinkRun(val favours: Favours, val talking: Boolean, val dials: Int, val wrong: String?) {
+        override fun toString(): String =
+            "the draw favours $favours, the other end is ${if (talking) "sending all the time" else "silent"}, $dials dials: ${wrong ?: "back"}"
+    }
+
+    private suspend fun deadLinkRuns(rig: DeadLinkRig): List<DeadLinkRun> = withContext(rig.context) {
+        Favours.entries.flatMap { favours -> listOf(false, true).map { talking -> favours to talking } }
+            .map { (favours, talking) -> async { deadLinkRun(rig, favours, talking) } }
+            .awaitAll()
+    }
+
+    private suspend fun deadLinkRun(rig: DeadLinkRig, favours: Favours, talking: Boolean): DeadLinkRun = coroutineScope {
+        val pair = rig.pair(favours)
+        val readers = mutableListOf<Job>()
+        try {
+            val asleep = pair.asleep
+            suspend fun together() = asleep.selfId in pair.awake.peers.value && pair.awake.selfId in asleep.peers.value
+            assertNotNull(withTimeoutOrNull(rig.patience) { while (!together()) delay(rig.step / 10) }, "rig: the pair never met")
+
+            val atAsleep = reading(asleep).also { readers += it.job }
+            if (talking) readers += launch { while (true) { bestEffort { asleep.broadcast(NOISE.encodeToByteArray()) }; delay(rig.step / 10) } }
+            pair.die()
+            val noticed = withTimeoutOrNull(rig.patience) { pair.awake.peers.first { asleep.selfId !in it } }
+            assertNotNull(noticed, "rig: the end that is awake never lost the other")
+            assertTrue(pair.awake.selfId in asleep.peers.value, "rig: the end that is asleep found out too")
+
+            var dials = 0
+            val back = withTimeoutOrNull(rig.patience) {
+                while (true) {
+                    if (asleep.selfId !in pair.awake.peers.value) {
+                        pair.dialAgain()
+                        dials++
+                    }
+                    delay(rig.step)
+                    if (together()) break
+                }
+            }
+            val wrong = if (back == null) NEVER_BACK else {
+                val atAwake = reading(pair.awake).also { readers += it.job }
+                whatGoesWrongAfterwards(rig, pair, atAwake, atAsleep)
+            }
+            DeadLinkRun(favours, talking, dials, wrong)
+        } finally {
+            readers.forEach { it.cancel() }
+            withContext(NonCancellable) { pair.release() }
+        }
+    }
+
+    /** The pair is together again. It has to stay so, and to lose, repeat and reorder nothing. */
+    private suspend fun whatGoesWrongAfterwards(rig: DeadLinkRig, pair: DeadLinkPair, atAwake: Heard, atAsleep: Heard): String? = coroutineScope {
+        val (awake, asleep) = pair.awake to pair.asleep
+        val before = awake.peers.value to asleep.peers.value
+        val changes = MutableStateFlow(emptyList<Set<PeerId>>())
+        val watching = listOf(awake, asleep).map { seam -> launch { seam.peers.drop(1).collect { now -> changes.update { it + listOf(now) } } } }
+        val sent = List(DEAD_LINK_FRAMES) { "frame-$it" }
+        val refused = mutableListOf<String>()
+        for (text in sent) {
+            for ((from, to) in listOf(awake to asleep, asleep to awake)) {
+                bestEffort { from.sendTo(to.selfId, text.encodeToByteArray()) }?.let { refused += "$text from ${from.selfId.value}: $it" }
+            }
+            delay(rig.patience / DEAD_LINK_FRAMES)
+        }
+        watching.forEach { it.cancel() }
+        when {
+            changes.value.isNotEmpty() || before != awake.peers.value to asleep.peers.value -> "it changed again: ${changes.value}"
+            refused.isNotEmpty() -> "sends failed: $refused"
+            atAsleep.texts() != sent -> "the end that was asleep heard ${atAsleep.texts()}"
+            atAwake.texts() != sent -> "the end that was awake heard ${atAwake.texts()}"
+            else -> null
+        }
+    }
+
+    private class Heard(val job: Job, private val all: StateFlow<List<String>>) {
+        fun texts(): List<String> = all.value.filter { it != NOISE }
+    }
+
+    private fun CoroutineScope.reading(seam: Seam): Heard {
+        val all = MutableStateFlow(emptyList<String>())
+        return Heard(launch { seam.incoming.collect { frame -> all.update { it + frame.toByteArray().decodeToString() } } }, all)
+    }
+
+    /** What [block] threw, unless it was this coroutine's own cancellation. */
+    private suspend fun bestEffort(block: suspend () -> Unit): Throwable? = try {
+        block()
+        null
+    } catch (failure: Throwable) {
+        currentCoroutineContext().ensureActive()
+        failure
+    }
+
     /** Runs [body] on a new mesh of [n], and closes it after: a seam's timers would otherwise keep the test from ending. */
     private fun onMeshOf(n: Int, body: suspend (List<Seam>) -> Unit): TestResult = runTest {
         val seams = newMeshOfSize(n)
@@ -576,6 +710,10 @@ public abstract class MeshConformanceSuite {
     }
 
     private companion object {
+        const val NEVER_BACK: String = "they were never both back for a whole step"
+        const val NOISE: String = "noise"
+        const val DEAD_LINK_FRAMES: Int = 3
+
         /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
         const val STALL_FRAMES: Int = 1_536
         const val STALL_FRAME_BYTES: Int = 16 * 1024
