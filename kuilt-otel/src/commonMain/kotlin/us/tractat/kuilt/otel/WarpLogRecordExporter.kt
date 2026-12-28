@@ -1330,7 +1330,7 @@ public class WarpLogRecordExporter(
      * next export writes, so installing it as empty wrote over its records. Sealing it and opening
      * a new one does not help either: the ids minted next come from the loaded log, and the active
      * segment holds this replica's newest, so they would reuse its ids and the next start's union
-     * would keep one record of each pair. The cost is the index's: a key the store refuses forever
+     * would show neither record of a pair (#4743). The cost is the index's: a key the store refuses forever
      * stops log writes. An **undecodable** active segment is written over, since nothing in it was
      * readable.
      *
