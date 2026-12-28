@@ -1056,7 +1056,7 @@ internal suspend fun sampleReadDelegation(wire: ByteArray, person: PersonaId): B
 }
 ```
 
-To sign one, the person's device calls `PersonaStore.delegate(by, request) { approver }`, and nothing else signs a delegation. The agent's `DelegationRequest` names the person, its own persona, the scopes it asks for and until when, and a `RequestOrigin`: what the channel that carried it saw. The `DelegationApprover`, the trailing lambda, is a required parameter, and no agent gets its first delegation without it: the app shows the person the request, and answers a `DelegationAnswer` (those scopes or fewer, that expiry or sooner) or `null` for no. Do not write an approver that says yes on its own unless the app means to offer that. `DelegationOutcome` is `Delegated` (hand `delegation.wire` to the agent), `Declined` (the person said no) or `Refused` (kuilt would not sign it). Only short delegations are signed: a `notAfter` more than `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` (seven days) after now, `Grant.NO_EXPIRY` included, is `Refused` before the approver is asked. The store keeps what it signed, with the persona, and `delegations(persona)` lists them. Delegate to one agent persona from one person persona only: an agent holding delegations from two of a person's personas links them.
+To sign one, the person's device calls `PersonaStore.delegate(by, request) { approver }`, and nothing else signs a delegation. The agent's `DelegationRequest` names the person, its own persona, the scopes it asks for and until when, and a `RequestOrigin`: what the channel that carried it saw. The `DelegationApprover`, the trailing lambda, is a required parameter, and no agent gets its first delegation without it: the app shows the person the request, and answers a `DelegationAnswer` (those scopes or fewer, that expiry or sooner) or `null` for no. Do not write an approver that says yes on its own: that is `AutoMode`, below. `DelegationOutcome` is `Delegated` (hand `delegation.wire` to the agent), `Declined` (the person said no) or `Refused` (kuilt would not sign it). Only short delegations are signed: a `notAfter` more than `Delegation.MAX_UNHEARD_LIFETIME_MILLIS` (seven days) after now, `Grant.NO_EXPIRY` included, is `Refused` before the approver is asked. The store keeps what it signed, with the persona, and `delegations(persona)` lists them. Delegate to one agent persona from one person persona only: an agent holding delegations from two of a person's personas links them.
 
 **Renewing is the same call, and it is silent.** Do not keep a list of approved agents of your own. An agent asking for no more than the person last gave it is signed for without the approver, and `Delegated.renewed` is `true`. "No more" is no new scope, and no longer a period from now to `notAfter` than the last delegation had from `issuedAt` to `notAfter`. So the agent asks for `held.notAfter - held.issuedAt` from now, or less, near the end of the one it holds. Anything more asks the person, and so does a request after `revokeAgent`, or one more than five minutes after the last delegation ran out. Tell the person, where they say yes, that the yes lasts until they revoke the agent.
 
@@ -1079,6 +1079,28 @@ internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, r
         // kuilt would not sign it: one living past Delegation.MAX_UNHEARD_LIFETIME_MILLIS, say.
         is DelegationOutcome.Refused -> null
     }
+}
+```
+
+**Auto mode: approving an agent on this machine without asking.** You are reaching for an approver that returns yes when a request came over a local socket. `AutoMode(attestation, ceiling, otherwise)` is that approver, with the limits it needs. It says yes only to a request whose scopes and expiry are within `ceiling`, and whose origin your `LocalAttestation` calls local. Everything else goes to `otherwise`, which asks the person: a request past the ceiling, one from elsewhere, one whose attestation threw. Give an agent a server holds a `HostHeldOrigin`, and it is never local. kuilt ships no attester, and auto mode is never a default. It lets any program the attestation accepts act for the person unseen, so build it only while the person has turned it on for this device, and keep the ceiling small. Turning it off takes nothing back: what it approved keeps renewing until `revokeAgent`.
+
+<!-- verbatim from kuilt-identity/src/commonSamples/kotlin/us/tractat/kuilt/identity/DelegationSamples.kt#sampleAutoMode -->
+```kotlin
+internal suspend fun sampleAutoMode(
+    personas: PersonaStore,
+    me: StoredPersona,
+    request: DelegationRequest,
+    autoModeIsOn: Boolean,
+    until: Long,
+    startedHere: LocalAttestation,
+    askThePerson: DelegationApprover,
+): DelegationOutcome {
+    // Off unless the person turned it on, on this device. On, any program startedHere calls local acts for
+    // them up to the ceiling with nobody asked: so little, and only until a set moment.
+    val ceiling = DelegationAnswer(setOf(DelegatedScope("board:read")), until)
+    val approver = if (autoModeIsOn) AutoMode(startedHere, ceiling, otherwise = askThePerson) else askThePerson
+    // More than the ceiling, from elsewhere, or for an agent a server holds (HostHeldOrigin): the person is asked.
+    return personas.delegate(me.key, request, approver = approver)
 }
 ```
 
@@ -1167,7 +1189,7 @@ internal suspend fun sampleHoldAgents(store: DurableStore, agentKeys: DeviceKeyS
 }
 ```
 
-The server sends the new persona's id to the person's page, which delegates to it like any other agent, through `delegate` or `delegateUntilRevoked`. Say in the `RequestOrigin` which server holds the agent, because the person is trusting that server: it can act as the agent, within the scopes granted. It holds no key of the person's, so it can neither widen those scopes nor act as the person. Mint one agent per person persona. An agent delegated to by two of someone's personas links the two for anyone shown both delegations.
+The server sends the new persona's id to the person's page, which delegates to it like any other agent, through `delegate` or `delegateUntilRevoked`. Make the request's origin a `HostHeldOrigin` that says which server holds the agent, because the person is trusting that server: it can act as the agent, within the scopes granted. It holds no key of the person's, so it can neither widen those scopes nor act as the person. Mint one agent per person persona. An agent delegated to by two of someone's personas links the two for anyone shown both delegations.
 
 The page sends back the delegation and the person's statements. The `PersonaStore` keeps neither, so keep both with the agent. The agent signs in with your app's own token, and the server checks the delegation at each action:
 

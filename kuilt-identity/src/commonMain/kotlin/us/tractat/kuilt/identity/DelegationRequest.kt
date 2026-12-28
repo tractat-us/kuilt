@@ -47,7 +47,7 @@ public class DelegationRequest(
  *
  * kuilt reads nothing here but [description]. The channel that carried the request implements it with
  * whatever it saw, so an app's [DelegationApprover] can tell the person, and judge, where a request
- * came from.
+ * came from. For an agent a server holds, implement [HostHeldOrigin].
  */
 public interface RequestOrigin {
     /** A line for the person, saying where the request came from: "Claude Code on this Mac, process 4123", say. */
@@ -61,8 +61,8 @@ public interface RequestOrigin {
  * [PersonaStore.delegate] takes one as a required parameter, and an agent's first delegation always
  * needs its yes. **That yes lasts**: the agent may renew what it was given without being asked about
  * again, until the person revokes it ([PersonaStore.revokeAgent]) or it lapses. Say so where the
- * person is asked. Approving on the person's behalf, without asking, is something an app builds as an
- * approver of its own, never a default.
+ * person is asked. Approving on the person's behalf, without asking, is something an app chooses to
+ * build, as an [AutoMode], never a default.
  *
  * @sample us.tractat.kuilt.identity.sampleDelegate
  */

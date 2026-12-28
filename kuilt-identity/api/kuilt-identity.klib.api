@@ -58,6 +58,10 @@ abstract fun interface us.tractat.kuilt.identity/DelegationApprover { // us.trac
     abstract suspend fun answer(us.tractat.kuilt.identity/DelegationRequest): us.tractat.kuilt.identity/DelegationAnswer? // us.tractat.kuilt.identity/DelegationApprover.answer|answer(us.tractat.kuilt.identity.DelegationRequest){}[0]
 }
 
+abstract fun interface us.tractat.kuilt.identity/LocalAttestation { // us.tractat.kuilt.identity/LocalAttestation|null[0]
+    abstract suspend fun isLocal(us.tractat.kuilt.identity/RequestOrigin): kotlin/Boolean // us.tractat.kuilt.identity/LocalAttestation.isLocal|isLocal(us.tractat.kuilt.identity.RequestOrigin){}[0]
+}
+
 abstract fun interface us.tractat.kuilt.identity/RecoveryKeySource { // us.tractat.kuilt.identity/RecoveryKeySource|null[0]
     abstract suspend fun methodFor(kotlin/ByteArray): us.tractat.kuilt.identity/RecordedRecovery // us.tractat.kuilt.identity/RecoveryKeySource.methodFor|methodFor(kotlin.ByteArray){}[0]
 }
@@ -86,6 +90,8 @@ abstract interface us.tractat.kuilt.identity/DeviceKeyStore : us.tractat.kuilt.i
 
     final object Companion // us.tractat.kuilt.identity/DeviceKeyStore.Companion|null[0]
 }
+
+abstract interface us.tractat.kuilt.identity/HostHeldOrigin : us.tractat.kuilt.identity/RequestOrigin // us.tractat.kuilt.identity/HostHeldOrigin|null[0]
 
 abstract interface us.tractat.kuilt.identity/KeyScheme { // us.tractat.kuilt.identity/KeyScheme|null[0]
     open val passkeyOrigins // us.tractat.kuilt.identity/KeyScheme.passkeyOrigins|{}passkeyOrigins[0]
@@ -915,6 +921,12 @@ final class us.tractat.kuilt.identity/Amendment : us.tractat.kuilt.identity/Pers
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.identity/Amendment.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.identity/Amendment.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.identity/Amendment.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.identity/AutoMode : us.tractat.kuilt.identity/DelegationApprover { // us.tractat.kuilt.identity/AutoMode|null[0]
+    constructor <init>(us.tractat.kuilt.identity/LocalAttestation, us.tractat.kuilt.identity/DelegationAnswer, us.tractat.kuilt.identity/DelegationApprover) // us.tractat.kuilt.identity/AutoMode.<init>|<init>(us.tractat.kuilt.identity.LocalAttestation;us.tractat.kuilt.identity.DelegationAnswer;us.tractat.kuilt.identity.DelegationApprover){}[0]
+
+    final suspend fun answer(us.tractat.kuilt.identity/DelegationRequest): us.tractat.kuilt.identity/DelegationAnswer? // us.tractat.kuilt.identity/AutoMode.answer|answer(us.tractat.kuilt.identity.DelegationRequest){}[0]
 }
 
 final class us.tractat.kuilt.identity/Challenge { // us.tractat.kuilt.identity/Challenge|null[0]

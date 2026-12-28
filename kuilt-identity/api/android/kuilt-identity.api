@@ -85,6 +85,11 @@ public final class us/tractat/kuilt/identity/AppSignatureKt {
 	public static final fun verifyApp-xRGiiiA (Ljava/lang/String;Ljava/lang/String;[B[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
+public final class us/tractat/kuilt/identity/AutoMode : us/tractat/kuilt/identity/DelegationApprover {
+	public fun <init> (Lus/tractat/kuilt/identity/LocalAttestation;Lus/tractat/kuilt/identity/DelegationAnswer;Lus/tractat/kuilt/identity/DelegationApprover;)V
+	public fun answer (Lus/tractat/kuilt/identity/DelegationRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public abstract interface class us/tractat/kuilt/identity/CausalFields {
 	public abstract fun getContext ()Ljava/util/List;
 }
@@ -886,6 +891,9 @@ public final class us/tractat/kuilt/identity/HearOutcome$Unreadable : us/tractat
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/identity/HostHeldOrigin : us/tractat/kuilt/identity/RequestOrigin {
+}
+
 public final class us/tractat/kuilt/identity/HostMemberNotice {
 	public static final field Companion Lus/tractat/kuilt/identity/HostMemberNotice$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1113,6 +1121,10 @@ public final class us/tractat/kuilt/identity/LiveAdmission {
 	public final fun getNumber ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class us/tractat/kuilt/identity/LocalAttestation {
+	public abstract fun isLocal (Lus/tractat/kuilt/identity/RequestOrigin;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/identity/MemberGoodbye {
