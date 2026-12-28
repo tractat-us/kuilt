@@ -71,25 +71,28 @@ import kotlin.test.assertTrue
  * v23 (#4572) changes how a mesh opens its links. A v22 peer that comes over any other link is still read, so v22
  * stays admitted.
  *
+ * v24 (#4572) changes how a WebRTC link opens, and nothing else. So v22 and v23 stay admitted.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 23 and admits 22 to 23`() {
+    fun `the version line is 24 and admits 22 to 24`() {
         assertAll(
-            { assertEquals(23, ProtocolVersion.CURRENT) },
+            { assertEquals(24, ProtocolVersion.CURRENT) },
             { assertEquals(22, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(23, ProtocolVersion.MAX_SUPPORTED) },
+            { assertEquals(24, ProtocolVersion.MAX_SUPPORTED) },
         )
     }
 
     @Test
-    fun `only versions 22 and 23 are admitted`() {
+    fun `only versions 22 to 24 are admitted`() {
         assertAll(
             // Positive control: a gate that refused everything would satisfy the negatives.
-            { assertTrue(ProtocolVersion.isSupported(23)) },
-            { assertTrue(ProtocolVersion.isSupported(22), "a v22 peer reads everything but a mesh's links") },
+            { assertTrue(ProtocolVersion.isSupported(24)) },
+            { assertTrue(ProtocolVersion.isSupported(23), "only its WebRTC links differ") },
+            { assertTrue(ProtocolVersion.isSupported(22), "a v22 peer reads everything but the links of a mesh or of WebRTC") },
             { assertFalse(ProtocolVersion.isSupported(null)) },
             { assertFalse(ProtocolVersion.isSupported(1)) },
             { assertFalse(ProtocolVersion.isSupported(2), "a v2 peer sends no device key") },
@@ -112,7 +115,7 @@ class ProtocolVersionTest {
             { assertFalse(ProtocolVersion.isSupported(19), "and so does a v19 peer") },
             { assertFalse(ProtocolVersion.isSupported(20), "a v20 peer cannot read a v21 peer's bonded paths") },
             { assertFalse(ProtocolVersion.isSupported(21), "a v21 peer cannot read a v22 peer's hello over :kuilt-nw") },
-            { assertFalse(ProtocolVersion.isSupported(24)) },
+            { assertFalse(ProtocolVersion.isSupported(25)) },
         )
     }
 }

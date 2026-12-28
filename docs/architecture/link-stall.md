@@ -5,9 +5,9 @@ each message a little late, but it takes every one. It should stay in the room. 
 frozen takes nothing, and the others should carry on without it after a few seconds. This page says how
 a link tells the two apart (#4546).
 
-> **Status: accepted 2026-12-26, partly built.** Every mesh link runs on `PacedConnection`, over TCP and WebSocket,
-> so there a slow reader stays and a stopped one goes ([`link-layer.md`](link-layer.md)). On `:kuilt-nw`, and between two
-> peers, a person still sees what *Current design* describes.
+> **Status: accepted 2026-12-26, partly built.** Every mesh link runs on `PacedConnection`, over TCP and WebSocket, and so
+> does every WebRTC link. There a slow reader stays and a stopped one goes ([`link-layer.md`](link-layer.md)). On `:kuilt-nw`,
+> on Nearby, and between two peers over TCP or WebSocket, a person still sees what *Current design* describes.
 > *Future* is the design to build from. It was accepted, then checked against the code, which found three
 > places where it did not hold, and the answers to those were ruled the same day. All of it is under
 > *Settled*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
@@ -30,7 +30,8 @@ These are the accepted design's. None has an enforcer yet: each names the one it
 1. **A peer whose end keeps taking frames is never let go for being slow.** Enforcer: the conformance test
    `aMemberThatReadsSlowlyIsKept`, and the model.
 2. **A peer that has stopped is let go within `stallBound` of the first frame it does not take.** Enforcer:
-   `aMemberThatStopsReading`, which exists, and the model.
+   `aMemberThatStopsReading`, which exists, and the model. One exception: on a link that is told about its path,
+   the clock stands while the path is out, and one outage ends the link after its own limit, 30 s.
 3. **Nobody else waits longer than that for it.** Enforcer: the same test.
 4. **The loop that reads a link never waits for the app.** So a report is never stuck behind data that
    nobody takes. Enforcer: a type, `PacedConnection`, which owns the loop.
@@ -60,7 +61,7 @@ symptom.
 **So the rule cuts a slow reader, and still cannot be dropped.** Before it, one peer that stopped reading
 held up every broadcast for ever.
 
-**`LinkSeam`, `:kuilt-webrtc` and `:kuilt-nearby` have no rule at all** (#4526). Between two peers over WebSocket a send never
+**`LinkSeam` over a link that nobody greeted, and `:kuilt-nearby`, have no rule at all** (#4526). Between two peers over WebSocket a send never
 waits, so frames for a stopped peer pile up in memory until a ping ends the session (#4509).
 
 ## Future
@@ -268,7 +269,13 @@ wrote the report itself, two ends with full windows would each wait for the othe
   read those reports in.
 - A device that sleeps for more than `stallBound` has stopped, as far as its peers can tell. They let it
   go, and it joins again.
-- On `:kuilt-nw` the clock still stands while the path is out, as in `nw-send.md`.
+- **While the path is out, the clock stands still.** The far end is not to blame, and it may come back. The clock then
+  goes on from where it was, as in `nw-send.md`, so a path that comes and goes cannot keep a dead link. Built for every
+  link whose `LinkTraits.path` is watched. On WebRTC ICE says it: `disconnected` stops the clock, `connected` starts it again.
+- **A path that stays out ends the link after 30 s,** whether or not anything is on its way. A second outage has its own
+  30 s. That is how long WebRTC goes on sending to a far end that does not answer (RFC 7675). `:kuilt-nw` gives 10 s,
+  its `wovenPathGrace`, and has to bring its own number when it moves here. A transport that knows that the path is gone
+  for good says so sooner, through `LossSignalled`. WebRTC does for `failed` and `closed`.
 - **When it runs out, it tells the seam directly**. If the app has stopped collecting, the loop
   that feeds the inbox is waiting there, and would never see its link end. So the clock calls the seam,
   which cuts the link and takes the peer out of `peers`. It does not wait for a loop to notice.
@@ -318,7 +325,8 @@ that pump's order at the end of a link: the frames already taken first, then the
 | TCP between two peers (`TcpLoom`) | `PacedConnection`, through `handshaking`, when both Hellos ask | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as today. |
 | WebSocket between two peers (`WebSocketSeam`) | the same `Hello` as TCP and the same flag, through `handshaking` (#4565) | The same as TCP. A frozen peer's messages no longer pile up (#4509). Older kuilt builds, and clients that are not kuilt, can no longer open this link. |
 | `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. See below for what else it needs. |
-| `:kuilt-webrtc`, `:kuilt-nearby` | not in the first build | Each is a seam straight over its SDK. Either can take `LinkPace`, or move onto `Connection` first (#4526). |
+| `:kuilt-webrtc` | `PacedConnection`, through `greeted`. Built. | A slow reader is kept, and a stopped one goes in 10 s. The browser itself never holds a send back. |
+| `:kuilt-nearby` | not in the first build | It is a seam straight over its SDK, and moves onto `Connection` first ([`link-layer.md`](link-layer.md)). |
 | `InMemoryLoom` | not at all | It has no link. Whether it lets a member go is still #4513. |
 | `CompositeSeam` | nothing to do | Its plies end their own links. "No timer in the composite" stands. |
 
@@ -326,7 +334,7 @@ that pump's order at the end of a link: the frames already taken first, then the
 far kernel, not bytes that anything read. A WebSocket ping shows that the far library reads, when the
 app has turned pings on, and after 30 s by default. Network.framework reports that its own stack took
 the bytes. A WebRTC data channel reports its own queue. None of them says that the far app is taking
-frames. What is said here of WebRTC and Nearby was read, not run.
+frames. What is said here of Nearby was read, not run.
 
 **A link is paced from its `Open`, and it is used once both `Open`s are through.** The hello goes as it
 does today, in the clear. Then, on every link, at construction or later:
@@ -669,7 +677,7 @@ for ever.
 > 2b to 5 below, the version byte in `Open`, and the first item under *Open*. Do not build those from this page.
 
 Each step is one PR. Steps 1 to 2b are built, 2b with `ProtocolVersion` 23 and without a `MESH_WIRE_VERSION`: a mesh link has
-the shared greeting. `aMemberThatReadsSlowlyIsKept` is one test of the mesh in `:kuilt-core`, and no case of the suite yet.
+the shared greeting. WebRTC came onto it next, with `ProtocolVersion` 24. `aMemberThatReadsSlowlyIsKept` is one test of the mesh in `:kuilt-core`, and no case of the suite yet.
 
 | Step | What | Wire |
 |---|---|---|
@@ -682,15 +690,15 @@ the shared greeting. `aMemberThatReadsSlowlyIsKept` is one test of the mesh in `
 | 6 | `docs/usage.md` says what a slow peer and a stopped one now see. | none |
 
 Step 4 follows step 3. Step 5 depends on neither. Each PR that changes what a peer sends takes one step of
-`ProtocolVersion`, so step 2b is 23, step 3 is 24, step 4 is 25, and step 5 takes the next one when it lands. The flag
+`ProtocolVersion`, so step 2b is 23, and steps 3, 4 and 5 each take the next one when they land. The flag
 keeps a TCP link open to an older end. Whether a session then runs over it is still `ProtocolVersion`'s
-to say. WebRTC and Nearby are not in this list.
+to say. WebRTC and Nearby are not in this list: `link-layer.md` has their steps.
 
 ### What it does for the open issues
 
 | Issue | Effect |
 |---|---|
-| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done, over TCP and over WebSocket, when both ends carry the flag. WebRTC and Nearby stay open. |
+| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done, over TCP and over WebSocket, when both ends carry the flag. WebRTC is done. Nearby stays open. |
 | #4509, WebSocket frames pile up | Done: at most one window waits for a peer, in a mesh and between two peers (#4565). |
 | #4513, `InMemoryLoom` | No change. |
 | #4540, the composite's limit in bytes | The case that held it back goes away on paced plies. A path that stalls with one frame on it is ended 10 s after that frame was sent, since the frame is never reported. So the 8 MiB limit is reached only by a sender that is truly that far ahead. One link can lead another by a queue and a window, 4 MiB and 256 KiB, before its caller waits. 8 MiB covers that. |
@@ -767,8 +775,9 @@ Read for the second link to one peer, and not run: `addLink`, `admitOrReject`, `
 loop's goodbye arm, and the accept pump's limit. The order argument under *The two ends take the new link
 at different moments* is from that reading. It has no model and no test yet.
 
-Steps 1 and 2a are Kotlin, with tests on virtual time and on real threads. A two-peer seam has run on them over links in memory. No
-fabric has, and no real transport.
+Steps 1 and 2a are Kotlin, with tests on virtual time and on real threads. A two-peer seam has run on them
+over links in memory and, in headless Chrome, between two real WebRTC peer connections on one machine. Every mesh over TCP
+and WebSocket runs on them too. No real network has been tried.
 
 ## Settled — don't reopen
 
@@ -844,7 +853,6 @@ Rejected:
 
 ## Open
 
-- **WebRTC and Nearby:** take `LinkPace` as they are, or move onto `Connection` first (#4526)?
 - **Counting bytes as they arrive on `:kuilt-nw`.** It can, since it sees them. With pieces it has no
   need to. It would make the time that arriving data buys a little finer there.
 - **The size of a piece.** A full piece that counts for 64 KiB keeps today's stated floor of 6.5 KB a

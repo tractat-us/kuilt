@@ -1,7 +1,9 @@
 package us.tractat.kuilt.core.fabric
 
 import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.internal.ProjectedStateFlow
 import kotlin.time.Duration
 
 /**
@@ -122,9 +124,20 @@ public sealed interface Path {
     /** This as a plain yes or no. */
     public val claim: Claim get() = if (this is No) Claim.No(why) else Claim.Yes
 
-    /** It is. [usable] is `false` while the path is out and the link may yet come back. */
-    public class Watched(public val usable: StateFlow<Boolean>) : Path {
-        override fun toString(): String = "Watched(usable=${usable.value})"
+    /**
+     * It is. A seam over the link says [availability] as its own, so a reading that has not come yet is
+     * [FabricAvailability.Unknown] and never a guess. While the path is out, and the link may yet come back, it is
+     * [FabricAvailability.Unavailable] with the reason. A link with [Paced] on does not blame the far end for that
+     * time, and ends if one outage lasts 30 s. A path that is gone for good is for [LossSignalled] to say.
+     */
+    public class Watched(public val availability: StateFlow<FabricAvailability>) : Path {
+        override fun toString(): String = "Watched(availability=${availability.value})"
+
+        public companion object {
+            /** Watch [signal], the platform's own word for the path, and [read] each value of it. It owns no coroutine. */
+            public fun <T> over(signal: StateFlow<T>, read: (T) -> FabricAvailability): Watched =
+                Watched(ProjectedStateFlow(signal, read))
+        }
     }
 
     /** It is not, because of [why]. */

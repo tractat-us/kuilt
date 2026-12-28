@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -29,7 +30,7 @@ class SeamClaimsTest {
     @Test
     fun aTwoPeerSeamClaimsWhatItsLinkDoes() = scenario {
         val (all, _) = link(
-            testLinkTraits(encrypted = Claim.Yes, flush = Flush.Confirms { FlushOutcome.Drained }, path = Path.Watched(MutableStateFlow(true))),
+            testLinkTraits(encrypted = Claim.Yes, flush = Flush.Confirms { FlushOutcome.Drained }, path = Path.Watched(MutableStateFlow(FabricAvailability.Available))),
         )
         val yes = over(all).capability.value
         assertEquals(listOf(Claim.Yes, Claim.Yes, Claim.Yes), listOf(yes.encrypted, yes.confirmsFlush, yes.watchesPath))
@@ -48,12 +49,34 @@ class SeamClaimsTest {
 
     @Test
     fun aTwoPeerSeamFollowsThePathItsLinkWatches() = scenario {
-        val usable = MutableStateFlow(true)
-        val (link, _) = link(testLinkTraits(path = Path.Watched(usable)))
+        val bars = MutableStateFlow<Int?>(null)
+        val (link, _) = link(
+            testLinkTraits(
+                path = Path.Watched.over(bars) {
+                    when (it) {
+                        null -> FabricAvailability.Unknown("not looked yet")
+                        0 -> FabricAvailability.Unavailable("no signal")
+                        else -> FabricAvailability.Available
+                    }
+                },
+            ),
+        )
         val seam = over(link)
-        assertIs<FabricAvailability.Available>(seam.capability.value.availability)
-        usable.value = false
-        assertIs<FabricAvailability.Unavailable>(seam.capability.value.availability)
+        val said = mutableListOf<FabricAvailability>()
+        val watching = launch { seam.capability.collect { said += it.availability } }
+        listOf(3, 4, 0, null).forEach { bars.value = it }
+        assertEquals(
+            listOf(
+                FabricAvailability.Unknown("not looked yet"),
+                FabricAvailability.Available,
+                FabricAvailability.Unavailable("no signal"),
+                FabricAvailability.Unknown("not looked yet"),
+            ),
+            said,
+            "each reading as the link gave it, and one that says the same only once",
+        )
+        assertEquals(said.last(), seam.capability.value.availability)
+        watching.cancel()
     }
 
     @Test

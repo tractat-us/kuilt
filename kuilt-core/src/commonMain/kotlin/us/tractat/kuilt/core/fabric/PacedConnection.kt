@@ -16,6 +16,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
@@ -36,12 +37,21 @@ internal sealed interface LinkLoss {
     /** The far end showed nothing for a whole bound. The link has been cut. */
     data object Stalled : LinkLoss
 
+    /** The path under the link stayed out for too long ([Path.Watched]). The link has been cut. */
+    data object PathOut : LinkLoss
+
     /** The far end broke the rules of the link. The link has been cut. */
     data class BrokenRules(val reason: String) : LinkLoss
 
     /** The transport did not take a piece of data. The link has not been closed. */
     data class SendFailed(val cause: Throwable) : LinkLoss
+
+    /** The transport itself says that the link is lost ([LossSignalled]). The link has not been cut. */
+    data class Transport(val cause: Throwable) : LinkLoss
 }
+
+/** Whether to end the link with [Connection.abort]. A polite close could wait for the far end. */
+internal val LinkLoss.needsCut: Boolean get() = this !is LinkLoss.SendFailed
 
 /** A send on, or a read of, a paced link that is no more. */
 internal class PacedLinkException(
@@ -66,6 +76,9 @@ internal class PacedLinkException(
  * **When the link is lost** ([LinkLoss]), [onLost] is called once and at once, from this link's own scope. It does
  * not wait for [incoming] to end, since the app may have stopped collecting. A link whose stream simply ends says
  * so through [incoming] alone, after the frames that came before.
+ *
+ * **While the path is out the clock stands still,** if [LinkTraits.path] is watched and says so. The far end is not to
+ * blame, and it may come back. A path that stays out for [LinkPace.pathBound] ends the link.
  *
  * **A cancelled [send]** is withdrawn while the frame waits for its turn or for room. Once its first piece is
  * offered to the transport, nobody can know whether that piece went. So the link finishes the frame, and the caller
@@ -332,7 +345,15 @@ internal class PacedConnection(
                 }
                 is StallClock.Running -> time.await(clock.after) { tickerWake.receive() }
                 StallClock.RanOut -> return lose(LinkLoss.Stalled)
+                StallClock.PathGone -> return lose(LinkLoss.PathOut)
             }
+        }
+    }
+
+    private suspend fun watchPath(path: Path.Watched) {
+        path.availability.collect { availability ->
+            pace.path(out = availability is FabricAvailability.Unavailable, time.now())
+            tickerWake.trySend(Unit)
         }
     }
 
@@ -393,6 +414,11 @@ internal class PacedConnection(
         reader.invokeOnCompletion { streamEnded() }
         reader.start()
         writer.start()
-        scope.launch { watchClock() }
+        // Neither outlives the link: a watch on a path has no end of its own.
+        scope.launch {
+            val path = (delegate.traits.path as? Path.Watched)?.let { launch { watchPath(it) } }
+            watchClock()
+            path?.cancel()
+        }
     }
 }

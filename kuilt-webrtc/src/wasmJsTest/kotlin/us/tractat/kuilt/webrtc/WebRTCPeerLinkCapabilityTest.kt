@@ -2,17 +2,14 @@
 
 package us.tractat.kuilt.webrtc
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
-import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.assertAll
-import us.tractat.kuilt.webrtc.internal.WebRTCPeerLink
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -20,7 +17,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * `WebRTCPeerLink.capability` is LIVE (#1544): its availability starts at an honest `Unknown`
+ * The `capability` of a WebRTC seam is LIVE (#1544): its availability starts at an honest `Unknown`
  * (nothing has been observed yet, #1712) and is thereafter driven by the injected
  * [PairedFacadeFactory]'s ICE flow — standing in for `BrowserRtcFacade`'s
  * `oniceconnectionstatechange` handler. Moving the fake's ICE state moves the seam's availability.
@@ -40,22 +37,13 @@ import kotlin.test.assertTrue
 class WebRTCPeerLinkCapabilityTest {
 
     /**
-     * A bare seam over one side of the paired fake — enough to own the capability fold, which needs
-     * no handshake, no peer and no traffic. Returns the factory so the test can drive ICE.
+     * A seam over one side of the paired fake, and the factory so that the test can drive ICE.
      *
-     * The dispatcher is the test's own [StandardTestDispatcher], so every fold is pumped explicitly
-     * by [TestScope.runCurrent] rather than racing a real one.
+     * Everything runs on the test's own dispatcher, so every reading is pumped explicitly by [TestScope.runCurrent].
      */
-    private fun TestScope.newSeam(): Pair<PairedFacadeFactory, WebRTCPeerLink> {
-        val (factory, _) = PairedFacadeFactory.pair()
-        val seam = WebRTCPeerLink(
-            selfId = PeerId("self"),
-            remoteId = CompletableDeferred(PeerId("remote")),
-            facade = factory.create(IceConfig.NoServers, hostInitiated = true),
-            dispatcher = StandardTestDispatcher(testScheduler),
-        )
-        testScheduler.runCurrent() // let the UNDISPATCHED ICE collector subscribe
-        return factory to seam
+    private suspend fun TestScope.newSeam(): Pair<PairedFacadeFactory, Seam> {
+        val rig = rawFarEnd()
+        return rig.ann to rig.greetAsBob()
     }
 
     private fun TestScope.runCurrent() = testScheduler.runCurrent()

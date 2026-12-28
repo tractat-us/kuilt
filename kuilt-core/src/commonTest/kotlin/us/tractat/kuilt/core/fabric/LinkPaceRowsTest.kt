@@ -394,6 +394,7 @@ private class End(private val test: TestScope, private val link: Connection) {
         while (true) {
             when (val clock = pace.clock(now)) {
                 StallClock.Still -> tickerWake.receive()
+                StallClock.PathGone -> error("no path goes out here")
                 is StallClock.Running -> delay(clock.after)
                 StallClock.RanOut -> {
                     cutAt = time

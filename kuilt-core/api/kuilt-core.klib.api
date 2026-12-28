@@ -127,6 +127,10 @@ abstract interface us.tractat.kuilt.core.fabric/ConnectionSource { // us.tractat
     abstract suspend fun accept(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.core.fabric/ConnectionSource.accept|accept(){}[0]
 }
 
+abstract interface us.tractat.kuilt.core.fabric/LossSignalled { // us.tractat.kuilt.core.fabric/LossSignalled|null[0]
+    abstract suspend fun awaitLoss(): kotlin/Throwable // us.tractat.kuilt.core.fabric/LossSignalled.awaitLoss|awaitLoss(){}[0]
+}
+
 abstract interface us.tractat.kuilt.core.fabric/Mesh : us.tractat.kuilt.core/PrincipalRoster, us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core.fabric/Mesh|null[0]
     abstract suspend fun addLink(us.tractat.kuilt.core.fabric/Connection) // us.tractat.kuilt.core.fabric/Mesh.addLink|addLink(us.tractat.kuilt.core.fabric.Connection){}[0]
 }
@@ -370,12 +374,16 @@ sealed interface us.tractat.kuilt.core.fabric/Path { // us.tractat.kuilt.core.fa
     }
 
     final class Watched : us.tractat.kuilt.core.fabric/Path { // us.tractat.kuilt.core.fabric/Path.Watched|null[0]
-        constructor <init>(kotlinx.coroutines.flow/StateFlow<kotlin/Boolean>) // us.tractat.kuilt.core.fabric/Path.Watched.<init>|<init>(kotlinx.coroutines.flow.StateFlow<kotlin.Boolean>){}[0]
+        constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/FabricAvailability>) // us.tractat.kuilt.core.fabric/Path.Watched.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.core.FabricAvailability>){}[0]
 
-        final val usable // us.tractat.kuilt.core.fabric/Path.Watched.usable|{}usable[0]
-            final fun <get-usable>(): kotlinx.coroutines.flow/StateFlow<kotlin/Boolean> // us.tractat.kuilt.core.fabric/Path.Watched.usable.<get-usable>|<get-usable>(){}[0]
+        final val availability // us.tractat.kuilt.core.fabric/Path.Watched.availability|{}availability[0]
+            final fun <get-availability>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/FabricAvailability> // us.tractat.kuilt.core.fabric/Path.Watched.availability.<get-availability>|<get-availability>(){}[0]
 
         final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/Path.Watched.toString|toString(){}[0]
+
+        final object Companion { // us.tractat.kuilt.core.fabric/Path.Watched.Companion|null[0]
+            final fun <#A3: kotlin/Any?> over(kotlinx.coroutines.flow/StateFlow<#A3>, kotlin/Function1<#A3, us.tractat.kuilt.core/FabricAvailability>): us.tractat.kuilt.core.fabric/Path.Watched // us.tractat.kuilt.core.fabric/Path.Watched.Companion.over|over(kotlinx.coroutines.flow.StateFlow<0:0>;kotlin.Function1<0:0,us.tractat.kuilt.core.FabricAvailability>){0§<kotlin.Any?>}[0]
+        }
     }
 }
 
@@ -819,6 +827,15 @@ final class us.tractat.kuilt.core.fabric/LinkRejectedException : kotlin/Exceptio
         final fun <get-attested>(): kotlin/Boolean // us.tractat.kuilt.core.fabric/LinkRejectedException.attested.<get-attested>|<get-attested>(){}[0]
     final val remoteId // us.tractat.kuilt.core.fabric/LinkRejectedException.remoteId|{}remoteId[0]
         final fun <get-remoteId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/LinkRejectedException.remoteId.<get-remoteId>|<get-remoteId>(){}[0]
+}
+
+final class us.tractat.kuilt.core.fabric/LinkSettings { // us.tractat.kuilt.core.fabric/LinkSettings|null[0]
+    constructor <init>(kotlin.time/Duration = ...) // us.tractat.kuilt.core.fabric/LinkSettings.<init>|<init>(kotlin.time.Duration){}[0]
+
+    final val greetingBound // us.tractat.kuilt.core.fabric/LinkSettings.greetingBound|{}greetingBound[0]
+        final fun <get-greetingBound>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/LinkSettings.greetingBound.<get-greetingBound>|<get-greetingBound>(){}[0]
+
+    final fun without(us.tractat.kuilt.core.fabric/LinkFeature): us.tractat.kuilt.core.fabric/LinkSettings // us.tractat.kuilt.core.fabric/LinkSettings.without|without(us.tractat.kuilt.core.fabric.LinkFeature){}[0]
 }
 
 final class us.tractat.kuilt.core.fabric/LinkTraits { // us.tractat.kuilt.core.fabric/LinkTraits|null[0]
@@ -1269,6 +1286,7 @@ final fun us.tractat.kuilt.core/tieredSeam(us.tractat.kuilt.core/Seam, us.tracta
 final inline fun <#A: kotlin/Any?> us.tractat.kuilt.core/runCatchingCancellable(kotlin/Function0<#A>): kotlin/Result<#A> // us.tractat.kuilt.core/runCatchingCancellable|runCatchingCancellable(kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
 final suspend fun (us.tractat.kuilt.core.fabric/Connection).us.tractat.kuilt.core.fabric/flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.core.fabric/flush|flush@us.tractat.kuilt.core.fabric.Connection(kotlin.time.Duration){}[0]
 final suspend fun <#A: kotlin/Any?> (us.tractat.kuilt.core/Seam).us.tractat.kuilt.core/raceCollapse(kotlin/Function1<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin/Boolean> = ..., kotlin.coroutines/SuspendFunction0<#A>): #A // us.tractat.kuilt.core/raceCollapse|raceCollapse@us.tractat.kuilt.core.Seam(kotlin.Function1<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>,kotlin.Boolean>;kotlin.coroutines.SuspendFunction0<0:0>){0§<kotlin.Any?>}[0]
+final suspend fun us.tractat.kuilt.core.fabric/greeted(us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core/PeerId, kotlin.coroutines/CoroutineContext, kotlin.collections/Set<us.tractat.kuilt.core/TransportRole>, us.tractat.kuilt.core/DeliveryPolicy = ..., us.tractat.kuilt.core.fabric/LinkSettings = ...): us.tractat.kuilt.core/Seam // us.tractat.kuilt.core.fabric/greeted|greeted(us.tractat.kuilt.core.fabric.Connection;us.tractat.kuilt.core.PeerId;kotlin.coroutines.CoroutineContext;kotlin.collections.Set<us.tractat.kuilt.core.TransportRole>;us.tractat.kuilt.core.DeliveryPolicy;us.tractat.kuilt.core.fabric.LinkSettings){}[0]
 final suspend fun us.tractat.kuilt.core.fabric/handshaking(us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core/PeerId, kotlin.coroutines/CoroutineContext, us.tractat.kuilt.core/DeliveryPolicy = ...): us.tractat.kuilt.core/Seam // us.tractat.kuilt.core.fabric/handshaking|handshaking(us.tractat.kuilt.core.fabric.Connection;us.tractat.kuilt.core.PeerId;kotlin.coroutines.CoroutineContext;us.tractat.kuilt.core.DeliveryPolicy){}[0]
 final suspend fun us.tractat.kuilt.core.fabric/hubMesh(us.tractat.kuilt.core.fabric/LinkMemory, kotlin.collections/List<us.tractat.kuilt.core.fabric/Connection>, kotlin.coroutines/CoroutineContext, kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., us.tractat.kuilt.core.fabric/LinkAdmission = ..., kotlin.time/Duration = ..., kotlin/Int = ..., kotlin/Function1<us.tractat.kuilt.core.fabric/MeshDisplacement, kotlin/Unit> = ...): us.tractat.kuilt.core.fabric/Mesh // us.tractat.kuilt.core.fabric/hubMesh|hubMesh(us.tractat.kuilt.core.fabric.LinkMemory;kotlin.collections.List<us.tractat.kuilt.core.fabric.Connection>;kotlin.coroutines.CoroutineContext;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy;us.tractat.kuilt.core.fabric.LinkAdmission;kotlin.time.Duration;kotlin.Int;kotlin.Function1<us.tractat.kuilt.core.fabric.MeshDisplacement,kotlin.Unit>){}[0]
 final suspend fun us.tractat.kuilt.core.fabric/hubMesh(us.tractat.kuilt.core.fabric/LinkMemory, kotlin.collections/List<us.tractat.kuilt.core.fabric/Connection>, kotlin.coroutines/CoroutineContext, kotlin.random/Random = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., us.tractat.kuilt.core.fabric/LinkAdmission = ..., kotlin.time/Duration = ..., kotlin/Int = ..., kotlin/Function1<us.tractat.kuilt.core.fabric/MeshDisplacement, kotlin/Unit> = ..., kotlin.time/Duration = ..., kotlin/Function2<us.tractat.kuilt.core.fabric/Connection, kotlin/Exception, kotlin/Unit> = ...): us.tractat.kuilt.core.fabric/Mesh // us.tractat.kuilt.core.fabric/hubMesh|hubMesh(us.tractat.kuilt.core.fabric.LinkMemory;kotlin.collections.List<us.tractat.kuilt.core.fabric.Connection>;kotlin.coroutines.CoroutineContext;kotlin.random.Random;us.tractat.kuilt.core.DeliveryPolicy;us.tractat.kuilt.core.fabric.LinkAdmission;kotlin.time.Duration;kotlin.Int;kotlin.Function1<us.tractat.kuilt.core.fabric.MeshDisplacement,kotlin.Unit>;kotlin.time.Duration;kotlin.Function2<us.tractat.kuilt.core.fabric.Connection,kotlin.Exception,kotlin.Unit>){}[0]

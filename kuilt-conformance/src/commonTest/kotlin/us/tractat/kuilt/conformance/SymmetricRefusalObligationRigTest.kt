@@ -91,7 +91,7 @@ class SymmetricRefusalObligationRigTest {
     /**
      * The shipped counterexample, reconstructed: a 2-peer link's wire has exactly one addressee, so
      * an unguarded joiner resolves *any* id to the remote and reports success.
-     * `sendToSelfIsRefused`'s comment records `LinkSeam` and `WebRTCPeerLink` doing precisely this
+     * `sendToSelfIsRefused`'s comment records `LinkSeam` and WebRTC's own link doing precisely this
      * before #2428 — and `LinkSeam` is the joiner on every role-split harness in the tree.
      */
     @Test

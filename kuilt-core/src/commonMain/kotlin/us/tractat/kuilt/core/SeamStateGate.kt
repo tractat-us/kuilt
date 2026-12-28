@@ -85,7 +85,7 @@ import kotlinx.coroutines.flow.asStateFlow
  *  - **One shared mutual-exclusion primitive** covering *every* write to the state flow, terminal
  *    and derived alike (`NwSeam` takes both under its own `lock`). The gate would be redundant.
  *  - **A single-threaded target**, where a check-then-act has no window because nothing can run
- *    between the read and the write (`WebRTCPeerLink` on `wasmJs`, which documents exactly this).
+ *    between the read and the write (a seam that exists on `wasmJs` only).
  *
  * What the gate is *for* is the third shape: two or more writers on genuinely concurrent threads
  * with no shared lock between them — a transport callback racing `close()`.

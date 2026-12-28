@@ -370,6 +370,14 @@ package us.tractat.kuilt.session.admit
  * link works as before, which is why [MIN_SUPPORTED] stays: a v22 joiner that comes over TCP between two peers, say, is let in.
  * As at every bump, a v22 host refuses a Hello declaring 23 with [RejectCode.ProtocolMismatch], so a host upgrades first.
  *
+ * ## Version 24 — how a WebRTC link opens (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is every frame on a data channel of `:kuilt-webrtc`: the two
+ * ends greet, and then send frames in pieces that the far end counts. The rules are `docs/architecture/link-layer.md`.
+ *
+ * On such a link an older build is refused by name at its first frame, and neither end can talk to the other. Every
+ * other link works as before, which is why [MIN_SUPPORTED] stays.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -381,13 +389,13 @@ package us.tractat.kuilt.session.admit
  */
 public object ProtocolVersion {
     /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
-    public const val CURRENT: Int = 23
+    public const val CURRENT: Int = 24
 
     /** Oldest declared version this build will admit. */
     public const val MIN_SUPPORTED: Int = 22
 
     /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 23
+    public const val MAX_SUPPORTED: Int = 24
 
     /**
      * Whether a joiner's declared [version] is one this host can admit.

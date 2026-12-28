@@ -1,15 +1,20 @@
 package us.tractat.kuilt.webrtc
 
-import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamConformanceSuite
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.Loom
-import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.FeatureSupport
+import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.Paced
+import kotlin.time.Duration
 
 /**
  * Verifies that [WebRTCPeerLinkFactory] satisfies every invariant in [SeamConformanceSuite]
@@ -17,11 +22,10 @@ import us.tractat.kuilt.core.Tag
  *
  * Two factories share a fixed room name and are wired via paired fakes so open()/join()
  * can proceed concurrently without a real WebRTC environment. The paired fake already
- * drives both roles — it is the same harness used by [WebRTCPeerLinkFactoryTest].
+ * drives both roles — it is the same harness used by [WebRTCPeerLinkFactoryTest]. [WebRTCConformanceTest] has the
+ * link's features at both ends, and the two below it have an end without them.
  *
- * Per ADR-001 §Real-loopback-first: a real RTCPeerConnection loopback is possible only
- * if the wasmJs test runner provides WebRTC. The existing paired-fake harness is the
- * correct CI path and is used here.
+ * The suite needs virtual time, so it cannot run over a real `RTCPeerConnection`. [BrowserDataChannelTest] does.
  *
  * **The [ICE_CONNECTED] emissions in [newLoomPair] are load-bearing — do not delete them.** The
  * seam says it `watchesPath`, which selects the AWAITING branch of
@@ -34,7 +38,13 @@ import us.tractat.kuilt.core.Tag
  * behaviour directly, so the claim this comment rests on is asserted rather than merely
  * asserted-about.
  */
-class WebRTCConformanceTest : SeamConformanceSuite() {
+abstract class WebRTCConformance internal constructor(
+    private val hostSettings: (Duration) -> LinkSettings,
+    private val joinerSettings: (Duration) -> LinkSettings,
+) : SeamConformanceSuite() {
+
+    /** The paired fake names a largest message, as Chrome does. */
+    override fun payloadBudgetGap(): String? = null
 
     /** The current rig does not inject malformed announcements; these obligations remain unproven (#2561). */
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration =
@@ -77,14 +87,16 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
             room = room,
             iceConfig = IceConfig.NoServers,
             facadeFactory = hostFacFactory,
+            linkSettings = hostSettings,
         )
         val joiner = WebRTCPeerLinkFactory(
             signaling = joinerSig,
             room = room,
             iceConfig = IceConfig.NoServers,
             facadeFactory = joinerFacFactory,
+            linkSettings = joinerSettings,
         )
-        return meeting(host) to meeting(joiner)
+        return host.promising(hostSettings) to joiner.promising(joinerSettings)
     }
 
     /**
@@ -97,16 +109,8 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
     }
 
     /**
-     * Kill the data channel under both seams with no `close()` anywhere: [PairedFacadeFactory]
-     * completes each side's remote-close signal, which is what a browser reports through
-     * `RTCDataChannel.onclose` when the connection dies rather than when the application asks. Each
-     * [us.tractat.kuilt.webrtc.internal.WebRTCPeerLink] then tears with
-     * [us.tractat.kuilt.core.CloseReason.RemoteRequested] and completes `incoming` (#1442).
-     *
-     * The missing piece the issue named was exactly this: the paired fake's facade already
-     * *observed* a remote close through `awaitDataChannelClose`, but the only thing that could fire
-     * it was its own `close()` — the **local**-close path, which also closes the outbound spool and
-     * would make this a `close()` obligation the suite already covers elsewhere.
+     * Kill the data channel under both seams with no `close()` anywhere, as a browser's `onclose` reports it when the
+     * connection dies (#1442).
      *
      * ## Why this returns a count rather than a bare `true`
      *
@@ -131,17 +135,23 @@ class WebRTCConformanceTest : SeamConformanceSuite() {
     /** Proven: this harness closes both data channels under a live session, so no gap (#1442). */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /** #2618: each end starts alone, and only the other's id frame adds it. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
-        JoinerRosterOrigin.TheJoinPath(
-            "WebRTCPeerLink opens at { selfId } and Weaving. The far end's first data-channel frame carries its id, " +
-                "and resolving that is the only thing that lists it. This harness waits for Woven, so a dead id " +
-                "exchange shows as a hang and not as a named failure.",
-        )
-
-    /** The suite expects a pair that has met. A weave here returns as soon as the channel is open, a frame earlier. */
-    private fun meeting(factory: WebRTCPeerLinkFactory): Loom = object : Loom by factory {
-        override suspend fun weave(rendezvous: Rendezvous): Seam =
-            factory.weave(rendezvous).also { seam -> seam.state.first { it is SeamState.Woven } }
-    }
+        JoinerRosterOrigin.TheJoinPath("the greeting: the joiner reads the host's id off the wire before its seam is made")
 }
+
+/** The factory promises what every factory an app can make does. One made without a feature here must not promise it. */
+private fun WebRTCPeerLinkFactory.promising(settings: (Duration) -> LinkSettings): Loom = if (settings === WITH_ALL) this else PlainLoom(this)
+
+private class PlainLoom(private val factory: WebRTCPeerLinkFactory) : Loom by factory {
+    override fun capability(): TransportCapability =
+        factory.capability().copy(features = LinkFeatures.of { FeatureSupport.None("switched off") })
+}
+
+private val WITH_ALL: (Duration) -> LinkSettings = ::LinkSettings
+
+@OptIn(CoreInternalApi::class)
+private val WITHOUT_PACED: (Duration) -> LinkSettings = { LinkSettings(it).without(Paced) }
+
+class WebRTCConformanceTest : WebRTCConformance(WITH_ALL, WITH_ALL)
+class OnlyTheHostPacedWebRTCConformanceTest : WebRTCConformance(WITH_ALL, WITHOUT_PACED)
+class OnlyTheJoinerPacedWebRTCConformanceTest : WebRTCConformance(WITHOUT_PACED, WITH_ALL)

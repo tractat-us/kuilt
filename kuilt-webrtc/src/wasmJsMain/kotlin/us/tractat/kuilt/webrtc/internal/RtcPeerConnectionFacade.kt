@@ -30,17 +30,15 @@ internal interface RtcPeerConnectionFacade {
     val localIceCandidates: Flow<SignalingMessage.IceCandidate>
 
     /**
-     * Bytes received over the data channel. Backed by a single-use channel —
-     * collect at most once (the browser impl closes it on `onclose`; a second
-     * collector would fail). [WebRTCPeerLink] is the sole collector.
+     * Every message received over the data channel, in order. It ends once the data channel has closed, whichever end
+     * closed it. Single-collection: [DataChannelConnection] hands it on.
      */
     val incomingBytes: Flow<ByteArray>
 
     /**
      * The peer connection's live ICE reachability, or `null` while nothing has been observed.
      * This is what makes a woven seam's [us.tractat.kuilt.core.Seam.capability] reactive (#1544):
-     * [WebRTCPeerLink] collects it and folds each reading through
-     * [us.tractat.kuilt.webrtc.toAvailability] into the availability it publishes.
+     * [DataChannelConnection] reads each value through [us.tractat.kuilt.webrtc.toAvailability] as the path under the link.
      *
      * Modelled as latest-value **[StateFlow] state**, not a lossy event stream — the current ICE
      * state is a level, and a seam constructed after the connection came up must see the latest
@@ -59,8 +57,11 @@ internal interface RtcPeerConnectionFacade {
     /** Suspends until the connection enters a terminal failed state. */
     suspend fun awaitConnectionFailure(): Throwable
 
-    /** Suspends until the remote closes the data channel cleanly. */
-    suspend fun awaitDataChannelClose()
+    /** Suspends until more messages wait to be read than this end keeps, and returns that as an error. */
+    suspend fun awaitInboundOverrun(): Throwable
+
+    /** The largest message [sendBytes] takes, or `null` where the browser names none. Settled once the channel is open. */
+    val maxMessageBytes: Int?
 
     suspend fun createOffer(): String // returns SDP
 
@@ -78,8 +79,10 @@ internal interface RtcPeerConnectionFacade {
 
     suspend fun addIceCandidate(candidate: SignalingMessage.IceCandidate)
 
+    /** Give the browser one message. It throws the browser's own error if the channel is not open. */
     suspend fun sendBytes(bytes: ByteArray)
 
+    /** Close the data channel and the connection under it, at once. Idempotent. */
     suspend fun close()
 }
 
