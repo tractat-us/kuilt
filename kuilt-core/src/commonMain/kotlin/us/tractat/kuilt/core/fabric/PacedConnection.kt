@@ -370,6 +370,12 @@ internal class PacedConnection(
         said.first { it }
     }
 
+    /** This link may be dead: its far end has [within] to show that it is not ([LinkPace.doubt]). */
+    fun doubt(within: Duration) {
+        pace.doubt(within, time.now())
+        tickerWake.trySend(Unit)
+    }
+
     private fun lookWhetherQuiet() {
         val said = quiet.value ?: return
         lock.withLock { said.value = outbox.all { it.last } && pace.isQuiet() }

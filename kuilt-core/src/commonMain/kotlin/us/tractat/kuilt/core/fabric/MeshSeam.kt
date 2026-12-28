@@ -136,10 +136,15 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds) {
     /** This end's drop count when the link opened. */
     val ownDrops: Long
 
+    /** The far end's. It counts every peer that the far end let go, and not only this one. */
+    val farDrops: Long
+
     init {
         val mine = Replaceable.settings.read(replaceable.mine)
+        val theirs = Replaceable.settings.read(replaceable.theirs)
         ownDrops = mine.drops
-        rank = LinkRank.of(mine, Replaceable.settings.read(replaceable.theirs))
+        farDrops = theirs.drops
+        rank = LinkRank.of(mine, theirs)
     }
 
     /** The far end has said that it writes nothing more here. It can say so before this end has seen the other link. */
@@ -159,6 +164,11 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds) {
     /** Suspends until nothing is under way here ([PacedConnection.awaitQuiet]). A transport that paces by itself does not say. */
     suspend fun awaitQuiet() {
         (conn as? PacedConnection)?.awaitQuiet()
+    }
+
+    /** Give the far end [within] to show that it still reads here ([PacedConnection.doubt]). */
+    fun doubt(within: Duration) {
+        (conn as? PacedConnection)?.doubt(within)
     }
 }
 
@@ -548,7 +558,10 @@ private class MeshSeam(
     private val draining = mutableMapOf<Link, Drain>()
 
     /** A link that another has replaced. All but [job] is guarded by [lock]. */
-    private class Drain(val arm: MeshDisplacement.Arm, val job: Job) {
+    private class Drain(val arm: MeshDisplacement.Arm, val job: Job, farDrops: Long) {
+        /** The highest drop count that the far end had said on any link when this link was last looked at. See [doubtOlderLinks]. */
+        var farDrops: Long = farDrops
+
         /** Null while the link is open. */
         var outcome: MeshDisplacement.Outcome? = null
 
@@ -696,6 +709,7 @@ private class MeshSeam(
             val outcome = admitOrReject(link)
             if (outcome == Admission.Refused) return false // the guard closes the unadopted wrapper.
             unowned = null // Both a live winner and a registered drain are seam-owned now.
+            doubtOlderLinks(link.remoteId)
 
             // No caller suspension after adoption: an accept-pump timeout during that wait would
             // close the adopted conn. If the seam closes before this starts, its teardown already owns every registered conn.
@@ -800,7 +814,23 @@ private class MeshSeam(
 
     /** Registers [link] as replaced. Its job is not started. MUST be called with [lock] held. */
     private fun drain(link: Link, arm: MeshDisplacement.Arm): Drain =
-        Drain(arm, scope.launch(start = CoroutineStart.LAZY) { drainOut(link) }).also { draining[link] = it }
+        Drain(arm, scope.launch(start = CoroutineStart.LAZY) { drainOut(link) }, link.farDrops).also { draining[link] = it }
+
+    /**
+     * [peer] may have said a higher drop count on another link than on one that is draining. Then it has let a peer go since
+     * that one opened. If that was this end, the link is dead, and all it does is hold back the newer ones. So its far end has
+     * [drainBound] to show a report, and after that the full stall bound again.
+     *
+     * It may have let somebody else go. Then a healthy link is cut if its far end reads nothing for that time.
+     */
+    private fun doubtOlderLinks(peer: PeerId) {
+        val doubted = lock.withLock {
+            val old = draining.filterKeys { it.remoteId == peer }
+            val said = (old.keys + listOfNotNull(links[peer])).maxOfOrNull { it.farDrops } ?: return
+            old.filterValues { it.outcome == null && it.farDrops < said }.onEach { (_, drain) -> drain.farDrops = said }.keys
+        }
+        doubted.forEach { it.doubt(drainBound) }
+    }
 
     /**
      * Republish [peers], [capability] and [attestedPrincipals] from the live link map. MUST be called with
@@ -945,6 +975,7 @@ private class MeshSeam(
      *  1. **While a frame of ours is unreported, or the far end is in the middle of one, or has sent what our app has still
      *     to read,** the link stays. Its own clock lets it go if nothing moves for the stall bound, and that ends the drain as
      *     a lost link. Our goodbye does not count: on a dead link it would hold the peer's new one back for all that time.
+     *     Where the far end has let a peer go since, that clock has only [drainBound] left ([doubtOlderLinks]).
      *  2. **Then the far end has [drainBound] to say goodbye.** Whole frames that go on coming do not extend that: they say
      *     that the far end has not heard of the other link, and the end of this one is what tells it.
      *  3. **After [DRAIN_LIMIT] in all** it is cut whatever goes on.

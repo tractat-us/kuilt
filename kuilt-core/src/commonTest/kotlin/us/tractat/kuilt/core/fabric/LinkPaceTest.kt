@@ -288,6 +288,41 @@ class LinkPaceTest {
     }
 
     @Test
+    fun aLinkInDoubtHasLittleTimeLeftUntilAReport() {
+        send(1)
+        send(1)
+        pace.doubt(2.seconds, now)
+        pass(1.seconds)
+        pace.doubt(2.seconds, now)
+        val stillInDoubt = pace.clock(now)
+        pace.reportArrived(1, now)
+        assertAll({ assertEquals(StallClock.Running(1.seconds), stillInDoubt) }, { assertEquals(10.seconds, timeToRunOut()) })
+    }
+
+    /** The far end owes no report. It is in the middle of a frame. */
+    @Test
+    fun aLinkInDoubtIsAsGoodAsAnyOtherOnceTheNextPieceComes() {
+        pace.pieceArrived(FULL, now, more = true)
+        pace.retire(now)
+        pace.doubt(2.seconds, now)
+        pace.pieceCounted(now)
+        pass(1.seconds)
+        pace.pieceArrived(FULL, now, more = true)
+        pace.pieceCounted(now)
+        assertEquals(10.seconds, timeToRunOut())
+    }
+
+    /** What had arrived before says nothing of now. */
+    @Test
+    fun aLinkInDoubtHasLittleTimeForTheRestOfAFrame() {
+        pace.pieceArrived(FULL, now, more = true)
+        pace.retire(now)
+        pace.doubt(2.seconds, now)
+        pace.pieceCounted(now)
+        assertEquals(2.seconds, timeToRunOut())
+    }
+
+    @Test
     fun oneHandOverAtATime() {
         assertTrue(pace.offer(1, now))
         assertAll(

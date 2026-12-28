@@ -77,6 +77,8 @@ internal sealed interface StallClock {
  * **A link that is being replaced** ([retire]) also has the clock run while the far end is in the middle of a frame and all
  * that has arrived of it is counted: then it is the far end's turn. On any other link nobody waits for the rest.
  *
+ * **A link that may be dead** ([doubt]) has less than [stallBound] left, until the far end shows that it is there.
+ *
  * Safe to call from several threads. One writer hands things to the transport, one at a time.
  *
  * @param farWindow what the far end said it has room for.
@@ -126,6 +128,9 @@ internal class LinkPace(
     private var elapsed = ZERO
     private var bought = 0L
     private var spared = false
+
+    /** How long the clock gives from a fresh start. Less than [stallBound] while the link is in [doubt]. */
+    private var patience = stallBound
 
     // The end of a link that is being replaced.
     private var retired = false
@@ -189,6 +194,7 @@ internal class LinkPace(
         if (count <= reported) return@withLock null
         repeat((count - reported).toInt()) { unreportedWeight -= unreported.removeFirst() }
         reported = count
+        patience = stallBound
         restart()
         null
     }
@@ -203,6 +209,8 @@ internal class LinkPace(
         uncounted.addLast(weight)
         uncountedWeight += weight
         insideTheirFrame = more
+        // While a report is awaited, only that says that the far end reads. With none to come, this is the sign.
+        if (!awaitsTheirReport()) patience = stallBound
         if (isCounting()) buyTime(weight)
         null
     }
@@ -256,6 +264,16 @@ internal class LinkPace(
     }
 
     /**
+     * There is reason to think that this link is dead. The far end has [within] to show that it is not: with a report, or if
+     * it owes none, with the next piece of its frame. Then it has the full [stallBound] again.
+     */
+    fun doubt(within: Duration, now: Duration): Unit = lock.withLock {
+        passTo(now)
+        patience = minOf(patience, within)
+        elapsed = maxOf(elapsed, stallBound - patience)
+    }
+
+    /**
      * Whether nothing is under way. The far end has reported all that was offered, but for a last piece, and is not in the
      * middle of a frame. And all that it sent is counted here. Until then it may have more to send and no room for it.
      */
@@ -295,7 +313,7 @@ internal class LinkPace(
     }
 
     private fun restart() {
-        elapsed = ZERO
+        elapsed = stallBound - patience
         bought = 0
         spared = false
     }
