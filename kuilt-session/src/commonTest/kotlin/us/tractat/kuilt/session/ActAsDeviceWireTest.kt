@@ -33,7 +33,8 @@ import kotlin.time.Instant
  * delegation beside its proof (#4261), which a device never does, and `14` since a host signs every
  * statement it makes about a member (#4425), `15` since bonded paths greet and number their
  * frames (#4518), `16` since a `:kuilt-nw` hello says how many peers its sender has dropped (#4372), `17` since a mesh link opens with the
- * shared greeting, `1818` since a WebRTC link does, and `1819` since a joiner states a range (#4572). In CBOR 24 takes two bytes.
+ * shared greeting, `1818` since a WebRTC link does, `1819` since a joiner states a range, and `181a` since a TCP link between two
+ * peers offers to be paced (#4572). In CBOR a number from 24 on takes two bytes.
  * Since that range the Hello also ends with `oldestVersion` (`…56657273696f6e1819`), and the challenge is version 3 and ends with two fields more: the joiner's range as the host heard it, then the
  * host's own.
  * Version 11 also challenges a current joiner
@@ -77,7 +78,7 @@ class ActAsDeviceWireTest {
         val MAINS_FRAMES: List<String> = listOf(
             "joiner " +
                 "619f6568656c6c6fbf6b646973706c61794e616d6563426f626973657373696f6e496466706565722d32686465766963" +
-                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e1819636b657978396469643a6b65793a7a446e6165" +
+                "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e181a636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................" +
                 "6d6f6c6465737456657273696f6e1819ffff",
@@ -85,7 +86,7 @@ class ActAsDeviceWireTest {
                 "619f696368616c6c656e6765bf6973746174656d656e7458cc000f6b75696c742f6368616c6c656e676503002102f50d" +
                 "04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0009726f6f6d2d776972650006706565722d" +
                 "310006706565722d320010................................0010................................000000" +
-                "00" + "00080000001900000019" + "00080000001900000019" +
+                "00" + "0008000000190000001a" + "0008000000190000001a" +
                 ".............................................................................................." +
                 "..................................ffff",
             "joiner>peer-1 " +

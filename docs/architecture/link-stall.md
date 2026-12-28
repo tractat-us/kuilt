@@ -674,7 +674,7 @@ for ever.
 > 2b to 5 below, the version byte in `Open`, and the first item under *Open*. Do not build those from this page.
 
 Each step is one PR. Steps 1 to 2b are built, 2b with `ProtocolVersion` 23 and without a `MESH_WIRE_VERSION`: a mesh link has
-the shared greeting. WebRTC came onto it next, with `ProtocolVersion` 24. 25 is the version range of a room's `Hello`. Step 3 is built through `greeted`, and not as the table has it: `handshaking` offers
+the shared greeting. WebRTC came onto it next, with `ProtocolVersion` 24. 25 is the version range of a room's `Hello`. Step 3 is built, with `ProtocolVersion` 26, through `greeted`, and not as the table has it: `handshaking` offers
 no feature. `aMemberThatReadsSlowlyIsKept` is one test of the mesh in `:kuilt-core`, and no case of the suite yet.
 
 | Step | What | Wire |
