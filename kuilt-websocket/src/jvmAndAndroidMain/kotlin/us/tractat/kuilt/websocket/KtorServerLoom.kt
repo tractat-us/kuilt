@@ -1,123 +1,197 @@
 package us.tractat.kuilt.websocket
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.routing
+import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.webSocket
-import io.ktor.websocket.DefaultWebSocketSession
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.close
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
-import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Hello
+import us.tractat.kuilt.core.fabric.HelloFormatException
+import us.tractat.kuilt.core.fabric.HelloSelfConnectionException
+import us.tractat.kuilt.core.fabric.HelloUnexpectedPeerException
+import us.tractat.kuilt.core.fabric.LinkNotOpenedException
+import us.tractat.kuilt.core.fabric.LinkSettings
 import us.tractat.kuilt.session.withPrincipal
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
+private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorServerLoom")
+
 /**
  * Server-side [Loom] backed by Ktor WebSockets.
  *
- * Mounts a WebSocket route at [path] on the given [Application]. Each
- * incoming connection waits for a [weave] (or [nextLink]), which wraps it directly in a
- * [WebSocketSeam] — no intermediate contract [Session] adapter. The raw
- * [io.ktor.server.websocket.DefaultWebSocketServerSession] is passed as the
- * common [io.ktor.websocket.DefaultWebSocketSession] supertype.
+ * Mounts a WebSocket route at [path] on the given [Application]. Each client that connects says a `Hello`, and then
+ * waits for a [weave] (or [nextLink]), which answers it and returns the [Seam].
+ *
+ * **Who never reaches a weave.** A client that says nothing for 10 s, one whose first message is not a `Hello`, and
+ * one that leaves while it waits. The first two are closed with the reason in the Close frame, and a line in the log. A kuilt from before 0.8 is such
+ * a client, and so is any program that sends its own bytes first. None of them holds up the next client.
+ *
+ * **Weave often enough.** A client waits for its answer for 10 s in all, and gives up after that. This end stops waiting
+ * for a weave after 10 s as well.
+ *
+ * **A client that greets and then goes silent** holds the weave that took it until the greeting's 10 s are over. Then the weave takes
+ * the next one. Weaves that run at the same time do not wait for each other.
  *
  * **PeerId discovery:**
  *  - Server's [PeerId] is the one the weave's rendezvous chooses ([Rendezvous.selfId]), or else
- *    [selfPeerId], fixed at construction (defaults to a per-factory UUID). It never crosses the
- *    wire: the client learns it from [WebSocketAdvertisement.serverPeerId], and sends nothing that
- *    says which id it was told. So connections go to weaves in the order they arrive, whatever id
- *    each weave chose: two weaves waiting at once under different ids can each be handed the
- *    other's client. One id per loom keeps the pairing right, so hosting several ids at once needs
- *    one [KtorServerLoom], on its own [path], per id (#4182 tracks handing a connection to the
- *    weave for the id it was told). The seam is built when a weave takes the connection, since
- *    only the weave knows the id; until then nothing reads the connection.
- *  - Client's [PeerId] is read from the `?peer=<uuid>` query parameter set by
- *    [KtorClientLoom.join]. Connections without a `peer=` parameter are assigned
- *    an `anon-<uuid>` placeholder.
+ *    [selfPeerId], fixed at construction (defaults to a per-factory UUID). The client was told it by
+ *    [WebSocketAdvertisement.serverPeerId], and refuses a server that greets it as anybody else. It does not say
+ *    which id it was told. So connections go to weaves in the order they arrive: two weaves waiting at once
+ *    under different ids can each be handed the other's client, and both links then fail. One id per loom keeps the
+ *    pairing right, so hosting several ids at once needs one [KtorServerLoom], on its own [path], per id (#4182
+ *    tracks handing a connection to the weave for the id it was told).
+ *  - Client's [PeerId] is the one in the `?peer=<id>` query parameter, which [KtorClientLoom] sends. A `Hello` that
+ *    names another is refused: whatever looked at the request saw the id in the URL. With no `peer=` it is the
+ *    `Hello`'s.
  *  - That id is the client's say-so. A principal from `principalExtractor` vouches for the
  *    connection, never for the id it announced: each accepted connection is its own seam, so
  *    nothing here maps an id across connections. A hub does, and refuses a live peer's id to a
  *    connection attested as someone else (#3790; see [us.tractat.kuilt.core.RoomHubSeam]).
- *
- * @param dispatcher Scheduler for each per-connection seam's read/write loops; the loom
- *   confines it to a single thread via `limitedParallelism(1)`. Production default is
- *   [Dispatchers.IO]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
- * @param pingPeriod WebSocket ping period. A ping unanswered past the pong timeout (which tracks
- *   this value) tears the session down, so a **half-open** link — silently dead TCP, no FIN/RST —
- *   is detected in ~2×[pingPeriod] rather than the multi-minute TCP-RTO window, promptly and
- *   symmetrically on both ends. Defaults to [DEFAULT_PING_PERIOD]. **The client must also enable
- *   pings** (`install(WebSockets) { pingInterval = … }`) for its own half-open detection.
- *   **Trap:** if the host [Application] pre-installed the `WebSockets` plugin without a ping period,
- *   this value silently does not apply (Ktor installs the plugin once) — a loud warning is logged;
- *   configure `pingPeriod` on your own install in that case.
- * @param principalExtractor Derives a host-verified [Principal] from the accepting
- *   [ApplicationCall] (e.g. `call.principal<MyAuth>()?.let { Principal(it.id) }`). Runs in
- *   the WebSocket accept handler, where auth has already run, and the result rides the
- *   connection through to the admitted [us.tractat.kuilt.session.Member.principal], and to the
- *   [us.tractat.kuilt.session.admit.AdmissionRequest.principal] a host's policy decides a newcomer
- *   on — no out-of-band `peer → principal` map. Defaults to no attestation. It may suspend, to
- *   check a signature or ask a store, say: the seam is handed to [nextLink] only once it answers,
- *   so a slow extractor holds back that one upgrade and nobody else's.
- * @param connectivity Live device-reachability observer driving every accepted [Seam]'s
- *   [Seam.capability] (#1725). Defaults to [UnobservedConnectivity], under which a seam reports the
- *   honest [FabricAvailability.Unknown] floor exactly as before. A server loom runs on JVM or
- *   Android only: on Android supply `androidConnectivityObserver(context)`; on the desktop JVM
- *   there is no portable observer and this is meant to be left unwired (see [ConnectivityObserver]).
- *   Note it reports **this host's** reachability, never a connected client's.
  */
-@OptIn(ExperimentalUuidApi::class)
-public class KtorServerLoom(
+public class KtorServerLoom internal constructor(
     application: Application,
     private val path: String,
-    public val selfPeerId: PeerId = PeerId("server-${Uuid.random()}"),
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val pingPeriod: Duration = DEFAULT_PING_PERIOD,
-    private val principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
-    private val connectivity: ConnectivityObserver = UnobservedConnectivity,
+    public val selfPeerId: PeerId,
+    private val dispatcher: CoroutineDispatcher,
+    private val pingPeriod: Duration,
+    private val principalExtractor: suspend (ApplicationCall) -> Principal?,
+    private val connectivity: ConnectivityObserver,
+    private val linkSettings: LinkSettings,
 ) : Loom {
+    /**
+     * @param dispatcher Scheduler for each per-connection seam's read/write loops; the loom
+     *   confines it to a single thread via `limitedParallelism(1)`. Production default is
+     *   [Dispatchers.IO]; tests inject [kotlinx.coroutines.test.UnconfinedTestDispatcher].
+     * @param pingPeriod WebSocket ping period. A ping unanswered past the pong timeout (which tracks
+     *   this value) tears the session down, so a **half-open** link — silently dead TCP, no FIN/RST —
+     *   is detected in ~2×[pingPeriod] rather than the multi-minute TCP-RTO window, promptly and
+     *   symmetrically on both ends. Defaults to [DEFAULT_PING_PERIOD]. **The client must also enable
+     *   pings** (`install(WebSockets) { pingInterval = … }`) for its own half-open detection.
+     *   **Trap:** if the host [Application] pre-installed the `WebSockets` plugin without a ping period,
+     *   this value silently does not apply (Ktor installs the plugin once) — a loud warning is logged;
+     *   configure `pingPeriod` on your own install in that case.
+     * @param principalExtractor Derives a host-verified [Principal] from the accepting
+     *   [ApplicationCall] (e.g. `call.principal<MyAuth>()?.let { Principal(it.id) }`). Runs in
+     *   the WebSocket accept handler, where auth has already run, and the result rides the
+     *   connection through to the admitted [us.tractat.kuilt.session.Member.principal], and to the
+     *   [us.tractat.kuilt.session.admit.AdmissionRequest.principal] a host's policy decides a newcomer
+     *   on — no out-of-band `peer → principal` map. Defaults to no attestation. It may suspend, to
+     *   check a signature or ask a store, say. It runs after the client's Hello, and a slow one holds back that
+     *   client and nobody else.
+     * @param connectivity Live device-reachability observer driving every accepted [Seam]'s
+     *   [Seam.capability] (#1725). Defaults to [UnobservedConnectivity], under which a seam reports the
+     *   honest [FabricAvailability.Unknown] floor exactly as before. A server loom runs on JVM or
+     *   Android only: on Android supply `androidConnectivityObserver(context)`; on the desktop JVM
+     *   there is no portable observer and this is meant to be left unwired (see [ConnectivityObserver]).
+     *   Note it reports **this host's** reachability, never a connected client's.
+     */
+    @OptIn(ExperimentalUuidApi::class)
+    public constructor(
+        application: Application,
+        path: String,
+        selfPeerId: PeerId = PeerId("server-${Uuid.random()}"),
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        pingPeriod: Duration = DEFAULT_PING_PERIOD,
+        principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
+        connectivity: ConnectivityObserver = UnobservedConnectivity,
+    ) : this(application, path, selfPeerId, dispatcher, pingPeriod, principalExtractor, connectivity, LinkSettings())
+
     /**
      * The **pre-connect** report — "can this fabric be attempted here", not "is the path up now".
      * See [KtorClientLoom.capability] for why [connectivity] feeds the seam rather than this (#1712).
      */
     override fun capability(): TransportCapability =
-        webSocketCapability(RELAY_ROLES, connectivity.watchesPath())
+        webSocketCapability(RELAY_ROLES, connectivity.watchesPath(), sessionOfTwoFeatures())
 
     /**
-     * Connections accepted and not yet woven. A connection whose weave was cancelled after taking it
-     * is let go, so its handler ends and the socket closes rather than waiting for a seam forever.
+     * Where a client that has said its Hello meets the weave that takes it. Nothing is held in it: a client that goes
+     * away, or is not taken in time, leaves no trace. A link whose weave was cancelled in the act of taking it is let go.
      */
-    private val accepted = Channel<AcceptedLink>(
-        capacity = Channel.UNLIMITED,
-        onUndeliveredElement = { it.letGo() },
-    )
+    private val greeted = Channel<GreetedClient>(Channel.RENDEZVOUS, onUndeliveredElement = { it.letGo() })
 
     init {
         installWebSocketsIfAbsent(application)
         application.routing {
             webSocket(path) {
-                val clientPeerValue = call.request.queryParameters[PEER_QUERY_PARAM]
-                val clientPeerId =
-                    clientPeerValue
-                        ?.let { PeerId(it) }
-                        ?: PeerId("anon-${Uuid.random()}")
-                val link = AcceptedLink(this, clientPeerId, principalExtractor(call))
-                accepted.send(link)
+                val client = hearHello() ?: return@webSocket
+                if (!offer(client)) return@webSocket
                 // Keep the WebSocket handler alive while the woven seam has the remote peer.
-                val seam = link.woven.await() ?: return@webSocket
-                seam.peers.first { clientPeerId !in it }
+                val seam = client.woven.await() ?: return@webSocket
+                seam.peers.first { client.peerId !in it }
             }
         }
+    }
+
+    /**
+     * The client's Hello, or `null` once it is refused. It is read here and not in the weave, so that a client that says
+     * nothing, or is not a kuilt of today, never reaches a weave and holds nobody up.
+     */
+    private suspend fun DefaultWebSocketServerSession.hearHello(): GreetedClient? {
+        val link = WebSocketConnection(this)
+        val announced = call.request.queryParameters[PEER_QUERY_PARAM]?.let { PeerId(it) }
+        val hello = try {
+            withTimeoutOrNull(linkSettings.greetingBound) { link.incoming.firstOrNull() }
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            return refuse(CloseReason.Codes.PROTOCOL_ERROR, "not a kuilt Hello", failure)
+        } ?: return refuse(CloseReason.Codes.VIOLATED_POLICY, "no Hello within ${linkSettings.greetingBound}")
+        val peerId = try {
+            Hello.decode(hello)
+        } catch (failure: HelloFormatException) {
+            return refuse(CloseReason.Codes.PROTOCOL_ERROR, "not a kuilt Hello", failure)
+        }
+        if (announced != null && peerId != announced) {
+            return refuse(CloseReason.Codes.VIOLATED_POLICY, "the Hello names another peer than ?$PEER_QUERY_PARAM=", HelloUnexpectedPeerException(announced, peerId))
+        }
+        return GreetedClient(peerId, link.after(hello), principalExtractor(call))
+    }
+
+    /** Wait for a weave to take [client]. False once it has gone, or has waited as long as it would itself. */
+    private suspend fun DefaultWebSocketServerSession.offer(client: GreetedClient): Boolean {
+        withTimeoutOrNull(linkSettings.greetingBound) {
+            select {
+                closeReason.onAwait { }
+                greeted.onSend(client) { }
+            }
+        }
+        // A weave can take it in the instant that the time runs out.
+        if (!client.claim()) return true
+        refuse(CloseReason.Codes.TRY_AGAIN_LATER, "nobody took the link within ${linkSettings.greetingBound}")
+        return false
+    }
+
+    private suspend fun DefaultWebSocketServerSession.refuse(code: CloseReason.Codes, why: String, cause: Throwable? = null): GreetedClient? {
+        log.info { "ws.link.refused path=$path: $why${cause?.let { " ($it)" }.orEmpty()}" }
+        close(CloseReason(code, why))
+        return null
     }
 
     /**
@@ -146,27 +220,33 @@ public class KtorServerLoom(
         }
 
     /**
-     * The next accepted connection, woven as a seam presenting [selfId]. The seam is built here rather
-     * than on accept because only the weave knows the id it presents. Nothing between the receive and
-     * handing the seam to the connection's handler suspends.
+     * The next client that opens a link with [selfId]. Only the weave knows the id this end presents, so this end's half
+     * of the greeting is here. A client that fails in it is let go, and the next one is taken.
      */
     private suspend fun nextLinkAs(selfId: PeerId): Seam {
-        val link = accepted.receive()
-        val seam = try {
-            WebSocketSeam(
-                selfId = selfId,
-                remoteId = link.clientPeerId,
-                session = link.session,
-                dispatcher = dispatcher.limitedParallelism(1),
-                roles = RELAY_ROLES,
-                connectivity = connectivity,
-            ).withPrincipal(link.principal)
-        } catch (failure: Throwable) {
-            link.letGo()
-            throw failure
+        while (true) {
+            val client = greeted.receive()
+            if (!client.claim()) continue
+            val seam = try {
+                WebSocketSeam(
+                    selfId = selfId,
+                    remoteId = client.peerId,
+                    link = client.link,
+                    dispatcher = dispatcher.limitedParallelism(1),
+                    roles = RELAY_ROLES,
+                    connectivity = connectivity,
+                    settings = linkSettings,
+                ).withPrincipal(client.principal)
+            } catch (failure: Throwable) {
+                client.letGo()
+                currentCoroutineContext().ensureActive()
+                if (!failure.isTheClients()) throw failure
+                log.info { "ws.link.refused path=$path peer=${client.peerId.value}: $failure" }
+                continue
+            }
+            client.woven.complete(seam)
+            return seam
         }
-        link.woven.complete(seam)
-        return seam
     }
 
     private fun installWebSocketsIfAbsent(application: Application) {
@@ -183,19 +263,31 @@ public class KtorServerLoom(
     }
 }
 
-/**
- * A connection the route accepted, waiting for a weave to say which id its seam presents. Its handler
- * waits on [woven]: the seam, or `null` once no weave will take the connection.
- */
-private class AcceptedLink(
-    val session: DefaultWebSocketSession,
-    val clientPeerId: PeerId,
-    val principal: Principal?,
-) {
-    val woven = CompletableDeferred<Seam?>()
+/** Whether one client is to blame, so that the next may do better. */
+private fun Throwable.isTheClients(): Boolean =
+    this is LinkNotOpenedException || this is HelloFormatException || this is HelloSelfConnectionException
 
-    /** No weave will take this connection, so its handler ends and closes it. */
+/**
+ * A client that has said a good Hello, and waits for a weave to answer it. Its handler waits on [woven]: the seam, or
+ * `null` once there will be none.
+ */
+private class GreetedClient(val peerId: PeerId, val link: Connection, val principal: Principal?) {
+    val woven = CompletableDeferred<Seam?>()
+    private val claimed = AtomicBoolean()
+
+    /** True for whichever comes first: the weave that takes it, or the handler that stops waiting for one. */
+    fun claim(): Boolean = claimed.compareAndSet(false, true)
+
+    /** No weave will have this client, so its handler ends and closes the socket. */
     fun letGo() {
         woven.complete(null)
+    }
+}
+
+/** This link, with the [first] frame, which has been read already, back in front. */
+private fun Connection.after(first: ByteArray): Connection = object : Connection by this {
+    override val incoming: Flow<ByteArray> = flow {
+        emit(first)
+        emitAll(this@after.incoming)
     }
 }
