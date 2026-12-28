@@ -992,6 +992,9 @@ public final class us/tractat/kuilt/core/fabric/FrameLimit$Unknown : us/tractat/
 public final class us/tractat/kuilt/core/fabric/GreetedKt {
 	public static final fun greeted-BOLHHsY (Lus/tractat/kuilt/core/fabric/Connection;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Ljava/util/Set;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkSettings;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun greeted-BOLHHsY$default (Lus/tractat/kuilt/core/fabric/Connection;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Ljava/util/Set;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkSettings;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun greeted-t7ydtM8 (Lus/tractat/kuilt/core/fabric/Connection;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Ljava/util/Set;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkSettings;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun greeted-t7ydtM8$default (Lus/tractat/kuilt/core/fabric/Connection;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Ljava/util/Set;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkSettings;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun openOn (Lus/tractat/kuilt/core/fabric/Connection;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class us/tractat/kuilt/core/fabric/HandshakeTimeoutException : java/lang/Exception {
@@ -1047,6 +1050,12 @@ public final class us/tractat/kuilt/core/fabric/HelloTruncatedException : us/tra
 
 public final class us/tractat/kuilt/core/fabric/HelloUnencodableIdException : java/lang/IllegalArgumentException {
 	public fun <init> (Ljava/lang/Throwable;)V
+}
+
+public final class us/tractat/kuilt/core/fabric/HelloUnexpectedPeerException : java/lang/IllegalArgumentException {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getExpected-PaHlmAU ()Ljava/lang/String;
+	public final fun getReceived-PaHlmAU ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/core/fabric/HelloUnsupportedVersionException : us/tractat/kuilt/core/fabric/HelloFormatException {
