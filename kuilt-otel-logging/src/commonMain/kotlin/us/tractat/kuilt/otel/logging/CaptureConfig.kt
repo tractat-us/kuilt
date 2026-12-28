@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalVersionOverloading::class)
+
 package us.tractat.kuilt.otel.logging
 
 /** Attribute key under which [defaultAttributeMapper] records the logger name. */
@@ -5,6 +7,12 @@ public const val LOGGER_NAME_ATTRIBUTE: String = "logger.name"
 
 /** Attribute key under which a capture edge may record an exception's message. */
 public const val EXCEPTION_MESSAGE_ATTRIBUTE: String = "exception.message"
+
+/**
+ * What a record holds in place of any text [CaptureConfig.redact] threw on. The text itself, and the
+ * exception, which may quote it, are not kept.
+ */
+public const val REDACTION_FAILED: String = "[redaction failed]"
 
 /**
  * Policy for the capture core: which events to keep and how to shape their
@@ -61,7 +69,12 @@ public data class CaptureConfig(
      * key, the scope wins.
      */
     public val attributeMapper: (NormalizedLogEvent) -> Map<String, String> = ::defaultAttributeMapper,
+    /** STUB, for the failing-test commit: nothing calls it yet. */
+    @IntroducedAt("0.8.0") public val redact: (String) -> String = ::unredacted,
 )
+
+/** The default [CaptureConfig.redact]: keeps every line as it was logged. */
+private fun unredacted(text: String): String = text
 
 /**
  * The default [CaptureConfig.attributeMapper]: records the logger name under

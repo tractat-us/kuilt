@@ -120,6 +120,38 @@ class KuiltLog4j2AppenderTest {
     }
 
     @Test
+    fun aSecretIsScrubbedFromTheMessageTheExceptionAndEveryAttribute() = runTest {
+        val secret = "k3y-0f-the-device"
+        val exporter = WarpLogRecordExporter(ReplicaId("device-1"), InMemoryDurableStore())
+        Configurator.setRootLevel(Level.TRACE)
+        val installed = installLog4j2Capture(
+            exporter = exporter,
+            config = CaptureConfig(redact = { it.replace(secret, "***") }),
+            clock = fixedClock,
+            random = Random(1),
+            scope = backgroundScope,
+            loggerContext = context,
+        )
+        appender = installed
+
+        ThreadContext.put("tenant", "tenant $secret")
+        LogManager.getLogger("com.example.Framework").warn(
+            "join at {}",
+            "http://host/?k=$secret",
+            IllegalStateException("cannot dial http://host/?k=$secret"),
+        )
+
+        testScheduler.runCurrent()
+
+        val record = exporter.snapshot().toList().single()
+        assertAll(
+            { assertEquals("join at http://host/?k=***", record.body) },
+            { assertEquals("cannot dial http://host/?k=***", record.attributes[EXCEPTION_MESSAGE_ATTRIBUTE]) },
+            { assertEquals("tenant ***", record.attributes["tenant"]) },
+        )
+    }
+
+    @Test
     fun stopEndsCaptureAndClosesTheDrain() = runTest {
         val store = InMemoryDurableStore()
         val exporter = WarpLogRecordExporter(ReplicaId("device-1"), store)
