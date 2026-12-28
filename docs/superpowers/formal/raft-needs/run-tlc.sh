@@ -72,7 +72,7 @@ case $2 in
     randomChange) nodes="n1, n2, n3, o1, o2, o3" old="o1, o2, o3" first="n1, n2, o1, o2, n3" next="n1, n2, o1, o2, o3" learners="o3" same="n1, n2" moves=4 crashes=5 flaps=3 losses=2 compacts=2 changes=2 terms=40 ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
-case $2 in random*) mode="-simulate -depth 400" ;; *) mode="" ;; esac
+case $2 in random*) mode="-simulate num=${WALKS:-20000} -depth 600" ;; *) mode="" ;; esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
 # concurrent, so each has a directory of its own for both.
 dir=$(mktemp -d "$OUT/$1-$2-$3.XXXXXX")
