@@ -514,9 +514,10 @@ CloseA(l) ==
 
 \* ---- b's bytes loop
 Reads(l) == l \in conns["b"] /\ l \in res["b"] /\ wire[l] # <<>>
+HelloInTime == LateHello \/ (conns["b"] \cap res["a"]) \subseteq res["b"]
 ReadData(l) ==
   /\ Reads(l) /\ Head(wire[l]) # Bye
-  /\ LateHello \/ (conns["b"] \cap res["a"]) \subseteq res["b"]
+  /\ HelloInTime
   /\ LET m == Head(wire[l])[1]
          k == Head(wire[l])[2]
          last == k = 2 IN
@@ -533,21 +534,22 @@ ReadData(l) ==
         ELSE got' = Append(got, m) /\ UNCHANGED <<held, excuse>>
   /\ UNCHANGED <<pv, alive, cutBy, ov, conns, win, drn, gen, awaiting, outbox, fgt, sc>>
 ReadTail ==  \* what had arrived on a link that b has let go. It waits for older links, as before.
-  \E i \in DOMAIN tail :
-    LET l == tail[i][1]
-        m == tail[i][2]
-        rest == SubSeq(tail, 1, i - 1) \o SubSeq(tail, i + 1, Len(tail))
-        \* TailWaits: the last of it lets the newer links' frames go
-        aw == IF TailWaits /\ Mutant # "tailStuck" /\ \A j \in DOMAIN rest : rest[j][1] # l THEN awaiting \ {l} ELSE awaiting
-        all == Append(held, <<l, m>>)
-        rdy == SelectSeq(all, LAMBDA f : ~MustWait(f[1], aw))
-        R(k) == SelectSeq(rdy, LAMBDA f : Rank(f[1]) = k)
-        out3 == R(0) \o R(1) \o R(2) IN
-    /\ \A j \in 1..(i - 1) : tail[j][1] # l
-    /\ tail' = rest /\ awaiting' = aw
-    /\ held' = SelectSeq(all, LAMBDA f : MustWait(f[1], aw))
-    /\ got' = got \o [k \in DOMAIN out3 |-> out3[k][2]]
-    /\ UNCHANGED <<pq, hl, after, alive, cutBy, ov, conns, win, drn, gen, seen, partial, wire, outbox, excuse, fgt, sc>>
+  /\ HelloInTime
+  /\ \E i \in DOMAIN tail :
+      LET l == tail[i][1]
+          m == tail[i][2]
+          rest == SubSeq(tail, 1, i - 1) \o SubSeq(tail, i + 1, Len(tail))
+          \* TailWaits: the last of it lets the newer links' frames go
+          aw == IF TailWaits /\ Mutant # "tailStuck" /\ \A j \in DOMAIN rest : rest[j][1] # l THEN awaiting \ {l} ELSE awaiting
+          all == Append(held, <<l, m>>)
+          rdy == SelectSeq(all, LAMBDA f : ~MustWait(f[1], aw))
+          R(k) == SelectSeq(rdy, LAMBDA f : Rank(f[1]) = k)
+          out3 == R(0) \o R(1) \o R(2) IN
+      /\ \A j \in 1..(i - 1) : tail[j][1] # l
+      /\ tail' = rest /\ awaiting' = aw
+      /\ held' = SelectSeq(all, LAMBDA f : MustWait(f[1], aw))
+      /\ got' = got \o [k \in DOMAIN out3 |-> out3[k][2]]
+      /\ UNCHANGED <<pq, hl, after, alive, cutBy, ov, conns, win, drn, gen, seen, partial, wire, outbox, excuse, fgt, sc>>
 Unhold ==  \* numbered: the next number is here, or no link might still bring the gap, or the timer ran out
   /\ Num /\ held # <<>>
   /\ MinHeld = Hw + 1 \/ GapBound \/ ~\E x \in conns["b"] : Might(x, MinHeld)

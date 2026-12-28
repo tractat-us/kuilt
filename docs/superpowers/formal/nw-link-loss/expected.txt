@@ -365,6 +365,8 @@ peerTwo NoOldFrames holds
 peerTwo Agree holds
 peerTwo DrainsEnd holds
 peerTwo Accounted holds
+# Newer links wait until the app has all that had arrived on an older one. NothingHeld: they do not wait for ever.
+peerTwo NothingHeld holds
 # The losses it admits are reached. byeClose is not: a link closes only when all that a wrote on it is reported.
 peerTwo lost:lastLink VIOLATED
 peerTwo lost:lastPiece VIOLATED
@@ -392,14 +394,16 @@ peerCutAtSwapTwo NothingLost VIOLATED
 peerCloseNowTwo NothingLost VIOLATED
 peerCloseNowTwo lost:byeClose VIOLATED
 peerDrainsFree NoReorder VIOLATED
-# The late frames. Known: an Open read late, and what had arrived on a replaced link that was then cut.
+peerTailStuckTwo NothingHeld VIOLATED
+peerTailStuckTwo Accounted VIOLATED
+# The one late frame left: an Open read late (#4481).
 peerLateTwo NoReorder VIOLATED
 peerLateTwo NoDup holds
 peerLateTwo NothingLost holds
+# Without that wait: what had arrived on a replaced link that was then cut, and on a live link that was then lost.
 peerLeftCutTwo NoReorder VIOLATED
 peerLeftCutTwo NoDup holds
 peerLeftCutTwo NothingLost holds
-# NEW, and open: what had arrived on a live link that was then lost comes after the frames of the next link.
 peerLeftLiveTwo NoReorder VIOLATED
 peerLeftLiveTwo NoDup holds
 peerLeftLiveTwo NothingLost holds
@@ -409,6 +413,7 @@ peerDeadOne NoDeadKept holds
 peerDeadOne NoSplit holds
 peerDeadOne DrainsEnd holds
 peerDeadOne Accounted holds
+peerDeadOne NothingHeld holds
 peerDeadTwo NoReorder holds
 peerDeadTwo NoDup holds
 peerDeadTwo NothingLost holds
