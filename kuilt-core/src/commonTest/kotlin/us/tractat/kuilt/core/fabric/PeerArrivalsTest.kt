@@ -126,6 +126,42 @@ class PeerArrivalsTest {
         )
     }
 
+    /** A broadcast that had picked link 2 just before the swap: its frame lands behind the goodbye. */
+    @Test
+    fun aFrameBehindTheGoodbyeKeepsItsPlace(): TestResult = test {
+        val rig = rig(capacity = 9)
+        rig.appTakesOneEvery(Duration.ZERO)
+        for (link in listOf("1", "2", "3")) rig.arrivals.joinLast(link)
+        rig.arrivals.take("3", frame(5))
+        rig.arrivals.take("2", frame(2))
+        rig.arrivals.leave("2")
+        rig.arrivals.take("2", frame(3))
+        rig.arrivals.take("1", frame(1))
+        rig.arrivals.leave("1")
+        runCurrent()
+        assertEquals(listOf(1, 2, 3, 5), rig.got)
+    }
+
+    /** Its link leaves the line while the frame waits for room. */
+    @Test
+    fun aFrameBehindTheGoodbyeDoesNotWaitForEver(): TestResult = test {
+        val rig = rig(capacity = 1)
+        for (link in listOf("1", "2", "3")) rig.arrivals.joinLast(link)
+        rig.arrivals.take("3", frame(3))
+        rig.arrivals.leave("2")
+        val late = backgroundScope.launch { rig.arrivals.take("2", frame(2)) }
+        runCurrent()
+        val before = late.isCompleted
+        rig.appTakesOneEvery(Duration.ZERO)
+        rig.arrivals.leave("1")
+        runCurrent()
+        assertAll(
+            { assertEquals(false, before, "rig: the hold is full") },
+            { assertTrue(late.isCompleted) },
+            { assertEquals(setOf(2, 3), rig.got.toSet()) },
+        )
+    }
+
     private class Rig(private val scope: TestScope, private val inbox: AppInbox, val arrivals: PeerArrivals<String>, val full: List<Int>) {
         val got = mutableListOf<Int>()
 

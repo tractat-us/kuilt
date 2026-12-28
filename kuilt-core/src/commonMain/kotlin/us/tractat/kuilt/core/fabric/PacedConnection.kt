@@ -24,6 +24,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
+import kotlin.time.TimeSource
 
 /** The largest frame a paced link carries when its transport names no limit of its own. */
 internal const val DEFAULT_PACED_FRAME_BYTES: Int = 16 * 1024 * 1024
@@ -97,6 +98,7 @@ internal class PacedLinkException(
  * @param far what the far end said.
  * @param own what this end told the far end.
  * @param dispatcher where the link's own coroutines run.
+ * @param source what the link reads the time from.
  * @param onLost must not suspend, and is not called after [close] or [abort].
  */
 internal class PacedConnection(
@@ -105,6 +107,7 @@ internal class PacedConnection(
     own: PacedSettings,
     dispatcher: CoroutineContext,
     stallBound: Duration,
+    source: TimeSource = TimeSource.Monotonic,
     private val onLost: (LinkLoss) -> Unit,
 ) : Connection {
     init {
@@ -127,7 +130,7 @@ internal class PacedConnection(
     )
 
     private val pieceBytes = minOf(MAX_PIECE_BYTES, maxFrameBytes - PacedFrame.TAG_BYTES)
-    private val time = LinkClock()
+    private val time = LinkClock(source)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /** A frame on its way out. Guarded by [lock], but for [done]. */

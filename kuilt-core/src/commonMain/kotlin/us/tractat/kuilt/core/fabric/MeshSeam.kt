@@ -17,6 +17,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -50,6 +51,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * A [Seam] over a fully-connected N-peer mesh of point-to-point [Connection]s, with support for
@@ -394,8 +396,10 @@ private const val EXTRAS_PER_STALL_BOUND = 3
  * [Mesh.addLink] would, all at once. [latchTornWhenDrained] carries the
  * role (peer-mesh `true`, hub `false`) into the seam — the ONLY behavioural difference between the
  * public factories.
+ *
+ * @param time what the links read the time from ([LinkSettings.time]). Only a test names one, and so it calls this.
  */
-private suspend fun buildMesh(
+internal suspend fun buildMesh(
     memory: LinkMemory,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
@@ -408,6 +412,7 @@ private suspend fun buildMesh(
     onDisplacement: (MeshDisplacement) -> Unit,
     stallBound: Duration,
     onLinkNotOpened: (Connection, Exception) -> Unit,
+    time: TimeSource = TimeSource.Monotonic,
 ): Mesh {
     require(stallBound.isPositive()) { "stallBound must be positive (got $stallBound): with none, every send that waits at all drops its peer" }
     // A non-positive hold would give up on the FIRST live-link frame of every drain — the send-order
@@ -418,7 +423,7 @@ private suspend fun buildMesh(
         "orderingHoldCapacity must be positive (got $orderingHoldCapacity): a hold of zero depth " +
             "disables the mesh's send-order guarantee across a dedup swap rather than tuning it"
     }
-    val settings = LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = stallBound)
+    val settings = LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = stallBound, time = time)
     return MeshSeam(
         memory, dispatcher, random, policy, admission, latchTornWhenDrained,
         drainBound, orderingHoldCapacity, onDisplacement, settings,
@@ -674,9 +679,8 @@ private class MeshSeam(
             if (!opened) outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
             // Whoever asked for peers and has none left would wait on a live, empty seam for ever.
             val alone = lock.withLock { forming = false; links.isEmpty() }
-            if (alone && latchTornWhenDrained) {
-                val held = tearDown(if (opened) CloseReason.RemoteRequested else CloseReason.Unreachable)
-                held?.forEach { closing.launch { closeBestEffort(it) } }
+            if (alone && latchTornWhenDrained && !endIfOver(if (opened) CloseReason.RemoteRequested else CloseReason.Unreachable)) {
+                scope.launch { endIfTheAppHasStopped() }
             }
         } catch (failure: Throwable) {
             withContext(NonCancellable) {
@@ -808,7 +812,10 @@ private class MeshSeam(
             peer, orderingHoldCapacity, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope,
             onFull = { held -> onDisplacement(MeshDisplacement.OrderingHoldOverflowed(peer, held, orderingHoldCapacity)) },
             onRefused = { link -> letGo(link, loss = null) },
-            onEmpty = { lock.withLock { if (arrivals[peer]?.isEmpty == true) arrivals.remove(peer) } },
+            onEmpty = {
+                lock.withLock { if (arrivals[peer]?.isEmpty == true) arrivals.remove(peer) }
+                if (latchTornWhenDrained) endIfOver(CloseReason.RemoteRequested)
+            },
         )
     }
 
@@ -959,9 +966,10 @@ private class MeshSeam(
             loss = (failure as? PacedLinkException)?.loss
         } finally {
             watching.cancel()
+            // Before the peer goes, so that [letGo] sees whether anything is left of what it sent.
+            peer.leave(link)
             letGo(link, loss)
             endDrain(link, if (link.farGoodbye.isCompleted) MeshDisplacement.Outcome.Goodbye else MeshDisplacement.Outcome.LinkLoss)
-            peer.leave(link)
             val drained = lock.withLock { draining.remove(link) }
             drained?.outcome?.let { onDisplacement(MeshDisplacement.Drained(link.remoteId, drained.arm, it, drained.frames)) }
         }
@@ -1020,10 +1028,12 @@ private class MeshSeam(
      *
      * All of it is under [lock], so an [admitOrReject] or a [letGo] comes before it or finds the seam torn. The
      * closes suspend, so they are the caller's, outside the lock.
+     *
+     * @param onlyIf is asked under [lock]. If it says no, nothing happens.
      */
-    private fun tearDown(reason: CloseReason): List<Connection>? {
+    private fun tearDown(reason: CloseReason, onlyIf: () -> Boolean = { true }): List<Connection>? {
         val held = lock.withLock {
-            if (state.value is SeamState.Torn) return null
+            if (state.value is SeamState.Torn || !onlyIf()) return null
             // Whoever is still here is let go with the seam. Before `Torn`, so the next seam's first link says so.
             if (links.isNotEmpty()) memory.dropped()
             letGoLocked().also { roster.tear(reason) }
@@ -1031,6 +1041,37 @@ private class MeshSeam(
         stopReading()
         return held
     }
+
+    // ── a peer mesh whose last peer has left in good order (#4572) ──────────────
+
+    /** Whether something that a peer sent has still to go to the app. MUST be called with [lock] held. */
+    private fun someIsLeftToRead(): Boolean = arrivals.values.any { !it.isEmpty }
+
+    /** End a peer mesh that has nobody left, and nothing left to read. Returns whether it has ended, now or before. */
+    private fun endIfOver(reason: CloseReason): Boolean {
+        tearDown(reason) { !forming && links.isEmpty() && !someIsLeftToRead() }?.let(::closeAll)
+        return state.value is SeamState.Torn
+    }
+
+    /**
+     * The last peer has left, and the app has still to read what it sent. [endIfOver] ends the seam behind the last frame. An app that
+     * has stopped would never get there, so the seam ends as well once frames wait and it has taken none for the stall bound. That is
+     * [LinkSeam]'s rule for a link of two. Counted in slices, so that a device that slept does not wake up to a seam that ends at once.
+     */
+    private suspend fun endIfTheAppHasStopped() {
+        var still = 0
+        while (still < APP_SLICES) {
+            val mark = inbox.deliveredSoFar
+            delay(settings.stallBound / APP_SLICES)
+            if (lock.withLock { links.isNotEmpty() }) return
+            still = if (inbox.appGoesOnSince(mark)) 0 else still + 1
+        }
+        val reason = "every peer has left, and the app took none of their last frames for ${settings.stallBound}"
+        tearDown(CloseReason.Error(IllegalStateException(reason))) { links.isEmpty() }?.let(::closeAll)
+    }
+
+    /** Nobody waits for it. */
+    private fun closeAll(connections: List<Connection>) = connections.forEach { closing.launch { closeBestEffort(it) } }
 
     /** Every connection this seam still has, with its books cleared. MUST be called with [lock] held. */
     private fun letGoLocked(): List<Connection> {
@@ -1055,7 +1096,8 @@ private class MeshSeam(
      * now, since a read loop that ends late must not cost the peer its new link.
      *
      * In a peer mesh that can end the seam. [roster] decides it as the last peer goes, under [lock], so no link can be
-     * admitted in between.
+     * admitted in between. If that peer left in good order and the app has still to read what it sent, the seam ends after that
+     * ([endIfOver]). A lost one ends it at once.
      *
      * Nobody waits for the close. The far end may be the one that does not answer it.
      *
@@ -1063,19 +1105,23 @@ private class MeshSeam(
      */
     private fun letGo(link: Link, loss: LinkLoss?) {
         var ended = false
+        var endsLater = false
         val held = lock.withLock {
             if (links[link.remoteId] !== link) return
             links.remove(link.remoteId)
             letGoAt[link.remoteId] = memory.dropped()
             // Before the roster, so that whoever is told of `Torn` finds nobody's principal.
             publishClaims()
-            val whenEmpty = if (forming) EmptyRoster.SaysNothing else roster.whenEmpty
+            val goesOn = forming || (loss == null && someIsLeftToRead())
+            endsLater = goesOn && latchTornWhenDrained && !forming && links.isEmpty()
+            val whenEmpty = if (goesOn) EmptyRoster.SaysNothing else roster.whenEmpty
             ended = roster.update(whenEmpty) { it - link.remoteId } == RosterUpdate.ENDED
             if (ended) letGoLocked() else emptyList()
         }
         if (ended) stopReading()
+        if (endsLater) scope.launch { endIfTheAppHasStopped() }
         closing.launch { end(link, cut = loss?.needsCut == true) }
-        held.forEach { closing.launch { closeBestEffort(it) } }
+        closeAll(held)
     }
 
     /** The last of [link], for a coroutine on [closing]. [cut] is for a far end that a close could wait for. */

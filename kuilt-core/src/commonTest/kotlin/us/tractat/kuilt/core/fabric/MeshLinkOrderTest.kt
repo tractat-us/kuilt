@@ -5,7 +5,6 @@ package us.tractat.kuilt.core.fabric
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -197,9 +196,7 @@ private suspend fun TestScope.mesh(
     random: Random,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     onDisplacement: (MeshDisplacement) -> Unit = {},
-): Mesh = hubMesh(
-    LinkMemory(PeerId(id)), emptyList(), StandardTestDispatcher(testScheduler), random, policy, onDisplacement = onDisplacement,
-)
+): Mesh = testMesh(id, random, policy = policy, onDisplacement = onDisplacement)
 
 /** One new link between [one] and [other], opened. */
 private fun TestScope.join(one: Mesh, other: Mesh) = connectionPair().let { (mine, theirs) -> join(one, mine, other, theirs) }

@@ -54,7 +54,7 @@ internal class PeerArrivals<L : Any>(
     private class Place<L>(val link: L) {
         val held = ArrayDeque<ByteArray>()
 
-        /** The link's reader is through. Nothing more comes from it. */
+        /** The link's reader is through, or its far end has said goodbye. */
         var read = false
     }
 
@@ -91,7 +91,10 @@ internal class PeerArrivals<L : Any>(
         line.add(if (at < 0) line.size else at, Place(link))
     }
 
-    /** The reader of [link] is through with it, so nothing more comes from there. Calling it twice changes nothing. */
+    /**
+     * The reader of [link] is through with it, or the far end has said goodbye there. The link leaves the line once what it had held is with
+     * the app. Calling it twice changes nothing.
+     */
     fun leave(link: L) {
         lock.withLock {
             line.firstOrNull { it.link == link }?.read = true
@@ -108,8 +111,9 @@ internal class PeerArrivals<L : Any>(
             val toApp = lock.withLock {
                 val place = line.firstOrNull { it.link == link }
                 when {
-                    // Only a far end that writes on after its goodbye.
-                    place == null || place.read -> true
+                    // The far end wrote on after its goodbye, as a broadcast that had picked the link before the swap does.
+                    // While the link is in line the frame has its place there, and after that nothing older is left.
+                    place == null -> true
                     place === line[0] && !emptying -> true
                     held < capacity || extra -> {
                         place.held.addLast(frame)
@@ -147,7 +151,7 @@ internal class PeerArrivals<L : Any>(
     }
 
     private suspend fun awaitRoom(link: L) {
-        changes.first { lock.withLock { held < capacity || (!emptying && line.firstOrNull()?.link == link) } }
+        changes.first { lock.withLock { held < capacity || (!emptying && line.firstOrNull()?.link == link) || line.none { it.link == link } } }
     }
 
     /** Let whoever is first now have the app. MUST be called with [lock] held. */

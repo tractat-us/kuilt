@@ -25,6 +25,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * What one end wants of its links. The public constructor offers every feature that a link between two peers can
@@ -35,6 +36,7 @@ import kotlin.time.Duration.Companion.seconds
  * @property window how much it takes in on one link before the far end has to wait.
  * @property stallBound how long a far end that takes nothing is waited for, once the link is formed.
  * @property greetingBound how long the whole greeting may take, this end's own [LinkAdmission] included.
+ * @property time what the features on a link read the time from. A test under virtual time gives its own.
  */
 public class LinkSettings internal constructor(
     internal val offers: Set<LinkFeature>,
@@ -42,6 +44,7 @@ public class LinkSettings internal constructor(
     internal val window: LinkWindow = LinkWindow.DEFAULT,
     internal val stallBound: Duration = 10.seconds,
     public val greetingBound: Duration = 10.seconds,
+    internal val time: TimeSource = TimeSource.Monotonic,
 ) {
     public constructor(greetingBound: Duration = 10.seconds) :
         this(offers = setOf(Paced), needs = emptySet(), greetingBound = greetingBound)
@@ -57,12 +60,12 @@ public class LinkSettings internal constructor(
      */
     @CoreInternalApi
     public fun without(feature: LinkFeature): LinkSettings =
-        LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound)
+        LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound, time)
 
     /** These settings with another limit on a far end that takes nothing. For a test over a real transport, which would wait out all 10 s. */
     @CoreInternalApi
     public fun withStallBound(stallBound: Duration): LinkSettings =
-        LinkSettings(offers, needs, window, stallBound, greetingBound)
+        LinkSettings(offers, needs, window, stallBound, greetingBound, time)
 }
 
 /** What the two ends said about one feature that is on. */
@@ -151,7 +154,7 @@ internal class FormedLink private constructor(
                 greeted.agreed[Replaceable]?.let { memory.told(greeted.remoteId, Replaceable.settings.read(it.theirs)) }
                 // Nothing suspends from here on, so nobody can be cancelled with the wrappers half made.
                 val lost = CompletableDeferred<LinkLoss>()
-                val run = LinkRun(dispatcher, settings.stallBound) { lost.complete(it) }
+                val run = LinkRun(dispatcher, settings.stallBound, settings.time) { lost.complete(it) }
                 val featured = greeted.agreed.entries.fold<_, Connection>(single) { link, (feature, said) ->
                     when (feature) {
                         is OnOneLink -> feature.over(link, said.mine, said.theirs, run)

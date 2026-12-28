@@ -55,5 +55,8 @@ internal class AppInbox(policy: DeliveryPolicy) {
         combine(waiting, delivered) { waiting, delivered -> waiting == 0 || delivered != mark }.first { it }
     }
 
+    /** What [awaitAppAfter] waits for, as it is now. */
+    fun appGoesOnSince(mark: Long): Boolean = waiting.value == 0 || delivered.value != mark
+
     fun close() = spool.close()
 }

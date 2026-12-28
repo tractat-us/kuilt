@@ -2,6 +2,7 @@ package us.tractat.kuilt.core.fabric
 
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.TimeSource
 
 /**
  * Something that both ends of a link have to do for it to work, and that kuilt's shared link layer supplies.
@@ -40,6 +41,7 @@ public object Paced : OnOneLink() {
         own = settings.read(mine),
         dispatcher = run.dispatcher,
         stallBound = run.stallBound,
+        source = run.time,
         onLost = run.onLost,
     )
 
@@ -65,7 +67,7 @@ public object Replaceable : AcrossLinks() {
 internal val linkFeatures: List<LinkFeature> = listOf<LinkFeature>(Paced, Replaceable).sortedBy { it.bit }
 
 /** What a feature on one link runs with. [onLost] is called once if the feature finds that the link is lost. */
-internal class LinkRun(val dispatcher: CoroutineContext, val stallBound: Duration, val onLost: (LinkLoss) -> Unit)
+internal class LinkRun(val dispatcher: CoroutineContext, val stallBound: Duration, val time: TimeSource, val onLost: (LinkLoss) -> Unit)
 
 /** What one end can say about itself on one link, for [Settings] to pick from. */
 internal class OwnEnd(val window: LinkWindow, val largestFrame: Int, val replaceable: ReplaceableSettings)

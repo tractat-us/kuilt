@@ -5,24 +5,23 @@ package us.tractat.kuilt.core.fabric
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -52,7 +51,7 @@ class MeshReplacedLinkTest {
         rig.old.send(PacedFrame.piece(MeshWire.encodeData(ByteArray(2 * MAX_PIECE_BYTES)), 0, MAX_PIECE_BYTES))
         advanceTimeBy(60.seconds)
         runCurrent()
-        rig.assertLost(after = 10.seconds)
+        assertEquals(listOf(MeshDisplacement.Outcome.LinkLoss to 10_000L), rig.ended)
     }
 
     @Test
@@ -117,6 +116,29 @@ class MeshReplacedLinkTest {
         )
     }
 
+    /** The peer has said goodbye on the new link. Nothing waits for the app of this peer mesh meanwhile, so the app has not stopped. */
+    @Test
+    fun aPeerMeshReadsASlowOldLinkToItsEndBeforeItEnds(): TestResult = test {
+        val rig = rig(endsWithItsLastPeer = true)
+        val frame = ByteArray(4 * MAX_PIECE_BYTES + 100) { 5 }
+        backgroundScope.launch {
+            rig.sendInPieces(rig.old, frame, every = 3)
+            rig.old.close()
+        }
+        rig.new.send(meshData(byteArrayOf(1, 2)))
+        rig.new.close()
+        advanceTimeBy(11_999.milliseconds)
+        runCurrent()
+        val before = rig.hub.state.value
+        advanceTimeBy(1.milliseconds)
+        runCurrent()
+        assertAll(
+            { assertEquals(SeamState.Woven, before) },
+            { assertEquals(listOf(frame.size, 2), rig.got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), rig.hub.state.value) },
+        )
+    }
+
     // ── the far end has let a peer go since the old link opened ──
 
     /** The peer let us go, and we had written on the old link. Were it kept for the stall bound, the new one would wait for 10 s. */
@@ -124,15 +146,15 @@ class MeshReplacedLinkTest {
     fun aDeadLinkWithFramesOutIsLetGoAfterTwoSeconds(): TestResult = test {
         val rig = rig(sentBefore = 3, farDrops = 1)
         rig.new.send(meshData(byteArrayOf(1, 2)))
-        advanceTimeBy(1_000.milliseconds)
+        advanceTimeBy(1_999.milliseconds)
         runCurrent()
         val before = rig.got.toList()
-        advanceTimeBy(1_100.milliseconds)
+        advanceTimeBy(1.milliseconds)
         runCurrent()
         assertAll(
             { assertEquals(emptyList(), before, "rig: the new link's frame waits") },
             { assertEquals(listOf(2), rig.got) },
-            { rig.assertLost(after = 2.seconds) },
+            { assertEquals(listOf(MeshDisplacement.Outcome.LinkLoss to 2_000L), rig.ended) },
         )
     }
 
@@ -141,24 +163,24 @@ class MeshReplacedLinkTest {
     fun aSlowLinkThatShowsAReportInTimeIsKept(): TestResult = test {
         val rig = rig(sentBefore = 3, farDrops = 1)
         for (count in 1L..3L) {
-            delay(1_500.milliseconds)
+            delay(1_800.milliseconds)
             rig.old.send(PacedFrame.report(count))
         }
         rig.old.send(meshGoodbye())
         runCurrent()
-        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 4_500L), rig.ended)
+        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 5_400L), rig.ended)
     }
 
     @Test
     fun oneReportGivesALinkItsFullTimeAgain(): TestResult = test {
         val rig = rig(sentBefore = 3, farDrops = 1)
-        delay(1_500.milliseconds)
+        delay(1_800.milliseconds)
         rig.old.send(PacedFrame.report(1))
         delay(9.seconds)
         rig.old.send(PacedFrame.report(3))
         rig.old.send(meshGoodbye())
         runCurrent()
-        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 10_500L), rig.ended)
+        assertEquals(listOf(MeshDisplacement.Outcome.Goodbye to 10_800L), rig.ended)
     }
 
     @Test
@@ -166,7 +188,7 @@ class MeshReplacedLinkTest {
         val rig = rig(sentBefore = 40, farDrops = 1)
         backgroundScope.launch {
             for (count in 1L..40L) {
-                delay(1_500.milliseconds)
+                delay(1_800.milliseconds)
                 rig.old.send(PacedFrame.report(count))
             }
         }
@@ -181,7 +203,7 @@ class MeshReplacedLinkTest {
         val rig = rig(sentBefore = 3, newNonce = 1)
         val newest = join(rig.hub, 0, reports = true, drops = 1)
         newest.send(meshData(byteArrayOf(1, 2)))
-        advanceTimeBy(2_100.milliseconds)
+        advanceTimeBy(2.seconds)
         runCurrent()
         assertEquals(listOf(2), rig.got)
     }
@@ -195,7 +217,7 @@ class MeshReplacedLinkTest {
         assertEquals(emptySet(), rig.hub.peers.value - rig.hub.selfId, "rig: the live link is lost")
         val newest = join(rig.hub, 0, reports = true, drops = 1)
         newest.send(meshData(byteArrayOf(1, 2)))
-        advanceTimeBy(2_100.milliseconds)
+        advanceTimeBy(2.seconds)
         runCurrent()
         assertEquals(listOf(2), rig.got)
     }
@@ -250,7 +272,7 @@ class MeshReplacedLinkTest {
      * is there. A cut link's frames that it has not taken are gone, as with a transport that throws its buffers away.
      */
     private suspend fun TestScope.pausingApp(farDrops: Long): PausingApp {
-        val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), StandardTestDispatcher(testScheduler), Random(0))
+        val hub = testMesh("hub")
         val arrived = ArrayDeque<Int>()
         var cut = false
         val old = join(hub, 0xFF, reports = false, onEnd = { cut = true }) { arrived += it }
@@ -294,18 +316,6 @@ class MeshReplacedLinkTest {
             scope.backgroundScope.launch { hub.incoming.collect { got += it.payloadSize } }
         }
 
-        /**
-         * The old link was lost, and nothing else ended. A link's own clock counts the real time that the test takes too ([LinkClock]),
-         * so under virtual time it is up a little early.
-         */
-        fun assertLost(after: Duration) {
-            val (outcome, time) = ended.single()
-            assertAll(
-                { assertEquals(MeshDisplacement.Outcome.LinkLoss, outcome) },
-                { assertTrue(time.milliseconds in after - 1.seconds..after, "it ended after $time ms and not $after") },
-            )
-        }
-
         /** The first piece goes at once. */
         suspend fun sendInPieces(link: Connection, payload: ByteArray, every: Int) {
             val frame = MeshWire.encodeData(payload)
@@ -316,13 +326,10 @@ class MeshReplacedLinkTest {
         }
     }
 
-    private suspend fun TestScope.rig(sentBefore: Int = 0, farDrops: Long = 0, newNonce: Int = 0): Rig {
+    private suspend fun TestScope.rig(sentBefore: Int = 0, farDrops: Long = 0, newNonce: Int = 0, endsWithItsLastPeer: Boolean = false): Rig {
         val ended = mutableListOf<Pair<MeshDisplacement.Outcome, Long>>()
         var from = 0L
-        val hub = hubMesh(
-            LinkMemory(PeerId("hub")), emptyList(), StandardTestDispatcher(testScheduler), Random(0),
-            onDisplacement = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime - from },
-        )
+        val hub = testMesh("hub", endsWithItsLastPeer = endsWithItsLastPeer, onDisplacement = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime - from })
         val old = join(hub, 0xFF, reports = sentBefore == 0)
         repeat(sentBefore) { hub.broadcast(byteArrayOf(it.toByte())) }
         val new = join(hub, newNonce, reports = true, drops = farDrops)
