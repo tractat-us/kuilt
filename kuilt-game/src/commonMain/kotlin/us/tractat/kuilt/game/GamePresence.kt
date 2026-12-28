@@ -10,8 +10,10 @@ package us.tractat.kuilt.game
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.builtins.ListSerializer
@@ -287,10 +289,14 @@ public class GamePresence(
      * Returns replicas whose current slot value equals [SPECTATE_DECLARED]. Analogous to
      * [declaredHosts] but for the spectate path.
      */
-    public fun spectators(): Set<ReplicaId> =
-        quilter.state.value.entries
-            .filterValues { entry -> entry.value == SPECTATE_DECLARED }
-            .keys
+    public fun spectators(): Set<ReplicaId> = spectatorsFrom(quilter.state.value)
+
+    /**
+     * [spectators] as it changes. [announced] does not stand in for it: a returning peer's slot is
+     * already on the board, so its change to a spectator adds no replica and [announced] stays silent.
+     */
+    internal val spectating: Flow<Set<ReplicaId>> =
+        quilter.state.map { board -> spectatorsFrom(board) }.distinctUntilChanged()
 
     /**
      * The converged set of replicas that have declared a voluntary departure via [declareVacate].
@@ -422,6 +428,9 @@ public class GamePresence(
             ?.let { hex -> decodeVoterList(hex) }
             ?.map { NodeId(it) }
             ?.toSet()
+
+    private fun spectatorsFrom(map: EphemeralMap<String>): Set<ReplicaId> =
+        map.entries.filterValues { entry -> entry.value == SPECTATE_DECLARED }.keys
 
     private fun spectatorsClosedFrom(map: EphemeralMap<String>): Boolean =
         map.entries.values.any { entry -> entry.value?.endsWith(SPECTATORS_CLOSED_SUFFIX) == true }

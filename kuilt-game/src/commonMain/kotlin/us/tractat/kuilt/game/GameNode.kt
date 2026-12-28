@@ -1140,10 +1140,10 @@ private suspend fun nextSpectatorPeer(
     seam: Seam,
     admitted: StateFlow<Set<NodeId>>,
 ): NodeId {
-    // Combine presence announcements with connected peers so the result stays fresh as
-    // new spectator declarations arrive or new peers connect.
-    return combine(presence.announced, seam.peers, admitted) { _, peerSet, admittedIds ->
-        val spectatorNodeIds = presence.spectators().map { NodeId(it.value) }.toSet()
+    // Combine spectator declarations with connected peers so the result stays fresh as
+    // new declarations arrive, a returning peer's included, or new peers connect.
+    return combine(presence.spectating, seam.peers, admitted) { spectators, peerSet, admittedIds ->
+        val spectatorNodeIds = spectators.map { NodeId(it.value) }.toSet()
         val connectedPeerIds = peerSet.map { NodeId(it.value) }.toSet()
         (spectatorNodeIds intersect connectedPeerIds - admittedIds).firstOrNull()
     }
