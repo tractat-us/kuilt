@@ -225,6 +225,26 @@ class RoomHubSeamSendToTest {
         )
     }
 
+    /** Before #4572 the hub sent to its members in turn, and everyone after a stopped one waited for its link to go. */
+    @Test
+    fun aMemberThatStopsReadingHoldsUpNoOtherMember(): TestResult = test {
+        val room = loomRoom()
+        val alice = join(room, ALICE)
+        val bob = join(room, BOB)
+        alice.link.onSend = { awaitCancellation() }
+
+        val first = watched { room.hub.broadcast(frame(1)) }
+        val second = watched { room.hub.broadcast(frame(2)) }
+        runCurrent()
+
+        assertAll(
+            { assertTrue(first.job.isActive && second.job.isActive, "rig: both wait for the stopped member") },
+            { assertEquals(listOf(1, 2), bob.heard.map { it.single().toInt() }) },
+        )
+        first.job.cancel()
+        second.job.cancel()
+    }
+
     // ── one hub, by hand ─────────────────────────────────────────────────────────
 
     /** A torn link throws what a torn seam does. Passed on as it is, it would say that the room is closed. */
