@@ -207,8 +207,8 @@ who owns the network and may steal any device's key (#3990, part of #3987).
 `admission-v2.pv` is the exchange as the personas spec changes it: Challenge and proof v2 (task
 5.1), a joiner admitted as a persona (5.2), the host's persona in the Welcome (5.3), `DeviceProof`
 v2 (7.1), the membership and pass a signed Welcome covers (5.5, spec § A9), and a member's view of
-the roster: the roster copy a host sends every other member when it admits one (#4123). Gradle never
-builds them.
+the roster: the roster copy a host sends every other member when it admits one (#4123). It also has what
+Challenge v3 adds, the two version ranges (#4572). Gradle never builds them.
 
 A ProVerif `true` is a proof for any number of devices, personas and sessions, but only of the
 model: symbolic cryptography, the switches as set, the assumptions below. `false` comes with an
@@ -239,7 +239,8 @@ PROVERIF=$SCRATCH/pvd OUT=$SCRATCH/out docs/superpowers/formal/check-proverif.sh
 
 `run-proverif.sh` copies the model into `OUT`, flips the switches there, and prints one verdict
 per query. `check-proverif.sh` runs every row of `proverif-expected.txt` and fails on any verdict
-that moved. A row takes about a second; the whole file takes about 15 seconds.
+that moved. In the container most rows take seconds and the slowest under a
+minute; the whole file takes about eight.
 
 ### What they model
 
@@ -253,8 +254,8 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 - **A host goes on only for a Hello naming no room or its own room**, and signs its own room
   (`admission-v2.pv`'s `Host`). Since #4086 a keyless host still challenges a Hello that names a
   room, but signs no target, so the joiner's F4 check refuses it. With `JOINER_CHECKS_TARGET` on
-  this is equivalent to the model's host for B5. Since protocol 17 a host challenges a Hello in
-  version 2 alone, so no v1 challenge is left for the model to leave out.
+  this is equivalent to the model's host for B5. A host challenges a Hello in one
+  version alone, 2 since protocol 17 and 3 since #4572, so no other challenge is left for the model to leave out.
 - **The assumptions narrow it**, and are stated, not hidden: signatures are unforgeable; layouts
   with distinct tags are never confused; nonces never repeat; `ProofNonces` spends a nonce once.
   Time, expiry, passes and the returning-device path are left out.
@@ -284,7 +285,8 @@ that moved. A row takes about a second; the whole file takes about 15 seconds.
 | The roster after a re-Hello | | B8 | a member that said Hello again adds an entry only if the host that first welcomed its room listed it, in that room (#4427). Only that first host's key excuses it |
 | Revocation | | BR | a thief holding a revoked key is not admitted as its persona, even on a handshake begun before |
 | Device proof | D1 | D2 | a server accepts a proof once, only as the device made it out: subject, (v2) persona, audience, path, nonce |
-| Rigs fire | S1–S3 | S1–S7 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's, and a correspondence rather than plain reachability: `JoinerKeeps ==> Compromised(hk)`. False means some run keeps a membership and a pass with the host's key intact, so B6 is not true only because the honest Welcome never arrives. A mutant whose joiner checks the pass's digest against the pass itself, so no honest Welcome is ever kept, reads B6 true and S5 true; reachability alone stayed false there, since a stolen host key still reaches `JoinerKeeps`. S6 is B7's, the same correspondence for `MemberLists`, and S7 is B8's, for `ReturnedMemberLists`: the pin does not shut the real host out |
+| The version ranges | | B9 | when a host admits a joiner, the two agree on the versions each of them speaks, so a range written over on the path gets nobody in (#4572). Which ranges meet is one comparison and is left out: the model's host goes on for any |
+| Rigs fire | S1–S3 | S1–S8 | each event a lemma speaks of is reached at all; `false` is the wanted verdict. v2's S4 is BR's control: the straddling host does admit, only not the revoked key. S5 is B6's, and a correspondence rather than plain reachability: `JoinerKeeps ==> Compromised(hk)`. False means some run keeps a membership and a pass with the host's key intact, so B6 is not true only because the honest Welcome never arrives. A mutant whose joiner checks the pass's digest against the pass itself, so no honest Welcome is ever kept, reads B6 true and S5 true; reachability alone stayed false there, since a stolen host key still reaches `JoinerKeeps`. S6 is B7's, the same correspondence for `MemberLists`, and S7 is B8's, for `ReturnedMemberLists`: the pin does not shut the real host out. S8 is B9's: a host admits with neither key stolen |
 
 Because B1 excuses only the admitted key's own theft, it is also the lemma that stealing one device
 of a persona never lets the attacker be admitted as another device of it.
@@ -312,9 +314,11 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | `ROSTER_SIGNS_ROOM`, `ROSTER_SIGNS_PEER` | true | the signed roster entry names the room and the member's peer id. They act only under `ROSTER_SIGNED`. The shipped entry also signs the display name, session id, device id and returning mark, which are left out of the model |
 | `RE_HELLO` | true | a welcomed joiner may say Hello again, any number of times. False drops it, only so that the rows with `WELCOME_SIGNED` finish |
 | `PIN_HOST_KEY`, `PIN_HOST_ROOM` | false | the ruling on #4427, which the room ships: a joiner that says Hello again answers only a challenge naming the host key, and the room, its first Welcome proved. False is the gap as it was found |
+| `JOINER_RANGE_IN_CHALLENGE`, `HOST_RANGE_IN_CHALLENGE` | true | Challenge v3 signs the versions the host heard, and the host's own (#4572) |
+| `JOINER_CHECKS_RANGE` | true | the joiner refuses a challenge that repeats other versions than its Hello stated |
 | `DP_SIGN_PERSONA`, `DP_SIGN_SUBJECT`, `DP_SIGN_AUDIENCE`, `DP_SIGN_RESOURCE` | true | the plan's "nonce signature" covers each field |
 
-### Results (2026-12-24, ProVerif 2.05)
+### Results (2026-12-28, ProVerif 2.05)
 
 `proverif-expected.txt` holds every row, one letter per lemma. The rows that matter:
 
@@ -344,6 +348,9 @@ Every switch but `JOINER_CHECKS_TARGET` is `true` in the shipped code.
 | v2 `ROSTER_SIGNED=true`, `PIN_HOST_KEY=true`, `PIN_HOST_ROOM=true` | B8 true | a joiner that pins its host at the first Welcome takes entries from that host alone |
 | v2 `ROSTER_SIGNED=true` with only one of `PIN_HOST_KEY`, `PIN_HOST_ROOM` | B8 false | each is load-bearing: without the room, an exchange the same host ran for another of its rooms is relayed in |
 | v2 `PIN_HOST_KEY=true`, `PIN_HOST_ROOM=true`, roster unsigned | B8 false | the pin protects only entries that are signed |
+| v2 as specified | B9 true | the two ends agree on both version ranges |
+| v2 with `JOINER_RANGE_IN_CHALLENGE=false`, `HOST_RANGE_IN_CHALLENGE=false` or `JOINER_CHECKS_RANGE=false` | B9 false | each is load-bearing: signing a range the joiner never compares protects nothing |
+| v2 `HOST_PERSONA_IN_PROOF=true` with `SIGN_HOST_KEY=false` or `SIGN_HOST_NONCE=false` | B9 false | the host knows what the joiner agreed to only because the proof names the challenge it answers, by key and nonce |
 | v2 `WELCOME_SIGNED=true`, `JOINER_CHECKS_TARGET=true`, `HOST_PERSONA_IN_PROOF=true`, `ROSTER_SIGNED=true`, `RE_HELLO=false` | all true | every proposed fix together |
 
 The findings F1–F6 are written up on #3990.
