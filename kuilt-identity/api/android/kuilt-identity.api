@@ -253,6 +253,7 @@ public final class us/tractat/kuilt/identity/DelegationOutcome$Declined : us/tra
 
 public final class us/tractat/kuilt/identity/DelegationOutcome$Delegated : us/tractat/kuilt/identity/DelegationOutcome {
 	public final fun getDelegation ()Lus/tractat/kuilt/identity/Delegation;
+	public final fun getRenewed ()Z
 	public fun toString ()Ljava/lang/String;
 }
 

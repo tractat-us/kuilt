@@ -198,6 +198,8 @@ sealed interface us.tractat.kuilt.identity/DelegationOutcome { // us.tractat.kui
     final class Delegated : us.tractat.kuilt.identity/DelegationOutcome { // us.tractat.kuilt.identity/DelegationOutcome.Delegated|null[0]
         final val delegation // us.tractat.kuilt.identity/DelegationOutcome.Delegated.delegation|{}delegation[0]
             final fun <get-delegation>(): us.tractat.kuilt.identity/Delegation // us.tractat.kuilt.identity/DelegationOutcome.Delegated.delegation.<get-delegation>|<get-delegation>(){}[0]
+        final val renewed // us.tractat.kuilt.identity/DelegationOutcome.Delegated.renewed|{}renewed[0]
+            final fun <get-renewed>(): kotlin/Boolean // us.tractat.kuilt.identity/DelegationOutcome.Delegated.renewed.<get-renewed>|<get-renewed>(){}[0]
 
         final fun toString(): kotlin/String // us.tractat.kuilt.identity/DelegationOutcome.Delegated.toString|toString(){}[0]
     }

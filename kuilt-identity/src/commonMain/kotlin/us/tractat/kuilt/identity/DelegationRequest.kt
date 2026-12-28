@@ -3,7 +3,7 @@ package us.tractat.kuilt.identity
 /**
  * An agent asking a person for a [Delegation]: which [person] it wants to act for, its own [agent]
  * persona, the [scopes] it asks for, and until when, [notAfter]. [PersonaStore.delegate] shows it to
- * the person's [DelegationApprover], and signs only what that answers.
+ * the person's [DelegationApprover], and signs only what that answers, or what it answered before.
  *
  * A request is a value, not a wire format, and carries no signature: it travels however the app likes.
  * It needs none, since a delegation is useless to anyone who cannot prove a key of its agent persona,
@@ -58,8 +58,10 @@ public interface RequestOrigin {
  * The hook a person's device asks before it signs a [Delegation]: the app answers each
  * [DelegationRequest], usually by asking the person.
  *
- * [PersonaStore.delegate] takes one as a required parameter, so nothing public signs a delegation
- * without one. Approving on the person's behalf, without asking, is something an app builds as an
+ * [PersonaStore.delegate] takes one as a required parameter, and an agent's first delegation always
+ * needs its yes. **That yes lasts**: the agent may renew what it was given without being asked about
+ * again, until the person revokes it ([PersonaStore.revokeAgent]) or it lapses. Say so where the
+ * person is asked. Approving on the person's behalf, without asking, is something an app builds as an
  * approver of its own, never a default.
  *
  * @sample us.tractat.kuilt.identity.sampleDelegate
@@ -106,8 +108,13 @@ public sealed interface DelegationOutcome {
     public class Delegated internal constructor(
         /** The delegation, as signed. */
         public val delegation: Delegation,
+        /**
+         * Whether the approver was not asked: the agent asked for no more than it was last given. An app
+         * that wants the person to see what was renewed for them shows it from here.
+         */
+        public val renewed: Boolean,
     ) : DelegationOutcome {
-        override fun toString(): String = "DelegationOutcome.Delegated($delegation)"
+        override fun toString(): String = "DelegationOutcome.Delegated($delegation, renewed=$renewed)"
     }
 
     /** The approver answered `null`: the person said no. */
