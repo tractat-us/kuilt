@@ -178,10 +178,10 @@ class PersonaProofTest {
         val proof = graph.proofFor(a.id, emptySet(), budgetBytes = 0)
         val rebuilt = graphOf(inception).merge(proof.statements, scheme).graph
         assertAll(
-            { assertTrue(graph.hasAuthority(a.id) && !graph.isRetired, "the rig: the authority check admits the revoked device") },
+            { assertTrue(graph.hasAuthorityAsDevice(a.id) && !graph.isRetired, "the rig: the authority check admits the revoked device") },
             { assertFalse(graph.isValid(a.id)) },
             { assertTrue(revokeA in proof.statements, "the revocation of the key it proves is in the minimal proof") },
-            { assertTrue(rebuilt.hasAuthority(a.id) && !rebuilt.isRetired, "on the proof alone the authority check still admits it") },
+            { assertTrue(rebuilt.hasAuthorityAsDevice(a.id) && !rebuilt.isRetired, "on the proof alone the authority check still admits it") },
             { assertFalse(rebuilt.isValid(a.id), "but a host reading isValid does not") },
         )
     }

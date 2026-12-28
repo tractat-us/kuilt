@@ -72,7 +72,8 @@ internal object PersonaWorlds {
                 }
             }
             val writerKey = keys.getValue(writer)
-            val context = view.authorityContext(writerKey)
+            val context =
+                if (writer == RM) view.authorityContextAsRecovery(RecordedRecovery.P256(writerKey)) else view.authorityContextAsDevice(writerKey)
             val causal: CausalFields = if (writer == RM) {
                 CausalFields.Recovery(writerKey, context)
             } else {

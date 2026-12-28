@@ -116,7 +116,7 @@ class PersonaGrantTrustTest {
         val sibling = w.verify(w.asPersona, w.personaPass(signer = a), w.asGuest(q))
         assertAll(
             { assertEquals(GrantVerdict.Valid, before, "rig: good while B spoke for H") },
-            { assertTrue(graph.hasAuthority(b.id), "rig: B keeps authority in its own context, so only isValid can refuse it") },
+            { assertTrue(graph.hasAuthorityAsDevice(b.id), "rig: B keeps authority in its own context, so only isValid can refuse it") },
             { assertEquals(false, graph.isValid(b.id), "rig: the revocation counts") },
             { assertEquals(GrantVerdict.UntrustedIssuer, after, "B no longer speaks for H") },
             { assertEquals(GrantVerdict.Valid, sibling, "control: A's pass is still good") },

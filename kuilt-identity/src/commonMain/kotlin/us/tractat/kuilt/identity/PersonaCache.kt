@@ -78,7 +78,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.identity.PersonaCach
  *
  * **Asking about a device.** [graph]`(persona)?.`[isValid][PersonaGraph.isValid]`(key)` says whether
  * a key speaks for a persona now; it is empty once the persona retires. Do not ask
- * [PersonaGraph.hasAuthority]: that is a writer's question, and a revoked device keeps authority in
+ * [PersonaGraph.hasAuthorityAsDevice]: that is a writer's question, and a revoked device keeps authority in
  * its own context, which is how a revoked owner revokes the thief back.
  *
  * Two ways to hold one, as with [RevocationList]. [inMemory] forgets everything with the process,

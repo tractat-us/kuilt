@@ -180,7 +180,7 @@ class PersonaCacheTest {
             { assertNull(uncached.graph(p)) },
             // Why the cache's readers ask isValid: B, revoked, keeps authority in its own context,
             // which is how an owner a thief revoked revokes the thief back. It is not leave to act now.
-            { assertTrue(after.hasAuthority(b.id), "hasAuthority is a writer's question, not a host's") },
+            { assertTrue(after.hasAuthorityAsDevice(b.id), "hasAuthority is a writer's question, not a host's") },
         )
     }
 

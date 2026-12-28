@@ -114,7 +114,7 @@ class PersonaWritesTest {
         val x = keys.newPersonaKey()
         val graph = incept(o).endorsing(o, a).endorsing(a, d)
         // Signed through D's own signNext, so D's head is the cut and only authority can refuse what follows.
-        val context = graph.authorityContext(d.id)
+        val context = graph.authorityContextAsDevice(d.id)
         val signed = d.signNext(
             compose = { seq, prev -> Revocation.layout(graph.persona, CausalFields.Device(Dot(d.id.replica, seq), prev, context), a.id, emptyList()) },
             wire = { layout, signature -> PersonaStatementCodec.wire(layout, listOf(signature)) },
@@ -124,9 +124,9 @@ class PersonaWritesTest {
         val endorse = after.endorseTrusted(d, x)
         val revoke = after.revoke(d, o.id)
         assertAll(
-            { assertTrue(graph.isValid(d.id) && graph.hasAuthority(d.id), "precondition: D was a trusted key") },
+            { assertTrue(graph.isValid(d.id) && graph.hasAuthorityAsDevice(d.id), "precondition: D was a trusted key") },
             { assertFalse(after.isValid(d.id), "the cut stands and leaves D no chain") },
-            { assertFalse(after.hasAuthority(d.id), "and no authority in its own context") },
+            { assertFalse(after.hasAuthorityAsDevice(d.id), "and no authority in its own context") },
             { assertTrue((endorse as? PersonaWrite.Refused)?.reason.orEmpty().contains("no authority"), "$endorse") },
             { assertTrue((revoke as? PersonaWrite.Refused)?.reason.orEmpty().contains("no authority"), "$revoke") },
         )
@@ -142,7 +142,7 @@ class PersonaWritesTest {
         val after = revoked.with(revoked.endorseTrusted(a, x))
         assertAll(
             { assertFalse(revoked.isValid(a.id)) },
-            { assertTrue(revoked.hasAuthority(a.id), "A keeps authority in its own context: it cannot tell its revoker from a thief") },
+            { assertTrue(revoked.hasAuthorityAsDevice(a.id), "A keeps authority in its own context: it cannot tell its revoker from a thief") },
             { assertFalse(after.isValid(x.id), "but nothing it endorses counts") },
         )
     }
@@ -169,7 +169,7 @@ class PersonaWritesTest {
         val graph = incept(o).endorsing(o, a).endorsing(a, d)
         // The control: the same revocation signed by hand with the empty keep the caller asked for cuts D.
         val bare = Revocation.signed(
-            graph.persona, CausalFields.Device(Dot(d.id.replica, 1), null, graph.authorityContext(d.id)), o.id, emptyList(), listOf(d.asStatementSigner()),
+            graph.persona, CausalFields.Device(Dot(d.id.replica, 1), null, graph.authorityContextAsDevice(d.id)), o.id, emptyList(), listOf(d.asStatementSigner()),
         )
         val afterBare = graph.with(bare)
         val revocation = written(graph.revoke(d, o.id))
@@ -218,7 +218,7 @@ class PersonaWritesTest {
         val thiefAdds = after.with(after.endorseTrusted(t, x))
         assertAll(
             { assertEquals(mapOf(t.id to DeviceRank.Trusted), theft.validKeys, "precondition: the thief holds the persona") },
-            { assertTrue(theft.hasAuthority(o.id)) },
+            { assertTrue(theft.hasAuthorityAsDevice(o.id)) },
             { assertTrue(answer.causal.context.none { it.replica == t.id.replica }, "O signs from a context without the thief's revocation") },
             { assertFalse(after.isValid(t.id), "the thief keeps nothing") },
             { assertFalse(thiefAdds.isValid(x.id), "and adds nothing") },
@@ -356,7 +356,7 @@ class PersonaWritesTest {
         fun refusedAsRetired(write: PersonaWrite<*>) = (write as? PersonaWrite.Refused)?.reason.orEmpty().contains("retired")
         assertAll(
             { assertTrue(forEndorse.retired.isRetired) },
-            { assertTrue(forEndorse.retired.hasAuthority(forEndorse.a.id), "precondition: A never saw the retirement and keeps authority in its own context") },
+            { assertTrue(forEndorse.retired.hasAuthorityAsDevice(forEndorse.a.id), "precondition: A never saw the retirement and keeps authority in its own context") },
             { assertTrue(refusedAsRetired(endorse), "$endorse") },
             { assertTrue(refusedAsRetired(revoke), "$revoke") },
             { assertTrue(refusedAsRetired(retire), "$retire") },

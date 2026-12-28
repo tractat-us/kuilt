@@ -1312,12 +1312,16 @@ public final class us/tractat/kuilt/identity/PersonaGraph {
 	public static final field Companion Lus/tractat/kuilt/identity/PersonaGraph$Companion;
 	public static final field MAX_HELD I
 	public final fun authorityContext-gv087Q4 (Ljava/lang/String;)Ljava/util/List;
+	public final fun authorityContextAsDevice-gv087Q4 (Ljava/lang/String;)Ljava/util/List;
+	public final fun authorityContextAsRecovery (Lus/tractat/kuilt/identity/RecordedRecovery;)Ljava/util/List;
 	public final fun getForks ()Ljava/util/List;
 	public final fun getHeld ()Ljava/util/List;
 	public final fun getPersona ()Lus/tractat/kuilt/identity/PersonaId;
 	public final fun getStatements ()Ljava/util/List;
 	public final fun getValidKeys ()Ljava/util/Map;
 	public final fun hasAuthority-gv087Q4 (Ljava/lang/String;)Z
+	public final fun hasAuthorityAsDevice-gv087Q4 (Ljava/lang/String;)Z
+	public final fun hasAuthorityAsRecovery (Lus/tractat/kuilt/identity/RecordedRecovery;)Z
 	public final fun isRetired ()Z
 	public final fun isValid-gv087Q4 (Ljava/lang/String;)Z
 	public final fun lastOf-gv087Q4 (Ljava/lang/String;)Lus/tractat/kuilt/identity/PersonaScopedStatement;

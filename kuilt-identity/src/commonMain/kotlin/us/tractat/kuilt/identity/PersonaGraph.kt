@@ -102,21 +102,14 @@ public class PersonaGraph private constructor(
         .firstOrNull()
 
     /**
-     * The context [key] signs its next statement from: the persona's honest write (spec § *How an
-     * honest device writes*). It starts from what made [key] a key and everything [key] signed, and
-     * adds each other statement only while [key] still has authority with it. A device a thief
-     * revoked still revokes the thief from here.
+     * [authorityContextAsRecovery] when [key] is a P-256 recovery method the persona commits, or has
+     * signed as one of its passkeys, and [authorityContextAsDevice] otherwise.
      *
-     * It is never empty: it always names at least the inception, so its size says nothing about
-     * whether [key] may sign. A stranger, an ordinary device or a retired persona's device gets the
-     * inception and whatever it signed; ask [hasAuthority] before signing from it. A recovery method
-     * the persona commits to is found by its key: as a P-256 key, or as the passkey a statement of
-     * its has already revealed. A passkey's context leaves out every statement that saw a standing
-     * endorsement of the key behind it (option B on #4066), since its reveal would not stand there.
-     * A passkey nothing has revealed yet is read here as the device its key may be: sign its
-     * statements through [endorseAsRecovery], [revokeAsRecovery] and [retireAsRecovery], which write
-     * it as the recovery method.
+     * It picks the role from what [key] has signed, whether or not that counts. So a key whose
+     * passkey's reveal was refused is read as the recovery method here, though it is still a device
+     * (#4125). A passkey that has signed nothing yet is read as a device.
      */
+    @Deprecated("Reads a device whose passkey reveal was refused as the recovery method. Say which role you mean: authorityContextAsDevice(key) or authorityContextAsRecovery(method).")
     public fun authorityContext(key: DidKey): List<ContextEntry> = when (val writer = translation.keyFor(key)) {
         is GraphKey.Recovery -> recoveryContext(key)
         is GraphKey.Device, is GraphKey.Uncommitted -> entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(writer, ownPath = null))
@@ -136,16 +129,72 @@ public class PersonaGraph private constructor(
     }
 
     /**
-     * Whether [key], as a device, has authority in its device context ([deviceContext]). The device
-     * writer asks this, never [hasAuthority], which reads a key that has signed as a passkey as the
-     * recovery method, even when that reveal was refused and [key] is still a device (#4105).
+     * Whether [key], as one of the persona's devices, has authority in its [authorityContextAsDevice]
+     * (spec § *Persona graph*): that context's verdict holds it valid and trusted, in a persona not
+     * retired there. An endorsement or revocation [key] signs as a device from that context stands
+     * exactly when this is true. A retirement a device signs stands only when the persona commits no
+     * recovery method.
+     *
+     * [key] is never read as a recovery method here, whatever it has signed. One key can be both: the
+     * key behind a passkey can also be endorsed as a device. When the passkey signs over that
+     * endorsement, its statement is refused and [key] is still a device, and this answers for the
+     * device (#4105, #4125). A P-256 key the persona commits as a recovery method is no device, so
+     * this is `false` for it: ask [hasAuthorityAsRecovery].
+     *
+     * It is a writer's question, and not [isValid]: a device a thief revoked still has authority in
+     * its own context, which is how it revokes the thief back. A device whose passkey's reveal counts
+     * can have it in the same way. [isValid] is `false` for both, and the persona writer still refuses
+     * to sign with the second.
+     *
+     * @sample us.tractat.kuilt.identity.sampleSignAsDevice
      */
-    internal fun deviceHasAuthority(key: DidKey): Boolean =
+    public fun hasAuthorityAsDevice(key: DidKey): Boolean =
         PersonaEngine(translation.rules, mutant = null).writesWithAuthority(GraphKey.Device(key), ownPath = null)
 
-    /** The honest write of [key] as a device: [authorityContext], never read as a recovery method. */
-    internal fun deviceContext(key: DidKey): List<ContextEntry> =
+    /**
+     * The context [key], as one of the persona's devices, signs its next statement from: the persona's
+     * honest write (spec § *How an honest device writes*). It starts from what made [key] a key and
+     * everything [key] signed, and adds each other statement only while [key] still has authority with
+     * it. A device a thief revoked still revokes the thief from here.
+     *
+     * It is never empty: it always names at least the inception, so its size says nothing about
+     * whether [key] may sign. A stranger, an ordinary device or a retired persona's device gets the
+     * inception and whatever it signed; ask [hasAuthorityAsDevice] before signing from it.
+     *
+     * [key] is never read as a recovery method, as [hasAuthorityAsDevice] says.
+     *
+     * @sample us.tractat.kuilt.identity.sampleSignAsDevice
+     */
+    public fun authorityContextAsDevice(key: DidKey): List<ContextEntry> =
         entriesOf(PersonaEngine(translation.rules, mutant = null).authorityContext(GraphKey.Device(key), ownPath = null))
+
+    /**
+     * Whether [method] is one of the recovery methods this persona commits to, in a persona not
+     * retired in its [authorityContextAsRecovery]. An endorsement, revocation or retirement [method]
+     * signs from that context stands exactly when this is true.
+     *
+     * [method] says which kind of method it is, and a passkey's rpId, because the commitment covers
+     * both. So a passkey that has signed nothing yet is answered for too, and the right key under
+     * another rpId is `false`. Pass one from [PersonaStore.recoveryMethods], or build one. The device
+     * a passkey's key may also be is not asked about: that is [hasAuthorityAsDevice].
+     */
+    public fun hasAuthorityAsRecovery(method: RecordedRecovery): Boolean {
+        val committed = translation.committedAs(method.committedKey()) ?: return false
+        val behind = if (method is RecordedRecovery.Passkey) GraphKey.Device(method.method) else null
+        return PersonaEngine(translation.rules, mutant = null).recoveryWritesWithAuthority(committed, behind)
+    }
+
+    /**
+     * The context [method], a recovery method, signs its next statement from: everything this graph
+     * judges, up to a retirement. For a passkey it leaves out every statement that saw a standing
+     * endorsement of the key behind it (option B on #4066), since the passkey's statement would not
+     * stand over one. It is the context [endorseAsRecovery], [revokeAsRecovery] and
+     * [retireAsRecovery] write.
+     *
+     * It is never empty, for a method the persona does not commit to included, so ask
+     * [hasAuthorityAsRecovery] before signing from it.
+     */
+    public fun authorityContextAsRecovery(method: RecordedRecovery): List<ContextEntry> = recoveryContext(method.method)
 
     /**
      * Whether a statement that counts here reveals [key] as the device key behind one of the
@@ -158,14 +207,11 @@ public class PersonaGraph private constructor(
         entries.map { entry -> entryOf(readyByHash.getValue(entry.hash)) }.sortedWith(ContextEntry.ORDER)
 
     /**
-     * Whether [key] has authority in its [authorityContext] (spec § *Persona graph*): a recovery
-     * method the persona commits to, or a device that context's verdict holds valid and trusted, in
-     * a persona not retired there. An endorsement or revocation [key] signs from that context stands
-     * exactly when this is true; a retirement needs a recovery method when the persona commits one.
-     *
-     * It is not [isValid]: a device a thief revoked still has authority in its own context, which is
-     * how it revokes the thief back, and the newest statements need not be in that context.
+     * [hasAuthorityAsRecovery] when [key] is a P-256 recovery method the persona commits, or has
+     * signed as one of its passkeys, and [hasAuthorityAsDevice] otherwise: [authorityContext]'s
+     * reading of [key], wrong for the same device.
      */
+    @Deprecated("Reads a device whose passkey reveal was refused as the recovery method. Say which role you mean: hasAuthorityAsDevice(key) or hasAuthorityAsRecovery(method).")
     public fun hasAuthority(key: DidKey): Boolean =
         PersonaEngine(translation.rules, mutant = null).writesWithAuthority(translation.keyFor(key), ownPath = null)
 
@@ -541,7 +587,8 @@ internal class GraphTranslation(
         .mapNotNull { committedAs(it.signatures.single().committedKey()) }
         .minOrNull()
 
-    private fun committedAs(key: CommittedKey): GraphKey.Recovery? = inception.recoveryCommitmentOpenedBy(key)?.let(GraphKey::Recovery)
+    /** The recovery method [key] is, or null when the inception does not commit it, or it is the first key (#4025). */
+    fun committedAs(key: CommittedKey): GraphKey.Recovery? = inception.recoveryCommitmentOpenedBy(key)?.let(GraphKey::Recovery)
 
     private fun named(key: DidKey): GraphKey = committedAs(CommittedKey(key, SignatureKind.P256, rpId = "")) ?: GraphKey.Device(key)
 

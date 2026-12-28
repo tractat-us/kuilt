@@ -112,7 +112,7 @@ public sealed interface DelegationVerdict {
  * 1. [DelegationVerdict.Redelegated]: the delegation names a parent. Only one hop is honoured.
  * 2. [DelegationVerdict.Retired]: the person persona's judged graph is retired.
  * 3. [DelegationVerdict.SignerNotValid]: the signer is not [valid][PersonaGraph.isValid] now in the
- *    person persona's judged graph. Never [PersonaGraph.hasAuthority], which a revoked device keeps in
+ *    person persona's judged graph. Never [PersonaGraph.hasAuthorityAsDevice], which a revoked device keeps in
  *    its own context.
  * 4. [DelegationVerdict.BadSignature]: the signature is not the signer's over these terms.
  * 5. [DelegationVerdict.WrongSubject]: the presenter is not a [GrantPresenter.PersonaKey] presenting
