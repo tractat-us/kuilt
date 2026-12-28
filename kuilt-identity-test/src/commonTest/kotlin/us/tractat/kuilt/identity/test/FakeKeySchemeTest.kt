@@ -19,6 +19,7 @@ import us.tractat.kuilt.identity.KeyScheme
 import us.tractat.kuilt.identity.StatementHash
 import us.tractat.kuilt.identity.StatementSignature
 import us.tractat.kuilt.identity.RevocationList
+import us.tractat.kuilt.identity.VersionRange
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -349,7 +350,7 @@ class FakeKeySchemeTest {
     }
 
     private suspend fun challengeSignedBy(host: DeviceKey): Challenge =
-        Challenge.signV2(host, null, ROOM, null, "host", "joiner", joinerNonce = NONCE_A, hostNonce = NONCE_B)
+        Challenge.signV3(host, null, ROOM, null, VersionRange(1, 1), VersionRange(1, 1), "host", "joiner", joinerNonce = NONCE_A, hostNonce = NONCE_B)
 
     private companion object {
         const val ROOM = "room-3280"

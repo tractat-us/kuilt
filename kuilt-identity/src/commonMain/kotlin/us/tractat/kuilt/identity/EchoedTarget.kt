@@ -1,11 +1,11 @@
 package us.tractat.kuilt.identity
 
 /**
- * The room a joiner's Hello asked for, checked so a host can echo it back in a [Challenge.signV2].
+ * The room a joiner's Hello asked for, checked so a host can echo it back in a [Challenge.signV3].
  *
  * The Hello is unsigned, so its target is whatever the sender wrote. The echo is written behind a
  * marker byte, so its UTF-8 can hold at most 65 534 bytes, one fewer than a plain string field
- * ([requireSignableText]). [ofOrNull] applies that rule, and [Challenge.signV2] takes only this type,
+ * ([requireSignableText]). [ofOrNull] applies that rule, and [Challenge.signV3] takes only this type,
  * so a host refuses a target it cannot echo when the Hello arrives, and signing never throws on it.
  */
 @IdentityInternalApi

@@ -14,6 +14,7 @@ import us.tractat.kuilt.identity.DeviceProofGate
 import us.tractat.kuilt.identity.DidKey
 import us.tractat.kuilt.identity.IdentityInternalApi
 import us.tractat.kuilt.identity.PublishedRevocations
+import us.tractat.kuilt.identity.VersionRange
 import us.tractat.kuilt.session.RoomFramePrefix
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.identity.Challenge as ChallengeStatement
@@ -76,8 +77,8 @@ public sealed interface AdmitMessage {
     /**
      * Sent by a joiner to the host immediately after transport connection.
      *
-     * **To build one to send, pass a [key] and a [joinerNonce] and leave [protocolVersion] out**: that
-     * constructor stamps [ProtocolVersion.CURRENT]. The other one, behind [HelloWireForm], is the wire
+     * **To build one to send, pass a [key] and a [joinerNonce] and name no version**: that constructor
+     * states [ProtocolVersion.SUPPORTED]. The other one, behind [HelloWireForm], is the wire
      * form the decoder fills in, where anything left out is `null` and gets the Hello refused (#2117).
      *
      * [displayName] — human-readable display name.
@@ -96,15 +97,18 @@ public sealed interface AdmitMessage {
      *   never sends it decodes as `null` (see the shared [cbor] codec's
      *   `ignoreUnknownKeys`), and an old encoded frame with no `targetRoom` key
      *   still decodes to `null`.
-     * [protocolVersion] — the admit-handshake version this joiner speaks
-     *   ([ProtocolVersion.CURRENT]). The host compares it against its supported range and
-     *   rejects a mismatch at admit time with [RejectCode.ProtocolMismatch] (#1569). **Additive**,
-     *   exactly like [targetRoom]: nullable + defaulted, so a peer that predates the field decodes
+     * [protocolVersion] — the newest admit-handshake version this joiner speaks
+     *   ([ProtocolVersion.CURRENT]), and beside it [oldestVersion], the oldest (#4572). The two are
+     *   [versions], and the host refuses a joiner whose range does not meet its own with
+     *   [RejectCode.ProtocolMismatch] (#1569). **Additive**, exactly like [targetRoom]: nullable + defaulted, so a peer that predates the field decodes
      *   as `null` (kotlinx omits the defaulted null, so a version-less `Hello` is byte-identical to
      *   the pre-#1569 wire form). Since v2 the host refuses that `null` with
      *   [RejectCode.ProtocolMismatch] rather than admitting it as legacy ([ProtocolVersion]). So the
      *   decoder's default must stay `null`: defaulted to the current version, a legacy frame would
      *   decode as current and be let past the gate.
+     * [oldestVersion] — see [protocolVersion]. `null` in a Hello from a build that stated one number
+     *   only, which the host refuses the same way. The Hello travels unsigned, so the host signs the range
+     *   it heard into its [Challenge], and the joiner answers no challenge that repeats another.
      * [key] — the joiner's device key, from its [us.tractat.kuilt.identity.DeviceKeyStore] (v3, #3210).
      *   The joiner proves it holds the key by answering the host's [Challenge] with a [Proof] (v4, #3211).
      * [joinerNonce] — [JOINER_NONCE_SIZE] fresh random bytes, drawn for every Hello (v3, #3210). The
@@ -131,15 +135,16 @@ public sealed interface AdmitMessage {
         val protocolVersion: Int? = null,
         val key: DidKey? = null,
         val joinerNonce: ByteArray? = null,
+        val oldestVersion: Int? = null,
     ) : AdmitMessage {
         /**
-         * A Hello to send: it carries everything a host requires of one, and declares the version this
-         * build speaks unless told another (#2117).
+         * A Hello to send: it carries everything a host requires of one, and states the versions this
+         * build speaks unless told others (#2117).
          *
-         * Kotlin picks this constructor over the wire form whenever [key], [joinerNonce] and any
-         * [protocolVersion] passed are non-null by type. Leaving one out, or passing a nullable, selects
-         * the wire form, which does not compile without [HelloWireForm]. Pass the arguments by name: the
-         * two constructors order them differently.
+         * Kotlin picks this constructor over the wire form whenever [key] and [joinerNonce] are non-null
+         * by type and neither version is passed as a number. Anything else selects the wire form, which
+         * does not compile without [HelloWireForm]. Pass the arguments by name: the two constructors order
+         * them differently.
          */
         @OptIn(HelloWireForm::class)
         public constructor(
@@ -149,16 +154,16 @@ public sealed interface AdmitMessage {
             joinerNonce: ByteArray,
             deviceId: String? = null,
             targetRoom: String? = null,
-            protocolVersion: Int = ProtocolVersion.CURRENT,
+            versions: VersionRange = ProtocolVersion.SUPPORTED,
         ) : this(
             displayName = displayName,
             sessionId = sessionId,
             deviceId = deviceId,
             targetRoom = targetRoom,
-            // The nullable types select the wire form. Without them this would delegate to itself.
-            protocolVersion = protocolVersion as Int?,
-            key = key as DidKey?,
-            joinerNonce = joinerNonce as ByteArray?,
+            protocolVersion = versions.newest,
+            key = key,
+            joinerNonce = joinerNonce,
+            oldestVersion = versions.oldest,
         )
 
         init {
@@ -166,6 +171,18 @@ public sealed interface AdmitMessage {
                 "the joiner nonce is ${joinerNonce?.size} bytes, not $JOINER_NONCE_SIZE"
             }
         }
+
+        /**
+         * The versions this joiner says it speaks, from [oldestVersion] to [protocolVersion], or `null`
+         * when it names only one of the two, or names them upside down. A host refuses such a Hello by
+         * name, so an upside-down one still decodes.
+         */
+        public val versions: VersionRange?
+            get() {
+                val oldest = oldestVersion ?: return null
+                val newest = protocolVersion ?: return null
+                return VersionRange.ofOrNull(oldest, newest)
+            }
 
         /** Compares [joinerNonce] by content: a decoded Hello equals the one that was encoded. */
         override fun equals(other: Any?): Boolean =
@@ -176,7 +193,8 @@ public sealed interface AdmitMessage {
                 targetRoom == other.targetRoom &&
                 protocolVersion == other.protocolVersion &&
                 key == other.key &&
-                joinerNonce.contentEquals(other.joinerNonce)
+                joinerNonce.contentEquals(other.joinerNonce) &&
+                oldestVersion == other.oldestVersion
 
         override fun hashCode(): Int {
             var result = displayName.hashCode()
@@ -186,6 +204,7 @@ public sealed interface AdmitMessage {
             result = 31 * result + (protocolVersion ?: 0)
             result = 31 * result + (key?.hashCode() ?: 0)
             result = 31 * result + joinerNonce.contentHashCode()
+            result = 31 * result + (oldestVersion ?: 0)
             return result
         }
 
@@ -195,7 +214,7 @@ public sealed interface AdmitMessage {
          */
         override fun toString(): String =
             "Hello(displayName=$displayName, sessionId=$sessionId, deviceId=$deviceId, " +
-                "targetRoom=${if (targetRoom == null) "null" else "<redacted>"}, protocolVersion=$protocolVersion, " +
+                "targetRoom=${if (targetRoom == null) "null" else "<redacted>"}, oldestVersion=$oldestVersion, protocolVersion=$protocolVersion, " +
                 "key=$key, joinerNonce=${joinerNonce?.contentToString()})"
 
         public companion object {

@@ -40,10 +40,10 @@ public interface RejectCode {
     }
 
     /**
-     * The joiner declared an admit-protocol version this host cannot speak — outside
-     * [ProtocolVersion.MIN_SUPPORTED]..[ProtocolVersion.MAX_SUPPORTED] (#1569). Terminal: retrying
-     * a version you don't support is futile; the peer must upgrade or downgrade its build. A joiner
-     * that sends *no* version (a peer predating the field) is refused with it too.
+     * The joiner and this host speak no admit-protocol version in common: the range its Hello states does
+     * not meet [ProtocolVersion.SUPPORTED] (#1569, #4572). Terminal: saying Hello again changes nothing;
+     * one of the two must change its build. A joiner that states no range, because its build sent one
+     * number or none, is refused with it too.
      */
     public object ProtocolMismatch : RejectCode {
         override val id: String = "protocol-mismatch"

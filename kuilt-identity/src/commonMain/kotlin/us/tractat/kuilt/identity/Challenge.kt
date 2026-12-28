@@ -12,25 +12,31 @@ package us.tractat.kuilt.identity
  * Its [wire] form is the signed bytes themselves — the layout below, then the 64-byte signature —
  * and two challenges are equal when their wire bytes are. The arrays it hands out are copies.
  *
- * [signV2] writes it, and [decode] reads it, as version 2:
+ * [signV3] writes it, and [decode] reads it, as version 3:
  *
  * ```
- * Layout tag "kuilt/challenge", version 2, eight fields in this order:
+ * Layout tag "kuilt/challenge", version 3, ten fields in this order:
  *   host key (33-byte compressed point) ‖ room id (UTF-8) ‖ host peer id (UTF-8) ‖
  *   joiner peer id (UTF-8) ‖ joiner nonce (16 bytes) ‖ host nonce (16 bytes) ‖
  *   host persona (the 32-byte hash its PersonaId names; empty when the host acts as its device) ‖
- *   target room (empty for none; else 0x01, then the UTF-8 of the room the Hello asked for)
+ *   target room (empty for none; else 0x01, then the UTF-8 of the room the Hello asked for) ‖
+ *   joiner versions ‖ host versions (each 8 bytes: the oldest, then the newest, as big-endian int32)
  * ```
  *
- * Version 1, the first six fields alone, signed no host persona and no target. Builds before
- * protocol 17 wrote it; this one neither writes nor reads it (personas Task 10.1), so a joiner can
- * no longer be drawn into answering a challenge that signs no target (ProVerif finding F4).
+ * Version 1 was the first six fields alone, and signed no host persona and no target (ProVerif finding
+ * F4). Version 2 was the first eight, and signed no versions (#4572). This build neither writes nor reads
+ * them, so a joiner cannot be drawn into answering a challenge that leaves one of those out.
  *
  * The [hostPersona] is signed, not carried beside the signature, so nobody on the path can swap it
  * for a persona of their own that also lists the host's key. The [targetRoom] echoes the room the
  * joiner's Hello asked for, once the host has checked it against its own room, so a joiner that
  * compares it with its own Hello learns whether the host saw the target it sent and serves that room:
  * the Hello is unsigned, and a target rewritten on the way would otherwise go unseen.
+ *
+ * The [joinerVersions] echo the range the joiner's Hello stated, as the host heard it, for the same reason.
+ * A joiner answers only a challenge that repeats its own, and its proof signs the [hostNonce] beside them,
+ * so each end knows what the other really speaks. The [hostVersions] turn nothing on: they tell the joiner
+ * what this host knows.
  *
  * [decode] reads the layout only; it does not check the signature. [isSignedByHost] does that, under
  * the [hostKey] the challenge itself names — which proves the challenge came from whoever holds that
@@ -56,6 +62,10 @@ public class Challenge internal constructor(
      * it named none or the host has no room to check it against.
      */
     public val targetRoom: String?,
+    /** The versions the joiner's Hello said it speaks, as the host heard them. */
+    public val joinerVersions: VersionRange,
+    /** The versions the host speaks. */
+    public val hostVersions: VersionRange,
     wire: ByteArray,
 ) {
     private val joinerNonceBytes = joinerNonce.copyOf()
@@ -68,10 +78,10 @@ public class Challenge internal constructor(
     }
 
     /**
-     * The layout's version: always `2`, the only one this build writes or reads. A constant rather
+     * The layout's version: always `3`, the only one this build writes or reads. A constant rather
      * than a constructor parameter, so no instance can claim another (personas Task 10.1).
      */
-    public val version: Int get() = VERSION_2
+    public val version: Int get() = VERSION_3
 
     /** The nonce the joiner sent in its Hello, echoed back: a copy. */
     public val joinerNonce: ByteArray get() = joinerNonceBytes.copyOf()
@@ -103,25 +113,29 @@ public class Challenge internal constructor(
     /** Says whether [targetRoom] is set, never what it is: it is the room key, on kuilt-nw the TLS bearer secret (#4122). */
     override fun toString(): String =
         "Challenge(version=$version, hostKey=${hostKey.value}, hostPersona=$hostPersona, roomId=$roomId, " +
-            "targetRoom=${if (targetRoom == null) "null" else "<redacted>"}, hostPeerId=$hostPeerId, joinerPeerId=$joinerPeerId)"
+            "targetRoom=${if (targetRoom == null) "null" else "<redacted>"}, hostPeerId=$hostPeerId, joinerPeerId=$joinerPeerId, " +
+            "joinerVersions=$joinerVersions, hostVersions=$hostVersions)"
 
     public companion object {
         /** The width of both nonces, in bytes. */
         public const val NONCE_SIZE: Int = 16
 
         private const val TAG = "kuilt/challenge"
-        private const val VERSION_2 = 2
-        private const val V2_FIELD_COUNT = 8
+        private const val VERSION_3 = 3
+        private const val V3_FIELD_COUNT = 10
         private const val HOST_NONCE_FIELD = 5
         private const val HOST_PERSONA_FIELD = 6
         private const val TARGET_ROOM_FIELD = 7
+        private const val JOINER_VERSIONS_FIELD = 8
+        private const val HOST_VERSIONS_FIELD = 9
 
         /**
-         * The version-2 challenge [host] signs for the joiner [joinerPeerId], answering the
+         * The version-3 challenge [host] signs for the joiner [joinerPeerId], answering the
          * [joinerNonce] it sent with a fresh [hostNonce], naming this room ([roomId]) and both ends by
          * their peer ids, plus the [hostPersona] the host acts as (`null` when it acts as its device)
          * and the [targetRoom] the joiner's Hello named, once the host has checked it against its own room (`null` when it named none, or
-         * the host has no room), both inside the signed bytes. The target comes from the
+         * the host has no room), and the [joinerVersions] that Hello stated beside the [hostVersions] this
+         * host speaks, all inside the signed bytes. The target comes from the
          * joiner's unsigned Hello, so it is taken as an [EchoedTarget], already checked: a host
          * refuses a Hello whose target [EchoedTarget.ofOrNull] refuses, and nothing about the target
          * can make this throw.
@@ -131,31 +145,38 @@ public class Challenge internal constructor(
          *   unpaired surrogate, which has no UTF-8 and would otherwise be signed as a replacement.
          * @throws IllegalStateException when [host] cannot sign here.
          */
-        public suspend fun signV2(
+        public suspend fun signV3(
             host: DeviceKey,
             hostPersona: PersonaId?,
             roomId: String,
             targetRoom: EchoedTarget?,
+            joinerVersions: VersionRange,
+            hostVersions: VersionRange,
             hostPeerId: String,
             joinerPeerId: String,
             joinerNonce: ByteArray,
             hostNonce: ByteArray,
         ): Challenge {
             val fields = commonFields(host, roomId, hostPeerId, joinerPeerId, joinerNonce, hostNonce) +
-                listOf(StatementCodec.optionalPersona(hostPersona), StatementCodec.optionalText(targetRoom?.value))
-            return signed(host, Layout.encode(TAG, VERSION_2, fields))
+                listOf(
+                    StatementCodec.optionalPersona(hostPersona),
+                    StatementCodec.optionalText(targetRoom?.value),
+                    StatementCodec.versions(joinerVersions),
+                    StatementCodec.versions(hostVersions),
+                )
+            return signed(host, Layout.encode(TAG, VERSION_3, fields))
         }
 
         /**
-         * The challenge [wire] holds, or `null` when [wire] is not a version-2 `kuilt/challenge`
-         * layout followed by 64 bytes: a version-1 challenge is `null` too. Checks the layout and every
+         * The challenge [wire] holds, or `null` when [wire] is not a version-3 `kuilt/challenge`
+         * layout followed by 64 bytes: a challenge of an earlier version is `null` too. Checks the layout and every
          * field's form — the key's syntax, well-formed UTF-8, both nonces [NONCE_SIZE] bytes, a host
-         * persona that is empty or one hash, and a target room that is empty or marked — but not the
-         * signature: that is [isSignedByHost]. Never throws.
+         * persona that is empty or one hash, a target room that is empty or marked, and two version ranges
+         * that are not upside down — but not the signature: that is [isSignedByHost]. Never throws.
          */
         public fun decode(wire: ByteArray): Challenge? {
             val (layout, _) = Layout.split(wire) ?: return null
-            val fields = Layout.decode(layout, TAG, VERSION_2, V2_FIELD_COUNT) ?: return null
+            val fields = Layout.decode(layout, TAG, VERSION_3, V3_FIELD_COUNT) ?: return null
             val (hostKey, roomId, hostPeerId, joinerPeerId, joinerNonce) = fields
             val hostNonce = fields[HOST_NONCE_FIELD]
             if (joinerNonce.size != NONCE_SIZE || hostNonce.size != NONCE_SIZE) return null
@@ -170,6 +191,8 @@ public class Challenge internal constructor(
                 hostNonce = hostNonce,
                 hostPersona = hostPersona,
                 targetRoom = targetRoom,
+                joinerVersions = StatementCodec.versionsOrNull(fields[JOINER_VERSIONS_FIELD]) ?: return null,
+                hostVersions = StatementCodec.versionsOrNull(fields[HOST_VERSIONS_FIELD]) ?: return null,
                 wire = wire,
             )
         }

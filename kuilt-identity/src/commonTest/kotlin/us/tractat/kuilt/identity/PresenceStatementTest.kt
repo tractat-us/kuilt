@@ -250,7 +250,7 @@ class PresenceStatementTest {
         val control = assertNotNull(PresenceStatement.decode(encode(fields) + author.sign(encode(fields)))).isSignedByAuthor(KeyScheme.P256)
         val nonce = countingBytes(0x20, 16)
         val proof = AdmissionProof.signV2(author, null, "room", GENERATOR_KEY, null, "h", "j", null, nonce)
-        val challenge = Challenge.signV2(author, null, "room", null, "h", "j", nonce, nonce)
+        val challenge = Challenge.signV3(author, null, "room", null, VersionRange(1, 1), VersionRange(1, 1), "h", "j", nonce, nonce)
         val proofSignature = assertNotNull(Layout.split(proof.wire)).second
         val lifted = assertNotNull(PresenceStatement.decode(encode(fields) + proofSignature)).isSignedByAuthor(KeyScheme.P256)
         val presence = signedHeartbeat(author)

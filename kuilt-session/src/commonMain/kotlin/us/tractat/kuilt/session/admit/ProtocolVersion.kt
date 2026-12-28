@@ -1,15 +1,18 @@
 package us.tractat.kuilt.session.admit
 
+import us.tractat.kuilt.identity.VersionRange
+
 /**
- * The admit-handshake protocol version this build speaks, and the range of versions it can admit.
+ * The admit-handshake protocol versions this build speaks.
  *
  * Two peers running incompatible kuilt builds otherwise complete the handshake and then fail
- * later, opaquely, on the first frame neither side can decode. A joiner declares its version in
- * [AdmitMessage.Hello.protocolVersion]; the host compares it against [MIN_SUPPORTED]..[MAX_SUPPORTED]
- * and rejects a mismatch at admit time with [RejectCode.ProtocolMismatch] (#1569).
+ * later, opaquely, on the first frame neither side can decode. So a joiner states the oldest and the
+ * newest version it speaks in its [AdmitMessage.Hello], and the host lets it in when that range meets
+ * its own ([SUPPORTED]). Otherwise it refuses it at admit time with [RejectCode.ProtocolMismatch]
+ * (#1569, #4572). Nobody picks a version from the two ranges, and none turns anything on: a range says
+ * what its holder understands.
  *
- * **The version is the single source of truth** — never a magic number scattered across call
- * sites. A joiner stamps [CURRENT]; the host gates on [isSupported].
+ * **Never a magic number scattered across call sites.** Both sides read [SUPPORTED].
  *
  * Each section below describes its version as it was when that version was [CURRENT]. A line there
  * saying an older joiner "is still admitted", or that something holds "until version 1 is dropped",
@@ -388,21 +391,15 @@ package us.tractat.kuilt.session.admit
  * defend that case — it is documented, not fixed.
  */
 public object ProtocolVersion {
-    /** The protocol version this build stamps into every [AdmitMessage.Hello] it sends. */
+    /** The newest version this build speaks. It goes up with each wire change. */
     public const val CURRENT: Int = 24
 
-    /** Oldest declared version this build will admit. */
+    /** The oldest version this build speaks. Raising it turns older builds away. */
     public const val MIN_SUPPORTED: Int = 22
 
-    /** Newest declared version this build will admit. */
-    public const val MAX_SUPPORTED: Int = 24
-
     /**
-     * Whether a joiner's declared [version] is one this host can admit.
-     *
-     * `null` — a peer predating the version field — is **refused**. See the class KDoc for why the
-     * pre-v2 permissive carve-out was closed rather than kept.
+     * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
+     * and a host lets a joiner in when the joiner's range meets it.
      */
-    public fun isSupported(version: Int?): Boolean =
-        version != null && version in MIN_SUPPORTED..MAX_SUPPORTED
+    public val SUPPORTED: VersionRange = VersionRange(MIN_SUPPORTED, CURRENT)
 }
