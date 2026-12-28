@@ -1,7 +1,10 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package us.tractat.kuilt.quilter
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.cbor.ByteString
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.VersionVector
 
@@ -10,29 +13,39 @@ import us.tractat.kuilt.crdt.VersionVector
  *
  * [Delta] carries a lattice fragment tagged with the sender's monotonic sequence
  * number. [Ack] tells the sender that the acker has absorbed all deltas through
- * [seq], enabling GC of the delta buffer. [FullState] ships the entire current
+ * its `seq`, enabling GC of the delta buffer. [FullState] ships the entire current
  * state — on first contact with a new peer, in reply to a [FullStateRequest], and in reply to a
  * [Resend] that the state answers in fewer bytes than the deltas would.
  * [StateReply] ships it too, in answer to a [FullState] that landed behind.
- * [RootDigest] is what the anti-entropy tick sends instead of the state: a hash of
- * it, answered with a [FullStateRequest] only when the recipient's own hash differs.
+ * [VectorDigest] is what the anti-entropy tick sends instead of the state: a hash of it, and what
+ * its sender has seen. A recipient whose own hash differs asks for what it lacks.
  *
- * @param S the [us.tractat.kuilt.crdt.Quilted] state type.
+ * **Two layers, read two ways.** The three kinds that carry a state hold it as a byte string: the
+ * state as the app's own `binaryFormat` wrote it. The message around it is always kuilt's own CBOR,
+ * and a field it does not know is skipped, so a later version can add an optional one. The state is
+ * read by the app's format, which refuses an unknown field unless the app says otherwise. A replica
+ * that skipped part of a state would merge something else than its peers did, and never agree with
+ * them again.
+ *
+ * **`needs`** is on those three kinds. It is the version of the state's *meaning* that a reader has
+ * to know, `0` for what every build with this field knows. A [Quilter] that knows less neither reads
+ * nor acks the state, and names the sender in [Quilter.peersAhead].
  */
 @Serializable
-public sealed class QuiltMessage<S> {
+public sealed class QuiltMessage {
 
     /**
      * A lattice delta broadcast by [sender], tagged with [sender]'s
-     * monotonic per-seam sequence number.
+     * monotonic per-seam sequence number. [delta] and [needs] are as [QuiltMessage] says.
      */
     @Serializable
     @SerialName("delta")
-    public class Delta<S>(
+    public class Delta(
         public val sender: ReplicaId,
         public val seq: Long,
-        public val delta: S,
-    ) : QuiltMessage<S>()
+        @ByteString public val delta: ByteArray,
+        public val needs: Int = 0,
+    ) : QuiltMessage()
 
     /**
      * Acknowledgement: [acker] has absorbed all deltas from [sender] through
@@ -40,15 +53,16 @@ public sealed class QuiltMessage<S> {
      */
     @Serializable
     @SerialName("ack")
-    public class Ack<S>(
+    public class Ack(
         public val acker: ReplicaId,
         public val sender: ReplicaId,
         public val seq: Long,
-    ) : QuiltMessage<S>()
+    ) : QuiltMessage()
 
     /**
      * The complete current state — sent once on first contact with a peer that
      * has never been seen before. The recipient absorbs it with [us.tractat.kuilt.crdt.Quilted.piece].
+     * [state] and [needs] are as [QuiltMessage] says.
      *
      * [upThrough] is [sender]'s own-delta high-water: the snapshot already reflects every
      * delta [sender] has minted with `seq <= upThrough` (`0` when it has minted none).
@@ -59,53 +73,55 @@ public sealed class QuiltMessage<S> {
      */
     @Serializable
     @SerialName("fullState")
-    public class FullState<S>(
+    public class FullState(
         public val sender: ReplicaId,
-        public val state: S,
+        @ByteString public val state: ByteArray,
         public val upThrough: Long = 0L,
-    ) : QuiltMessage<S>()
+        public val needs: Int = 0,
+    ) : QuiltMessage()
 
     /**
      * [sender]'s whole state, sent because a [FullState] from the recipient landed behind it
      * (#3629): [sender] already held everything that state carried, so it pushes its own back. The
      * recipient absorbs it exactly as it absorbs a [FullState] — merge, then resync its receive
      * cursor to [upThrough] — with one difference: when this state lands strictly behind the
-     * recipient's in turn, the recipient answers with its digests, never with another whole state.
+     * recipient's in turn, the recipient answers with its digest, never with another whole state.
      * That is what stops two lagged peers that both write bouncing whole states at each other, each
      * answer landing behind the other's newest write.
      *
-     * A new variant rather than a field on [FullState]: under `encodeDefaults = true` every
-     * [FullState] would carry the field, and a build that predates it rejects an unknown key, so
-     * it would drop every whole state it is sent. That build drops this variant whole instead,
-     * which is why a [Quilter] sends one only to a peer that has sent it a [VectorDigest], and
-     * a plain [FullState] to any other.
+     * [state] and [needs] are as [QuiltMessage] says.
      */
     @Serializable
     @SerialName("stateReply")
-    public class StateReply<S>(
+    public class StateReply(
         public val sender: ReplicaId,
-        public val state: S,
+        @ByteString public val state: ByteArray,
         public val upThrough: Long,
-    ) : QuiltMessage<S>()
+        public val needs: Int = 0,
+    ) : QuiltMessage()
 
     /**
-     * A hash of [sender]'s whole state, sent on the anti-entropy tick in place of the state
-     * itself (#1955). The recipient compares it with its own root and replies with a
-     * [FullStateRequest] only if they differ, so a converged round costs one small frame
-     * instead of the entire CRDT.
+     * The anti-entropy digest, sent on the tick in place of the state itself (#1955, #3622): a hash
+     * of [sender]'s whole state, plus what [sender] has [seen] of every replica's deltas. The
+     * recipient compares [root] with its own, so a converged round costs one small frame instead of
+     * the entire CRDT. On a mismatch [seen] tells a digest that is merely **stale** or **behind**
+     * from one that shows something the recipient is missing.
      *
-     * [upThrough] carries the same own-delta high-water as [FullState.upThrough], and for the
-     * same reason: an anti-entropy round must resync the recipient's receive cursor whether or
-     * not it ships state. Omitting it here would reintroduce the #1266 livelock for a peer
-     * whose state matches while its delta cursor lags.
+     * [root] is the hash of the state's own bytes, the ones a [FullState] carries, and of nothing
+     * around them.
      *
-     * [upThrough] deliberately has **no default**: omitting it must be a compile error, not a
-     * silent `0L` that disables the resync. ([FullState.upThrough] carries a default only because
-     * it predates its callers.)
+     * [seen] is in the Quilter's own delta-sequence space, not the CRDT's dots, so it is populated
+     * for a dot-less state too. Its [sender] component is the sender's own high-water, as in
+     * [FullState.upThrough]; every other component is the highest contiguous seq the
+     * sender has received from that replica. On a root match the recipient raises its receive
+     * cursors to [seen] and acks the sender's component, because an anti-entropy round must resync
+     * the recipient's cursor whether or not it ships state (#1266). On a mismatch it asks for nothing when
+     * [seen] is at or below its own vector everywhere, for the missing range by [Resend] when the
+     * sender's own component is ahead, and for the whole state otherwise.
      *
      * [root] is advisory, and a collision costs more than a missed heal: the recipient takes the
-     * **match** branch, so it also fast-forwards its receive cursor to [upThrough], acks it, and
-     * drops buffered inbound deltas at or below it — the exact harm the mismatch branch refuses to
+     * **match** branch, so it also fast-forwards its receive cursors to [seen], acks the sender's, and
+     * drops buffered inbound deltas at or below them — the exact harm the mismatch branch refuses to
      * risk, inflicted here on a false match. It stays recoverable: the next state mutation on
      * either side changes both roots, and any [FullState] — from a third peer, the first-contact
      * path, or a later round whose roots then differ — re-merges the state and re-resyncs the
@@ -118,54 +134,27 @@ public sealed class QuiltMessage<S> {
      * "until something changes", not "one round".
      */
     @Serializable
-    @SerialName("rootDigest")
-    public class RootDigest<S>(
-        public val sender: ReplicaId,
-        public val root: Long,
-        public val upThrough: Long,
-    ) : QuiltMessage<S>()
-
-    /**
-     * The anti-entropy digest a current [us.tractat.kuilt.quilter.Quilter] sends (#3622): the
-     * [root] a [RootDigest] carries, plus what [sender] has [seen] of every replica's deltas, so the
-     * recipient can tell a digest that is merely **stale** or **behind** from one that shows
-     * something it is missing.
-     *
-     * [seen] is in the Quilter's own delta-sequence space, not the CRDT's dots, so it is populated
-     * for a dot-less state too. Its [sender] component is the sender's own high-water (the
-     * `upThrough` of a [RootDigest]); every other component is the highest contiguous seq the
-     * sender has received from that replica. On a root match the recipient raises its receive
-     * cursors to [seen] and acks the sender's component. On a mismatch it asks for nothing when
-     * [seen] is at or below its own vector everywhere, for the missing range by [Resend] when the
-     * sender's own component is ahead, and for the whole state otherwise.
-     *
-     * A new variant rather than a field on [RootDigest]: a build that predates it rejects an
-     * unknown key, so the field would make every digest unreadable to it. That build drops this
-     * variant whole instead, which is why the sender keeps sending [RootDigest] to a peer until the
-     * peer has sent it one of these.
-     */
-    @Serializable
     @SerialName("vectorDigest")
-    public class VectorDigest<S>(
+    public class VectorDigest(
         public val sender: ReplicaId,
         public val root: Long,
         public val seen: VersionVector,
-    ) : QuiltMessage<S>()
+    ) : QuiltMessage()
 
     /**
-     * Sent by [requester] when a [RootDigest] from [sender] disagreed with its own root: please
-     * ship the state. The recipient answers with a [FullState].
+     * Sent by [requester] when a [VectorDigest] from [sender] disagreed with its own root and showed
+     * something no [Resend] can bring: please ship the state. The recipient answers with a [FullState].
      *
-     * Honored only when the recipient has sent [requester] a [RootDigest] since the last request
+     * Honored only when the recipient has sent [requester] a digest since the last request
      * it honored, which caps delivery at one full state per peer per anti-entropy interval —
      * exactly the pre-#1955 ceiling — and makes an unsolicited request a no-op.
      */
     @Serializable
     @SerialName("fullStateRequest")
-    public class FullStateRequest<S>(
+    public class FullStateRequest(
         public val requester: ReplicaId,
         public val sender: ReplicaId,
-    ) : QuiltMessage<S>()
+    ) : QuiltMessage()
 
     /**
      * Gap retransmission request: [requester] has detected that it is missing
@@ -176,17 +165,17 @@ public sealed class QuiltMessage<S> {
      */
     @Serializable
     @SerialName("resend")
-    public class Resend<S>(
+    public class Resend(
         public val requester: ReplicaId,
         public val sender: ReplicaId,
         public val fromSeq: Long,
         public val toSeq: Long,
-    ) : QuiltMessage<S>()
+    ) : QuiltMessage()
 
     /**
      * A delivered-version-vector gossip from [sender] — [sender]'s whole-room
      * contiguous **delivered** [VersionVector] (`author → highest gap-free seq it has
-     * applied), the per-replica row of the matrix clock that decides causal stability
+     * applied`), the per-replica row of the matrix clock that decides causal stability
      * for RGA GC (ADR-003 addendum v3, #262).
      *
      * Kept **separate from [Ack]** deliberately: [Ack] is per-author progress on
@@ -196,8 +185,8 @@ public sealed class QuiltMessage<S> {
      */
     @Serializable
     @SerialName("delivered")
-    public class Delivered<S>(
+    public class Delivered(
         public val sender: ReplicaId,
         public val vector: VersionVector,
-    ) : QuiltMessage<S>()
+    ) : QuiltMessage()
 }
