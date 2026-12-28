@@ -354,3 +354,69 @@ restartLateThirdOne NoSplit holds
 # D with Prompt off: the second frame may come at any time after the open, as when a host is slow to admit.
 tellLateSlowOne NoDeadKept holds
 tellLateSlowOne NoSplit holds
+
+# ---- #4572, step 5: one queue and one writer for the peer, the new cut, and Open waited for. ByeLast: nothing follows
+# a goodbye on a link. NoOldFrames: a frame from before a let the peer go is never sent on after it.
+peerTwo NoReorder holds
+peerTwo NoDup holds
+peerTwo NothingLost holds
+peerTwo ByeLast holds
+peerTwo NoOldFrames holds
+peerTwo Agree holds
+peerTwo DrainsEnd holds
+peerTwo Accounted holds
+# The losses it admits are reached. byeClose is not: a link closes only when all that a wrote on it is reported.
+peerTwo lost:lastLink VIOLATED
+peerTwo lost:lastPiece VIOLATED
+peerTwo lost:linkDied VIOLATED
+peerTwo lost:refused VIOLATED
+peerTwo lost:window VIOLATED
+peerTwo lost:byeClose holds
+# Three links: minutes each.
+peer NoReorder holds
+peer NoDup holds
+peer NothingLost holds
+# The rigs, each with one rule broken. If one of these holds, the row above it proves nothing.
+peerLinkQueueTwo NothingLost VIOLATED
+peerNoResendTwo NothingLost VIOLATED
+peerResendLastTwo NoDup VIOLATED
+peerNoWaitTwo NoReorder VIOLATED
+peerOldFramesTwo NoOldFrames VIOLATED
+peerEarlyByeTwo ByeLast VIOLATED
+peerEarlyByeTwo NoReorder VIOLATED
+peerEarlyByeTwo NothingLost VIOLATED
+peerSplitChoiceTwo ByeLast VIOLATED
+peerSplitChoiceTwo NoReorder VIOLATED
+peerSplitChoiceTwo NothingLost VIOLATED
+peerCutAtSwapTwo NothingLost VIOLATED
+peerCloseNowTwo NothingLost VIOLATED
+peerCloseNowTwo lost:byeClose VIOLATED
+peerDrainsFree NoReorder VIOLATED
+# The late frames. Known: an Open read late, and what had arrived on a replaced link that was then cut.
+peerLateTwo NoReorder VIOLATED
+peerLateTwo NoDup holds
+peerLateTwo NothingLost holds
+peerLeftCutTwo NoReorder VIOLATED
+peerLeftCutTwo NoDup holds
+peerLeftCutTwo NothingLost holds
+# NEW, and open: what had arrived on a live link that was then lost comes after the frames of the next link.
+peerLeftLiveTwo NoReorder VIOLATED
+peerLeftLiveTwo NoDup holds
+peerLeftLiveTwo NothingLost holds
+# A link that only one end knows is dead, and redials without limit, as in the silent rows. The count is in Open.
+peerDeadOne Rejoin holds
+peerDeadOne NoDeadKept holds
+peerDeadOne NoSplit holds
+peerDeadOne DrainsEnd holds
+peerDeadOne Accounted holds
+peerDeadTwo NoReorder holds
+peerDeadTwo NoDup holds
+peerDeadTwo NothingLost holds
+peerDeadTwo ByeLast holds
+# Its rigs: the nonce alone, and a first link taken before its Open is read.
+peerDeadNonceOne Rejoin VIOLATED
+peerDeadNonceOne NoDeadKept VIOLATED
+peerDeadFirstOne Rejoin VIOLATED
+# A restart, with the echo in Open. One round, as before.
+peerRestartOne NoRound VIOLATED
+peerRestartOne OneRound holds
