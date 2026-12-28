@@ -304,6 +304,8 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
 - **Let `Quilter` grow by new kinds of message only, with no change to its bytes.** It has worked so far. But a delta goes to everybody at once, so one
   old member would make every sender send each delta twice.
 - **Skip unknown fields in the state too.** See *Why the state stays strict*.
+- **The formats of `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` in the floor too.** They are strict formats of their own, and
+  @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
 - **A spare field in `LogEntry` for entries that only Raft reads.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore
   does not need the log. If one is ever needed, a node can say in an optional field that it knows it, and the leader can wait until all have.
 
@@ -322,6 +324,4 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
 
 ## Open
 
-- **Which other formats does the floor cover?** `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` send strict formats of their own.
-  Nobody has read them for this. The proposal is to leave them out, and to say so in `usage.md`.
 - **What should a second collector of a raw seam do?** That is wider than sessions: #2741 and #3096.
