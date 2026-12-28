@@ -17,6 +17,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+@OptIn(HelloWireForm::class) // the codec carries whatever it is given, a Hello no host admits included
 class AdmitMessageTest {
     @Test
     fun `encode and decode round-trips Hello`() {

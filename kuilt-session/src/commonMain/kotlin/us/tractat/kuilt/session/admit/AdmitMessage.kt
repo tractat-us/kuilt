@@ -76,6 +76,10 @@ public sealed interface AdmitMessage {
     /**
      * Sent by a joiner to the host immediately after transport connection.
      *
+     * **To build one to send, pass a [key] and a [joinerNonce] and leave [protocolVersion] out**: that
+     * constructor stamps [ProtocolVersion.CURRENT]. The other one, behind [HelloWireForm], is the wire
+     * form the decoder fills in, where anything left out is `null` and gets the Hello refused (#2117).
+     *
      * [displayName] — human-readable display name.
      * [sessionId] — joiner-minted session identifier (UUID-style).
      * [deviceId] — the app's own id for this device, optional. The joiner's device key signs it into
@@ -98,7 +102,9 @@ public sealed interface AdmitMessage {
      *   exactly like [targetRoom]: nullable + defaulted, so a peer that predates the field decodes
      *   as `null` (kotlinx omits the defaulted null, so a version-less `Hello` is byte-identical to
      *   the pre-#1569 wire form). Since v2 the host refuses that `null` with
-     *   [RejectCode.ProtocolMismatch] rather than admitting it as legacy ([ProtocolVersion]).
+     *   [RejectCode.ProtocolMismatch] rather than admitting it as legacy ([ProtocolVersion]). So the
+     *   decoder's default must stay `null`: defaulted to the current version, a legacy frame would
+     *   decode as current and be let past the gate.
      * [key] — the joiner's device key, from its [us.tractat.kuilt.identity.DeviceKeyStore] (v3, #3210).
      *   The joiner proves it holds the key by answering the host's [Challenge] with a [Proof] (v4, #3211).
      * [joinerNonce] — [JOINER_NONCE_SIZE] fresh random bytes, drawn for every Hello (v3, #3210). The
@@ -115,7 +121,9 @@ public sealed interface AdmitMessage {
      */
     @Serializable
     @SerialName("hello")
-    public data class Hello(
+    public data class Hello
+    @HelloWireForm
+    constructor(
         val displayName: String,
         val sessionId: String,
         val deviceId: String? = null,
@@ -124,6 +132,35 @@ public sealed interface AdmitMessage {
         val key: DidKey? = null,
         val joinerNonce: ByteArray? = null,
     ) : AdmitMessage {
+        /**
+         * A Hello to send: it carries everything a host requires of one, and declares the version this
+         * build speaks unless told another (#2117).
+         *
+         * Kotlin picks this constructor over the wire form whenever [key], [joinerNonce] and any
+         * [protocolVersion] passed are non-null by type. Leaving one out, or passing a nullable, selects
+         * the wire form, which does not compile without [HelloWireForm]. Pass the arguments by name: the
+         * two constructors order them differently.
+         */
+        @OptIn(HelloWireForm::class)
+        public constructor(
+            displayName: String,
+            sessionId: String,
+            key: DidKey,
+            joinerNonce: ByteArray,
+            deviceId: String? = null,
+            targetRoom: String? = null,
+            protocolVersion: Int = ProtocolVersion.CURRENT,
+        ) : this(
+            displayName = displayName,
+            sessionId = sessionId,
+            deviceId = deviceId,
+            targetRoom = targetRoom,
+            // The nullable types select the wire form. Without them this would delegate to itself.
+            protocolVersion = protocolVersion as Int?,
+            key = key as DidKey?,
+            joinerNonce = joinerNonce as ByteArray?,
+        )
+
         init {
             require(joinerNonce == null || joinerNonce.size == JOINER_NONCE_SIZE) {
                 "the joiner nonce is ${joinerNonce?.size} bytes, not $JOINER_NONCE_SIZE"

@@ -27,7 +27,7 @@ class PendingChallengesTest {
     private val carol = PeerId("carol")
 
     private fun hello(name: String) = KeyedHello(
-        Hello(displayName = name, sessionId = "session-$name"),
+        Hello(displayName = name, sessionId = "session-$name", key = TEST_KEY_A, joinerNonce = ByteArray(Hello.JOINER_NONCE_SIZE)),
         TEST_KEY_A,
         ByteArray(Hello.JOINER_NONCE_SIZE),
     )

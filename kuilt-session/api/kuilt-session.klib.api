@@ -6,6 +6,10 @@
 // - Show declarations: true
 
 // Library unique name: <us.tractat.kuilt:kuilt-session>
+open annotation class us.tractat.kuilt.session.admit/HelloWireForm : kotlin/Annotation { // us.tractat.kuilt.session.admit/HelloWireForm|null[0]
+    constructor <init>() // us.tractat.kuilt.session.admit/HelloWireForm.<init>|<init>(){}[0]
+}
+
 open annotation class us.tractat.kuilt.session/SessionInternalApi : kotlin/Annotation { // us.tractat.kuilt.session/SessionInternalApi|null[0]
     constructor <init>() // us.tractat.kuilt.session/SessionInternalApi.<init>|<init>(){}[0]
 }
@@ -354,6 +358,7 @@ sealed interface us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kui
 
     final class Hello : us.tractat.kuilt.session.admit/AdmitMessage { // us.tractat.kuilt.session.admit/AdmitMessage.Hello|null[0]
         constructor <init>(kotlin/String, kotlin/String, kotlin/String? = ..., kotlin/String? = ..., kotlin/Int? = ..., us.tractat.kuilt.identity/DidKey? = ..., kotlin/ByteArray? = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Hello.<init>|<init>(kotlin.String;kotlin.String;kotlin.String?;kotlin.String?;kotlin.Int?;us.tractat.kuilt.identity.DidKey?;kotlin.ByteArray?){}[0]
+        constructor <init>(kotlin/String, kotlin/String, us.tractat.kuilt.identity/DidKey, kotlin/ByteArray, kotlin/String? = ..., kotlin/String? = ..., kotlin/Int = ...) // us.tractat.kuilt.session.admit/AdmitMessage.Hello.<init>|<init>(kotlin.String;kotlin.String;us.tractat.kuilt.identity.DidKey;kotlin.ByteArray;kotlin.String?;kotlin.String?;kotlin.Int){}[0]
 
         final val deviceId // us.tractat.kuilt.session.admit/AdmitMessage.Hello.deviceId|{}deviceId[0]
             final fun <get-deviceId>(): kotlin/String? // us.tractat.kuilt.session.admit/AdmitMessage.Hello.deviceId.<get-deviceId>|<get-deviceId>(){}[0]

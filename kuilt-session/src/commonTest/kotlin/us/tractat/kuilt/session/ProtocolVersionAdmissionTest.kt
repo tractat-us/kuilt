@@ -18,6 +18,7 @@ import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
+import us.tractat.kuilt.session.admit.HelloWireForm
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.RejectCode
@@ -50,6 +51,7 @@ class ProtocolVersionAdmissionTest {
      * is **not** admitted — the host roster stays empty and the joiner observes a loud
      * [AdmitMessage.Reject] carrying [RejectCode.ProtocolMismatch], never a silent drop.
      */
+    @OptIn(HelloWireForm::class)
     @Test
     fun `joiner on an unsupported protocol version is rejected with ProtocolMismatch`() =
         runTest {
@@ -95,6 +97,7 @@ class ProtocolVersionAdmissionTest {
      * This test previously pinned the opposite ("a version-less hello must admit"). It is inverted
      * rather than deleted so the policy flip stays visible and cannot silently flip back.
      */
+    @OptIn(HelloWireForm::class)
     @Test
     fun `version-less joiner is refused since protocol version 2`() =
         runTest {
