@@ -154,6 +154,9 @@ public class KtorRoomHost internal constructor(
      * key store, is logged and rethrown: every room this host still serves is left, and [start] throws it to the caller,
      * who decides whether to start another host or surface the error.
      *
+     * An [Exception] from [onRoom] is logged, that room is left, and the host goes on. An [Error], such as running out of
+     * memory, ends the host as its own failure does.
+     *
      * [CancellationException] (structured-concurrency cancellation) propagates
      * unchanged, as required.
      *
@@ -182,11 +185,12 @@ public class KtorRoomHost internal constructor(
         } catch (e: CancellationException) {
             // Load-bearing, unlike the same arm in [us.tractat.kuilt.session.LoomRoomHost]
             // (which had no swallowing arm and so removed it as a no-op). Here the
-            // `catch (Throwable)` below WOULD swallow it — CancellationException is an
+            // `catch (Exception)` below WOULD swallow it — CancellationException is an
             // IllegalStateException on the JVM — turning a structured-concurrency cancel
             // into a logged warning. This arm is the only thing keeping that from happening.
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            // Not an Error, which ends the host: see [start].
             log.warn(e) { "ws.room.onRoom failure: ${e.message}" }
         } finally {
             leaveShielded(room)
