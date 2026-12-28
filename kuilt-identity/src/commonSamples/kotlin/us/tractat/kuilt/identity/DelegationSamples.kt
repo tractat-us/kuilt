@@ -36,6 +36,24 @@ internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, r
 }
 
 /** @suppress — sample only */
+internal suspend fun sampleAutoMode(
+    personas: PersonaStore,
+    me: StoredPersona,
+    request: DelegationRequest,
+    autoModeIsOn: Boolean,
+    until: Long,
+    startedHere: LocalAttestation,
+    askThePerson: DelegationApprover,
+): DelegationOutcome {
+    // Off unless the person turned it on, on this device. On, any program startedHere calls local acts for
+    // them up to the ceiling with nobody asked: so little, and only until a set moment.
+    val ceiling = DelegationAnswer(setOf(DelegatedScope("board:read")), until)
+    val approver = if (autoModeIsOn) AutoMode(startedHere, ceiling, otherwise = askThePerson) else askThePerson
+    // More than the ceiling, from elsewhere, or for an agent a server holds (HostHeldOrigin): the person is asked.
+    return personas.delegate(me.key, request, approver = approver)
+}
+
+/** @suppress — sample only */
 internal suspend fun sampleDelegationTrust(
     personas: PersonaCache,
     delegationWire: ByteArray,
