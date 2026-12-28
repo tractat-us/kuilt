@@ -9,6 +9,7 @@ import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -226,6 +227,63 @@ class RoomConformanceGapDeclarationTest {
     @Test
     fun aDeclaredAnonymousRoomsGapSkipsUnderASupportedPersonaRig() {
         anonymousRoomsUnsupported(tracked).anonymousRoomsAreUnlinkableByCoPlayers()
+    }
+
+    // ── The payload-limit rows (#4630) ──
+
+    /** A suite that answers [RoomConformanceSuite.newPayloadLimitHarness] with [fixture], or leaves it alone when that is `null`. */
+    private fun payloadLimits(fixture: ((TestScope) -> PayloadLimitFixture)?): RoomConformanceSuite =
+        object : RoomConformanceSuite() {
+            override fun newReturnHarness(scope: TestScope): ReturnFixture = ReturnFixture.Unsupported(tracked)
+
+            override suspend fun newPersonaHarness(scope: TestScope): PersonaFixture = PersonaFixture.Unsupported(tracked)
+
+            override fun newPayloadLimitHarness(scope: TestScope): PayloadLimitFixture =
+                fixture?.invoke(scope) ?: super.newPayloadLimitHarness(scope)
+        }
+
+    /** The hook has a default, so a harness may never have heard of it. Its rows then fail, and name the hook. */
+    @Test
+    fun aHarnessThatSaysNothingAboutPayloadLimitsFailsBothRows() {
+        val suite = payloadLimits(fixture = null)
+        val failures = listOf(
+            assertFailsWith<AssertionError> { suite.aPayloadFillingTheBudgetArrivesDirectly() },
+            assertFailsWith<AssertionError> { suite.aPayloadFillingTheBudgetArrivesThroughARelay() },
+        )
+        failures.forEach { failure ->
+            assertTrue("newPayloadLimitHarness" in failure.message.orEmpty(), "expected the message to name the hook, got: ${failure.message}")
+        }
+    }
+
+    @Test
+    fun aDeclaredPayloadLimitGapSkipsBothRows() {
+        val suite = payloadLimits { PayloadLimitFixture.Unsupported(tracked) }
+        suite.aPayloadFillingTheBudgetArrivesDirectly()
+        suite.aPayloadFillingTheBudgetArrivesThroughARelay()
+    }
+
+    /** A harness that limits its frames and has no star: the direct row runs, and the relayed one is gated on its own declaration. */
+    private fun withoutAStar(trackingUrl: String, onDirect: () -> Unit = {}): RoomConformanceSuite = payloadLimits { scope ->
+        val rig = ReferencePayloadLimitRig(scope)
+        PayloadLimitFixture.Supported(PayloadLimitHarness({ rig.direct().also { onDirect() } }, RelayedRoute.Unsupported(trackingUrl)))
+    }
+
+    @Test
+    fun blankTrackingUrlFailsTheRelayedRowUnderASupportedLimit() {
+        val failure = assertFailsWith<AssertionError> { withoutAStar("").aPayloadFillingTheBudgetArrivesThroughARelay() }
+        assertTrue(
+            "RelayedRoute.Unsupported was declared with a blank trackingUrl" in failure.message.orEmpty(),
+            "expected the blank declaration to be what failed, got: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun aDeclaredStarGapSkipsOnlyTheRelayedRow() {
+        var directRuns = 0
+        val suite = withoutAStar(tracked, onDirect = { directRuns++ })
+        suite.aPayloadFillingTheBudgetArrivesDirectly()
+        suite.aPayloadFillingTheBudgetArrivesThroughARelay()
+        assertEquals(1, directRuns, "the direct row still ran")
     }
 
     // ── A declared gap skips cleanly — the survivability half ──
