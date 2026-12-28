@@ -27,13 +27,13 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.HelloUnexpectedPeerException
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
-import us.tractat.kuilt.session.AdmissionFailure
 import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.PrincipalAttested
@@ -52,6 +52,7 @@ import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -218,9 +219,8 @@ class KtorRoomHostTest {
         }
 
     /**
-     * The control for the test above: a client told the host's `serverPeerId` signs that id into its
-     * proof, and a host presenting its persona's derived id refuses it, so the advertisement must
-     * carry [KtorRoomHost.advertisedPeerId].
+     * The control for the test above: a client told the host's `serverPeerId` refuses a host that greets it by
+     * its persona's derived id, so the advertisement must carry [KtorRoomHost.advertisedPeerId].
      */
     @OptIn(us.tractat.kuilt.identity.IdentityInternalApi::class)
     @Test
@@ -244,19 +244,16 @@ class KtorRoomHostTest {
             val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             closingAll(clientScope) { coroutineScope {
                 val hostJob = launch { host.start { awaitCancellation() } }
-                val joined = withTimeout(10_000) {
-                    SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
-                        .join(advertisement)
+                val refused = assertFailsWith<HelloUnexpectedPeerException> {
+                    withTimeout(10_000) {
+                        SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
+                            .join(advertisement)
+                    }
                 }
-                val outcome = admissionOutcome(joined)
                 assertAll(
-                    { assertNotEquals(serverPeerId, host.advertisedPeerId(persona), "rig: the persona host does not present serverPeerId") },
-                    {
-                        val refused = assertIs<AdmissionFailure.Rejected>(outcome, "the client is refused, not admitted or left waiting")
-                        assertTrue("WrongHostPeer" in refused.message, "for the host's peer id, got ${refused.message}")
-                    },
+                    { assertEquals(serverPeerId, refused.expected, "the id it was told") },
+                    { assertEquals(host.advertisedPeerId(persona), refused.received, "the id the host presents") },
                 )
-                joined.leave()
                 clientScope.cancel()
                 hostJob.cancel()
             } }

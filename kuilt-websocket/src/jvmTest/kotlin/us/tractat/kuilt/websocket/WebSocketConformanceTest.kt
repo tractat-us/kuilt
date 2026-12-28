@@ -9,22 +9,32 @@ import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real Netty server and a real client, whose sockets need real threads
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
+import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
+import us.tractat.kuilt.core.CoreInternalApi
+import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.DerivedIdScope
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.Paced
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.seconds
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
 /**
@@ -43,11 +53,14 @@ import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
  * [@AfterTest][AfterTest] closes any open seams with [CloseReason.Normal] before
  * stopping the server, so the receive loop sees a graceful close rather than an
  * abrupt EOF — preventing uncaught coroutine exceptions from leaking across tests.
+ *
+ * It runs with [Paced] at both ends, and at each end alone, as `TcpConformanceTest` does.
  */
-open class WebSocketConformanceTest : SeamConformanceSuite() {
-
-    /** A property rather than a constructor parameter: JUnit wants one constructor, with no arguments. */
-    protected open val clientEngine: HttpClientEngineFactory<*> get() = OkHttp
+abstract class WebSocketConformance(
+    private val clientEngine: HttpClientEngineFactory<*>,
+    private val hostSettings: LinkSettings,
+    private val joinerSettings: LinkSettings,
+) : SeamConformanceSuite() {
 
     /** The current rig does not inject malformed announcements; these obligations remain unproven (#2561). */
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration =
@@ -94,7 +107,16 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
             // `wovenSeamCapabilityIsHonest` reads the **host** seam — which is this server loom's —
             // so wiring only the client leaves the awaited transition unreachable and the test
             // hangs to the wall-clock backstop instead of failing (measured: 60 s, no assertion).
-            serverLoom = KtorServerLoom(this, serverPath, connectivity = connectivity)
+            serverLoom = KtorServerLoom(
+                application = this,
+                path = serverPath,
+                selfPeerId = PeerId("ws-host"),
+                dispatcher = Dispatchers.IO,
+                pingPeriod = KtorServerLoom.DEFAULT_PING_PERIOD,
+                principalExtractor = { null },
+                connectivity = connectivity,
+                linkSettings = hostSettings,
+            )
             forensics.routeInstalled()
         }
         server.start(wait = false)
@@ -135,19 +157,52 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
      */
     private val connectivity = FakeConnectivityObserver(NetworkReachability.Reachable)
 
-    override fun newLoomPair(): Pair<Loom, Loom> =
-        serverLoom to ForensicLoom(KtorClientLoom(httpClient, connectivity = connectivity), forensics) { rendezvous ->
+    override fun newLoomPair(): Pair<Loom, Loom> {
+        val clientLoom = KtorClientLoom(
+            httpClient = httpClient,
+            dispatcher = Dispatchers.Default,
+            selfPeerId = PeerId("ws-joiner"),
+            weft = { WebSocketDialContext() },
+            connectivity = connectivity,
+            policy = DeliveryPolicy.Reliable,
+            derivedIds = DerivedIdScope.PerRoom,
+            linkSettings = joinerSettings,
+        )
+        val joiner = ForensicLoom(clientLoom, forensics) { rendezvous ->
             (rendezvous as? Rendezvous.Existing)?.tag?.let { (it as? WebSocketAdvertisement)?.url } ?: "$rendezvous"
         }
+        return saying(serverLoom, hostSettings) to saying(joiner, joinerSettings)
+    }
+
+    private fun saying(loom: Loom, settings: LinkSettings): Loom = if (settings === PLAIN) PlainLoom(loom) else loom
+
+    /** Says what an end does whose features are switched off. */
+    private class PlainLoom(private val loom: Loom) : Loom by loom {
+        override fun capability(): TransportCapability =
+            loom.capability().copy(features = LinkFeatures.none("switched off"))
+    }
+
+    override fun pacedRig(): PacedRig = PacedRig(STALL_BOUND, Dispatchers.IO)
+
+    /** A link paced at both ends publishes what one piece list may carry. No other WebSocket link knows a limit. */
+    override fun payloadBudgetGap(): String? =
+        if (hostSettings === PLAIN || joinerSettings === PLAIN) CapabilityGaps.PAYLOAD_BUDGET else null
 
     /** The rig's port is its own: a loopback thief cannot bind it while the rig holds it (#3754). */
     @Test
     fun aLoopbackListenerCannotTakeTheRigPort() = assertLoopbackThiefRefused(port)
 
-    override fun flushFixture(): FlushFixture = FlushFixture.JoinerUnsupported(
-        "OkHttp's session ignores what WebSocket.send returns, so a frame past its 16 MiB queue is dropped " +
-            "with no error. The host's burst still runs; CioClientWebSocketConformanceTest is the other end.",
-    )
+    override fun flushFixture(): FlushFixture = when (clientEngine) {
+        OkHttp -> FlushFixture.JoinerUnsupported(
+            "OkHttp's session ignores what WebSocket.send returns, so a frame past its 16 MiB queue is dropped " +
+                "with no error. The host's burst still runs; CioClientWebSocketConformanceTest is the other end.",
+        )
+        else -> FlushFixture.CannotHold(
+            "a real Netty server and a real CIO client leave no test-side hook between the seam and the socket. " +
+                "The burst is what runs here, over the real close; IdentifiedConformanceTest holds a send on the " +
+                "same LinkSeam.",
+        )
+    }
 
     override fun joinTag(): Tag = advertisement(serverLoom.selfPeerId)
 
@@ -194,41 +249,31 @@ open class WebSocketConformanceTest : SeamConformanceSuite() {
     /** Proven: this harness cuts the transport and stops the server, so no gap. */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /**
-     * #2591/#2605: the joiner's roster is filled before a byte moves, so the joiner arm cannot fail
-     * here — and #2605 triaged whether a real join-path fixture is constructible. It is not: the seed
-     * is this fabric's **join contract**, not this fixture's convenience, so no rearrangement of the
-     * harness reaches it.
-     */
+    /** #2591, #2605: the joiner learns the host's id from its Hello. The advertised id is only what it checks that against. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
-        JoinerRosterOrigin.FilledByConstruction(
-            "a seeded roster, seeded by the FABRIC rather than by this fixture: WebSocketAdvertisement " +
-            "carries a required serverPeerId, KtorClientLoom.weave passes it straight to WebSocketSeam as " +
-            "remoteId, and identified()/LinkSeam opens at setOf(selfId, remoteId). This pairing sends no " +
-            "in-band hello in either direction by design - identity crosses out of band, the client's in " +
-            "the ?peer= query and the server's in the tag - so there is no code path on which this joiner " +
-            "LEARNS its counterparty, and splitting the harness into two processes would change nothing. " +
-            "Only giving the fabric a preamble would, which is a different fabric: KtorMeshClientLoom dials " +
-            "a MuxServerLoom hub with MeshSeam's in-band Hello and learns the hub's PeerId from the " +
-            "preamble it gets back, explicitly NOT from WebSocketAdvertisement.serverPeerId - so the " +
-            "contrast is a deliberate design split, not an oversight here. That hub's own harness, " +
-            "MuxServerLoomConformanceTest over an in-memory room fabric, declares TheJoinPath on the " +
-            "strength of that Hello; KtorMeshClientLoom itself has no SeamConformanceSuite harness. What " +
-            "the arm still implies here is that the dial succeeded, since weave() does not return without " +
-            "a live socket. Triage recorded at https://github.com/tractat-us/kuilt/issues/2605.",
+        JoinerRosterOrigin.TheJoinPath(
+            "the greeting's Hello over a real loopback socket: the joiner hears the host's PeerId off the wire " +
+                "before its LinkSeam exists, and refuses one that the advertisement did not name. Honest weakness: " +
+                "that exchange is a PRECONDITION of weave() returning, so a join path that stopped recording the " +
+                "peer would wedge the weave rather than red this arm.",
         )
 }
+
+/** Shorter than the fabric's own 10 s, to keep the test quick. */
+private val STALL_BOUND = 2.seconds
+
+@OptIn(CoreInternalApi::class)
+private val PACES = LinkSettings().withStallBound(STALL_BOUND)
+
+@OptIn(CoreInternalApi::class)
+private val PLAIN = PACES.without(Paced)
+
+class WebSocketConformanceTest : WebSocketConformance(OkHttp, PACES, PACES)
 
 /**
  * The same suite with a CIO client: the one client engine whose `Drained` is run rather than read, so a
  * burst from the joiner over a real socket happens here and nowhere else.
  */
-class CioClientWebSocketConformanceTest : WebSocketConformanceTest() {
-    override val clientEngine: HttpClientEngineFactory<*> get() = CIO
-
-    override fun flushFixture(): FlushFixture = FlushFixture.CannotHold(
-        "a real Netty server and a real CIO client leave no test-side hook between the seam and the socket. " +
-            "The burst is what runs here, over the real close; IdentifiedConformanceTest holds a send on the " +
-            "same LinkSeam.",
-    )
-}
+class CioClientWebSocketConformanceTest : WebSocketConformance(CIO, PACES, PACES)
+class WebSocketOnlyTheHostPacesConformanceTest : WebSocketConformance(CIO, PACES, PLAIN)
+class WebSocketOnlyTheJoinerPacesConformanceTest : WebSocketConformance(CIO, PLAIN, PACES)

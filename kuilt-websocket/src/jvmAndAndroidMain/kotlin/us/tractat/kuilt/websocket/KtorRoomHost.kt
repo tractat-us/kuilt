@@ -37,7 +37,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  * [us.tractat.kuilt.session.LoomRoomHost], each accepted WebSocket connection is its own
  * two-peer [Room]. The accept loop drains as many rooms as clients arrive,
  * dispatching each to `onRoom` in a child coroutine so concurrent connections
- * don't serialize.
+ * don't serialize. They are let in one at a time, though. A client that greets and then goes silent holds up the
+ * ones behind it until [KtorServerLoom]'s 10 s for a greeting are over. A client that says nothing holds up nobody.
  *
  * **Nothing a device held in one connection's room brings it back over the next.** Each room is
  * built with a fresh [us.tractat.kuilt.session.Room.roomId], and a client that reconnects arrives on
@@ -65,9 +66,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  *
  * **Tell clients [advertisedPeerId], not always `serverPeerId`.** A room acting as a persona, or an
  * ephemeral persona, presents the peer id derived from its key and [pattern], not `serverPeerId`. A
- * client learns the host's id only from its [WebSocketAdvertisement.serverPeerId] and signs it into
- * its admission proof, so a client told any other id is refused. [advertisedPeerId] is that id for the
- * [ActAs] the `actAs` provider answers.
+ * client is told the host's id by its [WebSocketAdvertisement.serverPeerId], and refuses a host that greets it
+ * by any other. [advertisedPeerId] is that id for the [ActAs] the `actAs` provider answers.
  */
 public class KtorRoomHost internal constructor(
     private val path: String,

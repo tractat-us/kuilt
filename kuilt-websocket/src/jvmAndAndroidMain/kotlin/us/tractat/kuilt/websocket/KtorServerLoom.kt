@@ -176,14 +176,14 @@ public class KtorServerLoom internal constructor(
 
     /** Wait for a weave to take [client]. False once it has gone, or has waited as long as it would itself. */
     private suspend fun DefaultWebSocketServerSession.offer(client: GreetedClient): Boolean {
-        withTimeoutOrNull(linkSettings.greetingBound) {
+        val taken = withTimeoutOrNull(linkSettings.greetingBound) {
             select {
-                closeReason.onAwait { }
-                greeted.onSend(client) { }
+                closeReason.onAwait { false }
+                greeted.onSend(client) { true }
             }
         }
-        // A weave can take it in the instant that the time runs out.
-        if (!client.claim()) return true
+        // A weave can take the client in the instant that the time runs out, and then the answer above is lost.
+        if (taken != null || !client.withdraw()) return taken ?: true
         refuse(CloseReason.Codes.TRY_AGAIN_LATER, "nobody took the link within ${linkSettings.greetingBound}")
         return false
     }
@@ -226,7 +226,7 @@ public class KtorServerLoom internal constructor(
     private suspend fun nextLinkAs(selfId: PeerId): Seam {
         while (true) {
             val client = greeted.receive()
-            if (!client.claim()) continue
+            if (!client.take()) continue
             val seam = try {
                 WebSocketSeam(
                     selfId = selfId,
@@ -273,10 +273,13 @@ private fun Throwable.isTheClients(): Boolean =
  */
 private class GreetedClient(val peerId: PeerId, val link: Connection, val principal: Principal?) {
     val woven = CompletableDeferred<Seam?>()
-    private val claimed = AtomicBoolean()
+    private val decided = AtomicBoolean()
 
-    /** True for whichever comes first: the weave that takes it, or the handler that stops waiting for one. */
-    fun claim(): Boolean = claimed.compareAndSet(false, true)
+    /** The weave has it. False if the handler has stopped waiting. */
+    fun take(): Boolean = decided.compareAndSet(false, true)
+
+    /** The handler stops waiting. False if a weave has it already. */
+    fun withdraw(): Boolean = decided.compareAndSet(false, true)
 
     /** No weave will have this client, so its handler ends and closes the socket. */
     fun letGo() {

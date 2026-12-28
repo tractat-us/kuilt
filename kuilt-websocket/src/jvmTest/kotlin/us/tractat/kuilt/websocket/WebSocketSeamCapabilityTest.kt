@@ -2,6 +2,8 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -249,8 +251,10 @@ class WebSocketSeamCapabilityTest {
                     serverPeerId = serverLoom.selfPeerId,
                     sessionName = "capability-client",
                 )
-            val clientSeam = clientLoom.join(advertisement)
-            val serverSeam = serverLoom.nextLink()
-            serverSeam to clientSeam
+            coroutineScope {
+                val serverSeam = async { serverLoom.nextLink() }
+                val clientSeam = clientLoom.join(advertisement)
+                serverSeam.await() to clientSeam
+            }
         }
 }
