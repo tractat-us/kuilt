@@ -53,6 +53,7 @@ class KtorRoomHostConformanceTest : PerConnectionRoomHostConformanceSuite() {
                 serverPeerId = PeerId("server"),
                 pattern = Pattern(SESSION),
                 loom = loom,
+                nextClient = loom::nextClient,
                 deviceKeyStore = fakeKeyStore(0),
                 actAs = { ActAs.Device },
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()),
@@ -66,8 +67,8 @@ class KtorRoomHostConformanceTest : PerConnectionRoomHostConformanceSuite() {
      * connection: [connect] opens one, on its own [InMemoryLoom], and returns the client's end.
      *
      * Each connection gets its own mesh because one [InMemoryLoom] is one flat room, so two
-     * connections on it would join each other. Hosting is the only weave it answers; a client end
-     * comes from [connect], so nothing can redial through it.
+     * connections on it would join each other. A client end comes from [connect], and this
+     * weaves nothing, so nothing can redial through it.
      *
      * [connect] hands the host its seam before the accept loop has built a room on it, so the
      * client's one Hello can arrive first. That is safe only because an [InMemoryLoom] seam buffers
@@ -78,9 +79,18 @@ class KtorRoomHostConformanceTest : PerConnectionRoomHostConformanceSuite() {
 
         override fun capability(): TransportCapability = testCapability()
 
-        override suspend fun weave(rendezvous: Rendezvous): Seam = when (rendezvous) {
-            is Rendezvous.New -> accepted.receive()
-            is Rendezvous.Existing -> error("a client end comes from connect(), so a redial has nowhere to go")
+        override suspend fun weave(rendezvous: Rendezvous): Seam =
+            error("a client end comes from connect() and a host's from nextClient(), so a redial has nowhere to go")
+
+        suspend fun nextClient(): ClientLoom {
+            val seam = accepted.receive()
+            return object : ClientLoom {
+                override fun capability(): TransportCapability = testCapability()
+
+                override suspend fun weave(rendezvous: Rendezvous): Seam = seam
+
+                override fun letGo() = Unit
+            }
         }
 
         suspend fun connect(): Seam {

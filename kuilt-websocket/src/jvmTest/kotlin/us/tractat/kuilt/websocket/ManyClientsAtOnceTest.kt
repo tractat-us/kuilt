@@ -14,7 +14,6 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real sockets, and
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -64,6 +63,12 @@ class ManyClientsAtOnceTest {
     @Test
     fun aRoomHostLetsAFriendInBesideClientsThatHaveGoneSilent() = aFriendGetsInBesideSilentClients { roomHost(it) }
 
+    @Test
+    fun linksLetsACrowdInOverASlowNetwork() = aCrowdGetsInOverASlowNetwork { links(it) }
+
+    @Test
+    fun linksLetsAFriendInBesideClientsThatHaveGoneSilent() = aFriendGetsInBesideSilentClients { links(it) }
+
     private fun aCrowdGetsInOverASlowNetwork(host: (Application) -> (suspend () -> Unit)) = hosting(host) { port ->
         DelayingProxy(port, ROUND_TRIP / 2).use { slow ->
             val failures = List(CROWD) { i ->
@@ -97,17 +102,20 @@ class ManyClientsAtOnceTest {
         return { host.start { awaitCancellation() } }
     }
 
-    private fun hosting(mount: (Application) -> (suspend () -> Unit), body: suspend CoroutineScope.(port: Int) -> Unit) = runBlocking(Dispatchers.Default) {
+    private fun links(application: Application): suspend () -> Unit {
+        val loom = KtorServerLoom(application, PATH, HOST)
+        return { coroutineScope { loom.links().collect { seam -> launch { seam.incoming.collect { } } } } }
+    }
+
+    private fun hosting(mount: (Application) -> (suspend () -> Unit), body: suspend CoroutineScope.(port: Int) -> Unit) {
         lateinit var accept: suspend () -> Unit
+        // Out here: inside `runBlocking` the server would be its child, and it would wait for the server to stop.
         val started = embeddedServer(Netty, port = 0, host = "127.0.0.1") { accept = mount(this) }.also { server = it }
         started.start(wait = false)
-        withTimeout(TEST_WEDGE_BACKSTOP) {
-            coroutineScope {
+        runBlocking(Dispatchers.Default) {
+            withTimeout(TEST_WEDGE_BACKSTOP) {
                 val accepting = launch { accept() }
-                coroutineScope {
-                    body(started.engine.resolvedConnectors().first().port)
-                    coroutineContext.cancelChildren()
-                }
+                body(started.engine.resolvedConnectors().first().port)
                 accepting.cancel()
             }
         }

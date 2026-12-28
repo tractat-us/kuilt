@@ -319,16 +319,21 @@ class KtorRoomHostTest {
      * propagate out of [KtorRoomHost.start], not be swallowed or cause a silent
      * return.
      *
-     * Uses the internal loom-injection constructor to inject a [FailingLoom] stub
-     * whose [Loom.host] always throws [IllegalStateException]. The first iteration
-     * of the accept loop calls [us.tractat.kuilt.session.SeamRoomFactory.host],
-     * which in turn calls [Loom.host]. With the pre-fix `break` behaviour, [start]
+     * Uses the internal constructor to inject a `nextClient` that always throws. With the pre-fix `break` behaviour, [start]
      * would return normally (silently swallowing the error). With the fix (`throw e`),
      * it rethrows — this test is RED against a hypothetical revert to `break` and
      * GREEN with the current `throw e` production code.
      */
     @Test
     fun `accept loop non-cancellation error propagates out of start`() =
+        aFailureOfTheHostPropagatesOutOfStart { error -> OnlyClient(FailingLoom(error), accepting = { throw error }) }
+
+    /** A room that cannot be made, though its client is a good one. It fails in that client's own coroutine. */
+    @Test
+    fun `a room that cannot be made propagates out of start`() =
+        aFailureOfTheHostPropagatesOutOfStart { error -> OnlyClient(FailingLoom(error)) }
+
+    private fun aFailureOfTheHostPropagatesOutOfStart(clients: (Throwable) -> OnlyClient) =
         runBlocking {
             val error = IllegalStateException("loom accept failed")
             val host = KtorRoomHost(
@@ -338,6 +343,7 @@ class KtorRoomHostTest {
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
                 loom = FailingLoom(error),
+                nextClient = clients(error)::next,
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val result = runCatchingCancellable {
@@ -380,13 +386,15 @@ class KtorRoomHostTest {
     fun `cancelling the accept scope still leaves a room already handed to onRoom`() =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val seam = SuspendingCloseSeam(FakeSeam(selfId = serverPeerId))
+            val loom = PreparedSeamLoom(seam)
             val host = KtorRoomHost(
                 path = serverPath,
                 serverPeerId = serverPeerId,
                 pattern = serverPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
-                loom = SoleSeamLoom(seam),
+                loom = loom,
+                nextClient = OnlyClient(loom)::next,
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val accepted = CompletableDeferred<Unit>()
@@ -410,28 +418,38 @@ class KtorRoomHostTest {
 }
 
 /** Test stub: always throws [error] from [Loom.weave], simulating an accept-loop failure. */
-private class FailingLoom(private val error: Throwable) : Loom {
+private class FailingLoom(private val error: Throwable) : ClientLoom {
     override fun capability(): TransportCapability = testCapability()
 
     override suspend fun weave(rendezvous: Rendezvous): Seam = throw error
+
+    override fun letGo() = Unit
+}
+
+/** A client whose [Seam] is prepared. */
+private class PreparedSeamLoom(private val seam: Seam) : ClientLoom {
+    override fun capability(): TransportCapability = testCapability()
+
+    override suspend fun weave(rendezvous: Rendezvous): Seam = seam
+
+    override fun letGo() = Unit
 }
 
 /**
- * A [Loom] that hands out one prepared [Seam] and then never accepts again.
+ * A server with one [client], and then no other.
  *
- * The suspend-forever second weave is what a real accept does between connections, and it is load
- * bearing here: [KtorRoomHost.start]'s accept loop is a `while (true)`, so a loom that kept returning
- * seams would spin it, freezing virtual time instead of running the test.
+ * The suspend-forever second [next] is what a real accept does between connections, and it is load
+ * bearing here: [KtorRoomHost.start]'s accept loop is a `while (true)`, so one that kept returning
+ * clients would spin it, and no client's own coroutine would ever run on the one thread of a test.
  */
-private class SoleSeamLoom(private val seam: Seam) : Loom {
+private class OnlyClient(private val client: ClientLoom, private val accepting: () -> Unit = {}) {
     private var handedOut = false
 
-    override fun capability(): TransportCapability = testCapability()
-
-    override suspend fun weave(rendezvous: Rendezvous): Seam {
+    suspend fun next(): ClientLoom {
+        accepting()
         if (handedOut) awaitCancellation()
         handedOut = true
-        return seam
+        return client
     }
 }
 

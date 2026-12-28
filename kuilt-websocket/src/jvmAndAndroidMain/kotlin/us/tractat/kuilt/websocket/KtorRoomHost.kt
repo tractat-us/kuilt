@@ -4,6 +4,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -36,9 +37,9 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorRoomHost"
  * **Multi-room lifecycle.** Unlike a single-room host such as
  * [us.tractat.kuilt.session.LoomRoomHost], each accepted WebSocket connection is its own
  * two-peer [Room]. The accept loop drains as many rooms as clients arrive,
- * dispatching each to `onRoom` in a child coroutine so concurrent connections
- * don't serialize. They are let in one at a time, though. A client that greets and then goes silent holds up the
- * ones behind it until [KtorServerLoom]'s 10 s for a greeting are over. A client that says nothing holds up nobody.
+ * greeting each and running its `onRoom` in a child coroutine, so no client waits
+ * for another. Rooms come to `onRoom` in the order in which their greetings end, which need not be the order in which
+ * the clients connected.
  *
  * **Nothing a device held in one connection's room brings it back over the next.** Each room is
  * built with a fresh [us.tractat.kuilt.session.Room.roomId], and a client that reconnects arrives on
@@ -74,10 +75,20 @@ public class KtorRoomHost internal constructor(
     private val serverPeerId: PeerId,
     private val pattern: Pattern,
     private val loom: Loom,
+    private val nextClient: suspend () -> ClientLoom,
     private val deviceKeyStore: DeviceKeyStore,
     private val actAs: suspend () -> ActAs,
     private val admission: HostAdmission,
 ) : RoomHost {
+    private constructor(
+        path: String,
+        pattern: Pattern,
+        server: KtorServerLoom,
+        deviceKeyStore: DeviceKeyStore,
+        actAs: suspend () -> ActAs,
+        admission: HostAdmission,
+    ) : this(path, server.selfPeerId, pattern, server, server::nextClient, deviceKeyStore, actAs, admission)
+
     /**
      * Production constructor. Pre-constructs a [KtorServerLoom] synchronously
      * so the WebSocket route is mounted on [application] before any client
@@ -86,8 +97,9 @@ public class KtorRoomHost internal constructor(
      *
      * [deviceKeyStore] holds this server's key. It is required: see
      * [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. [actAs] says who each
-     * accepted room speaks as, read once per room; it is required, and a server with no personas
-     * passes `{ ActAs.Device }`. [admission] decides who each accepted room lets in.
+     * accepted room speaks as; it is required, and a server with no personas
+     * passes `{ ActAs.Device }`. It is read once per room, when that room's client has said its Hello, and several
+     * reads may run at once. The client waits for the answer, for up to 10 s in all. [admission] decides who each accepted room lets in.
      *
      * [serverPeerId] is the id a room acting as the device presents. A room acting as a persona
      * presents its own, so advertise [advertisedPeerId] rather than [serverPeerId] itself.
@@ -103,9 +115,8 @@ public class KtorRoomHost internal constructor(
         principalExtractor: suspend (ApplicationCall) -> Principal? = { null },
     ) : this(
         path = path,
-        serverPeerId = serverPeerId,
         pattern = pattern,
-        loom = KtorServerLoom(application, path, serverPeerId, principalExtractor = principalExtractor),
+        server = KtorServerLoom(application, path, serverPeerId, principalExtractor = principalExtractor),
         deviceKeyStore = deviceKeyStore,
         actAs = actAs,
         admission = admission,
@@ -132,17 +143,14 @@ public class KtorRoomHost internal constructor(
     public fun advertisedPeerId(actAs: ActAs): PeerId = SeamHostRoomFactory.derivedPeerId(actAs, pattern, loom) ?: serverPeerId
 
     /**
-     * Run the accept loop. Each call to [SeamHostRoomFactory.host] suspends until
-     * the next WebSocket connection arrives, then yields a fully-built [Room].
-     * Each room is dispatched to [onRoom] in a child coroutine; the loop
-     * continues accepting until the calling scope is cancelled or the underlying
-     * accept fails.
+     * Run the accept loop. It takes each client that has said its Hello, and goes back for the next at once. The
+     * client's greeting, its [Room] and [onRoom] run in a child coroutine of its own. The loop runs until the calling
+     * scope is cancelled or this host itself fails.
      *
-     * **Error signalling.** A non-cancellation failure from [SeamHostRoomFactory.host]
-     * (e.g. the server loom stops accepting) is logged and rethrown — [start]
-     * propagates the exception to the caller. Callers can wrap [start] in
-     * `runCatching` or a `try/catch` to observe the failure and decide whether
-     * to restart or surface the error.
+     * **Error signalling.** A client that fails in its greeting is turned away with a line in the log, and that is no
+     * failure of the host. A failure to make a room that is not the client's, such as one from the `actAs` provider or the
+     * key store, is logged and rethrown: every room this host still serves is left, and [start] throws it to the caller,
+     * who decides whether to start another host or surface the error.
      *
      * [CancellationException] (structured-concurrency cancellation) propagates
      * unchanged, as required.
@@ -156,36 +164,46 @@ public class KtorRoomHost internal constructor(
         }
         log.info { "ws.room.start path=$path sessionName=${pattern.sessionName}" }
         coroutineScope {
-            val factory = SeamHostRoomFactory.systemClock(loom = loom, scope = this, deviceKeyStore = deviceKeyStore, actAs = actAs)
+            val rooms = this
             while (true) {
-                val room: Room =
-                    try {
-                        factory.host(pattern, admission = admission)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        log.warn(e) { "ws.room.accept failure: ${e.message}" }
-                        throw e
-                    }
-                launch {
-                    try {
-                        onRoom(room)
-                    } catch (e: CancellationException) {
-                        // Load-bearing, unlike the same arm in [us.tractat.kuilt.session.LoomRoomHost]
-                        // (which had no swallowing arm and so removed it as a no-op). Here the
-                        // `catch (Throwable)` below WOULD swallow it — CancellationException is an
-                        // IllegalStateException on the JVM — turning a structured-concurrency cancel
-                        // into a logged warning. This arm is the only thing keeping that from happening.
-                        throw e
-                    } catch (e: Throwable) {
-                        log.warn(e) { "ws.room.onRoom failure: ${e.message}" }
-                    } finally {
-                        leaveShielded(room)
-                    }
-                }
+                val client = nextClient()
+                // Not in the child's own `finally`: a child that is cancelled before it starts never gets there.
+                launch { serve(client, rooms, onRoom) }.invokeOnCompletion { client.letGo() }
             }
         }
     }
+
+    private suspend fun serve(client: ClientLoom, rooms: CoroutineScope, onRoom: suspend (Room) -> Unit) {
+        val room = roomWith(client, rooms) ?: return
+        try {
+            onRoom(room)
+        } catch (e: CancellationException) {
+            // Load-bearing, unlike the same arm in [us.tractat.kuilt.session.LoomRoomHost]
+            // (which had no swallowing arm and so removed it as a no-op). Here the
+            // `catch (Throwable)` below WOULD swallow it — CancellationException is an
+            // IllegalStateException on the JVM — turning a structured-concurrency cancel
+            // into a logged warning. This arm is the only thing keeping that from happening.
+            throw e
+        } catch (e: Throwable) {
+            log.warn(e) { "ws.room.onRoom failure: ${e.message}" }
+        } finally {
+            leaveShielded(room)
+        }
+    }
+
+    /** The room with [client] in it, or `null` if the client failed in its greeting, which its loom has logged. */
+    private suspend fun roomWith(client: ClientLoom, rooms: CoroutineScope): Room? =
+        try {
+            SeamHostRoomFactory.systemClock(loom = client, scope = rooms, deviceKeyStore = deviceKeyStore, actAs = actAs)
+                .host(pattern, admission = admission)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ClientTurnedAwayException) {
+            null
+        } catch (e: Throwable) {
+            log.warn(e) { "ws.room.accept failure: ${e.message}" }
+            throw e
+        }
 
     /**
      * Leave [room] on the way out of its accept-loop child — shielded, because the leave

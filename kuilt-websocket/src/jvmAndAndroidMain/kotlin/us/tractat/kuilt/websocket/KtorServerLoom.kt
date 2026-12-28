@@ -11,7 +11,9 @@ import io.ktor.websocket.close
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -19,7 +21,9 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
@@ -36,11 +40,13 @@ import us.tractat.kuilt.core.fabric.HelloUnexpectedPeerException
 import us.tractat.kuilt.core.fabric.LinkNotOpenedException
 import us.tractat.kuilt.core.fabric.LinkSettings
 import us.tractat.kuilt.session.withPrincipal
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import us.tractat.kuilt.core.CloseReason as SeamCloseReason
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorServerLoom")
 
@@ -57,8 +63,9 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorServerLoo
  * **Weave often enough.** A client waits for its answer for 10 s in all, and gives up after that. This end stops waiting
  * for a weave after 10 s as well.
  *
- * **A client that greets and then goes silent** holds the weave that took it until the greeting's 10 s are over. Then the weave takes
- * the next one. Weaves that run at the same time do not wait for each other.
+ * **One weave is one client at a time.** It holds that client until the greeting is over, which is a round trip, and up to 10 s
+ * for a client that greets and then goes silent. So a loop of weaves lets few clients in over a slow network. [links] greets
+ * every client as it comes.
  *
  * **PeerId discovery:**
  *  - Server's [PeerId] is the one the weave's rendezvous chooses ([Rendezvous.selfId]), or else
@@ -197,8 +204,71 @@ public class KtorServerLoom internal constructor(
     /**
      * Suspends until the next incoming WebSocket connection is established.
      * Returns a [Seam] for that connection, presenting [selfPeerId].
+     *
+     * One call lets one client in. A loop of calls lets clients in one after another, so each waits for the greetings
+     * of those before it. A server with many clients collects [links].
      */
     public suspend fun nextLink(): Seam = nextLinkAs(selfPeerId)
+
+    /**
+     * Every client that connects while this is collected, each as a [Seam] that presents [selfPeerId].
+     *
+     * The greetings run side by side. So a client that is slow, or silent, holds up nobody else, and the seams come in
+     * the order in which the greetings end.
+     *
+     * **Handle each seam in a coroutine of its own**: `links().collect { seam -> launch { handle(seam) } }`. While the
+     * collector is busy with one, no other client is taken, and one that waits for 10 s is turned away.
+     *
+     * The collector has to close the seams it was given. One that it was not given when the collection ends is closed.
+     */
+    public fun links(): Flow<Seam> = flow {
+        val ready = Channel<Seam>(Channel.UNLIMITED)
+        val unclaimed = ConcurrentHashMap.newKeySet<Seam>()
+        try {
+            coroutineScope {
+                while (true) {
+                    // One or the other: a collector that is busy in `emit` takes no client.
+                    select {
+                        ready.onReceive { seam ->
+                            unclaimed -= seam
+                            emit(seam)
+                        }
+                        greeted.onReceive { client ->
+                            if (client.take()) {
+                                launch {
+                                    val seam = greetOrNull(client, selfPeerId) ?: return@launch
+                                    unclaimed += seam
+                                    ready.trySend(seam)
+                                }.invokeOnCompletion { client.letGo() }
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            withContext(NonCancellable) { unclaimed.forEach { it.close(SeamCloseReason.Normal) } }
+        }
+    }
+
+    /**
+     * The next client that has said its Hello, as a [Loom] with that one client in it. This is one quick step. The
+     * greeting is in the [weave] of what it returns, so whoever runs each of those in a coroutine of its own has no client
+     * wait for another.
+     */
+    internal suspend fun nextClient(): ClientLoom {
+        while (true) {
+            val client = greeted.receive()
+            if (client.take()) return OneClientLoom(client)
+        }
+    }
+
+    private inner class OneClientLoom(private val client: GreetedClient) : ClientLoom {
+        override fun capability(): TransportCapability = this@KtorServerLoom.capability()
+
+        override suspend fun weave(rendezvous: Rendezvous): Seam = weaving(rendezvous) { greet(client, it) }
+
+        override fun letGo() = client.letGo()
+    }
 
     /**
      * Establishes a [Seam]:
@@ -209,9 +279,11 @@ public class KtorServerLoom internal constructor(
      *   client was told, so one loom serves one id at a time (see [KtorServerLoom]).
      * - [Rendezvous.Existing] — not supported on the server loom; throws [UnsupportedOperationException].
      */
-    override suspend fun weave(rendezvous: Rendezvous): Seam =
+    override suspend fun weave(rendezvous: Rendezvous): Seam = weaving(rendezvous) { nextLinkAs(it) }
+
+    private suspend fun weaving(rendezvous: Rendezvous, link: suspend (selfId: PeerId) -> Seam): Seam =
         when (rendezvous) {
-            is Rendezvous.New -> nextLinkAs(rendezvous.selfId ?: selfPeerId)
+            is Rendezvous.New -> link(rendezvous.selfId ?: selfPeerId)
             is Rendezvous.Existing ->
                 throw UnsupportedOperationException(
                     "KtorServerLoom does not join advertisements. " +
@@ -219,34 +291,46 @@ public class KtorServerLoom internal constructor(
                 )
         }
 
-    /**
-     * The next client that opens a link with [selfId]. Only the weave knows the id this end presents, so this end's half
-     * of the greeting is here. A client that fails in it is let go, and the next one is taken.
-     */
+    /** The next client that opens a link with [selfId]. One that fails in its greeting is let go, and the next one is taken. */
     private suspend fun nextLinkAs(selfId: PeerId): Seam {
         while (true) {
             val client = greeted.receive()
-            if (!client.take()) continue
-            val seam = try {
-                WebSocketSeam(
-                    selfId = selfId,
-                    remoteId = client.peerId,
-                    link = client.link,
-                    dispatcher = dispatcher.limitedParallelism(1),
-                    roles = RELAY_ROLES,
-                    connectivity = connectivity,
-                    settings = linkSettings,
-                ).withPrincipal(client.principal)
-            } catch (failure: Throwable) {
-                client.letGo()
-                currentCoroutineContext().ensureActive()
-                if (!failure.isTheClients()) throw failure
-                log.info { "ws.link.refused path=$path peer=${client.peerId.value}: $failure" }
-                continue
-            }
-            client.woven.complete(seam)
-            return seam
+            if (client.take()) greetOrNull(client, selfId)?.let { return it }
         }
+    }
+
+    private suspend fun greetOrNull(client: GreetedClient, selfId: PeerId): Seam? =
+        try {
+            greet(client, selfId)
+        } catch (_: ClientTurnedAwayException) {
+            null
+        }
+
+    /**
+     * This end's half of the greeting. Only the weave knows the id this end presents, so it is here and not with the Hello.
+     *
+     * @throws ClientTurnedAwayException if the client failed in it.
+     */
+    private suspend fun greet(client: GreetedClient, selfId: PeerId): Seam {
+        val seam = try {
+            WebSocketSeam(
+                selfId = selfId,
+                remoteId = client.peerId,
+                link = client.link,
+                dispatcher = dispatcher.limitedParallelism(1),
+                roles = RELAY_ROLES,
+                connectivity = connectivity,
+                settings = linkSettings,
+            ).withPrincipal(client.principal)
+        } catch (failure: Throwable) {
+            client.letGo()
+            currentCoroutineContext().ensureActive()
+            if (!failure.isTheClients()) throw failure
+            log.info { "ws.link.refused path=$path peer=${client.peerId.value}: $failure" }
+            throw ClientTurnedAwayException(failure)
+        }
+        client.woven.complete(seam)
+        return seam
     }
 
     private fun installWebSocketsIfAbsent(application: Application) {
@@ -262,6 +346,15 @@ public class KtorServerLoom internal constructor(
         public val DEFAULT_PING_PERIOD: Duration = 15.seconds
     }
 }
+
+/** One client of a server, which has said its Hello: a [weave] greets that client, and there is no other to weave with. */
+internal interface ClientLoom : Loom {
+    /** Whoever has this loom is through with it. A client that it did not let in is let go, and its socket closes. */
+    fun letGo()
+}
+
+/** One client failed in its greeting, and has been let go. The server is as well as before. */
+internal class ClientTurnedAwayException(cause: Throwable) : Exception(cause)
 
 /** Whether one client is to blame, so that the next may do better. */
 private fun Throwable.isTheClients(): Boolean =
