@@ -12,9 +12,10 @@ import us.tractat.kuilt.crdt.piece
 
 /**
  * [JsonCrdt] as it is, written the way its KDoc says to: read the node, change it, set it again.
+ * It takes plain values only, in fields and as elements of a list at the top, and it cannot change an element.
  *
  * [nestedId] names the replica that nested values are written under. The document as it ships uses
- * the writer's own id. A test passes one id for each write to see what the smallest fix would do:
+ * the writer's own id. A test passes a new id each time to see what the smallest fix would do:
  * then no nested dot is ever minted twice, and nothing else changes.
  */
 internal class TodaysDocument(
@@ -23,51 +24,60 @@ internal class TodaysDocument(
 
     override val empty: JsonCrdt = JsonCrdt.empty(ReplicaId("nobody"))
 
-    override fun act(state: JsonCrdt, others: List<JsonCrdt>, replica: ReplicaId, action: Action, stamp: Int): JsonCrdt? {
+    override fun act(state: JsonCrdt, replica: ReplicaId, edit: Edit): JsonCrdt? {
         val doc = state.withReplica(replica)
-        val nested = nestedId(replica, stamp)
-        return when (action) {
-            is Action.Write -> doc.set(action.path.first(), written(doc[action.path.first()], action.path.drop(1), nested, stamp)).delta
-            is Action.Remove -> removed(doc, action.path)
-            is Action.Insert -> doc.set(LIST, JsonNode.Array(inserted(rgaOf(doc), action.atFront, nested, stamp))).delta
-            Action.EditFirst, Action.Listen, Action.CleanUp -> null
-            Action.RemoveFirst -> rgaOf(doc).removeAt(0)?.let { (rga, _) -> doc.set(LIST, JsonNode.Array(rga)).delta }
-        }
+        val key = (edit.path.first() as Go.Key).name
+        val rest = edit.path.drop(1)
+        return when (edit) {
+            is Edit.Put -> {
+                val names = rest.map { (it as? Go.Key)?.name ?: return null }
+                doc.set(key, written(doc[key], names, replica, edit.json as Json.Value))
+            }
+            is Edit.Insert -> if (rest.isNotEmpty()) return null else doc.set(key, inserted(rgaAt(doc, key), edit, replica))
+            is Edit.Remove -> when (val step = rest.singleOrNull()) {
+                null -> if (rest.isEmpty()) doc.remove(key) else return null
+                is Go.Key -> (doc[key] as? JsonNode.Object)?.map?.let { doc.set(key, JsonNode.Object(it.piece(it.remove(step.name)))) }
+                is Go.Index -> rgaAt(doc, key).removeAt(step.index)?.let { doc.set(key, JsonNode.Array(it.first)) }
+            }
+        }?.delta
     }
 
-    private fun written(node: JsonNode?, path: List<String>, replica: ReplicaId, stamp: Int): JsonNode {
-        if (path.isEmpty()) return leaf((node as? JsonNode.Leaf)?.register ?: MVRegister.empty(), replica, stamp)
+    private fun written(node: JsonNode?, path: List<String>, replica: ReplicaId, json: Json.Value): JsonNode {
+        if (path.isEmpty()) return leaf((node as? JsonNode.Leaf)?.register ?: MVRegister.empty(), replica, json)
         val map = (node as? JsonNode.Object)?.map ?: ORMap.empty()
-        return JsonNode.Object(map.piece { it.put(replica, path.first(), written(map[path.first()], path.drop(1), replica, stamp)) })
+        val inner = written(map[path.first()], path.drop(1), replica, json)
+        return JsonNode.Object(map.piece { it.put(nested(replica, json), path.first(), inner) })
     }
 
-    private fun leaf(register: MVRegister<JsonValue>, replica: ReplicaId, stamp: Int): JsonNode =
-        JsonNode.Leaf(register.set(replica, JsonValue.Num(stamp.toDouble())))
-
-    private fun removed(doc: JsonCrdt, path: List<String>): JsonCrdt? {
-        if (path.size == 1) return doc.remove(path.single()).delta
-        val map = (doc[path.first()] as? JsonNode.Object)?.map ?: return null
-        return doc.set(path.first(), JsonNode.Object(map.piece(map.remove(path.drop(1).single())))).delta
+    private fun inserted(rga: Rga<JsonNode>, edit: Edit.Insert, replica: ReplicaId): JsonNode {
+        val json = edit.json as Json.Value
+        val after = rga.entries().getOrNull(edit.index - 1)?.first ?: RgaId.HEAD
+        return JsonNode.Array(rga.insertAfter(nested(replica, json), after, leaf(MVRegister.empty(), replica, json)).first)
     }
 
-    private fun rgaOf(doc: JsonCrdt): Rga<JsonNode> = (doc[LIST] as? JsonNode.Array)?.rga ?: Rga.empty()
+    private fun leaf(register: MVRegister<JsonValue>, replica: ReplicaId, json: Json.Value): JsonNode =
+        JsonNode.Leaf(register.set(nested(replica, json), json.candidates.single()))
 
-    private fun inserted(rga: Rga<JsonNode>, atFront: Boolean, replica: ReplicaId, stamp: Int): Rga<JsonNode> {
-        val after = if (atFront) RgaId.HEAD else rga.entries().lastOrNull()?.first ?: RgaId.HEAD
-        return rga.insertAfter(replica, after, leaf(MVRegister.empty(), replica, stamp)).first
-    }
+    private fun nested(replica: ReplicaId, json: Json.Value): ReplicaId = nestedId(replica, stampOf(json.candidates.single()))
+
+    private fun rgaAt(doc: JsonCrdt, key: String): Rga<JsonNode> = (doc[key] as? JsonNode.Array)?.rga ?: Rga.empty()
 
     override fun join(left: JsonCrdt, right: JsonCrdt): JsonCrdt = left.piece(right)
 
-    override fun places(state: JsonCrdt): Map<Int, List<String>> =
+    override fun view(state: JsonCrdt): Map<String, Json> = state.keys.associateWith { read(checkNotNull(state[it])) }
+
+    private fun read(node: JsonNode): Json = when (node) {
+        is JsonNode.Leaf -> Json.Value(node.register.values)
+        is JsonNode.Object -> Json.Object(node.map.keys.associateWith { read(checkNotNull(node.map[it])) })
+        is JsonNode.Array -> Json.List(node.rga.toList().map(::read))
+    }
+
+    override fun held(state: JsonCrdt): Map<Int, List<String>> =
         state.keys.flatMap { placesIn(checkNotNull(state[it]), listOf(it)) }.toMap()
 
     private fun placesIn(node: JsonNode, at: List<String>): List<Pair<Int, List<String>>> = when (node) {
-        is JsonNode.Leaf -> node.register.values.map { (it as JsonValue.Num).value.toInt() to at }
+        is JsonNode.Leaf -> node.register.values.map { stampOf(it) to at }
         is JsonNode.Object -> node.map.keys.flatMap { placesIn(checkNotNull(node.map[it]), at + it) }
-        is JsonNode.Array -> node.rga.toList().flatMap { placesIn(it, at + "#") }
+        is JsonNode.Array -> node.rga.toList().flatMap { placesIn(it, at + ELEMENT) }
     }
-
-    override fun listOrder(state: JsonCrdt): List<Int> =
-        rgaOf(state).toList().flatMap { element -> placesIn(element, emptyList()).map { it.first } }
 }
