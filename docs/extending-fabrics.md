@@ -395,7 +395,10 @@ override suspend fun weave(rendezvous: Rendezvous): Seam {
             aSocket(selector).tcp().connect(address.host, address.port)
         }
     }
-    return open(tcpConnection(socket, ioDispatcher), rendezvous.selfId ?: selfId)
+    val link = tcpConnection(socket, ioDispatcher)
+    return link.openOn(ioDispatcher) {
+        greeted(link, rendezvous.selfId ?: selfId, seamDispatcher, TCP_ROLES, policy, linkSettings)
+    }
 }
 ```
 
