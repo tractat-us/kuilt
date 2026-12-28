@@ -178,6 +178,99 @@ class PeerMeshLastFramesTest {
         )
     }
 
+    /** The first of two peers to go left in good order, with frames held. The second is idle, and its link is lost. */
+    @Test
+    fun aPeerThatLeftIsHeardAlthoughTheLastOneIsLost(): TestResult = test {
+        val rig = rig()
+        val other = testMesh("other", Random(3))
+        val othersLink = join(rig.us, other)
+        rig.appReads()
+        rig.sendOnTwoLinks()
+        rig.far.close()
+        runCurrent()
+        rig.lose(othersLink)
+        val peers = rig.us.peers.value
+        advanceTimeBy(20.seconds)
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(rig.us.selfId), peers, "the lost peer is gone at once") },
+            { assertEquals((1..30).toList(), rig.got) },
+            // As for a lost last peer that nobody waits behind.
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), rig.us.state.value) },
+            { assertEquals(28 * 50L, rig.tornAt) },
+        )
+    }
+
+    /** The other order: the lost peer goes first, and the one that leaves in good order goes last. */
+    @Test
+    fun aPeerThatWasLostBeforeTheLastOneLeftIsHeardToo(): TestResult = test {
+        val rig = rig()
+        val other = testMesh("other", Random(3))
+        join(rig.us, other)
+        rig.appReads()
+        rig.sendOnTwoLinks()
+        rig.lose(rig.newest)
+        other.close()
+        advanceTimeBy(20.seconds)
+        runCurrent()
+        assertAll(
+            { assertEquals((1..30).toList(), rig.got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), rig.us.state.value) },
+        )
+    }
+
+    /** What it sent on its first visit is owed to the app, whatever becomes of the second. */
+    @Test
+    fun aPeerThatLeftAndCameBackIsHeardAlthoughItsNewLinkIsLost(): TestResult = test {
+        val rig = rig()
+        rig.appReads()
+        rig.sendOnTwoLinks()
+        rig.far.close()
+        runCurrent()
+        val back = testMesh("far", Random(9))
+        val itsLink = join(rig.us, back)
+        back.broadcast(byteArrayOf(31))
+        runCurrent()
+        val between = rig.us.peers.value
+        rig.lose(itsLink)
+        val after = rig.us.peers.value
+        advanceTimeBy(20.seconds)
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(rig.us.selfId, back.selfId), between, "rig: it is back") },
+            { assertEquals(setOf(rig.us.selfId), after) },
+            { assertEquals((1..31).toList(), rig.got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), rig.us.state.value) },
+        )
+    }
+
+    /** With the first visit read, only the lost link's own tail is left. That is not waited for. */
+    @Test
+    fun aPeerThatCameBackAndIsLostLaterEndsTheSeamAtOnce(): TestResult = test {
+        val rig = rig()
+        val app = rig.appReads()
+        rig.sendOnTwoLinks()
+        val other = testMesh("other", Random(3))
+        val othersLink = join(rig.us, other)
+        rig.far.close()
+        advanceTimeBy(5.seconds)
+        runCurrent()
+        val heard = rig.got.toList()
+        app.cancel()
+        val back = testMesh("far", Random(9))
+        val itsLink = join(rig.us, back)
+        for (n in 31..40) back.broadcast(byteArrayOf(n.toByte()))
+        runCurrent()
+        rig.lose(othersLink)
+        val between = rig.us.state.value
+        rig.lose(itsLink)
+        assertAll(
+            { assertEquals((1..30).toList(), heard) },
+            { assertEquals(SeamState.Woven, between) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), rig.us.state.value) },
+        )
+    }
+
     /** The mesh is still being built: another link has yet to open, and never does. */
     @Test
     fun aPeerThatLeftWhileTheMeshWasBuiltIsHeard(): TestResult = test {
@@ -214,9 +307,7 @@ class PeerMeshLastFramesTest {
     fun aLastPeerThatIsLostEndsTheSeamAtOnce(): TestResult = test {
         val rig = rig()
         rig.sendOnTwoLinks()
-        rig.newest.broken = true
-        backgroundScope.launch { rig.us.broadcast(byteArrayOf(1)) }
-        runCurrent()
+        rig.lose(rig.newest)
         assertIs<SeamState.Torn>(rig.us.state.value)
     }
 
@@ -245,6 +336,13 @@ class PeerMeshLastFramesTest {
                 delay(50.milliseconds)
             }
             incomingEnded = true
+        }
+
+        /** [link] breaks, and [us] finds out as it writes. */
+        fun lose(link: Breakable) {
+            link.broken = true
+            scope.backgroundScope.launch { us.broadcast(byteArrayOf(1)) }
+            scope.runCurrent()
         }
 
         suspend fun sendOnTwoLinks() {

@@ -260,7 +260,7 @@ roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
 | Setting | When nobody else is there | Used by |
 |---|---|---|
 | `SaysNothing` | nothing changes | a hub's mesh, `RoomHubSeam` |
-| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh |
+| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh, which first [waits for frames that the app has still to read](nw-send.md#what-had-arrived-on-an-older-link-comes-first) |
 | `Waits` | `Weaving` until somebody comes, and again when the last one leaves | nobody yet. nw and Nearby's host take it as they move. |
 
 `TieredSeam` and `CompositeSeam` use its roster alone, since their state is that of what they wrap. `LinkSeam` needs none:

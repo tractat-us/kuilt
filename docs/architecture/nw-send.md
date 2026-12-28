@@ -398,9 +398,12 @@ its own, and so would bring it to nw. [The model](../superpowers/formal/nw-link-
 wait in the hold. It does not matter how the link ended, or whether the peer left `peers` meanwhile. Only the receiver has to know, so
 no wire changes. The rule also ends a second order, which was known: what had arrived on a replaced link that was then cut.
 
-**A seam that ends with its last peer** (`peerMesh`) waits too, if that peer left in good order. The peer goes from `peers` at once, and the seam ends once
-the app's inbox has the last frame. An app that takes none of the waiting frames for 10 s ends it as well, with an error, as in a link of two. Our own
-`close` waits for nothing. If the last peer is lost, the seam ends at once, and what had arrived is lost with it.
+**A seam that ends with its last peer** (`peerMesh`) waits too. The peer goes from `peers` at once, and the seam ends once the app's inbox has the last
+frame. An app that takes none of the waiting frames for 10 s ends it as well, with an error, as in a link of two. Our own `close` waits for nothing.
+
+**If the last peer is lost, only its own frames are not waited for.** Those of the others are, and also what it had sent before it once left in good order and
+came back. With nothing else left, the seam ends at once, and what had arrived from the lost peer goes with it. The seam gives the same reason either way:
+it has never said whether its last peer left or was lost.
 
 **What the hold does.** It keeps 256 frames for each peer, and a frame counts as read once the hold has it. When the hold is full, the next frame waits in the
 link's own room and does not count. The far end then sees no progress, and cuts the link after 10 s. So how the hold empties and what

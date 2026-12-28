@@ -277,9 +277,9 @@ public suspend fun meshSeam(
  * via local close or a remote disconnect" invariant on [Seam.incoming]. Use this for a genuine
  * peer-to-peer session whose life ends when every peer has gone.
  *
- * If the last peer left in good order, the seam ends once the app's queue has all that the peer sent. That can be a little after the peer
- * has gone from [Seam.peers], when a link was replaced shortly before (#4572). [Seam.close] does not wait, and a last peer that is lost ends
- * the seam at once.
+ * The seam ends once the app's queue has all that the peers before had sent. That can be a little after the last of them has gone from
+ * [Seam.peers], when a link was replaced shortly before (#4572). What the last peer itself sent is waited for if it left in good order, and
+ * not if its link was lost. [Seam.close] does not wait.
  *
  * Because "was non-empty, now empty" cannot distinguish a drained peer-mesh from a hub that simply
  * lost its one joiner, the role is explicit at construction — it is not inferred. A hub uses
@@ -1104,8 +1104,8 @@ private class MeshSeam(
      * now, since a read loop that ends late must not cost the peer its new link.
      *
      * In a peer mesh that can end the seam. [roster] decides it as the last peer goes, under [lock], so no link can be
-     * admitted in between. If that peer left in good order and the app has still to read what it sent, the seam ends after that
-     * ([endIfOver]). A lost one ends it at once.
+     * admitted in between. If the app has still to read what a peer sent, the seam ends after that ([endIfOver]). Only what the last
+     * peer sent on the visit on which it was lost does not count. The reason that the seam gives is the same with and without the wait.
      *
      * Nobody waits for the close. The far end may be the one that does not answer it.
      *
@@ -1120,7 +1120,9 @@ private class MeshSeam(
             letGoAt[link.remoteId] = memory.dropped()
             // Before the roster, so that whoever is told of `Torn` finds nobody's principal.
             publishClaims()
-            val goesOn = forming || (loss == null && someIsLeftToRead())
+            if (loss == null) arrivals[link.remoteId]?.oweWhatIsInLine()
+            // What this peer had sent before it was lost is waited for only if it had left in good order in between.
+            val goesOn = forming || arrivals.any { (peer, its) -> if (peer == link.remoteId) its.owes else !its.isEmpty }
             endsLater = goesOn && latchTornWhenDrained && !forming && links.isEmpty()
             val whenEmpty = if (goesOn) EmptyRoster.SaysNothing else roster.whenEmpty
             ended = roster.update(whenEmpty) { it - link.remoteId } == RosterUpdate.ENDED

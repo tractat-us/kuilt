@@ -56,6 +56,9 @@ internal class PeerArrivals<L : Any>(
 
         /** The link's reader is through, or its far end has said goodbye. */
         var read = false
+
+        /** See [oweWhatIsInLine]. */
+        var owed = false
     }
 
     private val lock = reentrantLock()
@@ -78,6 +81,12 @@ internal class PeerArrivals<L : Any>(
 
     /** Whether every link has left. */
     val isEmpty: Boolean get() = lock.withLock { line.isEmpty() }
+
+    /** The peer has left in good order. The app is to get what it had sent, whatever becomes of a link on which the peer comes back. */
+    fun oweWhatIsInLine(): Unit = lock.withLock { line.forEach { it.owed = true } }
+
+    /** Whether something is left from before the peer last left in good order. */
+    val owes: Boolean get() = lock.withLock { line.any { it.owed } }
 
     /** [link] is the newest: the peer's next frames are on it. */
     fun joinLast(link: L): Unit = lock.withLock { line += Place(link) }
