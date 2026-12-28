@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.cluster
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +32,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -261,6 +263,44 @@ class FederatedCoreAdmissionTest {
         s1Node.membership.first { p2 in it.learners }
 
         assertTrue(p2 in s1Node.membership.value.learners, "the far player is admitted despite a simultaneous boot")
+    }
+
+    /**
+     * (6) one server has stopped reading, and what is sent to it waits for good. The servers after it still hear of a
+     * new player, and the player after that one: S2 holds them, and S1 leads (#4744).
+     */
+    @Test
+    fun aStoppedServerDelaysTheRosterToNoOtherServer() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val loom = InMemoryLoom()
+        val s1Seat = loom.host(Pattern("fed-stopped"))
+        val s2Seat = loom.join(InMemoryTag("fed-stopped"))
+        val stoppedSeat = loom.join(InMemoryTag("fed-stopped"))
+        val core = setOf(s1Seat, s2Seat, stoppedSeat).mapTo(mutableSetOf()) { NodeId(it.selfId.value) }
+        val first = PeerId("p-first")
+        val second = PeerId("p-second")
+
+        val s1Seam = FakeSeam(selfId = s1Seat.selfId, initialPeers = setOf(s1Seat.selfId, s2Seat.selfId))
+        // The stopped one comes first, since a server that is told before it was never held up.
+        val s2Peers = linkedSetOf(stoppedSeat.selfId, s1Seat.selfId, s2Seat.selfId)
+        val s2Seam = FakeSeam(selfId = s2Seat.selfId, initialPeers = s2Peers)
+        val s2Channel = rosterChannelOver(s2Seat)
+        val s2ChannelWithStopped = object : Seam by s2Channel {
+            override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+                if (peer == stoppedSeat.selfId) awaitCancellation()
+                s2Channel.sendTo(peer, payload)
+            }
+        }
+
+        val s1Node = TestCoreNode(RaftRole.Leader, ClusterConfig(voters = core))
+        backgroundScope.launchFederatedCoreAdmission(s1Node, s1Seam, rosterChannelOver(s1Seat), core)
+        val s2Node = TestCoreNode(RaftRole.Follower, ClusterConfig(voters = core))
+        backgroundScope.launchFederatedCoreAdmission(s2Node, s2Seam, s2ChannelWithStopped, core)
+
+        for (player in listOf(first, second)) {
+            s2Seam.addPeer(player)
+            val admitted = withTimeoutOrNull(2.seconds) { s1Node.membership.first { NodeId(player.value) in it.learners } }
+            assertNotNull(admitted, "$player was not admitted")
+        }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
