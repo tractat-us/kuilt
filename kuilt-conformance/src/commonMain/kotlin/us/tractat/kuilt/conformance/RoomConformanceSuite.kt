@@ -53,6 +53,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Tag
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -400,6 +401,19 @@ public abstract class RoomConformanceSuite {
      * [scope] is the test's own: the rig's rooms, clock and fabric run on its scheduler.
      */
     public abstract suspend fun newPersonaHarness(scope: TestScope): PersonaFixture
+
+    /**
+     * Bind the payload-limit rows (#4630) to the implementation under test: rooms on a fabric that
+     * refuses a frame over a size.
+     *
+     * Defaulted, unlike [newReturnHarness], so a suite written before these rows still compiles. The
+     * default is a gap that names no issue, which fails both rows: a harness that says nothing here is
+     * told so rather than passing. Return [PayloadLimitFixture.Supported], or
+     * [PayloadLimitFixture.Unsupported] with an issue.
+     *
+     * [scope] is the test's own: the rows wait in virtual time, so the rig runs on its scheduler.
+     */
+    public open fun newPayloadLimitHarness(scope: TestScope): PayloadLimitFixture = PayloadLimitFixture.Unsupported(trackingUrl = "")
 
     // ── (0) The friction bar: a device that comes back (#3159, Task 1.9) ─────
     //
@@ -2278,6 +2292,97 @@ public abstract class RoomConformanceSuite {
             hostRoom.leave()
         }
 
+    // ── (4′) a payload that fills the budget arrives, whatever its route (#4630) ──
+
+    /**
+     * On a direct route, a payload of exactly [Room.maxPayloadBytes] arrives, and a refusal names
+     * exactly the most the route carries. [assertBudgetHolds] has the terms.
+     */
+    @Test
+    public fun aPayloadFillingTheBudgetArrivesDirectly(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val h = payloadLimitHarnessOrDeclaredGap("a payload filling the budget arrives directly") ?: return@runTest
+            assertBudgetHolds(h.direct(), relayed = false)
+        }
+
+    /**
+     * [aPayloadFillingTheBudgetArrivesDirectly] between two spokes of a star. The relay's wrapping is
+     * in the frame here, so this is the row that fails when the budget leaves it out (#2958).
+     */
+    @Test
+    public fun aPayloadFillingTheBudgetArrivesThroughARelay(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val obligation = "a payload filling the budget arrives through a relay"
+            val h = payloadLimitHarnessOrDeclaredGap(obligation) ?: return@runTest
+            val open = h.relayed.openerOrDeclaredGap(obligation) ?: return@runTest
+            assertBudgetHolds(open(), relayed = true)
+        }
+
+    /**
+     * The budget [route]'s sender publishes is one its route keeps, and a refusal's
+     * [PayloadTooLarge.budgetBytes] is the most the route carries: filling it arrives, and one byte
+     * more is refused.
+     *
+     * The published number is the least any route carries, so a payload over it that this route still
+     * takes is delivered (#4595). That is why one byte more is tried on the refusal's number and never
+     * on the published one.
+     */
+    private suspend fun assertBudgetHolds(route: LimitedRoute, relayed: Boolean) {
+        val sender = route.sender
+        val receiver = route.receiver
+        val from = sender.selfId
+        val to = receiver.selfId
+        try {
+            sender.awaitRoster("the sender sees the receiver") { members -> members.any { it.id == to } }
+            receiver.awaitRoster("the receiver sees the sender") { members -> members.any { it.id == from } }
+            val reached = route.senderReaches()
+            assertEquals(!relayed, to in reached, "rig: the sender's fabric reaches the receiver itself only on a direct route, and it reaches $reached")
+
+            val budget = assertNotNull(sender.maxPayloadBytes, "rig: the sender's fabric limits a frame to ${route.frameLimit} B, so its room must publish a budget")
+            assertTrue(budget > 0, "rig: a frame limit of ${route.frameLimit} B leaves no room for a payload; raise it")
+            val filling = budgetPayload(budget)
+            val sendAtBudget = failureOf { sender.sendTo(to, filling) }
+            val broadcastAtBudget = failureOf { sender.broadcast(filling) }
+            val overBytes = route.frameLimit + 1
+            val overLimit = failureOf { sender.sendTo(to, budgetPayload(overBytes)) }
+            assertAll(
+                { assertNull(sendAtBudget, "sendTo must accept a payload of exactly maxPayloadBytes ($budget B)") },
+                { assertNull(broadcastAtBudget, "broadcast must accept a payload of exactly maxPayloadBytes ($budget B)") },
+                { assertIs<PayloadTooLarge>(overLimit, "sendTo must refuse $overBytes B, over the frame limit on any route") },
+            )
+            val refusal = assertIs<PayloadTooLarge>(overLimit)
+
+            val most = refusal.budgetBytes
+            val pastMost = failureOf { sender.sendTo(to, budgetPayload(most + 1)) }
+            val atMost = failureOf { sender.sendTo(to, budgetPayload(most)) }
+            assertAll(
+                { assertEquals(overBytes, refusal.payloadBytes, "the refusal names the payload it refused") },
+                { assertEquals(route.frameLimit, most + refusal.reservedBytes, "budgetBytes + reservedBytes is the fabric's frame limit") },
+                { assertTrue(budget <= most, "the published budget ($budget B) must be no more than this route carries ($most B)") },
+                { assertNull(atMost, "a payload of exactly the refusal's budgetBytes ($most B) must be accepted") },
+                { assertIs<PayloadTooLarge>(pastMost, "one byte past the refusal's budgetBytes ($most B) must be refused") },
+            )
+
+            // Read after every send, and the last one was accepted, so a refused payload that went out
+            // anyway sits among these three.
+            val held = receiver.awaitHeld(from, count = 3, expected = "sendTo and broadcast at $budget B, then sendTo at $most B")
+            assertAll(
+                { assertEquals(listOf(budget, budget, most), held.map { it.payload.size }, "the sizes that arrived") },
+                { assertTrue(held.all { it.payload.contentEquals(budgetPayload(it.payload.size)) }, "each payload arrives with the bytes it was sent with") },
+            )
+        } finally {
+            receiver.leave()
+            sender.leave()
+        }
+    }
+
+    /**
+     * [size] bytes, none zero, that no [RoomFramePrefix] claims. Each is a byte an integer-array encoding
+     * spends two on, which is how the fault this looks for grew with its payload: zeros cost one there,
+     * and hid it (#2958).
+     */
+    private fun budgetPayload(size: Int): ByteArray = ByteArray(size) { (0x62 + it % 29).toByte() }
+
     // ── (4·) a member acting as a persona, seen by every member (personas Task 5.2) ──
 
     /**
@@ -3967,6 +4072,40 @@ public abstract class RoomConformanceSuite {
                         "obligation must be tracked — PersonaFixture.Unsupported was declared with a blank " +
                         "trackingUrl. Point it at the issue that would have to close for this harness to " +
                         "return PersonaFixture.Supported, or return Supported and prove the obligation.",
+                )
+                null
+            }
+        }
+
+    /** The payload-limit rig for one row, or `null` after asserting the harness's declared gap names an issue (#4630). */
+    private fun TestScope.payloadLimitHarnessOrDeclaredGap(obligation: String): PayloadLimitHarness? =
+        when (val fixture = newPayloadLimitHarness(this)) {
+            is PayloadLimitFixture.Supported -> fixture.harness
+            is PayloadLimitFixture.Unsupported -> {
+                assertTrue(
+                    fixture.trackingUrl.isNotBlank(),
+                    "RoomConformanceSuite: \"$obligation\" is unproven on this harness, and an unproven " +
+                        "obligation must be tracked — PayloadLimitFixture.Unsupported was declared with a blank " +
+                        "trackingUrl, which is also what newPayloadLimitHarness returns when it is not " +
+                        "overridden. Override it: point trackingUrl at the issue that would have to close for " +
+                        "this harness to return PayloadLimitFixture.Supported, or return Supported and prove " +
+                        "the obligation.",
+                )
+                null
+            }
+        }
+
+    /** The star's opener for the relayed row, or `null` after asserting the harness's declared gap names an issue (#4630). */
+    private fun RelayedRoute.openerOrDeclaredGap(obligation: String): (suspend () -> LimitedRoute)? =
+        when (this) {
+            is RelayedRoute.Supported -> open
+            is RelayedRoute.Unsupported -> {
+                assertTrue(
+                    trackingUrl.isNotBlank(),
+                    "RoomConformanceSuite: \"$obligation\" is unproven on this harness, and an unproven " +
+                        "obligation must be tracked — RelayedRoute.Unsupported was declared with a blank " +
+                        "trackingUrl. Point it at the issue that would have to close for this harness to " +
+                        "return RelayedRoute.Supported, or return Supported and prove the obligation.",
                 )
                 null
             }
