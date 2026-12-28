@@ -687,6 +687,11 @@ public suspend fun CoroutineScope.gameJoin(
  * admission, a spectator is never promoted. Promoting one mid-game, which handing a live
  * game's leadership to a spectator would need, is deferred to #1445.
  *
+ * **Coming back to watch after leaving a seat.** A voter who called [GameSession.leave] and returns here
+ * under the same peer id gives his seat up first, and is a learner once the host has freed it. Only a
+ * host with a `livenessConfig` frees it. On a host without one he is still a voter: this returns, he
+ * follows the game, and his role is not [RaftRole.Learner].
+ *
  * **Internal multiplexing.** [gameSpectate] wraps [seam] in a [MuxSeam] and routes Raft
  * traffic on channel tag 1, lobby presence on channel tag 2, and the application-envelope
  * [NamedMux] on channel tag 3 — matching [gameHost]'s channels. The caller passes a plain
