@@ -6,6 +6,7 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -135,7 +136,7 @@ class PersonaHostTest {
     /**
      * The host signs what only seating decides (spec § A9), so a joiner's `Welcome` is signed after
      * it is seated. A host that cannot sign it sends none of the burst, releases the seat it had just
-     * announced, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its Hello,
+     * given, and refuses the joiner with a retryable [RejectCode.HostFailed] answering its Hello,
      * as it does a challenge it cannot sign. A joiner says its first Hello once, so an
      * unanswered one would end its join for good. The control's signer works, and its `Welcome` is
      * signed.
@@ -148,7 +149,7 @@ class PersonaHostTest {
         val refused = heard.filterIsInstance<AdmitMessage.Reject>().singleOrNull()
         assertAll(
             { assertEquals(1, fired, "rig: the host was asked to sign the Welcome once") },
-            { assertNull(seated, "the seat it had just announced is released") },
+            { assertNull(seated, "the seat it had just given is released") },
             { assertEquals(RejectCode.HostFailed, refused?.code, "and the joiner is refused: $heard") },
             { assertTrue(refused?.code?.retryable == true, "retryably") },
             { assertTrue(heard.none { it is AdmitMessage.Welcome }, "with no Welcome of the burst sent: $heard") },
@@ -161,15 +162,19 @@ class PersonaHostTest {
     /**
      * The same failure seen by a real joiner, beside a member admitted before it. The joiner ends
      * `AdmissionFailed(Rejected(HostFailed))`, retryable, rather than waiting out its deadline on a
-     * Hello it says only once (`TimedOut`, terminal). The member already in the room holds no seat for
-     * it once the host has released it. Before the fix the joiner timed out while every roster kept it.
+     * Hello it says only once (`TimedOut`, terminal). The member already in the room is never told of it:
+     * the joiner's roster copy signs, but goes to nobody until its `Welcome` has signed too (#4130).
+     * The control is a joiner whose `Welcome` signs, whom the member hears join.
      */
     @Test
     fun aRealJoinerWhoseWelcomeCannotBeSignedIsRefusedRetryably() = runTest {
         var welcomes = 0
+        var entries = 0
         val scheme = FakeKeyScheme(Random(HOST_DEVICE)) { op ->
-            // The first Welcome, the member's, signs; every one after fails.
-            if (op is FakeKeyOperation.Sign && "kuilt/welcome" in op.message.decodeToString() && welcomes++ >= 1) error("the platform provider failed")
+            val signed = (op as? FakeKeyOperation.Sign)?.message?.decodeToString().orEmpty()
+            if ("kuilt/roster-entry" in signed) entries++
+            // The second Welcome, Bob's, fails; the first, Carol's, and the third, Dave's, sign.
+            if ("kuilt/welcome" in signed && ++welcomes == 2) error("the platform provider failed")
         }
         val loom = InMemoryLoom()
         val host = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(HOST_DEVICE, scheme), actAs = { ActAs.Device }, deviceId = { "device-$HOST_DEVICE" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
@@ -177,18 +182,37 @@ class PersonaHostTest {
         val carol = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(2), actAs = { ActAs.Device }, deviceId = { "device-2" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
             .join(InMemoryTag("room"), memberName = "Carol")
         host.roster.first { roster -> roster.any { it.identity.displayName == "Carol" } }
+        carol.roster.first { roster -> roster.any { it.identity.displayName == "Host" } }
+        val heardByCarol = mutableListOf<MembershipEvent>()
+        backgroundScope.launch { carol.events.collect { heardByCarol += it } }
+        runCurrent()
+        heardByCarol.clear() // Her events replay: what came before Bob's Hello is her own admission.
         val bob = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(1), actAs = { ActAs.Device }, deviceId = { "device-1" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
             .join(InMemoryTag("room"), memberName = "Bob")
         val failed = bob.events.filterIsInstance<MembershipEvent.AdmissionFailed>().first()
         runCurrent()
         val code = (failed.reason as? AdmissionFailure.Rejected)?.code
+        val hostRoster = host.roster.value.map { it.identity.displayName }
+        val carolRoster = carol.roster.value.map { it.identity.displayName }
+        val aboutBob = heardByCarol.toList()
+        val welcomesByThen = welcomes
+        val entriesByThen = entries
+        val dave = SeamRoomFactory(loom, backgroundScope, virtualClock(), fakeKeyStore(3), actAs = { ActAs.Device }, deviceId = { "device-3" }, admitTimeout = KEY_SEAT_ADMIT_TIMEOUT)
+            .join(InMemoryTag("room"), memberName = "Dave")
+        dave.roster.first { roster -> roster.any { it.identity.displayName == "Carol" } }
+        runCurrent()
+        val joinedLater = heardByCarol.filterIsInstance<MembershipEvent.Joined>().map { it.member.identity.displayName }
         assertAll(
-            { assertEquals(2, welcomes, "rig: the member's Welcome signed, and the joiner's failed") },
+            { assertEquals(2, welcomesByThen, "rig: the member's Welcome signed, and the joiner's failed") },
+            { assertEquals(2, entriesByThen, "rig: both roster entries signed, the joiner's too") },
+            { assertEquals(emptyList(), aboutBob, "the member hears nothing of the refused joiner") },
+            { assertEquals(listOf("Dave"), joinedLater, "control: it hears a joiner whose Welcome signs") },
             { assertEquals(RejectCode.HostFailed, code, "the joiner is refused for the host's failure: $failed") },
             { assertTrue(code?.retryable == true, "retryably") },
-            { assertEquals(listOf("Carol"), host.roster.value.map { it.identity.displayName }, "the host holds no seat for it") },
-            { assertTrue(carol.roster.value.none { it.identity.displayName == "Bob" }, "nor does the member: ${carol.roster.value}") },
+            { assertEquals(listOf("Carol"), hostRoster, "the host holds no seat for it") },
+            { assertTrue("Bob" !in carolRoster, "nor does the member: $carolRoster") },
         )
+        dave.leave()
         bob.leave()
         carol.leave()
         host.leave()

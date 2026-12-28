@@ -1183,12 +1183,12 @@ private fun Challenge.signsAsTheSameHost(other: Challenge): Boolean = hostKey ==
  * shares, so no member is told of a seat another member is not.
  */
 private sealed interface RosterSigning {
-    /** Signed: [welcome] carries the host's [HostRosterEntryV2]. */
+    /** Signed: [welcome] carries the host's [HostRosterEntryV2], and the joiner's direct `Welcome` is signed too (#4130). */
     class Signed(val welcome: AdmitMessage.Welcome) : RosterSigning
 
     /**
-     * Not signed: the signer failed, or did not answer within the room's signing budget. Nobody is
-     * told of the seat, and its burst refuses the joiner.
+     * Not signed, or the joiner's direct `Welcome` was not: the signer failed, or did not answer within
+     * the room's signing budget. Nobody is told of the seat, and its burst refuses the joiner.
      */
     data object Unsigned : RosterSigning
 
@@ -3720,7 +3720,7 @@ internal class SeamRoom(
      * its roster `Welcome` on every other member's fan-out lane (#3630).
      *
      * That `Welcome` carries the [HostRosterEntryV2] this host signs for the member (#4123). Signing
-     * suspends, so it is not done here: the member's own burst signs it ([sendAdmissionBurst]), and
+     * suspends, so it is not done here: the member's own burst signs it ([signFreshSeat]), and
      * the lanes take its place now and wait for [Membership.rosterWelcome] there. Every later burst
      * names the member with the same signed `Welcome`.
      *
@@ -3808,23 +3808,39 @@ internal class SeamRoom(
     )
 
     /**
-     * **Host only; outside [lock].** Settle [membership]'s roster `Welcome` (#4123): [welcome] signed by
-     * [signRosterWelcome] within [rosterSignBudget], unless another party settled it first, and the
-     * outcome every party then shares. A timeout is a signing failure, the same one a lane or a burst
-     * that gave up waiting records, so a slow signer cannot leave the members holding a seat its joiner
-     * was refused, nor the other way round.
+     * **Host only; outside [lock].** Sign what a fresh seat sends, and settle its roster `Welcome`
+     * (#4123): the [HostWelcomeV3] for [seated], the direct `Welcome` to the joiner, or `null` when the
+     * joiner is to be refused.
+     *
+     * Both signatures come before either is sent. The other members' lanes wait on
+     * [Membership.rosterWelcome], so it is [RosterSigning.Signed] only once the direct `Welcome` has
+     * signed too: a joiner that is refused because its `Welcome` could not be signed is named to no
+     * member (#4130). The direct one signs what only seating decides (the admission's number, and who
+     * else is in the room), so it cannot be signed before the seat is taken.
+     *
+     * Both share one [rosterSignBudget], the time a lane or a later burst waits for the outcome. A
+     * timeout is a signing failure, the same one a party that gave up waiting records, so a slow signer
+     * cannot leave the members holding a seat its joiner was refused, nor the other way round. Another
+     * party may settle the outcome first, and every party then shares that one: a waiter's
+     * [RosterSigning.Unsigned] refuses the joiner whatever was signed here. A member that left
+     * meanwhile ([RosterSigning.Gone]) is still sent its burst.
      */
-    private suspend fun settleRosterWelcome(membership: Membership, welcome: AdmitMessage.Welcome, member: Member): RosterSigning {
-        if (!membership.rosterWelcome.isCompleted) {
-            val outcome = withTimeoutOrNull(rosterSignBudget) {
-                signRosterWelcome(membership, welcome, member)?.let(RosterSigning::Signed) ?: RosterSigning.Unsigned
-            } ?: RosterSigning.Unsigned.also {
-                logger.warn { "room.roster.sign-failed peer=${welcome.assignedPeerId}: no signature within $rosterSignBudget" }
+    private suspend fun signFreshSeat(burst: AdmissionBurst, signing: WelcomeSigning, welcome: AdmitMessage.Welcome, seated: AdmitMessage.Welcome): ByteArray? {
+        val signed = withTimeoutOrNull(rosterSignBudget) {
+            signRosterWelcome(burst.membership, welcome, burst.member)?.let { roster ->
+                signWelcome(burst, signing, seated)?.let { direct -> SeatSignatures(roster, direct) }
             }
-            membership.rosterWelcome.complete(outcome)
         }
-        return membership.rosterWelcome.await()
+        if (signed == null) {
+            logger.warn { "room.seat.unsigned peer=${welcome.assignedPeerId}: a signature failed, as logged before this, or none came within $rosterSignBudget" }
+        }
+        val rosterWelcome = burst.membership.rosterWelcome
+        rosterWelcome.complete(signed?.let { RosterSigning.Signed(it.roster) } ?: RosterSigning.Unsigned)
+        return signed?.direct?.takeIf { rosterWelcome.await() != RosterSigning.Unsigned }
     }
+
+    /** What the host signed for one fresh seat ([signFreshSeat]): its [roster] copy, and the [direct] `Welcome`'s [HostWelcomeV3]. */
+    private class SeatSignatures(val roster: AdmitMessage.Welcome, val direct: ByteArray)
 
     /**
      * **Host only; outside [lock].** [membership]'s roster `Welcome` once its burst has settled it, for a
@@ -3913,8 +3929,9 @@ internal class SeamRoom(
      * this Welcome without one, and the renewals start all the same.
      *
      * A Welcome that fails to sign sends none of the burst: the joiner is refused with a retryable
-     * [RejectCode.HostFailed], and a [freshSeat] — an admission or a takeover, which [admitMember]
-     * announced in the section that seated it — is released again ([refuseUnsignedWelcome]).
+     * [RejectCode.HostFailed], and a [freshSeat] — an admission or a takeover — is released again
+     * ([refuseUnsignedWelcome]). No other member was told of it: its roster copy is sent only once both
+     * signatures exist ([signFreshSeat]).
      */
     private suspend fun sendAdmissionBurst(burst: AdmissionBurst, answers: ByteArray, returnKind: ReturnKind?, signing: WelcomeSigning, freshSeat: Boolean) {
         val member = burst.member
@@ -3922,15 +3939,12 @@ internal class SeamRoom(
         val attemptedAt = clock().toEpochMilliseconds()
         // Before the roster signature, so a departure while it is signed finds this pass (#3222).
         val issued = issueGrant(member.id, member.key, burst.membership)
-        // A fresh seat's roster copy went on the other members' lanes when it was seated, and goes once
-        // this signs it. Unsigned, no member holds the seat the joiner would be told it has (#4123). A
-        // member that left meanwhile is sent its burst as before: the notice of its going follows on every lane.
-        if (freshSeat && settleRosterWelcome(burst.membership, welcome, member) == RosterSigning.Unsigned) {
-            return refuseUnsignedWelcome(burst, answers, freshSeat)
-        }
         val grant = (issued as? PassIssue.Issued)?.grant?.wire
         val seated = welcome.copy(returnKind = returnKind ?: welcome.returnKind, answers = answers, grant = grant)
-        val hostWelcome = signWelcome(burst, signing, seated) ?: return refuseUnsignedWelcome(burst, answers, freshSeat)
+        // A fresh seat's roster copy went on the other members' lanes when it was seated, and goes once this
+        // signs both. A restored seat's is settled already, or is its own seating's to settle.
+        val hostWelcome = (if (freshSeat) signFreshSeat(burst, signing, welcome, seated) else signWelcome(burst, signing, seated))
+            ?: return refuseUnsignedWelcome(burst, answers, freshSeat)
         val direct = AdmitMessage.encode(seated.copy(hostWelcome = hostWelcome, hostPersonaStatements = device.personaStatements()))
         val directSent = runCatchingCancellable { seam.sendTo(member.id, direct) }.isSuccess
 
@@ -3958,12 +3972,12 @@ internal class SeamRoom(
      * ([sendAdmissionBurst]): refuse it with a retryable [RejectCode.HostFailed] answering its Hello. A
      * joiner says its first Hello once, so an unanswered one would end its join for good.
      *
-     * A [freshSeat] was announced to the other members in the section that seated it, so it is released
-     * again, as a `Goodbye` would release it: they hear that it left before the joiner hears the
-     * refusal, and a later Hello finds no seat to restore. The pass this admission issued stays the
-     * departure's ([detachMember], Decided 34), so a retry comes back on it, unvetted, as the device the
-     * policy already admitted. Only while the seat is still this admission's: a newer one under the id
-     * is not this exchange's to release. A restored seat was the joiner's before this exchange, and
+     * A [freshSeat] is released again, as a `Goodbye` would release it, so a later Hello finds no seat to
+     * restore. The host's own [events] show it come and go. The other members never held it, since its
+     * roster copy is withheld ([signFreshSeat]), so the notice that it left tells them nothing (#4130).
+     * The pass this admission issued stays the departure's ([detachMember], Decided 34), so a retry
+     * comes back on it, unvetted, as the device the policy already admitted. Only while the seat is
+     * still this admission's: a newer one under the id is not this exchange's to release. A restored seat was the joiner's before this exchange, and
      * stays held for its next Hello.
      */
     private suspend fun refuseUnsignedWelcome(burst: AdmissionBurst, answers: ByteArray, freshSeat: Boolean) {
