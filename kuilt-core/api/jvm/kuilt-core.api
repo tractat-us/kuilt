@@ -459,6 +459,11 @@ public final class us/tractat/kuilt/core/PumpInKt {
 	public static synthetic fun pumpInWithVerdict$default (Lkotlinx/coroutines/flow/Flow;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Lkotlinx/coroutines/CoroutineStart;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lkotlinx/coroutines/Job;
 }
 
+public final class us/tractat/kuilt/core/PumpLatestInKt {
+	public static final fun pumpLatestIn (Lkotlinx/coroutines/flow/Flow;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Lkotlinx/coroutines/CoroutineStart;Lkotlin/jvm/functions/Function2;)Lkotlinx/coroutines/Job;
+	public static synthetic fun pumpLatestIn$default (Lkotlinx/coroutines/flow/Flow;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Lkotlinx/coroutines/CoroutineStart;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lkotlinx/coroutines/Job;
+}
+
 public final class us/tractat/kuilt/core/PumpVerdict : java/lang/Enum {
 	public static final field CONTINUE Lus/tractat/kuilt/core/PumpVerdict;
 	public static final field STOP Lus/tractat/kuilt/core/PumpVerdict;

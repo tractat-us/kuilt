@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 import kotlin.jvm.JvmName
 
 /**
- * Which half of a [pumpIn] pump failed — and, decisively, whether the pump is still running.
+ * Which half of a [pumpIn] or [pumpLatestIn] pump failed — and, decisively, whether the pump is still running.
  *
  * The two are not variants of one event. [ITEM] is the failure *of an item*; [UPSTREAM] is the failure
  * *of the pump*, and a consumer that folds them together reports a permanently dead pump as a transient
@@ -40,7 +40,7 @@ public enum class PumpFailure {
 }
 
 /**
- * What a [pumpIn] pump does after [onFailure][pumpIn] has been told about a failure — the consumer's
+ * What a [pumpIn] or [pumpLatestIn] pump does after [onFailure][pumpIn] has been told about a failure — the consumer's
  * policy, stated as the callback's return value rather than built beside it (#2829).
  *
  * It decides something only for [PumpFailure.ITEM]. After [PumpFailure.UPSTREAM] the flow has already
@@ -70,7 +70,8 @@ public enum class PumpVerdict {
  * exception to that: it is rethrown, never reported, and the pump dies with it (see below).
  *
  * Use this instead of `onEach { … }.launchIn(scope)` for any pump that has to keep running for the life
- * of a session and whose flow or body reaches consumer-authored or peer-supplied code.
+ * of a session and whose flow or body reaches consumer-authored or peer-supplied code. Items run one
+ * after another; where the next item should cancel the work of the last, use [pumpLatestIn].
  *
  * @sample us.tractat.kuilt.core.samplePumpIn
  *
@@ -339,7 +340,7 @@ private fun alwaysContinue(onFailure: (PumpFailure, Throwable) -> Unit): (PumpFa
  * throws short of an [Error] and reading that as [PumpVerdict.CONTINUE] — see [pumpIn]'s KDoc for why,
  * and why this is not the banned bare `runCatching`.
  */
-private fun reportPumpFailure(
+internal fun reportPumpFailure(
     onFailure: (PumpFailure, Throwable) -> PumpVerdict,
     phase: PumpFailure,
     failure: Throwable,

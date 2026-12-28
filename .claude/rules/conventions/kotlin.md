@@ -233,7 +233,8 @@ is in `docs-sync.md`.
   and escapes the `launch`. That is why `pumpIn` is **one call owning both halves** rather than a
   guarded-launch helper plus a `.catch` — a helper doing only the first reads as "handled" at every
   call site while leaving process death open, which is worse than no helper because it stops anyone
-  looking. `PumpFailure.ITEM`/`UPSTREAM` puts the second half in the signature.
+  looking. `PumpFailure.ITEM`/`UPSTREAM` puts the second half in the signature. Where the next item should
+  cancel the last one's work, use its sibling `Flow.pumpLatestIn` rather than `collectLatest`.
 
   Two things this costs, stated rather than discovered later. **It is public and in `:kuilt-core`
   deliberately** — the sibling remedy `SeamStateGate` was correct and `internal`, and four fabrics
