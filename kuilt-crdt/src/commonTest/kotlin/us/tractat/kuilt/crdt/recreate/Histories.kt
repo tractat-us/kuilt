@@ -63,7 +63,7 @@ internal class Step<D : Any>(
     val seen: Int,
     /** The stamps this action takes away: the ones its author could see, at the place it acted on. */
     val takesAway: Set<Int>,
-    /** The list as its author saw it, with the new element in place. Empty unless this is an insert. */
+    /** The list as its author saw it, with the new element where they put it. Empty unless this is an insert. */
     val seenOrder: List<Int>,
     val delta: D,
 ) {
@@ -114,7 +114,7 @@ internal class Findings {
  * > A value is there if you received it, unless you also received an action by somebody who saw
  * > that value and replaced or removed it.
  *
- * [Step.takesAway] is computed from the rule alone, never from the document, so a document that
+ * [Step.takesAway] and [Step.seenOrder] are computed from the rule and the author's intent alone, never from the document, so a document that
  * loses a value cannot excuse itself. A document whose own view is already wrong is still asked to
  * act on it, which is what a person would do.
  */
@@ -184,7 +184,11 @@ internal class HistorySearch<D : Any>(
         val delta = document.act(view, rows, ids[replica], action, stamp) ?: return null
         if (action == Action.CleanUp) findings.cleanUps++
         places[stamp] = place
-        val seenOrder = if (action is Action.Insert) document.listOrder(document.join(view, delta)) else emptyList()
+        val seenOrder = when {
+            action !is Action.Insert -> emptyList()
+            action.atFront -> listOf(stamp) + order
+            else -> order + stamp
+        }
         return Step(replica, action, stamp, seen, takesAway, seenOrder, delta)
     }
 
