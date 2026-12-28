@@ -249,7 +249,8 @@ public fun interface MonotonicMillis {
  * Per-sender receive-sequence tracking detects dropped or reordered deltas:
  * - Out-of-order deltas are buffered and applied in order once the gap is filled.
  * - Missing ranges trigger a [QuiltMessage.Resend] to the original sender.
- * - Duplicate or stale deltas are re-acked and silently dropped.
+ * - Duplicate or stale deltas are re-acked and silently dropped. One that holds something the state
+ *   lacks is neither: its sender has started numbering again, so its receive cursor does too (#3692).
  * - [QuiltMessage.Resend] causes this replica to re-broadcast the buffered pending
  *   deltas for the requested range. It sends the requester one [QuiltMessage.FullState]
  *   instead when part of the range has been GC'd, or when the deltas together weigh more
@@ -280,10 +281,12 @@ public fun interface MonotonicMillis {
  * which is why this warning lives here rather than on [close] itself.
  *
  * @param replica this peer's [ReplicaId], which names its stream of deltas.
- *   **Never reuse one**, not even from a complete state: every new `Quilter` numbers its deltas
- *   from 1 again, and a peer that still holds an earlier `Quilter`'s receive cursor for this id
- *   takes the new deltas for duplicates and drops them, so they reach it only through
- *   anti-entropy. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
+ *   **Prefer a new one for each `Quilter`.** Every new `Quilter` numbers its deltas from 1 again.
+ *   A peer that still holds an earlier `Quilter`'s receive cursor for this id starts counting again
+ *   when a new delta carries something it lacks, which costs at most a [QuiltMessage.Resend] round
+ *   trip while the link loses nothing. If it does lose a delta, that one can wait for anti-entropy.
+ *   So does every new delta at a peer whose build predates this (#3692), since it drops them as
+ *   duplicates. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
  * @param seam the [Seam] to ride. Collect [Seam.incoming] exactly once — this class
  *   takes sole ownership of the incoming stream.
  * @param initial the starting state (typically the CRDT's zero/empty value).
@@ -1543,9 +1546,7 @@ public class Quilter<S : Quilted<S>>(
     private fun forgetReplicaOf(peer: PeerId) {
         val gone = replicaOf.remove(peer) ?: return
         if (gone in replicaOf.values) return
-        expectedReceiveSeq.remove(gone)
-        pendingInbound.remove(gone)
-        cancelResendRetry(gone)
+        forgetReceived(gone)
     }
 
     private fun isStale(peer: PeerId, nowMs: Long): Boolean {
@@ -1788,8 +1789,22 @@ public class Quilter<S : Quilted<S>>(
         }
     }
 
+    /**
+     * A delta below [expectedReceiveSeq] is normally a duplicate, and its content is then already in
+     * the state. If it holds something the state lacks, its author has started numbering from 1
+     * again, as a new [Quilter] under a reused id does (#3692). The cursor then belongs to a
+     * numbering that has ended, so it is dropped, and the delta is taken as any other: applied if it
+     * is the first, or buffered while a [QuiltMessage.Resend] asks for the ones before it, which are
+     * not acked until they come.
+     *
+     * The test is one merge, so a duplicate still costs one ack and no other frame. What it cannot
+     * see is a new numbering's delta that the state already holds, or one whose seq has reached the
+     * cursor. Such a delta is acked, and that ack covers the new ones before it. If the link lost
+     * one of those, it waits for the next delta that is noticed, or for anti-entropy. Under [lock].
+     */
     private fun onDelta(sender: PeerId, msg: QuiltMessage.Delta<S>) {
         val senderReplica = msg.sender
+        if (isFromANewNumbering(msg)) forgetNumbering(sender, senderReplica)
         val expected = expectedReceiveSeq.getOrPut(senderReplica) { 1L }
 
         when {
@@ -1803,6 +1818,30 @@ public class Quilter<S : Quilted<S>>(
                 sendAck(to = sender, originalSender = senderReplica, seq = msg.seq)
             }
         }
+    }
+
+    /** Whether [msg] is numbered as one already received, yet holds something the state lacks. Under [lock]. */
+    private fun isFromANewNumbering(msg: QuiltMessage.Delta<S>): Boolean {
+        val expected = expectedReceiveSeq[msg.sender] ?: return false
+        return msg.seq < expected && truth.state.piece(msg.delta) != truth.state
+    }
+
+    /**
+     * Drops what is held against [author]'s earlier numbering: its cursor, its buffered deltas, its
+     * resend retry, and an ack still owed to [ackTarget] for it, which [sendAck] would otherwise
+     * send in place of the new numbering's lower ones. Under [lock].
+     */
+    private fun forgetNumbering(ackTarget: PeerId, author: ReplicaId) {
+        logger.debug { "$author numbers its deltas from 1 again" }
+        forgetReceived(author)
+        newestSlots[NewestKey.Ack(ackTarget, author)]?.owed = null
+    }
+
+    /** Drops [author]'s receive cursor, inbound buffer and resend retry. Under [lock]. */
+    private fun forgetReceived(author: ReplicaId) {
+        expectedReceiveSeq.remove(author)
+        pendingInbound.remove(author)
+        cancelResendRetry(author)
     }
 
     private fun applyAndDrain(senderReplica: ReplicaId, seq: Long, delta: S, ackTarget: PeerId) {
@@ -1902,9 +1941,12 @@ public class Quilter<S : Quilted<S>>(
      * factory explicitly supports a custom [replica] id), so a fabricated key would never
      * match [knownPeers] and [recomputeUniversalAck]'s watermark would be frozen at 0
      * forever, pinning [pendingDeltas] unboundedly.
+     *
+     * An ack above [nextSeq] names a delta we never minted. It was meant for an earlier [Quilter]
+     * under this id (#3692), and counting it would collect our own deltas before anyone has them.
      */
     private fun onAck(acker: PeerId, msg: QuiltMessage.Ack<S>) {
-        if (msg.sender != replica) return
+        if (msg.sender != replica || msg.seq > nextSeq) return
         val current = ackedThrough[acker] ?: 0L
         if (msg.seq > current) ackedThrough[acker] = msg.seq
         recomputeUniversalAck()
@@ -2646,10 +2688,12 @@ private class OutstandingFullStateRequest(val peer: PeerId, val expiry: Job)
  * @param valueSerializer the [KSerializer] for [S]. The message serializer is derived automatically.
  * @param scope the [CoroutineScope] whose [Job] parents the replicator's owned child job.
  * @param replica this peer's [ReplicaId]; defaults to `ReplicaId(seam.selfId.value)`.
- *   **Never reuse one**, not even from a complete state: every new `Quilter` numbers its deltas
- *   from 1 again, and a peer that still holds an earlier `Quilter`'s receive cursor for this id
- *   takes the new deltas for duplicates and drops them, so they reach it only through
- *   anti-entropy. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
+ *   **Prefer a new one for each `Quilter`.** Every new `Quilter` numbers its deltas from 1 again.
+ *   A peer that still holds an earlier `Quilter`'s receive cursor for this id starts counting again
+ *   when a new delta carries something it lacks, which costs at most a [QuiltMessage.Resend] round
+ *   trip while the link loses nothing. If it does lose a delta, that one can wait for anti-entropy.
+ *   So does every new delta at a peer whose build predates this (#3692), since it drops them as
+ *   duplicates. The CRDT ids the state mints under follow the looser rule on [ReplicaId].
  * @param config replication behaviour tuning.
  * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Under a
  *   `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default, so a test
