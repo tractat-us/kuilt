@@ -139,6 +139,20 @@ the rules, and as any far end that went where the transport refused a piece. A f
 nothing away: the app still gets every frame that arrived, and the seam ends after them, with `CloseReason.Error` where the stream was cut. `GreetedLinkSeamTest` runs the whole suite
 with `PACED` at both ends, at the host only and at the joiner only.
 
+**One roster latch, `RosterGate`.** A seam that has ended must not name a peer again, though a transport's callback comes in
+late (#2654). The roster and the end are one value, so a late change is refused, and whoever sees `Torn` finds the
+roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
+
+| Setting | When nobody else is there | Used by |
+|---|---|---|
+| `SaysNothing` | nothing changes | a hub's mesh, `RoomHubSeam` |
+| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh |
+| `Waits` | `Weaving` until somebody comes, and again when the last one leaves | nobody yet. nw and Nearby's host take it as they move. |
+
+`TieredSeam` and `CompositeSeam` use its roster alone, since their state is that of what they wrap. `LinkSeam` needs none:
+its roster changes once, at the end. No lexical guard asks for it. In text, a seam's roster looks like any other
+set of peers.
+
 **Features nest.** Those on one link wrap it in turn, lowest bit nearest the wire. Outside them comes the mesh's own
 byte, which says data or goodbye, as `MeshWire` has now. A feature across links may put bytes in front of data,
 behind that byte, and never touches a goodbye. To `PACED` all of that is just bytes, which is how `PacedConnection`
@@ -272,7 +286,7 @@ range, so that nobody on the path can talk a room down. It ships in the same rel
 |---|---|---|
 | 1 | The declaration, and the suite reads it. With it, the suite's single-seam half for decorators (#2439), which then holds them to their budget (#2642). | none |
 | 2 | The greeting, the two feature objects and `FormedLink`, with vectors, and `LinkSeam` over them. No fabric uses them. | none |
-| 3 | Every mesh link through them, and one roster latch in `:kuilt-core` (#2654), with "what does empty mean" as its setting | mesh |
+| 3 | Every mesh link through them. The other half of this step, one roster latch in `:kuilt-core` (#2654), is built. | mesh |
 | 4 | WebRTC: the template that #2752 asks for, small and with two peers | WebRTC |
 | 5 | `:kuilt-nw` onto the mesh | nw |
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
@@ -280,7 +294,7 @@ range, so that nobody on the path can talk a room down. It ships in the same rel
 | 9 | The range at admission | the room's Hello |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
 
-Steps 4, 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. The latch of step 3 holds #4277's
+Steps 4, 7, 8 and 9 do not wait for the mesh, so nw waits only for steps 1 to 3. `RosterGate` will hold #4277's
 roster type inside. `Seam.peers` itself changes after step 6, so nw does not wait for that, and no class that is
 about to go has to change first. #3048 can land at any time before step 10. Each move deletes the old
 class and its guard exemptions in the same PR.
@@ -293,7 +307,7 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 
 | In `NwSeam` | Where it goes |
 |---|---|
-| `Weaving` while nobody is there, and again when the last peer leaves | the latch's setting from step 3, beside the hub's rule and the peer mesh's. Nearby's host needs it too. |
+| `Weaving` while nobody is there, and again when the last peer leaves | `EmptyRoster.Waits`. Nearby's host needs it too. |
 | a queue for each link, so that a broadcast does not wait for the slowest | the mesh, for every fabric |
 | unsent frames move to the link that replaces theirs, for up to 30 s | the mesh, as part of `REPLACEABLE` |
 | a stalled peer is refused for a while | the mesh |

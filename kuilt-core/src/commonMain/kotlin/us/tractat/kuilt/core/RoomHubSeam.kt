@@ -8,10 +8,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlin.time.Duration
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.internal.FoldedStateFlow
 
 /**
  * Outbound delivery handle for one registered connection in a room — the server's way to send
@@ -135,13 +135,8 @@ internal sealed interface SpokeWire {
  *
  * All mutable state ([registered] and the [attestedPrincipals] roster) is guarded by a reentrant
  * lock. Suspend calls (authorizer, sends, spool delivery) are always performed **outside** the lock.
- * The terminal lifecycle runs through a [SeamStateGate]: [close] latches `Torn` single-shot (no more
- * non-CAS `if (_state is Torn) return`), and the roster-resurrection hazard — an in-flight [deliver]
- * re-registering a peer after `close()` collapsed the roster — is closed by folding the [closed] check
- * into the **same** critical section that mutates [registered]/[_peers]/[principals], so a post-close
- * [deliver] can never republish membership. The check is that marker and not a read of `state`
- * because [Seam.peers] requires the roster collapse to be published **before** the `Torn` latch, so
- * mid-close there is an instant at which the roster is collapsed and `state` is not yet terminal.
+ * The roster and the lifecycle are one [RosterGate]. [close] tears it, once, and a [deliver] still under way is then
+ * refused, so it can bring nobody back.
  *
  * ## A room hosted as a chosen id (protocol 16)
  *
@@ -222,7 +217,7 @@ public class RoomHubSeam internal constructor(
 
     /**
      * Host-verified principals of currently-registered peers ([PrincipalRoster]). Maintained under
-     * [lock] in the SAME critical sections that mutate [registered]/[_peers], so its key set can
+     * [lock] in the SAME critical sections that mutate [registered] and [roster], so its key set can
      * never desync from the live membership: an entry is added only alongside a registration and
      * removed only alongside a deregistration or [close].
      *
@@ -247,13 +242,17 @@ public class RoomHubSeam internal constructor(
      */
     private val refusedOldClients = mutableSetOf<OutboundSender>()
 
-    private val _attestedPrincipals = MutableStateFlow<Map<PeerId, Principal>>(emptyMap())
-    override val attestedPrincipals: StateFlow<Map<PeerId, Principal>> = _attestedPrincipals.asStateFlow()
+    // The hub is a peer in its own room (#1506), and it is as good between joiners as with them.
+    private val roster = RosterGate(selfId, EmptyRoster.SaysNothing)
+    override val peers: StateFlow<Set<PeerId>> = roster.peers
+    override val state: StateFlow<SeamState> = roster.state
 
-    // The hub is a peer in its own room roster: [Seam.peers] must include [selfId] (contract in
-    // Seam.kt). Initial value is `{ selfId }`; admission adds spokes, deregister removes only the
-    // departing spoke, so selfId stays present on any live (non-Torn) roster. #1506.
-    private val _peers = MutableStateFlow<Set<PeerId>>(setOf(selfId))
+    private val _attestedPrincipals = MutableStateFlow<Map<PeerId, Principal>>(emptyMap())
+
+    // Through the roster, so that a principal is never named for somebody who is not in it, a closed hub's included.
+    override val attestedPrincipals: StateFlow<Map<PeerId, Principal>> =
+        FoldedStateFlow(_attestedPrincipals, roster.peers) { attested, there -> attested.filterKeys { it in there } }
+
     override val capability: StateFlow<TransportCapability> = MutableStateFlow(
         TransportCapability(
             roles = emptySet(),
@@ -265,19 +264,6 @@ public class RoomHubSeam internal constructor(
             features = LinkFeatures.none("a hub does not open its links with the shared layer (#4572)"),
         ),
     ).asStateFlow()
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
-
-    // Set by [close], read by [deliver]'s registration block — both under [lock], never apart. NOT a
-    // second lifecycle latch ([stateGate] is still the single-shot close gate): it exists because the
-    // roster collapse must be published BEFORE `Torn` becomes observable ([Seam.peers]), which leaves
-    // a window in which the hub is collapsed but not yet Torn. A registration landing there would
-    // resurrect membership on a closed hub, so the guard is this marker rather than a read of
-    // `state`. Check and write share one critical section — not the check-then-set [SeamStateGate]
-    // bans, whose whole problem is that the two steps are apart.
-    private var closed = false
-
-    private val stateGate = SeamStateGate(SeamState.Woven)
-    override val state: StateFlow<SeamState> = stateGate.state
 
     /**
      * The **tightest** budget across the registered connections (#2058).
@@ -352,8 +338,9 @@ public class RoomHubSeam internal constructor(
             if (!introduce(sender)) return
             val admitted = lock.withLock {
                 if (refusesLocked(connPeerId, principal)) return@withLock false
+                // The hub can have closed since the line above. Then nothing is registered either.
+                if (roster.update { it + connPeerId } == RosterUpdate.REFUSED) return@withLock false
                 registered[connPeerId] = sender
-                _peers.update { it + connPeerId }
                 // With the guard in [refusesLocked], a `null` principal here means this id has no
                 // attestation to erase, and a non-null one either adds an entry or rewrites the same.
                 //
@@ -375,16 +362,8 @@ public class RoomHubSeam internal constructor(
      * the registration critical section.
      */
     private fun refusesLocked(connPeerId: PeerId, principal: Principal?): Boolean {
-        // Checked INSIDE the registration critical section too: a close() may have collapsed the
-        // roster while [deliver] was suspended in the authorizer or the announcement. Registering
-        // then would resurrect membership after the collapse (#1364). Folding the check into the
-        // same lock that clears the roster makes it unrepresentable.
-        //
-        // The check is [closed], not `state`: the collapse is published BEFORE the `Torn` latch
-        // ([Seam.peers]'s ordering obligation), so between the two this hub is closed while `state`
-        // still reads non-terminal. Reading `state` here would admit exactly the registration this
-        // guard exists to reject.
-        if (closed) return true
+        // [deliver] can have been suspended in the authorizer or the announcement while the hub closed.
+        if (state.value is SeamState.Torn) return true
         // THE DISPOSSESSION GUARD (#2357, #3790). An id the host verified on a link that is still
         // live goes to no link attested as anyone else, or as nobody.
         //
@@ -411,7 +390,7 @@ public class RoomHubSeam internal constructor(
         // across all its rooms. This one still decides alone for the link the loom let in while the
         // id was held unattested, and keeps the room's own maps true whoever drives it.
         //
-        // Refusal is structural and silent — not registered, not in [_peers], frame dropped —
+        // Refusal is structural and silent — not registered, not in [peers], frame dropped —
         // byte-identical in shape to an authorizer denial. Silent because kuilt-core is
         // logger-free by contract, and because the only caller of [deliver] is a
         // per-connection read loop that a throw would tear down. The cost is that a
@@ -449,7 +428,7 @@ public class RoomHubSeam internal constructor(
      * send itself runs outside [lock], so a close racing it can still let that one refusal out, which
      * is harmless: the spoke is refused either way.
      *
-     * The `!closed` term is reachable only on a multi-threaded dispatcher. [deliver] checks [closed]
+     * The `Torn` term is reachable only on a multi-threaded dispatcher. [deliver] checks it
      * under [lock] just before calling here, with no suspension point between, so on a single-threaded
      * one no [close] can run in between and no test there can make the term matter.
      */
@@ -458,7 +437,7 @@ public class RoomHubSeam internal constructor(
             ChosenHostId.OldClients.TellNothing -> return false
             is ChosenHostId.OldClients.Refuse -> told.payload
         }
-        val first = lock.withLock { !closed && refusedOldClients.add(sender) }
+        val first = lock.withLock { state.value !is SeamState.Torn && refusedOldClients.add(sender) }
         if (first) runCatchingCancellable { sender.send(payload) }
         return false
     }
@@ -475,7 +454,7 @@ public class RoomHubSeam internal constructor(
             refusedOldClients.remove(sender)
             if (registered[connPeerId] === sender) {
                 registered.remove(connPeerId)
-                _peers.update { it - connPeerId }
+                roster.update { it - connPeerId }
                 if (principals.remove(connPeerId) != null) _attestedPrincipals.value = principals.toMap()
             }
         }
@@ -523,43 +502,27 @@ public class RoomHubSeam internal constructor(
     }
 
     override suspend fun close(reason: CloseReason) {
-        // Leave the owner's room table FIRST, before `closed` is set. This guarantees only that a
+        // Leave the owner's room table FIRST, before the roster is torn. This guarantees only that a
         // host of this name arriving AFTER close() starts never gets a hub already marked closed
-        // (told after the collapse instead, a host landing in between would be handed this hub,
+        // (told after that instead, a host landing in between would be handed this hub,
         // closed and still listed: #3041 in a narrower window). It does not stop a host that landed
         // BEFORE the owner's close reached here: the room table is idempotent and drops the entry
         // only through this hook, so that host got this hub, which then closes. Callers must
         // finish closing the old room before re-hosting its name (see [MuxServerLoom]).
         // A frame already past the loom's room lookup can likewise still reach this hub, because
-        // the lookup and the [deliver] are not atomic; the roster collapse plus the [closed]
-        // re-check in [deliver] contain it. Outside [lock], so the owner's own lock is never
+        // the lookup and the [deliver] are not atomic; the torn [roster] refuses it. Outside [lock], so the owner's own lock is never
         // taken inside this hub's.
         onClose(this)
-        // Collapse the roster to { selfId } BEFORE latching Torn. [Seam.peers] makes that an ORDERED
-        // obligation — a consumer woken by the terminal state must already observe the collapse — and
-        // it is `{ selfId }`, not `emptySet()`: the hub is a peer in its own room roster, so an empty
-        // set overshoots the contract in the other direction (see the [_peers] note above).
-        //
-        // The [closed] marker set in the SAME critical section is what replaces the old latch-first
-        // order. That order existed so a [deliver] acquiring the lock after the clear would read
-        // `Torn` and decline; with the collapse now ahead of the latch there is a window in which the
-        // hub is collapsed but not yet Torn, so the guard can no longer be a read of `state`. Marking
-        // and clearing atomically closes that window instead of narrowing it — and it is strictly
-        // stronger than the state read, since it cannot be observed half-applied.
-        //
-        // [lock] is deliberately NOT held across `tear`: that write resumes `state` collectors, which
-        // can run consumer code inline and re-enter this hub, inverting the lock order against
-        // [deliver]. Clearing before the (still single-shot) latch is safe for a losing caller too —
-        // everything in the block is idempotent.
+        // The roster's gate ends both the roster and the state, and after it no [deliver] can register anybody. So what
+        // is cleared next stays clear. Not under [lock]: it can run a collector's code, which may call this hub.
+        val ended = roster.tear(reason)
         lock.withLock {
-            closed = true
             registered.clear()
             principals.clear()
             refusedOldClients.clear()
-            _peers.value = setOf(selfId)
             _attestedPrincipals.value = emptyMap()
         }
-        if (!stateGate.tear(reason)) return
+        if (!ended) return
         inboundSpool.close()
     }
 

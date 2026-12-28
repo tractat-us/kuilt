@@ -30,6 +30,7 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
@@ -40,6 +41,7 @@ import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.PumpFailure
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.RosterGate
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -314,8 +316,9 @@ internal class CompositeSeam(
     // This is the single-writer serialisation that keeps snapshot→publish atomic — see [publishCapability].
     private val capabilityRecomputes = Channel<Unit>(Channel.CONFLATED)
 
-    private val _peers = MutableStateFlow(setOf(selfId))
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    // Only its roster is used: this seam's state is its plies', and [stateGate] holds it.
+    private val roster = RosterGate(selfId, EmptyRoster.SaysNothing)
+    override val peers: StateFlow<Set<PeerId>> = roster.peers
 
     // Peers recompute requests, drained by the single [peersWriter] coroutine. CONFLATED for the same
     // reason as [capabilityRecomputes]: every recompute reads current state, so only the latest request
@@ -382,9 +385,7 @@ internal class CompositeSeam(
 
     // The SINGLE peers writer — the identical pattern, for the identical reason, on the third strand of the
     // same class (#1784; `state` was fixed by [SeamStateGate] in #1135 and `capability` by
-    // [capabilityWriter] in #1712). Unlike [capabilityWriter] it is NOT left to die with [scope]:
-    // [collapseAndTear] cancelAndJoins it first, because [_peers] has no gate to make a late publish a no-op
-    // (#1816).
+    // [capabilityWriter] in #1712). It dies with [scope] too: [roster] takes nothing from it after a close (#1816).
     private val peersWriter: Job
 
     init {
@@ -1101,7 +1102,7 @@ internal class CompositeSeam(
      * member of that ply's peer set.
      *
      * **Runs on the single [peersWriter] coroutine only** — hence private, with everything else going
-     * through [recomputePeers]. Snapshot-then-publish is a read-modify-write and the [_peers] write happens
+     * through [recomputePeers]. Snapshot-then-publish is a read-modify-write and the [roster] write happens
      * *outside* [lock] (emitting to a `StateFlow` can resume an unconfined collector inline, and running
      * arbitrary consumer code under [lock] risks a deadlock on a lock this class treats as non-reentrant).
      * Snapshots taken under the lock are totally ordered; publishes made outside it are **not**. Before
@@ -1153,10 +1154,9 @@ internal class CompositeSeam(
      * set contributes nothing but its own transport id, which no link has as a remote. Every fabric is
      * checked against it by `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn` rather than trusted.
      *
-     * [CompositeSeam] was itself the in-tree violator — [close] left [_peers] frozen at the pre-close roster
+     * [CompositeSeam] was itself the in-tree violator: [close] left [peers] frozen at the pre-close roster
      * forever, and a composite is type-legal as a *ply* of another composite ([CompositeLoom] is a [Loom]).
-     * Fixed in [collapseAndTear], which explains why the naive `_peers.value = setOf(selfId)` races this
-     * writer.
+     * [collapseAndTear] is the fix, and [roster] keeps this writer from undoing it.
      *
      * Adding `handle.state` to [reachablePeersLocked]'s predicate looks like a further hardening and **is
      * not**: the pump that mirrors [PlyHandle.state] requests only a *capability* recompute, never a peers
@@ -1175,7 +1175,7 @@ internal class CompositeSeam(
         // the SAME predicate rather than a restatement that could drift (#1804). Snapshot under the lock,
         // publish outside it.
         val reachable = lock.withLock { reachablePeersLocked() }
-        _peers.value = reachable
+        roster.update { reachable }
         // In this order, so that whoever is told of Woven finds the peer.
         if (reachable.size > 1) opened.value = true
     }
@@ -1221,9 +1221,9 @@ internal class CompositeSeam(
      *    the #1784 defect, fixed): a persistent divergence therefore means the **request** never happened or
      *    can never be served — a lost *trigger* (some fold input advanced without a `trySend`), or
      *    [peersWriter] itself is dead. Read once and it may simply be a request still in flight; read twice,
-     *    unchanged, and it is one of those two. **Discount a torn seam before reading it that way:** on a
-     *    seam [close] has run, [collapseAndTear] cancels the writer deliberately, so "the writer is dead" is
-     *    the normal terminal state there and says nothing — check [state] first (#1816).
+     *    unchanged, and it is one of those two. **Discount a torn seam before reading it that way:** a
+     *    [close] cancels the writer with [scope], and [roster] refuses it, so a divergence there says
+     *    nothing — check [state] first (#1816).
      *  - [PeersStrand.wouldPublish] **equals** [peers] while `peers` is short of what the test expects ⇒ the
      *    fold's own **inputs** are wrong, not its publishing — exhaustively, since the fold is total over its
      *    three inputs. Any of: a ply's *mirrored* peer set ([PlyHandle.transportPeers]) never advanced (its
@@ -1456,11 +1456,8 @@ internal class CompositeSeam(
      * the earlier point-fix needed is therefore gone: the scope is cancelled (non-joining) purely to
      * release the pump coroutines. `tear()` also subsumes the old single-shot `closed` atomic.
      *
-     * **[peers] is the exception, and it *is* ordering-sensitive in two ways** — [_peers] has no gate, so
-     * [collapseAndTear] both stops the single [peersWriter] before publishing `{ selfId }` (or an
-     * in-flight publish holding a pre-close snapshot lands last) *and* publishes it before `tear()`, so a
-     * consumer woken by the terminal state already sees the collapse. That is why the tear is not the
-     * first statement of this method. See [collapseAndTear] (#1816).
+     * **[peers] has a gate too, [roster], and it is torn first,** so whoever is woken by the terminal state already
+     * sees the collapse. See [collapseAndTear] (#1816).
      *
      * **Ordinary ply failures do not skip later close attempts.** This method is the plies' last holder — it
      * drains `live` and is single-shot — so the per-ply close goes through [closePlyBestEffort] and the
@@ -1563,59 +1560,20 @@ internal class CompositeSeam(
      * roster, and **any other trigger** (a sibling ply's peers edge, a hello on any inbound pump, a
      * detach) that runs a fold in that window publishes a composite [peers] advertising a peer reachable
      * only through this dead seam — #1816's exact defect, transiently. Latching first and collapsing
-     * afterwards would make that window *wider* here than anywhere else in the tree, because the collapse
-     * below is preceded by a **suspending** join. Collapsing first removes the window instead of
-     * narrowing it. `LinkSeam.tearDown` and `MeshSeam.tearDown` are the same shape, for the same reason.
+     * afterwards leaves that window open. Collapsing first removes it. `LinkSeam.tearDown` and [RosterGate] have the
+     * same order, for the same reason.
      *
-     * ### The collapse is not `_peers.value = setOf(selfId)` — that races the writer
-     * [publishPeers] snapshots under [lock] and writes **outside** it. A writer preempted in that gap
-     * holds a pre-close snapshot and, resuming after a bare assignment here, lands the old roster
-     * **last** — with no periodic backstop and no trigger left, permanently. That is #1784's defect
-     * approached from the other side, so the fix is the same shape: stop the single writer *first*.
-     * [Job.cancelAndJoin], never `cancel()` — the **join** is what turns "no publish is in flight" from
-     * likely into true. It is bounded: the writer's only suspension point is the conflated-channel
-     * receive and [publishPeers] never suspends, so the join waits at most for one fold.
+     * ### A late publish
+     * [publishPeers] takes its snapshot under [lock] and writes outside it, so one can be under way with a roster from
+     * before the close. [roster] refuses it. So the writer needs no join, and nothing here suspends.
      *
-     * It does **not** deadlock when reached *from* [peersWriter] — and that path is reachable, contrary
-     * to the obvious argument. [publishPeers] writes `_peers` outside [lock] precisely because emitting
-     * to a [StateFlow] can resume an unconfined collector inline, so arbitrary consumer code can run on
-     * the writer's own coroutine and call [close] from there. What saves it is not unreachability but
-     * unwinding: the [Job.join] suspends, which returns control through the inline resumption back into
-     * the writer; the writer then observes its own cancellation at the conflated receive, completes, and
-     * resumes the join.
-     *
-     * Any [recomputePeers] arriving afterwards is inert: the channel has no reader, and [_peers] has no
-     * other writer, so the collapse is final regardless of when `live` is cleared.
-     *
-     * ### Why the shield, and why `tear` is inside it
-     * Cancelled after the latch but before the collapse, the seam would be permanently `Torn` while
-     * permanently advertising peers — unrecoverable, and a best-effort teardown is usually running
-     * precisely *because* something is being cancelled.
-     *
-     * The other direction is subtler than "cancelled between the two statements". A shield boundary is
-     * not itself a cancellation point: a `withContext(NonCancellable)` block runs to completion in an
-     * already-cancelled caller, and — since [close] keeps the caller's dispatcher, so the block takes
-     * the undispatched fast path — the code *after* the shield still runs too. So a shielded collapse
-     * followed by an unshielded [SeamStateGate.tear] would in practice still latch. Keeping all three
-     * inside one shield is nonetheless the only shape that does not rest on that undocumented exit
-     * behaviour, and it is the only one that also covers the genuinely reachable variant: with the join
-     * left *outside* the shield, [Job.cancelAndJoin] throws in a cancelled caller and strands a live
-     * seam holding a frozen **pre-close** roster with no writer left to correct it — strictly worse,
-     * since the roster still names peers that are already gone.
-     *
-     * Everything inside is bounded and makes no consumer-authored call.
-     *
-     * ### A losing caller re-runs the collapse, harmlessly
-     * Both statements before the gate are idempotent — the writer is already dead, the roster is already
-     * `{ selfId }` — so an unwinnable second [close] costs a completed-job join and one identical write.
-     * This is exactly the argument `LinkSeam.tearDown` records for its own collapse-before-latch.
+     * ### A losing caller
+     * It finds both gates torn, and changes nothing.
      */
-    private suspend fun collapseAndTear(reason: CloseReason): Boolean =
-        withContext(NonCancellable) {
-            peersWriter.cancelAndJoin()
-            _peers.value = setOf(selfId)
-            stateGate.tear(reason)
-        }
+    private fun collapseAndTear(reason: CloseReason): Boolean {
+        roster.tear(reason)
+        return stateGate.tear(reason)
+    }
 
     internal companion object {
         /**

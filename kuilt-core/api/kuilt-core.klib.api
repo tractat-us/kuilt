@@ -57,6 +57,18 @@ final enum class us.tractat.kuilt.core/Reach : kotlin/Enum<us.tractat.kuilt.core
     final fun values(): kotlin/Array<us.tractat.kuilt.core/Reach> // us.tractat.kuilt.core/Reach.values|values#static(){}[0]
 }
 
+final enum class us.tractat.kuilt.core/RosterUpdate : kotlin/Enum<us.tractat.kuilt.core/RosterUpdate> { // us.tractat.kuilt.core/RosterUpdate|null[0]
+    enum entry ENDED // us.tractat.kuilt.core/RosterUpdate.ENDED|null[0]
+    enum entry REFUSED // us.tractat.kuilt.core/RosterUpdate.REFUSED|null[0]
+    enum entry TAKEN // us.tractat.kuilt.core/RosterUpdate.TAKEN|null[0]
+
+    final val entries // us.tractat.kuilt.core/RosterUpdate.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.core/RosterUpdate> // us.tractat.kuilt.core/RosterUpdate.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.core/RosterUpdate // us.tractat.kuilt.core/RosterUpdate.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.core/RosterUpdate> // us.tractat.kuilt.core/RosterUpdate.values|values#static(){}[0]
+}
+
 abstract fun interface us.tractat.kuilt.core.fabric/LinkAdmission { // us.tractat.kuilt.core.fabric/LinkAdmission|null[0]
     abstract suspend fun admit(us.tractat.kuilt.core/Principal?, us.tractat.kuilt.core/PeerId): kotlin/Boolean // us.tractat.kuilt.core.fabric/LinkAdmission.admit|admit(us.tractat.kuilt.core.Principal?;us.tractat.kuilt.core.PeerId){}[0]
 
@@ -416,6 +428,33 @@ sealed interface us.tractat.kuilt.core/DerivedIdScope { // us.tractat.kuilt.core
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/DerivedIdScope.PerRoom.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/DerivedIdScope.PerRoom.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.core/DerivedIdScope.PerRoom.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.core/EmptyRoster { // us.tractat.kuilt.core/EmptyRoster|null[0]
+    final class Ends : us.tractat.kuilt.core/EmptyRoster { // us.tractat.kuilt.core/EmptyRoster.Ends|null[0]
+        constructor <init>(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.core/EmptyRoster.Ends.<init>|<init>(us.tractat.kuilt.core.CloseReason){}[0]
+
+        final val reason // us.tractat.kuilt.core/EmptyRoster.Ends.reason|{}reason[0]
+            final fun <get-reason>(): us.tractat.kuilt.core/CloseReason // us.tractat.kuilt.core/EmptyRoster.Ends.reason.<get-reason>|<get-reason>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.core/CloseReason // us.tractat.kuilt.core/EmptyRoster.Ends.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.core/CloseReason = ...): us.tractat.kuilt.core/EmptyRoster.Ends // us.tractat.kuilt.core/EmptyRoster.Ends.copy|copy(us.tractat.kuilt.core.CloseReason){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/EmptyRoster.Ends.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/EmptyRoster.Ends.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core/EmptyRoster.Ends.toString|toString(){}[0]
+    }
+
+    final object SaysNothing : us.tractat.kuilt.core/EmptyRoster { // us.tractat.kuilt.core/EmptyRoster.SaysNothing|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/EmptyRoster.SaysNothing.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/EmptyRoster.SaysNothing.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core/EmptyRoster.SaysNothing.toString|toString(){}[0]
+    }
+
+    final object Waits : us.tractat.kuilt.core/EmptyRoster { // us.tractat.kuilt.core/EmptyRoster.Waits|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core/EmptyRoster.Waits.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core/EmptyRoster.Waits.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core/EmptyRoster.Waits.toString|toString(){}[0]
     }
 }
 
@@ -1014,6 +1053,18 @@ final class us.tractat.kuilt.core/RoomHubSeam : us.tractat.kuilt.core/PrincipalR
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.core/RoomHubSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
     final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.core/RoomHubSeam.flush|flush(kotlin.time.Duration){}[0]
     final suspend fun sendTo(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.core/RoomHubSeam.sendTo|sendTo(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
+}
+
+final class us.tractat.kuilt.core/RosterGate { // us.tractat.kuilt.core/RosterGate|null[0]
+    constructor <init>(us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/EmptyRoster, kotlin.collections/Set<us.tractat.kuilt.core/PeerId> = ...) // us.tractat.kuilt.core/RosterGate.<init>|<init>(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.EmptyRoster;kotlin.collections.Set<us.tractat.kuilt.core.PeerId>){}[0]
+
+    final val peers // us.tractat.kuilt.core/RosterGate.peers|{}peers[0]
+        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core/RosterGate.peers.<get-peers>|<get-peers>(){}[0]
+    final val state // us.tractat.kuilt.core/RosterGate.state|{}state[0]
+        final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.core/RosterGate.state.<get-state>|<get-state>(){}[0]
+
+    final fun tear(us.tractat.kuilt.core/CloseReason): kotlin/Boolean // us.tractat.kuilt.core/RosterGate.tear|tear(us.tractat.kuilt.core.CloseReason){}[0]
+    final fun update(kotlin/Function1<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>>): us.tractat.kuilt.core/RosterUpdate // us.tractat.kuilt.core/RosterGate.update|update(kotlin.Function1<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>,kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>){}[0]
 }
 
 final class us.tractat.kuilt.core/SeamCollapsedException : kotlin/Exception { // us.tractat.kuilt.core/SeamCollapsedException|null[0]

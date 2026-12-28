@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
+import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import kotlinx.coroutines.sync.withLock as withMutex
@@ -37,9 +38,10 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.RosterGate
+import us.tractat.kuilt.core.RosterUpdate
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.SeamStateGate
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
@@ -860,10 +862,16 @@ private class MeshSeam(
      */
     private val orderingHolds = mutableMapOf<PeerId, OrderingHold>()
 
-    private val _peers = MutableStateFlow(setOf(selfId))
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    /** Its others are the keys of [links]. Both change in one critical section, so neither can lag the other. */
+    private val roster = RosterGate(
+        selfId,
+        whenEmpty = if (latchTornWhenDrained) EmptyRoster.Ends(CloseReason.RemoteRequested) else EmptyRoster.SaysNothing,
+        others = initialLinks.keys,
+    )
+    override val peers: StateFlow<Set<PeerId>> = roster.peers
+    override val state: StateFlow<SeamState> = roster.state
 
-    // Written with [_peers], under [lock]: a link that comes or goes can change the least that the links claim.
+    // Written with [roster], under [lock]: a link that comes or goes can change the least that the links claim.
     private val _capability = MutableStateFlow(leastOf(emptyList()))
     override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
 
@@ -879,9 +887,6 @@ private class MeshSeam(
 
     /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */
     private val closedHere = atomic(false)
-
-    private val stateGate = SeamStateGate(SeamState.Woven)
-    override val state: StateFlow<SeamState> = stateGate.state
 
     /**
      * The **tightest** ceiling across the live links, since one payload goes to all of them
@@ -923,9 +928,7 @@ private class MeshSeam(
     init {
         // Populate the link map before any readLoop can observe it. No coroutine has started yet.
         links.putAll(initialLinks)
-        _peers.value = buildPeerSet()
-        _capability.value = leastOf(links.values)
-        _attestedPrincipals.value = buildRoster()
+        publishClaims()
 
         // Register construction's dedup losers as draining and arm their peers' ordering holds — ALL of
         // it before a single read loop is launched below, so no live-link frame can outrun a hold (#2485).
@@ -1100,7 +1103,12 @@ private class MeshSeam(
      * can never desync from [links].
      */
     private fun publishRosters() {
-        _peers.value = buildPeerSet()
+        roster.update { links.keys.toSet() }
+        publishClaims()
+    }
+
+    /** What is said of the live links beside who is there. Under [lock], as [publishRosters]. */
+    private fun publishClaims() {
         _capability.value = leastOf(links.values)
         _attestedPrincipals.value = buildRoster()
     }
@@ -1463,98 +1471,68 @@ private class MeshSeam(
     }
 
     /**
-     * Single-shot seam teardown. The first caller collapses the rosters and latches [SeamState.Torn]
-     * in ONE critical section under [lock], returning the connections to close; every later caller
-     * sees the latch already set and returns `null`. Doing the roster-collapse and the `tear()` in the
-     * same lock keeps "peers before state" atomic — a consumer that observes `Torn` already sees the
-     * collapsed roster — and means a post-tear [removePeer]/[admitOrReject] (which take the same lock)
-     * see `Torn` and cannot republish a stale roster. The suspending `conn.close()` happens OUTSIDE the
-     * lock, in the caller. `scope.cancel()` cancels every `readLoop`, whose `finally` calls back into
-     * [removePeer] — a no-op once `links` is cleared. The gate ([stateGate]) subsumes the old `closed`
-     * atomic; `tear()` is safe to call from `readLoop`'s `finally` (a plain latched write, no join).
+     * End the seam, once. The first caller gets the connections to close, and every later one gets `null`.
+     *
+     * All of it is under [lock], so an [admitOrReject] or a [removePeer] comes before it or finds the seam torn. The
+     * closes suspend, so they are the caller's, outside the lock.
      */
     private fun tearDown(reason: CloseReason): List<Connection>? {
-        val conns = lock.withLock {
-            // Single-shot INSIDE the lock: a loser sees Torn already latched and bails.
+        val held = lock.withLock {
             if (state.value is SeamState.Torn) return null
-            // DRAINING links are in the snapshot too (#2474). They are deliberately absent from
-            // `links`, so without this a teardown mid-drain would cancel their read loops and leave
-            // the connections open forever — exactly the half-open leak this snapshot exists to
-            // prevent, reintroduced by the one map that does not appear in it.
-            val snapshot = links.values.map { it.conn } + draining.keys.map { it.conn }
-            links.clear()
-            draining.values.forEach { it.bound.cancel() }
-            draining.clear()
-            _peers.value = setOf(selfId)
-            _capability.value = leastOf(emptyList())
-            _attestedPrincipals.value = emptyMap()
-            // Latch Torn LAST in this section so the collapsed roster is published before Torn.
-            stateGate.tear(reason)
-            snapshot
+            letGoLocked().also { roster.tear(reason) }
         }
+        stopReading()
+        return held
+    }
+
+    /** Every connection this seam still has, with its books cleared. MUST be called with [lock] held. */
+    private fun letGoLocked(): List<Connection> {
+        // The draining links too (#2474). They are not in [links], and their read loops are about to be cancelled, so
+        // nothing else would close them.
+        val held = links.values.map { it.conn } + draining.keys.map { it.conn }
+        links.clear()
+        draining.values.forEach { it.bound.cancel() }
+        draining.clear()
+        publishClaims()
+        return held
+    }
+
+    /** Cancels every [readLoop]. Its `finally` calls [removePeer], which finds no link. */
+    private fun stopReading() {
         spool.close()
         scope.cancel()
-        return conns
     }
 
     /**
-     * Remove a peer from the live link map and update the peer set. Thread-safe.
+     * Take a peer off the live links, unless another link has replaced [conn] by now: a read loop that ends late must
+     * not cost the peer its new link.
      *
-     * When [conn] is given, only remove the peer if the live link is THAT conn — so a stale
-     * readLoop for a deduped/replaced link can't evict the surviving link to the same peer.
+     * In a peer mesh that can end the seam. [roster] decides it as the last peer goes, under [lock], so no link can be
+     * admitted in between.
      */
-    private suspend fun removePeer(remoteId: PeerId, conn: Connection? = null) {
-        // buildPeerSet and _peers.value assignment are inside the same lock acquisition as the
-        // remove so that tearDown's peers-collapse (also inside the lock) cannot be overwritten
-        // by a stale buildPeerSet result computed before tearDown cleared links. The drain check
-        // reads `links` in the SAME critical section as the removal so the "last link gone"
-        // decision cannot race a concurrent removal/admission.
-        val drained = lock.withLock {
-            val live = links[remoteId] ?: return@withLock false
-            if (conn != null && live.conn !== conn) return@withLock false
+    private suspend fun removePeer(remoteId: PeerId, conn: Connection) {
+        val held = lock.withLock {
+            if (links[remoteId]?.conn !== conn) return
             links.remove(remoteId)
-            publishRosters()
-            latchTornWhenDrained && links.isEmpty()
+            // Before the roster, so that whoever is told of `Torn` finds nobody's principal.
+            publishClaims()
+            if (roster.update { it - remoteId } != RosterUpdate.ENDED) return
+            letGoLocked()
         }
-        if (!drained) return
-
-        // Drain-latch (peer-mesh only): the last link dropped after the mesh was non-empty. Funnel
-        // through the same single-shot teardown as close() — latch Torn, close the inbound spool, and
-        // cancel the read scope, single-shot and ordered (Torn is latched inside the lock; the spool
-        // close/scope cancel follow, matching close()). A concurrent removePeer that also observes the
-        // empty set is a no-op (tearDown returns null the second time).
-        //
-        // We MUST close the returned conns, exactly as close() does. Usually the map is already empty
-        // here (this removal emptied it), so there is nothing to close — but an addLink that admitted a
-        // fresh link in the window between this lock release and tearDown re-acquiring the lock leaves
-        // that just-installed conn in tearDown's snapshot; dropping it on the floor would leak a
-        // half-open connection (seam Torn, scope cancelled, conn never closed).
-        val toClose = tearDown(CloseReason.RemoteRequested).orEmpty()
-        // NonCancellable: the drain path can run inside readLoop's `finally`, and tearDown's
-        // scope.cancel() cancels exactly that readLoop's coroutine — without NonCancellable the closes
-        // below would be skipped by the in-flight cancellation, reintroducing the leak.
+        stopReading()
+        // Shielded: this can run in a read loop's `finally`, and [stopReading] has just cancelled that loop.
         withContext(NonCancellable) {
-            // Per-conn `try`/`catch (Throwable)` rather than `runCatchingCancellable`: inside the shield
-            // this block's Job is parented to [NonCancellable], so a `CancellationException` arriving here
-            // can only be one the consumer's `Connection.close` minted itself (a close-handshake
-            // `withTimeout`) — never our own cancellation. `runCatchingCancellable` would rethrow that one
-            // case, abandoning every remaining conn and reintroducing the very half-open-connection leak
-            // this shield exists to prevent (#1803).
-            toClose.forEach {
+            // A plain catch, since in here a cancellation can only be one that a connection's own close made up. It
+            // must not stop the rest from being closed (#1803).
+            held.forEach {
                 try {
                     it.close()
                 } catch (_: Throwable) {
-                    // Best-effort: one conn refusing to close must not stop its siblings being closed.
+                    // One connection that refuses to close must not stop the others.
                 }
             }
         }
     }
-
-    private fun buildPeerSet(): Set<PeerId> =
-        buildSet {
-            add(selfId)
-            addAll(links.keys)
-        }
 
     /** Attested principals of the live links. MUST be called with [lock] held (reads [links]). */
     private fun buildRoster(): Map<PeerId, Principal> =

@@ -318,8 +318,8 @@ class TieredSeamTest {
                     // `FakeSeam.tear` collapses its own roster first, so the union pump alone already
                     // computes `{ node } ∪ { node }`. (The comment this replaces claimed the opposite —
                     // "FakeSeam.close leaves its own peers standing" — which stopped being true when
-                    // #1854 landed, and nothing reddened.) The pump's `collapseRoster()` and its
-                    // `collapsed` MARKER are pinned instead by the post-collapse emission in
+                    // #1854 landed, and nothing reddened.) That the union's own `RosterGate` ends
+                    // with it is pinned instead by the post-collapse emission in
                     // [aTierThatLeavesTornCannotReviveTheLatchedUnion], which is the only place a tier
                     // can be made to emit a roster after its own tear.
                     assertEquals(
@@ -345,8 +345,8 @@ class TieredSeamTest {
      * is [SeamStateGate]'s, and what this pins is that [TieredSeam]'s state pump *routes through it* —
      * publishing recoverable rollups via `update()` rather than writing the flow directly. The roster
      * half is the same shape one field over: a post-collapse union emission is the one thing that could
-     * republish the roster, and the `collapsed` marker (not a read of `state`, which is not yet latched
-     * mid-close) is what absorbs it. A rewiring that lost either would leave every other test here
+     * republish the roster, and [RosterGate], which has ended by then, refuses it (not a read of `state`,
+     * which is not yet latched mid-close). A rewiring that lost either would leave every other test here
      * green.
      */
     @Test

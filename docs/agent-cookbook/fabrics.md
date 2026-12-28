@@ -824,6 +824,39 @@ assertIs<SeamState.Torn>(gate.state.value)
 
 **Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow (`NwSeam`'s two writers, the live one and the terminal latch, both take its own lock), and a single-threaded target, where nothing can run between the read and the write (`WebRTCPeerLink` on wasmJs, which documents exactly that).
 
+## Who a seam can reach
+
+**Intent:** publish your fabric's `peers` when a transport callback can add a peer while `close()` is emptying the list. The callback that comes last would leave a dead seam naming peers for ever.
+**Primitive:** `RosterGate` (`:kuilt-core`).
+
+A flag beside a `MutableStateFlow<Set<PeerId>>` does not fix it unless both are read and written in one step. An atomic update of the set alone does not either: the callback often comes after the close is done, and then there is nothing to collide with. The gate keeps the roster and "it has ended" in one value, so `peers` is this peer alone by the time anybody sees `Torn`.
+
+You say what it means that nobody else is there: nothing for a hub (`EmptyRoster.SaysNothing`), `Weaving` for a room that waits (`Waits`), or the end for a session between peers (`Ends`). `update` answers `ENDED` to the one caller that took the last peer away, and that caller cleans up. If your seam's state follows something else than who is there, keep a `SeamStateGate` for the state and tear the roster first.
+
+<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/RosterGateSamples.kt#sampleRosterGate -->
+```kotlin
+val me = PeerId("me")
+val ann = PeerId("ann")
+val roster = RosterGate(me, EmptyRoster.Ends(CloseReason.RemoteRequested))
+
+// Nobody has come yet, so nothing is over.
+assertIs<SeamState.Woven>(roster.state.value)
+
+assertEquals(RosterUpdate.TAKEN, roster.update { it + ann })
+assertEquals(setOf(me, ann), roster.peers.value)
+
+// The last peer leaves. One caller is told that this ended the seam, and does the cleaning up.
+assertEquals(RosterUpdate.ENDED, roster.update { it - ann })
+assertIs<SeamState.Torn>(roster.state.value)
+
+// A callback that was still under way. It cannot put a peer on a dead seam.
+assertEquals(RosterUpdate.REFUSED, roster.update { it + ann })
+assertEquals(setOf(me), roster.peers.value)
+
+// So a close that comes now has nothing left to do.
+assertFalse(roster.tear(CloseReason.Normal))
+```
+
 ## Durable storage
 
 **Intent:** keep a blob of bytes under a name so it is still there after a restart or a crash — "save this to disk", "persist it across launches", "write it somewhere it won't be lost". Don't hand-roll a write-temp-then-`fsync`-then-atomic-rename dance, an `expect`/`actual` file helper per platform, or an IndexedDB wrapper.
