@@ -1,6 +1,7 @@
 package us.tractat.kuilt.test
 
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -8,6 +9,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 
 /**
  * What a fake recorded or delivered is what was sent, whatever the caller does with its array next. A fake
@@ -64,6 +66,34 @@ class FakesCopyWhatTheyAreHandedTest {
         val (near, far) = connectionPair()
         reusingItsBuffer { near.send(it) }
         assertContentEquals(SENT, far.incoming.first())
+    }
+
+    @Test
+    fun aReorderedBroadcastIsWhatWasSent() = runTest {
+        val inner = FakeSeam(alice, setOf(alice, bob))
+        val seam = holding(inner)
+        reusingItsBuffer { seam.broadcast(it) }
+        release(seam)
+        assertContentEquals(SENT, inner.broadcasts.single())
+    }
+
+    @Test
+    fun aReorderedSendToIsWhatWasSent() = runTest {
+        val inner = FakeSeam(alice, setOf(alice, bob))
+        val seam = holding(inner)
+        reusingItsBuffer { seam.sendTo(bob, it) }
+        release(seam)
+        assertContentEquals(SENT, inner.directed.single().second)
+    }
+
+    /** A seam that holds the next frame sent, until [release]. */
+    private fun TestScope.holding(inner: FakeSeam) =
+        FaultySeam(inner, backgroundScope, FaultProfile.ReorderWindow(windowSize = 2, seed = 0L, direction = Direction.Outbound))
+
+    private fun TestScope.release(seam: FaultySeam) {
+        assertEquals(1L, seam.framesDelayed, "rig: the frame was held")
+        seam.heal()
+        testScheduler.runCurrent()
     }
 
     private suspend fun reusingItsBuffer(send: suspend (ByteArray) -> Unit) {
