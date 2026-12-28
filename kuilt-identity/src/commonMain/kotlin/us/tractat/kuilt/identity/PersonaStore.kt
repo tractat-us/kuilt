@@ -47,6 +47,41 @@ public class StoredPersona internal constructor(
 }
 
 /**
+ * One persona [PersonaStore.personas] leaves out: its [id], and the [reason].
+ *
+ * [PersonaStore.forget] takes the [id], and [PersonaStore.keyHandles] lists its keys.
+ *
+ * @sample us.tractat.kuilt.identity.sampleWithheldPersonas
+ */
+public class WithheldPersona internal constructor(
+    /** The persona. */
+    public val id: PersonaId,
+    /** Why [PersonaStore.personas] leaves it out. */
+    public val reason: WithheldReason,
+) {
+    override fun toString(): String = "WithheldPersona(${id.value}, $reason)"
+}
+
+/** Why [PersonaStore.personas] leaves a persona out. */
+public enum class WithheldReason {
+    /**
+     * This device's current key for the persona is gone from the key store, or did not read when
+     * [PersonaStore.open] tried it. [PersonaStore.graph] still answers for the persona. The key may
+     * read at a later [open][PersonaStore.open], when the trouble was one that passes.
+     */
+    CurrentKeyNotRead,
+
+    /**
+     * A forget of the persona began and has not finished: it is running now, or the key store refused
+     * an erase. [PersonaStore.graph] answers `null`. [PersonaStore.forget] with its id finishes it, and
+     * so does the next [open][PersonaStore.open].
+     *
+     * It is the reason given even when the current key did not read either.
+     */
+    ForgetUnfinished,
+}
+
+/**
  * A persona's recovery method: what a [RecoveryKeySource] gives an inception to commit to, and what
  * this device keeps of it ([PersonaStore.recoveryMethods]). A [P256] key, or a [Passkey] with the
  * relying party id its commitment covers.
@@ -449,10 +484,43 @@ public class PersonaStore private constructor(
         return if (asked == inception.recoveryCommitments) methods.asIndex() else null
     }
 
-    /** Every persona this device holds whose current key reads back, in id order. */
+    /**
+     * Every persona this device holds whose current key reads back, in id order. The personas it
+     * leaves out are [withheldPersonas].
+     */
     public fun personas(): List<StoredPersona> = state.value.let { s ->
         s.entries.values.filter { !it.forgetting }.mapNotNull { entry -> s.keys[entry.current.handle]?.let { entry.stored(it) } }
     }
+
+    /**
+     * Every persona [personas] leaves out and why, in id order, so an app can tell "this device holds
+     * no other persona" from "it holds one it can't show". Both lists empty means none is left.
+     *
+     * **A [forgetAll] under way is the exception.** The personas it is erasing are in neither list,
+     * since its mark names only the ones it keeps. That lasts until the wipe finishes, and until then
+     * [pending] lists those of their keys that are still in the key store.
+     *
+     * The two lists are two reads. A forget that starts between them can put a persona in both, and
+     * an [adopt] between them, of a persona whose current key did not read, can leave it out of both.
+     *
+     * @sample us.tractat.kuilt.identity.sampleWithheldPersonas
+     */
+    public fun withheldPersonas(): List<WithheldPersona> = emptyList()
+
+    /**
+     * The handles of this device's keys for [persona]: its former keys, then its current one, last.
+     * Empty for a persona not here. It answers for the personas in [personas] and in
+     * [withheldPersonas] alike.
+     *
+     * It is what this store recorded, not what the key store holds now. A key that does not read is
+     * listed, and so is one that is gone, so a handle here that [DeviceKeyStore.personaKeyHandles]
+     * does not list is a key this device has lost. A former key is one an [adopt] replaced, or one
+     * [open] found and bound without making it current. The order among former keys says nothing about
+     * their age.
+     *
+     * @sample us.tractat.kuilt.identity.sampleWithheldPersonas
+     */
+    public fun keyHandles(persona: PersonaId): List<PersonaKeyHandle> = emptyList()
 
     /** [persona]'s graph as this device holds it, or `null` for a persona it does not hold. */
     public fun graph(persona: PersonaId): PersonaGraph? = state.value.held(persona)?.graph

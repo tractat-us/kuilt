@@ -61,6 +61,19 @@ internal suspend fun sampleForgetPersonas(durable: DurableStore, keys: DeviceKey
 }
 
 /** @suppress — sample only */
+internal suspend fun sampleWithheldPersonas(personas: PersonaStore, keys: DeviceKeyStore, keep: Set<PersonaId>): Boolean {
+    // Forget every persona but the ones to keep, with the device's own key left alone. personas() leaves
+    // out one whose key did not read, and one whose forget never finished; withheldPersonas() lists both.
+    val held = personas.personas().map { it.id } + personas.withheldPersonas().map { it.id }
+    held.filter { it !in keep }.forEach { personas.forget(it) }
+
+    // A kept persona's keys, former ones included. One the key store no longer lists is lost.
+    val listed = keys.personaKeyHandles().toSet()
+    val lost = keep.flatMap { personas.keyHandles(it) }.filter { it !in listed }
+    return lost.isEmpty() && personas.withheldPersonas().isEmpty()
+}
+
+/** @suppress — sample only */
 internal suspend fun sampleRetryMint(personas: PersonaStore, secureRandom: Random, recovery: List<RecoveryKeySource>): StoredPersona {
     // A mint whose write failed is finished by the next mint, on the same key: never a second persona.
     // Pass the same source objects to every retry: a passkey source keeps the passkey it made, so a
