@@ -1,6 +1,7 @@
 package us.tractat.kuilt.crdt
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import us.tractat.kuilt.crdt.internal.Murmur3
 
 /**
@@ -27,6 +28,10 @@ import us.tractat.kuilt.crdt.internal.Murmur3
  * **Wire format.** The packed register array is serialized directly. This is a
  * **wire-breaking change** vs the previous 1-byte-per-register format (pre-1.0,
  * intentional). Old-format data is not compatible.
+ *
+ * Decoding refuses a sketch that no call here could have built: a [precision] out of range,
+ * registers of the wrong size, a register higher than [add] can write, or a delta marked as
+ * setting fewer registers than it does.
  *
  * **Accuracy.** The estimate uses standard HyperLogLog bias-correction combined
  * with a small-range linear-counting correction (HLL++-style). For very low
@@ -61,11 +66,20 @@ public class HyperLogLog private constructor(
      * Register `i` occupies bits [i*6, i*6+5] across at most two consecutive bytes.
      */
     private val registers: ByteArray,
+    /**
+     * True for a decoded sketch, whose registers `init` must then read. Never on the wire: the
+     * generated decoder leaves it at this default, and every call in this file passes `false`.
+     */
+    @Transient private val decoded: Boolean = true,
 ) : Quilted<HyperLogLog> {
 
     /**
-     * Sparse-delta hint for [piece]. Not serialised (class-body property, not a
-     * primary-constructor parameter).
+     * Sparse-delta hint for [piece].
+     *
+     * **On the wire.** It is written whenever it is not [UNKNOWN], so in every delta [add] returns.
+     * It has to stay there: a build without the field would refuse those deltas from an older peer,
+     * as holding a field it does not know. Equality ignores it, so two equal sketches can encode
+     * differently.
      *
      * - [EMPTY]: all registers are zero — [piece] returns `this` immediately.
      * - [UNKNOWN]: general case — [piece] falls back to the full O(m) merge.
@@ -73,16 +87,30 @@ public class HyperLogLog private constructor(
      *   only that register (O(1) register work + O(m) byte copy).
      *
      * Set only by the internal secondary constructor, which is called from [add]
-     * and [emptyPatch]. All other construction paths use [UNKNOWN].
+     * and [emptyPatch], or by the decoder. All other construction paths use [UNKNOWN].
      */
     private var sparseIndex: Int = UNKNOWN
+
+    // In `init`, so the generated decoder runs it, as in CountMinSketch (#4727). It sits below
+    // `sparseIndex` because the decoder has read that field by then. Reading every register made an
+    // add and its merge about 45 times slower at precision 14, so only a decoded sketch pays for it.
+    init {
+        requirePrecision(precision)
+        require(registers.size == packedSize(m)) {
+            "HyperLogLog at precision $precision needs ${packedSize(m)} bytes of registers, had ${registers.size}"
+        }
+        require(sparseIndex in EMPTY until m) {
+            "HyperLogLog sparseIndex must be in [$EMPTY, $m), was $sparseIndex"
+        }
+        if (decoded) requireRegistersAnAddCouldWrite()
+    }
 
     /**
      * Internal secondary constructor that carries a [sparseIndex] hint.
      * Used by [add] and [emptyPatch] to annotate patch objects so [piece] can
      * avoid the full O(m) register loop for common single-register updates.
      */
-    private constructor(precision: Int, registers: ByteArray, sparseIndex: Int) : this(precision, registers) {
+    private constructor(precision: Int, registers: ByteArray, sparseIndex: Int) : this(precision, registers, decoded = false) {
         this.sparseIndex = sparseIndex
     }
 
@@ -159,14 +187,14 @@ public class HyperLogLog private constructor(
                 if (newVal <= curVal) return this
                 val merged = registers.copyOf()
                 setRegisterInto(merged, si, newVal)
-                return HyperLogLog(precision, merged)
+                return HyperLogLog(precision, merged, decoded = false)
             }
         }
         val merged = ByteArray(packedSize(m))
         for (i in 0 until m) {
             setRegisterInto(merged, i, maxOf(getRegister(i), other.getRegister(i)))
         }
-        return HyperLogLog(precision, merged)
+        return HyperLogLog(precision, merged, decoded = false)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -208,6 +236,24 @@ public class HyperLogLog private constructor(
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
+
+    /**
+     * Every register is one [add] could have written, and none is set that [sparseIndex] says is
+     * zero, since [piece] would drop it. A set [sparseIndex] whose own register is zero is let
+     * through: merging it changes nothing, which is right for a sketch with nothing in it.
+     */
+    private fun requireRegistersAnAddCouldWrite() {
+        val highest = highestRho(precision)
+        for (index in 0 until m) {
+            val value = getRegister(index).toInt()
+            require(value <= highest) {
+                "HyperLogLog register $index must be at most $highest at precision $precision, was $value"
+            }
+            require(value == 0 || sparseIndex == UNKNOWN || sparseIndex == index) {
+                "HyperLogLog sparseIndex $sparseIndex says register $index is zero, was $value"
+            }
+        }
+    }
 
     private fun emptyPatch(): Patch<HyperLogLog> = Patch(HyperLogLog(precision, ByteArray(packedSize(m)), sparseIndex = EMPTY))
 
@@ -258,10 +304,14 @@ public class HyperLogLog private constructor(
          * All registers are initialised to zero.
          */
         public fun empty(precision: Int = 14): HyperLogLog {
+            requirePrecision(precision)
+            return HyperLogLog(precision, ByteArray(packedSize(1 shl precision)), decoded = false)
+        }
+
+        private fun requirePrecision(precision: Int) {
             require(precision in MIN_PRECISION..MAX_PRECISION) {
                 "HyperLogLog precision must be in [$MIN_PRECISION, $MAX_PRECISION], was $precision"
             }
-            return HyperLogLog(precision, ByteArray(packedSize(1 shl precision)))
         }
 
         /** Packed backing store size in bytes for [m] registers at 6 bits/register. */
@@ -319,6 +369,9 @@ public class HyperLogLog private constructor(
         private val TWO_POW_NEG: DoubleArray = DoubleArray(34) { i -> 1.0 / (1L shl i) }
 
         // ── ρ (rho): position of leftmost 1-bit + 1 ──────────────────────────
+
+        /** The most [rho] returns at [precision]: every bit of the hash after the index is zero. */
+        private fun highestRho(precision: Int): Int = 32 - precision + 1
 
         /**
          * Returns the position of the first `1` bit in [bits] within [width] bits,
