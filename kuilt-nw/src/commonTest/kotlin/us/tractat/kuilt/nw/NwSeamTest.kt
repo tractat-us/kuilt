@@ -5,16 +5,21 @@ package us.tractat.kuilt.nw
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FrameOverflow
+import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.SeamState
@@ -25,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -1382,6 +1388,37 @@ class NwSeamTest {
             { assertTrue(PeerId("peer-1") in seam.peers.value, "peer-1 stays resolved") },
             { assertTrue(seam.state.value is SeamState.Woven, "seam is Woven with both remotes") },
         )
+    }
+
+    /**
+     * #2817. A frame a [Overflow.FAIL] buffer refuses costs the seam, as it does on every fabric built on
+     * one link. It used to end the one coroutine that delivers and nothing else: the seam stayed `Woven`,
+     * [NwSeam.incoming] stayed open, and no later frame arrived however much the app then read.
+     */
+    @Test
+    fun aFrameAFailingBufferRefusesTearsTheSeam() = runTest(StandardTestDispatcher()) {
+        val api = FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "svc-0")
+        val seam = NwSeam(PeerId("peer-0"), api, seamScope(), Random(0), DeliveryPolicy(capacity = 1, overflow = Overflow.FAIL))
+        testScheduler.runCurrent()
+        val (conn, _) = weaveRemote(seam, api, "c-src", "peer-1")
+
+        suspend fun receive(text: String) {
+            api.emitBytesReceived(NwBytesReceived(conn, encodeFrame(NwWire.encodeData(text.encodeToByteArray()))))
+            testScheduler.runCurrent()
+        }
+        receive("fits")
+        assertIs<SeamState.Woven>(seam.state.value, "a frame the buffer holds costs nothing")
+        receive("refused")
+
+        val torn = assertIs<SeamState.Torn>(seam.state.value, "a seam that can deliver no more must say so")
+        val read = async { seam.incoming.map { it.toByteArray().decodeToString() }.toList() }
+        testScheduler.runCurrent()
+        assertAll(
+            { assertIs<FrameOverflow>(assertIs<CloseReason.Error>(torn.reason).throwable) },
+            { assertEquals(setOf(PeerId("peer-0")), seam.peers.value) },
+            { assertTrue(read.isCompleted, "incoming must end") },
+        )
+        assertEquals(listOf("fits"), read.await(), "what the buffer held is still delivered")
     }
 
     // ── #1566: reconcileStates reads the FRESHEST connectionStates under the lock, not a stale snapshot ──
