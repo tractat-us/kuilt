@@ -1112,6 +1112,7 @@ public final class us/tractat/kuilt/core/fabric/LinkSettings {
 	public synthetic fun <init> (JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;IJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getGreetingBound-UwyO8pc ()J
+	public final fun withStallBound-LRDsOJo (J)Lus/tractat/kuilt/core/fabric/LinkSettings;
 	public final fun without (Lus/tractat/kuilt/core/fabric/LinkFeature;)Lus/tractat/kuilt/core/fabric/LinkSettings;
 }
 

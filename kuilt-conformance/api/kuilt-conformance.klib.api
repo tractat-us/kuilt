@@ -2369,6 +2369,7 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     open fun membershipDrainDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.membershipDrainDeclaration|membershipDrainDeclaration(){}[0]
     open fun midSessionDeathDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.midSessionDeathDeclaration|midSessionDeathDeclaration(){}[0]
     open fun newLoomPair(kotlinx.coroutines.test/TestScope): kotlin/Pair<us.tractat.kuilt.core/Loom, us.tractat.kuilt.core/Loom> // us.tractat.kuilt.conformance/SeamConformanceSuite.newLoomPair|newLoomPair(kotlinx.coroutines.test.TestScope){}[0]
+    open fun pacedRig(): us.tractat.kuilt.conformance/PacedRig // us.tractat.kuilt.conformance/SeamConformanceSuite.pacedRig|pacedRig(){}[0]
     open fun payloadBudgetGap(): kotlin/String? // us.tractat.kuilt.conformance/SeamConformanceSuite.payloadBudgetGap|payloadBudgetGap(){}[0]
     open fun peerLossDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.peerLossDeclaration|peerLossDeclaration(){}[0]
     open fun selfDialDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SeamConformanceSuite.selfDialDeclaration|selfDialDeclaration(){}[0]
@@ -2390,6 +2391,12 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun aHeldSendTimesOutAndIsNotDropped() // us.tractat.kuilt.conformance/SeamConformanceSuite.aHeldSendTimesOutAndIsNotDropped|aHeldSendTimesOutAndIsNotDropped(){}[0]
+
+    // Targets: [apple]
+    final fun aStoppedHostIsLetGo() // us.tractat.kuilt.conformance/SeamConformanceSuite.aStoppedHostIsLetGo|aStoppedHostIsLetGo(){}[0]
+
+    // Targets: [apple]
+    final fun aStoppedJoinerIsLetGo() // us.tractat.kuilt.conformance/SeamConformanceSuite.aStoppedJoinerIsLetGo|aStoppedJoinerIsLetGo(){}[0]
 
     // Targets: [apple]
     final fun blankPeerIdDeclarationIsHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.blankPeerIdDeclarationIsHonest|blankPeerIdDeclarationIsHonest(){}[0]
@@ -2432,6 +2439,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun flushWaitsForAHeldSend() // us.tractat.kuilt.conformance/SeamConformanceSuite.flushWaitsForAHeldSend|flushWaitsForAHeldSend(){}[0]
+
+    // Targets: [apple]
+    final fun framesCrossOnceInOrderWhoeverHasAFeature() // us.tractat.kuilt.conformance/SeamConformanceSuite.framesCrossOnceInOrderWhoeverHasAFeature|framesCrossOnceInOrderWhoeverHasAFeature(){}[0]
 
     // Targets: [apple]
     final fun hostBurstSurvivesFlushThenClose() // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstSurvivesFlushThenClose|hostBurstSurvivesFlushThenClose(){}[0]
@@ -2506,6 +2516,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun sendWhileWeavingDoesNotThrow() // us.tractat.kuilt.conformance/SeamConformanceSuite.sendWhileWeavingDoesNotThrow|sendWhileWeavingDoesNotThrow(){}[0]
 
     // Targets: [apple]
+    final fun slowReadersAreKept() // us.tractat.kuilt.conformance/SeamConformanceSuite.slowReadersAreKept|slowReadersAreKept(){}[0]
+
+    // Targets: [apple]
     final fun stateIsWovenAfterConnect() // us.tractat.kuilt.conformance/SeamConformanceSuite.stateIsWovenAfterConnect|stateIsWovenAfterConnect(){}[0]
 
     // Targets: [apple]
@@ -2531,6 +2544,12 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun aHeldSendTimesOutAndIsNotDropped(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.aHeldSendTimesOutAndIsNotDropped|aHeldSendTimesOutAndIsNotDropped(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aStoppedHostIsLetGo(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.aStoppedHostIsLetGo|aStoppedHostIsLetGo(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aStoppedJoinerIsLetGo(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.aStoppedJoinerIsLetGo|aStoppedJoinerIsLetGo(){}[0]
 
     // Targets: [wasmJs]
     final fun blankPeerIdDeclarationIsHonest(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.blankPeerIdDeclarationIsHonest|blankPeerIdDeclarationIsHonest(){}[0]
@@ -2573,6 +2592,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun flushWaitsForAHeldSend(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.flushWaitsForAHeldSend|flushWaitsForAHeldSend(){}[0]
+
+    // Targets: [wasmJs]
+    final fun framesCrossOnceInOrderWhoeverHasAFeature(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.framesCrossOnceInOrderWhoeverHasAFeature|framesCrossOnceInOrderWhoeverHasAFeature(){}[0]
 
     // Targets: [wasmJs]
     final fun hostBurstSurvivesFlushThenClose(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.hostBurstSurvivesFlushThenClose|hostBurstSurvivesFlushThenClose(){}[0]
@@ -2645,6 +2667,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun sendWhileWeavingDoesNotThrow(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.sendWhileWeavingDoesNotThrow|sendWhileWeavingDoesNotThrow(){}[0]
+
+    // Targets: [wasmJs]
+    final fun slowReadersAreKept(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.slowReadersAreKept|slowReadersAreKept(){}[0]
 
     // Targets: [wasmJs]
     final fun stateIsWovenAfterConnect(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.stateIsWovenAfterConnect|stateIsWovenAfterConnect(){}[0]
@@ -2898,6 +2923,15 @@ final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.confo
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/MatrixEntry.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/MatrixEntry.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/MatrixEntry.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.conformance/PacedRig { // us.tractat.kuilt.conformance/PacedRig|null[0]
+    constructor <init>(kotlin.time/Duration = ..., kotlin.coroutines/CoroutineContext = ...) // us.tractat.kuilt.conformance/PacedRig.<init>|<init>(kotlin.time.Duration;kotlin.coroutines.CoroutineContext){}[0]
+
+    final val context // us.tractat.kuilt.conformance/PacedRig.context|{}context[0]
+        final fun <get-context>(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.conformance/PacedRig.context.<get-context>|<get-context>(){}[0]
+    final val stallBound // us.tractat.kuilt.conformance/PacedRig.stallBound|{}stallBound[0]
+        final fun <get-stallBound>(): kotlin.time/Duration // us.tractat.kuilt.conformance/PacedRig.stallBound.<get-stallBound>|<get-stallBound>(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/PayloadLimitHarness { // us.tractat.kuilt.conformance/PayloadLimitHarness|null[0]

@@ -25,6 +25,7 @@ public final class us/tractat/kuilt/tcp/TcpFabricKt {
 
 public final class us/tractat/kuilt/tcp/TcpLoom : us/tractat/kuilt/core/Loom {
 	public static final field Companion Lus/tractat/kuilt/tcp/TcpLoom$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Lio/ktor/network/selector/SelectorManager;Lkotlin/coroutines/CoroutineContext;Lkotlinx/coroutines/CoroutineDispatcher;Lus/tractat/kuilt/core/DeliveryPolicy;Lio/ktor/network/sockets/ServerSocket;Lus/tractat/kuilt/core/fabric/LinkSettings;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public fun host (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
