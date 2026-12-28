@@ -19,12 +19,7 @@ import io.opentelemetry.sdk.trace.data.DelegatingSpanData
 import io.opentelemetry.sdk.trace.data.SpanData
 import io.opentelemetry.sdk.trace.export.SimpleSpanProcessor
 import io.opentelemetry.sdk.trace.export.SpanExporter
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
@@ -73,17 +68,6 @@ class KuiltSpanExporterTest {
         return made.finishedSpanItems.single()
     }
 
-    /** Every write waits for [gate], so a test can act while one is in flight. */
-    private class GatedStore(private val inner: DurableStore = InMemoryDurableStore()) : DurableStore by inner {
-        val gate = CompletableDeferred<Unit>()
-        var waiting = 0
-        override suspend fun write(key: StoreKey, bytes: ByteArray) {
-            waiting++
-            gate.await()
-            inner.write(key, bytes)
-        }
-    }
-
     /** Refuses the writes [refuse] picks, counting from 1. */
     private class RefusingStore(
         private val inner: DurableStore = InMemoryDurableStore(),
@@ -95,9 +79,6 @@ class KuiltSpanExporterTest {
             inner.write(key, bytes)
         }
     }
-
-    /** A scope the test can cancel, on the test's own scheduler. */
-    private fun TestScope.ownScope() = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
 
     @Test
     fun aSpanTheSdkMadeLandsWithEveryFieldTheRecordHolds() = runTest {

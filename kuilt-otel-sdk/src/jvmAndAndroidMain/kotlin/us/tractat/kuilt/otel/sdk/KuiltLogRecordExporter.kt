@@ -3,10 +3,7 @@ package us.tractat.kuilt.otel.sdk
 import io.opentelemetry.sdk.common.CompletableResultCode
 import io.opentelemetry.sdk.logs.data.LogRecordData
 import io.opentelemetry.sdk.logs.export.LogRecordExporter
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.otel.ExportResult
@@ -27,7 +24,7 @@ import kotlin.random.Random
  *
  * The SDK SPI is already non-blocking — `export`/`flush`/`shutdown` each return a
  * [CompletableResultCode], OTel's async completion handle. This bridge honours
- * that: [export] enqueues the raw [LogRecordData] batch on an unbounded [Channel]
+ * that: [export] enqueues the raw [LogRecordData] batch on an unbounded queue
  * with a fresh result code and returns immediately. A single scope-bound drain
  * coroutine maps each record to a [LogRecord] (so the seeded [random] is only ever
  * touched from that one coroutine) and runs the `suspend`
@@ -36,10 +33,13 @@ import kotlin.random.Random
  * otherwise. No thread ever blocks, and the SDK still gets real completion
  * signalling.
  *
+ * Every code completes. If the scope is cancelled, the batch being written and every batch still
+ * queued fail, and so does each later [export], [flush] and [shutdown].
+ *
  * @param exporter the durable kuilt buffer records are written into.
  * @param random source of the per-record 8-byte id (required — never unseeded).
  * @param scope the drain coroutine's scope (required — never a real-dispatcher
- *   default). [shutdown] completes when the drain finishes.
+ *   default). Keep it alive until [shutdown] completes, or the records still queued are lost.
  */
 public class KuiltLogRecordExporter(
     private val exporter: WarpLogRecordExporter,
@@ -47,48 +47,29 @@ public class KuiltLogRecordExporter(
     scope: CoroutineScope,
 ) : LogRecordExporter {
 
-    private class Batch(val logs: List<LogRecordData>, val code: CompletableResultCode)
+    private val queue = ExportQueue(scope, ::storeAll)
 
-    private val queue = Channel<Batch>(Channel.UNLIMITED)
-
-    private val drain = scope.launch {
-        for (batch in queue) {
-            // Best-effort: a capture failure must never propagate to the SDK's
-            // logging path. runCatchingCancellable still rethrows cancellation.
-            // `map` (not a short-circuiting `all`) so every record is exported
-            // even when an earlier one fails, then succeed only if all succeeded.
-            // toLogRecord() runs here — inside the single drain coroutine — so the
-            // non-thread-safe seeded `random` is never touched concurrently.
-            val outcome = runCatchingCancellable {
-                batch.logs.map { exporter.export(it.toLogRecord()) }.all { it is ExportResult.Success }
-            }
-            if (outcome.getOrDefault(false)) batch.code.succeed() else batch.code.fail()
-        }
-    }
-
-    override fun export(logs: Collection<LogRecordData>): CompletableResultCode {
-        val code = CompletableResultCode()
-        // trySend fails only after shutdown() closed the channel.
-        if (queue.trySend(Batch(logs.toList(), code)).isFailure) code.fail()
-        return code
-    }
+    override fun export(logs: Collection<LogRecordData>): CompletableResultCode = queue.export(logs)
 
     /** Complete once everything queued before this call has drained (FIFO marker). */
-    override fun flush(): CompletableResultCode {
-        val code = CompletableResultCode()
-        if (queue.trySend(Batch(emptyList(), code)).isFailure) code.fail()
-        return code
-    }
+    override fun flush(): CompletableResultCode = queue.flush()
 
-    /** Stop accepting, drain what's buffered, then complete. */
-    override fun shutdown(): CompletableResultCode {
-        val code = CompletableResultCode()
-        queue.close()
-        drain.invokeOnCompletion { cause ->
-            if (cause == null || cause is CancellationException) code.succeed() else code.fail()
-        }
-        return code
-    }
+    /**
+     * Stop accepting, drain what is queued, then complete. Fails if the scope was cancelled before
+     * the drain finished, since records may have been lost.
+     */
+    override fun shutdown(): CompletableResultCode = queue.shutdown()
+
+    // Best-effort: a capture failure must never propagate to the SDK's logging path.
+    // runCatchingCancellable still rethrows cancellation.
+    // `map` (not a short-circuiting `all`) so every record is exported even when an earlier one
+    // fails, then succeed only if all succeeded.
+    // toLogRecord() runs here, inside the queue's single drain coroutine, so the non-thread-safe
+    // seeded `random` is never touched concurrently.
+    private suspend fun storeAll(logs: List<LogRecordData>): Boolean =
+        runCatchingCancellable {
+            logs.map { exporter.export(it.toLogRecord()) }.all { it is ExportResult.Success }
+        }.getOrDefault(false)
 
     private fun LogRecordData.toLogRecord(): LogRecord {
         val ctx = spanContext

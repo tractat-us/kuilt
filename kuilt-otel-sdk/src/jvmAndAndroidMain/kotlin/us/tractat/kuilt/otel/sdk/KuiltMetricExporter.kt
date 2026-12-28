@@ -12,10 +12,7 @@ import io.opentelemetry.sdk.metrics.data.LongPointData
 import io.opentelemetry.sdk.metrics.data.MetricData
 import io.opentelemetry.sdk.metrics.data.MetricDataType
 import io.opentelemetry.sdk.metrics.export.MetricExporter
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.otel.MetricExportResult
 import us.tractat.kuilt.otel.MetricHistogramOverflowException
@@ -75,11 +72,14 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.sdk.KuiltMetric
  * ## Non-blocking bridge
  *
  * `export`/`flush`/`shutdown` return a [CompletableResultCode]. [export] enqueues the raw
- * batch on an unbounded [Channel] and returns immediately; a single scope-bound drain
+ * batch on an unbounded queue and returns immediately; a single scope-bound drain
  * coroutine maps every point of the batch to a [MetricUpdate] and hands them to
  * `WarpMetricExporter.record` as **one** batch — one durable write per metric kind the export
  * touched, not one per point (#3284) — then completes the batch's code: success only once every
  * touched kind is durably written.
+ *
+ * Every code completes. If the scope is cancelled, the batch being written and every batch still
+ * queued fail, and so does each later [export], [flush] and [shutdown].
  *
  * ## Mapping
  * - monotonic `LONG_SUM` → `incrementSum`; monotonic `DOUBLE_SUM` → `incrementSumDouble`.
@@ -106,7 +106,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.sdk.KuiltMetric
  *   the second would be a change read as a level.
  *
  * @param exporter the durable kuilt buffer points are written into.
- * @param scope the drain coroutine's scope (required — never a real-dispatcher default).
+ * @param scope the drain coroutine's scope (required — never a real-dispatcher default). Keep it
+ *   alive until [shutdown] completes, or the points still queued are lost.
  * @param maxBuckets the most buckets per sign the SDK keeps for one histogram series in one
  *   interval, [DEFAULT_MAX_BUCKETS] by default. It sets the SDK's memory per series, and how wide
  *   a spread fits at the buffer's scale before a point arrives too coarse and is dropped.
@@ -131,48 +132,32 @@ public class KuiltMetricExporter @JvmOverloads constructor(
     private val histogramAggregation: Aggregation =
         Aggregation.base2ExponentialBucketHistogram(maxBuckets, exporter.histogramScale)
 
-    private class Batch(val metrics: Collection<MetricData>, val code: CompletableResultCode)
-
-    private val queue = Channel<Batch>(Channel.UNLIMITED)
-
-    /** The saturated series already dropped once; see [firstDrop]. Declared before [drain], which reads it. */
+    /** The saturated series already dropped once; see [firstDrop]. */
     private val dropped: MutableSet<Saturated> = ConcurrentHashMap.newKeySet()
 
-    private val drain = scope.launch {
-        for (batch in queue) {
-            val ok = runCatchingCancellable {
-                val updates = ArrayList<MetricUpdate>()
-                batch.metrics.forEach { collectUpdates(it, updates) }
-                recordWithoutSaturatedSeries(updates) is MetricExportResult.Success
-            }.onFailure { failure ->
-                // Unexpected, unlike a refused write (which record() returns and logs itself), so
-                // the throwable is the diagnosis: keep it.
-                logger.warn(failure) { "KuiltMetricExporter: export of ${batch.metrics.size} metrics failed" }
-            }.getOrDefault(false)
-            if (ok) batch.code.succeed() else batch.code.fail()
-        }
-    }
+    private val queue = ExportQueue(scope, ::storeAll)
 
-    override fun export(metrics: Collection<MetricData>): CompletableResultCode {
-        val code = CompletableResultCode()
-        if (queue.trySend(Batch(metrics.toList(), code)).isFailure) code.fail()
-        return code
-    }
+    override fun export(metrics: Collection<MetricData>): CompletableResultCode = queue.export(metrics)
 
-    override fun flush(): CompletableResultCode {
-        val code = CompletableResultCode()
-        if (queue.trySend(Batch(emptyList(), code)).isFailure) code.fail()
-        return code
-    }
+    /** Complete once everything queued before this call has drained (FIFO marker). */
+    override fun flush(): CompletableResultCode = queue.flush()
 
-    override fun shutdown(): CompletableResultCode {
-        val code = CompletableResultCode()
-        queue.close()
-        drain.invokeOnCompletion { cause ->
-            if (cause == null || cause is CancellationException) code.succeed() else code.fail()
-        }
-        return code
-    }
+    /**
+     * Stop accepting, drain what is queued, then complete. Fails if the scope was cancelled before
+     * the drain finished, since points may have been lost.
+     */
+    override fun shutdown(): CompletableResultCode = queue.shutdown()
+
+    private suspend fun storeAll(metrics: List<MetricData>): Boolean =
+        runCatchingCancellable {
+            val updates = ArrayList<MetricUpdate>()
+            metrics.forEach { collectUpdates(it, updates) }
+            recordWithoutSaturatedSeries(updates) is MetricExportResult.Success
+        }.onFailure { failure ->
+            // Unexpected, unlike a refused write (which record() returns and logs itself), so
+            // the throwable is the diagnosis: keep it.
+            logger.warn(failure) { "KuiltMetricExporter: export of ${metrics.size} metrics failed" }
+        }.getOrDefault(false)
 
     /**
      * [WarpMetricExporter.record] the export, leaving out each sum or histogram series it refuses

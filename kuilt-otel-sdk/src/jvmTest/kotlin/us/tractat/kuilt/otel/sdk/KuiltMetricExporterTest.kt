@@ -18,6 +18,7 @@ import io.opentelemetry.sdk.resources.Resource
 import io.opentelemetry.sdk.testing.exporter.InMemoryMetricReader
 import io.opentelemetry.sdk.testing.time.TestClock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -31,6 +32,7 @@ import us.tractat.kuilt.test.assertAll
 import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KuiltMetricExporterTest {
@@ -311,5 +313,44 @@ class KuiltMetricExporterTest {
         val code = bridge.shutdown()
         runCurrent()
         assertTrue(code.isSuccess)
+    }
+
+    private fun requests(): MetricData =
+        metric("requests", MetricDataType.LONG_SUM, sum(monotonic = true, points = listOf(longPoint(1L))))
+
+    @Test
+    fun aCancelledScopeFailsTheWriteInFlightTheQueueAndShutdown() = runTest {
+        val scope = ownScope()
+        val store = GatedStore()
+        val bridge = KuiltMetricExporter(WarpMetricExporter(replica = ReplicaId("dev"), store = store), scope)
+        val inFlight = bridge.export(listOf(requests()))
+        val queued = bridge.export(listOf(requests()))
+        val flush = bridge.flush()
+        runCurrent()
+        assertEquals(1, store.waiting)
+        val down = bridge.shutdown()
+        assertNull(listOf(inFlight, queued, flush, down).firstOrNull { it.isDone })
+
+        scope.cancel()
+        runCurrent()
+        val codes = listOf(inFlight, queued, flush, down)
+        assertAll(
+            { assertEquals(List(4) { true }, codes.map { it.isDone }, "in flight, queued, flush, shutdown: done") },
+            { assertEquals(List(4) { false }, codes.map { it.isSuccess }, "in flight, queued, flush, shutdown: succeeded") },
+        )
+    }
+
+    @Test
+    fun aScopeCancelledBeforeTheDrainStartsStillCompletesEveryCode() = runTest {
+        val scope = ownScope()
+        val bridge = KuiltMetricExporter(buffer(), scope)
+        val queued = bridge.export(listOf(requests()))
+        scope.cancel()
+        runCurrent()
+        val codes = listOf(queued, bridge.export(listOf(requests())), bridge.flush(), bridge.shutdown())
+        assertAll(
+            { assertEquals(List(4) { true }, codes.map { it.isDone }, "queued, late export, flush, shutdown: done") },
+            { assertEquals(List(4) { false }, codes.map { it.isSuccess }, "queued, late export, flush, shutdown: succeeded") },
+        )
     }
 }
