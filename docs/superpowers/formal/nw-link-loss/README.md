@@ -51,7 +51,8 @@ both `Open`s are through, and they carry the drop count.
 
 **What holds, at two links and at three (`peerTwo`, `peer`):** the order, no frame twice, and none lost without an excuse. At
 two links, nothing follows a goodbye, no frame from before a drop is sent on after it, both ends agree on a link, and
-every drain ends. A dead link that only one end knows of still keeps nobody out (`peerDeadOne`, `peerDeadTwo`).
+every drain ends. A dead link that only one end knows of still keeps nobody out (`peerDeadOne`, `peerDeadTwo`), and a restart costs one
+round as before (`peerRestartOne`).
 
 **All of that assumes that what had arrived on a link goes when the link does.** In the mesh it stays, and an app that
 reads slowly gets it later. `Leftover` lets it stay, and then the order fails.
@@ -457,10 +458,11 @@ failing is a difference too. `VARIANTS="mergedTwo f1wireTwo"` limits it to those
 two workers, and its log, with any counterexample, is in `$OUT/<variant>-<check>/log`. The 103 two-link
 rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A three-link row that
 holds takes several minutes: see `expected.txt`. `TIMEOUT`, in seconds, fences one run, and a run that does
-not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and all 193 rows about 40.
+not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and those 193 rows about 40. With
+the `peer…` rows there are 326. They took 50 minutes in three parts, with four runs at a time on a machine busy with other work.
 
 The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
-reach the same number of states as before them.
+reach the same number of states as before them. After the three of #4572, the 40 rows that hold in ten older variants do too.
 
 ## The scene
 

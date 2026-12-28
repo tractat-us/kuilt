@@ -418,5 +418,6 @@ peerDeadNonceOne Rejoin VIOLATED
 peerDeadNonceOne NoDeadKept VIOLATED
 peerDeadFirstOne Rejoin VIOLATED
 # A restart, with the echo in Open. One round, as before.
+peerRestartOne Rejoin holds
 peerRestartOne NoRound VIOLATED
 peerRestartOne OneRound holds
