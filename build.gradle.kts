@@ -5818,7 +5818,7 @@ val forbidTightRunTestTimeout by tasks.registering {
 // keyword for the first `{` at paren-depth 0, stepping over any brace nested in the header (a lambda
 // in a default argument, a superclass constructor call) and abandoning at the next declaration
 // keyword. That last clause is what stops a BODILESS class — `private class Batch(val logs: List<L>,
-// val code: C)` in `KuiltLogRecordExporter`, immediately above two launching properties — from
+// val code: C)`, as `KuiltLogRecordExporter` once had immediately above two launching properties — from
 // claiming the next unrelated `{` as its body and mis-scoping everything after it.
 object ConstructionLaunchScanner {
     /** Which construct starts the coroutine. The two have different fixes, so they baseline separately. */
@@ -6399,8 +6399,6 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
         "kuilt-cluster/src/commonMain/kotlin/us/tractat/kuilt/cluster/RoutedUnicastRouter.kt" to 1,
         "kuilt-liveness/src/commonMain/kotlin/us/tractat/kuilt/liveness/SoloDeadlineDetector.kt" to 1,
         "kuilt-nearby/src/commonMain/kotlin/us/tractat/kuilt/nearby/NearbySeam.kt" to 4,
-        "kuilt-otel-sdk/src/jvmAndAndroidMain/kotlin/us/tractat/kuilt/otel/sdk/KuiltLogRecordExporter.kt" to 1,
-        "kuilt-otel-sdk/src/jvmAndAndroidMain/kotlin/us/tractat/kuilt/otel/sdk/KuiltMetricExporter.kt" to 1,
         "kuilt-session/src/commonMain/kotlin/us/tractat/kuilt/session/election/SeamElectionLobby.kt" to 1,
     )
     // The #2482 shape, counted separately for the reason above. Every entry here is an `init { }` whose

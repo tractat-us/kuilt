@@ -73,7 +73,7 @@ check(exporter.histogramSnapshot(latency).count == 20L)
 **Intent:** keep the spans an app's OpenTelemetry SDK already makes through an outage or a restart — without writing a `SpanExporter` that maps `SpanData` by hand, blocks on the write, or leaves the SDK waiting on a result code nobody completes.
 **Primitive:** `KuiltSpanExporter` (`:kuilt-otel-sdk`, JVM and Android) over `WarpSpanExporter` (`:kuilt-otel`). `KuiltLogRecordExporter` and `KuiltMetricExporter` are its log and metric twins.
 
-`export` queues the batch and returns; its code succeeds once every span is on disk. Keep the scope alive until `shutdown` completes: cancelling it fails whatever is still queued. Events, links and trace state are not kept, because a `SpanRecord` has no field for them, and attribute values are kept as text. Each span costs one write of the whole buffer, so set `maxSpans` with that in mind on a busy process.
+`export` queues the batch and returns; its code succeeds once every span is on disk. Keep the scope alive until `shutdown` completes: cancelling it fails whatever is still queued, and `shutdown` too; the log and metric twins do the same. Events, links and trace state are not kept, because a `SpanRecord` has no field for them, and attribute values are kept as text. Each span costs one write of the whole buffer, so set `maxSpans` with that in mind on a busy process.
 
 <!-- verbatim from kuilt-otel-sdk/src/commonSamples/kotlin/us/tractat/kuilt/otel/sdk/Samples.kt#sampleKuiltSpanExporter -->
 ```kotlin
