@@ -531,6 +531,9 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
     }
 ```
 
+**Intent:** tell the host's frames from another member's, or send something to the host and nobody else.
+**Primitive:** `Room.hostId` (`us.tractat.kuilt.session`). A host reads its own `selfId`. A joiner reads null until it is admitted, then the peer that admitted it, for the life of that room. Compare it with `RoomFrame.sender`, or pass it to `Room.sendTo`; `broadcast` reaches every member. Don't take the first sender you hear for the host, and don't ship the host's id in your own hello.
+
 ## A last frame before leaving
 
 **Intent:** send one more frame and then leave — the host's game-over, a departing player's goodbye — and you are reaching for a `delay` between the two, or wondering why the far side sometimes misses that frame.

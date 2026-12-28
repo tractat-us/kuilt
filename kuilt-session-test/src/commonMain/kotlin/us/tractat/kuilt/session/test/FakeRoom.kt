@@ -350,6 +350,19 @@ public class FakeRoom(
         _roomId.value = roomId
     }
 
+    private val _hostId = MutableStateFlow(selfId.takeIf { initialRole == SessionRole.Host })
+    override val hostId: StateFlow<PeerId?> = _hostId.asStateFlow()
+
+    /**
+     * Test hook: set (or clear) the host this room reports.
+     *
+     * A host-role fake starts out naming itself, and a joiner-role fake naming nobody, as real rooms do. This drives
+     * the one move a real joiner's room makes, on admission; `null` puts it back before that.
+     */
+    public fun setHostId(hostId: PeerId?) {
+        _hostId.value = hostId
+    }
+
     private val _broadcasts = mutableListOf<ByteArray>()
     private val _directed = mutableListOf<Pair<PeerId, ByteArray>>()
     /**

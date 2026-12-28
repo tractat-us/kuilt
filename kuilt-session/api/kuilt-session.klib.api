@@ -220,6 +220,8 @@ abstract interface us.tractat.kuilt.session/Room { // us.tractat.kuilt.session/R
         abstract fun <get-attestedPrincipals>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Map<us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/Principal>> // us.tractat.kuilt.session/Room.attestedPrincipals.<get-attestedPrincipals>|<get-attestedPrincipals>(){}[0]
     abstract val events // us.tractat.kuilt.session/Room.events|{}events[0]
         abstract fun <get-events>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.session/MembershipEvent> // us.tractat.kuilt.session/Room.events.<get-events>|<get-events>(){}[0]
+    abstract val hostId // us.tractat.kuilt.session/Room.hostId|{}hostId[0]
+        abstract fun <get-hostId>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/PeerId?> // us.tractat.kuilt.session/Room.hostId.<get-hostId>|<get-hostId>(){}[0]
     abstract val incoming // us.tractat.kuilt.session/Room.incoming|{}incoming[0]
         abstract fun <get-incoming>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.session/RoomFrame> // us.tractat.kuilt.session/Room.incoming.<get-incoming>|<get-incoming>(){}[0]
     abstract val localFabric // us.tractat.kuilt.session/Room.localFabric|{}localFabric[0]

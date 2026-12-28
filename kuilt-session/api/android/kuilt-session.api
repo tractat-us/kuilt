@@ -463,6 +463,7 @@ public abstract interface class us/tractat/kuilt/session/Room {
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun getAttestedPrincipals ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getEvents ()Lkotlinx/coroutines/flow/Flow;
+	public abstract fun getHostId ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getLocalFabric ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;

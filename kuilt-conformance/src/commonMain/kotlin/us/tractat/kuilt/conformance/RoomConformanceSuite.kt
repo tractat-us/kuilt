@@ -525,6 +525,7 @@ public abstract class RoomConformanceSuite {
                 assertAll(
                     { assertEquals(listOf(1 to 1, 2 to 2), counts, "(host Resumed, device Resumed) after each partition") },
                     { assertEquals(callsAtFirstDrop, app.snapshot(), "the app made no room or factory call across both partitions") },
+                    { assertEquals(host.selfId, joiner.hostId.value, "a resumed room names the same host") },
                     { assertTrue(device.heals >= 2, "rig: the device's own reconnect healed its seam each time (heals ${device.heals})") },
                     {
                         val partitions = hostTape.events().count { it is MembershipEvent.Partitioned && it.peerId == me }
@@ -1210,6 +1211,7 @@ public abstract class RoomConformanceSuite {
                     { assertTrue(device.heals > healsAtDrop, "rig: the device's own reconnect healed its seam (heals ${device.heals}, was $healsAtDrop)") },
                     { assertEquals(callsAtDrop, callsAtReturn, "the app made no room or factory call between drop and return") },
                     { assertEquals(listOf<MembershipEvent>(MembershipEvent.Readmitted(me)), joinerEvents.filterIsInstance<MembershipEvent.Readmitted>(), "one Readmitted, naming this room") },
+                    { assertEquals(host.selfId, joiner.hostId.value, "a readmitted room names the same host") },
                     { assertTrue(joinerEvents.none { it is MembershipEvent.Recovered }, "a readmission is never Recovered(host): $joinerEvents") },
                     { assertTrue(joinerEvents.none { it is MembershipEvent.Resumed || it is MembershipEvent.HostLost }, "neither restored nor ended: $joinerEvents") },
                     { assertEquals(listOf(key), vettedAtDrop, "rig: the policy vetted the device once, when it first joined") },
@@ -2157,6 +2159,39 @@ public abstract class RoomConformanceSuite {
             )
 
             joiner.leave()
+            host.leave()
+        }
+
+    // ── (2a″) Room.hostId: which member hosts (#4552) ──
+
+    /**
+     * A host names itself from construction, and a joiner names nobody until it is admitted, then its host.
+     *
+     * Two joiners, because with one the host is the only other member, and a room that named whoever it saw first
+     * would pass. The second is admitted with the first already in the room.
+     */
+    @Test
+    public fun everyMemberNamesTheHost(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val h = newHarness(backgroundScope)
+            val host = h.hostFactory.host(Pattern("Alice"), admission = h.openAdmission())
+            val atConstruction = host.hostId.value
+            val first = h.joinerFactory.join(InMemoryTag("Alice"))
+            val beforeAdmission = first.hostId.value
+            first.awaitRoster("the first joiner is admitted and sees the host") { it.isNotEmpty() }
+            val second = h.joinerFactory.join(InMemoryTag("Alice"))
+            second.awaitRoster("the second joiner sees the host and the first") { it.size == 2 }
+            first.awaitRoster("the first joiner sees the second") { it.size == 2 }
+
+            assertAll(
+                { assertEquals(host.selfId, atConstruction, "a host names itself, with nothing to wait for") },
+                { assertEquals(null, beforeAdmission, "a joiner names nobody before admission") },
+                { assertEquals(host.selfId, first.hostId.value, "the first joiner") },
+                { assertEquals(host.selfId, second.hostId.value, "the second joiner") },
+            )
+
+            second.leave()
+            first.leave()
             host.leave()
         }
 

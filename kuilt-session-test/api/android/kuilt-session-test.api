@@ -24,6 +24,7 @@ public final class us/tractat/kuilt/session/test/FakeRoom : us/tractat/kuilt/ses
 	public final fun getDirected ()Ljava/util/List;
 	public fun getEvents ()Lkotlinx/coroutines/flow/Flow;
 	public final fun getFlushOutcome ()Lus/tractat/kuilt/core/FlushOutcome;
+	public fun getHostId ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getIncoming ()Lkotlinx/coroutines/flow/Flow;
 	public fun getLocalFabric ()Lkotlinx/coroutines/flow/StateFlow;
 	public fun getMaxPayloadBytes ()Ljava/lang/Integer;
@@ -44,6 +45,7 @@ public final class us/tractat/kuilt/session/test/FakeRoom : us/tractat/kuilt/ses
 	public fun sendTo-PW_baCY (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setAttestedPrincipals (Ljava/util/Map;)V
 	public final fun setFlushOutcome (Lus/tractat/kuilt/core/FlushOutcome;)V
+	public final fun setHostId-qXB0Wbk (Ljava/lang/String;)V
 	public final fun setLocalFabric (Lus/tractat/kuilt/core/FabricAvailability;Lkotlin/time/Instant;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setRole (Lus/tractat/kuilt/session/SessionRole;)V
 	public final fun setRoomId-f9H1OIo (Ljava/lang/String;)V

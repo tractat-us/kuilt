@@ -1407,6 +1407,13 @@ internal class SeamRoom(
     override val roomId: StateFlow<RoomId?> = _roomId.asStateFlow()
 
     /**
+     * A host is born knowing it. A joiner's moves once, with the host's `Welcome` that admits it. Not with [hostPeerId],
+     * which the first `Welcome` of any shape sets, before this joiner is admitted.
+     */
+    private val _hostId = MutableStateFlow(selfId.takeIf { role == SessionRole.Host })
+    override val hostId: StateFlow<PeerId?> = _hostId.asStateFlow()
+
+    /**
      * The id this room was **constructed** with — the host's minted-or-supplied [RoomId], or null
      * for a joiner. Distinct from [roomId], which a joiner moves on admission; this one never
      * moves, so it is what the host-only [reconnectController] is built from.
@@ -5449,6 +5456,7 @@ internal class SeamRoom(
                     logger.debug { "room.welcome.stale from=${sender.value}: it answers no Hello this joiner is waiting on" }
                     return null
                 }
+                _hostId.value = sender
                 // The host explicitly admitted us — disarm the admit deadline (#1178).
                 admitted.complete(Unit)
                 val restored = welcome.membership != null && welcome.membership == membership
