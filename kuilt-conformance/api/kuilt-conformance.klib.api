@@ -554,6 +554,34 @@ sealed interface us.tractat.kuilt.conformance/PassPlanting { // us.tractat.kuilt
     }
 }
 
+sealed interface us.tractat.kuilt.conformance/PayloadLimitFixture { // us.tractat.kuilt.conformance/PayloadLimitFixture|null[0]
+    final class Supported : us.tractat.kuilt.conformance/PayloadLimitFixture { // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported|null[0]
+        constructor <init>(us.tractat.kuilt.conformance/PayloadLimitHarness) // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.<init>|<init>(us.tractat.kuilt.conformance.PayloadLimitHarness){}[0]
+
+        final val harness // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.harness|{}harness[0]
+            final fun <get-harness>(): us.tractat.kuilt.conformance/PayloadLimitHarness // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.harness.<get-harness>|<get-harness>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.conformance/PayloadLimitHarness // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.conformance/PayloadLimitHarness = ...): us.tractat.kuilt.conformance/PayloadLimitFixture.Supported // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.copy|copy(us.tractat.kuilt.conformance.PayloadLimitHarness){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PayloadLimitFixture.Supported.toString|toString(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/PayloadLimitFixture { // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PayloadLimitFixture.Unsupported.toString|toString(){}[0]
+    }
+}
+
 sealed interface us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture|null[0]
     final class Supported : us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kuilt.conformance/PersonaFixture.Supported|null[0]
         constructor <init>(us.tractat.kuilt.conformance/PersonaHarness) // us.tractat.kuilt.conformance/PersonaFixture.Supported.<init>|<init>(us.tractat.kuilt.conformance.PersonaHarness){}[0]
@@ -579,6 +607,28 @@ sealed interface us.tractat.kuilt.conformance/PersonaFixture { // us.tractat.kui
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.conformance/PersonaFixture.Unsupported.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/RelayedRoute { // us.tractat.kuilt.conformance/RelayedRoute|null[0]
+    final class Supported : us.tractat.kuilt.conformance/RelayedRoute { // us.tractat.kuilt.conformance/RelayedRoute.Supported|null[0]
+        constructor <init>(kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/LimitedRoute>) // us.tractat.kuilt.conformance/RelayedRoute.Supported.<init>|<init>(kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.LimitedRoute>){}[0]
+
+        final val open // us.tractat.kuilt.conformance/RelayedRoute.Supported.open|{}open[0]
+            final fun <get-open>(): kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/LimitedRoute> // us.tractat.kuilt.conformance/RelayedRoute.Supported.open.<get-open>|<get-open>(){}[0]
+    }
+
+    final class Unsupported : us.tractat.kuilt.conformance/RelayedRoute { // us.tractat.kuilt.conformance/RelayedRoute.Unsupported|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.<init>|<init>(kotlin.String){}[0]
+
+        final val trackingUrl // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.trackingUrl|{}trackingUrl[0]
+            final fun <get-trackingUrl>(): kotlin/String // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.trackingUrl.<get-trackingUrl>|<get-trackingUrl>(){}[0]
+
+        final fun component1(): kotlin/String // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.component1|component1(){}[0]
+        final fun copy(kotlin/String = ...): us.tractat.kuilt.conformance/RelayedRoute.Unsupported // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.copy|copy(kotlin.String){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/RelayedRoute.Unsupported.toString|toString(){}[0]
     }
 }
 
@@ -1752,6 +1802,7 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
     abstract fun newReturnHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/ReturnFixture // us.tractat.kuilt.conformance/RoomConformanceSuite.newReturnHarness|newReturnHarness(kotlinx.coroutines.test.TestScope){}[0]
     abstract suspend fun newPersonaHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/PersonaFixture // us.tractat.kuilt.conformance/RoomConformanceSuite.newPersonaHarness|newPersonaHarness(kotlinx.coroutines.test.TestScope){}[0]
     open fun newHarness(kotlinx.coroutines/CoroutineScope): us.tractat.kuilt.conformance/RoomConformanceSuite.RoomHarness // us.tractat.kuilt.conformance/RoomConformanceSuite.newHarness|newHarness(kotlinx.coroutines.CoroutineScope){}[0]
+    open fun newPayloadLimitHarness(kotlinx.coroutines.test/TestScope): us.tractat.kuilt.conformance/PayloadLimitFixture // us.tractat.kuilt.conformance/RoomConformanceSuite.newPayloadLimitHarness|newPayloadLimitHarness(kotlinx.coroutines.test.TestScope){}[0]
 
     sealed interface FaultInjection { // us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection|null[0]
         final class Supported : us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection { // us.tractat.kuilt.conformance/RoomConformanceSuite.FaultInjection.Supported|null[0]
@@ -1826,6 +1877,12 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun aPassTheHostDidNotSignIsIgnored() // us.tractat.kuilt.conformance/RoomConformanceSuite.aPassTheHostDidNotSignIsIgnored|aPassTheHostDidNotSignIsIgnored(){}[0]
+
+    // Targets: [apple]
+    final fun aPayloadFillingTheBudgetArrivesDirectly() // us.tractat.kuilt.conformance/RoomConformanceSuite.aPayloadFillingTheBudgetArrivesDirectly|aPayloadFillingTheBudgetArrivesDirectly(){}[0]
+
+    // Targets: [apple]
+    final fun aPayloadFillingTheBudgetArrivesThroughARelay() // us.tractat.kuilt.conformance/RoomConformanceSuite.aPayloadFillingTheBudgetArrivesThroughARelay|aPayloadFillingTheBudgetArrivesThroughARelay(){}[0]
 
     // Targets: [apple]
     final fun aPlantedGoodPassLetsTheDeviceInUnvetted() // us.tractat.kuilt.conformance/RoomConformanceSuite.aPlantedGoodPassLetsTheDeviceInUnvetted|aPlantedGoodPassLetsTheDeviceInUnvetted(){}[0]
@@ -2021,6 +2078,12 @@ abstract class us.tractat.kuilt.conformance/RoomConformanceSuite { // us.tractat
 
     // Targets: [wasmJs]
     final fun aPassTheHostDidNotSignIsIgnored(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aPassTheHostDidNotSignIsIgnored|aPassTheHostDidNotSignIsIgnored(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aPayloadFillingTheBudgetArrivesDirectly(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aPayloadFillingTheBudgetArrivesDirectly|aPayloadFillingTheBudgetArrivesDirectly(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aPayloadFillingTheBudgetArrivesThroughARelay(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aPayloadFillingTheBudgetArrivesThroughARelay|aPayloadFillingTheBudgetArrivesThroughARelay(){}[0]
 
     // Targets: [wasmJs]
     final fun aPlantedGoodPassLetsTheDeviceInUnvetted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RoomConformanceSuite.aPlantedGoodPassLetsTheDeviceInUnvetted|aPlantedGoodPassLetsTheDeviceInUnvetted(){}[0]
@@ -2780,6 +2843,19 @@ final class us.tractat.kuilt.conformance/FixedWidthHeader { // us.tractat.kuilt.
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/FixedWidthHeader.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.conformance/LimitedRoute { // us.tractat.kuilt.conformance/LimitedRoute|null[0]
+    constructor <init>(us.tractat.kuilt.session/Room, us.tractat.kuilt.session/Room, kotlin/Int, kotlin/Function0<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>>) // us.tractat.kuilt.conformance/LimitedRoute.<init>|<init>(us.tractat.kuilt.session.Room;us.tractat.kuilt.session.Room;kotlin.Int;kotlin.Function0<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>){}[0]
+
+    final val frameLimit // us.tractat.kuilt.conformance/LimitedRoute.frameLimit|{}frameLimit[0]
+        final fun <get-frameLimit>(): kotlin/Int // us.tractat.kuilt.conformance/LimitedRoute.frameLimit.<get-frameLimit>|<get-frameLimit>(){}[0]
+    final val receiver // us.tractat.kuilt.conformance/LimitedRoute.receiver|{}receiver[0]
+        final fun <get-receiver>(): us.tractat.kuilt.session/Room // us.tractat.kuilt.conformance/LimitedRoute.receiver.<get-receiver>|<get-receiver>(){}[0]
+    final val sender // us.tractat.kuilt.conformance/LimitedRoute.sender|{}sender[0]
+        final fun <get-sender>(): us.tractat.kuilt.session/Room // us.tractat.kuilt.conformance/LimitedRoute.sender.<get-sender>|<get-sender>(){}[0]
+    final val senderReaches // us.tractat.kuilt.conformance/LimitedRoute.senderReaches|{}senderReaches[0]
+        final fun <get-senderReaches>(): kotlin/Function0<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.conformance/LimitedRoute.senderReaches.<get-senderReaches>|<get-senderReaches>(){}[0]
+}
+
 final class us.tractat.kuilt.conformance/LinkingValue { // us.tractat.kuilt.conformance/LinkingValue|null[0]
     final val bytes // us.tractat.kuilt.conformance/LinkingValue.bytes|{}bytes[0]
         final fun <get-bytes>(): kotlin/ByteArray // us.tractat.kuilt.conformance/LinkingValue.bytes.<get-bytes>|<get-bytes>(){}[0]
@@ -2814,6 +2890,15 @@ final class us.tractat.kuilt.conformance/MatrixEntry { // us.tractat.kuilt.confo
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/MatrixEntry.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/MatrixEntry.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.conformance/MatrixEntry.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.conformance/PayloadLimitHarness { // us.tractat.kuilt.conformance/PayloadLimitHarness|null[0]
+    constructor <init>(kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/LimitedRoute>, us.tractat.kuilt.conformance/RelayedRoute) // us.tractat.kuilt.conformance/PayloadLimitHarness.<init>|<init>(kotlin.coroutines.SuspendFunction0<us.tractat.kuilt.conformance.LimitedRoute>;us.tractat.kuilt.conformance.RelayedRoute){}[0]
+
+    final val direct // us.tractat.kuilt.conformance/PayloadLimitHarness.direct|{}direct[0]
+        final fun <get-direct>(): kotlin.coroutines/SuspendFunction0<us.tractat.kuilt.conformance/LimitedRoute> // us.tractat.kuilt.conformance/PayloadLimitHarness.direct.<get-direct>|<get-direct>(){}[0]
+    final val relayed // us.tractat.kuilt.conformance/PayloadLimitHarness.relayed|{}relayed[0]
+        final fun <get-relayed>(): us.tractat.kuilt.conformance/RelayedRoute // us.tractat.kuilt.conformance/PayloadLimitHarness.relayed.<get-relayed>|<get-relayed>(){}[0]
 }
 
 final class us.tractat.kuilt.conformance/PersonaHarness { // us.tractat.kuilt.conformance/PersonaHarness|null[0]
