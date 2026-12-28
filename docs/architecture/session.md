@@ -160,7 +160,7 @@ an older member does with the third and fourth rows, in `AdmitMessageGoldenVecto
 
 **The test runs the old build itself.** `ReleasedBuildRoomTest`, in `:examples`, starts each member as a process of its
 own, on the kuilt it wants, and they talk over TCP on this machine. Each build hosts in turn. The guest joins, hears a third
-member through the host, loses its link, comes back and leaves. A copy of the old code in the tests could be edited by
+member through the host, loses its link, comes back to its own seat and leaves. A copy of the old code in the tests could be edited by
 mistake. A released jar cannot.
 
 **One program, compiled once for each kuilt.** `src/roomPeer` is the member, and does what its stdin says. Each kuilt has a
@@ -171,12 +171,18 @@ jar it runs, and the test stops when that is not the one it asked for.
 the floor, and each side refuses the other by name. That runs over a link of two, since a mesh of v0.7.9 cannot link to
 one of today.
 
-**What must fail it:** a host that writes a `ReturnKind` its guest does not know. The guest drops the `Welcome` that takes it
-back, and never gets back. The test runs that host too, and passes only when the guest is lost.
+**What must fail it.** The test runs both of these hosts too, and passes only when the guest does not come back:
 
-**To add a release,** in `examples/build.gradle.kts` give it a version and a source set beside the others, and pass its
-classpath to the test. In the test it gets a `KuiltBuild`. The floor also takes the place of `floor` in
-`ReleasedBuildRoomTest`.
+- a host that writes a `ReturnKind` its guest does not know. The guest drops the `Welcome` that takes it back;
+- a host that has let the seat go. It lets the guest in afresh, which no roster shows.
+
+**To add a release,** the floor first:
+
+1. Give it a line in `roomPeerBuilds`, in `examples/build.gradle.kts`, with `sharesARoom = true`.
+2. Give it a `MeshOf.kt` in `src/roomPeer<name>`, which says what that release spells in its own way. Start from the one in
+   `src/roomPeerCurrent`.
+
+The tests run every build in that list, so they need no change.
 
 ## Future
 
