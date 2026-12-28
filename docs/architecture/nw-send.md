@@ -258,9 +258,9 @@ first learns what `NwSeam` does better, in parts 1 and 2.
   It takes its turn behind what is queued. It has one target, so it holds up nobody but its caller. Three senders in this
   repository count on that wait to drop stale messages in favour of newer ones: `Quilter`'s acks, `SeamRoom`'s relay and
   `GossipSeam`. On nw this is new: there `sendTo` returns from the queue today.
-- **Two callers send to many peers in turn with `sendTo`,** and one stopped peer holds up all the rest for up to 10 s. Raft's
-  one loop sends its heartbeats so, and `RoomHubSeam.broadcast` serves a hub's rooms so. A TCP mesh has that fault today. Both
-  have to send to each peer independently before nw moves, or it would gain the fault.
+- **A caller that sends to many peers in turn with `sendTo`** lets one stopped peer hold up all the rest for up to 10 s. Raft,
+  its relays, `RoomHubSeam.broadcast` and the servers' client lists did that. Each now sends to every peer independently
+  (#4726, #4728, #4741, #4751).
 - **The queue belongs to the peer, not to a link.** One writer for each peer takes a frame and sends it on the link that
   is live by then. So when a link is replaced, nothing has to move, and frames keep their order.
 - **It lasts as long as the peer is in `peers`.** The step that takes a peer off ends its queue and its writer. A peer that
@@ -345,7 +345,7 @@ stays without a back-off, as now.
 1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. It has to show the order, that no frame comes twice, and
    that none is lost without an excuse. It runs before any code.
 2. The peer's queue and the new cut in the mesh. `aMemberThatStopsReading` then also asks that the others keep hearing while one peer's window is full.
-3. Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
+3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
 4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests.
 5. `:kuilt-nw` moves, and the old classes go in the same PR. Each test of `NwSeam` moves, or the PR says what covers it now.
 6. Two iPhones and a Mac run `spike/stalled-reader.sh` again, before the release. It measures how long a woken phone takes, and how fast one large
@@ -415,7 +415,8 @@ Ruled on 2026-12-24 (#4368):
 - **A replaced link's queue moves to the winner.** Raft and `Room` frames share it, and no CRDT snapshot can
   recover them. Rejected: keeping every queue within the receiver's 256-frame hold.
 
-With the move to the shared mesh (#4572, step 5):
+With the move to the shared mesh (#4572, step 5). @keddie approved two of these on 2026-12-28: the back-off from the
+second stall, and the queue in every mesh.
 
 - **The back-off starts at the second stall.** Rejected: from the first, which keeps out a phone that has just woken. Also rejected:
   none, since an app that hangs would then be back every 10 s.
