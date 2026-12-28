@@ -494,7 +494,7 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 
 | Frame | Bytes | Sent |
 |---|---|---|
-| `Open` | `0x11`, then the window in bytes (4 bytes, at least 65,536). With other features on, their settings follow: [`link-layer.md`](link-layer.md) has the layout. | first after the hello, each way, when this end starts to read the link |
+| `Open` | `0x11`, then the window in bytes (4 bytes, at least 65,536) and the largest frame this end takes in (4 bytes, at least 9). With other features on, their settings follow: [`link-layer.md`](link-layer.md) has the layout. | first after the hello, each way, when this end starts to read the link |
 | `Data` | `0x12`, then up to 65,472 bytes of payload | a whole frame, or the last piece of one |
 | `Report` | `0x13`, then the count of pieces (8 bytes) | as above |
 | `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow |
@@ -649,13 +649,14 @@ once either way, on every transport. At most one frame for each link outlives it
 or its link is cut.
 
 **How large a frame may be.** What the link says it sends (`LinkTraits.sends`), or 16 MiB when it names none, as a WebSocket
-does. There are three limits below that.
+does. The far end says in its `Open` the largest frame it takes in, and no frame is larger than that either (ruled by
+@keddie, 2026-12-27). So two ends with different limits keep their link, and `maxPayloadBytes` shows the smaller one.
 
 | Limit | What happens |
 |---|---|
 | `LinkTraits.sends` under one full piece and its tag | The pieces are cut smaller. Under 9 bytes the link is refused when it is wrapped, since a report would not fit. |
-| `LinkTraits.receives`: a host's own limit on what it reads, such as Ktor's `maxFrameSize` | This end joins no larger frame, and lets go a link that sends one. The far end is not told, so `maxPayloadBytes` there cannot show it. |
-| The same limit, under one full piece and its tag (65,473 bytes) | Ktor refuses the piece itself, and closes the link with code 1009. Nothing here can prevent it, since the sender does not know. |
+| `LinkTraits.receives`: a host's own limit on what it reads, such as Ktor's `maxFrameSize` | This end says it in `Open`. With no such limit it says 16 MiB, or what it may send where that is more. A far end that sends a larger frame has broken the rules, and is let go. |
+| The same limit, under one full piece and its tag (65,473 bytes) | The far end cuts its pieces smaller, so that the host's transport refuses none. Under 9 bytes the link cannot be paced. |
 
 **What time the clock reads.** The machine's steady clock, but never behind a wait that has ended
 (`LinkClock`). A seam has a dispatcher and no time source. Under a test's virtual time the steady clock

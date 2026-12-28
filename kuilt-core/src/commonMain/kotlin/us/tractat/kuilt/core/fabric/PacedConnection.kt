@@ -24,6 +24,13 @@ import kotlin.time.Duration.Companion.ZERO
 /** The largest frame a paced link carries when its transport names no limit of its own. */
 internal const val DEFAULT_PACED_FRAME_BYTES: Int = 16 * 1024 * 1024
 
+/**
+ * The largest frame that an end with this transport takes in when the link is paced: the host's own limit, where it
+ * has one. Without one it is at least what this end may send, since the far end's transport may well be the same.
+ */
+internal val LinkTraits.largestPacedFrame: Int
+    get() = receives.bytesOrNull ?: maxOf(DEFAULT_PACED_FRAME_BYTES, sends.bytesOrNull ?: 0)
+
 /** Why a [PacedConnection] says that its link is lost. */
 internal sealed interface LinkLoss {
     /** The far end showed nothing for a whole bound. The link has been cut. */
@@ -48,11 +55,11 @@ internal class PacedLinkException(
  * A [Connection] on which each end tells the other how much it has read, so that a slow far end is kept and a
  * stopped one is let go (#4546). `docs/architecture/link-stall.md` has the design. [LinkPace] keeps the counts.
  *
- * **It wraps a link that both ends have opened.** Each has read the other's `Open`, which named the windows
- * ([Paced]). So the first frame here may already be data.
+ * **It wraps a link that both ends have opened.** Each has read the other's `Open`, which named its window and the
+ * largest frame it takes in ([PacedSettings]). So the first frame here may already be data.
  *
  * **It cuts each frame into pieces,** and a report can go out between two of them. One coroutine writes, and one
- * reads into room of one [ownWindow]. The one that reads never waits for the app, so a report is never stuck behind
+ * reads into room of its own window. The one that reads never waits for the app, so a report is never stuck behind
  * data nobody takes. A piece is counted when it is joined to its frame, and the last piece once the collector of
  * [incoming] has returned from the frame.
  *
@@ -64,24 +71,22 @@ internal class PacedLinkException(
  * offered to the transport, nobody can know whether that piece went. So the link finishes the frame, and the caller
  * leaves at once.
  *
- * **How large a frame may be.** [LinkTraits.sends] is the transport's own limit, or [DEFAULT_PACED_FRAME_BYTES] when it
- * names none. Three things to know about small limits:
+ * **How large a frame may be.** The smaller of what this end's transport takes, or [DEFAULT_PACED_FRAME_BYTES] when it
+ * names no limit, and of what the far end said it takes in. This link's [LinkTraits.sends] says so, and a larger frame
+ * is refused here. Where that is less than a full piece and its tag, the pieces are smaller. A transport that cannot
+ * carry a report is refused.
  *
- * - A transport that takes less than a full piece gets smaller pieces. One that cannot take a report is refused here.
- * - This end takes in no more than [LinkTraits.receives], which a host may have set lower. The far end is not told,
- *   so a frame between the two limits costs the link.
- * - A host that sets that limit below one full piece and its tag, 65,473 bytes, has a transport that refuses the
- *   piece itself. Ktor then closes the link with code 1009 at the first larger piece.
+ * A far end that sends a larger frame than this end said it takes in broke the rules, and loses the link.
  *
- * @param farWindow what the far end has room for.
- * @param ownWindow what this end told the far end it has room for.
+ * @param far what the far end said.
+ * @param own what this end told the far end.
  * @param dispatcher where the link's own coroutines run.
  * @param onLost must not suspend, and is not called after [close] or [abort].
  */
 internal class PacedConnection(
     private val delegate: Connection,
-    farWindow: LinkWindow,
-    ownWindow: LinkWindow,
+    far: PacedSettings,
+    own: PacedSettings,
     dispatcher: CoroutineContext,
     stallBound: Duration,
     private val onLost: (LinkLoss) -> Unit,
@@ -94,9 +99,9 @@ internal class PacedConnection(
     }
 
     /** What this link carries, whole. Its transport sees only pieces, which are smaller. */
-    private val maxFrameBytes: Int = delegate.traits.sends.bytesOrNull ?: DEFAULT_PACED_FRAME_BYTES
+    private val maxFrameBytes: Int = minOf(delegate.traits.sends.bytesOrNull ?: DEFAULT_PACED_FRAME_BYTES, far.largestFrame)
 
-    private val maxReceivedFrameBytes: Int = minOf(maxFrameBytes, delegate.traits.receives.bytesOrNull ?: maxFrameBytes)
+    private val maxReceivedFrameBytes: Int = own.largestFrame
 
     // A `send` that has returned has given the transport its last piece, so the transport's answer to a flush is
     // the whole answer.
@@ -118,7 +123,7 @@ internal class PacedConnection(
 
     private val lock = reentrantLock()
     private val outbox = ArrayDeque<Outgoing>()
-    private val pace = LinkPace(farWindow, ownWindow, stallBound)
+    private val pace = LinkPace(far.window, own.window, stallBound)
 
     /** Why nothing more can be sent, once that is so. */
     private var sendsOver: PacedLinkException? = null

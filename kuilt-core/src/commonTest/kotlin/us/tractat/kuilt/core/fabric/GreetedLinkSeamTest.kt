@@ -250,7 +250,7 @@ class GreetedLinkSeamTest {
         val (near, far) = steppedConnectionPair(64 * 1024)
         val wire = Wire(near, cutWith = null)
         val greeted = async { greetedSeam(wire, PeerId("ann"), PACES, StandardTestDispatcher(testScheduler)) }
-        listOf("6b75696c0100010003626f62", "1100010000").forEach { far.send(it.hexToByteArray()) }
+        listOf("6b75696c0100010003626f62", "110001000001000000").forEach { far.send(it.hexToByteArray()) }
         val seam = greeted.await()
         body(seam, far)
         runCurrent()

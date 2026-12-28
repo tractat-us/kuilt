@@ -29,8 +29,10 @@ class PacedConnectionConcurrencyTest {
     private fun isWhole(frame: ByteArray): Boolean =
         frame.size == HEADER + frame.readInt(8) && (HEADER until frame.size).all { frame[it] == frame.readInt(0).toByte() }
 
+    private val end = PacedSettings(LinkWindow.DEFAULT, DEFAULT_PACED_FRAME_BYTES)
+
     private fun links(losses: MutableCollection<LinkLoss>): List<PacedConnection> =
-        connectionPair().toList().map { raw -> PacedConnection(raw, LinkWindow.DEFAULT, LinkWindow.DEFAULT, Dispatchers.Default, 5.minutes) { losses += it } }
+        connectionPair().toList().map { raw -> PacedConnection(raw, end, end, Dispatchers.Default, 5.minutes) { losses += it } }
 
     @Test
     fun everyFrameArrivesOnceAndWholeWhileCallersGiveUp() = runConcurrencyStress { stage ->

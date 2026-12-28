@@ -22,6 +22,7 @@ import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.SteppedConnection
 import us.tractat.kuilt.test.fabric.steppedConnectionPair
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -58,7 +59,7 @@ class PacedConnectionTest {
         val bad = mapOf(
             "an unknown tag" to listOf(byteArrayOf(0x15)),
             "an empty frame" to listOf(ByteArray(0)),
-            "a second Open" to listOf(byteArrayOf(0x11, 0, 4, 0, 0)),
+            "a second Open" to listOf(byteArrayOf(0x11, 0, 4, 0, 0, 1, 0, 0, 0)),
             "a report of more than was sent" to listOf(PacedFrame.report(1)),
             "a report below zero" to listOf(PacedFrame.report(-1)),
             "a short report" to listOf(PacedFrame.report(0).copyOf(8)),
@@ -149,6 +150,41 @@ class PacedConnectionTest {
         assertAll({ assertFailsWith<IllegalArgumentException> { Near(this, small) } }, { Near(this, enough) })
     }
 
+    /** The far end's number holds for the whole frame and for each message on the wire. */
+    @Test
+    fun aFarEndThatTakesInLessGetsSmallerPiecesAndNoLargerFrame(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (nearRaw, farRaw) = steppedConnectionPair(1024 * KIB)
+        val near = Near(this, nearRaw, farTakes = 40_000).link
+        val far = Far(farRaw).also { it.collectIn(this) }
+        near.send(ByteArray(40_000))
+        runCurrent()
+        val tooLarge = runCatchingCancellable { near.send(ByteArray(40_001)) }.exceptionOrNull()
+        runCurrent()
+        assertAll(
+            { assertEquals(40_000, near.traits.sends.bytesOrNull) },
+            { assertEquals(16 * KIB * KIB, near.traits.receives.bytesOrNull, "its own number does not move") },
+            { assertEquals(listOf(40_000, 2), far.frames.map { it.size }, "the tag counts") },
+            { assertEquals(listOf(40_000), far.wholeFrames()) },
+            { assertIs<IllegalArgumentException>(tooLarge) },
+        )
+    }
+
+    /** What an end says of itself: a host's limit as it is, and otherwise never less than it may send. */
+    @Test
+    fun theLargestFrameAnEndTakesIn() {
+        fun said(sends: Int?, receives: Int?) = testLinkTraits(
+            sends = sends?.let { FrameLimit.AtMost(it) } ?: FrameLimit.Unknown("the test says none"),
+            receives = receives?.let { FrameLimit.AtMost(it) } ?: FrameLimit.Unknown("the test says none"),
+        ).largestPacedFrame
+        assertAll(
+            { assertEquals(DEFAULT_PACED_FRAME_BYTES, said(sends = null, receives = null)) },
+            { assertEquals(DEFAULT_PACED_FRAME_BYTES, said(sends = 100, receives = null)) },
+            { assertEquals(64 * KIB * KIB, said(sends = 64 * KIB * KIB, receives = null)) },
+            { assertEquals(100, said(sends = null, receives = 100)) },
+            { assertEquals(64 * KIB * KIB, said(sends = 100, receives = 64 * KIB * KIB)) },
+        )
+    }
+
     /** A transport with no limit still gets one, and a host's own lower limit counts for what it takes in. */
     @Test
     fun aFrameOverWhatThisEndTakesInEndsTheLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
@@ -168,7 +204,7 @@ class PacedConnectionTest {
         assertAll(
             { assertEquals(16 * KIB * KIB, unlimited.traits.sends.bytesOrNull) },
             { assertEquals(16 * KIB * KIB, unlimited.traits.receives.bytesOrNull) },
-            { assertEquals(16 * KIB * KIB, near.link.traits.sends.bytesOrNull, "what a sender is told does not change") },
+            { assertEquals(16 * KIB * KIB, near.link.traits.sends.bytesOrNull, "this far end said it takes more") },
             { assertEquals(listOf(100 * KIB), taken) },
             { assertIs<LinkLoss.BrokenRules>(near.losses.single()) },
             { assertIs<PacedLinkException>(near.readEnded?.exceptionOrNull()) },
@@ -518,12 +554,18 @@ class PacedConnectionTest {
     // ── the rig ────────────────────────────────────────────────────────────
 
     /** One paced end, and what its seam would be told. */
-    private class Near(private val scope: TestScope, raw: Connection) {
+    private class Near(private val scope: TestScope, raw: Connection, farTakes: Int = DEFAULT_PACED_FRAME_BYTES) {
         val losses = mutableListOf<LinkLoss>()
         var lostAt: Duration? = null
         val got = mutableListOf<ByteArray>()
         var readEnded: Result<Unit>? = null
-        val link = PacedConnection(raw, LinkWindow.DEFAULT, LinkWindow.DEFAULT, StandardTestDispatcher(scope.testScheduler), BOUND) {
+        val link = PacedConnection(
+            delegate = raw,
+            far = PacedSettings(LinkWindow.DEFAULT, farTakes),
+            own = PacedSettings(LinkWindow.DEFAULT, raw.traits.largestPacedFrame),
+            dispatcher = StandardTestDispatcher(scope.testScheduler),
+            stallBound = BOUND,
+        ) {
             losses += it
             lostAt = scope.now()
         }

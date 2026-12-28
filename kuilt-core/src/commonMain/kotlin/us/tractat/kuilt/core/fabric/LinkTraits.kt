@@ -19,8 +19,8 @@ import kotlin.time.Duration
  *
  * @property sends the largest frame [Connection.send] takes. This is where a frame limit enters kuilt: it becomes
  *   [us.tractat.kuilt.core.Seam.maxPayloadBytes], and the layers above take the room for their headers out of it.
- * @property receives the largest frame this end agrees to take in. It is not [sends]: a host can bound what it reads
- *   and the far end is not told, as Ktor's `maxFrameSize` does. A larger frame ends the link.
+ * @property receives the largest frame this end agrees to take in. It is not [sends]: a host can bound what it reads,
+ *   as Ktor's `maxFrameSize` does. A larger frame ends the link. Only a link with [Paced] on tells the far end.
  * @property encrypted whether somebody between the two ends is kept from reading and from changing what is sent.
  * @property flush whether this end can tell that a close will not throw away what was sent before it.
  * @property path whether this end is told when the way to the far end is out, and when it is back.
