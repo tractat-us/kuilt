@@ -237,7 +237,16 @@ public class UnreadableMintKeyException internal constructor(
  *
  * Open one store per durable key per process.
  *
+ * **One key store per persona store.** Give each persona store a [DeviceKeyStore] no other persona
+ * store uses. A store key of its own does not keep two apart: [open] binds any key that signed an
+ * inception and that this store does not name, so each would take the other's personas, and
+ * [forgetPersonas] and [forgetAll] in either would erase the other's keys. A server that holds personas
+ * for agents with no machine of their own therefore keeps them in a second persona store, over a second
+ * key store under its own name, apart from any personas the server has itself. It can then act as each
+ * agent, within the scopes a person delegated to it, and holds no key of the person's.
+ *
  * @sample us.tractat.kuilt.identity.samplePersonaStore
+ * @sample us.tractat.kuilt.identity.sampleHoldAgents
  */
 public class PersonaStore private constructor(
     private val store: DurableStore,
