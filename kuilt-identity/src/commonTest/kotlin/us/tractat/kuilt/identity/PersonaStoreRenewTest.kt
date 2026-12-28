@@ -105,7 +105,7 @@ class PersonaStoreRenewTest {
     private suspend fun agentElsewhere(seed: Int): PersonaId = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore()).mint(Random(seed)).id
 
     private fun silent(name: String, renewal: Renewal): List<() -> Unit> = listOf(
-        { assertIs<DelegationOutcome.Delegated>(renewal.outcome, "$name: ${renewal.outcome}") },
+        { assertTrue(assertIs<DelegationOutcome.Delegated>(renewal.outcome, "$name: ${renewal.outcome}").renewed, "$name: and says so") },
         { assertEquals(0, renewal.asked, "$name: the hook was not asked") },
     )
 
@@ -242,7 +242,7 @@ class PersonaStoreRenewTest {
         val renewed = f.renew()
         assertAll(
             *asked("after the revocation", revoked).toTypedArray(),
-            { assertIs<DelegationOutcome.Delegated>(approvedAgain, "rig: the person says yes again") },
+            { assertEquals(false, assertIs<DelegationOutcome.Delegated>(approvedAgain, "rig: the person says yes again").renewed) },
             *silent("control: that yes renews", renewed).toTypedArray(),
         )
     }
@@ -335,17 +335,22 @@ class PersonaStoreRenewTest {
         val f = fixture()
         val agents = PersonaStore.open(InMemoryDurableStore(), InMemoryDeviceKeyStore())
         val held = agents.mint(Random(101))
-        assertEquals(f.agent, held.id, "rig: the agent the person approved, in the store that holds it")
-        val elsewhere = assertFailsWith<IllegalArgumentException> { agents.delegate(held.key, f.request(), clock) { null } }
+        val toHeld = f.store.delegate(f.key, f.request(agent = held.id), clock) { DelegationAnswer(it.scopes, it.notAfter) }
+        assertIs<DelegationOutcome.Delegated>(toHeld, "rig: the person approved the agent the other store holds")
+        val elsewhere = assertFailsWith<IllegalArgumentException> { agents.delegate(held.key, f.request(agent = held.id), clock) { null } }
+        clock.millis += MINUTE
+        val fromThePerson = f.renew(f.request(agent = held.id))
 
         val both = PersonaStore.open(f.durable, f.keys)
         val mixed = both.mint(Random(5))
         val approved = both.delegate(f.key, f.request(agent = mixed.id), clock) { DelegationAnswer(it.scopes, it.notAfter) }
         assertIs<DelegationOutcome.Delegated>(approved, "rig: the person approved the agent beside it")
+        clock.millis += MINUTE
         val inOneStore = f.renew(f.request(agent = mixed.id), on = both)
         val control = f.renew(on = both)
         assertAll(
             { assertTrue(elsewhere.message.orEmpty().contains("does not hold"), "${elsewhere.message}") },
+            *silent("control: the person's own store", fromThePerson).toTypedArray(),
             *asked("the agent's key beside the person's", inOneStore).toTypedArray(),
             *silent("control: an agent held elsewhere", control).toTypedArray(),
         )
@@ -424,12 +429,15 @@ class PersonaStoreRenewTest {
         val kept = f.store.delegations(f.person).size
         clock.millis += 1
         val past = f.renew()
+        val sameAgain = f.renew(f.request(notAfter = f.store.delegations(f.person).last().notAfter))
         clock.millis = f.approved.notAfter + GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS
         val onceOneRanOut = f.renew()
         assertAll(
             { assertEquals(0, before.sumOf { it.asked }, "none up to the bound asks") },
             { assertEquals(PersonaStore.MAX_LIVE_RENEWALS, kept) },
             *asked("past it", past).toTypedArray(),
+            *silent("the last one's own terms add nothing", sameAgain).toTypedArray(),
+            { assertEquals(0, sameAgain.signs) },
             *silent("once one has run out", onceOneRanOut).toTypedArray(),
         )
     }

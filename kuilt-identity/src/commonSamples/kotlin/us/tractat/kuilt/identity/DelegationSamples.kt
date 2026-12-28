@@ -17,15 +17,16 @@ internal suspend fun sampleReadDelegation(wire: ByteArray, person: PersonaId): B
 
 /** @suppress — sample only */
 internal suspend fun sampleDelegate(personas: PersonaStore, me: StoredPersona, request: DelegationRequest, askThePerson: suspend (String) -> Boolean): ByteArray? {
-    // The trailing lambda is the approver, the hook: kuilt signs nothing until it says yes. This one asks
-    // the person every time and grants what was asked. An approver may grant fewer scopes or a shorter
-    // time, never more.
+    // The trailing lambda is the approver, the hook: an agent gets nothing until it says yes. This one asks
+    // the person and grants what was asked. An approver may grant fewer scopes or a shorter time, never more.
+    // Its yes lasts: the agent is renewed without asking while it wants no more, until personas.revokeAgent.
     val outcome = personas.delegate(me.key, request) { asked ->
         val question = "${asked.origin.description} asks to act for you with ${asked.scopes.map { it.value }}"
         if (askThePerson(question)) DelegationAnswer(asked.scopes, asked.notAfter) else null
     }
     return when (outcome) {
         // Signed by this device's key for the person, and kept in the store. The agent gets the bytes.
+        // outcome.renewed says whether the person was asked.
         is DelegationOutcome.Delegated -> outcome.delegation.wire
         // The person said no.
         DelegationOutcome.Declined -> null

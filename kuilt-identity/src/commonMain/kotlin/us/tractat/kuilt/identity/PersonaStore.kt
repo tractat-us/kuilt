@@ -205,8 +205,8 @@ public class UnreadableMintKeyException internal constructor(
  * retired, so the app can offer to remove what nothing else needs (Decided 23), and [endorse] reads
  * its passkeys' rpIds to refuse an endorsement of a passkey's key (#4105).
  *
- * **Delegations.** [delegate] signs a persona's word that an agent persona acts for it, only once
- * the app's approval hook says yes, and keeps what it signed ([delegations]) with the persona. Each
+ * **Delegations.** [delegate] signs a persona's word that an agent persona acts for it, once the app's
+ * approval hook says yes, renews it silently while the agent asks for no more, and keeps what it signed ([delegations]) with the persona. Each
  * persona also keeps its own delegation revocation list: [revokeAgent] records a cutoff for an agent,
  * [agentCutoffs] reads them back, and [publishRevocations] signs the list for the app to carry to
  * whoever checks the persona's delegations.
@@ -777,10 +777,25 @@ public class PersonaStore private constructor(
      * its own. [Delegated][DelegationOutcome.Delegated] carries the delegation; hand its
      * [wire][Delegation.wire] to the agent.
      *
-     * **Nothing is signed without the hook.** The approver is asked every time, and it decides what is
-     * granted: the scopes and expiry its [DelegationAnswer] names, at most those asked for. It answers
-     * `null` to refuse, and that is [Declined][DelegationOutcome.Declined], with nothing signed or
-     * kept. The approver runs with no lock held, so it may take as long as a person does to answer.
+     * **The person's first yes comes from the hook.** The approver decides what is granted: the scopes
+     * and expiry its [DelegationAnswer] names, at most those asked for. It answers `null` to refuse, and
+     * that is [Declined][DelegationOutcome.Declined], with nothing signed or kept. The approver runs
+     * with no lock held, so it may take as long as a person does to answer.
+     *
+     * **A renewal is silent.** An agent asking for no more than the person last gave it is answered
+     * without the approver, and [renewed][DelegationOutcome.Delegated.renewed] says so. No more means no
+     * scope the last delegation lacks, and no longer a period, from now to the expiry asked for, than
+     * the last one had from its signing to its expiry. So an agent renews by asking for the period it
+     * holds, `notAfter - issuedAt`, or less. A renewal for less narrows what the next is measured by.
+     * The exact terms it last had are handed back as they were signed, with nothing new signed or kept.
+     *
+     * The last delegation stands for the person's yes only while it is good itself: signed by a key that
+     * still speaks for the person, its signature checked again; not cut off by [revokeAgent]; not dated
+     * ahead of [clock], nor run out, by more than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS]. Otherwise,
+     * and for anything more, the approver is asked again. It is asked, too, when this store holds the
+     * agent's persona as well, and when the agent already has 256 delegations not yet run out. A
+     * revocation that lands while a renewal is being signed stops it. To stop an agent renewing, revoke
+     * it: silence is not a no.
      *
      * **Only a short delegation is signed.** A request whose [notAfter][DelegationRequest.notAfter] is
      * more than [Delegation.MAX_UNHEARD_LIFETIME_MILLIS] after now, [Grant.NO_EXPIRY] and anything just
@@ -799,7 +814,9 @@ public class PersonaStore private constructor(
      * back far enough that it would now live past the ceiling, it is refused, with nothing signed.
      *
      * The store keeps every delegation it signs, with its person, in the order signed ([delegations]),
-     * and forgets them with the person. The write that keeps one is the last step: when it throws, the
+     * and forgets them with the person. Keeping one drops those that ran out more than
+     * [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] ago, which no verifier honours any more, and with an
+     * agent's last such delegation the cutoff that voided it. The write that keeps one is the last step: when it throws, the
      * delegation was signed but never returned, and nothing holds it. A caller cancelled during that
      * write is the exception: the write runs on, shielded, so the store may keep a delegation this call
      * never returns. [delegations] lists it.
@@ -830,8 +847,8 @@ public class PersonaStore private constructor(
      * with a [DelegationRequest] whose [notAfter][DelegationRequest.notAfter] is [Grant.NO_EXPIRY]; the
      * approver may grant a shorter time, and kuilt signs what it grants.
      *
-     * It is [delegate] in every other way: the approver is asked every time, and nothing is signed
-     * without its yes; [by] must speak for the person, which must not be retired; the delegation is
+     * It is [delegate] in every other way: the approver is asked, and an agent asking for no more than it
+     * was last given is not put to it again; [by] must speak for the person, which must not be retired; the delegation is
      * dated when the approver has answered, and kept with the person.
      *
      * **Where it is honoured.** A long-lived delegation counts only at a verifier that has heard the
@@ -860,7 +877,9 @@ public class PersonaStore private constructor(
         longLived: Boolean,
     ): DelegationOutcome {
         val person = request.person
-        val asked = requireNotNull(state.value.held(person)) { "this device does not hold persona ${person.value}" }
+        requireNotNull(state.value.held(person)) { "this device does not hold persona ${person.value}" }
+        renew(by, request, clock, longLived)?.let { return it }
+        val asked = state.value.held(person) ?: return forgottenMeanwhile(person)
         refusalToSign(asked, request.agent, by, request.notAfter, clock.millis(), longLived)?.let { return DelegationOutcome.Refused(it) }
         val answer = approver.answer(request) ?: return DelegationOutcome.Declined
         check(request.scopes.containsAll(answer.scopes)) {
@@ -868,20 +887,87 @@ public class PersonaStore private constructor(
         }
         check(answer.notAfter <= request.notAfter) { "the approver granted until ${answer.notAfter}, later than the ${request.notAfter} asked for" }
         val signedAt = clock.millis()
-        val answered = state.value.held(person) ?: return forgottenWhileAsked(person)
+        val answered = state.value.held(person) ?: return forgottenMeanwhile(person)
         refusalToSign(answered, request.agent, by, answer.notAfter, signedAt, longLived)?.let { return DelegationOutcome.Refused(it) }
         val delegation = Delegation.issue(by, GrantAuthority.Persona(person, by.id), GrantSubject.Persona(request.agent), answer.scopes, signedAt, answer.notAfter)
         return change { current ->
-            val entry = current.held(person) ?: return@change current to forgottenWhileAsked(person)
+            val entry = current.held(person) ?: return@change current to forgottenMeanwhile(person)
             // Signed outside the lock: a retirement, a revoked key or a revoked agent kept meanwhile voids what was signed.
             refusalToSign(entry, request.agent, by, answer.notAfter, signedAt, longLived)?.let { return@change current to DelegationOutcome.Refused(it) }
-            current.with(entry.copy(delegations = entry.delegations + delegation)) to DelegationOutcome.Delegated(delegation)
+            current.with(entry.keeping(delegation, signedAt)) to DelegationOutcome.Delegated(delegation, renewed = false)
         }
     }
 
     /**
-     * The delegations this device signed for [persona] through [delegate], oldest first, expired ones
-     * included; none for a persona not held.
+     * Answers [request] without the approver, on the strength of the last delegation the person gave its
+     * agent ([approvalFor]), or `null` when that does not cover it and the approver must be asked.
+     *
+     * That delegation is read back from the store, so its signature is checked here, each time, and its
+     * signer is judged by the person's graph as it is now. All of it but the signature is judged again
+     * under the store's lock, once the renewal is signed: a revocation kept meanwhile, whatever clock
+     * dated it, drops the renewal. So does another delegation to the agent, since this one was not
+     * measured against it. Either way the request is judged afresh, against what the store holds then.
+     */
+    private suspend fun renew(by: PersonaDeviceKey, request: DelegationRequest, clock: Clock, longLived: Boolean): DelegationOutcome.Delegated? {
+        val person = request.person
+        while (true) {
+            val now = clock.millis()
+            val approval = state.value.approvalFor(by, request, now, longLived) ?: return null
+            if (!approval.isSignedByIssuer(scheme)) return null
+            // Signing the same terms again would only add an entry, for ever when they have no expiry.
+            val asGiven = approval.isFor(request)
+            val renewal = if (asGiven) {
+                approval
+            } else {
+                Delegation.issue(by, GrantAuthority.Persona(person, by.id), GrantSubject.Persona(request.agent), request.scopes, now, request.notAfter)
+            }
+            val kept = change { current ->
+                when {
+                    current.approvalFor(by, request, now, longLived) != approval -> current to false
+                    asGiven -> current to true
+                    else -> current.with(current.entries.getValue(person).keeping(renewal, now)) to true
+                }
+            }
+            if (kept) return DelegationOutcome.Delegated(renewal, renewed = true)
+        }
+    }
+
+    /**
+     * The delegation that stands for the person's yes to [request] at [now], its signature not yet
+     * checked: the last one this store gave the agent, when it still counts and covers all of [request].
+     * `null` when there is none, and the approver is asked.
+     *
+     * Never one while this store holds the agent's persona too. A renewal is the person's word, and must
+     * not come from a store that holds the key it would empower.
+     */
+    private fun State.approvalFor(by: PersonaDeviceKey, request: DelegationRequest, now: Long, longLived: Boolean): Delegation? {
+        val entry = held(request.person) ?: return null
+        if (request.agent in entries || refusalToSign(entry, request.agent, by, request.notAfter, now, longLived) != null) return null
+        val given = entry.delegations.filter { it.subject.persona == request.agent }
+        val last = given.lastOrNull() ?: return null
+        val cutoff = entry.agentCutoffs[request.agent]
+        val stands = last.issuer.persona == request.person &&
+            entry.graph.isValid(last.issuer.signer) &&
+            (cutoff == null || last.issuedAt >= cutoff) &&
+            !isPostDated(last.issuedAt, now) &&
+            !passHasRunOut(last.notAfter, now)
+        val covers = last.scopes.containsAll(request.scopes) && last.lastsAsLongAs(now, request.notAfter)
+        val addsTooMany = !last.isFor(request) && given.count { !passHasRunOut(it.notAfter, now) } >= MAX_LIVE_RENEWALS
+        return last.takeIf { stands && covers && !addsTooMany }
+    }
+
+    /** Whether this delegation holds exactly the terms [request] asks for. */
+    private fun Delegation.isFor(request: DelegationRequest): Boolean = scopes == request.scopes && notAfter == request.notAfter
+
+    /** Whether this delegation's whole period, signing to expiry, is at least the one from [now] to [notAfter], which is after it. */
+    private fun Delegation.lastsAsLongAs(now: Long, notAfter: Long): Boolean =
+        // Each expiry is after its start, so each true difference is in (0, 2^64), and its bits read as unsigned are it.
+        this.notAfter == Grant.NO_EXPIRY || (notAfter != Grant.NO_EXPIRY && (notAfter - now).toULong() <= (this.notAfter - issuedAt).toULong())
+
+    /**
+     * The delegations this device signed for [persona] through [delegate], oldest first; none for a
+     * persona not held. An expired one is included until the first [delegate] that keeps another more
+     * than [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS] after it ran out.
      */
     public fun delegations(persona: PersonaId): List<Delegation> = state.value.held(persona)?.delegations.orEmpty()
 
@@ -926,7 +1012,8 @@ public class PersonaStore private constructor(
 
     /**
      * Each agent [persona] revoked through [revokeAgent], with its cutoff: this device's delegation
-     * revocation list for [persona], every cutoff it holds. Empty for a persona not held.
+     * revocation list for [persona], every cutoff it holds. Empty for a persona not held. A cutoff goes
+     * once every delegation it voided here has run out and [delegate] has dropped the last of them.
      */
     public fun agentCutoffs(persona: PersonaId): Map<PersonaId, Long> = state.value.held(persona)?.agentCutoffs.orEmpty()
 
@@ -958,10 +1045,7 @@ public class PersonaStore private constructor(
         check(!entry.graph.isRetired) { "persona ${person.value} is retired: every delegation it signed is cut, with no list" }
         check(entry.graph.isValid(by.id)) { "${by.id.value} does not speak for persona ${person.value}" }
         val now = clock.millis()
-        val kept = entry.agentCutoffs.filter { (agent, cutoff) ->
-            val voided = entry.delegations.filter { it.subject.persona == agent && it.issuedAt < cutoff }
-            voided.isEmpty() || voided.any { !passHasRunOut(it.notAfter, now) }
-        }
+        val kept = entry.agentCutoffs.filter { (agent, cutoff) -> entry.needsCutoff(agent, cutoff, now) }
         // Checked before encoding: a list long enough would overflow a field's u16 length instead.
         check(kept.size <= PublishedRevocations.MAX_AGENTS) {
             "persona ${person.value}'s revocation list would hold ${kept.size} agents, past the " +
@@ -991,8 +1075,8 @@ public class PersonaStore private constructor(
         }
     }
 
-    private fun forgottenWhileAsked(person: PersonaId): DelegationOutcome.Refused =
-        DelegationOutcome.Refused("persona ${person.value} was forgotten while the approver answered; nothing was kept")
+    private fun forgottenMeanwhile(person: PersonaId): DelegationOutcome.Refused =
+        DelegationOutcome.Refused("persona ${person.value} was forgotten before its delegation was kept; nothing was")
 
     /**
      * Erases [persona] from this device, and publishes nothing: every generation of this device's key
@@ -1508,6 +1592,23 @@ public class PersonaStore private constructor(
         val handles: List<PersonaKeyHandle> get() = former + current.handle
 
         fun withGraph(graph: PersonaGraph): Entry = copy(graph = graph)
+
+        /**
+         * This persona with [delegation] kept, and without what no verifier can still honour at [now]:
+         * each delegation run out by [GrantTrust.CLOCK_SKEW_ALLOWANCE_MILLIS], and each cutoff that
+         * voids only such ones, which would otherwise read as one for an agent never delegated to here
+         * and be published for ever. A cutoff still ahead of [now] stays: [delegate] refuses on it.
+         */
+        fun keeping(delegation: Delegation, now: Long): Entry = copy(
+            delegations = delegations.filterNot { passHasRunOut(it.notAfter, now) } + delegation,
+            agentCutoffs = agentCutoffs.filter { (agent, cutoff) -> now < cutoff || needsCutoff(agent, cutoff, now) },
+        )
+
+        /** Whether [agent]'s [cutoff] may still void something at [now]: a delegation here not run out, or, when none here is before it, another device's. */
+        fun needsCutoff(agent: PersonaId, cutoff: Long, now: Long): Boolean {
+            val voided = delegations.filter { it.subject.persona == agent && it.issuedAt < cutoff }
+            return voided.isEmpty() || voided.any { !passHasRunOut(it.notAfter, now) }
+        }
 
         fun stored(key: PersonaDeviceKey): StoredPersona = StoredPersona(persona, key, current.generation, localDeviceId)
 

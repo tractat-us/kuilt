@@ -51,8 +51,8 @@ class DelegationSamplesRunTest {
 
     /**
      * The signing sample, on the real clock it reads: a person who says yes gives the agent bytes the
-     * reading sample accepts, and the store keeps them; one who says no gives nothing; and a request
-     * past the ceiling is never put to the person at all.
+     * reading sample accepts, and the store keeps them; one who says no gives nothing; the agent asking
+     * for no more is renewed without a question; and a request past the ceiling is never put to the person at all.
      */
     @Test
     fun delegateSampleRuns(): TestResult = runTest {
@@ -66,16 +66,20 @@ class DelegationSamplesRunTest {
 
         fun request(notAfter: Long) = DelegationRequest(me.id, agent, setOf(DelegatedScope("board:write")), notAfter, origin)
         val questions = ArrayList<String>()
-        val yes = sampleDelegate(personas, me, request(now + 3_600_000)) { questions += it; true }
         val no = sampleDelegate(personas, me, request(now + 3_600_000)) { questions += it; false }
+        val yes = sampleDelegate(personas, me, request(now + 3_600_000)) { questions += it; true }
+        val keptOnce = personas.delegations(me.id)
+        // The same again, less a minute: on the strength of that yes, whatever the person would say now.
+        val renewal = sampleDelegate(personas, me, request(now + 3_540_000)) { questions += it; false }
         val tooLong = sampleDelegate(personas, me, request(Grant.NO_EXPIRY)) { questions += it; true }
         val accepted = yes?.let { sampleReadDelegation(it, me.id) } == true
         assertAll(
             { assertTrue(accepted, "the reading sample accepts what the person granted") },
-            { assertEquals(listOf(Delegation.decode(assertNotNull(yes))), personas.delegations(me.id), "and the store keeps it, only it") },
+            { assertEquals(listOf(Delegation.decode(assertNotNull(yes))), keptOnce, "and the store keeps it, only it") },
+            { assertEquals(Delegation.decode(assertNotNull(renewal)), personas.delegations(me.id).last(), "asking for no more is renewed") },
             { assertNull(no, "the person said no") },
             { assertNull(tooLong, "a delegation with no expiry is refused") },
-            { assertEquals(2, questions.size, "the person was asked twice, never about the one with no expiry: $questions") },
+            { assertEquals(2, questions.size, "the person was asked twice, never about the renewal or the one with no expiry: $questions") },
             { assertEquals("an agent on this machine asks to act for you with [board:write]", questions.first()) },
         )
     }
