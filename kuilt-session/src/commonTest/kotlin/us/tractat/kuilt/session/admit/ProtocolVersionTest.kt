@@ -72,16 +72,19 @@ import kotlin.test.assertEquals
  *
  * v24 (#4572) changes how a WebRTC link opens, and nothing else. So v22 and v23 stay admitted.
  *
+ * v25 (#4572) has the joiner state a range of versions, and the host sign both ranges in version 3 of the
+ * challenge. A v24 joiner states one number and cannot read that challenge, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 24 and admits 22 to 24`() {
+    fun `the version line is 25 and admits 25 alone`() {
         assertAll(
-            { assertEquals(24, ProtocolVersion.CURRENT) },
-            { assertEquals(22, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(22, 24), ProtocolVersion.SUPPORTED) },
+            { assertEquals(25, ProtocolVersion.CURRENT) },
+            { assertEquals(25, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(25, 25), ProtocolVersion.SUPPORTED) },
         )
     }
 }
