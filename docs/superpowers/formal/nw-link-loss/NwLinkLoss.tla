@@ -57,8 +57,9 @@ CONSTANTS
   Third,        \* TRUE, "seam": an end may drop some third peer at any time, which raises its count
   Queue,        \* "link": NwOutbox, a queue for each link | "peer": #4572 step 5, one queue and one writer for the peer
   CloseWaits,   \* "peer": a link whose goodbyes are both through is closed once b has read all of a's. FALSE: at once
-  Leftover,     \* "peer": what had arrived on a link when b let it go. "none": it is thrown away
-                \* | "cut": still delivered, for a replaced link | "live": the same, for the live link, with which a leaves b's peers
+  Leftover,     \* "peer": what had arrived on a link when b let it go. "none": it is thrown away. Else the app still gets it:
+                \* "cut": from a replaced link | "live": from the live link, with which a leaves b's peers | "both"
+  TailWaits,    \* TRUE: until the app has all of it, newer links' frames wait, however the link ended
   Watch         \* a loss tag, for NeverLostAs
 Peers == {"a", "b"}
 Msgs == 1..M
@@ -204,10 +205,13 @@ Remove(p, l, cut) ==
   /\ sc' = [sc EXCEPT ![p] = IF evict /\ Tell # "open" THEN @ + 1 ELSE @]
   /\ IF p = "b"
      THEN /\ partial' = [partial EXCEPT ![l] = 0] /\ wire' = [wire EXCEPT ![l] = <<>>]
-          /\ awaiting' = aw2 /\ held' = KeepH(aw2) /\ got' = got \o FlushH(aw2) /\ seen' = [seen EXCEPT ![l] = 0]
-          \* Leftover: the first n of the whole frames on the wire had arrived, and are still to be delivered
+          /\ seen' = [seen EXCEPT ![l] = 0]
+          \* Leftover: the first n of the whole frames on the wire had arrived, and are still to be delivered.
+          \* Not from a link that b never opened: nobody reads that one
           /\ LET whole == SelectSeq(wire[l], LAMBDA x : x[2] = 2) IN
-             \E n \in (IF Leftover = (IF evict THEN "live" ELSE "cut") THEN 0..Len(whole) ELSE {0}) :
+             \E n \in (IF l \in res["b"] /\ Leftover \in {"both", IF evict THEN "live" ELSE "cut"} THEN 0..Len(whole) ELSE {0}) :
+             LET aw == IF TailWaits /\ n > 0 THEN awaiting \cup {l} ELSE aw2 IN
+               /\ awaiting' = aw /\ held' = KeepH(aw) /\ got' = got \o FlushH(aw)
                /\ tail' = tail \o [i \in 1..n |-> <<l, whole[i][1]>>]
                /\ excuse' = [m \in Msgs |-> excuse[m] \cup
                                (IF \E i \in DOMAIN whole : i > n /\ whole[i][1] = m THEN Adm(cut) ELSE {})]
@@ -237,7 +241,7 @@ Disconnect(p, l, cause) ==
 
 \* ---- the links
 \* With Redial a link that both ends have forgotten may open again: a redial that draws the same nonce.
-HeldLinks == {held[i][1] : i \in DOMAIN held}
+HeldLinks == {held[i][1] : i \in DOMAIN held} \cup {tail[i][1] : i \in DOMAIN tail}
 Free(l) == l \notin alive /\ l \notin conns["a"] \cup conns["b"] \cup HeldLinks
 \* The counts would grow for ever. Only their differences are ever compared, and only for links somebody still has.
 \* So a redial takes the lowest count still in use off all of them. Rel: the links on which p's counts are still read.
@@ -327,10 +331,12 @@ Restart ==
   /\ wire' = [x \in Links |-> IF x \in conns["b"] THEN <<>> ELSE wire[x]]
   /\ excuse' = [m \in Msgs |-> excuse[m] \cup
                   (IF \/ \E x \in conns["b"] : \E i \in DOMAIN wire[x] : wire[x][i] = <<m, 2>>
-                      \/ \E i \in DOMAIN held : held[i][2] = m THEN {"restart"} ELSE {})]
+                      \/ \E i \in DOMAIN held : held[i][2] = m
+                      \/ \E i \in DOMAIN tail : tail[i][2] = m THEN {"restart"} ELSE {})]
   /\ sc' = [sc EXCEPT !["b"] = 0] /\ wr' = [wr EXCEPT !["b"] = @ \cap conns["a"]] /\ hw' = [hw EXCEPT !["b"] = @ \cap conns["a"]]
   /\ mecho' = IF Tell = "open" THEN mecho ELSE [x \in Links |-> 0]
-  /\ UNCHANGED <<pv, opened, fails, byeToA, outbox, next, got, fgt, mfgt, shared, lrun, rounds, dial>>
+  /\ tail' = <<>>
+  /\ UNCHANGED <<pq, hl, after, opened, fails, byeToA, outbox, next, got, fgt, mfgt, shared, lrun, rounds, dial>>
 LinkDie(l) ==
   /\ l \in alive /\ fails % 10 < MaxFail
   /\ alive' = alive \ {l} /\ cutBy' = [cutBy EXCEPT ![l] = "linkDied"] /\ fails' = fails + 1
@@ -526,15 +532,22 @@ ReadData(l) ==
         ELSE IF MustWait(l, awaiting) THEN held' = Append(held, <<l, m>>) /\ UNCHANGED <<got, excuse>>
         ELSE got' = Append(got, m) /\ UNCHANGED <<held, excuse>>
   /\ UNCHANGED <<pv, alive, cutBy, ov, conns, win, drn, gen, awaiting, outbox, fgt, sc>>
-ReadTail ==  \* what had arrived on a link that b has let go. It waits for older links, as before. No link waits for it.
+ReadTail ==  \* what had arrived on a link that b has let go. It waits for older links, as before.
   \E i \in DOMAIN tail :
     LET l == tail[i][1]
-        m == tail[i][2] IN
+        m == tail[i][2]
+        rest == SubSeq(tail, 1, i - 1) \o SubSeq(tail, i + 1, Len(tail))
+        \* TailWaits: the last of it lets the newer links' frames go
+        aw == IF TailWaits /\ Mutant # "tailStuck" /\ \A j \in DOMAIN rest : rest[j][1] # l THEN awaiting \ {l} ELSE awaiting
+        all == Append(held, <<l, m>>)
+        rdy == SelectSeq(all, LAMBDA f : ~MustWait(f[1], aw))
+        R(k) == SelectSeq(rdy, LAMBDA f : Rank(f[1]) = k)
+        out3 == R(0) \o R(1) \o R(2) IN
     /\ \A j \in 1..(i - 1) : tail[j][1] # l
-    /\ tail' = SubSeq(tail, 1, i - 1) \o SubSeq(tail, i + 1, Len(tail))
-    /\ IF MustWait(l, awaiting) THEN held' = Append(held, <<l, m>>) /\ UNCHANGED got
-       ELSE got' = Append(got, m) /\ UNCHANGED held
-    /\ UNCHANGED <<pq, hl, after, alive, cutBy, ov, conns, win, drn, gen, awaiting, seen, partial, wire, outbox, excuse, fgt, sc>>
+    /\ tail' = rest /\ awaiting' = aw
+    /\ held' = SelectSeq(all, LAMBDA f : MustWait(f[1], aw))
+    /\ got' = got \o [k \in DOMAIN out3 |-> out3[k][2]]
+    /\ UNCHANGED <<pq, hl, after, alive, cutBy, ov, conns, win, drn, gen, seen, partial, wire, outbox, excuse, fgt, sc>>
 Unhold ==  \* numbered: the next number is here, or no link might still bring the gap, or the timer ran out
   /\ Num /\ held # <<>>
   /\ MinHeld = Hw + 1 \/ GapBound \/ ~\E x \in conns["b"] : Might(x, MinHeld)
@@ -633,6 +646,8 @@ NeverLostAs == \A m \in Msgs : Lost(m) => Watch \notin excuse[m]  \* one admitte
 DrainsEnd == <>[](drn["a"] = {} /\ drn["b"] = {})
 Agree == <>[]((alive # {}) => (win["a"] = win["b"] /\ win["a"] \in alive))
 Accounted == <>[](\A m \in Msgs : m < next => Got(m) \/ excuse[m] # {})  \* nothing waits for ever
+\* No frame is held for ever, not even one that is excused.
+NothingHeld == <>[](held = <<>> /\ tail = <<>>)
 \* In the end each end has the other on the same link, and neither changes it again. A pair that cuts and
 \* redials for ever fails this. So does one end left on a link the other has given up.
 Rejoin == <>[](win["a"] = win["b"] /\ win["a"] # 0)

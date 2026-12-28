@@ -9,7 +9,7 @@
 #   TLA2TOOLS=... OUT=... run-tlc.sh --matrix
 #       checks every row of expected.txt, prints the verdicts, and fails if any differs.
 #
-# Rejoin is a liveness property too. NoDeadKept, NoDeadFirst, NoSplit, NoRound and OneRound are invariants.
+# Rejoin and NothingHeld are liveness properties too. NoDeadKept, NoDeadFirst, NoSplit, NoRound and OneRound are invariants.
 # So are ByeLast and NoOldFrames, for the peer... variants.
 # TIMEOUT, in seconds, fences one run and defaults to 900. A run that does not finish prints ERROR: no verdict.
 # JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2.
@@ -42,7 +42,7 @@ fi
 watch='"none"'
 case $2 in
     NoReorder | NoDup | NothingLost | ByeLast | NoOldFrames | NoDeadKept | NoDeadFirst | NoSplit | NoRound | OneRound) check="INVARIANT $2" ;;
-    DrainsEnd | Agree | Accounted | Rejoin) check="PROPERTY $2" ;;
+    DrainsEnd | Agree | Accounted | NothingHeld | Rejoin) check="PROPERTY $2" ;;
     lost:*) check="INVARIANT NeverLostAs" watch="\"${2#lost:}\"" ;;
     *) echo "check: $2" >&2; exit 2 ;;
 esac
@@ -57,7 +57,7 @@ cp "$here/NwLinkLoss.tla" "$run/"
     echo "CONSTANTS"
     grep -v '^\\\*' "$here/NwLinkLoss-$1.cfg" | sed 's/^/    /'
     # The constants that came with #4572. A variant from before does not name them, and gets what the code did then.
-    for default in 'Queue = "link"' 'CloseWaits = TRUE' 'Leftover = "none"'; do
+    for default in 'Queue = "link"' 'CloseWaits = TRUE' 'Leftover = "none"' 'TailWaits = FALSE'; do
         grep -q "^${default%% *} = " "$here/NwLinkLoss-$1.cfg" || echo "    $default"
     done
     echo "    Watch = $watch"
