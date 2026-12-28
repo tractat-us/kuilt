@@ -422,7 +422,8 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 | dialling, redials, the listener, the dumps | `NwLoom` |
 
 Nothing there contradicts the layer. The queue is the largest piece, and the riskiest for the other meshes. So
-step 5 starts with a design PR of its own against [`nw-send.md`](nw-send.md). It costs nw one more crossing before a
+step 5 has a design of its own in [`nw-send.md`](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh), and where it differs from this
+table, it holds: the queue is the peer's and not a link's, and the refusal starts at the second stall. It costs nw one more crossing before a
 new link carries data. And nw's dial needs its jitter: where both ends dial at once and dial again with no wait, each
 refused link can cost the other end a drop in turn, and they go round.
 
