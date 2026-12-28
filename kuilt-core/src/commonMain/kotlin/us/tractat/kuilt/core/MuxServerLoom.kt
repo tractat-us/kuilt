@@ -69,8 +69,8 @@ import kotlin.time.Duration.Companion.seconds
  * identity), its demuxed frames re-register it into whatever room its tags name. Because
  * [RoomHubSeam] keys its registration map by [PeerId] and compares the outbound handle by
  * identity, the returning connection lands back in exactly the rooms it re-announces, and the
- * dropped connection's later teardown does **not** evict the resumed membership, unless the room has heard from
- * that connection since and it was not yet known to be dead (#4739). Client-side
+ * dropped connection's later teardown does **not** evict the resumed membership, not even if the room has heard
+ * from that connection since (#4739). Client-side
  * resume (re-emitting tags after a drop) lives in a separate concern; this [Loom] handles only
  * the server-side re-association.
  *
