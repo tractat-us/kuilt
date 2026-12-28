@@ -58,6 +58,11 @@ public class LinkSettings internal constructor(
     @CoreInternalApi
     public fun without(feature: LinkFeature): LinkSettings =
         LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound)
+
+    /** These settings with another limit on a far end that takes nothing. For a test over a real transport, which would wait out all 10 s. */
+    @CoreInternalApi
+    public fun withStallBound(stallBound: Duration): LinkSettings =
+        LinkSettings(offers, needs, window, stallBound, greetingBound)
 }
 
 /** What the two ends said about one feature that is on. */

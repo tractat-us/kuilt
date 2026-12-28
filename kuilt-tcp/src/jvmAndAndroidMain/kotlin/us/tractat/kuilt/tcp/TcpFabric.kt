@@ -27,14 +27,8 @@ import kotlin.coroutines.CoroutineContext
  * and an argument that is accepted and then ignored is worse than one that does not exist:
  *
  * - **`weaveTimeout`** — `weave` puts no ceiling on `accept()` or `connect()`. A host that waits
- *   indefinitely for its first joiner is this fabric's intended behaviour, not an oversight, so
- *   there is nothing here a timeout could bound without changing what the loom means.
- *
- * `policy` used to be a second such omission, for a reason that has since been fixed rather than
- * worked around: [us.tractat.kuilt.core.fabric.handshaking] — the in-band identity negotiation
- * this fabric goes through — dropped the [DeliveryPolicy] on the way to
- * [us.tractat.kuilt.core.fabric.identified], so nothing passed here could have reached the seam.
- * #2323 made `handshaking` carry it, so the knob is real now and the argument is honoured.
+ *   indefinitely for its first joiner is this fabric's intended behaviour, not an oversight. Once a
+ *   peer has connected, it has 10 s to say who it is and to let this end in, or the weave fails.
  *
  * @param serverSocket An already-bound listening socket; `weave` accepts one connection on it.
  * @param selector The Ktor selector the socket was built with.
