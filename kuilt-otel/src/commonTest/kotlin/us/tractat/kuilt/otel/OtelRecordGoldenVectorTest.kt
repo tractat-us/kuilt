@@ -133,7 +133,7 @@ class OtelRecordGoldenVectorTest {
     fun theExportersStoreTheCommittedBytes() = runTest {
         val store = InMemoryDurableStore()
         WarpLogRecordExporter(ReplicaId("phone"), store).export(log)
-        WarpSpanExporter(ReplicaId("phone"), store).export(span)
+        spanExporterWritingAs(ReplicaId("phone"), store).export(span)
         val logs = store.read(StoreKey("otel.logs.seg.0"))?.toHexString().orEmpty()
         val spans = store.read(StoreKey("otel.spans"))?.toHexString().orEmpty()
         assertAll(

@@ -42,7 +42,7 @@ class WarpCausalClockRefusedRecoveryTest {
 
     /** A clock that minted `seq=1` and `seq=2` and persisted them, as a previous process did. */
     private suspend fun durableClockAtTwo(store: DurableStore): List<Dot> {
-        val previous = WarpCausalClock(replica).armed()
+        val previous = clockWritingAs(replica).armed()
         val used = listOf(previous.mint().dot, previous.mint().dot)
         previous.persist(store)
         return used
@@ -50,7 +50,7 @@ class WarpCausalClockRefusedRecoveryTest {
 
     /** What the next healthy restart mints first: the durable high-water mark plus one. */
     private suspend fun nextDotAfterRestart(store: DurableStore): Dot =
-        WarpCausalClock(replica).also { it.recover(store) }.mint().dot
+        clockWritingAs(replica).also { it.recover(store) }.mint().dot
 
     /** The dot [WarpCausalClock.tick] minted, or `null` when it answered unrecovered. */
     private fun WarpCausalClock.mintedDot(): Dot? = when (val tick = tick()) {
@@ -66,7 +66,7 @@ class WarpCausalClockRefusedRecoveryTest {
         val used = durableClockAtTwo(backing).toMutableList()
         val store = ReadRefusingStore(backing, clockKey)
 
-        val restarted = WarpCausalClock(replica)
+        val restarted = clockWritingAs(replica)
         val recovery = restarted.recover(store)
         val refusedReads = store.refusals
         restarted.mintedDot()?.let { used += it }
@@ -93,7 +93,7 @@ class WarpCausalClockRefusedRecoveryTest {
         val used = durableClockAtTwo(backing).toMutableList()
         val store = ReadRefusingStore(backing, clockKey)
 
-        val fresh = WarpCausalClock(replica)
+        val fresh = clockWritingAs(replica)
         val early = fresh.tick()
         (early as? ClockTick.Minted)?.let { used += it.stamp.dot }
         val earlyPersist = fresh.persist(store)
@@ -120,7 +120,7 @@ class WarpCausalClockRefusedRecoveryTest {
         val store = ReadRefusingStore(backing, clockKey)
         val remote = Dot(ReplicaId("b"), 7L)
 
-        val clock = WarpCausalClock(replica)
+        val clock = clockWritingAs(replica)
         clock.recover(store)
         val refusedReads = store.refusals
         clock.observe(setOf(remote))
@@ -143,7 +143,7 @@ class WarpCausalClockRefusedRecoveryTest {
     fun aReadOlderThanWhatTheClockMintedDoesNotWindItBack() = runTest {
         val store = InMemoryDurableStore()
         val durable = durableClockAtTwo(store)
-        val clock = WarpCausalClock(replica)
+        val clock = clockWritingAs(replica)
 
         clock.recover(store)
         val minted = listOf(clock.mint().dot, clock.mint().dot)
@@ -162,7 +162,7 @@ class WarpCausalClockRefusedRecoveryTest {
         val store = InMemoryDurableStore()
         store.write(clockKey, byteArrayOf(0x7f, 0x00, 0x13))
 
-        val clock = WarpCausalClock(replica)
+        val clock = clockWritingAs(replica)
         val recovery = clock.recover(store)
         val first = clock.mintedDot()
         val persisted = clock.persist(store)
@@ -179,21 +179,21 @@ class WarpCausalClockRefusedRecoveryTest {
     @Test
     fun aSpanExportedAfterARefusedClockReadReusesNoDurableDot() = runTest {
         val backing = InMemoryDurableStore()
-        WarpTelemetry(replica, backing).also { it.recover() }.spans.apply {
+        SpansWritingAs(replica, backing).also { it.recover() }.spans.apply {
             export(span(1))
             export(span(2))
         }
         val store = ReadRefusingStore(backing, clockKey)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         val refusedRecovery = store.refusals
         // The refusal opens a window of one export that skips the clock's read (#3436).
         restarted.spans.skipClockWindow(1, span(9)) { store.refusals }
         val result = restarted.spans.export(span(3))
         val unstamped = restarted.spans.snapshot().elements.single { it.spanId == span(3).spanId }.causalStamp
         store.heal()
-        WarpTelemetry(replica, backing).also { it.recover() }.spans.export(span(4))
-        val durable = WarpTelemetry(replica, backing).also { it.recover() }.spans.snapshot().elements
+        SpansWritingAs(replica, backing).also { it.recover() }.spans.export(span(4))
+        val durable = SpansWritingAs(replica, backing).also { it.recover() }.spans.snapshot().elements
         val dots = durable.mapNotNull { it.causalStamp?.dot }
 
         assertAll(
@@ -215,7 +215,7 @@ class WarpCausalClockRefusedRecoveryTest {
     fun anExportThatDoesNotTickNeverWritesANeverRecoveredClock() = runTest {
         val store = InMemoryDurableStore()
         durableClockAtTwo(store)
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
         val stamped = span(1).copy(causalStamp = CausalStamp(Dot(ReplicaId("b"), 1L), emptySet()))
 
         val result = exporter.export(stamped)
@@ -233,7 +233,7 @@ class WarpCausalClockRefusedRecoveryTest {
     fun aClearReadsANeverRecoveredClockBeforeWritingIt() = runTest {
         val store = InMemoryDurableStore()
         durableClockAtTwo(store)
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
 
         val result = exporter.clear()
         val next = nextDotAfterRestart(store)
@@ -247,14 +247,14 @@ class WarpCausalClockRefusedRecoveryTest {
     @Test
     fun theFirstExportPastTheWindowRetriesARefusedClockReadAndStampsAfterTheDurableSeq() = runTest {
         val backing = InMemoryDurableStore()
-        WarpTelemetry(replica, backing).also { it.recover() }.spans.apply {
+        SpansWritingAs(replica, backing).also { it.recover() }.spans.apply {
             export(span(1))
             export(span(2))
         }
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.MINT) { it == clockKey }
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         // The refusal opens a window of one export that skips the clock's read (#3436).
         restarted.spans.skipClockWindow(1, span(9))
         val result = restarted.spans.export(span(3))
@@ -273,8 +273,8 @@ class WarpCausalClockRefusedRecoveryTest {
         val backing = InMemoryDurableStore()
         durableClockAtTwo(backing)
         val store = ReadRefusingStore(backing, clockKey)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
 
         clock.recover(store)
         val refusedReads = store.refusals
@@ -296,16 +296,16 @@ class WarpCausalClockRefusedRecoveryTest {
         durableClockAtTwo(backing)
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.MINT) { it == clockKey }
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
 
         clock.recover(store)
         // The refusal opens a window of one turn that skips the clock's read (#3436): a clear, here,
         // which leaves the durable clock alone.
         val skipped = exporter.clear()
-        val skippedLeftTheClock = WarpCausalClock(replica).also { it.recover(backing) }.frontier()
+        val skippedLeftTheClock = clockWritingAs(replica).also { it.recover(backing) }.frontier()
         val cleared = exporter.clear()
-        val persisted = WarpCausalClock(replica).also { it.recover(backing) }
+        val persisted = clockWritingAs(replica).also { it.recover(backing) }
 
         assertAll(
             { assertEquals(1, store.minted, "the rig never minted on the clock's recovery read") },
@@ -330,8 +330,8 @@ class WarpCausalClockRefusedRecoveryTest {
         val backing = InMemoryDurableStore()
         val gated = GatedWriteStore(backing, StoreKey("otel.spans"))
         val store = ReadRefusingStore(gated, clockKey, refusingAtStart = false)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
         clock.recover(store)
 
         val b = launch { exporter.export(span(1)) }
@@ -347,7 +347,7 @@ class WarpCausalClockRefusedRecoveryTest {
         b.join()
         a.join()
 
-        val durable = WarpSpanExporter(replica, backing).also { it.recover() }.snapshot().elements
+        val durable = spanExporterWritingAs(replica, backing).also { it.recover() }.snapshot().elements
         val used = durable.mapNotNull { it.causalStamp?.dot } + nextDotAfterRestart(backing)
         assertAll(
             { assertEquals(1, parkedOnB, "the rig never parked B's span write") },
@@ -365,8 +365,8 @@ class WarpCausalClockRefusedRecoveryTest {
         val backing = InMemoryDurableStore()
         durableClockAtTwo(backing)
         val store = ReadRefusingStore(backing, clockKey)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
 
         clock.recover(store)
         // The refusal opens a window of one turn that skips the clock's read (#3436): a clear, here.
@@ -405,9 +405,9 @@ class WarpCausalClockRefusedRecoveryTest {
     fun aSpanOnlyWriteResolvesTheSpanHalfOfAFailedTurnThatSkippedTheClock() = runTest {
         val backing = InMemoryDurableStore()
         val store = CancellationScriptedStore(ReadRefusingStore(backing, clockKey))
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
-        val remote = WarpSpanExporter(ReplicaId("b"), InMemoryDurableStore()).also { it.export(span(2)) }.snapshot()
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
+        val remote = spanExporterWritingAs(ReplicaId("b"), InMemoryDurableStore()).also { it.export(span(2)) }.snapshot()
 
         store.arm(StoreCall.WRITE, StoreAct.MINT) { it == StoreKey("otel.spans") }
         val failedTurn = exporter.export(span(1))

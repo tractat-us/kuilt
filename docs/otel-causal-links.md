@@ -50,6 +50,9 @@ Everything below is the mechanism; you don't need it to use the feature.
 Every span event gets a **dot** — a clock-free `(replica, seq)` pair from kuilt's CRDT
 core. A `replica` namespaces the dot to one device; `seq` is that device's own
 monotonic counter, so no two events anywhere can collide and no coordination is needed.
+The `replica` in a dot starts with the id you gave the device, followed by a `~` and 16
+digits. A device that loses its stored clock gets new digits, because it no longer knows how
+far it had counted.
 
 A [`WarpCausalClock`](https://tractat-us.github.io/kuilt/api/) mints these. You call
 `tick()` once per span, in creation order. Each `tick()`:
@@ -71,7 +74,7 @@ stays pure; the caller `persist()`s after a batch is durably exported, and `reco
 at startup. A clock mints and persists **only after that read has landed**: until then
 `tick()` answers `ClockTick.Unrecovered` and `persist()` answers `ClockPersist.Unrecovered`
 rather than guess at `seq`. `recover()` says what it found: `Recovered`, `Undecodable` (the
-clock starts fresh) or `Refused`. While the read is refused, the span exporter saves spans
+clock starts fresh, under a new id) or `Refused`. While the read is refused, the span exporter saves spans
 unstamped and retries the read on each export and clear, and the first read that lands arms
 the clock. Those retries back off on the same doubling window as the exporter's span read
 (#3436): after `k` refused reads in a row the next `2^k − 1` turns skip the clock's read, with

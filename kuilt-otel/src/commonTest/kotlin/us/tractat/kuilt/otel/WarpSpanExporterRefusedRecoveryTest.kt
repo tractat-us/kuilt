@@ -41,13 +41,13 @@ class WarpSpanExporterRefusedRecoveryTest {
 
     /** What a previous process left in [store]: the spans [ids], written through an exporter. */
     private suspend fun durableSpans(store: DurableStore, vararg ids: Byte, maxSpans: Int = DEFAULT_MAX_SPANS) {
-        val previous = WarpSpanExporter(replica, store, maxSpans = maxSpans).also { it.recover() }
+        val previous = spanExporterWritingAs(replica, store, maxSpans = maxSpans).also { it.recover() }
         ids.forEach { assertEquals(ExportResult.Success, previous.export(span(it)), "the rig: span $it was not saved") }
     }
 
     /** The span ids a restart over [store] recovers. */
     private suspend fun idsAfterRestart(store: DurableStore): Set<ByteString> =
-        WarpSpanExporter(replica, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
+        spanExporterWritingAs(replica, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
 
     private fun WarpSpanExporter.liveIds(): Set<ByteString> = snapshot().elements.map { it.spanId }.toSet()
 
@@ -61,7 +61,7 @@ class WarpSpanExporterRefusedRecoveryTest {
 
     /** A remote replica's set holding the spans [ids]. */
     private suspend fun remoteWith(vararg ids: Byte) =
-        WarpSpanExporter(ReplicaId("b"), InMemoryDurableStore()).also { remote ->
+        spanExporterWritingAs(ReplicaId("b"), InMemoryDurableStore()).also { remote ->
             remote.recover()
             ids.forEach { remote.export(span(it)) }
         }.snapshot()
@@ -78,7 +78,7 @@ class WarpSpanExporterRefusedRecoveryTest {
     ): Set<ByteString> {
         val store = InMemoryDurableStore()
         durableSpans(store, *stored)
-        val exporter = WarpSpanExporter(replica, store, maxSpans = maxSpans, bufferPolicy = policy).also { it.recover() }
+        val exporter = spanExporterWritingAs(replica, store, maxSpans = maxSpans, bufferPolicy = policy).also { it.recover() }
         exports.forEach { assertEquals(ExportResult.Success, exporter.export(span(it)), "the control: span $it was not saved") }
         return idsAfterRestart(store)
     }
@@ -91,7 +91,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         val refusedRecovery = store.refusals
         restarted.skip(1, store)
         val result = restarted.export(span(3))
@@ -111,7 +111,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         restarted.skip(1, store)
         val refused = restarted.export(span(3))
         val liveWhileRefused = restarted.liveIds()
@@ -139,7 +139,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.MINT) { it == spansKey }
 
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         restarted.skip(1)
         val result = restarted.export(span(3))
         val durable = idsAfterRestart(backing)
@@ -158,7 +158,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         val store = InMemoryDurableStore()
         durableSpans(store, 1, 2)
 
-        val result = WarpSpanExporter(replica, store).export(span(3))
+        val result = spanExporterWritingAs(replica, store).export(span(3))
         val durable = idsAfterRestart(store)
 
         assertAll(
@@ -172,9 +172,9 @@ class WarpSpanExporterRefusedRecoveryTest {
         val backing = InMemoryDurableStore()
         durableSpans(backing, 1, 2)
         val store = ReadRefusingStore(backing, spansKey)
-        val remote = WarpSpanExporter(ReplicaId("b"), InMemoryDurableStore()).also { it.recover(); it.export(span(9)) }.snapshot()
+        val remote = spanExporterWritingAs(ReplicaId("b"), InMemoryDurableStore()).also { it.recover(); it.export(span(9)) }.snapshot()
 
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         restarted.skip(1, store)
         val result = restarted.merge(remote)
         val durable = idsAfterRestart(backing)
@@ -192,7 +192,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         restarted.skip(1, store)
         restarted.merge(remoteWith(9)) // refused 2: a window of 3
         restarted.skip(3, store)
@@ -229,7 +229,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_NEWEST)
+        val restarted = spanExporterWritingAs(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_NEWEST)
         restarted.recover()
         restarted.skip(1, store)
         val refused = restarted.export(span(3))
@@ -261,7 +261,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 2, 3)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_OLDEST)
+        val restarted = spanExporterWritingAs(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_OLDEST)
         restarted.recover()
         restarted.skip(1, store)
         val refused = restarted.export(span(4))
@@ -293,7 +293,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2, 3, 4)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store, maxSpans = 2).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store, maxSpans = 2).also { it.recover() }
         store.heal()
         restarted.skip(1)
         val healed = restarted.export(span(5))
@@ -321,7 +321,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2, 3, 4)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_NEWEST)
+        val restarted = spanExporterWritingAs(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_NEWEST)
         restarted.recover()
         store.heal()
         restarted.skip(1)
@@ -349,7 +349,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2, 3, 4)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpSpanExporter(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_OLDEST)
+        val restarted = spanExporterWritingAs(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_OLDEST)
         restarted.recover()
         store.heal()
         restarted.skip(1)
@@ -372,9 +372,9 @@ class WarpSpanExporterRefusedRecoveryTest {
         val backing = InMemoryDurableStore()
         durableSpans(backing, 1, 2)
         val store = ReadRefusingStore(backing, spansKey)
-        val remote = WarpSpanExporter(ReplicaId("b"), InMemoryDurableStore()).also { it.recover(); it.export(span(9)) }.snapshot()
+        val remote = spanExporterWritingAs(ReplicaId("b"), InMemoryDurableStore()).also { it.recover(); it.export(span(9)) }.snapshot()
 
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         restarted.skip(1, store)
         val merged = restarted.merge(remote) // refused 2: a window of 3
         store.heal()
@@ -397,8 +397,8 @@ class WarpSpanExporterRefusedRecoveryTest {
         val backing = InMemoryDurableStore()
         durableSpans(backing, 1, 2)
         val store = ReadRefusingStore(backing, spansKey)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
 
         val clockRecovery = clock.recover(store)
         exporter.recover()
@@ -407,7 +407,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         store.heal()
         exporter.skip(3)
         val retried = exporter.export(span(3))
-        val copies = WarpSpanExporter(replica, backing).also { it.recover() }.snapshot().elements
+        val copies = spanExporterWritingAs(replica, backing).also { it.recover() }.snapshot().elements
             .filter { it.spanId == span(3).spanId }
 
         assertAll(
@@ -429,8 +429,8 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2)
         val spanReads = ReadRefusingStore(backing, spansKey)
         val store = ReadRefusingStore(spanReads, WarpCausalClock.STORE_KEY)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
 
         val clockRecovery = clock.recover(store)
         exporter.recover()
@@ -443,7 +443,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         store.heal()
         exporter.skip(7)
         val retried = exporter.export(span(3))
-        val copies = WarpSpanExporter(replica, backing).also { it.recover() }.snapshot().elements
+        val copies = spanExporterWritingAs(replica, backing).also { it.recover() }.snapshot().elements
             .filter { it.spanId == span(3).spanId }
 
         assertAll(
@@ -473,7 +473,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         val store = ReadRefusingStore(backing, spansKey)
         val remote = remoteWith(9)
 
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         val afterRecover = restarted.health.value
         restarted.skip(1, store)
         restarted.export(span(3)) // refused 2: a window of 3
@@ -509,7 +509,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         durableSpans(backing, 1, 2)
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.MINT) { it == spansKey }
-        val restarted = WarpSpanExporter(replica, store).also { it.recover() }
+        val restarted = spanExporterWritingAs(replica, store).also { it.recover() }
         restarted.skip(1)
 
         store.arm(StoreCall.READ, StoreAct.PARK) { it == spansKey }
@@ -535,8 +535,8 @@ class WarpSpanExporterRefusedRecoveryTest {
         val backing = InMemoryDurableStore()
         durableSpans(backing, 1, 2)
         val store = CancellationScriptedStore(backing)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
         val clockRecovery = clock.recover(store)
 
         store.arm(StoreCall.WRITE, StoreAct.PARK) { it == spansKey }
@@ -560,7 +560,7 @@ class WarpSpanExporterRefusedRecoveryTest {
         val store = InMemoryDurableStore()
         store.write(spansKey, byteArrayOf(0x7f, 0x00, 0x13))
 
-        val exporter = WarpSpanExporter(replica, store).also { it.recover() }
+        val exporter = spanExporterWritingAs(replica, store).also { it.recover() }
         val result = exporter.export(span(1))
         val durable = idsAfterRestart(store)
 
