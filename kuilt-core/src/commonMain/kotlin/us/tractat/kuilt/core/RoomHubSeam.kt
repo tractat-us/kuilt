@@ -49,8 +49,9 @@ internal fun interface OutboundSender {
     val wire: SpokeWire get() = SpokeWire.Legacy
 
     /**
-     * Whether this link has let its far end go, for good. A failed [send] does not say so by itself: a far end that left
-     * in good order takes no more frames, and stays until the ones it sent have been read.
+     * Whether this link has let its far end go, for good. A failed [send] does not say so by itself. Once the far end's
+     * stream has ended, in good order or not, the link takes no more frames, and its far end stays until the ones it
+     * sent have been read.
      *
      * `false`, the default, is a sender that never says, and its member stays until [RoomHubSeam.deregister].
      */
@@ -245,7 +246,7 @@ public class RoomHubSeam internal constructor(
      * Host-verified principals of currently-registered peers ([PrincipalRoster]). Maintained under
      * [lock] in the SAME critical sections that mutate [registered] and [roster], so its key set can
      * never desync from the live membership: an entry is added only alongside a registration and
-     * removed only alongside a deregistration or [close].
+     * removed only in [unregisterLocked] or [close].
      *
      * A peer that has **never** been admitted with an attestation is absent from the map — never a
      * `null`-valued entry.
@@ -417,7 +418,7 @@ public class RoomHubSeam internal constructor(
         // the security-conscious pattern — flips from accidentally fail-CLOSED to fail-OPEN.
         //
         // Keyed on [principals] alone: `principals`' keys are a subset of `registered`'s by
-        // construction (both are mutated only in [deliver], [deregister] and [close], and an
+        // construction (both are mutated only in [deliver], [unregisterLocked] and [close], and an
         // entry is only ever added in [deliver] alongside a registration), so an entry IS a live
         // attested link. A peer whose link dropped is out of both maps and rejoins freely,
         // attested or not.
