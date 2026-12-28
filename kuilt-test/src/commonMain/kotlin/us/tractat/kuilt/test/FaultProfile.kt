@@ -233,7 +233,8 @@ internal class FaultState(
             }
             is FaultProfile.ReorderWindow -> {
                 if (!p.direction.appliesToOutbound()) return OutboundDecision.Send(payload)
-                outboundWindow += frame
+                // It outlives the send, so keep the bytes as they are now.
+                outboundWindow += OutboundFrame(payload.copyOf(), frame.route)
                 if (outboundWindow.size >= p.windowSize) {
                     val flushed = flushOutboundWindow(p)
                     OutboundDecision.SendBurst(flushed)
