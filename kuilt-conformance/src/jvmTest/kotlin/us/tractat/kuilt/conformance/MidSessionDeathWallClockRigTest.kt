@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.Loom
@@ -54,10 +55,18 @@ class MidSessionDeathWallClockRigTest {
 
     @Test
     fun aJoinerThatTearsOnTheWallClockPassesTheMidSessionDeathObligation(): TestResult =
+        assertPassesOverALateTear { runIncomingCompletesOnInjectedMidSessionDeath(it) }
+
+    /** The declaration check waits for the same tear (#2640), so a virtual bound there would red here too. */
+    @Test
+    fun aJoinerThatTearsOnTheWallClockPassesTheDeclarationCheck(): TestResult =
+        assertPassesOverALateTear { runMidSessionDeathDeclarationIsHonest(it) }
+
+    private fun assertPassesOverALateTear(check: suspend SeamConformanceSuite.(TestScope) -> Unit): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val rig = WallClockDeathRig()
             try {
-                rig.harness.runIncomingCompletesOnInjectedMidSessionDeath(this)
+                rig.harness.check(this)
             } finally {
                 rig.joinTearer()
             }

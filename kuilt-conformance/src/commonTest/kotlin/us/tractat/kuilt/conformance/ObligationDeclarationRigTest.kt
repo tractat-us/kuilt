@@ -30,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -194,6 +195,36 @@ class ObligationDeclarationRigTest {
     }
 
     @Test
+    fun provenWhoseInjectionCutsNothingIsRefused(): TestResult = runTest {
+        // The hook's `true` is the claim under suspicion, so it cannot also be the evidence (#2640). The
+        // same harness with a real cut is `provenWithAnInjectionPasses` above.
+        assertRefusesTheRig(injectingHarness { _, _ -> })
+    }
+
+    @Test
+    fun provenWhoseInjectionCutsOnlyTheHostIsRefused(): TestResult = runTest {
+        // The obligation is that BOTH ends latch Torn. On the reference mesh a close tears only its own end.
+        assertRefusesTheRig(injectingHarness { host, _ -> host.close() })
+    }
+
+    @Test
+    fun provenWhoseInjectionCutsOnlyTheJoinerIsRefused(): TestResult = runTest {
+        assertRefusesTheRig(injectingHarness { _, joiner -> joiner.close() })
+    }
+
+    @Test
+    fun provenOnAPairThatWasAlreadyTornIsRefused(): TestResult = runTest {
+        // Both ends read Torn here and the rig cut nothing, so the check must look BEFORE it injects.
+        val failure = assertFailsWith<AssertionError> {
+            injectingHarness(DeadOnArrivalLoom()) { _, _ -> }.runMidSessionDeathDeclarationIsHonest(this)
+        }
+        assertTrue(
+            "before injectMidSessionDeath ran" in failure.message.orEmpty(),
+            "the red must be the precondition, not some other arm; got: ${failure.message}",
+        )
+    }
+
+    @Test
     fun aGapDeclaredByAHarnessThatCanInjectIsRefused(): TestResult = runTest {
         // A harness holding a working injection has no gap: whatever it found, it is Proven or
         // ContractDiffers. Leaving a Gap there would keep an umbrella issue open forever on work that
@@ -261,6 +292,36 @@ class ObligationDeclarationRigTest {
             override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
             override fun midSessionDeathDeclaration(): ObligationDeclaration = declaration
         }
+
+    /** Declares [ObligationDeclaration.Proven] and answers `true`, whatever [cut] really does to the pair. */
+    private fun injectingHarness(
+        loom: Loom = InMemoryLoom(),
+        cut: suspend (host: Seam, joiner: Seam) -> Unit,
+    ): SeamConformanceSuite = object : SeamConformanceSuite() {
+        override fun newLoomPair(): Pair<Loom, Loom> = loom to loom
+        override fun joinerRosterOrigin(): JoinerRosterOrigin = RIG_ROSTER
+        override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
+        override suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean {
+            cut(host, joiner)
+            return true
+        }
+    }
+
+    private suspend fun TestScope.assertRefusesTheRig(harness: SeamConformanceSuite) {
+        val failure = assertFailsWith<AssertionError> {
+            harness.runMidSessionDeathDeclarationIsHonest(this, tearBudget = NEVER_TEARS_BUDGET)
+        }
+        assertTrue(
+            "injectMidSessionDeath returned true" in failure.message.orEmpty(),
+            "the red must name the rig that did not cut both ends; got: ${failure.message}",
+        )
+    }
+
+    /** Hands back seams that have already closed, so a rig over them has nothing left to cut. */
+    private class DeadOnArrivalLoom(private val inner: Loom = InMemoryLoom()) : Loom {
+        override suspend fun weave(rendezvous: Rendezvous): Seam = inner.weave(rendezvous).also { it.close() }
+        override fun capability(): TransportCapability = inner.capability()
+    }
 
     /**
      * The reference mesh — on which [ObligationDeclaration.NotApplicable.NotConstructible] is honest —
@@ -370,6 +431,9 @@ class ObligationDeclarationRigTest {
     }
 
     private companion object {
+        /** Real time. The end these rigs leave alone can never tear, so a longer wait would find nothing more. */
+        val NEVER_TEARS_BUDGET = 100.milliseconds
+
         const val SOME_URL = "https://github.com/tractat-us/kuilt/issues/1442"
 
         val CONTRACT_DIFFERS = ObligationDeclaration.NotApplicable.ContractDiffers(
