@@ -590,12 +590,16 @@ The server's own id is known only at the weave. So the two halves of the greetin
 
 - the connection's handler reads the client's Hello, with a time limit, before it offers the connection to a weave.
   A client that sends none never reaches a weave, and holds up nobody else's. The Close frame says why it is refused, and so does the log.
-  The log tells a client that left from one that ran out of time;
+  The log tells a client that left from one that ran out of time. Until the Hello is read, the session's frame limit is the largest
+  Hello, so a longer frame is refused by its header. A header sent right behind the upgrade request can be read before that, and
+  then only the host's own `maxFrameSize` bounds it (#3145);
 - the weave sends the server's Hello and its `Open`, and then waits for the client's `Open`, with the
   same limit. A link that fails there is let go, and the weave takes the next one.
 
 **Nothing is queued.** A client that has said its Hello is offered to a weave, hand to hand. One that gives up, or that nobody takes within
-the limit, is gone. A weave that comes later never hears of it.
+the limit, is gone. A weave that comes later never hears of it. The limit runs from the Hello until a weave begins the greeting. So it
+covers a room host that has taken the client and still asks who the room speaks as. A client that is not let in gets a Close frame, and
+its socket is cut 2 s later if it does not answer. Ktor alone would wait for ever.
 
 **One weave is one client at a time.** It holds that client for a round trip, and for the whole limit if the client greets and then goes
 silent. So a server with many clients does not loop over weaves: at a round trip of 200 ms, the 10 s would let in about fifty of them.
@@ -604,7 +608,8 @@ It takes each client in one quick step and greets it in a coroutine of its own. 
 for another one's greeting. As many greetings run at once as there are clients connected.
 
 `links()` takes nobody while its collector is busy with a link. Otherwise a client would be let in and then wait for ever, at an app that
-handles each link where it collects them. This way it is told after 10 s that nobody took it.
+handles each link where it collects them. This way it is told after 10 s that nobody took it. A second collector is not refused, and
+each client goes to one of the two.
 
 A client therefore waits for the server's Hello until the server's app weaves. Before, its `weave` returned
 as soon as the socket was up, and it could hold a link that nobody read.

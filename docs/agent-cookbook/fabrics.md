@@ -329,6 +329,11 @@ loom.links().collect { seam ->
 **Give each seam a coroutine of its own.** While the block is busy, no other client is taken, and one that waits
 10 s is turned away. Close the seams you are given: `links()` closes only those it never gave you.
 
+**Collect it once.** A second collector is not refused, and each client goes to one of the two.
+
+**Set `maxFrameSize` in your own `install(WebSockets)`**, at the largest message you expect. Ktor sets no limit
+by default, and one frame header then makes the server hold as much memory as it names.
+
 ## A cancelled dial
 
 **Intent:** you are opening a WebSocket with Ktor's `webSocketSession`, or you wrote a wrapper to stop

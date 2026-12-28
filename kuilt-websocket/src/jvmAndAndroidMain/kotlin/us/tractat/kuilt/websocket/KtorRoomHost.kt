@@ -99,7 +99,9 @@ public class KtorRoomHost internal constructor(
      * [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. [actAs] says who each
      * accepted room speaks as; it is required, and a server with no personas
      * passes `{ ActAs.Device }`. It is read once per room, when that room's client has said its Hello, and several
-     * reads may run at once. The client waits for the answer, for up to 10 s in all. [admission] decides who each accepted room lets in.
+     * reads may run at once. The client waits for the answer, and for the key store's, for up to 10 s in all. Then it is
+     * turned away, and an answer that comes later makes no room. A read that never ends is not cancelled, so bound a read
+     * that can hang. [admission] decides who each accepted room lets in.
      *
      * [serverPeerId] is the id a room acting as the device presents. A room acting as a persona
      * presents its own, so advertise [advertisedPeerId] rather than [serverPeerId] itself.
@@ -147,7 +149,7 @@ public class KtorRoomHost internal constructor(
      * client's greeting, its [Room] and [onRoom] run in a child coroutine of its own. The loop runs until the calling
      * scope is cancelled or this host itself fails.
      *
-     * **Error signalling.** A client that fails in its greeting is turned away with a line in the log, and that is no
+     * **Error signalling.** A client that fails in its greeting, or is gone before it, is turned away with a line in the log, and that is no
      * failure of the host. A failure to make a room that is not the client's, such as one from the `actAs` provider or the
      * key store, is logged and rethrown: every room this host still serves is left, and [start] throws it to the caller,
      * who decides whether to start another host or surface the error.

@@ -66,10 +66,16 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.websocket.KtorServerLoo
  *
  * **Who never reaches a weave.** A client that says nothing for 10 s, one whose first message is not a `Hello`, and
  * one that leaves while it waits. The first two are closed with the reason in the Close frame, and a line in the log. A kuilt from before 0.8 is such
- * a client, and so is any program that sends its own bytes first. None of them holds up the next client.
+ * a client, and so is any program that sends its own bytes first. None of them holds up the next client. One that does
+ * not answer the Close has its socket cut 2 s later.
  *
- * **Weave often enough.** A client waits for its answer for 10 s in all, and gives up after that. This end stops waiting
- * for a weave after 10 s as well.
+ * **Weave often enough.** A client waits for its answer for 10 s in all, and gives up after that. From its Hello on, this
+ * end gives it 10 s as well, for `principalExtractor` and for a weave to begin its greeting, and then closes it the same way.
+ *
+ * **Set your own `maxFrameSize`.** Ktor sets none by default, and holds as much memory as a frame's header names. Until a client
+ * has said its Hello, this loom lowers the session's limit to the largest Hello, so a longer frame is refused by its
+ * header, with 1009. The limit you gave your own `install(WebSockets)` is back after that. It is also the only one for a
+ * header that comes right behind the request, which Ktor can read before this loom has the session (#3145).
  *
  * **One weave is one client at a time.** It holds that client until the greeting is over, which is a round trip, and up to 10 s
  * for a client that greets and then goes silent. So a loop of weaves lets few clients in over a slow network. [links] greets
@@ -122,7 +128,7 @@ public class KtorServerLoom internal constructor(
      *   [us.tractat.kuilt.session.admit.AdmissionRequest.principal] a host's policy decides a newcomer
      *   on — no out-of-band `peer → principal` map. Defaults to no attestation. It may suspend, to
      *   check a signature or ask a store, say. It runs after the client's Hello, and a slow one holds back that
-     *   client and nobody else.
+     *   client and nobody else. It is cancelled when the client leaves, or has waited 10 s.
      * @param connectivity Live device-reachability observer driving every accepted [Seam]'s
      *   [Seam.capability] (#1725). Defaults to [UnobservedConnectivity], under which a seam reports the
      *   honest [FabricAvailability.Unknown] floor exactly as before. A server loom runs on JVM or
@@ -243,6 +249,9 @@ public class KtorServerLoom internal constructor(
     /**
      * Ends the session of a client that is not let in, with [reason] unless it has been closed already. A client that does
      * not answer the Close is cut off after [CLOSE_GRACE]: Ktor would wait for the answer for ever.
+     *
+     * It is cut by throwing. After a handler that returns, Ktor flushes the socket first, and a client that reads nothing
+     * holds that up for ever.
      */
     private suspend fun DefaultWebSocketServerSession.hangUp(reason: CloseReason = CloseReason(CloseReason.Codes.NORMAL, "")) {
         val session = coroutineContext.job
@@ -283,6 +292,9 @@ public class KtorServerLoom internal constructor(
      * collector is busy with one, no other client is taken, and one that waits for 10 s is turned away.
      *
      * The collector has to close the seams it was given. One that it was not given when the collection ends is closed.
+     *
+     * **Collect this once.** A second collector is not refused: each client goes to one of the two. The same holds for a
+     * [nextLink] or a [weave] that runs beside it.
      */
     public fun links(): Flow<Seam> = flow {
         val ready = Channel<Seam>(Channel.UNLIMITED)

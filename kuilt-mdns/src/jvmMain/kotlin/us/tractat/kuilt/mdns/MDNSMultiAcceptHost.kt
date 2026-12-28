@@ -153,6 +153,8 @@ public class MDNSMultiAcceptHost(
      *
      * **Handle each seam in a coroutine of its own**: `seams().collect { seam -> launch { handle(seam) } }`. While the
      * collector is busy with one, no other joiner is taken, and one that waits for 10 s is turned away.
+     *
+     * **Collect this once.** A second collector is not refused: each joiner goes to one of the two.
      */
     public fun seams(): Flow<Seam> = server.links()
 

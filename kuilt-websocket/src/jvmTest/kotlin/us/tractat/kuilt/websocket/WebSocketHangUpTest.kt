@@ -33,6 +33,7 @@ import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,6 +73,16 @@ class WebSocketHangUpTest {
         RawClient(port, PATH).use { stranger ->
             says(stranger)
             assertEquals(RawClient.End(code.code.toInt(), socketEnded = true), stranger.endWithin(LIMIT + AMPLE))
+        }
+    }
+
+    /** The answers to its pings fill the socket, so the Close cannot be written either. */
+    @Test
+    fun aClientThatReadsNothingIsCutOff() = serving({ loom(it) }) { _, port ->
+        RawClient(port, PATH).use { stranger ->
+            val cutOff = CompletableDeferred<Unit>()
+            thread(isDaemon = true, name = "pings") { stranger.pingUntilCutOff(); cutOff.complete(Unit) }
+            assertNotNull(withTimeoutOrNull(LIMIT + AMPLE) { cutOff.await() }, "its socket is still open")
         }
     }
 

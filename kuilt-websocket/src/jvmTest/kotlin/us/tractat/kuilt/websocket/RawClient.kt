@@ -48,6 +48,27 @@ internal class RawClient(port: Int, target: String) : AutoCloseable {
         while (readFrame().first != PONG) Unit
     }
 
+    /**
+     * Sends [FLOOD] bytes of pings and reads nothing, so the answers fill the socket. Returns once the server has ended
+     * the socket, which a client that does not read can tell only by writing.
+     */
+    fun pingUntilCutOff() {
+        val ping = ByteArray(PING_BYTES).also {
+            it[0] = (FIN or PING).toByte()
+            it[1] = (MASKED or LONGEST_PING).toByte()
+        }
+        val many = ByteArray(PINGS * PING_BYTES) { ping[it % PING_BYTES] }
+        try {
+            repeat(FLOOD / many.size) { output.write(many) }
+            while (true) {
+                output.write(ping)
+                Thread.sleep(PROBE_MILLIS)
+            }
+        } catch (_: IOException) {
+            return
+        }
+    }
+
     /** The payload of the next data frame. */
     fun nextFrame(): ByteArray {
         while (true) readFrame().let { (opcode, payload) -> if (opcode == BINARY) return payload }
@@ -99,5 +120,10 @@ internal class RawClient(port: Int, target: String) : AutoCloseable {
         const val LENGTH_IS_SHORT = 126
         const val LENGTH_IS_LONG = 127
         const val HEADER_BYTES = 14
+        const val LONGEST_PING = 125
+        const val PING_BYTES = 6 + LONGEST_PING
+        const val PINGS = 500
+        const val FLOOD = 8_000_000
+        const val PROBE_MILLIS = 50L
     }
 }
