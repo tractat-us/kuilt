@@ -2970,8 +2970,8 @@ public abstract class SeamConformanceSuite {
                     assertTrue(
                         bothTearWithin(tearBudget, host, joiner),
                         "${this@SeamConformanceSuite::class.simpleName ?: "this harness"}." +
-                            "injectMidSessionDeath returned true, but after $tearBudget both seams were not " +
-                            "Torn: ${statesOf(host, joiner)}. Either the rig did not cut the transport under " +
+                            "injectMidSessionDeath returned true, but after $tearBudget at least one seam " +
+                            "had not torn: ${statesOf(host, joiner)}. Either the rig did not cut the transport under " +
                             "both ends, or this fabric does not tear when it dies. Fix the rig, or declare " +
                             "ContractDiffers if the fabric does this on purpose (#2640)",
                     )
