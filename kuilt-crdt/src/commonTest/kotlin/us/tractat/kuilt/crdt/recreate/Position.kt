@@ -12,9 +12,12 @@ import us.tractat.kuilt.crdt.ReplicaId
  *
  * It is a way down a tree. Each [Hop] goes to the left or to the right of where the hops before it
  * lead, as in a Fugue. What a tree of its own would find by looking up a parent, this writes out.
+ *
+ * [age] is one more than that of the newer element beside it when it was made. It has no part in the order, and
+ * only tells the newer of two neighbours.
  */
 @Serializable
-internal data class Position(val hops: List<Hop>) : Comparable<Position> {
+internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Position> {
 
     override fun compareTo(other: Position): Int {
         for (index in 0 until minOf(hops.size, other.hops.size)) {
@@ -34,35 +37,39 @@ internal data class Position(val hops: List<Hop>) : Comparable<Position> {
 
     internal companion object {
         /**
-         * A new position between [before] and [after]. [dot] is one that its author has never used
-         * for a position, which makes this one unlike any other.
+         * A new position between [before] and [after]. [dot] is one that its author has never used for a
+         * position, which makes this one unlike any other.
          *
-         * An element put after another hangs to its right, and one put before another to its left. So
-         * two people who add at one spot at once do not mix their elements. If the author already has
-         * a run of elements on the way there, the new one goes on with that run, and the way does
-         * not get longer.
+         * *What somebody types in one go stays in one piece.* The new element hangs beside the newer of its
+         * neighbours: to the right of the one before, or to the left of the one after. So whoever types on,
+         * forwards or backwards, stays beside what they typed last.
+         *
+         * *A list that grows at an end stays flat, whoever adds to it.* The new element hangs as high up as it
+         * fits. If its author has a run of elements there, it goes on with that run, and else it starts one.
          */
         fun between(before: Position?, after: Position?, dot: Dot): Position {
-            val left = after != null && (before == null || before.leadsTo(after))
-            val beside = if (left) after else before
-            val hops = beside?.hops.orEmpty()
-            val goingOn = hops.indices.asSequence()
-                .filter { hops[it].left == left && hops[it].author == dot.replica }
-                .map { Position(hops.subList(0, it) + hops[it].copy(seq = dot.seq)) }
+            val age = maxOf(before?.age ?: 0, after?.age ?: 0) + 1
+            val left = after != null && (before == null || before.leadsTo(after) || !after.leadsTo(before) && after.age > before.age)
+            val hops = (if (left) after else before)?.hops.orEmpty()
+            val start = Hop(left, dot.replica, run = age, dot.seq)
+            return hops.indices.asSequence()
+                .filter { hops[it].left == left }
+                .map { Position(hops.subList(0, it) + if (hops[it].author == dot.replica) hops[it].copy(seq = dot.seq) else start, age) }
                 .firstOrNull { (before == null || before < it) && (after == null || it < after) }
-            return goingOn ?: Position(hops + Hop(left, dot.replica, run = dot.seq, seq = dot.seq))
+                ?: Position(hops + start, age)
         }
     }
 }
 
-/** One step of a [Position]. A [run] is named by the number of its first element, and grows away from where it started. */
+/**
+ * One step of a [Position]. A [run] is named by its author and the age of its first element, and grows away from
+ * where it started. Of several runs at one spot, a newer one starts further from there.
+ */
 @Serializable
 internal data class Hop(val left: Boolean, val author: ReplicaId, val run: Long, val seq: Long) : Comparable<Hop> {
-    override fun compareTo(other: Hop): Int = when {
-        left != other.left -> if (left) -1 else 1
-        run != other.run -> run.compareTo(other.run)
-        author != other.author -> author.compareTo(other.author)
-        left -> other.seq.compareTo(seq)
-        else -> seq.compareTo(other.seq)
+    override fun compareTo(other: Hop): Int {
+        if (left != other.left) return if (left) -1 else 1
+        val outwards = compareValuesBy(this, other, Hop::run, Hop::author, Hop::seq)
+        return if (left) -outwards else outwards
     }
 }

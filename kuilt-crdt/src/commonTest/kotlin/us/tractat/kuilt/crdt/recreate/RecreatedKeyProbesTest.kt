@@ -154,6 +154,16 @@ class RecreatedKeyProbesTest {
         )
     }
 
+    /** A has an element in the list, and B one after it. Then both type after that: A backwards, B forwards. */
+    @Test
+    fun whatTwoPeopleTypeAtOneSpotDoesNotMix() {
+        val start = Person(ProposedDocument, a, ProposedDocument.empty).apply { insert(poll, 0, 1) }.doc
+            .let { Person(ProposedDocument, b, it).apply { insert(poll, 1, 2) }.doc }
+        val byA = Person(ProposedDocument, a, start).apply { for (value in listOf(14, 13, 12, 11)) insert(poll, 2, value) }.doc
+        val byB = Person(ProposedDocument, b, start).apply { for (index in 0..3) insert(poll, 2 + index, 21 + index) }.doc
+        assertEquals(list(1, 2, 21, 22, 23, 24, 11, 12, 13, 14), ProposedDocument.poll(byA.piece(byB)))
+    }
+
     /** An object stays when its last field goes, also if somebody took it away while that field was written. */
     @Test
     fun anObjectStaysWhenItsLastFieldGoes() {

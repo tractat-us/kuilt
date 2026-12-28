@@ -11,7 +11,6 @@ import kotlin.test.assertTrue
 class PositionTest {
     private val people = listOf(ReplicaId("A"), ReplicaId("B"), ReplicaId("C"))
     private var next = 0L
-    private fun dot(person: Int): Dot = Dot(people[person], ++next)
 
     /** What the order of a list rests on: a new position is between its neighbours, and unlike all others. */
     @Test
@@ -23,40 +22,27 @@ class PositionTest {
                 // Some elements have gone, so what is between two neighbours may not be free.
                 if (list.size > 3 && random.nextInt(4) == 0) list.removeAt(random.nextInt(list.size))
                 val index = random.nextInt(list.size + 1)
-                list.add(index, Position.between(list.getOrNull(index - 1), list.getOrNull(index), dot(random.nextInt(3))))
+                val dot = Dot(people[random.nextInt(3)], ++next)
+                list.add(index, Position.between(list.getOrNull(index - 1), list.getOrNull(index), dot))
                 assertEquals(list, list.sorted())
                 assertEquals(list.size, list.toSet().size)
             }
         }
     }
 
-    /** Two people who add several elements at one spot, not hearing of each other, do not mix them. */
-    @Test
-    fun runsAddedAtOneSpotStayWhole() {
-        val first = Position.between(null, null, dot(0))
-        val last = Position.between(first, null, dot(0))
-        for (backwards in listOf(false, true)) {
-            fun run(person: Int): List<Position> = (1..4).fold(emptyList()) { run, _ ->
-                if (backwards) listOf(Position.between(first, run.firstOrNull() ?: last, dot(person))) + run
-                else run + Position.between(run.lastOrNull() ?: first, last, dot(person))
-            }
-            val one = run(1)
-            val other = run(2)
-            assertTrue((one + other).sorted() in listOf(one + other, other + one), "mixed when backwards=$backwards")
-        }
-    }
-
-    /** A list that grows at its end or its front does not get longer names, whoever takes turns. */
+    /** A list that grows at its end or its front stays flat, whoever adds to it: also when each of many people adds one element. */
     @Test
     fun addingAtAnEndKeepsPositionsShort() {
-        for (writers in 1..3) for (atFront in listOf(true, false)) {
+        val many = (100..399).map { ReplicaId("$it") }
+        for (writers in listOf(1, 2, 3, many.size)) for (atFront in listOf(true, false)) {
             val list = ArrayDeque<Position>()
-            repeat(300) { index ->
-                if (atFront) list.addFirst(Position.between(null, list.firstOrNull(), dot(index % writers)))
-                else list.addLast(Position.between(list.lastOrNull(), null, dot(index % writers)))
+            for (index in many.indices) {
+                val (before, after) = if (atFront) null to list.firstOrNull() else list.lastOrNull() to null
+                val position = Position.between(before, after, Dot(many[index % writers], ++next))
+                if (atFront) list.addFirst(position) else list.addLast(position)
             }
             assertAll(
-                { assertTrue(list.maxOf { it.hops.size } <= writers + 1, "$writers writers: ${list.maxOf { it.hops.size }} hops") },
+                { assertTrue(list.maxOf { it.hops.size } <= 2, "$writers writers: ${list.maxOf { it.hops.size }} hops") },
                 { assertEquals(list.toList(), list.sorted()) },
             )
         }
