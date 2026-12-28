@@ -739,6 +739,50 @@ val pump = deltas.pumpIn(
 pump.join()
 ```
 
+### When the next item should cancel the last one's work
+
+**Intent:** the body holds something until it is cancelled, or runs for longer than its item stays true: replicators bound to one round of a game, a countdown to a deadline that can move. `pumpIn` runs its items one after another, so it would never reach the second round. Don't reach for `collectLatest`, and don't put `mapLatest` in front of `pumpIn`.
+**Primitive:** `Flow.pumpLatestIn(scope, onFailure, name) { … }` (`:kuilt-core`).
+
+`mapLatest` in front of `pumpIn` loses both guarantees. A throw from the body arrives as `UPSTREAM` and ends the pump. A `CancellationException` that a callee inside the body threw is swallowed with no report at all, and `collectLatest` has that hole too. `pumpLatestIn` reports both as `ITEM`, and waits for the next item.
+
+The next item cancels the running body **and waits for it to end**, so the old body's `finally` has completed before the new body's first statement. A body can release there what the next one is about to acquire. A body that is slow to clean up holds the next item back for that long.
+
+A replaced item is not a failure, and nothing it throws is reported. `PumpVerdict.STOP` ends the pump even while the flow is idle, without waiting for another item. The rest is `pumpIn`'s: `onFailure` and `name` are required, `start` means the same, and an `Error` is never absorbed.
+
+<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/PumpInSamples.kt#samplePumpLatestIn -->
+```kotlin
+val screen = mutableListOf<String>()
+
+// Ten seconds on the clock, and then the deadline moves: only two are left.
+val secondsLeft = flow {
+    emit(10)
+    delay(1_500.milliseconds)
+    emit(2)
+}
+
+val pump = secondsLeft.pumpLatestIn(
+    scope = backgroundScope,
+    // A countdown that failed is no reason to ignore the next deadline.
+    onFailure = { _, _ -> PumpVerdict.CONTINUE },
+    name = "sample-countdown",
+) { seconds ->
+    try {
+        for (left in seconds downTo 1) {
+            screen += "$left"
+            delay(1.seconds)
+        }
+        screen += "time's up"
+    } finally {
+        screen += "cleared"
+    }
+}
+pump.join()
+
+// The first countdown got as far as 9, and cleared the screen before the second one drew on it.
+assertEquals(listOf("10", "9", "cleared", "2", "1", "time's up", "cleared"), screen)
+```
+
 ## A seam's terminal state
 
 **Intent:** publish your fabric's `SeamState` when two different threads write it — a transport callback promoting `Weaving → Woven`, and `close()` latching the terminal `Torn`.

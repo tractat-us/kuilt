@@ -86,5 +86,8 @@ class CoreSamplesRunTest {
     fun pumpInStopHolds(): TestResult = samplePumpInStop()
 
     @Test
+    fun pumpLatestInHolds(): TestResult = samplePumpLatestIn()
+
+    @Test
     fun seamStateGateHolds(): TestResult = sampleSeamStateGate()
 }
