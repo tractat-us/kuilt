@@ -23,5 +23,7 @@ internal fun logExporterWritingAs(
     bufferPolicy,
     segmentOps,
     appliedOps,
+    MINT_LEASE,
+    beforeMaterialise = {},
     newAuthor = { it },
 )

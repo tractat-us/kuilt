@@ -40,6 +40,19 @@ import kotlin.uuid.Uuid
 // under the kuilt package.
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpLogRecordExporter")
 
+/**
+ * The default mint lease: how far past the next turn's mints a claim reaches
+ * (`WarpLogRecordExporter.claimMintsAhead`), in seqs and lamports alike. A turn writes a new claim
+ * when less than half of it is left, so in steady state that is one small index write per
+ * `MINT_LEASE / 2` records, plus one before the first mint after each start.
+ *
+ * The cost of a larger lease is the gap a restart leaves: up to this many seqs this replica
+ * never mints, which the window's floor crosses ([Rga.dropWindowPastUnheld]), and as many
+ * lamports. The cost of a smaller one is more index writes, and a shorter run of records
+ * covered ahead of an outage that refuses the index write too.
+ */
+internal const val MINT_LEASE: Long = 1L shl 16
+
 /** How many random hex digits [freshAuthor] adds: 40 bits, so 10,000 runs of one device meet with odds of 1 in 20,000. */
 private const val AUTHOR_DIGITS = 10
 
@@ -331,9 +344,9 @@ public class WarpLogRecordExporter(
         bufferPolicy: BufferPolicy,
         segmentOps: Int,
         appliedOps: AppliedOpSink,
-        mintLease: Long = MINT_LEASE,
-        beforeMaterialise: () -> Unit = {},
-        newAuthor: (ReplicaId) -> ReplicaId = ::freshAuthor,
+        mintLease: Long,
+        beforeMaterialise: () -> Unit,
+        newAuthor: (ReplicaId) -> ReplicaId,
     ) : this(replica, store, maxRecords, bufferPolicy, segmentOps, appliedOps) {
         require(mintLease >= 2L) { "mintLease must be at least 2; got $mintLease" }
         this.mintLease = mintLease
@@ -790,19 +803,6 @@ public class WarpLogRecordExporter(
          * `Remove` of the record it evicted under [BufferPolicy.DROP_OLDEST].
          */
         private const val OPS_PER_RECORD = 2
-
-        /**
-         * The default [mintLease]: how far past the next turn's mints a claim reaches ([claimMintsAhead]), in seqs and
-         * lamports alike. A turn writes a new claim when less than half of it is left, so in steady
-         * state that is one small index write per `MINT_LEASE / 2` records, plus one before the
-         * first mint after each start.
-         *
-         * The cost of a larger lease is the gap a restart leaves: up to this many seqs this replica
-         * never mints, which the window's floor crosses ([Rga.dropWindowPastUnheld]), and as many
-         * lamports. The cost of a smaller one is more index writes, and a shorter run of records
-         * covered ahead of an outage that refuses the index write too.
-         */
-        private const val MINT_LEASE = 1L shl 16
 
         /**
          * How many drops-plus-refusals between summary lines — one line per buffer-worth of
@@ -1448,7 +1448,7 @@ public class WarpLogRecordExporter(
      *
      * **The high-water goes with the index** ([LogSegmentIndex.lamportHighWater]), and so does the
      * name of the log's author. Nothing says how far the lost segments counted, and a peer may hold
-     * their records. So what this run writes goes under a new [author], the blob's log included
+     * their records. So this run writes under a new [author], even when the blob loads
      * (#4768). The blob's own records are then another author's, and dropping them costs what
      * dropping a peer's does.
      *
