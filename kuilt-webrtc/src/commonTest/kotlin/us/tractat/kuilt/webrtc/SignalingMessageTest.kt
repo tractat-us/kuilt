@@ -91,4 +91,27 @@ class SignalingMessageTest {
         val withExtraField = """{"type":"bye","unknown":"ignored"}"""
         assertEquals(SignalingMessage.Bye, SignalingMessageCodec.decode(withExtraField))
     }
+
+    /** What the other browser, on any build, sends and reads. The text was written by hand, not by this codec. */
+    @Test
+    fun everyMessageHasOneCommittedText() {
+        val texts = mapOf(
+            SignalingMessage.Offer(sdp = "v=0\r\n") to """{"type":"offer","sdp":"v=0\r\n"}""",
+            SignalingMessage.Answer(sdp = "v=0\r\n") to """{"type":"answer","sdp":"v=0\r\n"}""",
+            SignalingMessage.IceCandidate(candidate = "c", sdpMid = "0", sdpMLineIndex = 0) to
+                """{"type":"ice","candidate":"c","sdpMid":"0","sdpMLineIndex":0}""",
+            SignalingMessage.IceCandidate(candidate = "c") to """{"type":"ice","candidate":"c"}""",
+            SignalingMessage.Bye to """{"type":"bye"}""",
+            SignalingMessage.Role(host = false) to """{"type":"role","host":false}""",
+        )
+        assertEquals(texts.values.toList(), texts.keys.map(SignalingMessageCodec::encode))
+        assertEquals(texts.keys.toList(), texts.values.map(SignalingMessageCodec::decode))
+    }
+
+    /** A browser names an absent `sdpMid` or `sdpMLineIndex` as `null`, where this codec leaves it out. */
+    @Test
+    fun aCandidateWithItsNullsSpelledOutDecodes() {
+        val spelledOut = """{"type":"ice","candidate":"c","sdpMid":null,"sdpMLineIndex":null}"""
+        assertEquals(SignalingMessage.IceCandidate(candidate = "c"), SignalingMessageCodec.decode(spelledOut))
+    }
 }
