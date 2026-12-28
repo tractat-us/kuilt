@@ -149,6 +149,10 @@ turn event in order on all nodes (leader and followers alike): committed actions
 `TurnEvent.Committed.indexed` carries a non-null `dedupKey` — fold it through a
 `ClientSessionTable` to preserve exactly-once.
 
+`events` delivers only what commits after you collect it. To rebuild a game from the log, collect
+`eventsFrom(fromIndex)`: it replays the committed turns, then follows the live ones. If the log
+below `fromIndex` was compacted away, it starts with a `TurnEvent.Reset`.
+
 ```kotlin
 val game = TurnSequencer(session.node, Move.serializer())
 val events: Flow<TurnEvent<Move>> = game.events

@@ -379,6 +379,34 @@ internal fun sampleTurnSequencer() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
     assertEquals(listOf(Move(0, 0), Move(1, 1), Move(0, 1)), committed)
 }
 
+/**
+ * [TurnSequencer.eventsFrom]: rebuild a game from the log, then keep following it.
+ *
+ * The three moves below commit before anything collects, so [TurnSequencer.events] would never
+ * deliver them. A real consumer keeps collecting for as long as the game lives; `take(3)` ends the
+ * sample.
+ */
+@Suppress("unused")
+internal fun sampleRestoreFromLog() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    val node = FakeRaftNode()
+    node.setRole(RaftRole.Leader)
+    val game = TurnSequencer(node, Int.serializer())
+    listOf(5, 7, 1).forEach { game.propose(it) }
+
+    val scores = mutableListOf<Int>()
+    game.eventsFrom(1L).take(3).collect { event ->
+        when (event) {
+            is TurnEvent.Committed -> scores += event.indexed.action
+            // The log below the snapshot is gone: start again from the snapshot, then carry on.
+            is TurnEvent.Reset -> {
+                scores.clear()
+                scores += event.snapshot.state.map { it.toInt() }
+            }
+        }
+    }
+    assertEquals(listOf(5, 7, 1), scores)
+}
+
 // ── chat over appChannel ──────────────────────────────────────────────────────
 
 /**

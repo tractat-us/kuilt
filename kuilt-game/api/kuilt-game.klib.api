@@ -112,6 +112,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.game/TurnSequencer { // us.tracta
     final val events // us.tractat.kuilt.game/TurnSequencer.events|{}events[0]
         final fun <get-events>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.game/TurnEvent<#A>> // us.tractat.kuilt.game/TurnSequencer.events.<get-events>|<get-events>(){}[0]
 
+    final fun eventsFrom(kotlin/Long): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.game/TurnEvent<#A>> // us.tractat.kuilt.game/TurnSequencer.eventsFrom|eventsFrom(kotlin.Long){}[0]
     final suspend fun propose(#A): us.tractat.kuilt.game/IndexedAction<#A> // us.tractat.kuilt.game/TurnSequencer.propose|propose(1:0){}[0]
     final suspend fun propose(#A, kotlin/Long): us.tractat.kuilt.game/IndexedAction<#A> // us.tractat.kuilt.game/TurnSequencer.propose|propose(1:0;kotlin.Long){}[0]
 }

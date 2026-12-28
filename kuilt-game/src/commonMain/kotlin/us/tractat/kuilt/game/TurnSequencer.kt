@@ -25,6 +25,8 @@ private val DEFAULT_FORMAT: BinaryFormat = Cbor
  * - **[events]** — a [Flow] of [TurnEvent]s in order, on every node (leader and followers alike):
  *   committed actions decoded from Raft's opaque bytes ([TurnEvent.Committed]) and, when log
  *   compaction is enabled, snapshot installs ([TurnEvent.Reset]).
+ * - **[eventsFrom]** — the same stream, but replaying the log from an index first: how a restarted
+ *   node rebuilds its game.
  *
  * The one Raft concept that necessarily surfaces is the snapshot install, as [TurnEvent.Reset] —
  * a consumer that enables compaction must reset its state machine, so the event cannot be hidden.
@@ -93,7 +95,8 @@ public class TurnSequencer<A>(
      * that needs an applied index comparable to [us.tractat.kuilt.raft.RaftNode.readIndex] must fold
      * [RaftNode.committed] itself, where those markers do surface (#1718).
      *
-     * **Replay=0.** Late collectors miss events emitted before they subscribed.
+     * **Replay=0.** Late collectors miss events emitted before they subscribed. Collect [eventsFrom]
+     * to replay the log first.
      *
      * **Multicast semantics.** The backing [RaftNode.committed] on a real node is a
      * `MutableSharedFlow`, so multiple collectors share one upstream subscription. Do NOT wrap this
@@ -102,26 +105,34 @@ public class TurnSequencer<A>(
      * by a `Channel.receiveAsFlow()` (single-collection), so two concurrent collectors of this flow
      * against a fake node will race for events rather than both receiving every event.
      */
-    public val events: Flow<TurnEvent<A>> = node.committed.mapNotNull { committed ->
-        when (committed) {
-            is Committed.Internal -> null
-            is Committed.Entry -> {
-                val entry = committed.entry
-                TurnEvent.Committed(
-                    IndexedAction(
-                        index = entry.index,
-                        action = decode(entry.command),
-                        dedupKey = checkNotNull(entry.dedupKey) {
-                            "committed application entry at index ${entry.index} carries no dedupKey — " +
-                                "every entry from a current engine is stamped; a null key is vestigial " +
-                                "legacy data this facade does not support"
-                        },
-                    ),
-                )
-            }
-            is Committed.Install -> TurnEvent.Reset(committed.snapshot)
-        }
-    }
+    public val events: Flow<TurnEvent<A>> = turnsOf(node.committed)
+
+    /**
+     * A cold [Flow] that replays the turns already committed from [fromIndex] (inclusive), then carries
+     * on with the live ones, with no gap and no duplicate where the two meet.
+     *
+     * Use it to rebuild a game from the log: [events] sees only what commits after it is collected.
+     * Every turn arrives exactly as [events] delivers it, decoded, at its raft log index, with its
+     * [IndexedAction.dedupKey]. Each collection replays on its own.
+     *
+     * **A [fromIndex] at or below the compaction floor starts with a [TurnEvent.Reset].** The log no
+     * longer holds those turns, so the snapshot that replaced them comes first: reset to it, then apply
+     * the turns above [us.tractat.kuilt.raft.Snapshot.throughIndex], which follow in order. The reset
+     * comes even if [fromIndex] is above `1` and the consumer already holds some of what it covers. A
+     * [fromIndex] above the floor starts with its first turn and no reset. As on [events], a reset can
+     * also arrive later, when raft installs a snapshot on a node that fell behind.
+     *
+     * To resume a state machine that has applied up to index `i`, pass `i + 1`. Raft's own entries hold
+     * an index and are dropped here as they are from [events], so the first turn may sit above
+     * [fromIndex], and turn indices are not contiguous.
+     *
+     * If the node is already closed the flow completes without emitting.
+     *
+     * @param fromIndex the first log index to replay, 1-based. `0` or `1` replays the whole log.
+     * @see RaftNode.committedFrom
+     * @sample us.tractat.kuilt.game.sampleRestoreFromLog
+     */
+    public fun eventsFrom(fromIndex: Long): Flow<TurnEvent<A>> = turnsOf(node.committedFrom(fromIndex))
 
     /**
      * Proposes [action] for replication and suspends until a quorum commits it, drawing the next
@@ -172,6 +183,28 @@ public class TurnSequencer<A>(
     public suspend fun propose(action: A, requestId: Long): IndexedAction<A> {
         val entry = node.propose(encode(action), requestId)
         return IndexedAction(entry.index, action, checkNotNull(entry.dedupKey) { MISSING_KEY })
+    }
+
+    /** The one decoding of raft's stream, so [events] and [eventsFrom] cannot come to differ. */
+    private fun turnsOf(source: Flow<Committed>): Flow<TurnEvent<A>> = source.mapNotNull { committed ->
+        when (committed) {
+            is Committed.Internal -> null
+            is Committed.Entry -> {
+                val entry = committed.entry
+                TurnEvent.Committed(
+                    IndexedAction(
+                        index = entry.index,
+                        action = decode(entry.command),
+                        dedupKey = checkNotNull(entry.dedupKey) {
+                            "committed application entry at index ${entry.index} carries no dedupKey — " +
+                                "every entry from a current engine is stamped; a null key is vestigial " +
+                                "legacy data this facade does not support"
+                        },
+                    ),
+                )
+            }
+            is Committed.Install -> TurnEvent.Reset(committed.snapshot)
+        }
     }
 
     private fun encode(action: A): ByteArray = format.encodeToByteArray(serializer, action)

@@ -93,9 +93,11 @@ Wrap `session.node` in a `TurnSequencer<A>` to interact with typed actions:
 to the current leader transparently. It suspends until a quorum commits the entry and
 returns an `IndexedAction<A>` carrying the action and its log index.
 
-`committed` is a `Flow<IndexedAction<A>>` that emits every committed action in order
-on every node (leader and followers alike). Collect it in your game loop to drive
-authoritative state.
+`events` is a `Flow<TurnEvent<A>>` that emits every committed action in order on every
+node (leader and followers alike). Collect it in your game loop to drive authoritative
+state. It starts at the moment you collect it. A device that restarts with an empty game
+collects `eventsFrom(1)` instead, which replays the moves already agreed and then carries
+on with the new ones.
 
 ### Application channels — `appChannel`
 

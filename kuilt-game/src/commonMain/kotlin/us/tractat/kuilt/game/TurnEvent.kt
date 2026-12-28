@@ -21,7 +21,8 @@ public sealed interface TurnEvent<out A> {
 
     /**
      * The state machine must discard its current state and reset to [snapshot] — Raft installed a
-     * compacted snapshot to catch this lagging node up. Rare: only when log compaction is enabled.
+     * compacted snapshot to catch this lagging node up, or [TurnSequencer.eventsFrom] was asked for
+     * turns the log no longer holds. Rare: only when log compaction is enabled.
      *
      * The consumer extracts its own state from a *sub-field* of [Snapshot.state] (its own snapshot
      * envelope), including the [us.tractat.kuilt.raft.ClientSessionTable] high-water-marks it
