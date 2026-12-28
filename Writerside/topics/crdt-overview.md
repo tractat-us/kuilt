@@ -39,7 +39,7 @@ Use replication when you want convergence without a central coordinator. If your
 | Ephemeral presence (cursors, typing indicators) | [`EphemeralMap`](crdt-ephemeralmap.md) — per-replica slot; TTL eviction |
 | Who is nearby, passed from phone to phone | Not a data type: [`LeasedPresence`](presence.md), signed heartbeats that run out |
 | "Have I seen this?" deduplication, compact | [`BloomFilter`](crdt-bloomfilter.md) — probabilistic membership; no false negatives; bitwise-OR merge |
-| How many distinct items (e.g. unique visitors)? | [`HyperLogLog`](crdt-hyperloglog.md) — ~1% error estimate; 16 KB for any cardinality |
+| How many distinct items (e.g. unique visitors)? | [`HyperLogLog`](crdt-hyperloglog.md) — ~1% error estimate; 12 KB for any cardinality |
 | How often does X appear (trending topics, heavy hitters)? | [`CountMinSketch`](crdt-countminsketch.md) — frequency sketch; never underestimates; fixed memory |
 | How many values fell in each range I care about (SLA bands)? | [`Histogram`](crdt-histogram.md) — fixed buckets you choose; exact per-bucket counts; lossless merge |
 | What's the median / 99th-percentile (latency, sizes)? | [`DDSketch`](crdt-ddsketch.md) — quantile sketch; every estimate within a chosen relative error; lossless merge |

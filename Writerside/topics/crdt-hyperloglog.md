@@ -7,10 +7,10 @@ the unique entries — but that costs memory proportional to the number of visit
 and it means shipping the entire list over the network.
 
 `HyperLogLog` is a different trade-off: each server keeps a *sketch* — a small
-fixed-size array of about 16 KB — instead of the full list. The sketch is an
+fixed-size array of about 12 KB — instead of the full list. The sketch is an
 approximate counter that can answer "how many distinct items were added?" with
 roughly 1% error. When two sketches merge, you get an estimate of the *combined*
-distinct count without either server ever sharing its list. The same 16 KB covers
+distinct count without either server ever sharing its list. The same 12 KB covers
 a hundred users or a hundred million.
 
 **Converges to:** an estimate of the number of distinct items added across all
@@ -81,8 +81,8 @@ check(merged.piece(hllB) == merged)
 
 ## How it works: registers and the leading-zero trick
 
-Each `HyperLogLog` keeps an array of `m = 2^p` one-byte registers, all starting
-at zero. When an item is added, it is hashed to a 32-bit value. The top `p` bits
+Each `HyperLogLog` keeps an array of `m = 2^p` registers of six bits each, all
+starting at zero. When an item is added, it is hashed to a 32-bit value. The top `p` bits
 select which register to update. The remaining bits are scanned from the
 most-significant end, and the position of the first `1` bit (plus one) — called ρ
 ("rho") — is written to that register if it is larger than the current value.
@@ -113,9 +113,9 @@ The `precision` parameter `p` controls the number of registers `m = 2^p`:
 
 | `p` | Registers | Memory  | Relative error       |
 |-----|-----------|---------|----------------------|
-| 10  | 1,024     | 1 KB    | ~3.3%                |
-| 14  | 16,384    | 16 KB   | ~0.81% **(default)** |
-| 18  | 262,144   | 256 KB  | ~0.2%                |
+| 10  | 1,024     | 768 B   | ~3.3%                |
+| 14  | 16,384    | 12 KB   | ~0.81% **(default)** |
+| 18  | 262,144   | 192 KB  | ~0.2%                |
 
 The theoretical relative error is `1.04 / sqrt(m)`. All replicas in a group must
 use the same precision — `piece()` throws `IllegalArgumentException` if they
@@ -140,5 +140,5 @@ accept O(n) memory. For approximate membership rather than cardinality, see
 
 Use `HyperLogLog` when the answer is "roughly how many?" and bounded, small memory
 matters more than exact precision. The ~1% error at default settings is invisible
-in analytics and monitoring contexts — and the sketch stays 16 KB whether you have
+in analytics and monitoring contexts — and the sketch stays 12 KB whether you have
 seen a thousand users or a billion.
