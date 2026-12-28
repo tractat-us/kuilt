@@ -38,6 +38,7 @@ import us.tractat.kuilt.crdt.piece
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -256,14 +257,17 @@ public fun interface MonotonicMillis {
  *
  * ## Peers on another build
  * Members of a room need not run the same version. A field or a kind of message this build does not
- * know is skipped. A *state* it cannot read is another matter: it is dropped and not acked, and
+ * know is skipped. A *state* it cannot take is another matter: it is dropped and not acked, and
  * nothing its author writes afterwards is taken either, since a delta after a gap is never applied
- * out of order. A later whole state from that peer that this build can read ends it.
+ * out of order. A later whole state from that peer that this build can take ends it.
  *
- * There are two causes. A newer kuilt says that its state needs a newer reader: the peer is then in
- * [peersAhead], and only an update of this app helps. Or the app's own serializer refuses the bytes,
- * as when a newer version of the app writes a value this one does not know. Each logs one warning
- * for each peer.
+ * There are three causes, and each logs one warning for each peer:
+ * - A newer kuilt says that its state needs a newer reader. The peer is then in [peersAhead], and
+ *   only an update of this app helps.
+ * - The app's own serializer refuses the bytes, as when a newer version of the app writes a value
+ *   this one does not know.
+ * - [Quilted.piece] throws, as for two [us.tractat.kuilt.crdt.BloomFilter]s of different sizes. The
+ *   warning then carries what it threw. An [Error] is not caught, and neither is a cancellation.
  *
  * ## Peer eviction
  * Peers absent from [Seam.peers] beyond [QuilterConfig.evictionAfter] are
@@ -588,17 +592,19 @@ public class Quilter<S : Quilted<S>>(
     private val pendingInbound: MutableMap<ReplicaId, MutableMap<Long, S>> = mutableMapOf()
 
     /**
-     * Per author, the first of its deltas that this build could not read, at or after its receive
-     * cursor. The cursor can never pass that seq by deltas, so later ones are dropped rather than
-     * buffered, and nothing asks for them again: each would be refused in the same way. Dropped when a
-     * whole state or a matching digest moves the cursor past it. Under [lock].
+     * Per author, the first of its deltas that this build could not take, at or after its receive
+     * cursor: it could not be read or merged, or the author no longer has it and answered with a
+     * whole state that could not ([refuseWholeState]). The cursor can never pass that seq by deltas,
+     * so later ones are dropped rather than buffered, and nothing asks for them again. Dropped when a
+     * whole state or a matching digest moves the cursor past it, or when that very delta comes and
+     * can be read. Under [lock].
      */
     private val stoppedAt: MutableMap<ReplicaId, Long> = mutableMapOf()
 
     /**
-     * The root of the last whole state from each peer that this build could not read. A digest with
-     * the same root offers the same bytes, so it asks for nothing. Dropped on eviction and when a
-     * whole state from the peer is read. Under [lock].
+     * The root of the last whole state from each peer that this build could not read or merge. A
+     * digest with the same root offers the same bytes, so it asks for nothing. Dropped on eviction
+     * and when a whole state from the peer is taken. Under [lock].
      */
     private val unreadableRoots: MutableMap<PeerId, Long> = mutableMapOf()
 
@@ -610,6 +616,9 @@ public class Quilter<S : Quilted<S>>(
 
     /** Peers already warned about for a state the app's serializer refused. Dropped on eviction. Under [lock]. */
     private val warnedUnreadable: MutableSet<PeerId> = mutableSetOf()
+
+    /** Peers already warned about for a state that could not be merged. Dropped on eviction. Under [lock]. */
+    private val warnedUnmergeable: MutableSet<PeerId> = mutableSetOf()
 
     /** Last-seen time (ms from clock) per peer for eviction tracking. */
     private val lastSeenAt: MutableMap<PeerId, Long> = mutableMapOf()
@@ -1485,6 +1494,7 @@ public class Quilter<S : Quilted<S>>(
             digestOutstanding.remove(peer)
             unreadableRoots.remove(peer)
             warnedUnreadable.remove(peer)
+            warnedUnmergeable.remove(peer)
             truth.peersAhead -= peer
             forgetReplicaOf(peer)
             forgetLink(peer)
@@ -1744,8 +1754,11 @@ public class Quilter<S : Quilted<S>>(
             stopAt(sender, senderReplica, msg.seq)
             return
         }
-        if (isFromANewNumbering(msg, delta)) forgetNumbering(sender, senderReplica)
-        // Past a delta we could not read, so this one can never be applied in its turn.
+        if (msg.seq < (expectedReceiveSeq[senderReplica] ?: 1L)) {
+            val merged = mergedWith(sender, delta) ?: return
+            if (merged != truth.state) forgetNumbering(sender, senderReplica)
+        }
+        // Past a delta we could not take, so this one can never be applied in its turn.
         if (msg.seq > stopOf(senderReplica)) return
         // The same seq, now readable: a new numbering has reached it.
         if (msg.seq == stopOf(senderReplica)) stoppedAt.remove(senderReplica)
@@ -1792,9 +1805,28 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Notes that [author]'s delta [seq] could not be read ([stoppedAt]). The ones before it are still
+     * Our state with [theirs] merged into it, or `null` when [Quilted.piece] throws. What a peer sent
+     * must not end this replica, so [theirs] then counts as a state that could not be read. An
+     * [Error] and a cancellation go through. Changes nothing. Under [lock].
+     */
+    private fun mergedWith(sender: PeerId, theirs: S): S? =
+        try {
+            truth.state.piece(theirs)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (warnedUnmergeable.add(sender)) {
+                logger.warn(failure) { "[Quilter/$replica] a state from $sender cannot be merged into ours, and is dropped" }
+            } else {
+                logger.debug { "[Quilter/$replica] a state from $sender cannot be merged into ours: ${failure.describeForLog()}" }
+            }
+            null
+        }
+
+    /**
+     * Notes that [author]'s delta [seq] could not be taken ([stoppedAt]). The ones before it are still
      * asked for. A [seq] below the cursor is one we already have, or a new numbering's, which only a
-     * delta that can be read shows ([isFromANewNumbering]). Under [lock].
+     * delta that can be read shows ([onDelta]). Under [lock].
      */
     private fun stopAt(sender: PeerId, author: ReplicaId, seq: Long) {
         val expected = expectedReceiveSeq[author] ?: 1L
@@ -1809,12 +1841,6 @@ public class Quilter<S : Quilted<S>>(
 
     /** The seq [author]'s deltas stop at ([stoppedAt]), or [Long.MAX_VALUE]. Under [lock]. */
     private fun stopOf(author: ReplicaId): Long = stoppedAt[author] ?: Long.MAX_VALUE
-
-    /** Whether [msg] is numbered as one already received, yet its [delta] holds something the state lacks. Under [lock]. */
-    private fun isFromANewNumbering(msg: QuiltMessage.Delta, delta: S): Boolean {
-        val expected = expectedReceiveSeq[msg.sender] ?: return false
-        return msg.seq < expected && truth.state.piece(delta) != truth.state
-    }
 
     /**
      * Drops what is held against [author]'s earlier numbering: its cursor, its buffered deltas, its
@@ -1836,10 +1862,7 @@ public class Quilter<S : Quilted<S>>(
     }
 
     private fun applyAndDrain(senderReplica: ReplicaId, seq: Long, delta: S, ackTarget: PeerId) {
-        truth.state = truth.state.piece(delta)
-        expectedReceiveSeq[senderReplica] = seq + 1
-        recomputeDeliveredLocal()
-        sendAck(to = ackTarget, originalSender = senderReplica, seq = seq)
+        if (!applyInTurn(senderReplica, seq, delta, ackTarget)) return
         drainPendingInbound(senderReplica, ackTarget)
         // Cancel the Resend retry only when the gap has fully closed — the
         // [QuilterConfig.resendRetryInterval] contract. After a *partial* drain (the drain
@@ -1855,15 +1878,29 @@ public class Quilter<S : Quilted<S>>(
         }
     }
 
+    /**
+     * Applies [author]'s delta [seq], the next one of its, and acks it. One that cannot be merged
+     * stops the author there ([stopAt]). Returns whether it was applied. Under [lock].
+     */
+    private fun applyInTurn(author: ReplicaId, seq: Long, delta: S, ackTarget: PeerId): Boolean {
+        val merged = mergedWith(ackTarget, delta)
+        if (merged == null) {
+            stopAt(ackTarget, author, seq)
+            return false
+        }
+        truth.state = merged
+        expectedReceiveSeq[author] = seq + 1
+        recomputeDeliveredLocal()
+        sendAck(to = ackTarget, originalSender = author, seq = seq)
+        return true
+    }
+
     private fun drainPendingInbound(senderReplica: ReplicaId, ackTarget: PeerId) {
         val buffer = pendingInbound[senderReplica] ?: return
         var next = expectedReceiveSeq[senderReplica] ?: 1L
         while (true) {
             val delta = buffer.remove(next) ?: break
-            truth.state = truth.state.piece(delta)
-            expectedReceiveSeq[senderReplica] = next + 1
-            recomputeDeliveredLocal()
-            sendAck(to = ackTarget, originalSender = senderReplica, seq = next)
+            if (!applyInTurn(senderReplica, next, delta, ackTarget)) break
             next++
         }
         if (buffer.isEmpty()) pendingInbound.remove(senderReplica)
@@ -2052,10 +2089,9 @@ public class Quilter<S : Quilted<S>>(
      */
     private fun onFullState(sender: PeerId, msg: QuiltMessage.FullState) {
         val request = outstandingRequest?.takeIf { it.peer == sender }
-        // Also when it cannot be read: it is the answer, and no other is coming.
+        // Also when it cannot be taken: it is the answer, and no other is coming.
         if (request != null) clearOutstandingRequest()
-        val state = readWholeState(sender, msg.sender, msg.needs, msg.state) ?: return
-        if (!absorbWholeState(sender, msg.sender, state, msg.upThrough)) return
+        if (!absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough)) return
         // A state we asked for gets our digest, and the sender asks for our whole state only if
         // it shows the sender lacks something (#3629); one we did not ask for, such as a first
         // contact, gets our whole state at once (#828).
@@ -2069,14 +2105,17 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * [readState] for a whole state, noting the root of one that cannot be read, so that the next
-     * digest offering the same bytes asks for nothing ([unreadableRoots]). Under [lock].
+     * Notes that a whole state from [sender], in [bytes], could not be read or merged, so that the next
+     * digest offering the same bytes asks for nothing ([unreadableRoots]).
+     *
+     * With a [QuiltMessage.Resend] open for [author], it also stops there ([stopAt]). A whole state is
+     * what answers a Resend for deltas that the author no longer has, and each later delta would ask
+     * for them, and get it, again. If the state was sent for another reason, the deltas asked for are
+     * still on their way, and the first of them lifts the stop. Under [lock].
      */
-    private fun readWholeState(sender: PeerId, senderReplica: ReplicaId, needs: Int, bytes: ByteArray): S? {
-        replicaOf[sender] = senderReplica
-        val state = readState(sender, needs, bytes)
-        if (state == null) unreadableRoots[sender] = fnv1a64(bytes) else unreadableRoots.remove(sender)
-        return state
+    private fun refuseWholeState(sender: PeerId, author: ReplicaId, bytes: ByteArray) {
+        unreadableRoots[sender] = fnv1a64(bytes)
+        if (author in pendingResendJobs) stopAt(sender, author, expectedReceiveSeq[author] ?: 1L)
     }
 
     /**
@@ -2093,18 +2132,25 @@ public class Quilter<S : Quilted<S>>(
      * even beside a [QuiltMessage.StateReply].
      */
     private fun onStateReply(sender: PeerId, msg: QuiltMessage.StateReply) {
-        val state = readWholeState(sender, msg.sender, msg.needs, msg.state) ?: return
-        if (absorbWholeState(sender, msg.sender, state, msg.upThrough)) sendDigestTo(sender, armGrant = true)
+        if (absorbWholeState(sender, msg.sender, msg.needs, msg.state, msg.upThrough)) sendDigestTo(sender, armGrant = true)
     }
 
     /**
-     * Merges a whole state from [sender], whose replica is [senderReplica], and resyncs the receive
-     * cursor to [upThrough]. Returns whether the state was strictly behind ours, for the caller to
-     * answer. Under [lock].
+     * Merges the whole state in [bytes] from [sender], whose replica is [senderReplica], and resyncs
+     * the receive cursor to [upThrough]. Returns whether the state was strictly behind ours, for the
+     * caller to answer. One that cannot be read or merged changes nothing here, and gets no answer
+     * ([refuseWholeState]). Under [lock].
      */
-    private fun absorbWholeState(sender: PeerId, senderReplica: ReplicaId, state: S, upThrough: Long): Boolean {
+    private fun absorbWholeState(sender: PeerId, senderReplica: ReplicaId, needs: Int, bytes: ByteArray, upThrough: Long): Boolean {
+        replicaOf[sender] = senderReplica
         val current = truth.state
-        val merged = current.piece(state)
+        val state = readState(sender, needs, bytes)
+        val merged = state?.let { mergedWith(sender, it) }
+        if (merged == null) {
+            refuseWholeState(sender, senderReplica, bytes)
+            return false
+        }
+        unreadableRoots.remove(sender)
         // When state == current the sender is already up to date, and nothing goes back.
         val senderBehind = merged == current && state != current
         if (merged != current) {

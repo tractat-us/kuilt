@@ -109,6 +109,21 @@ class UnmergeableStateTest {
 
     private class Result(val name: String, val case: Case, val before: Set<String>, val acked: Set<Long>, val after: Set<String>)
 
+    /** The whole state that came was not the answer to our Resend. The deltas are still on their way, and are taken. */
+    @Test
+    fun deltasThatComeAfterAWholeStateThatCannotBeMergedAreStillTaken() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Rig(this, backgroundScope) { IllegalArgumentException("cannot merge $it") }
+        rig.hears(peer, delta(2, "two")) // and asks for the first
+        rig.hears(peer, QuiltMessage.FullState(ReplicaId(peer.value), state(3L to BAD), upThrough = 3L))
+        rig.hears(peer, delta(1, "one"))
+        rig.hears(peer, delta(2, "two"))
+
+        assertAll(
+            { assertEquals(setOf("one", "two"), rig.notes) },
+            { assertEquals(setOf(1L, 2L), rig.acked) },
+        )
+    }
+
     /** An [Error] is no fault of the peer's state, and a cancellation is an order to stop. Neither is hidden. */
     @Test
     fun anErrorOrACancellationWhileMergingIsNotHidden() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
