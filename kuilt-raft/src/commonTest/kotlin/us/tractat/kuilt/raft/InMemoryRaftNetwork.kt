@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -43,6 +44,7 @@ class InMemoryRaftNetwork(
     private val _peers = MutableStateFlow<Set<NodeId>>(emptySet())
     private val dropped = mutableSetOf<Pair<NodeId, NodeId>>()
     private val latencies = mutableMapOf<Pair<NodeId, NodeId>, Duration>()
+    private val stopped = mutableMapOf<Pair<NodeId, NodeId>, CompletableDeferred<Unit>>()
     private val nodeBudgets = mutableMapOf<NodeId, Int>()
 
     /**
@@ -114,6 +116,7 @@ class InMemoryRaftNetwork(
                     overBudget += OverBudget(id, peer, message.size, limit)
                     return
                 }
+                stopped[id to peer]?.await()
                 if ((id to peer) in dropped) return
                 val latency = latencies[id to peer]
                 if (latency == null) {
@@ -148,6 +151,19 @@ class InMemoryRaftNetwork(
     fun setLinkLatency(from: NodeId, to: NodeId, latency: Duration) {
         checkNotNull(deliveryScope) { "setLinkLatency requires a deliveryScope" }
         latencies[from to to] = latency
+    }
+
+    /**
+     * [to] stops reading what [from] sends: each such `sendTo` waits, as it does on a link whose far end has stopped,
+     * until [resume]. A dropped link is the other case, where the send returns at once.
+     */
+    fun stopReading(from: NodeId, to: NodeId) {
+        stopped[from to to] = CompletableDeferred()
+    }
+
+    /** End [stopReading]. What waited goes on its way. */
+    fun resume(from: NodeId, to: NodeId) {
+        stopped.remove(from to to)?.complete(Unit)
     }
 
     /** Inject [bytes] from [from] directly into [to]'s channel, bypassing all partition/drop rules. */

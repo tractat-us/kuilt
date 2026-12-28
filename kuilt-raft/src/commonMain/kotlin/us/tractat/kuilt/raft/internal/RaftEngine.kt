@@ -297,6 +297,8 @@ internal class RaftEngine(
 
     private val cmd = Channel<EngineCommand>(Channel.UNLIMITED)
 
+    private val outboxes = PeerOutboxes(transport, scope) { cmd.trySend(EngineCommand.SendFailed(it)) }
+
     private val _role = MutableStateFlow<RaftRole>(RaftRole.Follower)
     override val role: StateFlow<RaftRole> = _role.asStateFlow()
 
@@ -1084,6 +1086,7 @@ internal class RaftEngine(
                         is EngineCommand.TransferTimeout  -> onTransferTimeout(c.epoch)
                         is EngineCommand.ReapCancelledForwards -> forwarder.reapCancelled()
                         is EngineCommand.InspectPeerState -> c.response.complete(peerStateKeys())
+                        is EngineCommand.SendFailed       -> throw c.cause
                         is EngineCommand.Close            -> { cmd.close(); break }
                     }
                     if (!closing) flushWaitingForLeader()
@@ -1137,6 +1140,7 @@ internal class RaftEngine(
                         is EngineCommand.QuorumCheck,
                         is EngineCommand.CancelTransfer,
                         is EngineCommand.TransferTimeout,
+                        is EngineCommand.SendFailed,
                         is EngineCommand.ReapCancelledForwards -> Unit
                     }
                 }
@@ -4319,6 +4323,7 @@ internal class RaftEngine(
      */
     private suspend fun onTransferTimeout(epoch: Long) {
         val target = transfer.onTimeout(epoch) ?: return   // already resolved or superseded — ignore stale timer
+        outboxes.withdrawTimeoutNow(target)
         debug { "onTransferTimeout: transfer to ${target.value} timed out — resuming normal operation" }
         emitTrace(RaftTraceEvent.LeadershipTransferAbandoned(
             nextClock(), transport.selfId, target, LeadershipTransferAbandonReason.Timeout,
@@ -4330,6 +4335,7 @@ internal class RaftEngine(
      */
     private suspend fun onCancelTransfer() {
         val target = transfer.onCancel() ?: return   // nothing in flight — no-op
+        outboxes.withdrawTimeoutNow(target)
         debug { "onCancelTransfer: transfer to ${target.value} cancelled" }
         emitTrace(RaftTraceEvent.LeadershipTransferAbandoned(
             nextClock(), transport.selfId, target, LeadershipTransferAbandonReason.Cancelled,
@@ -4506,8 +4512,7 @@ internal class RaftEngine(
                     else -> ForwardOutcome.Failed
                 }
             }
-            // Best-effort reply; transport may be tearing down on close.
-            runCatchingCancellable { send(from, RaftMessage.ForwardResponse(m.clientRequestId, outcome)) }
+            send(from, RaftMessage.ForwardResponse(m.clientRequestId, outcome))
         }
     }
 
@@ -4910,8 +4915,8 @@ internal class RaftEngine(
         is RaftMessage.ForwardResponse         -> onForwardResponse(from, m)
     }
 
-    private suspend fun send(peer: NodeId, m: RaftMessage) =
-        transport.sendTo(peer, raftCbor.encodeToByteArray(m))
+    /** Never waits for [peer]: see [PeerOutboxes]. */
+    private fun send(peer: NodeId, m: RaftMessage) = outboxes.send(peer, m)
 
     override suspend fun transferLeadership(target: NodeId) {
         val d = CompletableDeferred<Unit>()

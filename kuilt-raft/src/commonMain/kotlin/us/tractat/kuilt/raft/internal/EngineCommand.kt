@@ -92,6 +92,12 @@ internal sealed interface EngineCommand {
     data object ReapCancelledForwards : EngineCommand
 
     /**
+     * The transport threw [cause] from a send, which its contract does not allow. The actor throws it again, so that
+     * it ends the node: sends run beside the actor (see [PeerOutboxes]), and one that failed there would end nothing.
+     */
+    data class SendFailed(val cause: Throwable) : EngineCommand
+
+    /**
      * Read which peers the leader-side per-peer state is keyed by (#3124). Answered on the actor, so
      * the read is consistent with one point in the dispatch loop rather than racing it. Test-only in
      * practice; it changes nothing.

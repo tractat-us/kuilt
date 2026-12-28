@@ -493,6 +493,8 @@ public interface RaftNode {
      *
      * If no transfer is in flight, this is a no-op. The suspended [transferLeadership] call
      * will throw [LeadershipTransferException] with reason "cancelled".
+     *
+     * The target may still take over, if the message that tells it to is already on its way.
      */
     public fun cancelTransfer(): Unit = Unit
 
@@ -504,7 +506,7 @@ public interface RaftNode {
      *
      * Idempotent. This is **not** the same as cancelling the owning [CoroutineScope]: coroutines whose
      * lifecycle is tied directly to the scope — notably the transport-message and snapshot collectors
-     * launched at construction — end only when that scope is cancelled. For a full teardown that also
+     * launched at construction, and messages that a slow peer has not taken yet — end only when that scope is cancelled. For a full teardown that also
      * releases those, cancel the owning [CoroutineScope] (which additionally runs the same request-failing
      * cleanup). Call [close] when you want to retire the node but keep its scope alive.
      */
