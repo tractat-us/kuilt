@@ -15,6 +15,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
@@ -86,6 +87,10 @@ class WarpSpanExporterLostSpansTest {
 
     private suspend fun authorIn(store: DurableStore): ReplicaId =
         cbor.decodeFromByteArray(StoredAuthor.serializer(), requireNotNull(store.read(authorKey)) { "no author stored" }).author
+
+    /** Whether [author] added to [set]: its next add there is then not its first. The set shows no ids itself. */
+    private fun hasAddOf(author: ReplicaId, set: ORSet<SpanRecord>): Boolean =
+        set.add(author, span(-1)).delta != ORSet.empty<SpanRecord>().add(author, span(-1)).delta
 
     /** Who stamped the spans [ids] of [set]. */
     private fun stampedBy(set: ORSet<SpanRecord>, ids: IntRange): Set<ReplicaId?> =
@@ -167,6 +172,8 @@ class WarpSpanExporterLostSpansTest {
         val shown = namesIn(server(first, second))
         assertAll(
             { assertEquals(author(device, 1), stored) },
+            { assertTrue(hasAddOf(author(device, 1), second), "the rig: no add of the first run was found") },
+            { assertFalse(hasAddOf(author(device, 2), second), "the second run added under an id that is not stored") },
             { assertEquals(setOf<ReplicaId?>(clockAuthor(device, 1)), stampedBy(second, 1..40)) },
             { assertEquals(names(1..40), shown) },
             { assertEquals(emptySet(), repeatedStamps(second)) },
