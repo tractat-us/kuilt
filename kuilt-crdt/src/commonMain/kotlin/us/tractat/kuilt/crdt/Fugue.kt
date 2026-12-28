@@ -418,17 +418,27 @@ public class Fugue<V> private constructor(
      * - Right children present → LEFT child of the leftmost descendant of the
      *   first right child, which **is** the traversal successor
      *   [FugueNode.next] of [leftOrigin] (the first node emitted after it).
+     * - [leftOrigin] is HEAD and has left children ([hasLeftChildrenOfHead]) → LEFT child of [FugueNode.next]
+     *   too: the first node of the whole list.
      */
     private fun buildInsertOpIncremental(id: FugueId, value: V, leftOrigin: FugueNode): FugueOp.Insert<V> =
-        if (leftOrigin.rightChildren.isEmpty()) {
+        if (leftOrigin.rightChildren.isEmpty() && !hasLeftChildrenOfHead(leftOrigin)) {
             val rightOriginId = if (leftOrigin.next == null) null else nextNonDescendantId(leftOrigin)
             FugueOp.Insert(id = id, value = value, parent = leftOrigin.id, side = FugueSide.Right, rightOrigin = rightOriginId)
         } else {
             val parent = checkNotNull(leftOrigin.next) {
-                "Fugue incremental insert: ${leftOrigin.id} has right children but no traversal successor"
+                "Fugue incremental insert: ${leftOrigin.id} has children to insert before but no traversal successor"
             }
             FugueOp.Insert(id = id, value = value, parent = parent.id, side = FugueSide.Left, rightOrigin = null)
         }
+
+    /**
+     * Whether [leftOrigin] is HEAD, with left children. HEAD is the one left origin they come after: any other
+     * node is read between its left children and its right ones. [insertAt] gives HEAD none, but compaction does when it moves
+     * up a left child of an element it removed, and a new right child of HEAD would be read after them (#4742).
+     */
+    private fun hasLeftChildrenOfHead(leftOrigin: FugueNode): Boolean =
+        leftOrigin.id == FugueId.HEAD && leftOrigin.leftChildren.isNotEmpty()
 
     private fun nextSeqFor(replica: ReplicaId): Long =
         (maxSeqByReplica[replica] ?: 0L).nextTick { "Fugue seq for $replica" }
@@ -649,9 +659,9 @@ public class Fugue<V> private constructor(
     // ── Test-only differential oracle (#1211) ─────────────────────────────────
 
     /**
-     * Test-only oracle preserving the pre-#1211 rebuild-per-insert [insertAt] op
-     * derivation verbatim: build the whole tree, materialise the visible
-     * sequence from it, and derive the op via [buildInsertOp]. `internal` purely
+     * Test-only oracle: the rebuild-per-insert [insertAt] op derivation from before
+     * #1211, with the case #4742 added. It builds the whole tree, materialises the visible
+     * sequence from it, and derives the op via [buildInsertOp]. `internal` purely
      * so a differential test can assert the incremental fast path mints
      * bit-identical ops. Does not mutate or consume the incremental state.
      */
@@ -684,6 +694,8 @@ public class Fugue<V> private constructor(
      *   `leftOrigin` in the full (tombstone-inclusive) traversal.
      * - If `leftOrigin` HAS right children: the new node is a LEFT child of
      *   the leftmost descendant of `leftOrigin`'s first right child.
+     * - If `leftOrigin` is HEAD and has left children, they come first: the new node is a LEFT
+     *   child of HEAD's leftmost descendant.
      */
     private fun buildInsertOp(
         id: FugueId,
@@ -694,7 +706,9 @@ public class Fugue<V> private constructor(
     ): FugueOp.Insert<V> {
         val leftOriginId = if (index == 0) FugueId.HEAD else visible[index - 1]
         val leftOriginNode = tree.getValue(leftOriginId)
-        return if (leftOriginNode.rightChildren.isEmpty()) {
+        return if (hasLeftChildrenOfHead(leftOriginNode)) {
+            FugueOp.Insert(id = id, value = value, parent = leftmostDescendant(leftOriginNode).id, side = FugueSide.Left, rightOrigin = null)
+        } else if (leftOriginNode.rightChildren.isEmpty()) {
             val rightOriginId = nextNonDescendantId(leftOriginNode)
             FugueOp.Insert(id = id, value = value, parent = leftOriginId, side = FugueSide.Right, rightOrigin = rightOriginId)
         } else {
@@ -1005,9 +1019,9 @@ public class Fugue<V> private constructor(
                 // The next sibling's subtree immediately follows.
                 return leftmostDescendant(siblings[idx + 1]).id
             }
-            // If we just finished the left children, the parent itself is next.
+            // If we just finished the left children, the parent itself is next. HEAD is no element, so it is the end.
             if (current.side == FugueSide.Left && parentNode.rightChildren.isEmpty()) {
-                return parentNode.id
+                return parentNode.id.takeUnless { it == FugueId.HEAD }
             }
             if (current.side == FugueSide.Left) {
                 return leftmostDescendant(parentNode.rightChildren.first()).id
