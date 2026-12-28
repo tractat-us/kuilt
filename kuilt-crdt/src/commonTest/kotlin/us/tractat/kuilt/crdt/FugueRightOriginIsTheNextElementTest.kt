@@ -26,7 +26,7 @@ class FugueRightOriginIsTheNextElementTest {
     }
 
     @Test
-    fun `the right origin is the next element, in any list`() {
+    fun `the right origin is the next element in any list`() {
         val replicas = listOf(a, ReplicaId("B"), ReplicaId("C"))
         var checked = 0
         var removedNext = 0
