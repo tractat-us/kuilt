@@ -226,6 +226,10 @@ internal object KeyAdmission {
      * joiner asks to be admitted as, `null` when it joins as its device) and the host persona the
      * challenge named.
      *
+     * It also repeats the version range the host heard, and the joiner answers only one that repeats its
+     * own ([ProtocolVersion.SUPPORTED], what every Hello of this build states): a range written over on the
+     * path gets nobody in (#4572). The host's own range is signed beside it, so the joiner knows both.
+     *
      * A challenge of an earlier version, which signs no version range or no target, does not decode, so it
      * is never answered (personas Task 10.1, #4572).
      *
@@ -255,6 +259,9 @@ internal object KeyAdmission {
         if (challenge.joinerPeerId != selfId.value) return ChallengeAnswer.Ignored("it names another joiner")
         if (challenge.targetRoom != helloTarget) {
             return ChallengeAnswer.Ignored("it is signed for another room than this joiner's Hello named")
+        }
+        if (challenge.joinerVersions != ProtocolVersion.SUPPORTED) {
+            return ChallengeAnswer.Ignored("it repeats versions ${challenge.joinerVersions}, and this joiner's Hello stated ${ProtocolVersion.SUPPORTED}")
         }
         if (!challenge.isSignedByHost(scheme)) return ChallengeAnswer.Ignored("it is not signed by the key it names")
         val proof = AdmissionProof.signV2(

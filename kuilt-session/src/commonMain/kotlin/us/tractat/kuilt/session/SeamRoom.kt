@@ -1340,7 +1340,7 @@ internal class SeamRoom(
      *
      * Null (the default) is permissive on both sides: a host without a declared room
      * key can't gate; a joiner without one names no target and is admitted anywhere. A host
-     * without one also signs no target into its version-2 challenge, so a joiner that named
+     * without one also signs no target into its challenge, so a joiner that named
      * one refuses it rather than take an unchecked echo for the room it asked for (F4, #4086).
      */
     private val roomKey: String? = null,
@@ -4891,7 +4891,7 @@ internal class SeamRoom(
             KeyAdmission.answerChallenge(
                 statement = msg.statement,
                 latestNonce = nonce,
-                // What every Hello this room sends names ([newHello]): the echo a version-2 challenge must carry (F4).
+                // What every Hello this room sends names ([newHello]): the echo a challenge must carry (F4).
                 helloTarget = roomKey,
                 selfId = selfId,
                 sender = sender,
