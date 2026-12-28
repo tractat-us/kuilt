@@ -142,58 +142,63 @@ class QuiltMessageGoldenVectorTest {
         )
     }
 
-    /** `9f`, then the tag as a CBOR text string of under 24 bytes. */
-    private fun ByteArray.leadingTag(): String = decodeToString(2, 2 + (this[1] - 0x60))
+    internal companion object {
+        /** One committed frame of every kind, each field of it written, by the name of its kind. */
+        fun everyFrame(): Map<String, ByteArray> =
+            listOf(DELTA, ACK, FULL_STATE, STATE_REPLY, VECTOR_DIGEST, FULL_STATE_REQUEST, RESEND, DELIVERED)
+                .map { it.hexToByteArray() }.associateBy { it.leadingTag() }
 
-    private companion object {
-        const val DELTA =
+        /** `9f`, then the tag as a CBOR text string of under 24 bytes. */
+        private fun ByteArray.leadingTag(): String = decodeToString(2, 2 + (this[1] - 0x60))
+
+        private const val DELTA =
             "9f6564656c7461bf6673656e64657266706565722d6163736571076564656c7461581dbf66636f756e7473bf66706565" +
                 "722d610366706565722d621903e8ffff656e6565647302ffff"
-        const val FULL_STATE =
+        private const val FULL_STATE =
             "9f6966756c6c5374617465bf6673656e64657266706565722d61657374617465581dbf66636f756e7473bf6670656572" +
                 "2d610366706565722d621903e8ffff6975705468726f75676807656e6565647302ffff"
-        const val STATE_REPLY =
+        private const val STATE_REPLY =
             "9f6a73746174655265706c79bf6673656e64657266706565722d61657374617465581dbf66636f756e7473bf66706565" +
                 "722d610366706565722d621903e8ffff6975705468726f75676807656e6565647302ffff"
-        const val PLAIN_DELTA =
+        private const val PLAIN_DELTA =
             "9f6564656c7461bf6673656e64657266706565722d6163736571076564656c7461581dbf66636f756e7473bf66706565" +
                 "722d610366706565722d621903e8ffffffff"
-        const val PLAIN_FULL_STATE =
+        private const val PLAIN_FULL_STATE =
             "9f6966756c6c5374617465bf6673656e64657266706565722d61657374617465581dbf66636f756e7473bf6670656572" +
                 "2d610366706565722d621903e8ffff6975705468726f75676807ffff"
-        const val PLAIN_STATE_REPLY =
+        private const val PLAIN_STATE_REPLY =
             "9f6a73746174655265706c79bf6673656e64657266706565722d61657374617465581dbf66636f756e7473bf66706565" +
                 "722d610366706565722d621903e8ffff6975705468726f75676807ffff"
-        const val SHORT_FULL_STATE =
+        private const val SHORT_FULL_STATE =
             "9f6966756c6c5374617465bf6673656e64657266706565722d61657374617465581dbf66636f756e7473bf6670656572" +
                 "2d610366706565722d621903e8ffffffff"
-        const val OLD_DELTA =
+        private const val OLD_DELTA =
             "9f6564656c7461bf6673656e64657266706565722d6163736571076564656c7461bf66636f756e7473bf66706565722d" +
                 "610366706565722d621903e8ffffffff"
-        const val ACK =
+        private const val ACK =
             "9f6361636bbf6561636b657266706565722d616673656e64657266706565722d626373657119012cffff"
-        const val OLD_FULL_STATE =
+        private const val OLD_FULL_STATE =
             "9f6966756c6c5374617465bf6673656e64657266706565722d61657374617465bf66636f756e7473bf66706565722d61" +
                 "0366706565722d621903e8ffff6975705468726f75676807ffff"
-        const val OLD_STATE_REPLY =
+        private const val OLD_STATE_REPLY =
             "9f6a73746174655265706c79bf6673656e64657266706565722d61657374617465bf66636f756e7473bf66706565722d" +
                 "610366706565722d621903e8ffff6975705468726f75676807ffff"
-        const val OLD_ROOT_DIGEST =
+        private const val OLD_ROOT_DIGEST =
             "9f6a726f6f74446967657374bf6673656e64657266706565722d6164726f6f743b0123456789abcdee6975705468726f" +
                 "75676809ffff"
-        const val VECTOR_DIGEST =
+        private const val VECTOR_DIGEST =
             "9f6c766563746f72446967657374bf6673656e64657266706565722d6164726f6f741b0123456789abcdef647365656e" +
                 "bf67656e7472696573bf66706565722d610466706565722d6218c8ffffffff"
-        const val FULL_STATE_REQUEST =
+        private const val FULL_STATE_REQUEST =
             "9f7066756c6c537461746552657175657374bf6972657175657374657266706565722d616673656e6465726670656572" +
                 "2d62ffff"
-        const val RESEND =
+        private const val RESEND =
             "9f66726573656e64bf6972657175657374657266706565722d616673656e64657266706565722d626766726f6d536571" +
                 "0365746f53657105ffff"
-        const val DELIVERED =
+        private const val DELIVERED =
             "9f6964656c697665726564bf6673656e64657266706565722d6166766563746f72bf67656e7472696573bf6670656572" +
                 "2d610466706565722d6218c8ffffffff"
-        const val TRANSFER_REQUEST =
+        private const val TRANSFER_REQUEST =
             "9f6f7472616e7366657252657175657374bf6972657175657374657266706565722d6166616d6f756e741819ffff"
     }
 }
