@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PumpFailure
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -153,8 +154,8 @@ public class GossipView(
      * Starts the view manager on [scope]. Launches the command processor (sole
      * mutator of view state) and the roster watcher (jittered recompute trigger).
      * The view stays empty until the first jittered recompute completes.
-     * A roster change that fails before it is queued, such as a throw from [random], is logged and
-     * lost. The watcher goes on, and the next change brings the whole roster.
+     * If drawing the jitter fails, such as a throw from [random], the failure is logged, the roster
+     * is applied without the delay, and the watcher goes on.
      * When the command processor terminates, it empties the active and spare
      * views after its last reconciliation, so no in-flight update can restore them.
      */
@@ -170,7 +171,16 @@ public class GossipView(
         roster.pumpLatestIn(
             scope,
             onFailure = { half, cause ->
-                logger.error(cause) { "gossip view: ${selfId.value} could not take a roster change ($half)" }
+                when (half) {
+                    PumpFailure.ITEM -> {
+                        logger.error(cause) { "gossip view: ${selfId.value} could not draw a jitter → applying the roster now" }
+                        // The delay only spreads recomputes out. Dropping the change instead would leave a
+                        // room that then stays stable without it for good: a StateFlow never repeats a value.
+                        commands.trySend(Command.RosterChanged(roster.value))
+                    }
+                    PumpFailure.UPSTREAM ->
+                        logger.error(cause) { "gossip view: ${selfId.value} lost its roster → neighbours no longer follow it" }
+                }
                 PumpVerdict.CONTINUE
             },
             name = "gossip-view-roster[${selfId.value}]",

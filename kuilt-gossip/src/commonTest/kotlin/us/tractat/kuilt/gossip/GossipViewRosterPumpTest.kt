@@ -17,7 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.time.Instant
 
 /**
- * A roster change whose jitter draw fails costs that change alone (#1803). The next one is still taken.
+ * A roster change whose jitter draw fails is applied without the delay, and the next one is still taken (#1803).
  *
  * The draw is the one step there that runs code the view does not own: the caller's [Random].
  */
@@ -28,7 +28,7 @@ class GossipViewRosterPumpTest {
     private val b = PeerId("b")
 
     @Test
-    fun aThrowFromOneDrawLeavesTheNextRosterChangeTaken() = runTest {
+    fun aThrowFromOneDrawLosesNeitherThatRosterChangeNorTheNext() = runTest {
         val random = FailingOnce()
         val roster = MutableStateFlow(setOf(self, a))
         val view =
@@ -43,7 +43,7 @@ class GossipViewRosterPumpTest {
         view.start(backgroundScope)
         settle()
         assertEquals(1, random.failures, "the first draw must have failed")
-        assertEquals(emptySet(), view.active.value, "the change whose draw failed is not applied")
+        assertEquals(setOf(a), view.active.value, "the change whose draw failed was lost")
 
         roster.value = setOf(self, a, b)
         settle()
