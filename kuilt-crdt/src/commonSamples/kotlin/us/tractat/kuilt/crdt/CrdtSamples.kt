@@ -741,7 +741,7 @@ internal fun sampleMovableTree() {
 
 // ── HyperLogLog ───────────────────────────────────────────────────────────────
 
-/** Count distinct items with a fixed memory footprint (≈16 KB at p=14). */
+/** Count distinct items with a fixed memory footprint (≈12 KB at p=14). */
 @Suppress("unused")
 internal fun sampleHyperLogLog() {
     var hll = HyperLogLog.empty(precision = 14)
