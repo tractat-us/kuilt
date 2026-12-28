@@ -1,0 +1,138 @@
+@file:OptIn(
+    kotlinx.coroutines.ExperimentalCoroutinesApi::class,
+    kotlinx.serialization.ExperimentalSerializationApi::class,
+)
+
+package us.tractat.kuilt.raft
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.serialization.decodeFromByteArray
+import us.tractat.kuilt.raft.internal.ForwardOutcome
+import us.tractat.kuilt.raft.internal.PeerOutboxes
+import us.tractat.kuilt.raft.internal.RaftMessage
+import us.tractat.kuilt.raft.internal.raftCbor
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertSame
+
+/** What waits for a peer that does not read, and in which order it goes once the peer reads again. */
+class PeerOutboxesTest {
+
+    @Test
+    fun aMessageForAPeerThatReadsIsWithTheTransportAtOnce() = raftRunTest {
+        val rig = Rig(this)
+        rig.outboxes.send(BOB, heartbeat(1))
+        assertEquals(listOf<RaftMessage>(heartbeat(1)), rig.sentTo(BOB))
+    }
+
+    @Test
+    fun aStoppedPeerHoldsUpOnlyItself() = raftRunTest {
+        val rig = Rig(this)
+        rig.stop(ALICE)
+        rig.outboxes.send(ALICE, heartbeat(1))
+        rig.outboxes.send(BOB, heartbeat(1))
+        rig.outboxes.send(BOB, heartbeat(2))
+        assertEquals(listOf<RaftMessage>(heartbeat(1), heartbeat(2)), rig.sentTo(BOB))
+    }
+
+    @Test
+    fun onlyTheNewestOfAKindWaitsAndTakesThePlaceOfTheOneBefore() = raftRunTest {
+        val rig = Rig(this)
+        val go = rig.stop(ALICE)
+        rig.outboxes.send(ALICE, heartbeat(1))
+        rig.outboxes.send(ALICE, heartbeat(2))
+        rig.outboxes.send(ALICE, vote)
+        rig.outboxes.send(ALICE, heartbeat(3))
+        go.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(heartbeat(1), heartbeat(3), vote), rig.sentTo(ALICE))
+    }
+
+    /** Each has a caller waiting for it, and nobody sends it again. */
+    @Test
+    fun everyForwardedProposalAndEveryAnswerWaits() = raftRunTest {
+        val rig = Rig(this)
+        val go = rig.stop(ALICE)
+        rig.outboxes.send(ALICE, heartbeat(1))
+        val forwards = (1L..3L).map { RaftMessage.Forward(it, byteArrayOf(it.toByte())) }
+        val answers = (1L..3L).map { RaftMessage.ForwardResponse(it, ForwardOutcome.NotLeader) }
+        (forwards + answers).forEach { rig.outboxes.send(ALICE, it) }
+        go.complete(Unit)
+        runCurrent()
+        assertAll(
+            {
+                assertEquals(
+                    listOf(1L, 2L, 3L),
+                    rig.sentTo(ALICE).filterIsInstance<RaftMessage.Forward>().map { it.clientRequestId },
+                )
+            },
+            {
+                assertEquals(
+                    listOf(1L, 2L, 3L),
+                    rig.sentTo(ALICE).filterIsInstance<RaftMessage.ForwardResponse>().map { it.clientRequestId },
+                )
+            },
+        )
+    }
+
+    /** The engine passes a view of its own log, and goes on writing to that log. */
+    @Test
+    fun aWaitingMessageKeepsTheEntriesItWasGiven() = raftRunTest {
+        val rig = Rig(this)
+        val go = rig.stop(ALICE)
+        val log = (1L..3L).mapTo(mutableListOf()) { LogEntry(it, 1L, byteArrayOf(it.toByte())) }
+        rig.outboxes.send(ALICE, heartbeat(1))
+        rig.outboxes.send(ALICE, heartbeat(2).copy(entries = log.subList(1, 3)))
+        log.clear()
+        go.complete(Unit)
+        runCurrent()
+        val last = rig.sentTo(ALICE).last() as RaftMessage.AppendEntries
+        assertEquals(listOf(2L, 3L), last.entries.map { it.index })
+    }
+
+    @Test
+    fun whatTheTransportThrowsIsReported() = raftRunTest {
+        val broken = IllegalStateException("broken")
+        val failures = mutableListOf<Throwable>()
+        val transport = object : RaftTransport by InMemoryRaftNetwork().transport(NodeId("self")) {
+            override suspend fun sendTo(peer: NodeId, message: ByteArray): Unit = throw broken
+        }
+        PeerOutboxes(transport, backgroundScope) { failures += it }.send(ALICE, heartbeat(1))
+        assertSame(broken, failures.single())
+    }
+
+    private class Rig(test: TestScope) {
+        val sent = mutableListOf<Pair<NodeId, RaftMessage>>()
+        private val stopped = mutableMapOf<NodeId, CompletableDeferred<Unit>>()
+        private val transport = object : RaftTransport by InMemoryRaftNetwork().transport(NodeId("self")) {
+            override suspend fun sendTo(peer: NodeId, message: ByteArray) {
+                stopped[peer]?.await()
+                sent += peer to raftCbor.decodeFromByteArray<RaftMessage>(message)
+            }
+        }
+        val outboxes = PeerOutboxes(transport, test.backgroundScope) { throw it }
+
+        fun stop(peer: NodeId) = CompletableDeferred<Unit>().also { stopped[peer] = it }
+
+        fun sentTo(peer: NodeId): List<RaftMessage> = sent.filter { it.first == peer }.map { it.second }
+    }
+
+    private companion object {
+        val ALICE = NodeId("alice")
+        val BOB = NodeId("bob")
+
+        fun heartbeat(round: Long) = RaftMessage.AppendEntries(
+            term = 1L,
+            prevLogIndex = 0L,
+            prevLogTerm = 0L,
+            entries = emptyList(),
+            leaderCommit = 0L,
+            round = round,
+        )
+
+        val vote = RaftMessage.RequestVoteResponse(term = 1L, voteGranted = true)
+    }
+}

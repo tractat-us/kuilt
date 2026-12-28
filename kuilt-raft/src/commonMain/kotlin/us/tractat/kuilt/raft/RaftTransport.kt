@@ -47,6 +47,11 @@ public interface RaftTransport {
      * Fire-and-forget: the engine does not await acknowledgement at the
      * transport layer (Raft's own AppendEntries/RequestVote RPCs carry
      * success/failure in-band). May silently drop if [peer] is unreachable.
+     *
+     * May wait, for example until a slow link has room. The engine sends one message
+     * at a time to each peer, and to different peers at the same time, so a peer
+     * that keeps this waiting holds up no other. An implementation must allow
+     * calls for different peers to overlap.
      */
     public suspend fun sendTo(peer: NodeId, message: ByteArray)
 
