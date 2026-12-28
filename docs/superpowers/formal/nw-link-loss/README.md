@@ -100,6 +100,11 @@ Each breaks one rule of the design, and has to fail.
 | `peerDeadNonceOne` | The drop count chooses the link. Here only the nonce does. | `Rejoin`, `NoDeadKept` |
 | `peerDeadFirstOne` | Every link waits for its `Open`. Here a first link does not. | `Rejoin` |
 
+**Two rigs show less than they seem to.** `peerCutAtSwapTwo` and `peerCloseNowTwo` fail because they end a link as if nothing could be lost by it, when
+something can. The same cut is allowed at any moment if it is called `window`, and with that name both rows hold (tried in the review of #4757). So
+they show that the quiet cut and the close need their conditions. They do not show that the design loses fewer frames than a mesh today. That takes
+time, and so tests on virtual time.
+
 **`peerCloseNowTwo` decides how to read one sentence.** The design gives a replaced link its own clock while something on it is
 unreported, and says nothing of a goodbye that is already in. The variants take that to mean that the link stays. If it is closed on the
 two goodbyes alone, and the close drops what is on its way, as it can on Apple's binding, a whole frame is lost.
@@ -471,7 +476,7 @@ not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `J
 the `peer…` rows there are 330. They took 36 minutes with `JOBS=6`, on a machine busy with other work.
 
 The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
-reach the same number of states as before them. After the three of #4572, the 40 rows that hold in ten older variants do too.
+reach the same number of states as before them. After the first three of the four of #4572, the 40 rows that hold in ten older variants do too.
 
 ## The scene
 

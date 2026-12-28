@@ -289,13 +289,14 @@ The new rule is nw's, told by `PACED`'s reports:
 3. After 30 s in all it is cut.
 
 **Both goodbyes do not end the wait.** Such a link stays until what we wrote on it is reported, within the same 10 s and 30 s. A mesh closes it at
-once today, and a transport whose close drops what is on its way then loses whole frames (`peerCloseNowTwo` in the model).
+once today, and a transport whose close drops what is on its way then loses whole frames.
 
 A cut can lose up to one window, 256 KiB, of frames that were handed over and never reported. They are not sent again, since
 some may have arrived.
 
-**When the peer itself is let go in the middle of a frame,** the link finishes that frame, as `PacedConnection` does today. It may still
-arrive, so it is not sent again when the peer comes back.
+**When the peer itself is let go in the middle of a frame,** what happens to the frame depends on its link. The live link has just ended, and
+the rest of the frame goes with it. A replaced link that is still there finishes the frame, as `PacedConnection` does today, and it may still
+arrive. In neither case is it sent again when the peer comes back.
 
 **What part 1 costs.** A broadcast frame can now be lost while it is queued, where a TCP or WebSocket mesh had already given it to the
 transport. `broadcast` never reported a lost frame, so no exception goes away. A server may hold up to 4 MiB for each client: for 10 s if it has
@@ -376,12 +377,13 @@ The meshes do this today. Nothing is draining, so the new link's frames wait for
 buffer. `NwSeam` does not, since one loop reads all its links in the order the bytes came. Part 3 gives each link a buffer of
 its own, and so would bring it to nw. [The model](../superpowers/formal/nw-link-loss/README.md#one-queue-for-each-peer-4572-2026-12-28) found it (`peerLeftLiveTwo`).
 
-**The rule.** An older link is finished only when the app has the last frame that had arrived on it. Until then, newer links' frames from that peer
+**The rule.** An older link is finished only when the last frame that had arrived on it is in the app's inbox. Until then, newer links' frames from that peer
 wait in the hold. It does not matter how the link ended, or whether the peer left `peers` meanwhile. Only the receiver has to know, so
 no wire changes. The rule also ends a second order, which was known: what had arrived on a replaced link that was then cut.
 
-**What the hold does.** It keeps 256 frames for each peer. The far end sees a held frame as not yet read, and cuts a link that shows no progress for
-10 s. So how the hold empties and what it does when full decide whether a healthy link lives.
+**What the hold does.** It keeps 256 frames for each peer, and a frame counts as read once the hold has it. When the hold is full, the next frame waits in the
+link's own room and does not count. The far end then sees no progress, and cuts the link after 10 s. So how the hold empties and what
+it does when full decide whether a healthy link lives.
 
 - **It empties one frame at a time.** What arrives meanwhile goes behind. No lock of the whole seam is held while a frame waits for the app.
 - **Full, it still takes one more frame now and then:** every third of this seam's own `stallBound`, about 3 s. The far end then
@@ -400,10 +402,11 @@ frames, and the frame that was in hand.
 | The app takes | The tail lasts | The hold grows to |
 |---|---|---|
 | 20 frames a second, all from this tail | 3.4 minutes | about 317 |
-| one frame each 3.4 s, which is the worst case | 3.8 hours | about 4,300 |
+| one frame each 3.4 s, all from this tail | 3.8 hours | about 4,300 |
+| one frame each 3.4 s, and seven other members are as busy | 30 hours | about 32,500 |
 
-With several such tails at once, each waits longer for its turn, and the second figure grows with their number. The hold counts frames and not
-bytes, as before. If the newer link ends as well, what it left is one more tail.
+**So there is no fixed limit,** in frames or in bytes. The hold grows by one frame each third of `stallBound` at most, for as long as the tail lasts. A tail lasts
+longer with a slower app, and with every other link that takes its turn. If the newer link ends as well, what it left is one more tail.
 
 **The limit.** The far end cuts by its own `stallBound`. If that is much shorter than ours, 3 s say, it can still cut a healthy link while the hold is
 full.
