@@ -210,6 +210,11 @@ internal fun snapshotSliceBytes(wireCap: Int, reserve: Int): Int {
  */
 internal const val WEDGE_SUSPECTED_RUN: Int = 64
 
+/**
+ * The most bytes of entries one [RaftMessage.AppendEntries] carries (#4833). One entry larger than that goes alone.
+ */
+internal const val BATCH_CEILING: Int = 16 * 1024
+
 internal class RaftEngine(
     private val bootstrapConfig: ClusterConfig,
     private val transport: RaftTransport,
@@ -218,6 +223,7 @@ internal class RaftEngine(
     private val scope: CoroutineScope,
     private val onMetric: ((RaftMetric) -> Unit)?,
     identity: ClientIdentity = ClientIdentity.Auto,
+    private val batchCeiling: Int = BATCH_CEILING,
 ) : RaftNode {
 
     // ── Bootstrap shape (#2676) ───────────────────────────────────────────────
@@ -2174,7 +2180,7 @@ internal class RaftEngine(
         val noOp = LogEntry(noOpIndex, state.currentTerm, byteArrayOf(), isNoOp = true)
         state.log += noOp
         storage.appendEntries(listOf(noOp))
-        otherMembers.forEach { sendAppendEntries(it) }
+        otherMembers.forEach { sendEntries(it) }
         // Single-voter: no peers will ACK — check for immediate commit.
         tryAdvanceLeaderCommit()
     }
@@ -2307,31 +2313,64 @@ internal class RaftEngine(
     private suspend fun onHeartbeat() {
         if (_role.value !is RaftRole.Leader) return
         readIndexTracker.bumpRound()   // bump the round counter before sending so ACKs that arrive back reference a round > any pre-send sinceRound
-        otherMembers.forEach { sendAppendEntries(it) }
+        otherMembers.forEach { sendHeartbeat(it) }
     }
 
-    private suspend fun sendAppendEntries(peer: NodeId) {
+    /**
+     * Tells [peer] that its leader is there, with the entries it lacks unless a batch is on its way.
+     *
+     * An empty heartbeat names the same `prevLogIndex` as that batch: the last entry the peer is known to have, or the
+     * next one to probe. So the peer commits nothing past it, and its answer claims no more than the leader knows.
+     */
+    private suspend fun sendHeartbeat(peer: NodeId) {
+        if (divertedToSnapshot(peer)) return
+        sendAppendEntries(peer, if (peer in state.onItsWay) emptyList() else nextBatch(peer))
+    }
+
+    /**
+     * Sends [peer] the entries it lacks. A batch that is on its way goes again only if there is a new entry that fits in
+     * with it. Otherwise the answer to it brings the next one ([onAppendEntriesResponse]).
+     */
+    private suspend fun sendEntries(peer: NodeId) {
+        if (divertedToSnapshot(peer)) return
+        val batch = nextBatch(peer)
+        val onItsWay = state.onItsWay[peer]
+        if (onItsWay != null && (batch.lastOrNull()?.index ?: 0L) <= onItsWay.lastIndex) return
+        sendAppendEntries(peer, batch)
+    }
+
+    private fun nextBatch(peer: NodeId): List<LogEntry> =
+        boundedBatch(logSliceFrom(state.log, state.snapshotIndex, state.nextIndex[peer] ?: 1L))
+
+    /** Whether [peer] needs a snapshot before any entry. If so, its next chunk is sent. */
+    private suspend fun divertedToSnapshot(peer: NodeId): Boolean {
         val ni = state.nextIndex[peer] ?: 1L
         // §7: the prefix the follower still needs has been compacted away — divert to InstallSnapshot.
         if (ni <= state.snapshotIndex) {
-            debug { "sendAppendEntries($peer): ni=$ni <= snapshotIndex=${state.snapshotIndex} → divert to InstallSnapshot" }
+            debug { "divertedToSnapshot($peer): ni=$ni <= snapshotIndex=${state.snapshotIndex} → divert to InstallSnapshot" }
+            state.onItsWay -= peer
             // #1222: onHeartbeat diverts here every tick for the whole transfer (nextIndex stays
             // ≤ snapshotIndex until it completes), so [sendSnapshotChunk] must RESUME an in-flight
             // transfer from the follower's acked offset — never restart it from offset 0. It loads a
             // fresh snapshot only when there is no transfer in flight; any rewind is follower-driven
             // via ReAdvertise(0). (A `restart = true` affordance once lived here and caused the
             // livelock — it is deliberately gone so it cannot be reintroduced.)
-            sendSnapshotChunk(peer); return
+            sendSnapshotChunk(peer)
+            return true
         }
-        val prevIndex = ni - 1L
+        return false
+    }
+
+    private suspend fun sendAppendEntries(peer: NodeId, entries: List<LogEntry>) {
+        val prevIndex = (state.nextIndex[peer] ?: 1L) - 1L
         val prevTerm = if (prevIndex == state.snapshotIndex) {
             state.snapshotTerm
         } else {
             state.entryAt(prevIndex)?.term
                 ?: error("prevTerm for in-window index $prevIndex missing (snapshotIndex=${state.snapshotIndex}, lastLogIndex=${state.lastLogIndex})")
         }
-        val entries = boundedBatch(logSliceFrom(state.log, state.snapshotIndex, ni))
-        debug { "sendAppendEntries($peer): ni=$ni prevIndex=$prevIndex prevTerm=$prevTerm entries=${entries.size} commit=${state.currentCommitIndex}" }
+        entries.lastOrNull()?.let { state.onItsWay[peer] = BatchOnItsWay(it.index, readIndexTracker.round) }
+        debug { "sendAppendEntries($peer): prevIndex=$prevIndex prevTerm=$prevTerm entries=${entries.size} commit=${state.currentCommitIndex}" }
         emitTrace(
             RaftTraceEvent.AppendEntries(
                 clock = nextClock(),
@@ -2392,8 +2431,7 @@ internal class RaftEngine(
      * follower committing entries it does not yet hold. See `ForwardOnlyCommitClampTest`.
      */
     private fun boundedBatch(tail: List<LogEntry>): List<LogEntry> {
-        val budget = transport.maxPayloadBytes ?: return tail
-        val limit = (budget - HEADER_BUDGET).coerceAtLeast(0)
+        val limit = minOf(batchCeiling, (transport.maxPayloadBytes ?: Int.MAX_VALUE) - HEADER_BUDGET)
         var used = 0
         var fit = 0
         for (entry in tail) {
@@ -2676,8 +2714,9 @@ internal class RaftEngine(
             is SnapshotSender.AckOutcome.Complete -> {            // fully received
                 state.matchIndex[from] = maxOf(state.matchIndex[from] ?: 0L, outcome.lastIncludedIndex)
                 state.nextIndex[from] = outcome.lastIncludedIndex + 1L
+                state.onItsWay -= from
                 debug { "onInstallSnapshotResponse($from): COMPLETE through=${outcome.lastIncludedIndex} → nextIndex=${state.nextIndex[from]}, resume AppendEntries" }
-                sendAppendEntries(from)                           // resume normal replication
+                sendEntries(from)                                 // resume normal replication
                 tryAdvanceLeaderCommit()
             }
             SnapshotSender.AckOutcome.SendNext -> {
@@ -3417,12 +3456,39 @@ internal class RaftEngine(
             // §3.10 step 2: if a transfer is in flight and the target's log now fully matches ours
             // (matchIndex == lastLogIndex, not merely commitIndex), send TimeoutNow.
             if (transfer.isTargetCaughtUp(from, state.matchIndex[from] ?: 0L, state.lastLogIndex)) sendTimeoutNow(from)
-        } else {
+            sendWhatIsNext(from, m)
+        } else if (!alreadyActedOn(from, m)) {
+            state.onItsWay -= from
             // §5.3 fast backup: jump nextIndex to reduce O(n) recovery to O(#terms)
             state.nextIndex[from] = nextIndexAfterFailure(state.nextIndex[from] ?: 1L, m, state.log)
             debug { "onAppendEntriesResponse($from): REJECTED → backup nextIndex=${state.nextIndex[from]} (snapshotIndex=${state.snapshotIndex}), resend" }
-            sendAppendEntries(from)
+            sendEntries(from)
         }
+    }
+
+    /**
+     * After the answer [m]: if the batch to [peer] has arrived or is lost, send it the next one at once, and not at the
+     * next heartbeat. Any other answer, such as one to an earlier heartbeat, sends nothing. So one batch is on its way at
+     * a time, however many answers come.
+     */
+    private suspend fun sendWhatIsNext(peer: NodeId, m: RaftMessage.AppendEntriesResponse) {
+        // The commit may have ended this leadership, or this peer's membership.
+        if (_role.value !is RaftRole.Leader || !isReplicationTarget(peer)) return
+        val matched = state.matchIndex[peer] ?: 0L
+        if (state.onItsWay[peer]?.isOverWith(matched, m.echoedRound) == false) return
+        state.onItsWay -= peer
+        // A peer whose next entry is compacted away waits for the heartbeat: a snapshot's own answers bring its chunks.
+        if (matched < state.lastLogIndex && matched >= state.snapshotIndex) sendEntries(peer)
+    }
+
+    /**
+     * Whether the refusal [m] answers a message sent before `nextIndex` was lowered, so that the batch from the new
+     * `nextIndex` is on its way already. A refusal of that batch would name an entry below it.
+     */
+    private fun alreadyActedOn(from: NodeId, m: RaftMessage.AppendEntriesResponse): Boolean {
+        val batch = state.onItsWay[from] ?: return false
+        val conflict = m.conflictIndex ?: return false
+        return m.echoedRound <= batch.round && conflict >= (state.nextIndex[from] ?: 1L)
     }
 
     /**
@@ -3690,7 +3756,7 @@ internal class RaftEngine(
         emitMetric(RaftMetric.ProposeAccepted(index, state.currentTerm))
         logger.debug { "[raft:${transport.selfId}] propose accepted at index $index term ${state.currentTerm}" }
         pending += index to response
-        otherMembers.forEach { sendAppendEntries(it) }
+        otherMembers.forEach { sendEntries(it) }
         // Single-voter: no peers will ACK — check for immediate commit (peerQuorum == 0).
         tryAdvanceLeaderCommit()
     }
@@ -4076,7 +4142,7 @@ internal class RaftEngine(
         // so we do not emit it here — doing so would double-emit on the leader.
         recomputeMembership()
         debug { "appendConfigEntry: index=$index payload=$payload membershipState=${state.membershipState}" }
-        state.membershipState.replicationTargets(transport.selfId).forEach { sendAppendEntries(it) }
+        state.membershipState.replicationTargets(transport.selfId).forEach { sendEntries(it) }
         tryAdvanceLeaderCommit()
     }
 
@@ -4307,7 +4373,7 @@ internal class RaftEngine(
         // Sync target's log; send TimeoutNow now iff it is already fully caught up (matchIndex >= lastLogIndex,
         // §3.10 step 2). Otherwise the AppendEntries ACK path (onAppendEntriesResponse → transfer.isTargetCaughtUp)
         // sends it once the target catches up. AppendEntries delivery is best-effort — the heartbeat loop retries.
-        sendAppendEntries(target)
+        sendEntries(target)
         if (transfer.isTargetCaughtUp(target, state.matchIndex[target] ?: 0L, state.lastLogIndex)) sendTimeoutNow(target)
     }
 

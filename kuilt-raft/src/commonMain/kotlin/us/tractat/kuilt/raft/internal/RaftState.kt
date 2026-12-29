@@ -97,6 +97,9 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
     val nextIndex: MutableMap<NodeId, Long> = mutableMapOf()
     val matchIndex: MutableMap<NodeId, Long> = mutableMapOf()
 
+    /** The batch that is on its way to each peer, as far as the leader knows. See [BatchOnItsWay]. Kept as the two above are. */
+    val onItsWay: MutableMap<NodeId, BatchOnItsWay> = mutableMapOf()
+
     /**
      * Start a leadership: forget every peer, then track [targets] from [firstIndex] with
      * `matchIndex = 0` (Figure 2's "reinitialized after election"). Clearing first is what makes
@@ -106,6 +109,7 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
     fun resetPeerIndices(targets: Set<NodeId>, firstIndex: Long) {
         nextIndex.clear()
         matchIndex.clear()
+        onItsWay.clear()
         targets.forEach { p ->
             nextIndex[p] = firstIndex
             matchIndex[p] = 0L
@@ -116,6 +120,7 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
     fun retainPeerIndices(targets: Set<NodeId>) {
         nextIndex.keys.retainAll(targets)
         matchIndex.keys.retainAll(targets)
+        onItsWay.keys.retainAll(targets)
     }
 
     // ── Derived log helpers (pure functions of the moved fields) ──────────────
@@ -135,4 +140,18 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
         index < snapshotIndex  -> null
         else                   -> entryAt(index)?.term
     }
+}
+
+/**
+ * Entries the leader has sent to a peer and has no answer for (#4833). While they are on their way a heartbeat carries no
+ * entries, so a slow link is not given the same ones again.
+ *
+ * @property lastIndex the last entry of the batch.
+ * @property round the heartbeat round in which the engine sent it. An answer to a later round that does not reach
+ *   [lastIndex] says that the batch is lost: links keep order, so the batch would have come first. Where a link does not
+ *   keep order this can be wrong, and then the peer gets a batch twice, which changes nothing in its log.
+ */
+internal data class BatchOnItsWay(val lastIndex: Long, val round: Long) {
+    /** Whether an answer that names [matchIndex] and echoes [echoedRound] ends the wait, since the batch arrived or is lost. */
+    fun isOverWith(matchIndex: Long, echoedRound: Long): Boolean = matchIndex >= lastIndex || echoedRound > round
 }

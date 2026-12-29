@@ -101,9 +101,24 @@ internal class PeerOutboxes(
     /** In place, and not at the end: a kind that is renewed often would otherwise never reach the front. */
     private fun ArrayDeque<RaftMessage>.put(message: RaftMessage) {
         val older = if (message.onlyNewestCounts) indexOfFirst { it::class == message::class } else -1
-        if (older >= 0) this[older] = message else addLast(message)
+        if (older >= 0) this[older] = this[older].renewedBy(message) else addLast(message)
     }
 }
+
+/**
+ * What waits in place of this message once [newer] comes. That is [newer], except for a heartbeat without entries that
+ * comes behind a batch: the batch stays, and takes the heartbeat's round and commit index. It answers for both.
+ */
+private fun RaftMessage.renewedBy(newer: RaftMessage): RaftMessage =
+    if (this is RaftMessage.AppendEntries && newer is RaftMessage.AppendEntries && newer.entries.isEmpty() && covers(newer)) {
+        copy(leaderCommit = newer.leaderCommit, round = newer.round)
+    } else {
+        newer
+    }
+
+/** Whether a peer that takes this batch has the entry that [heartbeat] asks for. */
+private fun RaftMessage.AppendEntries.covers(heartbeat: RaftMessage.AppendEntries): Boolean =
+    term == heartbeat.term && heartbeat.prevLogIndex in prevLogIndex..prevLogIndex + entries.size
 
 /**
  * Whether a newer message of this kind says all that matters. Raft sends these again when one is lost, or asks again
