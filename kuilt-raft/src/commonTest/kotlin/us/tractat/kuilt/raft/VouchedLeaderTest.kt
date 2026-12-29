@@ -132,6 +132,26 @@ class VouchedLeaderTest {
         assertEquals(e, node.leader.value)
     }
 
+    /** The rest of such an answer does not count either: c's vote would have made a a candidate. */
+    @Test
+    fun anAnswerThatNamesAnotherLeaderIsNoVote() = alone {
+        saysItFollows(b, d, term = 5)
+        delay(sim.electionTimeout * 2)
+        val question = sim.network.sent.last { it.message is RaftMessage.PreVote }.message as RaftMessage.PreVote
+        suspend fun grants(follows: NodeId?) {
+            sim.deliverPreVoteResponse(to = a, from = c, term = 5, voteGranted = true, proposedTerm = question.term, round = question.round, follows = follows)
+            sim.settle()
+        }
+        fun stands() = sim.network.sent.any { it.message is RaftMessage.RequestVote }
+        grants(follows = e)
+        val afterTheLie = stands()
+        grants(follows = null)
+        assertAll(
+            { assertEquals(false, afterTheLie) },
+            { assertTrue(stands(), "the rig: a vote of c is what a lacks") },
+        )
+    }
+
     /** From then on its own set decides, so a later set can take the leader's right away, in the same term too. */
     @Test
     fun theWordEndsWhenTheNodeHasTheNewSet() = alone {
@@ -228,8 +248,10 @@ class VouchedLeaderTest {
         delay(sim.electionTimeout)
         leads(d, term = 5)
         val again = asked()
-        leads(b, term = 5)
-        delay(sim.electionTimeout / 2)
+        repeat(4) {                             // for so long that only b's messages can be what keeps a silent
+            leads(b, term = 5)
+            delay(sim.electionTimeout / 2)
+        }
         repeat(100) { leads(d, term = 5) }
         val whileItHearsB = asked()
         assertAll(
