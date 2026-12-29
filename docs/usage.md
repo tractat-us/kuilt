@@ -270,14 +270,14 @@ ticket-in-query is the honest ceiling there.
 A client of a hub (`KtorMeshClientLoom`, or `KtorHubLinkLoom` for a persona) gets a new `Seam` with each `join`.
 Say your phone sleeps and its socket dies. The hub may not have noticed, and still
 holds the dead link when you dial. You are back in at the first dial all the same, also with a new loom or after your app has started again.
-One rare case takes a second dial, and is described below.
+In [two rare cases](extending-fabrics.md#n-peer-cluster-meshseam) a hub with one mesh for everybody takes a second dial:
 
 - **`MuxServerLoom` writes to the link it last heard you on,** so your new one takes over as soon as your room says its
   first word there. It holds an id only
   against someone signed in as somebody else.
 - **`hostedMesh` and `hostedOverlay` have one mesh for everybody,** and both ends have to choose the same link of the two.
-  Your new link says that you have no other, so the hub takes it. If you give up a dial and dial again at once, both links may still be
-  opening at the hub, and it can keep the wrong one. Your `Seam` then ends after about 2 s, or the `join` throws. Join again, as after any loss.
+  Your new link says that you have no other, so the hub takes it. Where it still keeps the dead one, your `Seam` ends after about 2 s, or
+  the `join` throws. Join again, as after any loss. Mostly that is after you gave up a dial and dialled again at once.
 
 ## mDNS discovery (`kuilt-mdns`, JVM/Android)
 
