@@ -50,8 +50,11 @@ public class OneSidedLink(awake: Connection, asleep: Connection) {
             .onCompletion { failure -> if (failure == null && isFooled) awaitCancellation() }
 
         override suspend fun send(frame: ByteArray) {
-            if (isFooled) return
-            check(!dead.value) { "the link is dead" }
+            // Read once: the link can die between two reads, and an end that is not to know must not hear of it.
+            if (dead.value) {
+                if (isFooled) return
+                error("the link is dead")
+            }
             try {
                 delegate.send(frame)
             } catch (failure: Throwable) {

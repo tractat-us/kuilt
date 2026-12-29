@@ -637,18 +637,21 @@ private class MeshSeam(
     private val outboxes = mutableMapOf<PeerId, PeerOutbox>()
 
     /**
-     * This end's drop count just after it last let each peer go. A link that opened before then is refused: this end
-     * told the far end the older count on it, so it could lose there to the dead one. A peer that has fallen out of
-     * here can come back on such a link, which costs it one more dial. Guarded by [lock].
+     * How each peer was last let go. A link that was opening then is refused, unless it outranks the one that was lost: this end told the far
+     * end its older count on it, so it could lose there to the dead one. A peer that has fallen out of here can come
+     * back on such a link, which costs it one more dial. Guarded by [lock].
      */
-    private val letGoAt = Recent<PeerId, Long>(cap = 1_024)
+    private val lastLetGo = Recent<PeerId, LetGo>(cap = 1_024)
+
+    /** A peer was let go with the link that ranked [rank]. [ownDrops] is this end's drop count just after. */
+    private class LetGo(val ownDrops: Long, val rank: LinkRank)
 
     private val stalledPeers = StalledPeers(settings.stallBound, settings.time, scope)
     override val refused: StateFlow<Set<PeerId>> get() = stalledPeers.keptOut
 
     /**
      * The app's own policy, and then no peer that is kept out after a stall. Asked before this end's `Open`, so a far end that is
-     * turned away never lists this one. A link that is past this when its peer stalls is refused by [letGoAt].
+     * turned away never lists this one. A link that is past this when its peer stalls is refused by [refusalOf].
      */
     private val mayOpen = LinkAdmission { principal, peer ->
         admission.admit(principal, peer).also { letIn -> if (letIn) stalledPeers.refusalOf(peer)?.let { throw KeptOutException(it) } }
@@ -878,10 +881,7 @@ private class MeshSeam(
      */
     private fun admitOrReject(link: Link): Admission = lock.withLock {
         if (state.value is SeamState.Torn) return@withLock Admission.Refused(AddedLink.SeamOver)
-        if (link.ownDrops < (letGoAt[link.remoteId] ?: 0)) {
-            // It may have been let go for a stall, and then the next dial is no use yet.
-            return@withLock Admission.Refused(stalledPeers.refusalOf(link.remoteId) ?: AddedLink.Stale(link.remoteId))
-        }
+        refusalOf(link)?.let { return@withLock Admission.Refused(it) }
         val existing = links[link.remoteId]
         when {
             existing == null -> {
@@ -918,6 +918,16 @@ private class MeshSeam(
                 Admission.Kept(drain(link, MeshDisplacement.Arm.Keep))
             }
         }
+    }
+
+    /**
+     * Why [link] is not taken although it opened, or `null`. Its peer was let go while it was opening. After a stall the next dial is no use
+     * yet either. Otherwise it is taken if it outranks the lost link, as a [Mesh.addLink] with `redialOf` does: the far end ranks the two
+     * alike, so it moves to this one as well. MUST be called with [lock] held.
+     */
+    private fun refusalOf(link: Link): AddedLink? {
+        val last = lastLetGo[link.remoteId]?.takeIf { link.ownDrops < it.ownDrops } ?: return null
+        return stalledPeers.refusalOf(link.remoteId) ?: AddedLink.Stale(link.remoteId).takeIf { link.rank <= last.rank }
     }
 
     /** MUST be called with [lock] held. */
@@ -1288,7 +1298,7 @@ private class MeshSeam(
             if (links[link.remoteId] !== link) return
             links.remove(link.remoteId)
             outboxes.remove(link.remoteId)?.end(wakes)
-            letGoAt[link.remoteId] = memory.dropped()
+            lastLetGo[link.remoteId] = LetGo(memory.dropped(), link.rank)
             // Before the roster too, so that a redial which that sets off is already turned away.
             if (loss == LinkLoss.Stalled) stalledPeers.add(link.remoteId, link.wasGoodFor, wakes)
             // Before the roster, so that whoever is told of `Torn` finds nobody's principal.

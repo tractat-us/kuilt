@@ -6,7 +6,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -19,6 +22,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.OneSidedLink
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -68,8 +72,8 @@ class MeshAddedLinkTest {
     @Test
     fun aLinkFromBeforeItsPeerWasLetGoIsStale(): TestResult = test {
         val hub = Hub(this)
-        hub.dial(a)
-        val opening = hub.startDialAndHold(a)
+        hub.dial(a, nonce = LOW)
+        val opening = hub.startDialAndHold(a, nonce = HIGH)
         hub.loseItsLink()
         hub.letGo.complete(Unit)
         val late = opening.await()
@@ -78,6 +82,17 @@ class MeshAddedLinkTest {
             { assertEquals(AddedLink.Stale(a), late) },
             { assertEquals(AddedLink.Live(a), next) },
         )
+    }
+
+    /** The far end ranks the two alike, so it moves to the new one as well. */
+    @Test
+    fun aLinkFromBeforeItsPeerWasLetGoIsKeptIfItOutranksTheLostOne(): TestResult = test {
+        val hub = Hub(this)
+        hub.dial(a, nonce = HIGH)
+        val opening = hub.startDialAndHold(a, nonce = LOW)
+        hub.loseItsLink()
+        hub.letGo.complete(Unit)
+        assertEquals(AddedLink.Live(a), opening.await())
     }
 
     @Test
@@ -119,7 +134,13 @@ class MeshAddedLinkTest {
 
     /** The app let it in, and then its peer stalled. To dial again now, as after a [AddedLink.Stale], would be in vain. */
     @Test
-    fun aLinkFromBeforeTheStallThatShutItsPeerOutIsRefused(): TestResult = test {
+    fun aLinkFromBeforeTheStallThatShutItsPeerOutIsRefused(): TestResult = refusedAfterTheStall(redialOf = null)
+
+    /** A redial would outrank the link that stalled. The peer is kept out all the same. */
+    @Test
+    fun aRedialFromBeforeTheStallThatShutItsPeerOutIsRefusedToo(): TestResult = refusedAfterTheStall(redialOf = a)
+
+    private fun refusedAfterTheStall(redialOf: PeerId?): TestResult = test {
         val hub = Hub(this)
         hub.stall(a)
         hub.dial(a)
@@ -129,7 +150,7 @@ class MeshAddedLinkTest {
         // Past the admission, which a Hello is enough for. The far end's `Open` is still to come.
         val (mine, theirs) = connectionPair()
         val (hello, open) = meshGreeting(a, meshNonce(LOW))
-        val opening = async { hub.mesh.addLink(mine) }
+        val opening = async { hub.mesh.addLink(mine, redialOf) }
         theirs.send(hello)
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND / 2)
         runCurrent()
@@ -154,6 +175,62 @@ class MeshAddedLinkTest {
             { assertEquals(AddedLink.Live(a), answer) },
             { assertEquals(1, hub.memory.drops, "counted once") },
             { assertEquals(emptyList(), changes, "the peer stays all the time") },
+        )
+    }
+
+    /** An app that comes to the front dials, and just then the system says that the old socket is dead. The far end has heard nothing. */
+    @Test
+    fun aRedialIsKeptIfTheOldLinkIsFoundDeadMeanwhile(): TestResult = test {
+        val hub = Hub(this)
+        hub.dial(a, nonce = LOW)
+        val opening = hub.startDialAndHold(a, nonce = HIGH, redialOf = a)
+        hub.loseItsLink()
+        hub.letGo.complete(Unit)
+        val answer = opening.await()
+        assertAll(
+            { assertEquals(AddedLink.Live(a), answer) },
+            { assertEquals(setOf(me, a), hub.mesh.peers.value) },
+        )
+    }
+
+    /** The far end finds out while the redial greets. It has told an older count there, and the redial outranks the dead link all the same. */
+    @Test
+    fun aRedialIsKeptIfTheFarEndFindsTheOldLinkDeadMeanwhile(): TestResult = test {
+        val phone = testMesh("a")
+        val hub = testMesh("hub")
+        val old = connectionPair().let { (near, far) -> OneSidedLink(awake = far, asleep = near) }
+        meet(phone to old.asleep, hub to old.awake)
+        val (near, far) = connectionPair()
+        val opening = async { phone.addLink(near.late(), redialOf = me) }
+        val answer = async { hub.addLink(far.late()) }
+        advanceTimeBy(LATE * 1.5)
+        old.die()
+        runCurrent()
+        assertEquals(setOf(me), hub.peers.value, "rig: the hub found out while it greeted")
+        val answers = listOf(opening.await(), answer.await())
+        assertAll(
+            { assertEquals(listOf<AddedLink>(AddedLink.Live(me), AddedLink.Live(a)), answers) },
+            { assertEquals(setOf(me, a), hub.peers.value) },
+        )
+    }
+
+    /** The far end has lost its count, so the first redial can lose to the dead link. It hears its count there, and the second wins. */
+    @Test
+    fun aFarEndThatStartedAgainIsReachedAtTheSecondRedial(): TestResult = test {
+        val phone = testMesh("a")
+        val counted = LinkMemory(me).also { memory -> repeat(5) { memory.dropped() } }
+        val old = connectionPair().let { (near, far) -> OneSidedLink(near, far) }
+        meet(phone to old.awake, testMesh(counted) to old.asleep)
+        old.dieUnnoticed()
+        val startedAgain = testMesh("hub")
+        val answers = List(2) {
+            val (near, far) = connectionPair()
+            backgroundScope.launch { startedAgain.addLink(far) }
+            phone.addLink(near, redialOf = me).also { advanceTimeBy(DEFAULT_MESH_DRAIN_BOUND * 2) }
+        }
+        assertAll(
+            { assertEquals(listOf(AddedLink.Duplicate(me), AddedLink.Live(me)), answers) },
+            { assertEquals(setOf(me, a), startedAgain.peers.value) },
         )
     }
 
@@ -203,10 +280,10 @@ class MeshAddedLinkTest {
             mesh.addLink(linkTo(peer, nonce), redialOf).also { scope.runCurrent() }
 
         /** [peer] dials, and its link stays in the greeting until [letGo] completes. */
-        fun startDialAndHold(peer: PeerId): Deferred<AddedLink> {
+        fun startDialAndHold(peer: PeerId, nonce: Byte = LOW, redialOf: PeerId? = null): Deferred<AddedLink> {
             held = true
             val link = last
-            return scope.async { mesh.addLink(linkTo(peer, LOW)) }.also {
+            return scope.async { mesh.addLink(linkTo(peer, nonce), redialOf) }.also {
                 scope.runCurrent()
                 held = false
                 last = link
@@ -259,10 +336,22 @@ class MeshAddedLinkTest {
         override suspend fun abort() = delegate.close()
     }
 
+    private suspend fun TestScope.meet(vararg ends: Pair<Mesh, Connection>) {
+        ends.map { (mesh, link) -> async { mesh.addLink(link) } }.forEach { assertTrue(it.await() is AddedLink.Live, "rig: they met") }
+    }
+
+    private fun Connection.late(): Connection = LateLink(this)
+
+    /** What the far end sends takes [LATE] to get here. */
+    private class LateLink(private val delegate: Connection) : Connection by delegate {
+        override val incoming: Flow<ByteArray> = delegate.incoming.onEach { delay(LATE) }
+    }
+
     private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { body() }
 
     private companion object {
         val NEVER = CompletableDeferred<Unit>()
+        val LATE = 100.milliseconds
 
         /** The smaller nonce wins. */
         const val LOW: Byte = 1
