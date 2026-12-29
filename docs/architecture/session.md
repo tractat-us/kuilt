@@ -384,7 +384,7 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
 - **A known fault under the floor.** A key that was removed from a `JsonCrdt` and written again could
   lose a write (#3126). The fix changes what is written and how it merges, so the floor would have kept the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
   **It is fixed, with a format of its own** ([`json-document.md`](json-document.md)). `JsonCrdt` joins the floor with the first release that has it, and is outside until then.
-  `usage.md` has to say that all members of a room that use it run one build. The ruling named a second fault, that compacting a list could swap visible elements (#4750). It
+  Until then all members of a room that use it run one build, and `usage.md` says so. The ruling named a second fault, that compacting a list could swap visible elements (#4750). It
   is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
 - **`ORMap` had the fault of #3126 too and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
   ([`json-document.md`](json-document.md#ormap-keeps-only-values-that-can-safely-start-again)). A `GSet` is safe in it, and a register or an `LWWMap` is on the terms given there.
