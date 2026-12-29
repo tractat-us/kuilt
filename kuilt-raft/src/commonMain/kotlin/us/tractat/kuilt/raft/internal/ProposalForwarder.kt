@@ -7,7 +7,7 @@ import us.tractat.kuilt.raft.NodeId
 
 /**
  * A forward awaiting its `ForwardResponse`: the caller's deferred, the original command, the
- * proposer-stamped [dedupKey], and [sentTo] — the peer the `Forward` was actually handed to.
+ * proposer-stamped [dedupKey], what a reader [needs], and [sentTo] — the peer the `Forward` was actually handed to.
  * Re-wrapped with the proposer's own [dedupKey] on completion so the returned [LogEntry] matches what
  * the leader appended.
  *
@@ -22,6 +22,7 @@ internal data class PendingForward(
     val deferred: CompletableDeferred<LogEntry>,
     val command: ByteArray,
     val dedupKey: DedupKey?,
+    val needs: Int,
     val sentTo: NodeId?,
 )
 
@@ -111,12 +112,13 @@ internal class ProposalForwarder {
         dedupKey: DedupKey?,
         leaderId: NodeId?,
         selfId: NodeId,
+        needs: Int = 0,
     ): ForwardDecision {
         val id = nextForwardId++
         val target = leaderId?.takeIf { it != selfId }
-        forwardedProposals[id] = PendingForward(response, command, dedupKey, sentTo = target)
+        forwardedProposals[id] = PendingForward(response, command, dedupKey, needs, sentTo = target)
         return if (target != null) {
-            ForwardDecision.SendToLeader(target, id, command, dedupKey)
+            ForwardDecision.SendToLeader(target, id, command, dedupKey, needs)
         } else {
             waitingForLeader += id
             ForwardDecision.Queued
@@ -194,7 +196,7 @@ internal class ProposalForwarder {
                 // here, to whichever leader turned up, so leaving sentTo at its registration-time null
                 // would drop the leader's genuine reply and hang the caller forever.
                 forwardedProposals[id] = pf.copy(sentTo = target)
-                actions += FlushAction.SendToLeader(target, id, pf.command, pf.dedupKey)
+                actions += FlushAction.SendToLeader(target, id, pf.command, pf.dedupKey, pf.needs)
             }
         }
         return actions
@@ -272,8 +274,8 @@ internal class ProposalForwarder {
 
     /** The engine's next action after registering a proposal to forward. */
     sealed interface ForwardDecision {
-        /** A distinct leader is known — the engine sends `Forward([id], [command], [dedupKey])` to [leaderId]. */
-        data class SendToLeader(val leaderId: NodeId, val id: Long, val command: ByteArray, val dedupKey: DedupKey?) :
+        /** A distinct leader is known — the engine sends `Forward([id], [command], [dedupKey], [needs])` to [leaderId]. */
+        data class SendToLeader(val leaderId: NodeId, val id: Long, val command: ByteArray, val dedupKey: DedupKey?, val needs: Int) :
             ForwardDecision
 
         /** No leader known yet — the forward was parked; the engine does nothing until [flush]. */
@@ -290,8 +292,8 @@ internal class ProposalForwarder {
          */
         data class ReProposeLocally(val id: Long, val pf: PendingForward) : FlushAction
 
-        /** Send the parked forward `Forward([id], [command], [dedupKey])` to the now-known [leaderId]. */
-        data class SendToLeader(val leaderId: NodeId, val id: Long, val command: ByteArray, val dedupKey: DedupKey?) :
+        /** Send the parked forward `Forward([id], [command], [dedupKey], [needs])` to the now-known [leaderId]. */
+        data class SendToLeader(val leaderId: NodeId, val id: Long, val command: ByteArray, val dedupKey: DedupKey?, val needs: Int) :
             FlushAction
     }
 }

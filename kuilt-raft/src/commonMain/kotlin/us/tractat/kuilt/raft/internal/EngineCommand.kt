@@ -32,8 +32,16 @@ internal sealed interface EngineCommand {
      * exception is still in hand.
      */
     data class UndecodableMessage(val from: NodeId, val byteCount: Int) : EngineCommand
-    /** [requestId] is the caller-pinned Raft §8 serial, or `null` to draw the next auto-serial on the actor loop. */
-    data class Propose(val command: ByteArray, val requestId: Long?, val response: CompletableDeferred<LogEntry>) : EngineCommand
+    /**
+     * [requestId] is the caller-pinned Raft §8 serial, or `null` to draw the next auto-serial on the actor loop.
+     * [needs] is the [LogEntry.needs] of the entry it becomes.
+     */
+    data class Propose(
+        val command: ByteArray,
+        val requestId: Long?,
+        val needs: Int,
+        val response: CompletableDeferred<LogEntry>,
+    ) : EngineCommand
     data class ChangeMembership(val target: ClusterConfig, val response: CompletableDeferred<ClusterConfig>) : EngineCommand
     data object ElectionTimeout : EngineCommand
     data object HeartbeatTick : EngineCommand

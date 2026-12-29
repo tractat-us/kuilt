@@ -166,6 +166,22 @@ public interface RaftNode {
     public val commitIndex: StateFlow<Long>
 
     /**
+     * `true` while this node's log holds something that its kuilt is too old to read, because a newer one wrote it. Ask the user for an update: nothing
+     * else helps, and nothing is lost. The node keeps all of it, and passes it on to the others.
+     *
+     * Until it is updated:
+     * - [committed], [committedFrom] and [commitIndex] stop before the first such entry. If a newer kuilt has already made it part of a snapshot,
+     *   [committedFrom] has nothing to give at all, not even what this app was given before.
+     * - [propose] fails at once with [LogNeedsUpdateException], whoever leads. Your app cannot see what the others have done since, so
+     *   what it decides would leave that out.
+     * - [snapshots] that you publish cannot cover such an entry, so the log grows.
+     *
+     * It is `false` until the node has read its storage. It can go back to `false` without an update, if the entry was not committed and another leader drops
+     * it.
+     */
+    public val needsUpdate: StateFlow<Boolean>
+
+    /**
      * A hot [Flow] of committed instructions in index order, delivered as [Committed] values.
      *
      * Every node in the cluster — leader and followers alike — emits the same sequence here.

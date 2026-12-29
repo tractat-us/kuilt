@@ -29,8 +29,9 @@ import us.tractat.kuilt.raft.NodeId
  *
  * @param bootstrapConfig the static seed config — the initial [membershipState] baseline until
  *   the first log load recomputes it.
+ * @param knows the highest [LogEntry.needs] that this build reads.
  */
-internal class RaftState(bootstrapConfig: ClusterConfig, private val patience: Int) {
+internal class RaftState(bootstrapConfig: ClusterConfig, private val patience: Int, private val knows: Int = KNOWN_NEEDS) {
 
     // ── Election / term ───────────────────────────────────────────────────────
 
@@ -55,12 +56,52 @@ internal class RaftState(bootstrapConfig: ClusterConfig, private val patience: I
     var votedFor: NodeId? = null
 
     // ── Log / commit ──────────────────────────────────────────────────────────
-    val log: MutableList<LogEntry> = mutableListOf()
+    private val entries: MutableList<LogEntry> = mutableListOf()
+
+    /** Changed only by the four functions below, which keep [lastReadable] true. */
+    val log: List<LogEntry> get() = entries
     var currentCommitIndex: Long = 0L
+
+    /** The index of the first entry in [log] that needs more than this build [knows], or null. */
+    private var firstUnreadable: Long? = null
+
+    fun append(added: List<LogEntry>) {
+        entries += added
+        if (firstUnreadable == null) firstUnreadable = firstUnreadableIn(added)
+    }
+
+    fun append(added: LogEntry): Unit = append(listOf(added))
+
+    fun truncateFrom(index: Long) {
+        entries.removeAll { it.index >= index }
+        firstUnreadable = firstUnreadable?.takeIf { it < index }
+    }
+
+    fun discardThrough(index: Long) {
+        entries.removeAll { it.index <= index }
+        if (firstUnreadable?.let { it <= index } == true) firstUnreadable = firstUnreadableIn(entries)
+    }
+
+    fun clearLog(): Unit = truncateFrom(0L)
+
+    private fun firstUnreadableIn(entries: List<LogEntry>): Long? = entries.firstOrNull { it.needs > knows }?.index
+
+    /**
+     * How far the app may be given the log. It is given nothing from the first entry on that this build cannot read, and nothing at all of a snapshot
+     * that it cannot read, nor of what comes behind one.
+     */
+    val lastReadable: Long
+        get() = if (snapshotNeeds > knows) 0L else firstUnreadable?.let { it - 1L } ?: Long.MAX_VALUE
+
+    /** This build is too old for what this node has stored, committed or not. */
+    val tooOld: Boolean get() = lastReadable != Long.MAX_VALUE
 
     // ── Snapshot / compaction ─────────────────────────────────────────────────
     var snapshotIndex: Long = 0L
     var snapshotTerm: Long = 0L
+
+    /** [us.tractat.kuilt.raft.SnapshotMeta.needs] of the snapshot at [snapshotIndex]. It never goes down, as each snapshot covers the one before it. */
+    var snapshotNeeds: Int = 0
 
     /**
      * The effective config as of the baseline of the most recently installed or compacted snapshot
