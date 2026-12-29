@@ -291,7 +291,7 @@ private class InMemorySeam(
 
     // No queue here: `sendTo` and `broadcast` return only once the frame is in the recipient's spool.
     override suspend fun flush(timeout: Duration): FlushOutcome =
-        if (closed.value) FlushOutcome.Failed(IllegalStateException("Seam for $selfId is closed")) else FlushOutcome.Drained
+        if (closed.value) FlushOutcome.Failed(SeamTorn("Seam for $selfId is closed")) else FlushOutcome.Drained
 
     override suspend fun close(reason: CloseReason) {
         // Publish the roster collapse FIRST. `peers` latches the instant this flips, so a consumer
@@ -310,6 +310,6 @@ private class InMemorySeam(
     }
 
     private fun checkNotClosed() {
-        check(_state.value !is Torn) { "Seam for $selfId is closed" }
+        if (_state.value is Torn) throw SeamTorn("Seam for $selfId is closed")
     }
 }

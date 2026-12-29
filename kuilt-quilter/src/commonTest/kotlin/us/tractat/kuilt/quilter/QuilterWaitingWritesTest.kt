@@ -130,7 +130,7 @@ class QuilterWaitingWritesTest {
             testScheduler.runCurrent()
             val before = rig.seam.directedToReading.size
             val writer = ReplicaId(READING.value)
-            val frame = Cbor.encodeToByteArray(rig.messages, QuiltMessage.Delta(writer, seq = 1L, delta = merged))
+            val frame = rig.messages.encode(rig.messages.delta(writer, seq = 1L, delta = merged))
             rig.fake.deliver(READING, frame)
             testScheduler.runCurrent()
             val answers = rig.seam.directedToReading.drop(before).map(rig::decode)
@@ -150,12 +150,12 @@ class QuilterWaitingWritesTest {
     private fun <S : Quilted<S>> TestScope.rig(initial: S, state: KSerializer<S>): Rig<S> {
         val fake = FakeSeam(selfId = PeerId(self.value), initialPeers = setOf(PeerId(self.value), READING, STALLED))
         val seam = OneStalledPeerSeam(fake)
-        val messages = QuiltMessage.serializer(state)
+        val messages = QuiltCodec(state)
         val quilter = Quilter(
             replica = self,
             seam = seam,
             initial = initial,
-            messageSerializer = messages,
+            stateSerializer = messages.stateSerializer,
             scope = backgroundScope,
             config = QuilterConfig(antiEntropyInterval = 1.hours, fullStateRetryLimit = 0, expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -169,15 +169,15 @@ class QuilterWaitingWritesTest {
         val quilter: Quilter<S>,
         val seam: OneStalledPeerSeam,
         val fake: FakeSeam,
-        val messages: KSerializer<QuiltMessage<S>>,
+        val messages: QuiltCodec<S>,
     ) {
         /** The broadcasts still inside the seam. First contact's directed sends are not a write's. */
         fun waiting(): List<ByteArray> = seam.waitingBroadcasts.toList()
 
-        fun decode(bytes: ByteArray): QuiltMessage<S> = Cbor.decodeFromByteArray(messages, bytes)
+        fun decode(bytes: ByteArray): QuiltMessage = messages.decode(bytes)
 
         fun stateBytes(): Int =
-            Cbor.encodeToByteArray(messages, QuiltMessage.FullState(quilter.replica, quilter.state.value, WRITES.toLong())).size
+            messages.encode(messages.fullState(quilter.replica, quilter.state.value, WRITES.toLong())).size
 
         fun assertWaitingIsBounded() {
             val sends = waiting().size

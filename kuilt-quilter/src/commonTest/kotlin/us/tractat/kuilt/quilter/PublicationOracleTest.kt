@@ -19,7 +19,7 @@ class PublicationOracleTest {
     private fun GCounter.bump(replica: ReplicaId): GCounter = piece(inc(replica, 1L))
 
     private fun view(version: Long, state: GCounter) =
-        View(version, state, VersionVector.EMPTY, CutFrontier.EMPTY, 0L)
+        View(version, state, VersionVector.EMPTY, CutFrontier.EMPTY, 0L, emptySet())
 
     @Test
     fun aLaterViewOnTheChainPasses() {

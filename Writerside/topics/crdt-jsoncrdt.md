@@ -60,8 +60,8 @@ check((byAnn[price] as JsonContent.Value).candidates == setOf(JsonValue.Num(22.0
 again, with a price and no name. If your app wants all or nothing, write the whole venue.
 
 **A tap can come too late.** Somebody removes the venue after the user saw it, and before their tap arrives. Then `set` throws
-`ElementGoneException`, so expect it and tell the user. `remove` does nothing in that case, and `insert` still knows where the
-venue stood.
+`ElementGoneException`, so expect it and tell the user. The same happens if somebody wrote an object in place of the whole list.
+`remove` does nothing in that case. An `insert` *after* the venue still knows where it stood, and one into a list *inside* it throws.
 
 More of each, as tests:
 

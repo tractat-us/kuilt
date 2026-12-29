@@ -81,16 +81,18 @@ import kotlin.test.assertEquals
  * v27 (#4565) changes how a WebSocket link between two peers opens, and nothing else. A v26 peer that comes over any
  * other link is still read, so v25 and v26 stay admitted.
  *
+ * v28 (#4572) changes how `Quilter` writes shared data. An older member could join and never share any, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 27 and admits 25 to 27`() {
+    fun `the version line is 28 and admits nothing older`() {
         assertAll(
-            { assertEquals(27, ProtocolVersion.CURRENT) },
-            { assertEquals(25, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(25, 27), ProtocolVersion.SUPPORTED) },
+            { assertEquals(28, ProtocolVersion.CURRENT) },
+            { assertEquals(28, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(28, 28), ProtocolVersion.SUPPORTED) },
         )
     }
 }

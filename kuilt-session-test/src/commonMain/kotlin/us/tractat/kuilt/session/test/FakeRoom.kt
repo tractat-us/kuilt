@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
@@ -684,7 +685,8 @@ public class FakeRoom(
      *   bounded [Spool] (policy from [FakeRoom.channelPolicy]).
      * - `broadcast`/`sendTo` record arbitrary payloads through the room's private recording helpers,
      *   bypassing raw-send prefix refusal (no channel framing added — the fake is not a protocol layer).
-     * - `state` forwards the room's seam state, which [tearSeam] and [leave] tear.
+     * - `state` forwards the room's seam state, which [tearSeam] and [leave] tear. After that a send throws [SeamTorn],
+     *   and is not recorded.
      * - `close` is a no-op — the [FakeRoom] owns the lifecycle.
      */
     public inner class FakeChannelSeam(public val id: String) : Seam {
@@ -696,7 +698,10 @@ public class FakeRoom(
         private val spool = Spool<Swatch>(channelPolicy)
         override val incoming: Flow<Swatch> = spool.incoming
 
-        override suspend fun broadcast(payload: ByteArray): Unit = recordBroadcast(payload)
+        override suspend fun broadcast(payload: ByteArray) {
+            refuseIfTorn()
+            recordBroadcast(payload)
+        }
 
         /**
          * Refused for `selfId` (#2428), then recorded. The raw `Room.sendTo` contract
@@ -705,8 +710,13 @@ public class FakeRoom(
          * channel refuses is how a consumer test goes green on a call production would reject.
          */
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+            refuseIfTorn()
             require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
             recordSendTo(peer, payload)
+        }
+
+        private fun refuseIfTorn() {
+            if (state.value is SeamState.Torn) throw SeamTorn("the seam under the room of $selfId is torn")
         }
 
         /** The room's answer ([FakeRoom.flushOutcome]), as with a real room's channel. */

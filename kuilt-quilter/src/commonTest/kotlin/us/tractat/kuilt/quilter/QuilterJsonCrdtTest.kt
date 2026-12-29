@@ -67,9 +67,12 @@ class QuilterJsonCrdtTest {
             return Device(name, ChaosSeam(seam, chaos, scope.backgroundScope, seed = joined.toLong()), stored, scope).also { devices += it }
         }
 
-        /** Lets everything arrive. A lost message shows only when a later one comes, so each device writes a few more. */
+        /**
+         * Lets everything arrive. A lost message shows only when a later one comes, so each device writes a few more. A device
+         * asks for a lost one again after half a minute at the earliest, so that has to pass.
+         */
         suspend fun settle() = repeat(4) { round ->
-            scope.advanceUntilIdle()
+            scope.testScheduler.advanceTimeBy(40_000)
             devices.forEach { it.seam.dropsBroadcasts = round < 2 }
             devices.forEach { it.seam.flushReorderBuffer() }
             devices.forEach { it.write() }

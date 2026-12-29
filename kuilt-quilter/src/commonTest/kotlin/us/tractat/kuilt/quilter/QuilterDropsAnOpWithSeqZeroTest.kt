@@ -49,7 +49,7 @@ class QuilterDropsAnOpWithSeqZeroTest {
 
     private fun deltaWithSeqZero(sender: ReplicaId): ByteArray {
         val (good, _) = Rga.empty<String>().insertAt(sender, 0, "bad")
-        val bytes = Cbor.encodeToByteArray(messages, QuiltMessage.Delta(sender, seq = 1L, delta = good)).toHexString()
+        val bytes = messages.encode(messages.delta(sender, seq = 1L, delta = good)).toHexString()
         // `"seq": 1` as the last field of an id. The delta's own seq is followed by another field.
         val bad = bytes.replaceFirst("6373657101ff", "6373657100ff")
         check(bad != bytes) { "the op's seq was not found in $bytes" }
@@ -61,7 +61,7 @@ class QuilterDropsAnOpWithSeqZeroTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = Rga.empty(),
-            messageSerializer = messages,
+            stateSerializer = messages.stateSerializer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = virtualClock(scope),
@@ -69,6 +69,6 @@ class QuilterDropsAnOpWithSeqZeroTest {
         )
 
     private companion object {
-        val messages = QuiltMessage.serializer(Rga.wireSerializer(String.serializer()))
+        val messages = QuiltCodec(Rga.wireSerializer(String.serializer()))
     }
 }

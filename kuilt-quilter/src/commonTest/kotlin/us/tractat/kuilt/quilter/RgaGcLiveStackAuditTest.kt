@@ -42,7 +42,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private val MSG_SER = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+private val MSG_SER = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 private val CFG = QuilterConfig(expectVirtualTime = true)
 
 /**
@@ -73,7 +73,7 @@ private suspend fun TestScope.gcPeer(
         replica = replica,
         seam = seam,
         initial = Rga.empty(),
-        messageSerializer = MSG_SER,
+        stateSerializer = MSG_SER.stateSerializer,
         scope = backgroundScope,
         config = CFG,
         clock = MonotonicMillis { testScheduler.currentTime },

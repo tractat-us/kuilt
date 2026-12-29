@@ -12,6 +12,8 @@ public sealed interface JsonContent {
      * A plain value. When it is read it can have more than one of [candidates], after people wrote at the same time.
      * One more write settles it.
      *
+     * All devices read the candidates in the same order, so an app that has room for one can show the first.
+     *
      * **Written with several candidates, it stays open between them.** So a copy of a conflict is a conflict.
      *
      * @throws IllegalArgumentException if [candidates] is empty.

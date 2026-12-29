@@ -10,8 +10,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.cbor.Cbor
-import us.tractat.kuilt.core.BoundedCbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PumpFailure
 import us.tractat.kuilt.core.PumpVerdict
@@ -280,7 +278,7 @@ public class BoundedCounterTransferCoordinator(
     private fun dispatch(sender: PeerId, swatch: Swatch) {
         // A frame that does not decode, including a request for fewer than one unit, which
         // TransferRequest refuses as it is read, is a peer's mistake rather than ours: no trace.
-        val msg = runCatchingCancellable { swatch.decode(BoundedCbor(Cbor), serializer) }
+        val msg = runCatchingCancellable { swatch.decode(ENVELOPE, serializer) }
             .onFailure { logger.debug { "dropping undecodable coordinator frame from $sender: ${it.describeForLog()}" } }
             .getOrNull() ?: return
         when (msg) {
@@ -410,5 +408,5 @@ public class BoundedCounterTransferCoordinator(
         quotaOrNull(replica)?.let { it > threshold } ?: true
 
     private fun encode(msg: BoundedCounterCoordMessage): ByteArray =
-        Cbor.encodeToByteArray(serializer, msg)
+        ENVELOPE.encodeToByteArray(serializer, msg)
 }

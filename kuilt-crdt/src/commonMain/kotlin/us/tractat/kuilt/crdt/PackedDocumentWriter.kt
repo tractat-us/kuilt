@@ -15,11 +15,15 @@ package us.tractat.kuilt.crdt
  * position  hops shared with the element before; how many more; its age, less that of the one before; the hops
  * hop       2 x author, + 1 if left; its run, less that of the hop before in this list; its number
  * dot       the author; its number
- * value     0 null, 1 false, 2 true, 3 and a text, 4 and a whole number, 5 and the bits of any other
+ * value     0 null, 1 false, 2 true, 3 and a text, 4 and a whole number, 5 and the bits of any other number;
+ *           6 and above, for a kind that a later version adds: how many numbers, how many texts, the numbers, the texts
  * text      0 the next one that is new, or else 1 + the index of one that was there before
  * ```
  *
  * The number of a dot or a hop is written less the last one of that author, as what is written in one go stands together.
+ *
+ * The numbers of a value of kind 6 and above stand for themselves, and refer to nothing outside it. A text that it refers to is
+ * among its texts. So a build that does not know the kind can write it again as it was.
  */
 internal class PackedDocumentWriter(document: Document) {
     private val numbers = mutableListOf<Long>()
@@ -42,9 +46,11 @@ internal class PackedDocumentWriter(document: Document) {
     private fun authorsOf(node: DocumentNode, into: MutableSet<ReplicaId>) {
         listOf(node.values.dots, node.objects.dots, node.lists.dots).forEach { dots -> dots.mapTo(into) { it.replica } }
         node.fields.entries.values.forEach { authorsOf(it, into) }
+        var before: Way? = null
         for ((position, element) in node.elements.entries) {
-            position.hops.mapTo(into) { it.author }
+            position.way.after(before).mapTo(into) { it.author }
             authorsOf(element, into)
+            before = position.way
         }
     }
 
@@ -119,11 +125,10 @@ internal class PackedDocumentWriter(document: Document) {
         var before: Position? = null
         var run = 0L
         for (position in node.order()) {
-            val hops = position.hops
-            val same = before?.hops.orEmpty().sharedWith(hops)
-            write(same, hops.size - same)
+            val hops = position.way.after(before?.way)
+            write(position.way.size - hops.size, hops.size)
             write(position.age - (before?.age ?: 0))
-            for (hop in hops.subList(same, hops.size)) {
+            for (hop in hops) {
                 val author = authors.getValue(hop.author)
                 write(2 * author + if (hop.left) 1 else 0)
                 write(hop.run - run)
@@ -135,9 +140,10 @@ internal class PackedDocumentWriter(document: Document) {
         }
     }
 
-    private fun List<Hop>.sharedWith(other: List<Hop>): Int {
-        val most = minOf(size, other.size)
-        return (0 until most).firstOrNull { this[it] !== other[it] && this[it] != other[it] } ?: most
+    /** The hops of this way that it does not share with [before]. */
+    private fun Way.after(before: Way?): List<Hop> {
+        val shared = before?.let(::sharedWith) ?: 0
+        return generateSequence(this) { it.before }.takeWhile { it.size > shared }.map { it.last }.toList().asReversed()
     }
 
     private fun dot(dot: Dot) {
@@ -163,6 +169,11 @@ internal class PackedDocumentWriter(document: Document) {
             write(if (whole != null) WHOLE else BITS)
             write(whole ?: value.value.toBits())
         }
+        is JsonValue.Newer -> {
+            write(value.kind, value.numbers.size.toLong(), value.texts.size.toLong())
+            value.numbers.forEach { write(it) }
+            value.texts.forEach(::text)
+        }
     }
 
     private fun text(text: String) {
@@ -182,12 +193,15 @@ internal class PackedDocumentWriter(document: Document) {
         /** How many of [NONE], [ONE] and [SEVERAL] there are. */
         const val KINDS = 3
 
-        const val NULL = 0
-        const val FALSE = 1
-        const val TRUE = 2
-        const val TEXT = 3
-        const val WHOLE = 4
-        const val BITS = 5
+        const val NULL = 0L
+        const val FALSE = 1L
+        const val TRUE = 2L
+        const val TEXT = 3L
+        const val WHOLE = 4L
+        const val BITS = 5L
+
+        /** The first kind of value that this version does not know. */
+        const val NEWER = 6L
 
         /** Three bytes can claim no more dots than this, so that a small message cannot claim a great many. */
         const val LONGEST_RUN = 8

@@ -137,6 +137,40 @@ class JsonEditorTest {
         )
     }
 
+    /** A write can fail when half of it is made. The next one is as if it had never been tried. */
+    @Test
+    fun aWriteThatFailsHalfwayLeavesNothing() {
+        val halves = JsonContent.List(text("fine"), text("half of \uD83D"))
+        fun JsonEditor.first() = set(JsonPath("title"), text("Dinner"))
+        fun JsonEditor.last() = set(cafe / "price", JsonContent.Value(20))
+        val tried = shortlist.edit(bob) {
+            first()
+            assertFailsWith<IllegalArgumentException> { set(venues, halves) }
+            assertFailsWith<IllegalArgumentException> { insert(venues, after = null, halves) }
+            last()
+        }
+        assertEquals(shortlist.edit(bob) { first(); last() }.delta, tried.delta)
+    }
+
+    /** A name that was used and replaced in one block has not travelled. It counts as used all the same. */
+    @Test
+    fun whatIsReplacedInOneBlockStaysInTheHistory() {
+        val title = JsonPath("title")
+        val change = JsonCrdt.empty().edit(bob) {
+            set(title, text("a"))
+            set(title, text("b"))
+            remove(title)
+            set(title, text("c"))
+        }.delta
+        val next = change.edit(bob) { set(title, text("d")) }.delta
+        assertAll(
+            { assertEquals(text("c"), change["title"]) },
+            { assertEquals(3L, change.document.context.vv[bob]) },
+            { assertEquals(4L, next.document["title"]?.dots?.single()?.seq) },
+            { assertEquals(text("d"), change.piece(next)["title"]) },
+        )
+    }
+
     @Test
     fun aBlockThatWritesNothingGivesAnEmptyChange() = assertAll(
         { assertEquals(JsonCrdt.empty(), shortlist.edit(bob) { }.delta) },

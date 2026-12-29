@@ -37,7 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 
-private val SPARSE_MSG_SER = QuiltMessage.serializer(GCounter.serializer())
+private val SPARSE_MSG_SER = QuiltCodec(GCounter.serializer())
 
 /**
  * A → B is the only delta-target link. A → C and A → D are NOT in the
@@ -78,7 +78,7 @@ class QuilterSparseTargetConvergenceTest {
             replica = aReplica,
             seam = chaosA,
             initial = GCounter.ZERO,
-            messageSerializer = SPARSE_MSG_SER,
+            stateSerializer = SPARSE_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             // Only B is in the delta-target set — C/D/E excluded from GC pressure.
@@ -90,7 +90,7 @@ class QuilterSparseTargetConvergenceTest {
             replica = ReplicaId(seamB.selfId.value),
             seam = seamB,
             initial = GCounter.ZERO,
-            messageSerializer = SPARSE_MSG_SER,
+            stateSerializer = SPARSE_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -100,7 +100,7 @@ class QuilterSparseTargetConvergenceTest {
             replica = ReplicaId(seamC.selfId.value),
             seam = seamC,
             initial = GCounter.ZERO,
-            messageSerializer = SPARSE_MSG_SER,
+            stateSerializer = SPARSE_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -110,7 +110,7 @@ class QuilterSparseTargetConvergenceTest {
             replica = ReplicaId(seamD.selfId.value),
             seam = seamD,
             initial = GCounter.ZERO,
-            messageSerializer = SPARSE_MSG_SER,
+            stateSerializer = SPARSE_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -120,7 +120,7 @@ class QuilterSparseTargetConvergenceTest {
             replica = ReplicaId(seamE.selfId.value),
             seam = seamE,
             initial = GCounter.ZERO,
-            messageSerializer = SPARSE_MSG_SER,
+            stateSerializer = SPARSE_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -179,7 +179,7 @@ class QuilterSparseTargetConvergenceTest {
                     replica = aReplica,
                     seam = chaosA,
                     initial = GCounter.ZERO,
-                    messageSerializer = SPARSE_MSG_SER,
+                    stateSerializer = SPARSE_MSG_SER.stateSerializer,
                     scope = backgroundScope,
                     config = config,
                     deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it == seamB.selfId } },
@@ -190,7 +190,7 @@ class QuilterSparseTargetConvergenceTest {
                     replica = ReplicaId(seamB.selfId.value),
                     seam = seamB,
                     initial = GCounter.ZERO,
-                    messageSerializer = SPARSE_MSG_SER,
+                    stateSerializer = SPARSE_MSG_SER.stateSerializer,
                     scope = backgroundScope,
                     config = config,
                     clock = MonotonicMillis { testScheduler.currentTime },
@@ -200,7 +200,7 @@ class QuilterSparseTargetConvergenceTest {
                     replica = ReplicaId(seamC.selfId.value),
                     seam = seamC,
                     initial = GCounter.ZERO,
-                    messageSerializer = SPARSE_MSG_SER,
+                    stateSerializer = SPARSE_MSG_SER.stateSerializer,
                     scope = backgroundScope,
                     config = config,
                     clock = MonotonicMillis { testScheduler.currentTime },

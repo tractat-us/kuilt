@@ -338,8 +338,32 @@ broadcast, as it does today. The size is a setting on every factory.
 - **One dial for each endpoint at a time.** The next waits until the last one has opened or failed, and 10 s at most, since a
   dial can hang with neither. Otherwise a sleeping phone would collect a half-open link every few seconds. The redial jitter
   stays, because both ends dial.
+- **`NwLoom` does not dial a peer that it lists.** A phone that wakes dials once its own mesh has let the peer go. That counts as a drop, so
+  the new link wins. Today there is one exception. A phone that was only dialled has not learned which endpoint the other is, so it dials it once more, though it
+  lists it. A sighting that came with the peer's id says enough: the loom takes it as settled while that id is in `peers`. Only a sighting
+  without an id is still dialled. The loom cannot know whom it dials there, so it counts nothing, and the nonce chooses.
+- **An end that dials a peer it still lists counts a drop first,** on nw and on every other mesh. The next paragraphs say why.
 - **`maxPayloadBytes` is `null` until a link is open,** as on every mesh. On nw it is a constant today.
 - **The settings keep their names.** `replacementBound` is the 30 s above.
+
+**A dead link that both ends hold.** A link dies, and neither end has noticed. If one end dials now, both counts are the same as on the dead link, and
+the nonce chooses. Half the time it chooses the dead link. Both ends then drain the healthy one, and the next dial may go the same way.
+
+**The rule: an end that dials a peer it still lists adds one to its drop count, and then dials.** Its `Open` says so, and both ends move to the new
+link. The peer stays in `peers`, and nothing changes on the wire. Only the end that dials can do it, since nobody else knows that it did. The model has
+the case: without the rule the pair can go on for ever, and with it both end on the live link
+([`peerDoubtTieOne`, `peerDoubtOne`](../superpowers/formal/nw-link-loss/README.md#an-end-that-dials-although-it-lists-the-peer-4572-2026-12-28)).
+
+**Dial like that for a reason, and once for each reason:** the app has come back to the front, say, or the network has changed. Never on every
+sighting. The rule makes each such dial win, so a loom that dialled at each sighting would swap a healthy link for a new one time and again. The model has
+that too (`peerDoubtStormOne`).
+
+**What a wrong guess costs.** If the old link was healthy, it is replaced and drained. The far end has heard a higher count, so it gives that
+link the 2 s of a link that is probably dead. If our app reads nothing for that long, up to one window of what the far end sent is lost, as [above](#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh).
+Our own side keeps its 10 s. If both ends dial at once, each with a drop counted, both have the 2 s.
+
+**The PR of step 4 builds the rule,** with a conformance case beside `aLinkThatOneEndKnowsIsDead`, for a link that neither end knows is dead. Step 5
+makes `NwLoom` keep to it.
 
 **What goes, and why it is safe:**
 
@@ -373,7 +397,8 @@ stays without a back-off, as now.
    each link's own. When it has moved, `aMemberThatStopsReading` then also asks that the others keep hearing while one
    peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
-4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests.
+4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests. An end that dials a peer it still lists counts
+   a drop first, and `MeshConformanceSuite` gets the case of a link that neither end knows is dead.
 5. `:kuilt-nw` moves, and the old classes go in the same PR. Each test of `NwSeam` moves, or the PR says what covers it now.
 6. Two iPhones and a Mac run `spike/stalled-reader.sh` again, before the release. It measures how long a woken phone takes, and how fast one large
    transfer is.

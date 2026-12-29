@@ -37,7 +37,7 @@ import kotlin.time.Duration.Companion.hours
  * lost one.
  */
 class QuilterNewestOnlyTest {
-    private val serializer = QuiltMessage.serializer(Rga.wireSerializer(String.serializer()))
+    private val serializer = QuiltCodec(Rga.wireSerializer(String.serializer()))
     private val self = ReplicaId("self")
 
     @Test
@@ -169,7 +169,7 @@ class QuilterNewestOnlyTest {
     private fun test(body: suspend TestScope.(Rig) -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { body(rig()) }
 
-    private fun decode(bytes: ByteArray): QuiltMessage<Rga<String>> = Cbor.decodeFromByteArray(serializer, bytes)
+    private fun decode(bytes: ByteArray): QuiltMessage = serializer.decode(bytes)
 
     private fun TestScope.rig(): Rig {
         val fake = FakeSeam(selfId = PeerId(self.value), initialPeers = setOf(PeerId(self.value), PEER))
@@ -178,7 +178,7 @@ class QuilterNewestOnlyTest {
             replica = self,
             seam = seam,
             initial = Rga.empty(),
-            messageSerializer = serializer,
+            stateSerializer = serializer.stateSerializer,
             scope = backgroundScope,
             config = QuilterConfig(antiEntropyInterval = 1.hours, fullStateRetryLimit = 0, expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -194,7 +194,7 @@ class QuilterNewestOnlyTest {
         /** [author]'s delta number [seq], handed over by [PEER]. */
         suspend fun receive(author: ReplicaId, seq: Long) {
             val delta = Rga.empty<String>()
-            fake.deliver(PEER, Cbor.encodeToByteArray(serializer, QuiltMessage.Delta(author, seq, delta)))
+            fake.deliver(PEER, serializer.encode(serializer.delta(author, seq, delta)))
         }
 
         fun announced() = fake.broadcasts.mapNotNull { (decode(it) as? QuiltMessage.Delivered)?.vector }

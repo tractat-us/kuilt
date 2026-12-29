@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
 private val EQUALIZER_TEST_CFG = QuilterConfig(expectVirtualTime = true)
-private val bcSerEq = QuiltMessage.serializer(BoundedCounter.serializer())
+private val bcSerEq = QuiltCodec(BoundedCounter.serializer())
 
 /**
  * Wires a [Quilter] + [BoundedCounterTransferCoordinator] with an optional equalizer config.
@@ -51,7 +51,7 @@ private fun wireWithEqualizer(
         replica = self,
         seam = mux.channel(0x00),
         initial = initial,
-        messageSerializer = bcSerEq,
+        stateSerializer = bcSerEq.stateSerializer,
         scope = scope,
         config = EQUALIZER_TEST_CFG,
         clock = virtualClock(scope),
@@ -438,7 +438,7 @@ class BoundedCounterEqualizerTest {
                 replica = replicaA,
                 seam = mux.channel(0x00),
                 initial = initial,
-                messageSerializer = bcSerEq,
+                stateSerializer = bcSerEq.stateSerializer,
                 scope = backgroundScope,
                 config = EQUALIZER_TEST_CFG,
                 clock = MonotonicMillis { testScheduler.currentTime },

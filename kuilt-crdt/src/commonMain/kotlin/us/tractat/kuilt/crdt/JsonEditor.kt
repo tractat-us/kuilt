@@ -8,8 +8,8 @@ package us.tractat.kuilt.crdt
  *
  * It ends with the block. A use after that throws an [IllegalStateException], because the change has left by then.
  */
-public class JsonEditor internal constructor(private val replica: ReplicaId, private var document: JsonCrdt) {
-    private var change = JsonCrdt.empty()
+public class JsonEditor internal constructor(replica: ReplicaId, document: Document) {
+    private val edit = DocumentEdit(document, replica)
     private var ended = false
 
     /** [JsonCrdt.content]. */
@@ -33,11 +33,13 @@ public class JsonEditor internal constructor(private val replica: ReplicaId, pri
      * **An app has to expect [ElementGoneException].** Somebody else can remove an element after the user saw it and before
      * their tap arrives here.
      *
-     * @throws ElementGoneException if [path] leads to or through an element that is not there.
-     * @throws IllegalArgumentException if [content] would be deeper than [JsonCrdt.MAX_DEPTH], or a text has half a surrogate pair in it.
+     * @throws ElementGoneException if [path] leads to or through an element that is not there, or that nobody sees because an
+     *   object has taken the place of its list.
+     * @throws IllegalArgumentException if [content] would be deeper than [JsonCrdt.MAX_DEPTH], a text or key has half a surrogate
+     *   pair in it, or the id of the replica that edits is empty or longer than 256 bytes.
      */
     public fun set(path: JsonPath, content: JsonContent) {
-        write { set(replica, path.steps, content) }
+        open().set(path.steps, content)
     }
 
     /**
@@ -49,26 +51,26 @@ public class JsonEditor internal constructor(private val replica: ReplicaId, pri
      * ```
      *
      * If [after] is gone by now, the new element goes where that one stood. The list is made if it is missing, and takes the
-     * place of a plain value or an object.
+     * place of a plain value or an object, also of an object that has just arrived.
      *
-     * @throws ElementGoneException if [path] leads to or through an element that is not there.
+     * @throws ElementGoneException as [set] does.
      * @throws ListSpotFullException if there is no room left right after [after]. That takes hundreds of elements, each put right beside the last one.
      * @throws IllegalArgumentException as [set] does.
      */
     public fun insert(path: JsonPath, after: ElementId?, content: JsonContent): ElementId =
-        write { insert(replica, path.steps, after?.position, content) }.elements(path).single()
+        ElementId(open().insert(path.steps, after?.position, content))
 
     /**
      * Take away what is at [path], and all that is under it. Where nothing is, nothing changes, also if [path] leads through an
-     * element that is gone.
+     * element that is gone, or that an object hides.
      *
      * The object or list around it stays, also if nothing is left in it. There is one exception: somebody took that object or
      * list away without having seen this part of it, so the part was all that still held it.
      *
-     * @throws IllegalArgumentException if [path] is longer than [JsonCrdt.MAX_DEPTH].
+     * @throws IllegalArgumentException if [path] is longer than [JsonCrdt.MAX_DEPTH], and for a key or an id as [set] does.
      */
     public fun remove(path: JsonPath) {
-        write { remove(replica, path.steps) }
+        open().remove(path.steps)
     }
 
     /** Runs [block], and gives all that it wrote as one change. */
@@ -78,19 +80,13 @@ public class JsonEditor internal constructor(private val replica: ReplicaId, pri
         } finally {
             ended = true
         }
-        return Patch(change)
+        return Patch(JsonCrdt(edit.change().delta))
     }
 
-    private inline fun <T> read(what: JsonCrdt.() -> T): T {
+    private fun open(): DocumentEdit {
         check(!ended) { "this edit has ended, and its change has left: use the editor only in the block of its own edit" }
-        return document.what()
+        return edit
     }
 
-    /** Makes one more write on what is there by now, and gives what it changed. */
-    private inline fun write(what: Document.() -> Patch<Document>): JsonCrdt {
-        val written = JsonCrdt(read { document.what() }.delta)
-        document = document.piece(written)
-        change = change.piece(written)
-        return written
-    }
+    private inline fun <T> read(what: JsonCrdt.() -> T): T = JsonCrdt(open().now).what()
 }

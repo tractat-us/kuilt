@@ -50,6 +50,7 @@ class JsonCrdtTest {
     fun plainKotlinValuesCanBeWritten() = assertAll(
         { assertEquals(JsonContent.Value(JsonValue.Str("a")), JsonContent.Value("a")) },
         { assertEquals(JsonContent.Value(JsonValue.Num(2.0)), JsonContent.Value(2)) },
+        { assertEquals(JsonContent.Value(JsonValue.Num(-1.0)), JsonContent.Value(-1)) },
         { assertEquals(JsonContent.Value(JsonValue.Num(2.5)), JsonContent.Value(2.5)) },
         { assertEquals(JsonContent.Value(JsonValue.Bool(true)), JsonContent.Value(true)) },
         { assertEquals(JsonContent.Object(emptyMap()), JsonContent.Object()) },
@@ -65,6 +66,28 @@ class JsonCrdtTest {
             "poll" to JsonContent.Object("votes" to JsonContent.Object("Bob" to text("park"))),
         )
         assertAll({ assertEquals(whole, doc.content) }, { assertEquals(JsonContent.Object(), start.content) })
+    }
+
+    /** Two without an id would take each other's writes for their own, and both would be lost. */
+    @Test
+    fun aWriteWithoutAnIdIsRefused() {
+        val nobody = ReplicaId("")
+        assertAll(
+            { assertFailsWith<IllegalArgumentException> { shortlist.set(nobody, venues, text("1")) } },
+            { assertFailsWith<IllegalArgumentException> { shortlist.insert(nobody, venues, null, text("1")) } },
+            { assertFailsWith<IllegalArgumentException> { shortlist.remove(nobody, venues) } },
+        )
+    }
+
+    /** On native, two of the many NaNs are not equal as plain `Double`s in a data class. */
+    @Test
+    fun numbersCompareTheSameOnEveryTarget() {
+        val nans = listOf(Double.NaN, Double.fromBits(0x7ff8000000000001L), Double.fromBits(0x7ff8000000000000L or Long.MIN_VALUE))
+        assertAll(
+            { assertEquals(1, nans.map { JsonContent.Value(it) }.toSet().size) },
+            { assertEquals(2, setOf(JsonValue.Num(0.0), JsonValue.Num(-0.0)).size) },
+            { assertEquals(JsonContent.Value(Int.MIN_VALUE), JsonContent.Value(-2147483648.0)) },
+        )
     }
 
     // ---- Two people at once ----
@@ -98,6 +121,59 @@ class JsonCrdtTest {
         assertAll(
             { assertEquals(setOf<JsonValue>(JsonValue.Str("Dinner"), JsonValue.Str("Lunch")), (both["title"] as JsonContent.Value).candidates) },
             { assertEquals(JsonContent.Value("Dinner"), settled["title"]) },
+        )
+    }
+
+    /** Bob and Ann each write twice at one place. The old document hid Ann's writes behind Bob's, as it gave them names that Bob had seen. */
+    @Test
+    fun everyWriteIsSeenWhateverItsAuthorWroteBefore() {
+        val title = JsonPath("title")
+        val both = start.piece { it.set(ann, title, text("a")) }
+        val conflict = merged(both.piece { it.set(ann, title, text("b")) }, both.piece { it.set(bob, title, text("p")) })
+        val again = conflict.piece { it.set(ann, title, text("c")) }
+        assertAll(
+            { assertEquals(values("b", "p"), conflict["title"]) },
+            { assertEquals(text("c"), again["title"]) },
+            { assertEquals(text("d"), again.piece { it.set(ann, title, text("d")) }["title"]) },
+        )
+    }
+
+    /** Whoever wrote one side of a conflict can settle it, for all. */
+    @Test
+    fun oneMoreWriteByEitherSettlesAConflict() {
+        val title = JsonPath("title")
+        val conflict = merged(start.piece { it.set(ann, title, text("Draft")) }, start.piece { it.set(bob, title, text("Final")) })
+        assertEquals(List(2) { text("Settled") }, listOf(ann, bob).map { who -> conflict.piece(conflict.set(who, title, text("Settled")))["title"] })
+    }
+
+    @Test
+    fun aWriteAfterARemoveIsSeenBesideAnother() {
+        val title = JsonPath("title")
+        val both = start.piece { it.set(ann, title, text("a")) }
+        val again = both.piece { it.remove(ann, title) }.piece { it.set(ann, title, text("b")) }
+        val conflict = merged(again, both.piece { it.set(bob, title, text("p")) })
+        assertAll(
+            { assertEquals(text("b"), again["title"]) },
+            { assertEquals(values("b", "p"), conflict["title"]) },
+            { assertEquals(text("c"), conflict.piece { it.set(ann, title, text("c")) }["title"]) },
+        )
+    }
+
+    /** Two phones with the same document show the same, also an app that shows only the first of something. */
+    @Test
+    fun equalDocumentsAreReadInOneOrder() {
+        val places = JsonPath("places")
+        val byAnn = start.piece { it.set(ann, places / "b", text("1")) }.piece { it.set(ann, JsonPath("title"), text("Paris")) }.piece { it.set(ann, JsonPath("z"), text("1")) }
+        val byBob = start.piece { it.set(bob, places / "a", text("2")) }.piece { it.set(bob, JsonPath("title"), text("Rome")) }.piece { it.set(bob, JsonPath("c"), text("1")) }
+        val docs = listOf(byAnn.piece(byBob), byBob.piece(byAnn))
+        fun JsonContent?.fields() = (this as JsonContent.Object).fields.keys.toList()
+        assertAll(
+            { assertEquals(1, docs.toSet().size) },
+            { assertEquals(1, docs.map { it.hashCode() }.toSet().size) },
+            { assertEquals(List(2) { listOf("Paris", "Rome").map { JsonValue.Str(it) } }, docs.map { (it["title"] as JsonContent.Value).candidates.toList() }) },
+            { assertEquals(List(2) { listOf("a", "b") }, docs.map { it["places"].fields() }) },
+            { assertEquals(List(2) { listOf("c", "places", "title", "z") }, docs.map { it.keys.toList() }) },
+            { assertEquals(docs.map { it.keys.toList() }, docs.map { it.content.fields() }) },
         )
     }
 
@@ -183,6 +259,24 @@ class JsonCrdtTest {
             { assertEquals(emptyList(), both.elements(venues)) },
             { assertNull(both[venues / bar]) },
             { assertEquals(listOf(bar), both.piece { byAnn.remove(ann, venues) }.elements(venues), "it shows when the object goes") },
+        )
+    }
+
+    /**
+     * Bob has the list on his screen. Ann's object arrives in its place, and then he taps the price of the bar. Nobody sees the bar
+     * any more, so his write must not take away what everybody does see.
+     */
+    @Test
+    fun aWriteThroughAnElementUnderAnObjectIsRefused() {
+        val byBob = start.piece { it.insert(bob, venues, null, venue("bar", 40)) }
+        val bar = venues / byBob.elements(venues).single()
+        val both = merged(byBob, start.piece { it.set(ann, venues / "note", text("Later")) })
+        assertAll(
+            { assertFailsWith<ElementGoneException> { both.set(bob, bar / "price", JsonContent.Value(3)) } },
+            { assertFailsWith<ElementGoneException> { both.set(bob, bar, text("pub")) } },
+            { assertFailsWith<ElementGoneException> { both.insert(bob, bar / "dishes", null, text("soup")) } },
+            { assertEquals(start, both.remove(bob, bar).delta) },
+            { assertEquals(start, both.remove(bob, bar / "price").delta) },
         )
     }
 

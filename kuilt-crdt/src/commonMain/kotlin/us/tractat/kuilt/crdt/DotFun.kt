@@ -24,6 +24,7 @@ public class DotFun<V>(public val values: Map<Dot, V> = emptyMap()) : DotStore<D
     override val empty: DotFun<V> get() = DotFun()
 
     override fun join(other: DotFun<V>, context: DotContext, otherContext: DotContext): DotFun<V> {
+        if (values.isEmpty() && other.values.isEmpty()) return this
         val kept = LinkedHashMap<Dot, V>()
         for ((dot, value) in values) {
             if (dot in other.values || !otherContext.contains(dot)) kept[dot] = value

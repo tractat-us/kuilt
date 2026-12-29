@@ -31,6 +31,9 @@ class QuilterSamplesRunTest {
     fun quilterMutateOrSkipHolds(): TestResult = sampleQuilterMutateOrSkip()
 
     @Test
+    fun quilterPeersAheadHolds(): TestResult = sampleQuilterPeersAhead()
+
+    @Test
     fun quilterDrainAndCloseHolds(): TestResult = sampleQuilterDrainAndClose()
 
     @Test

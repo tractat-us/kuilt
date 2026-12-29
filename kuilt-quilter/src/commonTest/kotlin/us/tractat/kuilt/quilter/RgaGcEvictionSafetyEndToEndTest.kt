@@ -52,7 +52,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-private val E2E_MSG_SER = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+private val E2E_MSG_SER = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 
 class RgaGcEvictionSafetyEndToEndTest {
 
@@ -61,7 +61,7 @@ class RgaGcEvictionSafetyEndToEndTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = Rga.empty(),
-            messageSerializer = E2E_MSG_SER,
+            stateSerializer = E2E_MSG_SER.stateSerializer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = virtualClock(scope),

@@ -68,18 +68,18 @@ class HeddleNodeRefusesAFoldTest {
         advanceTimeBy(200L)
         runCurrent()
 
-        val messages = QuiltMessage.serializer(EntitlementLedger.serializer())
-        suspend fun send(message: QuiltMessage<EntitlementLedger>) {
-            ledgerChannel.sendTo(seam.selfId, Cbor.encodeToByteArray(messages, message))
+        fun bytes(ledger: EntitlementLedger) = Cbor.encodeToByteArray(EntitlementLedger.serializer(), ledger)
+        suspend fun send(message: QuiltMessage) {
+            ledgerChannel.sendTo(seam.selfId, Cbor.encodeToByteArray(QuiltMessage.serializer(), message))
             advanceTimeBy(200L)
             runCurrent()
         }
         val before = node.ledger.value
-        send(QuiltMessage.FullState(rogue, folded))
-        send(QuiltMessage.Delta(rogue, 1L, folded))
+        send(QuiltMessage.FullState(rogue, bytes(folded)))
+        send(QuiltMessage.Delta(rogue, 1L, bytes(folded)))
         val afterFolds = node.ledger.value
         // The same sequence number the folded delta used: a dropped frame never advanced it.
-        send(QuiltMessage.Delta(rogue, 1L, EntitlementLedger.ZERO.mint(MintId("rogue#0"), root, rogue, 5L).delta))
+        send(QuiltMessage.Delta(rogue, 1L, bytes(EntitlementLedger.ZERO.mint(MintId("rogue#0"), root, rogue, 5L).delta)))
 
         assertAll(
             { assertTrue(folded.hasForgotten(), "the rig: the frames carry a fold") },

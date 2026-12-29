@@ -197,8 +197,8 @@ took away a value that somebody else had just written to `p`.
 - **Lists written whole with more than one element.** A single test covers one.
 - **Runs that mix, and positions that grow.** They break no rule of its own, and have tests of their own.
 - **A real `Quilter`.** `QuilterJsonCrdtTest` has that: messages lost, doubled and mixed up, two people who join late, and one who goes away and comes back with what they had stored. The encoding has its own test: a part of the search runs again with only bytes going from one to the other.
-- **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt, and then two
-  readers can differ for good: one sees the old value under that name, and the other the new one. `ReplicaId` says how to avoid that.
+- **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt. If the two writes under one name are at different places, **both are lost, on every device.**
+  At one place, two readers can differ for good. It takes no more than an app that is killed after `Quilter.mutate` has sent a write, and before the app has stored it. `ReplicaId` says how to avoid that.
 
 The short runs are tests, and run in CI on every target but Apple's, which the nightly runs. The JVM has longer ones. The table was made once, on 2026-12-28, on the JVM, and the rows of the new document are of the
 code that is built.
@@ -220,6 +220,9 @@ CBOR bytes, with device names of 36 characters and values of 8. Today's document
 **What is never freed:** one number for each device that ever wrote, about 39 bytes each with these names. A key that one device wrote and removed 300 times leaves 61 bytes, and
 a whole document that it removed leaves no more. Today the history of one value grows with the square of its writers (#4106).
 
+**What a `set` or a remove costs** is the names of what it replaces, and not their content. They pack well if few people wrote them. A `set` over an object of 1,000 fields took 41 bytes where one person had written them,
+426 where two had in turn, and 1,203 where fifty had. In the old `JsonCrdt` it did not depend on that at all, as it named nothing, and lost data for it.
+
 **What a position costs** depends on how the list was made:
 
 | How the list was made | Hops, average / most | Last message | Whole list |
@@ -235,10 +238,10 @@ a whole document that it removed leaves no more. Today the history of one value 
 | **300, always in the exact middle, by one person** | 150 / 300 | **996** | 6,394 |
 
 **The exact middle is the worst case, and stays so.** Every element goes between the last two, so each hangs from the one before. A message grows by about 3 bytes for each
-element, and the memory grows with the square: 45,000 hops for 300 elements. The whole list still packs small, as neighbours share their way. After 512 such elements the spot is full ([below](#two-limits)).
+element. In memory and in the whole list the elements share their way, so there each costs one hop more, not 300. After 512 such elements the spot is full ([below](#three-limits)).
 It is an unlikely list to make by hand. A program that would should write the whole list at once. In a list inside a list, a message carries the position of each element on its way too.
 
-**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 4 ms on a busy laptop, and the 1,000th in the exact middle about 150 ms. Today's documents
+**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 2 ms on a busy laptop, and the 500th in the exact middle about 1 ms. Today's documents
 also walk the whole list. The checks can be narrowed to the path when somebody needs it, with no change to bytes. Reading takes time in proportion to what is there: 2 µs for 40 lists inside each other.
 
 ## What changes on the wire
@@ -252,7 +255,11 @@ A document has an encoding of its own, written by hand (`DocumentSerializer`; `P
 - the elements of a list in order, each with its age and only the part of its position that differs from the one before.
 
 The order is fixed, so equal documents have equal bytes. Golden vectors hold them, on every target. Reading refuses what no document can hold: a name the history does not have, a name in two places, an empty place,
-a position with no hops, a wrong order, a number left over. A text with half a surrogate pair is refused when somebody writes it, since each target would send something else for it.
+a position with no hops, a wrong order, a number left over. A text or a device name with half a surrogate pair is refused when somebody writes it, since each target would send something else for it.
+Text in a message whose bytes are not UTF-8 would read as another one on each target too. Refusing that is up to the CBOR reader, for all of kuilt (#4812).
+
+**Two things are read in more than one form, and written again in the one form:** runs that are cut in another way, and a field that comes twice. The document is the same, so nothing is lost or doubled.
+Every NaN is written as the usual one.
 
 **Another format is refused by its name.** An old `JsonCrdt` is known by its one field. A newer document is known by its number, which is read before anything else, as the rest may have another shape.
 
@@ -263,14 +270,22 @@ reader still reads it. A document that does use it is refused as a whole, and ne
 
 | Change | An older reader | Allowed |
 |---|---|---|
-| a new kind of value, or a new kind of thing at a place, such as a text or a counter | refuses a document that has one, and reads all others | yes, with the next format number |
+| **a new kind of value:** a date, bytes, a large integer | keeps it, merges it and passes it on, byte for byte | yes, with the **same** number |
+| a new kind of thing at a place, beside values, object and list, such as a text that several people type in | refuses a document that has one, and reads all others | yes, with the next format number |
 | a second position for an element, so that it can move | the same | yes, with the next number |
 | a higher limit on depth or hops | refuses a document that is past the old one | yes, with the next number, used only for such a document |
 | a lower limit | goes on sending what is now refused | no |
 | a new field beside the four, or a new meaning for a number, in the same format | skips it, or refuses it, as its settings say | no: use the next number |
 | a better packing, another order, or runs cut in another way | the same document has other bytes, so whole states go back and forth for ever | only with a higher `needs`, which stops older members |
 
-### Two limits
+**A build can keep a value that it does not know,** because a value stands under its dot and merges by the dot alone. Each later kind is sent as its number, how many numbers and texts follow, and those. An app sees it as
+`JsonValue.Newer`. It can copy it, but not make one or look inside, and `set` replaces it like any other value. Even a counter fits, if each device replaces only its own share and a reader adds them up.
+
+**Who has an old build** goes on getting what each other member writes, up to that member's first change that needs the new format. After it nothing by that member arrives, not even what the old build could read, since
+a `Quilter` never skips a change of one author. What the others write still arrives. Some earlier changes can be missed too: [session.md](session.md) lists when. So the document stays whole, but its parts are of different age.
+The app learns it from `Quilter.peersAhead`. After the update, the next whole state brings everything.
+
+### Three limits
 
 **The depth of a place is the number of keys and elements on the path to it, the top-level key included. No place in the state, shown or hidden, is deeper than 100.** Without a limit, a device with much
 stack could send a document that a device with little cannot merge, and it would fail again each time that it arrives. A write is refused if its path and its content together are deeper.
@@ -286,29 +301,36 @@ The greatest depth at which all of these worked on one stack: write, merge, remo
 
 So 100 leaves a factor of two. The two JVM rows were measured in a review, before there was an encoder. iOS, Android and release builds were not measured.
 
-**A position has at most 512 hops.** Elements that share their way cost a sender 12 bytes each and a receiver far more. A list gets there only if hundreds of elements each go right beside the last one:
+**A device's name has 1 to 256 bytes** of UTF-8, wherever it stands: in the history, in a dot or in a hop. A document names each device once, but every sort of a list compares names. A device with a longer name,
+or with none, is refused when it writes.
+
+**A position has at most 512 hops.** Hops cost a message its size, and a list its time to compare. A list gets there only if hundreds of elements each go right beside the last one:
 
 | Habit, 1 to 3 people | Elements until the spot is full |
 |---|---|
-| anywhere in the list | never: 20 hops at most after 20,000 |
-| anywhere within two of the middle | 2,557 to 2,991 |
-| always beside the last one added, before or behind it | 995 to 1,170 |
-| the exact middle | 513 |
+| anywhere in the list | never: 24 hops at most after 20,000 |
+| anywhere within two of the middle | 2,331 to 2,850 |
+| always beside the last one added, before or behind it | 1,017 to 1,162 |
+| the exact middle | 512 |
 
-Then `insert` refuses, with an exception of its own (`ListSpotFullException`), and changes nothing. In the exact middle no shorter position lies between the two neighbours, and any other place would break the promise that everybody
-sees the element between them. **The way on is to `set` the whole list again.** Each element then has one hop. But each is a new element, so what somebody changes meanwhile in an old one stands beside the new one.
+`insert` first tries the usual place, then any other place on the way of either neighbour that lies between them. The order stays what everybody sees, but the new element may stand inside another's run. So **one element with 512 hops,
+which a hostile device can send, does not close the spot before it or behind it,** and neither the front nor the end of the list. What can still close an end is an element whose numbers are the largest there are, until somebody removes it.
+
+If nothing fits, `insert` refuses, with an exception of its own (`ListSpotFullException`), and changes nothing. In the exact middle no shorter position lies between the two neighbours, and any other place would break the promise that everybody
+sees the element between them. **The way on is that one device `set`s the whole list again.** Each element then has one hop. It must be one device: each element is a new one, so if two do it, the list is there twice.
+What somebody changes meanwhile in an old element stands beside the new one.
 
 **Merging never passes a limit.** Each place and each position in the result is in one of the two documents. That is why there is no limit on a whole document, or on all hops together: two legal ones could then make an illegal one.
 
 ### What a hostile message can claim
 
-The most that 1 MB of CBOR held, on the JVM with 512 MB, 2026-12-28:
+The most that 1 MB of CBOR held, on the JVM with 512 MB, 2026-12-28. The times are for the JVM too:
 
 | 1 MB of | How many | Memory | To decode | To read |
 |---|---|---|---|---|
-| elements with 512 hops each | 87,250 | **221 MB** | 0.24 s | 0.12 s |
-| elements with 1 hop each | 104,853 | 51 MB | 0.10 s | 0.03 s |
-| dots in the history | 2,796,128 | 196 MB | 0.15 s | 0 |
+| **dots in the history** | 2,796,128 | **197 MB** | 0.13 s | 0 |
+| elements with 512 hops each | 116,000 | 30 MB | 0.06 s | 0.02 s |
+| elements with 1 hop each | 104,853 | 34 MB | 0.06 s | 0.02 s |
 | fields | 104,854 | 44 MB | 0.07 s | 0.02 s |
 | dots of one object | 524,267 | 38 MB | 0.08 s | 0 |
 | values at one place | 349,511 | 25 MB | 0.06 s | 0.01 s |
@@ -316,8 +338,20 @@ The most that 1 MB of CBOR held, on the JVM with 512 MB, 2026-12-28:
 
 - **A run has at most 8 dots,** so that three bytes cannot claim a million.
 - **A false count is refused before anything is made for it,** and so are a position that is too long and a place that is too deep.
-- Elements that are read together share the hops that they have in common, so comparing them is quick. Sharing the lists of hops too would save most of the 221 MB, and change no bytes.
-- How large a message may be at all is not decided here. That is for whoever receives it.
+- **Elements that are read together share the way that they have in common,** in memory too. Two shared ways are compared by what follows, and a way keeps its hash. Without this the 512 hops took 221 MB, and on macOS far more.
+- **Names can be chosen so that their hashes collide.** Kotlin's own map gets slow then on native and wasm, not on the JVM. That is so for every type in `:kuilt-crdt` (#4809).
+
+A phone may get such a message twice, and merge the two. On macOS arm64, a release build, 2026-12-28:
+
+| 1 MB, received twice and merged | One held | Two and their merge held | Most the process took | Time |
+|---|---|---|---|---|
+| elements with 512 hops each, all but the last alike | 69 MB | 193 MB | 221 MB | 1.0 s |
+| elements with the same 512 hops | 69 MB | 182 MB | 232 MB | 1.1 s |
+| dots in the history | 163 MB | 377 MB | 594 MB | 1.5 s |
+
+**The history costs so much because each dot in it is kept by itself,** not because of its bytes. Keeping ranges in memory would mend it later, with no change to the bytes (#4813). A shorter run would make every honest remove larger, for good.
+
+How large a message may be at all is not decided here. That is for whoever receives it.
 
 `ORMap` and `CausalMap` keep their bytes. `Quilter` does not change.
 
@@ -338,7 +372,7 @@ The PRs, in order. Each has tests first.
 |---|---|---|
 | 1 | The store: values and objects, set and remove by path, over `CausalMap`. Not public yet. | 250 lines |
 | 2 | Lists in it: positions and how they are chosen, insert, change, remove. `RunsStayWhole` moves to it, and stays shared with `Fugue`. | 150 lines |
-| 3 | The encoding, its checks and golden vectors. The limits on depth and on hops, in writing and in reading. | 450 lines |
+| 3 | The encoding, its checks and golden vectors. The limits on depth, hops and names, in writing and in reading. | 450 lines |
 | 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
 | 4b | `edit` becomes the only way to write, so that two writes cannot delete each other. In the same release as 4. **Breaking.** | 100 lines |
@@ -359,7 +393,7 @@ stores that `:kuilt-crdt` has, and merging does not throw. As in every type here
 - **An element that one person removes while another changes it stays, with only what was changed.** Bob changes the price of a venue that Ann removes: the venue comes back with a price and
   no name. Fields work like that too, and the guide will warn of it. An app that wants all or nothing writes the whole element. @keddie, 2026-12-28.
 - **A removed element is gone at once,** with no way to read it back. @keddie, 2026-12-28.
-- **At most 100 deep, and at most 512 hops in a position,** and a writer is refused at both ([why](#two-limits)). They cannot change without a new format number. Chosen in the work on PR 3 and
+- **At most 100 deep, at most 512 hops in a position, and at most 256 bytes in a device's name,** and a writer is refused at each ([why](#three-limits)). None can change without a new format number. Chosen in the work on PR 3 and
   agreed by its coordinator, 2026-12-28. @keddie has not ruled on them.
 
 Turned down, with the page:

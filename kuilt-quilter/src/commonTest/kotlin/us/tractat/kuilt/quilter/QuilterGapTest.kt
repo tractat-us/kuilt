@@ -34,10 +34,10 @@ import kotlin.test.assertFalse
  */
 class QuilterGapTest {
 
-    private val gsetSer = QuiltMessage.serializer(
+    private val gsetSer = QuiltCodec(
         GSet.serializer(kotlinx.serialization.serializer<String>()),
     )
-    private val gcounterSer = QuiltMessage.serializer(GCounter.serializer())
+    private val gcounterSer = QuiltCodec(GCounter.serializer())
 
     /**
      * A [Seam] wrapper that intercepts outgoing [broadcast] calls and suppresses
@@ -60,14 +60,14 @@ class QuilterGapTest {
     private fun <S : us.tractat.kuilt.crdt.Quilted<S>> replicatorFor(
         seam: Seam,
         initial: S,
-        serializer: kotlinx.serialization.KSerializer<QuiltMessage<S>>,
+        serializer: QuiltCodec<S>,
         scope: CoroutineScope,
         config: QuilterConfig = QuilterConfig(expectVirtualTime = true),
     ) = Quilter(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = initial,
-        messageSerializer = serializer,
+        stateSerializer = serializer.stateSerializer,
         scope = scope,
         config = config,
         clock = virtualClock(scope),
@@ -129,12 +129,12 @@ class QuilterGapTest {
         assertEquals(5L, repB.state.value.value, "B should have received seq=1")
 
         // Re-broadcast seq=1 — simulates retransmit / network dup
-        val duplicateMsg = QuiltMessage.Delta(
+        val duplicateMsg = gcounterSer.delta(
             sender = repA.replica,
             seq = 1L,
             delta = GCounter.of(repA.replica to 5L),
         )
-        seamA.broadcast(Cbor.encodeToByteArray(gcounterSer, duplicateMsg))
+        seamA.broadcast(gcounterSer.encode(duplicateMsg))
         testScheduler.advanceUntilIdle()
 
         // State must remain 5, not 10 — duplicate is absorbed idempotently

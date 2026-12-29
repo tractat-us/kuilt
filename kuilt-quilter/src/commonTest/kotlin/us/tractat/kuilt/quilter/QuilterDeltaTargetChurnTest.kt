@@ -39,7 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
-private val CHURN_MSG_SER = QuiltMessage.serializer(GCounter.serializer())
+private val CHURN_MSG_SER = QuiltCodec(GCounter.serializer())
 
 class QuilterDeltaTargetChurnTest {
 
@@ -79,7 +79,7 @@ class QuilterDeltaTargetChurnTest {
             replica = aReplica,
             seam = seamA,
             initial = GCounter.ZERO,
-            messageSerializer = CHURN_MSG_SER,
+            stateSerializer = CHURN_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = baseConfig,
             deltaTargets = { _ -> targetPeers.value },
@@ -90,7 +90,7 @@ class QuilterDeltaTargetChurnTest {
             replica = ReplicaId(seamB.selfId.value),
             seam = seamB,
             initial = GCounter.ZERO,
-            messageSerializer = CHURN_MSG_SER,
+            stateSerializer = CHURN_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = baseConfig,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -100,7 +100,7 @@ class QuilterDeltaTargetChurnTest {
             replica = ReplicaId(seamC.selfId.value),
             seam = seamC,
             initial = GCounter.ZERO,
-            messageSerializer = CHURN_MSG_SER,
+            stateSerializer = CHURN_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = baseConfig,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -188,7 +188,7 @@ class QuilterDeltaTargetChurnTest {
             replica = aReplica,
             seam = seamA,
             initial = GCounter.ZERO,
-            messageSerializer = CHURN_MSG_SER,
+            stateSerializer = CHURN_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = baseConfig,
             deltaTargets = { _ -> targetPeers.value },
@@ -199,7 +199,7 @@ class QuilterDeltaTargetChurnTest {
             replica = ReplicaId(seamB.selfId.value),
             seam = seamB,
             initial = GCounter.ZERO,
-            messageSerializer = CHURN_MSG_SER,
+            stateSerializer = CHURN_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = baseConfig,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -209,7 +209,7 @@ class QuilterDeltaTargetChurnTest {
             replica = ReplicaId(seamC.selfId.value),
             seam = seamC,
             initial = GCounter.ZERO,
-            messageSerializer = CHURN_MSG_SER,
+            stateSerializer = CHURN_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = baseConfig,
             clock = MonotonicMillis { testScheduler.currentTime },

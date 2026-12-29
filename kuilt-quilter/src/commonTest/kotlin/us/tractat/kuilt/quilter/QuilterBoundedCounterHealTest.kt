@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.time.Duration.Companion.milliseconds
 
-private val BC_SER = QuiltMessage.serializer(BoundedCounter.serializer())
+private val BC_SER = QuiltCodec(BoundedCounter.serializer())
 
 class QuilterBoundedCounterHealTest {
 
@@ -55,7 +55,7 @@ class QuilterBoundedCounterHealTest {
             replica = aRep,
             seam = chaosA,
             initial = initial,
-            messageSerializer = BC_SER,
+            stateSerializer = BC_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             random = Random(3),
@@ -65,7 +65,7 @@ class QuilterBoundedCounterHealTest {
             replica = bRep,
             seam = seamB,
             initial = initial,
-            messageSerializer = BC_SER,
+            stateSerializer = BC_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },

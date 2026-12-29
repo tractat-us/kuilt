@@ -1925,6 +1925,27 @@ sealed class us.tractat.kuilt.crdt/JsonValue { // us.tractat.kuilt.crdt/JsonValu
         final fun toString(): kotlin/String // us.tractat.kuilt.crdt/JsonValue.Bool.toString|toString(){}[0]
     }
 
+    final class Newer : us.tractat.kuilt.crdt/JsonValue { // us.tractat.kuilt.crdt/JsonValue.Newer|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/JsonValue.Newer.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/JsonValue.Newer.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.crdt/JsonValue.Newer.toString|toString(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/JsonValue.Newer> { // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.crdt/JsonValue.Newer // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.crdt/JsonValue.Newer) // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.crdt.JsonValue.Newer){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.crdt/JsonValue.Newer.Companion|null[0]
+            final val $childSerializers // us.tractat.kuilt.crdt/JsonValue.Newer.Companion.$childSerializers|{}$childSerializers[0]
+
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/JsonValue.Newer> // us.tractat.kuilt.crdt/JsonValue.Newer.Companion.serializer|serializer(){}[0]
+        }
+    }
+
     final class Num : us.tractat.kuilt.crdt/JsonValue { // us.tractat.kuilt.crdt/JsonValue.Num|null[0]
         constructor <init>(kotlin/Double) // us.tractat.kuilt.crdt/JsonValue.Num.<init>|<init>(kotlin.Double){}[0]
 
