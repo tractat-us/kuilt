@@ -42,14 +42,18 @@ CONSTANTS Rule,      \* "today", "report", "inline", "standstill", "window", "wi
           LateOpen,  \* "b" says that its end is open at a moment of its choosing, or never
           OpenRule,  \* before then, "a": "handshake" has no peer yet, so its app sends nothing;
                      \* "waits" holds a send with no clock; "clock" holds it with the clock running
-          CloseOnBye \* an end closes the link as soon as it reads a goodbye
+          CloseOnBye, \* an end closes the link as soon as it reads a goodbye
+          Ahead,     \* how many frames of other peers the app takes before each of this link's
+          Gap,       \* ticks between two repeated reports, at least
+          Repeat     \* an end repeats its last report as its app takes one of those, and a
+                     \* sender takes the same count again as a sign that the app goes on
 
 VARIABLES pipe, open, pending, sent, reported, took, told, stage,
           lazy, clock, held, stale, mode, slept, cutBy, crossed, air, credit,
-          left, frames, stageQ, bye, stuck, opened
+          left, frames, stageQ, bye, stuck, opened, ahead, sign, since
 vars == <<pipe, open, pending, sent, reported, took, told, stage,
           lazy, clock, held, stale, mode, slept, cutBy, crossed, air, credit,
-          left, frames, stageQ, bye, stuck, opened>>
+          left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 Ends == {"a", "b"}
 None == "none"
@@ -100,9 +104,11 @@ Acceptable(e) ==
 Outstanding(e) == sent[e] + (IF pending[e] THEN 1 ELSE 0) > reported[e]
 (* An end that has said goodbye reports no more, unless AfterBye. *)
 MayReport(e) == AfterBye \/ bye[e] # "sent"
+(* An app that goes on is a reason to repeat a report, at most once in Gap. *)
+SignDue(e) == sign[e] /\ since[e] >= Gap
 (* The transport takes nothing, and a goodbye or a report waits for it. *)
 Refused(e) ==
-    ~CanPut(e) /\ ((bye[e] = "pending" /\ ~pending[e]) \/ (told[e] < took[e] /\ MayReport(e)))
+    ~CanPut(e) /\ ((bye[e] = "pending" /\ ~pending[e]) \/ ((told[e] < took[e] \/ SignDue(e)) /\ MayReport(e)))
 
 (* When e's stall clock runs. *)
 Counting(e) ==
@@ -155,6 +161,9 @@ Init ==
     /\ bye = [e \in Ends |-> "none"]
     /\ stuck = [e \in Ends |-> 0]
     /\ opened = [e \in Ends |-> e = "b" \/ ~LateOpen]
+    /\ ahead = [e \in Ends |-> Ahead]
+    /\ sign = [e \in Ends |-> FALSE]
+    /\ since = [e \in Ends |-> 0]
 
 (* The app hands the seam a frame. *)
 Offer(e) ==
@@ -163,7 +172,7 @@ Offer(e) ==
     /\ pending' = [pending EXCEPT ![e] = TRUE]
     /\ left' = [left EXCEPT ![e] = IF Cut1 THEN Size(e) ELSE 1]
     /\ frames' = [frames EXCEPT ![e] = @ + 1]
-    /\ UNCHANGED <<pipe, open, crossed, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 (* The transport takes it: the whole frame, or its next piece. *)
 Accept(e) ==
@@ -174,7 +183,7 @@ Accept(e) ==
     /\ pending' = [pending EXCEPT ![e] = left[e] > 1]
     /\ clock' = [clock EXCEPT ![e] = IF Rule \in {"today", "windowWaits"} \/ ~Outstanding(e) THEN 0 ELSE @]
     /\ credit' = [credit EXCEPT ![e] = IF ~Outstanding(e) THEN 0 ELSE @]
-    /\ UNCHANGED <<reported, took, told, stage, lazy, held, stale, mode, slept, cutBy, air, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<reported, took, told, stage, lazy, held, stale, mode, slept, cutBy, air, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 (* Without a window, the app takes a frame straight from the link. *)
 TakeData(e) ==
@@ -182,7 +191,7 @@ TakeData(e) ==
     /\ took' = [took EXCEPT ![e] = @ + Head(In(e)).n]
     /\ Pop(e)
     /\ lazy' = [lazy EXCEPT ![e] = 0]
-    /\ UNCHANGED <<pending, sent, reported, told, stage, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pending, sent, reported, told, stage, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 (* With one, the seam reads the link into room it has promised, and the app
    takes from there. A whole frame that fits no window is read into an empty
@@ -201,7 +210,7 @@ MoveData(e) ==
                /\ credit' = [credit EXCEPT ![e] = Min(@ + i.n, Window)]
           ELSE UNCHANGED <<clock, credit>>
     /\ Pop(e)
-    /\ UNCHANGED <<pending, sent, reported, took, told, lazy, held, stale, mode, slept, cutBy, air, left, frames, bye, stuck, opened>>
+    /\ UNCHANGED <<pending, sent, reported, took, told, lazy, held, stale, mode, slept, cutBy, air, left, frames, bye, stuck, opened, ahead, sign, since>>
 
 (* A piece that does not end its frame is joined to the pieces before it. The
    one ahead of it in the room is never a whole frame that waits for the app,
@@ -213,30 +222,42 @@ Join(e) ==
     /\ stageQ' = [stageQ EXCEPT ![e] = Tail(@)]
     /\ stage' = [stage EXCEPT ![e] = @ - 1]
     /\ took' = [took EXCEPT ![e] = IF Pieces = "join" THEN @ + 1 ELSE @]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, told, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, told, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, bye, stuck, opened, ahead, sign, since>>
 
 TakeStage(e) ==
-    /\ Windowed /\ CanTake(e)
+    /\ Windowed /\ CanTake(e) /\ ahead[e] = 0
+    /\ ahead' = [ahead EXCEPT ![e] = Ahead]
     /\ LET i == Head(stageQ[e]) IN
        /\ stage' = [stage EXCEPT ![e] = @ - i.n]
        /\ took' = [took EXCEPT ![e] = @ + (IF Pieces = "inbox" THEN Size(Other(e)) ELSE i.n)]
     /\ stageQ' = [stageQ EXCEPT ![e] = Tail(@)]
     /\ lazy' = [lazy EXCEPT ![e] = 0]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, told, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, told, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, bye, stuck, opened, sign, since>>
+
+(* The inbox is full of other peers' frames, and the app takes one of them.
+   That is a sign for this link's far end, whose frame still waits. *)
+TakeOther(e) ==
+    /\ Windowed /\ CanTake(e) /\ ahead[e] > 0
+    /\ ahead' = [ahead EXCEPT ![e] = @ - 1]
+    /\ lazy' = [lazy EXCEPT ![e] = 0]
+    /\ sign' = [sign EXCEPT ![e] = Repeat]
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened, since>>
 
 (* A report says how much its sender has counted, in all. One that names more
-   than was sent is a lie, and ends the link. *)
+   than was sent is a lie, and ends the link. With Repeat, the same count again
+   shows progress too, while something is unreported. *)
 TakeReport(e) ==
     /\ SeamReads(e) /\ HeadIs(e, "R")
-    /\ LET n == Head(In(e)).n IN
+    /\ LET n == Head(In(e)).n
+           shows == n > reported[e] \/ (Repeat /\ n = reported[e] /\ Outstanding(e)) IN
        /\ Pop(e)
        /\ IF n > sent[e]
           THEN cutBy' = e /\ UNCHANGED <<reported, clock, credit>>
           ELSE /\ cutBy' = cutBy
                /\ reported' = [reported EXCEPT ![e] = Max(@, n)]
-               /\ clock' = [clock EXCEPT ![e] = IF n > reported[e] THEN 0 ELSE @]
-               /\ credit' = [credit EXCEPT ![e] = IF n > reported[e] THEN 0 ELSE @]
-    /\ UNCHANGED <<pending, sent, took, told, stage, lazy, held, stale, mode, slept, air, left, frames, stageQ, bye, stuck, opened>>
+               /\ clock' = [clock EXCEPT ![e] = IF shows THEN 0 ELSE @]
+               /\ credit' = [credit EXCEPT ![e] = IF shows THEN 0 ELSE @]
+    /\ UNCHANGED <<pending, sent, took, told, stage, lazy, held, stale, mode, slept, air, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 (* Something that is not data went out. If nothing else is owed to this end,
    its clock has nothing to wait for. *)
@@ -245,20 +266,22 @@ HandedOver(e) ==
     /\ credit' = [credit EXCEPT ![e] = IF HandClock /\ ~Outstanding(e) THEN 0 ELSE @]
 
 CanReport(e) ==
-    /\ Reports /\ told[e] < took[e] /\ CanPut(e) /\ MayReport(e)
+    /\ Reports /\ (told[e] < took[e] \/ SignDue(e)) /\ CanPut(e) /\ MayReport(e)
     /\ IF Cut1 THEN SeamReads(e) ELSE Reads(e)
 PutReport(e) ==
     /\ CanReport(e)
     /\ Put(e, R(took[e]))
     /\ told' = [told EXCEPT ![e] = took[e]]
+    /\ sign' = [sign EXCEPT ![e] = FALSE]
+    /\ since' = [since EXCEPT ![e] = 0]
     /\ HandedOver(e)
-    /\ UNCHANGED <<pending, sent, reported, took, stage, lazy, held, stale, mode, slept, cutBy, air, left, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pending, sent, reported, took, stage, lazy, held, stale, mode, slept, cutBy, air, left, frames, stageQ, bye, stuck, opened, ahead>>
 
 Lie(e) ==
     /\ mode[e] = "liar" /\ CanPut(e) /\ told[e] <= sent[Other(e)]
-    /\ Put(e, R(told[e] + 1))
-    /\ told' = [told EXCEPT ![e] = @ + 1]
-    /\ UNCHANGED <<pending, sent, reported, took, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened>>
+    /\ \E n \in {told[e] + 1} \cup (IF Repeat THEN {told[e]} ELSE {}) :
+           Put(e, R(n)) /\ told' = [told EXCEPT ![e] = n]
+    /\ UNCHANGED <<pending, sent, reported, took, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 (* "a" retires the link, between two frames of its own. A goodbye says that
    its end will write no more data here. The end that reads one finishes the
@@ -266,20 +289,20 @@ Lie(e) ==
 Retire ==
     /\ MayRetire /\ mode["a"] = "steady" /\ bye["a"] = "none" /\ ~pending["a"]
     /\ bye' = [bye EXCEPT !["a"] = "pending"]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, stuck, opened, ahead, sign, since>>
 CanBye(e) == Awake(e) /\ bye[e] = "pending" /\ ~pending[e] /\ CanPut(e)
 PutBye(e) ==
     /\ CanBye(e)
     /\ Put(e, G)
     /\ bye' = [bye EXCEPT ![e] = "sent"]
     /\ HandedOver(e)
-    /\ UNCHANGED <<pending, sent, reported, took, told, stage, lazy, held, stale, mode, slept, cutBy, air, left, frames, stageQ, stuck, opened>>
+    /\ UNCHANGED <<pending, sent, reported, took, told, stage, lazy, held, stale, mode, slept, cutBy, air, left, frames, stageQ, stuck, opened, ahead, sign, since>>
 TakeBye(e) ==
     /\ SeamReads(e) /\ HeadIs(e, "G")
     /\ Pop(e)
     /\ cutBy' = IF bye[e] = "sent" \/ CloseOnBye THEN Closed ELSE cutBy
     /\ bye' = [bye EXCEPT ![e] = IF @ = "none" THEN "pending" ELSE @]
-    /\ UNCHANGED <<pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, air, credit, left, frames, stageQ, stuck, opened>>
+    /\ UNCHANGED <<pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, air, credit, left, frames, stageQ, stuck, opened, ahead, sign, since>>
 
 (* "b" has let the link in, and "a" learns of it. Like a report, that shows
    a far end that is alive. *)
@@ -287,18 +310,18 @@ OpenArrives ==
     /\ ~opened["a"] /\ mode["b"] = "steady"
     /\ opened' = [opened EXCEPT !["a"] = TRUE]
     /\ clock' = [clock EXCEPT !["a"] = 0]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, held, stale, mode, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, ahead, sign, since>>
 
 Change(m) ==
     /\ m \in FarModes /\ mode["b"] = "steady"
     /\ mode' = [mode EXCEPT !["b"] = m]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 Sleep ==
     /\ MaySleep /\ mode["a"] = "steady" /\ ~slept["a"]
     /\ mode' = [mode EXCEPT !["a"] = "asleep"]
     /\ slept' = [slept EXCEPT !["a"] = TRUE]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 (* It was away for longer than Bound. A clock read off the wall has run all
    that time. One counted in slices has one slice more. *)
 Wake ==
@@ -308,7 +331,7 @@ Wake ==
                     IF ~Counting("a") THEN @ ELSE IF Slices THEN Min(@ + 1, Limit("a")) ELSE Limit("a")]
     /\ held' = [held EXCEPT !["b"] = 0]
     /\ stale' = [stale EXCEPT !["b"] = 0]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, slept, cutBy, air, credit, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 (* The network carries one item of e's at a time, and each unit takes Net
    ticks. *)
@@ -318,7 +341,7 @@ Cross(e) ==
     /\ Due(e)
     /\ crossed' = [crossed EXCEPT ![e] = @ + 1]
     /\ air' = [air EXCEPT ![e] = 0]
-    /\ UNCHANGED <<pipe, open, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, cutBy, credit, left, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, cutBy, credit, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 (* What a seam does by itself, before time moves on. *)
 Busy(e) ==
@@ -337,7 +360,7 @@ Cut(e) ==
     /\ Awake(e) /\ clock[e] >= Limit(e)
     /\ \A f \in Ends : ~Busy(f) /\ ~Due(f)
     /\ cutBy' = e
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, air, credit, left, frames, stageQ, bye, stuck, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, lazy, clock, held, stale, mode, slept, air, credit, left, frames, stageQ, bye, stuck, opened, ahead, sign, since>>
 
 Urgent(e) == Busy(e) \/ (Awake(e) /\ clock[e] >= Limit(e))
 
@@ -345,6 +368,7 @@ Tick ==
     /\ \A e \in Ends : ~Urgent(e) /\ ~Due(e)
     /\ air' = [e \in Ends |-> IF Flying(e) THEN air[e] + 1 ELSE 0]
     /\ lazy' = [e \in Ends |-> IF CanTake(e) THEN lazy[e] + 1 ELSE 0]
+    /\ since' = [e \in Ends |-> IF Repeat THEN Min(since[e] + 1, Gap) ELSE 0]
     /\ clock' = [e \in Ends |-> IF Awake(e) /\ Counting(e) THEN clock[e] + 1 ELSE clock[e]]
     /\ held' = [e \in Ends |->
                    IF mode[e] = "steady" /\ pending[e] /\ ~Acceptable(e) /\ mode[Other(e)] # "steady"
@@ -355,11 +379,11 @@ Tick ==
     /\ stuck' = [e \in Ends |->
                     IF mode[e] = "steady" /\ Refused(e) /\ mode[Other(e)] # "steady"
                     THEN Min(stuck[e] + 1, HeldCap) ELSE stuck[e]]
-    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, mode, slept, cutBy, credit, left, frames, stageQ, bye, opened>>
+    /\ UNCHANGED <<pipe, open, crossed, pending, sent, reported, took, told, stage, mode, slept, cutBy, credit, left, frames, stageQ, bye, opened, ahead, sign>>
 
 Next ==
     /\ cutBy = None
-    /\ \/ \E e \in Ends : \/ Offer(e) \/ Accept(e) \/ TakeData(e) \/ MoveData(e) \/ Join(e) \/ TakeStage(e)
+    /\ \/ \E e \in Ends : \/ Offer(e) \/ Accept(e) \/ TakeData(e) \/ MoveData(e) \/ Join(e) \/ TakeStage(e) \/ TakeOther(e)
                           \/ TakeReport(e) \/ PutReport(e) \/ Lie(e) \/ Cut(e) \/ Cross(e)
                           \/ PutBye(e) \/ TakeBye(e)
        \/ \E m \in FarModes : Change(m)
@@ -412,5 +436,6 @@ NeverFull == \A e \in Ends : Len(pipe[e]) < Cap
 NeverBothFull == \E e \in Ends : Len(pipe[e]) < Cap
 NeverAllHeard == ~(\A e \in Ends : took[e] = Sends(Other(e)) * Size(Other(e)) /\ reported[e] = sent[e])
 NeverWoke == ~(slept["a"] /\ mode["a"] = "steady")
+NeverRepeated == ~(\E e \in Ends : HeadIs(e, "R") /\ Head(In(e)).n = reported[e] /\ Outstanding(e))
 NeverStuck == \A e \in Ends : stuck[e] = 0
 =============================================================================

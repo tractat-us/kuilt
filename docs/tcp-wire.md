@@ -294,8 +294,13 @@ of them and a `Data` with the last. So every program that reads a paced link has
 on. A `Report` carries that count. A piece counts once its receiver has passed it on, so a program that has
 stopped reading stops counting. Send a `Report` within 100 ms of taking a piece, and at once when a
 quarter of the window you gave has been taken and not yet reported. A `Report` that is due goes before the
-next piece. Nothing answers a `Report`, and an idle link sends none. One that names no
-higher count than the last is ignored.
+next piece. Nothing answers a `Report`, and an idle link sends none. One that names a lower count than the
+last is ignored.
+
+**The same count again** says that the program goes on, though it has not come to your next piece yet. A peer
+MAY send its last `Report` again while a message waits for its program, if the program has taken something
+since. It SHOULD leave a few seconds between two of them: kuilt will leave a third of its 10 seconds. A program that has
+stopped sends none.
 
 **The window.** Each piece counts for its payload and 64 bytes more, so a full one counts for 65,536.
 What a sender has sent, and has not heard reported, MUST NOT count for more than the other side's
@@ -306,7 +311,7 @@ even while its program takes nothing. Otherwise its partner's reports wait behin
 nobody reads.
 
 **Letting go.** While something it sent is unreported, a peer runs a clock. A `Report` with a higher
-count starts the clock again. What arrives counts too, up to one window between two such reports:
+count, or with the same one again, starts the clock again. What arrives counts too, up to one window between two such reports:
 65,536 buys the whole 10 seconds, and less buys its share. When the clock reaches 10 seconds, kuilt cuts the
 connection and tears its seam with `CloseReason.Error`. The time and the clock are each peer's own policy. The
 frames are not.

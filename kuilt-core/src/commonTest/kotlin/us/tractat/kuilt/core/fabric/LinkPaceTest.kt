@@ -56,14 +56,73 @@ class LinkPaceTest {
     }
 
     @Test
-    fun onlyAHigherCountStartsTheClockAgain() {
+    fun aHigherCountStartsTheClockAgainAndALowerOneDoesNot() {
         repeat(3) { send(1) }
         pass(6.seconds)
         pace.reportArrived(1, now)
         pass(6.seconds)
-        pace.reportArrived(1, now)
         pace.reportArrived(0, now)
         assertEquals(4.seconds, timeToRunOut())
+    }
+
+    /** The far app goes on, and has no room yet for the piece that is unreported. */
+    @Test
+    fun theSameCountAgainStartsTheClockAgain() {
+        repeat(2) { send(1) }
+        pace.reportArrived(1, now)
+        repeat(5) {
+            pass(9.seconds)
+            assertNull(pace.reportArrived(1, now))
+        }
+        assertAll({ assertEquals(10.seconds, timeToRunOut()) }, { assertEquals(45.seconds, pace.wasGoodFor()) })
+    }
+
+    @Test
+    fun aCountOfZeroIsASignToo() {
+        send(1)
+        pass(9.seconds)
+        pace.reportArrived(0, now)
+        assertEquals(10.seconds, timeToRunOut())
+    }
+
+    @Test
+    fun theSameCountMakesNoRoomAndLeavesALinkAsBusyAsItWas() {
+        repeat(5) { send(FULL) }
+        pace.reportArrived(1, now)
+        send(FULL)
+        pace.reportArrived(1, now)
+        assertAll({ assertFalse(send(1)) }, { assertFalse(pace.isQuiet()) })
+    }
+
+    /** The far end owes no report, so its app says nothing about what this end waits for. */
+    @Test
+    fun theSameCountChangesNothingWhileNothingIsUnreported() {
+        val idle = pace.reportArrived(0, now) to pace.clock(now)
+        pace.offerOther(now)
+        pass(6.seconds)
+        pace.reportArrived(0, now)
+        val handOver = timeToRunOut()
+        assertAll({ assertEquals(null to StallClock.Still, idle) }, { assertEquals(4.seconds, handOver) })
+    }
+
+    @Test
+    fun theSameCountDoesNotMakeAnOutageShorterOrLonger() {
+        send(1)
+        pace.path(out = true, now)
+        pass(29.seconds)
+        pace.reportArrived(0, now)
+        val before = pace.clock(now)
+        pass(1.seconds)
+        assertAll({ assertEquals(StallClock.Running(1.seconds), before) }, { assertEquals(StallClock.PathGone, pace.clock(now)) })
+    }
+
+    @Test
+    fun theSameCountEndsADoubt() {
+        send(1)
+        pace.doubt(2.seconds, now)
+        pass(1.seconds)
+        pace.reportArrived(0, now)
+        assertEquals(10.seconds, timeToRunOut())
     }
 
     @Test
