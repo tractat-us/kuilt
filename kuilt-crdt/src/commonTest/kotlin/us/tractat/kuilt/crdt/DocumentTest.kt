@@ -193,7 +193,6 @@ class DocumentTest {
         )
     }
 
-    /** What is not there can be removed, as with a field. It cannot be written, since nothing says what it was. */
     /** Somebody sends two elements that stand at one spot, and differ in their age alone. Equal documents still read the same. */
     @Test
     fun equalDocumentsReadTheSameAlsoIfAPositionWasUsedTwice() {
@@ -212,6 +211,7 @@ class DocumentTest {
         )
     }
 
+    /** What is not there can be removed, as with a field. It cannot be written, since nothing says what it was. */
     @Test
     fun anElementThatIsGoneCannotBeWritten() {
         val gone = path("venues") + PathStep.Element(venues.elementsAt("venues")[0])
