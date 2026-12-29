@@ -9,10 +9,6 @@ import kotlin.test.assertTrue
 
 /**
  * The self-describing mesh frame body (#2474): a leading type byte, then the body.
- *
- * Ported from `:kuilt-nw`'s `NwWireTest` alongside the wire it covers — the two fabrics keep
- * independent wires that happen to have the same shape today, exactly as they keep independent
- * canonical-nonce tiebreaks.
  */
 class MeshWireTest {
 

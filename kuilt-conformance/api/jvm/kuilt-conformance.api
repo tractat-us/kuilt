@@ -816,6 +816,7 @@ public abstract class us/tractat/kuilt/conformance/RaftStorageConformanceSuite {
 	public final fun loadSnapshotBeforeAnySave_isNull ()V
 	public final fun logEntryIndexAndTerm_roundTripAtPlausibilityCeiling ()V
 	public final fun logEntryInternalFields_roundTripPerEntry ()V
+	public final fun logEntryInternalFields_surviveACutOfTheLog ()V
 	public final fun logEntryInternalFields_surviveAReopen ()V
 	public final fun logEntryTerm_roundTripsAtZero ()V
 	public abstract fun newStorage (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

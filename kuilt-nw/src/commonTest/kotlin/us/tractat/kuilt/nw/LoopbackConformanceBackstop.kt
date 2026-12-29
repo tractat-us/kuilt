@@ -66,6 +66,9 @@ import kotlin.time.Duration.Companion.seconds
  */
 val LOOPBACK_CONFORMANCE_WEAVE_BACKSTOP: Duration = 120.seconds
 
+/** Shorter than nw's 10 s, since the cases of a slow reader and a stopped one wait for several of these on the real clock. */
+val LOOPBACK_STALL_BOUND: Duration = 2.seconds
+
 /**
  * Build the host/joiner [Loom] pair a loopback conformance suite hands back from `newLoomPair()` — the
  * **only** way either suite builds one.
@@ -108,12 +111,14 @@ fun loopbackLoomPair(
         hostApi,
         serviceType = serviceType,
         random = Random(0),
+        stallBound = LOOPBACK_STALL_BOUND,
         weaveTimeout = LOOPBACK_CONFORMANCE_WEAVE_BACKSTOP,
     )
     val joiner = NwLoom(
         joinerApi,
         serviceType = serviceType,
         random = Random(1),
+        stallBound = LOOPBACK_STALL_BOUND,
         weaveTimeout = LOOPBACK_CONFORMANCE_WEAVE_BACKSTOP,
     )
     return failFast.dispatching(host, weaveDispatcher) to failFast.dispatching(joiner, weaveDispatcher)

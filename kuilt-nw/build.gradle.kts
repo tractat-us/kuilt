@@ -144,8 +144,6 @@ kotlin {
             implementation(libs.kotlin.testJunit)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.logback)
-            // NwLinkOrderLincheckTest: Lincheck runs NwLinkOrder through its interleavings (#4369).
-            implementation(libs.lincheck)
         }
         // Prints the fabric's log lines for whoever reads the Android unit-test output. Without it they
         // go to SLF4J's no-op logger (#3765). The JVM tests above also read lines back through Logback.

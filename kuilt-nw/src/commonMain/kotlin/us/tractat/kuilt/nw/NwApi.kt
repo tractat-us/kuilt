@@ -78,8 +78,8 @@ public class NwConnectFailedException(message: String) : Exception(message)
  * interface only moves raw bytes over an already-open connection.
  *
  * ## The end of a session
- * A closing seam stops collecting, calls [disconnect] on every connection it knows of, then [stopListening] and
- * [stopBrowsing], one after the other, whether or not its caller is cancelled. A [startListening] or
+ * A closing seam stops collecting and calls [disconnect] on every connection it knows of, on all of them at the same time. When they have returned, it calls
+ * [stopListening] and then [stopBrowsing], whether or not its caller is cancelled. A [startListening] or
  * [startBrowsing] still in progress is cancelled and waited for first, so none overlaps or follows the stops.
  * `close` waits for each of these calls, so they must return.
  *

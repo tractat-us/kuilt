@@ -80,12 +80,18 @@ private suspend fun slowRun(way: OneWay, stallBound: Duration): SlowRun = corout
     SlowRun(way.from, way.to.selfId, flood, reader.count.value, reader.wrong.value).also { reader.stop() }
 }
 
-/** One app stops reading while the other sends. The sender lets it go, and a send that waited is not left waiting. */
+/**
+ * One app stops reading while the other sends. The sender lets it go, and a send that waited is not left waiting.
+ *
+ * It asks after the very broadcast that waited, and not after those behind it. A fabric that redials has the peer back within milliseconds, and a
+ * later broadcast then waits for its new link, as it should.
+ */
 internal suspend fun aStoppedReaderIsLetGo(sender: Seam, stopped: PeerId, stallBound: Duration): Unit = coroutineScope {
     assertTrue(stopped in sender.peers.value, "precondition: ${sender.selfId} lists $stopped before it stops")
-    val sending = async { flood(sender, stallBound, goOnFor = Duration.INFINITE) { stopped in sender.peers.value } }
+    val progress = FloodProgress()
+    val sending = async { flood(sender, stallBound / 2, goOnFor = Duration.INFINITE, progress) { stopped in sender.peers.value } }
     val without = withTimeoutOrNull(stallBound * 3) { sender.peers.first { stopped !in it } }
-    val ended = withTimeoutOrNull(stallBound) { sending.await() }
+    val ended = withTimeoutOrNull(stallBound) { progress.over.first { it > (progress.firstToWait.value ?: -1) } }
     sending.cancel()
     assertAll(
         { assertNotNull(without, "${sender.selfId} never let go of $stopped, which had stopped reading") },
@@ -121,6 +127,15 @@ private fun sizeOf(number: Int, budget: Int?): Int = when {
 
 private class Flood(val sent: Int, val waited: Boolean, val failure: Throwable?)
 
+/** What a [flood] has got to, for whoever watches it. */
+private class FloodProgress {
+    /** The number of the first broadcast that had to wait for `notable`, counted from 0. */
+    val firstToWait = MutableStateFlow<Int?>(null)
+
+    /** How many broadcasts are over, one way or the other. */
+    val over = MutableStateFlow(0)
+}
+
 /**
  * Broadcast until one has to wait for [notable], and then for [goOnFor] more. A timer and not a clock tells how long, so
  * that it holds in virtual time and in real time.
@@ -128,18 +143,30 @@ private class Flood(val sent: Int, val waited: Boolean, val failure: Throwable?)
  * It ends once [goOn] says no. A hub that has let its last peer go stays open, and its broadcasts never wait. Going on with those would
  * keep virtual time where it is, for ever.
  */
-private suspend fun flood(from: Seam, notable: Duration, goOnFor: Duration, goOn: () -> Boolean = { true }): Flood = coroutineScope {
+private suspend fun flood(
+    from: Seam,
+    notable: Duration,
+    goOnFor: Duration,
+    progress: FloodProgress = FloodProgress(),
+    goOn: () -> Boolean = { true },
+): Flood = coroutineScope {
     var sent = 0
     var goingOn: Job? = null
     var failure: Throwable? = null
     while (goOn() && (goingOn?.isActive ?: (sent < MOST_FRAMES))) {
-        val timer = launch { delay(notable) }
+        val number = progress.over.value
+        val timer = launch {
+            delay(notable)
+            progress.firstToWait.compareAndSet(null, number)
+        }
         try {
             from.broadcast(numbered(sent, minOf(SMALL_FRAME, from.maxPayloadBytes ?: SMALL_FRAME)))
             sent++
+            progress.over.value = number + 1
         } catch (refused: Throwable) {
             currentCoroutineContext().ensureActive()
             failure = refused
+            progress.over.value = number + 1
             break
         } finally {
             if (goingOn == null && timer.isCompleted) goingOn = launch { delay(goOnFor) }

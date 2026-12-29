@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
  * ## The two properties
  *  1. **Double-arm guard.** Pre-#1478 every `ready` unconditionally emitted `connectionOpened` (and
  *     armed a receive loop). On a `waiting → ready` recovery — the path this PR introduces — that
- *     double-armed: a duplicate `NwHello` + a second concurrent receive loop. The fix opens only on the
+ *     double-armed: a second greeting + a second concurrent receive loop. The fix opens only on the
  *     FIRST ready, so exactly ONE `connectionOpened` fires across `ready → waiting → ready`.
  *  2. **Viability state.** Path state is drop-tolerant per-connection latest-value STATE (#1509/#1539): the
  *     FIRST `ready` sets the connection's latest value [NwConnState.Viable] (path up), an established

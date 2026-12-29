@@ -1119,6 +1119,35 @@ public abstract class RaftStorageConformanceSuite {
     }
 
     /**
+     * As [logEntryInternalFields_roundTripPerEntry], for the entries that *stay* when a part of the log is thrown away (#4572).
+     *
+     * A storage that keeps the whole log in one record writes the rest anew at [RaftStorage.truncateFrom] and [RaftStorage.discardLogPrefix].
+     * One that leaves a field out there passes every property above, which read the log as `appendEntries` wrote it. So each entry here
+     * stays through one such cut at least, and is then read from a new handle.
+     *
+     * Measured with a decorator over `InMemoryRaftStorage` that leaves out one of the four fields as it writes the rest anew: each of the eight,
+     * four fields in two functions, reds this property and nothing else.
+     */
+    @Test
+    public fun logEntryInternalFields_surviveACutOfTheLog(): TestResult = runTest {
+        val written = internalFieldEntries()
+        val tail = LogEntry(index = 5L, term = 2L, command = byteArrayOf(5))
+        val kept = mapOf(
+            "truncateFrom" to newStorage().apply { appendEntries(written + tail); truncateFrom(5L) },
+            "discardLogPrefix" to newStorage().apply {
+                appendEntries(listOf(tail.copy(index = 1L)) + written.map { it.copy(index = it.index + 1L) })
+                saveSnapshot(SnapshotMeta(lastIncludedIndex = 1L, lastIncludedTerm = 2L), byteArrayOf(1))
+                discardLogPrefix(1L)
+            },
+        ).mapValues { (_, storage) -> reopened(storage).entries() }
+        assertAll(
+            { assertInternalFieldsAreNonDefault(written) },
+            { assertEquals(written, kept["truncateFrom"], "whole, all fields of each, after truncateFrom") },
+            { assertEquals(written.map { it.copy(index = it.index + 1L) }, kept["discardLogPrefix"], "whole, all fields of each, after discardLogPrefix") },
+        )
+    }
+
+    /**
      * [SnapshotMeta.config], and [SnapshotMeta.needs] beside it.
      *
      * The suite once asserted two fields of a snapshot's metadata, and the third is the one the

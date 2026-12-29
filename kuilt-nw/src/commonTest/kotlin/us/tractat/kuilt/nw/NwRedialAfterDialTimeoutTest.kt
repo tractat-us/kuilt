@@ -4,9 +4,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
@@ -28,22 +26,22 @@ import kotlin.time.Duration.Companion.seconds
 class NwRedialAfterDialTimeoutTest {
 
     @Test
-    fun aDialThatThrowsIsDialledAgain() = runTest(StandardTestDispatcher()) {
+    fun aDialThatThrowsIsDialledAgain() = nwTest {
         assertRedialsAfter { throw IllegalStateException("refused") }
     }
 
     @Test
-    fun aDialThatTimesOutInsideTheBindingIsDialledAgain() = runTest(StandardTestDispatcher()) {
+    fun aDialThatTimesOutInsideTheBindingIsDialledAgain() = nwTest {
         assertRedialsAfter { withTimeout(1.seconds) { awaitCancellation() } }
     }
 
     @Test
-    fun aDialThatHangsIsGivenUpAndDialledAgain() = runTest(StandardTestDispatcher()) {
+    fun aDialThatHangsIsGivenUpAndDialledAgain() = nwTest {
         assertRedialsAfter { awaitCancellation() }
     }
 
     @Test
-    fun aDialStillInProgressHasNoSecondOneBesideIt() = runTest(StandardTestDispatcher()) {
+    fun aDialStillInProgressHasNoSecondOneBesideIt() = nwTest {
         val radio = FakeNwRadio()
         val api = NobodyAnswers(FakeNwApi(radio, deviceId = "dev-0", serviceName = "peer-A"))
         FakeNwApi(radio, deviceId = "dev-1", serviceName = "peer-B").startListening("peer-B", TYPE)

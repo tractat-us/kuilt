@@ -9,14 +9,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -49,7 +46,7 @@ class NwCloseReachesTheBindingTest {
 
             val closer = launch { seam.close() }
             testScheduler.runCurrent()
-            val heldInTheFirstHangUp = rig.api.calls.toList()
+            val heldInTheHangUps = rig.api.calls.toList()
             closer.cancel()
             testScheduler.runCurrent()
             val tornDownWhileHeld = seam.tornDown.isCompleted
@@ -59,7 +56,7 @@ class NwCloseReachesTheBindingTest {
             assertAll(
                 { assertEquals(3, peersBefore, "rig: two peers were connected") },
                 { assertEquals(setOf(LISTENING, BROWSING), rolesBefore, "rig: both roles were running") },
-                { assertEquals(listOf("disconnect"), heldInTheFirstHangUp, "rig: the closer was cancelled inside the first hang-up") },
+                { assertEquals(listOf("disconnect", "disconnect"), heldInTheHangUps, "rig: the closer was cancelled inside the hang-ups") },
                 { assertTrue(closer.isCancelled, "rig: the closer was cancelled") },
                 { assertFalse(tornDownWhileHeld, "the binding is not let go while a call on it is in progress") },
                 { assertEquals(2, rig.api.calls.count { it == "disconnect" }, "every link must be hung up") },
@@ -144,7 +141,7 @@ class NwCloseReachesTheBindingTest {
      * clock for ever, and then a failed assertion reads as a test that never ends.
      */
     private fun withRig(peers: Int, test: suspend TestScope.(Rig) -> Unit) =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val rig = Rig(peers)
             try {
                 test(rig)

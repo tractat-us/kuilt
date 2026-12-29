@@ -19,8 +19,8 @@ public value class NwConnectionId(public val value: String)
  * #1502). It is the key the pre-dial self-filter and the redial coordinator key on.
  * **Backstop:** if a browsed endpoint carries no TXT PeerId (absent or malformed),
  * the runtime falls back to `id = serviceName` (the pre-Option-A behaviour); the
- * post-connect `NwSeam` self-connection guard, which resolves the `PeerId` from the
- * [NwHello] handshake, remains the correctness backstop for that case.
+ * post-connect `NwSeam` self-connection guard, which learns the `PeerId` from the
+ * greeting, remains the correctness backstop for that case.
  *
  * [serviceName] is the advertised Bonjour instance name of the remote endpoint, and it
  * is the **dial target** — mDNS re-resolves it at connect time, so it must name exactly

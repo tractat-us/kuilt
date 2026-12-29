@@ -4,6 +4,10 @@ package us.tractat.kuilt.raft
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -290,6 +294,38 @@ class TooOldForItsLogTest {
     }
 
     /** `p` is with the leader already, so only the leader's answer says what became of it. */
+    /** The two ways on from there. If one of them left out what the command needs, every old app would be given it. */
+    @Test
+    fun aProposalThatWaitedForALeaderIsForwardedWithWhatItNeeds() = raftRunTest {
+        val sim = mixed(newer = setOf(v1, v2, v3))
+        sim.crash(v2)
+        sim.crash(v3)
+        sim.settle()
+        sim.network.recording = true
+        val x = async { sim.nodes.getValue(v1).proposeNeeding(1, bytes("X")) }
+        sim.settle()
+        assertFalse(x.isCompleted, "rig: it waits")
+        fun forwards() = sim.network.sent.map { it.message }.filterIsInstance<RaftMessage.Forward>()
+        assertEquals(emptyList(), forwards(), "rig: for a leader")
+
+        sim.deliverAppendEntries(to = v1, from = v2, term = 50)
+        sim.settle()
+
+        assertEquals(listOf(1), forwards().map { it.needs })
+        x.cancel()
+    }
+
+    @Test
+    fun aProposalThatWaitedForItsOwnNodeToLeadIsWrittenWithWhatItNeeds() = raftRunTest {
+        val sim = mixed(boot = ClusterConfig(setOf(v1)))
+        val only = sim.nodes.getValue(v1)
+        assertFalse(only.role.value is RaftRole.Leader, "rig: it waits")
+
+        val x = only.proposeNeeding(1, bytes("X"))
+
+        assertEquals(1, sim.storages.getValue(v1).entries(x.index).first().needs)
+    }
+
     @Test
     fun aProposalThatIsWithTheLeaderWaitsForItsAnswer() = raftRunTest {
         val sim = alone()
@@ -417,6 +453,43 @@ class TooOldForItsLogTest {
         }
         assertEquals("needs".length + 1 + 5, firstPart(needs = 0) - firstPart(needs = Int.MAX_VALUE), "the name and the number")
     }
+
+    /** Each test here leans on [RaftSimulation.checkInvariants] for it. So the check is made to fail once for each way in which an app is given something. */
+    @Test
+    fun theSimulationSeesAnAppThatIsGivenTooMuch() = raftRunTest {
+        val behind = Committed.Entry(entry(4))
+        suspend fun seen(leak: (RaftNode) -> RaftNode, state: suspend (RaftSimulation) -> Unit): Boolean {
+            val config = fastRaftConfig()
+            val sim = RaftSimulation(listOf(v1, v2, v3), this, backgroundScope, knows = { 0 }) { id, transport, storage, scope ->
+                val node = RaftEngine(three, transport, storage, config, scope, onMetric = null, knows = 0)
+                if (id == v3) leak(node) else node
+            }
+            sim.crash(v1)
+            sim.crash(v2)
+            sim.settle()
+            state(sim)
+            delay(20)
+            return runCatchingCancellable { sim.checkInvariants() }.exceptionOrNull()?.message.orEmpty().startsWith("given to an app")
+        }
+        class ByCommitted(node: RaftNode) : RaftNode by node { override val committed = node.committed.andThen(behind) }
+        class ByReplay(node: RaftNode) : RaftNode by node { override fun committedFrom(fromIndex: Long) = committed.andThen(behind) }
+        class ByIndex(node: RaftNode) : RaftNode by node {
+            override val commitIndex = MutableStateFlow(0L).also { backgroundScope.launch { delay(10); it.value = 4L } }
+        }
+        val anEntry: suspend (RaftSimulation) -> Unit = {
+            it.deliverAppendEntries(to = v3, from = v1, term = 5, entries = listOf(entry(1), entry(2, needs = 1), entry(3), entry(4)), leaderCommit = 4)
+        }
+        val aSnapshot: suspend (RaftSimulation) -> Unit = {
+            it.deliverInstallSnapshot(to = v3, from = v1, term = 5, lastIncludedIndex = 3, lastIncludedTerm = 5, needs = 1)
+        }
+        for ((what, state) in listOf("an entry" to anEntry, "a snapshot" to aSnapshot)) {
+            val results = listOf<(RaftNode) -> RaftNode>({ it }, ::ByCommitted, ::ByReplay, ::ByIndex).map { seen(it, state) }
+            assertEquals(listOf(false, true, true, true), results, "behind $what: as it is, by committed, by committedFrom, by commitIndex")
+        }
+    }
+
+    /** What the node gives, and [last] once the log has reached the disk. */
+    private fun Flow<Committed>.andThen(last: Committed): Flow<Committed> = merge(this, flow { delay(10); emit(last) })
 
     /** `v3` alone is up. The test plays its leader. */
     private suspend fun TestScope.alone(): RaftSimulation {

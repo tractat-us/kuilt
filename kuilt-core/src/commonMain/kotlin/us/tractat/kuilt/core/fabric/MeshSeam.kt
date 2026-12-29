@@ -13,6 +13,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
@@ -210,6 +212,21 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
     val farGoodbye = CompletableDeferred<Unit>()
 
     suspend fun awaitLost(): LinkLoss = formed.awaitLost()
+
+    /** Its reader has a frame for which the app has no room yet. */
+    val isHeldUp = MutableStateFlow(false)
+
+    /**
+     * Suspends until the far end's stream has ended and the app keeps this link's reader from finding out. Returns why it ended, or `null`
+     * for a good end. A transport that paces by itself does not say.
+     *
+     * With nothing kept back the reader says it itself, once it has left the line of arrivals. Then a peer mesh ends as its last peer leaves, in one step.
+     */
+    suspend fun awaitEndNotSeen(): Throwable? {
+        val why = (conn as? PacedConnection ?: awaitCancellation()).awaitEnd()
+        isHeldUp.first { it }
+        return why
+    }
 
     /** How long the far end gave no cause for complaint here ([PacedConnection.wasGoodFor]). */
     val wasGoodFor: Duration get() = (conn as? PacedConnection)?.wasGoodFor ?: Duration.ZERO
@@ -442,9 +459,10 @@ internal fun buildFabricMesh(
     policy: DeliveryPolicy,
     admission: LinkAdmission,
     limits: MeshLimits,
+    largestFrame: Int?,
     onEvent: (MeshEvent) -> Unit,
     time: TimeSource = linkTimeOf(dispatcher),
-): Mesh = MeshSeam(selfId, dispatcher, random, policy, admission, whenEmpty, fabric, limits, onEvent, time).also { it.followFabric() }
+): Mesh = MeshSeam(selfId, dispatcher, random, policy, admission, whenEmpty, fabric, limits, onEvent, time, largestFrame).also { it.followFabric() }
 
 @OptIn(CoreInternalApi::class)
 private fun linkTimeOf(dispatcher: CoroutineContext): TimeSource = dispatcher[LinkTime]?.source ?: TimeSource.Monotonic
@@ -560,6 +578,8 @@ private class MeshSeam(
     private val limits: MeshLimits,
     private val onEvent: (MeshEvent) -> Unit,
     time: TimeSource,
+    /** The largest frame that a link of the fabric carries, for a [fabricMesh] that has none yet. */
+    private val largestFrame: Int? = null,
 ) : Mesh {
     private val settings =
         LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = limits.stallBound, pathBound = limits.pathBound).withTime(time)
@@ -670,8 +690,8 @@ private class MeshSeam(
      *
      * Links that cannot name a ceiling are skipped rather than collapsing the answer to `null`:
      * `null` means "unknown", so a mesh of one bounded and one unknown link is still bounded by
-     * what it does know. An empty (or wholly unknown) link set reports `null` — there is nothing to
-     * be bounded by yet, and a mesh's link set grows.
+     * what it does know. With no links, or only such ones, it is what the fabric said of its links
+     * ([largestFrame]), or `null` where it said nothing.
      *
      * So this value **tightens over a mesh's life**: a hub with no links yet, or a peer-mesh still
      * `Weaving`, reports "unknown", and the number appears — and may shrink again — as links
@@ -685,7 +705,7 @@ private class MeshSeam(
      */
     override val maxPayloadBytes: Int?
         get() = lock.withLock {
-            links.values.mapNotNull { it.conn.traits.sends.bytesOrNull }.minOrNull()
+            (links.values.mapNotNull { it.conn.traits.sends.bytesOrNull }.minOrNull() ?: largestFrame)
                 ?.let { (it - MeshWire.TYPE_BYTES).coerceAtLeast(0) }
         }
 
@@ -1089,11 +1109,17 @@ private class MeshSeam(
     /**
      * One link's reader, from when it is taken until the app has the last frame that arrived on it. A link that is lost
      * or cut is read to its end as well. Only then may a newer link's frames follow ([PeerArrivals.leave]).
+     *
+     * The peer does not wait for that. Once its link has ended it leaves [peers], however many of its frames the app has still to take (#4913).
      */
     private suspend fun readLoop(link: Link) {
         val peer = lock.withLock { arrivals[link.remoteId] } ?: return // The seam has ended.
         // The loop itself would not notice a lost link while the app is not collecting.
         val watching = scope.launch {
+            launch {
+                val why = link.awaitEndNotSeen()
+                if (why == null) letGo(link, loss = null) else losePeerFor(link, why)
+            }
             letGo(link, link.awaitLost())
             endDrain(link, MeshDisplacement.Outcome.LinkLoss)
         }
@@ -1114,7 +1140,9 @@ private class MeshSeam(
                             link.framesIn++
                             draining[link]?.let { it.frames++ }
                         }
+                        link.isHeldUp.value = true
                         peer.take(link, bytes, onAppGoesOn = link::appGoesOn)
+                        link.isHeldUp.value = false
                     }
                     MeshWireFrame.Goodbye -> {
                         // It comes behind all that the far end wrote here. Whatever this end still writes is read there.

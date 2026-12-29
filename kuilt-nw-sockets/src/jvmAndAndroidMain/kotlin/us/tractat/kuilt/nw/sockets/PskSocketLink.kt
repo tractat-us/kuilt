@@ -236,7 +236,6 @@ internal class PskSocketLink(
  * the socket. Nothing limits how many closed links wait at once: only peers that hold the room key can add to them.
  *
  * @property silence of the peer that ends the wait. A paced peer that is still reading what we sent reports what it takes.
- *   `:kuilt-nw` does not pace yet, so its peer can read slowly and say nothing. After this long it can lose our last bytes.
  * @property total for a peer that goes on sending.
  * @property bytes one frame of the largest size, which the peer may be in the middle of, and 1 MiB for what TLS adds to it
  *   and for what was sent around it.
