@@ -75,10 +75,13 @@ internal fun CoroutineScope.superviseVoterReconnection(
                     if (!present) {
                         var attempt = 0
                         while (true) {
-                            // Guard: full jitter's lower bound is ~0ms, so on a multi-threaded dispatcher
-                            // the redial below could fire once more before collectLatest processes the
-                            // post-addLink `true` emission. Cheap re-check avoids that redundant dial.
-                            if (peer in mesh.peers.value) break
+                            // Full jitter's lower bound is ~0ms, so the peer can be back before collectLatest has heard of it.
+                            // Wait here until it leaves and do not end the loop. A peer that comes and goes in between looks to
+                            // collectLatest as if it had never been back, so nothing would start the loop again.
+                            if (peer in mesh.peers.value) {
+                                mesh.peers.first { peer !in it }
+                                attempt = 0
+                            }
                             if (peer in mesh.refused.value) {
                                 mesh.refused.first { peer !in it }
                                 attempt = 0

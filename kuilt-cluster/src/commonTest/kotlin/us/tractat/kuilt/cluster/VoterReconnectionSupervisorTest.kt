@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.advanceTimeBy
@@ -124,6 +125,34 @@ class VoterReconnectionSupervisorTest {
             { assertTrue(p !in mesh.peers.value, "$p never came back") },
         )
 
+        job.cancel()
+    }
+
+    /** With no wait after the dial, and lost so soon that nobody who watches `peers` ever saw it back. */
+    @Test
+    fun aVoterThatIsLostAsSoonAsItIsBackIsDialledAgain() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val real = FakeMesh(self, initialPeers = setOf(p))
+        val mesh = object : Mesh by real {
+            override suspend fun addLink(conn: Connection, redialOf: PeerId?): AddedLink {
+                // Queued before the roster changes, so it runs before anyone who waits for that.
+                if (real.addLinkCount == 0) backgroundScope.launch { real.drop(p) }
+                return real.addLink(conn)
+            }
+        }
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p),
+            dial = { peer -> FakeConnection(peer) },
+            backoff = ExponentialBackoff(base = 100.milliseconds, cap = 1.seconds, random = Always(0.0)),
+            dialTimeout = 10.seconds,
+        )
+        runCurrent()
+        real.drop(p)
+        advanceTimeBy(60.seconds)
+        assertAll(
+            { assertEquals(2, real.addLinkCount) },
+            { assertEquals(setOf(self, p), real.peers.value) },
+        )
         job.cancel()
     }
 
