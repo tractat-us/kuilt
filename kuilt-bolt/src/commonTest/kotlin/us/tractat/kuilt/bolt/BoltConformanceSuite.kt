@@ -1625,7 +1625,7 @@ abstract class BoltConformanceSuite {
 
         val cut = VersionVector.of(mapOf(alice to first.id.seq, bob to second.id.seq))
         val (compacted, compactOp) = assertNotNull(
-            r3.compact(stableCut = cut, frontierMax = cut, delivered = cut),
+            r3.compact(cut),
             "the tombstoned, causally-stable, unanchored trailing insert must be GC-eligible",
         )
         return CompactionFixture(

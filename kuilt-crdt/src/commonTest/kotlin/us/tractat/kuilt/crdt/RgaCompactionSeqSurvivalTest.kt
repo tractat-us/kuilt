@@ -18,7 +18,7 @@ class RgaCompactionSeqSurvivalTest {
         val (a0, opI) = Rga.empty<String>().insertAfter(a, RgaId.HEAD, "I")
         val (a1, _) = a0.removeAt(0)!!
         val stable = VersionVector.of(mapOf(a to opI.id.seq))
-        val (compacted, _) = a1.compact(stableCut = stable, frontierMax = stable, delivered = stable)!!
+        val (compacted, _) = a1.compact(stable)!!
         return compacted
     }
 

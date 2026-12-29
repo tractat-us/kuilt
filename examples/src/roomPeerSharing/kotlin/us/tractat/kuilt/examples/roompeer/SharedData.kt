@@ -112,7 +112,7 @@ private class SharedData(
         // The next delta of the list is lost on the way, to everybody.
         "lose" to { list.seam.loseNext { say("lost", "delta") } },
         // From now on, and until `rest`, this member removes from the log what everybody has seen removed.
-        "purge" to { cleaning = list.quilter.run { RgaGcCoordinator(state, cutFrontier, deliveredLocal, ::apply, scope = scope) } },
+        "purge" to { cleaning = list.quilter.run { RgaGcCoordinator(state, cutFrontier, ::apply, scope = scope) } },
         "rest" to {
             checkNotNull(cleaning).close()
             say("rests", "")

@@ -27,12 +27,11 @@ public fun interface WindowPolicy {
      * [sequence] is the full ordered sequence of all [RgaId]s (both visible and tombstoned).
      * [tombstones] is the subset that have been removed but not yet compacted.
      *
-     * The returned ids are dropped on this pass via the **history-windowing path**, which is
-     * **un-gated** — unlike tombstone GC it does not pass through the causal-stability barrier.
+     * The returned ids are dropped on this pass via the **history-windowing path**. Unlike tombstone GC it
+     * does not wait until every live peer has had them.
      * Dropping a live id is safe: it keeps its place (#4750), so the retained window stays in order
      * and a concurrent `Insert(J, after=window-dropped-I)` stands where `I` stood
-     * instead of being orphaned. The barrier-gated tombstone-GC path stays
-     * separate; the two never share a gate.
+     * instead of being orphaned.
      */
     public fun idsToTruncate(sequence: List<RgaId>, tombstones: Set<RgaId>): Set<RgaId>
 

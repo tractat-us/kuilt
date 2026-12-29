@@ -47,7 +47,7 @@ class RgaDeliveryTrackingAuditTest {
     private fun gcOne(rga: Rga<String>, id: RgaId): Rga<String> {
         val tomb = rga.removeAt(rga.sequence.filter { it !in rga.tombstones }.indexOf(id))!!.first
         val full = VersionVector.of(mapOf(a to 3L, b to 9L, c to 9L))
-        return tomb.compact(stableCut = full, frontierMax = full, delivered = full)!!.first
+        return tomb.compact(full)!!.first
     }
 
     // ---- H1: merge of two DIFFERENT Compacts of the same author ----
@@ -116,7 +116,7 @@ class RgaDeliveryTrackingAuditTest {
         // Sender GCs (a,1) and broadcasts the Compact delta; joiner applies it.
         val tomb = base.removeAt(base.sequence.indexOf(ids[0]))!!.first
         val full = VersionVector.of(mapOf(a to 3L))
-        val (_, compactOp) = tomb.compact(stableCut = full, frontierMax = full, delivered = full)!!
+        val (_, compactOp) = tomb.compact(full)!!
         val joinerAfter = joiner.apply(compactOp)
 
         assertEquals(3L, frontier(joinerAfter)[a], "live Compact after a full-state join keeps the frontier")
@@ -149,7 +149,7 @@ class RgaDeliveryTrackingAuditTest {
         val (c0, cIns) = Rga.empty<String>().insertAfter(c, RgaId.HEAD, "C")
         val (c1, _) = c0.removeAt(0)!!
         val cFull = VersionVector.of(mapOf(c to 1L))
-        val cCompacted = c1.compact(stableCut = cFull, frontierMax = cFull, delivered = cFull)!!.first
+        val cCompacted = c1.compact(cFull)!!.first
 
         val merged = orphan.piece(cCompacted)
         assertEquals(
@@ -181,7 +181,7 @@ class RgaDeliveryTrackingAuditTest {
         val (base, ids, _) = threeByA()
         val tomb = base.removeAt(base.sequence.indexOf(ids[1]))!!.first
         val full = VersionVector.of(mapOf(a to 3L))
-        val (compacted, op) = tomb.compact(stableCut = full, frontierMax = full, delivered = full)!!
+        val (compacted, op) = tomb.compact(full)!!
 
         val once = compacted.causalDots()
         val twice = compacted.apply(op).causalDots() // re-deliver the same Compact
@@ -196,7 +196,7 @@ class RgaDeliveryTrackingAuditTest {
         val (base, ids, _) = threeByA()
         val tomb = base.removeAt(base.sequence.indexOf(ids[1]))!!.first
         val full = VersionVector.of(mapOf(a to 3L))
-        val (compacted, _) = tomb.compact(stableCut = full, frontierMax = full, delivered = full)!!
+        val (compacted, _) = tomb.compact(full)!!
 
         // The original Insert(a,2) op, redelivered late.
         val lateInsert = RgaOp.Insert(ids[1], value = "y", after = RgaId.HEAD)
@@ -220,11 +220,11 @@ class RgaDeliveryTrackingAuditTest {
         val full = VersionVector.of(mapOf(a to 3L))
 
         val tomb1 = base.removeAt(base.sequence.indexOf(ids[0]))!!.first
-        val (r1, _) = tomb1.compact(stableCut = full, frontierMax = full, delivered = full)!!
+        val (r1, _) = tomb1.compact(full)!!
         assertEquals(3L, frontier(r1)[a])
 
         val tomb2 = r1.removeAt(r1.sequence.filter { it !in r1.tombstones }.indexOf(ids[2]))!!.first
-        val (r2, _) = tomb2.compact(stableCut = full, frontierMax = full, delivered = full)!!
+        val (r2, _) = tomb2.compact(full)!!
 
         assertEquals(
             setOf(Dot(a, 1L), Dot(a, 2L), Dot(a, 3L)),
@@ -251,7 +251,7 @@ class RgaDeliveryTrackingAuditTest {
             val idx = tomb.sequence.filter { it !in tomb.tombstones }.indexOf(ids[i])
             tomb = tomb.removeAt(idx)!!.first
         }
-        val fullyCompacted = tomb.compact(stableCut = full, frontierMax = full, delivered = full)!!.first
+        val fullyCompacted = tomb.compact(full)!!.first
         assertEquals(emptyList(), fullyCompacted.toList(), "all visible elements GC'd")
 
         val merged = base.piece(fullyCompacted)
@@ -271,7 +271,7 @@ class RgaDeliveryTrackingAuditTest {
         val idx = b1.sequence.filter { it !in b1.tombstones }.indexOf(bIns2.id)
         val tomb = b1.removeAt(idx)!!.first
         val full = VersionVector.of(mapOf(b to 2L))
-        val (_, compactOp) = tomb.compact(stableCut = full, frontierMax = full, delivered = full)!!
+        val (_, compactOp) = tomb.compact(full)!!
         assertEquals(setOf(Dot(b, 2L)), compactOp.positions.keys.map { it.dot }.toSet(), "Compact carries only (b,2)")
 
         // A receiver that has NOT delivered (b,1) applies this Compact in isolation.
@@ -290,7 +290,7 @@ class RgaDeliveryTrackingAuditTest {
         // that broke the frontier would be the bug; null here is the sound edge.
         val (base, _, _) = threeByA()
         val full = VersionVector.of(mapOf(a to 3L))
-        assertNull(base.compact(stableCut = full, frontierMax = full, delivered = full), "nothing tombstoned ⇒ null")
+        assertNull(base.compact(full), "nothing tombstoned ⇒ null")
         assertEquals(3L, frontier(base)[a])
     }
 }

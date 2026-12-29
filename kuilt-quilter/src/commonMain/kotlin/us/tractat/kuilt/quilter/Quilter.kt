@@ -411,7 +411,7 @@ public class Quilter<S : Quilted<S>>(
     /**
      * Guards every mutation of the plain replicator state (`nextSeq`, `pendingDeltas`,
      * `knownPeers`, `ackedThrough`, `expectedReceiveSeq`, `pendingInbound`, `frontiers`,
-     * `retainedFrontier`, `monotonicStableCut`, `lastSeenAt`, `stoppedAt`, the retry-job maps) and [truth].
+     * `monotonicStableCut`, `lastSeenAt`, `stoppedAt`, the retry-job maps) and [truth].
      *
      * Four contexts read-modify-write that state — public [apply] (any caller thread) plus the
      * three `launchIn(scope)` collectors ([dispatch] over `seam.incoming`, [onPeersChanged] over
@@ -552,17 +552,11 @@ public class Quilter<S : Quilted<S>>(
      */
     private val frontiers: MutableMap<PeerId, VersionVector> = mutableMapOf()
 
+    /** The replica id that each row in [frontiers] came under, which tells a peer that started again from a word that is late. Under [lock]. */
+    private val frontierWriters: MutableMap<PeerId, ReplicaId> = mutableMapOf()
+
     /** Exposed internally so tests can observe the matrix clock. */
     internal val frontiersForTest: Map<PeerId, VersionVector> get() = frontiers
-
-    /**
-     * The eviction-proof floor on known-to-exist dots (ADR §4.2). On eviction, a
-     * departing peer's last-gossiped frontier is folded in by elementwise max
-     * ([evictStalePeers], retain rule §4.3) so `F` never falls below a dot the peer
-     * witnessed; entries are released (§4.4 release rule) once self delivers them (R1)
-     * or a live peer dominates them (R2). Mutated only under [lock] (W2).
-     */
-    private var retainedFrontier: VersionVector = VersionVector.EMPTY
 
     /** The monotonic stable cut `S` — never decreases (ADR §4.2; a FullState-synced joiner must not lower it). */
     private var monotonicStableCut: VersionVector = VersionVector.EMPTY
@@ -570,16 +564,12 @@ public class Quilter<S : Quilted<S>>(
     /**
      * The causal-stability cut + frontier, recomputed on every matrix change (local
      * apply, inbound delta, inbound [QuiltMessage.Delivered], join, eviction) and
-     * published **atomically** as a single [CutFrontier] (W1 of ADR §4.6), in one view with the
-     * [state] and [deliveredLocal] it was computed from (#4128). A
-     * [us.tractat.kuilt.crdt.Rga] GC coordinator (#270) consumes this together with
-     * [deliveredLocal] and feeds them to `Rga.compact(stableCut, frontierMax, delivered)`.
+     * published as a single [CutFrontier], in one view with the
+     * [state] and [deliveredLocal] it was computed from (#4128). The GC coordinators
+     * ([RgaGcCoordinator], [FugueGcCoordinator], [MovableTreeGcCoordinator]) read it.
      * For CRDTs that expose no dots (the delta-state zoo) it stays at [CutFrontier.EMPTY].
      */
     public val cutFrontier: StateFlow<CutFrontier> = ViewField(lock.published) { it.cut }
-
-    /** Exposed internally so tests can observe the retained frontier. */
-    internal val retainedFrontierForTest: VersionVector get() = retainedFrontier
 
     private var nextSeq: Long = 0L
 
@@ -1171,9 +1161,8 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Recomputes the stable cut `S`, the retained-frontier release (§4.4), and the
-     * frontier `F = max(F_live, retainedFrontier)`, then publishes both as one atomic
-     * [CutFrontier] (W1 of ADR §4.6 — no observable half-update). Called from every
+     * Recomputes the stable cut `S` and the frontier `F`, then publishes both as one
+     * [CutFrontier]. Called from every
      * site that mutates the matrix-clock state ([recomputeDeliveredLocal], [onDelivered],
      * [onPeersChanged], [evictStalePeers]); all hold [lock] (W2). It writes [truth], never a flow:
      * the cut is published with the rest of the view once the outermost section lets go, in one
@@ -1183,21 +1172,15 @@ public class Quilter<S : Quilted<S>>(
      *
      * `S = min over live peers ∪ self` (a known-but-not-yet-gossiped peer contributes
      * [VersionVector.EMPTY], conservatively flooring `S` to 0 until it gossips), kept
-     * monotonic. `F_live = max over live peers ∪ self`.
+     * monotonic. `F = max over live peers ∪ self`. An evicted peer's row counts in neither: it can
+     * name a write that no one else got, and `F` would then stay above what anybody can deliver (#4829).
      */
     private fun recomputeCut() {
         val self = truth.delivered
         val rows = knownPeers.map { frontiers[it] ?: VersionVector.EMPTY } + self
-        val fLive = rows.fold(VersionVector.EMPTY) { acc, vv -> acc.ceilWith(vv) }
+        val fMax = rows.fold(VersionVector.EMPTY) { acc, vv -> acc.ceilWith(vv) }
         val sMin = rows.reduce { acc, vv -> acc.floorWith(vv) } // rows always non-empty (self)
         monotonicStableCut = monotonicStableCut.ceilWith(sMin)
-        // Release rule §4.4: a retained entry survives only as the EXCESS over what self
-        // has delivered (R1) or any live peer witnesses (R2).
-        val selfOrLive = self.ceilWith(fLive)
-        retainedFrontier = VersionVector.of(
-            retainedFrontier.entries.filter { (author, seq) -> seq > selfOrLive[author] },
-        )
-        val fMax = fLive.ceilWith(retainedFrontier)
         truth.cut = CutFrontier(stableCut = monotonicStableCut, frontierMax = fMax)
     }
 
@@ -1207,7 +1190,7 @@ public class Quilter<S : Quilted<S>>(
      * separate from the delta/ack path. Skipped while the vector is empty (nothing yet
      * delivered, so no peer's matrix row gains information).
      *
-     * A recipient keeps only the last row it was sent. So the next one waits until [Seam.flush] says that this one has gone
+     * The newest row says all that the ones before it said. So the next one waits until [Seam.flush] says that this one has gone
      * to everybody, and only the newest is owed meanwhile ([sendNewest]). [Seam.broadcast] alone does not wait: over a
      * seam with a queue it returns once the row is queued, and a peer that is behind would get every row (#4572).
      *
@@ -1557,18 +1540,10 @@ public class Quilter<S : Quilted<S>>(
             .toSet()
         if (toEvict.isEmpty()) return
 
-        // W1 (ADR §4.6) — retain-capture-BEFORE-drop atomicity. Fold every evicting peer's
-        // last-gossiped row into `retainedFrontier` (retain rule §4.3) FIRST, then drop the
-        // live rows. Both halves run synchronously under the held [lock] (W2)
-        // and `cutFrontier` is republished exactly once, at the end — so a compactor can
-        // never observe an intermediate where `F_live` has fallen but `retainedFrontier`
-        // has not yet floored (that intermediate is precisely the #275 hole).
-        toEvict.forEach { peer ->
-            frontiers[peer]?.let { retainedFrontier = retainedFrontier.ceilWith(it) }
-        }
         toEvict.forEach { peer ->
             knownPeers.remove(peer)
             frontiers.remove(peer)
+            frontierWriters.remove(peer)
             ackedThrough.remove(peer)
             lastSeenAt.remove(peer)
             cancelFullStateRetry(peer)
@@ -2626,12 +2601,30 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Absorbs a peer's gossiped delivered VV into the [frontiers] matrix clock and
-     * recomputes the cut/frontier (the inbound knowledge can raise `F_live` and, via the
-     * §4.4 release rule, discharge retained entries this peer now witnesses).
+     * Absorbs a peer's gossiped delivered VV into its row of the [frontiers] matrix clock and recomputes the cut and
+     * the frontier.
+     *
+     * **Within one run of a peer the row only grows.** A run never delivers less than it had. So a row that is lower is
+     * an older one that comes late, as it can when both ends of a mesh link dial again at one moment (#4855).
+     * Taken as the newest, it would hide a write that the peer has told of and that is still on its way here. A
+     * [us.tractat.kuilt.crdt.MovableTree] would then be cleaned up without that write, and a node could end somewhere else for good.
+     *
+     * **Another replica id is another run, and replaces the row.** A peer that started again may have less, since each start
+     * has a new id by default ([freshReplicaId]). Kept, the old row could name a write that died with the last run, and the clean-up would
+     * wait for it for ever (#4829).
+     *
+     * **If an app passes one id of its own at each start,** the old row stays, also where the peer came back with less.
+     * If what it lacks is its own, the clean-up waits until it has written as much again. If it is the write of a third peer that nobody
+     * else got, the wait lasts until the peer that came back is evicted, or starts under a new id. And a row that names more
+     * than the peer has can let a tree be cleaned up too early (#4863).
+     *
+     * **What is left:** a [QuiltMessage.Delivered] from before a restart that arrives after the first one of the new run. It has
+     * the old id, so it replaces the new row until the next one comes. If a write of the new run is late as well, a node can end somewhere
+     * else after all (#4863).
      */
     private fun onDelivered(sender: PeerId, msg: QuiltMessage.Delivered) {
-        frontiers[sender] = msg.vector
+        val sameRun = frontierWriters.put(sender, msg.sender) == msg.sender
+        frontiers[sender] = frontiers[sender]?.takeIf { sameRun }?.ceilWith(msg.vector) ?: msg.vector
         recomputeCut()
     }
 

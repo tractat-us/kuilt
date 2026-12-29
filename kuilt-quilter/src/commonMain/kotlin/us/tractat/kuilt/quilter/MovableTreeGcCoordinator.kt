@@ -4,9 +4,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.crdt.MovableTree
 import us.tractat.kuilt.crdt.MoveTreeCompact
@@ -17,16 +19,35 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
 
 /**
  * Coordinator that drives move-log GC for a [MovableTree] CRDT replicated via [Quilter],
- * gated by the **eviction-safe causal-stability barrier** (ADR-003 addendum v3, #262).
+ * once every live peer has had what goes.
  *
  * ## Role
  *
- * The [MovableTree] move-log grows without bound unless causally-stable, superseded ops
- * are periodically garbage-collected. A `MoveOp` on node `n` is eligible for GC once:
- * 1. Causally stable — `op.seq ≤ stableCut[op.replica]`.
- * 2. Superseded — a later stable op on `n` is the winning placement; this op is not.
- * 3. Not a creation op (`value != null`) still referenced by any live op.
- * 4. Frontier-complete — `delivered.dominates(frontierMax)`.
+ * The [MovableTree] move-log grows without bound unless it is cleaned up. A `MoveOp` goes once
+ * a later one has replaced it, or it was skipped, and no other op depends on it. [MovableTree.compact]
+ * has the rule.
+ *
+ * **What it waits for.** It works through the log in order, up to the first op that is not stable:
+ * `op.seq ≤ stableCut[op.replica]` for all before it. So one peer that is here but slow holds up
+ * everything after the oldest op that it lacks. It also waits until nothing is on its way here,
+ * `delivered.dominates(frontierMax)`. It does not wait for a peer that was evicted (#4829).
+ *
+ * **Run it only on a device that is linked to every other member,** one whose [us.tractat.kuilt.core.Seam.peers] names
+ * them all. It waits for nobody else. So a device that is not linked to some member can clean up before that member has
+ * all of it. A move from there could then end somewhere else than it would have, though at the same place for
+ * everybody (#4871). One such device is enough to do harm, since what it drops goes to everybody.
+ *
+ * - **Full mesh:** every device can run it.
+ * - **Star:** the hub only.
+ * - **Partial gossip mesh:** a device that is linked to all others, if there is one. If not, run it nowhere. The log
+ *   then only grows.
+ *
+ * [RgaGcCoordinator] and [FugueGcCoordinator] can run on every device.
+ *
+ * **It needs a new replica id at each start,** which is the default of [Quilter] ([freshReplicaId]). A peer that comes back
+ * under its old id with an older state still counts as having all that it told of before. Then a move of its can end
+ * somewhere else, again the same for everybody. Or the clean-up waits for a write that is lost, until that peer is
+ * evicted (#4863).
  *
  * This coordinator observes [Quilter.cutFrontier] (for cut and frontier) and
  * [Quilter.deliveredLocal] (this replica's contiguous delivered VV), then calls
@@ -36,8 +57,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
  *
  * ## Loop-until-stable
  *
- * Compaction runs in a loop until [MovableTree.compact] returns `null`. A single pass
- * may unlock a second (e.g., removing a superseded move reveals another). [Quilter.apply]
+ * Compaction runs in a loop until [MovableTree.compact] returns `null`. One pass
+ * may stop before the end of a long log, and the next goes on from there. Between two passes other
+ * coroutines get their turn, and each pass reads everything again. [Quilter.apply]
  * updates [state] synchronously, so `state.value` reflects each application before the next
  * iteration. A callback that leaves [state] unchanged fails the GC job instead of repeating
  * the same compaction forever; see `checkCompactionApplied` for why the loop ends.
@@ -79,23 +101,19 @@ public class MovableTreeGcCoordinator<V>(
 
     init {
         gcJob = merge(cutFrontier, state)
-            .onEach { evaluate() }
+            .conflate() // Each pass changes the state, and one look at the end is enough for all of them.
+            .onEach { compactUntilStable() }
             .launchIn(this.scope)
     }
 
-    private fun evaluate() {
-        val cut = cutFrontier.value
-        val deliveredNow = delivered.value
-        val frontierComplete = deliveredNow.dominates(cut.frontierMax)
-        logger.debug {
-            "[movabletree-gc] stableCut=${cut.stableCut} frontierMax=${cut.frontierMax} " +
-                "delivered=$deliveredNow frontierComplete=$frontierComplete"
-        }
-        compactUntilStable(cut, deliveredNow)
-    }
-
-    private fun compactUntilStable(cut: CutFrontier, deliveredNow: VersionVector) {
+    private suspend fun compactUntilStable() {
         while (true) {
+            val cut = cutFrontier.value
+            val deliveredNow = delivered.value
+            logger.debug {
+                "[movabletree-gc] stableCut=${cut.stableCut} frontierMax=${cut.frontierMax} " +
+                    "delivered=$deliveredNow frontierComplete=${deliveredNow.dominates(cut.frontierMax)}"
+            }
             val current = state.value
             val (_, compactOp) = current.compact(
                 stableCut = cut.stableCut,
@@ -111,6 +129,7 @@ public class MovableTreeGcCoordinator<V>(
             }
             applyCompaction(compactDelta(compactOp))
             checkCompactionApplied(state, current)
+            yield()
         }
     }
 

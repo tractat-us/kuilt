@@ -122,8 +122,8 @@ class CompactedPlacesWireTest {
         val rga = Rga.empty<String>().insertAt(a, 0, "x").first.insertAt(a, 1, "y").first.insertAt(b, 2, "z").first
         val fugue = Fugue.empty<String>().insertAt(a, 0, "x").first.insertAt(a, 1, "y").first.insertAt(b, 2, "z").first
         val all = VersionVector.of(mapOf(a to 2L, b to 1L))
-        val rgaCompacted = rga.removeFirst(2).first.compact(all, all, all)!!.first
-        val fugueCompacted = fugue.removeAt(0)!!.first.removeAt(0)!!.first.compact(all, all, all)!!.first
+        val rgaCompacted = rga.removeFirst(2).first.compact(all)!!.first
+        val fugueCompacted = fugue.removeAt(0)!!.first.removeAt(0)!!.first.compact(all)!!.first
         assertAll(
             { assertBytes(RGA_COMPACTED, rgas, rgaCompacted) },
             { assertBytes(FUGUE_COMPACTED, fugues, fugueCompacted) },
