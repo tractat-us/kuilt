@@ -111,8 +111,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * @param topology the overlay shape — which peers this node eager-floods to (see
  *   [TopologyPolicy]). Defaults to [FullFanout], every link; pass
  *   `RandomKRegular(random)` for a large room whose members are all linked to each
- *   other. Only broadcast dissemination is shaped; [sendTo] always passes through
- *   unwrapped.
+ *   other. Only broadcast dissemination is shaped; [sendTo] always goes to that one
+ *   peer alone, with no relay header.
  * @param jitter per-peer view-recompute jitter window (see [GossipView]); a zero range
  *   makes recompute synchronous, which deterministic tests rely on.
  * @param initialTtl hop budget stamped on a locally-originated broadcast. Dedup is
@@ -264,7 +264,7 @@ public class GossipSeam(
      *
      * Held back **unconditionally**, even though only one of the two send paths pays it: [broadcast]
      * wraps the payload in a [GossipFrame] so receivers can dedup and re-flood it, while [sendTo]
-     * passes through to [base] unwrapped. [Seam.maxPayloadBytes] settles which of the two the
+     * adds the four bytes of a [MarkedFrame] at most, which is less. [Seam.maxPayloadBytes] settles which of the two the
      * published number follows — "subtract unconditionally, even when the overhead is only paid on
      * some routes", because a budget that moved with the route is a TOCTOU trap for a caller that
      * reads it and then sends.
@@ -282,7 +282,7 @@ public class GossipSeam(
         get() = base.maxPayloadBytes?.let { (it - GossipFrame.headerBytesFor(selfId)).coerceAtLeast(0) }
 
 
-    /** Application frames only — heartbeat ping/pong frames are filtered out. */
+    /** What the peers' apps sent. The overlay's own heartbeats are left out; those of a room or a node over it come through. */
     override val incoming: Flow<Swatch> = spool.incoming
 
     private sealed interface InboundEvent {

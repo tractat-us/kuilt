@@ -263,4 +263,25 @@ class GossipSeamTest {
             runCurrent()
             assertEquals(listOf(0, 2), listOf(toTheLayerAbove, pongs()), "a marked ping of each, and then the overlay's own")
         }
+
+    /** What the layer above says shows that the neighbour is there, as every other frame does. */
+    @Test
+    fun aNeighbourThatSendsOnlyMarkedFramesStaysANeighbour() =
+        runTest {
+            val talks = PeerId("talks")
+            val silent = PeerId("silent")
+            val (base, seam) = gossipSeam(setOf(talks, silent), seed = 5)
+            seam.start(backgroundScope)
+            settle()
+            val before = seam.activePeers.value
+            repeat(3 * config.timeout.inWholeSeconds.toInt()) {
+                base.deliver(talks, MarkedFrame.MARK + HeartbeatPartitionDetector.PING_PREFIX.encodeToByteArray())
+                advanceTimeBy(1.seconds)
+            }
+            runCurrent()
+            assertAll(
+                { assertEquals(setOf(talks, silent), before, "rig: both are neighbours at first") },
+                { assertEquals(setOf(talks), seam.activePeers.value, "and the silent one was given up") },
+            )
+        }
 }

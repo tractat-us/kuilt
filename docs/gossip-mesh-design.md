@@ -362,7 +362,7 @@ the tens–low-hundreds target the flood's redundant sends are bounded by k, not
   most once. The TTL (default 16, well above the k-regular overlay diameter) is
   only a hard cap against pathological loops. A node also drops its *own* broadcast
   echoed back.
-- **`sendTo` stays unwrapped** — point-to-point, no header, no relay (a full-mesh
+- **`sendTo` is not flooded** — point-to-point, no relay header, no relay (a full-mesh
   base reaches any peer directly). A receiver tells a relay frame from a raw
   `sendTo` frame (and from a heartbeat ping/pong, a distinct text prefix) by the
   frame magic + structural decode.
