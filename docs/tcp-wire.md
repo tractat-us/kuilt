@@ -192,7 +192,7 @@ sending and SHOULD close its side. Version 1 has no half-open session.
 **Shut down your output, and read on until the other peer's EOF.** What it sent before it saw your EOF is still on its way,
 and you throw it away. Do not close the whole socket yet: a peer that sends to a closed socket gets a reset, and may then
 lose the last frames you sent it, although they had arrived. This changes no byte on the wire. So that a peer that never
-closes cannot hold the socket, kuilt closes it after 10 seconds, or after 16 MiB. Older kuilts close at once. With one of
+closes cannot hold the socket, kuilt closes it after 10 seconds, or after 16 MiB. What that side has not read by then gets 60 seconds more, and is then dropped. Older kuilts close at once. With one of
 them, read before you send.
 
 kuilt sends nothing more once it has read to the EOF. Frames still queued are

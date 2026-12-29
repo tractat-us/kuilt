@@ -195,7 +195,7 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
 - **A close ends the stream, and the socket goes later** (#3111). Closed at once, it answers whatever the far end still sends
   with a reset. Ktor's read channel drops what its app has not read when a reset arrives, and a paced far end sends a report
   for what it reads. That cost about 1 % of small one-way transfers their last frames. So `close` shuts the output down, and
-  a coroutine reads on and throws away until the far end closes too, for 10 s or 16 MiB at most. An `abort` still cuts at once.
+  a coroutine reads on and throws away until the far end closes too, for 10 s or 16 MiB at most. Our own last bytes get 60 s more to go out. An `abort` still cuts at once.
 - **The greeting runs on the IO dispatcher.** Its limit runs on the caller's clock, and a test's virtual clock would jump past it
   while the socket is still at work.
 - **A host's `weave` fails where it used to wait.** Somebody who connects and says nothing costs it 10 s, and then it throws
