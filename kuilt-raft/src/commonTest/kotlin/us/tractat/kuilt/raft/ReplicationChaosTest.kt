@@ -12,10 +12,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
-import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -29,34 +27,23 @@ private const val FAST = 12_500_000
  * At every commit: each node has one command for each index and no gap, and a majority holds what is committed. After the
  * trouble one voter's way back stays slow. Then everybody still gets everything, and the leader comes to rest.
  *
- * The membership stays as it is. That has its own chaos test in [ChaosTest]. A run takes a native test seconds, so there are
- * few here, and more on the JVM.
+ * The membership stays as it is. That has its own chaos test in [ChaosTest]. A run takes a native test seconds, so there is
+ * one of each kind here, and both are short ones. `ReplicationChaosJvmTest` makes more.
  */
 class ReplicationChaosTest {
     /** As a `Seam` carries them: what arrives, arrives once and in its order. */
     @Test
-    fun aLinkThatLosesMessages() = chaosRuns(1..2, keepsOrder = true)
+    fun aLinkThatLosesMessages() = raftRunTest { chaosRun(seed = 40, keepsOrder = true) }
 
     /** More than a `Seam` may do, but for a link that is replaced. */
     @Test
-    fun aLinkThatAlsoRepeatsMessagesAndMixesThemUp() = chaosRuns(3..4, keepsOrder = false)
+    fun aLinkThatAlsoRepeatsMessagesAndMixesThemUp() = raftRunTest { chaosRun(seed = 45, keepsOrder = false) }
 }
 
-/** One run for each of the [seeds]. */
-internal fun chaosRuns(seeds: IntRange, keepsOrder: Boolean) = raftRunTest {
-    val saw = seeds.map { ChaosRun(this, it, keepsOrder).go() }
-    val runs = seeds.count()
-    assertAll(
-        { assertEquals(runs, saw.size, "runs") },
-        { assertTrue(saw.sumOf { it.commits } > 100 * runs, "rig: ${saw.sumOf { it.commits }} commits") },
-        { assertTrue(saw.sumOf { it.lost } > 100 * runs, "rig: ${saw.sumOf { it.lost }} messages lost") },
-        { assertTrue(saw.sumOf { it.restarts } > runs / 2, "rig: ${saw.sumOf { it.restarts }} restarts") },
-        { assertTrue(saw.all { it.installs > 0 }, "rig: snapshots installed in each run: ${saw.map { it.installs }}") },
-    )
-}
+internal suspend fun TestScope.chaosRun(seed: Int, keepsOrder: Boolean): ChaosCounts = ChaosRun(this, seed, keepsOrder).go()
 
 /** What happened in one run, which shows that there was trouble. */
-private class Counts(var commits: Int = 0, var lost: Int = 0, var restarts: Int = 0, var installs: Int = 0)
+internal class ChaosCounts(var commits: Int = 0, var lost: Int = 0, var restarts: Int = 0, var installs: Int = 0)
 
 private class ChaosRun(private val test: TestScope, private val seed: Int, private val keepsOrder: Boolean) {
     private val random = Random(seed)
@@ -80,9 +67,9 @@ private class ChaosRun(private val test: TestScope, private val seed: Int, priva
     private var repeats = 0.0
     private var delays = 0.0
 
-    private val counts = Counts()
+    private val counts = ChaosCounts()
 
-    suspend fun go(): Counts {
+    suspend fun go(): ChaosCounts {
         ids.forEach(::watch)
         oneNeedsASnapshot()
         sim.network.loses = ::loses
