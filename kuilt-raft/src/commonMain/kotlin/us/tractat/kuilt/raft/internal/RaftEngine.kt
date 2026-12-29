@@ -969,6 +969,7 @@ internal class RaftEngine(
                 // Seed the membershipState baseline from the snapshot so a node that crashed after compacting
                 // past a config change recovers under that change (the config entry is gone from the log).
                 state.snapshotConfig = meta.config
+                state.snapshotVotersSince = meta.lastIncludedIndex
                 _compactionFloor.value = state.snapshotIndex
                 if (state.currentCommitIndex < state.snapshotIndex) {
                     state.currentCommitIndex = state.snapshotIndex
@@ -3145,6 +3146,7 @@ internal class RaftEngine(
         // snapshot is the only place the installer can learn them. A non-null joint payload resumes the
         // joint phase. Falls through to log-based or bootstrapConfig when the snapshot carries no config.
         state.snapshotConfig = m.config
+        state.snapshotVotersSince = m.lastIncludedIndex
         recomputeMembership()
         reevaluateSelfRole()
         _committed.emit(Committed.Install(Snapshot(m.lastIncludedIndex, bytes)))
@@ -3754,6 +3756,7 @@ internal class RaftEngine(
         // log tail (that would stamp the snapshot with a future config and corrupt an installer's view).
         val configAsOfCut = state.log.lastOrNull { it.config != null && it.index <= s.throughIndex }?.config
             ?: state.snapshotConfig
+        val votersSince = configAsOfCut?.let { firstIndexThatNames(it.new.voters, upTo = s.throughIndex) } ?: 0L
         storage.saveSnapshot(SnapshotMeta(s.throughIndex, term, configAsOfCut), s.state)   // durable FIRST
         storage.discardLogPrefix(s.throughIndex)                             // then drop prefix
         state.log.removeAll { it.index <= s.throughIndex }
@@ -3762,6 +3765,7 @@ internal class RaftEngine(
         // Retain the compacted config as the snapshot baseline so a subsequent recompute (or restart)
         // still resolves membershipState correctly once the config entry is gone from the live log.
         state.snapshotConfig = configAsOfCut
+        state.snapshotVotersSince = votersSince
         _compactionFloor.value = state.snapshotIndex
         emitTrace(RaftTraceEvent.Compacted(nextClock(), transport.selfId, state.snapshotIndex, state.snapshotTerm))
     }
@@ -4225,21 +4229,39 @@ internal class RaftEngine(
     }
 
     /**
-     * The index from which on the log says that [voters], the present ones, are the voters. A node that holds the log up to here
-     * knows them, this leader among them, and refuses it no more. A log that is read in pieces can end at an older set before.
+     * The index from which on the log, read [upTo] an entry, says that [voters] are the voters. A node that holds the log up to
+     * here knows the present ones, this leader among them, and refuses it no more. A log that is read in pieces can end at an
+     * older set before.
      *
-     * A change of the learners alone does not move it, so learners that come and go keep nobody from catching up. At least 1:
-     * a node that has accepted nothing knows only what it was started with.
+     * A change of the learners alone does not move it, and neither does a snapshot. So learners that come and go keep nobody
+     * from catching up, and nor does a leader that compacts as it goes. At least 1: a node that has accepted nothing knows only
+     * what it was started with.
      */
-    private fun firstIndexThatNames(voters: Set<NodeId>): Long {
+    private fun firstIndexThatNames(voters: Set<NodeId>, upTo: Long = Long.MAX_VALUE): Long {
         fun ConfigPayload.says() = old == null && new.voters == voters
         var from = 1L
         for (entry in state.log.asReversed()) {
+            if (entry.index > upTo) continue
             val config = entry.config ?: continue
             if (!config.says()) return from
             from = entry.index
         }
-        return if (state.snapshotConfig?.says() == true) maxOf(1L, state.snapshotIndex) else from
+        return if (state.snapshotConfig?.says() == true) maxOf(1L, state.snapshotVotersSince) else from
+    }
+
+    /**
+     * Who has to catch up before this leader can let [target] vote in the place of [present]. Every new voter does, since it counts
+     * against the majority at once. A voter that stays one does if the new voters have no majority without it: it can have been
+     * away for so long that everybody it knows has gone. Otherwise it is not asked, or nobody could remove a dead one.
+     *
+     * Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole snapshot moves it.
+     */
+    private fun behindFor(target: Set<NodeId>, present: Set<NodeId>): Set<NodeId> {
+        if (target == present) return emptySet()
+        val from = firstIndexThatNames(present)
+        val behind = target.filterTo(mutableSetOf()) { it != transport.selfId && (state.matchIndex[it] ?: 0L) < from }
+        val caughtUp = target.size - behind.size
+        return if (caughtUp * 2 > target.size) behind - present else behind
     }
 
     /**
@@ -4250,7 +4272,7 @@ internal class RaftEngine(
      * transitions through §6 joint consensus: dual majorities for commit/election until C_new commits,
      * at which point [onConfigCommitted] appends `Simple(new)` and completes the change. Rejected when
      * not leader, when a change is already in progress, when the target voter set is empty, when a new
-     * voter does not yet hold the present voter set (#4906), or when the config entry cannot fit the
+     * voter does not yet hold the present voter set or too few of the new voters do (#4906), or when the config entry cannot fit the
      * transport ([configRefusal]).
      */
     private suspend fun onChangeMembership(target: ClusterConfig, deferred: CompletableDeferred<ClusterConfig>) {
@@ -4315,12 +4337,9 @@ internal class RaftEngine(
             deferred.completeExceptionally(tooLarge)
             return
         }
-        // Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole
-        // snapshot moves it. A voter that stays one is not asked, or a dead one could never be removed.
-        val from = firstIndexThatNames(current.config.voters)
-        val behind = (target.voters - current.config.voters).filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) < from }
+        val behind = behindFor(target.voters, current.config.voters)
         if (behind.isNotEmpty()) {
-            debug { "onChangeMembership: rejected — not caught up to index $from in term ${state.currentTerm}: $behind" }
+            debug { "onChangeMembership: rejected — not caught up in term ${state.currentTerm}: $behind" }
             deferred.completeExceptionally(VoterNotCaughtUpException(behind))
             return
         }

@@ -102,20 +102,24 @@ private const val DEFAULT_MEMBERSHIP_IN_PROGRESS_MESSAGE: String =
     "a membership change is already in progress — wait for it to commit before starting another"
 
 /**
- * Thrown by [RaftNode.changeMembership] when the change would make a voter of a node that has not yet caught up with the
- * present voters. Nothing was appended, and the membership is unchanged.
+ * Thrown by [RaftNode.changeMembership] when a node that the change needs has not yet caught up with the present voters.
+ * Nothing was appended, and the membership is unchanged.
  *
- * [nodes] are the ones that are behind. Make each a learner first. The leader then sends it the log, and the change goes
- * through once the node has accepted it, from this leader and in its current term, as far as the entry that names the
- * present voters. With a long log to read that takes a while. A node that is not a learner is sent nothing, so for it no
+ * [nodes] are the ones that are behind. There are two kinds:
+ * - **A new voter.** Make it a learner first. The leader then sends it the log.
+ * - **A voter that stays one**, if those that have caught up are no majority of the new voters without it. The leader can have
+ *   been elected a moment ago, and then a retry helps. Or the node is away.
+ *
+ * A node has caught up once it has accepted the log from this leader, in its current term, as far as the entry that names the
+ * present voters. With a long log to read that takes a while. A node that is no member is sent nothing, so for it no
  * retry helps.
  *
- * A voter that the others cannot reach counts against the majority from the moment it is added. If it has never heard of
- * this leader it can refuse it when it comes back, and then nothing can be committed any more (#4906).
+ * A voter that the others cannot reach counts against the majority. If it has never heard of this leader it can refuse it when
+ * it comes back, and then nothing can be committed any more (#4906).
  */
 public class VoterNotCaughtUpException(
     public val nodes: Set<NodeId>,
-) : Exception("cannot make a voter of ${nodes.map { it.value }.sorted()}: not caught up with the present voters yet — add it as a learner first, and try again")
+) : Exception("${nodes.map { it.value }.sorted()} not caught up with the present voters yet, and the change needs them. Add a new voter as a learner first, and try again")
 
 /**
  * Thrown by [RaftNode.transferLeadership] when the transfer could not complete.

@@ -30,7 +30,7 @@ package us.tractat.kuilt.raft
  *
  * `onChangeMembership`'s other five refusals are already discriminated **by exception type** —
  * not-leader and transfer-in-flight throw [NotLeaderException], an empty target voter set throws
- * `IllegalArgumentException`, a new voter that has not caught up throws [VoterNotCaughtUpException], which also names
+ * `IllegalArgumentException`, a voter that has not caught up throws [VoterNotCaughtUpException], which also names
  * the nodes, a config entry over the transport's budget throws its subtype
  * `PayloadTooLarge` — so giving them values here would add a vocabulary without adding a
  * distinction. (The first two share a type and differ only in their message text, which is the same
