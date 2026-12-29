@@ -1,0 +1,142 @@
+# A Raft leader that is too old for its own log
+
+Some nodes of a Raft group may run an older build. An entry says in a number, `needs`, what a reader has to know. A node that knows less keeps
+the entry and passes it on, and gives its app nothing from there on. This TLA+ model asks what such a node may do in an election: can an entry be lost, can an app be given what it reads
+only by halves, and can the group be left with nobody who may lead (#4572)?
+
+The design is [`session.md`](../../../architecture/session.md#raft-a-leader-that-is-too-old-for-its-own-log). No code follows it yet.
+
+## The case that started it
+
+`neverStands` is the design as it was first accepted: a node that is too old for its log never leads. TLC finds this in a group of three, N1 and N2 new and O old:
+
+1. N1 leads and writes X, which O does not know. O stores it, so X is committed. N2 has not got it yet.
+2. N1 goes for good.
+3. O refuses N2 its vote, because its own log is longer. O may not stand. So nobody can lead, though a majority is up.
+
+`neverOnceCommitted` lets O stand until it knows that X is committed. It ends the same way if O has heard that before N1 goes.
+
+**So O stands, and leads as a *caretaker*.** It writes nothing and commits nothing. It copies its log to the others. Then it hands over with `TimeoutNow` to a voter that has all of
+that log and is not too old, and to one at a time.
+
+## What is modelled
+
+- **Nodes of two or three builds.** Each knows entries up to its own number. An entry has what it says it needs, and what it does need.
+- **Elections as in `RaftEngine`:** pre-vote, one vote for each term, the check of the log, `CheckQuorum`, and `TimeoutNow`, which skips the pre-vote.
+- **Copying one entry or all of the log,** in any order among the followers, and a snapshot where the leader has thrown the entries away.
+- **Commits by majority,** only through an entry of the leader's own term. An answer may be counted after its sender went down.
+- **Crashes at any point,** the hand-over included. Term, vote, log and snapshot survive, the rest is lost. A node that is down may stay down for ever.
+- **Elections that nobody needed,** begun by a slow network while there is a leader (*flaps*), and a `TimeoutNow` that is lost.
+- **Learners, and a change of voters** through a joint configuration, which takes effect once it is in the log.
+
+| Property | Says |
+|---|---|
+| `OneLeader` | no two leaders in one term |
+| `Kept` | what is committed stays, and is the same on every node |
+| `NothingHalfRead` | no app is given an entry, or a snapshot of one, that it cannot read |
+| `Safe` | all three |
+| `NoDeadEnd` | while the group is *able*, there is always a step that it takes by itself, until a leader that is not too old has committed |
+| `Room` | no term reaches the highest one (9), so elections do not go round for ever |
+| `Goes` | both |
+| `All` | `Safe` and `Goes` |
+| `NeverWaits` | `NoDeadEnd`, for every group with a majority up |
+
+*Able* means that a majority is up, that somebody could be elected, and that whoever could be has a voter in its configuration that is up and knows every entry in any log.
+
+There is no temporal property. Each step that a group takes by itself moves something forward or starts an election, and that raises a term. So `NoDeadEnd` and
+`Room` together say that the group gets there. If elections could go round between two caretakers, a term would reach 9.
+
+## Results (2026-12-28, TLC 2.19 from tla2tools v1.7.4)
+
+The design holds `All` in every scope. `expected.txt` has every verdict.
+
+| Scope | Nodes | Moves | Crashes | And | States |
+|---|---|---|---|---|---|
+| `moves` | 2 new, 1 old | 2 | 1 | | 67,594 |
+| `crashes` | 2 new, 1 old | 1 | 2 | | 169,552 |
+| `flaps` | 2 new, 1 old | 1 | 0 | 1 flap | 11,372 |
+| `flapsCrash` | 2 new, 1 old | 1 | 1 | 1 flap | 305,019 |
+| `loses` | 2 new, 1 old | 1 | 1 | 1 `TimeoutNow` lost | 11,616 |
+| `oldTerms` | 2 new, 1 old | 0 | 3 | | 109,805 |
+| `twoOld` | 1 new, 2 old | 1 | 1 | 1 `TimeoutNow` lost | 18,966 |
+| `twoOldCrashes` | 1 new, 2 old | 1 | 2 | | 278,852 |
+| `threeBuilds` | 1 of each of three builds | 2 | 1 | | 218,770 |
+| `snapshots` | 2 new, 1 old | 1 | 1 | 1 snapshot | 43,834 |
+| `fourVoters` | 2 new, 2 old | * | 1 | | 25,221 |
+| `learner` | voters: 1 new, 2 old; 1 new learner | 1 | 1 | | 135,816 |
+| `promotesNew` | voters: 1 new, 2 old; 1 new learner | * | 1 | the learner takes the place of an old voter | 559,443 |
+| `removesNew` | voters: 2 new, 1 old; 1 old learner | * | 1 | the learner takes the place of a new voter | 619,849 |
+
+\* These three begin with a new leader that has already written an entry which only the new nodes know, and nobody has it yet. Nobody writes after that. From an empty log and with one move more, `promotesNew` and
+`removesNew` passed 1.1 million states without an end, and that is no result.
+
+**Random walks,** 4,000 in each scope, at most 600 steps long. They have up to 4 moves, 5 crashes, 3 flaps, 2 lost `TimeoutNow` and 2 snapshots, and terms up to 40. No walk broke `All`:
+
+| Scope | Voters | States seen |
+|---|---|---|
+| `randomFive` | 3 new, 2 old | 291,625 |
+| `randomFiveOld` | 2 new, 1 in between, 2 old | 286,319 |
+| `randomChange` | 3 new, 2 old; an old learner takes the place of a new voter, and up to 2 changes | 518,409 |
+
+**The limit: `NeverWaits` fails** (`twoOld`). One new node writes X and goes, and the two old ones have it. One of them is the caretaker until the new node comes back, or one is updated.
+Nothing is lost.
+
+Each variant changes one rule:
+
+| Variant | The rule it changes | Fails | What went wrong |
+|---|---|---|---|
+| `neverStands` | a node that is too old never stands | `Goes` | as above. `Safe` holds |
+| `neverOnceCommitted` | it stands until it knows that such an entry is committed | `Goes` | the same |
+| `leadsOn` | it leads like any other, as today, but for its app | `Goes` | it stays leader for good, and its app is given nothing. `Safe` holds |
+| `stepsDown` | the caretaker steps down, and lets anybody stand | `Goes` | it is elected again, and again |
+| `handsEarly` | it hands over to a node that lacks part of its log | `Goes` | that node cannot win, and the terms go round |
+| `handsToAnyone` | it hands over to another old node too | `Goes` | two old nodes hand over to each other for ever |
+| `handsToTwo` | it hands over to a second node without waiting for the first | `Goes` | with four voters, the two split the vote, the caretaker wins again, and the terms go round |
+| `snapshotSilent` | a snapshot does not say what it needs | `Safe` | an old app is given a snapshot of what it cannot read |
+| `forwardSilent` | a forwarded proposal does not say it either | `Safe` | an old leader writes it as an entry that anybody may read |
+| `noLogCheck` | a voter does not compare logs | `Safe` | a committed entry is lost. This is Raft's own rule, and shows that the model can lose one |
+| `countsOldTerms` | a leader commits an entry of an earlier term by counting its copies | `Safe` | the same, and why a caretaker does not commit |
+| `addsNoOp` | the caretaker writes the empty entry of a new leader | nothing | it holds in `twoOld` and in `crashes` (195,696 states) |
+
+`NoCaretaker` and `NeverHandedOver` must fail too. They show that the model reaches a caretaker, and a hand-over that worked.
+
+### What was asked of the model
+
+- **A caretaker crashes in the middle of a hand-over.** What it copied stays in the logs, and an ordinary election follows.
+- **It hands over to a node that is itself behind.** The rule does not allow that, and `handsEarly` shows why. The caretaker cannot be wrong about it: nobody else writes in its term, and it
+  writes nothing.
+- **Two caretakers in turn.** That happens: the first crashes, and the other old node wins. The terms stay bounded, because each hands over as soon as a new node has the log.
+- **An entry of the caretaker's own term.** It needs none, since it copies without committing. The next leader's empty entry commits all of it. `addsNoOp` finds no fault in writing one, but the group gains nothing.
+- **Several new nodes to choose from.** The first model let the caretaker hand over to two of them at once. Every scope with three voters held, and so did the random walks. `promotesNew`
+  failed after 1.3 million states: the two split the vote, over and over. `fourVoters` now shows the same in a small scope.
+- **A learner or a change of voters.** A caretaker changes no voters. A learner cannot take over from it. A node that a change makes a voter can, once the caretaker has that change in its log. If it has not, the
+  group may wait, and *able* leaves that case out.
+
+`holds` means none within the scope, not a proof.
+
+## Running it
+
+```bash
+gh release download v1.7.4 -R tlaplus/tlaplus -p tla2tools.jar -D "$SCRATCH"
+shasum -a 256 "$SCRATCH/tla2tools.jar"
+# 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+
+export TLA2TOOLS=$SCRATCH/tla2tools.jar OUT=$SCRATCH/tlc JAVA_HOME=<a JDK 11 or later>
+docs/superpowers/formal/raft-needs/run-tlc.sh neverStands crashes Goes
+docs/superpowers/formal/raft-needs/run-tlc.sh --matrix
+```
+
+The matrix takes about ten minutes with five runs at once (`JOBS=5`) on a busy laptop. Neither Gradle nor CI runs it. A `VIOLATED` run leaves its trace in the log under `OUT`.
+
+## What it leaves out
+
+- **Anything past the bounds in the tables.** In a full search nobody writes more than twice, there are at most three crashes, and a change of voters meets one crash and no other write.
+- **Five voters in a full search.** They are only walked at random.
+- **Messages on their way.** Copying, voting and answering are one step each. Only a `TimeoutNow` travels. That late and repeated messages do no harm is Raft's own rule, and is not checked here.
+- **A node that is updated,** or goes back to an older build. An update only makes it know more. Going back means that it wipes its log and joins again.
+- **Reads, forwards that wait, and what the app is told.** `session.md` says what they do.
+- **How the caretaker learns who is too old.** It is told in the answer to a copy, and nobody but the caretaker writes to that log in its term. So the answer stays true.
+- **A group that today's Raft leaves stuck as well.** `randomChange` found one, with no entry in it that is too new for anybody. A leader wrote a change that makes a learner a voter, and only it has that change. Another leader's
+  entry reached only the learner. Then two of the five voters are down, that other leader among them. The first leader now needs the learner's vote, and the learner refuses, since its own log is newer. The other two that are
+  up have no majority without the first leader. It ends when either of the two comes back. *Able* leaves this out, and the caretaker does not change it.
+- **Damaged storage and hostile nodes.**

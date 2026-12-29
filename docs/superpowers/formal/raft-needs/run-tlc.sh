@@ -8,7 +8,7 @@
 #       no row for the design.
 #
 # A variant is the design, or the design with one rule changed. A scope whose name starts with "random" is
-# not searched: TLC takes WALKS random walks through it (2000), each of at most 600 steps. A run that LIMIT (900
+# not searched: each of the WORKERS takes WALKS random walks through it (2000), each of at most 600 steps. A run that LIMIT (900
 # seconds) stops before it is done says UNFINISHED, and that is no result.
 # JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2, and
 # WORKERS, the threads of each, to 2. Each run gets a fresh directory under OUT, and leaves its log there.

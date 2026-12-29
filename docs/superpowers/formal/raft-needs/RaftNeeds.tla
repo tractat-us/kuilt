@@ -319,10 +319,11 @@ BestUp == {i \in Up : \A j \in Up : \/ LastTerm(log[i]) > LastTerm(log[j])
 \* Those that a majority of those that are up would make a leader, if they stood
 Electable == {i \in Up : Promotable(i) /\ Quorum(PreVotes(i), CfgOf(log[i]))}
 KnowsAll(j) == \A i \in Nodes : \A k \in 1..Len(log[i]) : log[i][k].n <= Knows(j)
-\* What a group may be asked for: a majority is up, and whoever leads it has a voter that knows everything there is in any log.
+\* What a group may be asked for: a majority is up, somebody could be elected, and whoever leads it has a voter that knows everything there is in any log.
 \* A node that a change makes a voter does not count for a leader that has not heard of the change.
 Able ==
     /\ \E b \in BestUp : Quorum(Up, CfgOf(log[b]))
+    /\ Electable # {}       \* fails only in a change of voters, and then in today's Raft too: README.md, What it leaves out
     /\ \A b \in Electable : \E j \in Up \cap VotersOf(CfgOf(log[b])) : KnowsAll(j)
 
 NoDeadEnd == Able /\ ~Works => ENABLED Quiet
