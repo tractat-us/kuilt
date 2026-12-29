@@ -19,13 +19,16 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.asksOnlyThisDevice
+import us.tractat.kuilt.core.flushWithin
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.TimeSource
 
-/** The largest frame a paced link carries when its transport names no limit of its own. */
+/** The largest frame a paced link carries, unless its transport takes more than this in one message or its far end takes in less. */
 internal const val DEFAULT_PACED_FRAME_BYTES: Int = 16 * 1024 * 1024
 
 /**
@@ -93,10 +96,13 @@ internal class PacedLinkException(
  * offered to the transport, nobody can know whether that piece went. So the link finishes the frame, and the caller
  * leaves at once.
  *
- * **How large a frame may be.** The smaller of what this end's transport takes, or [DEFAULT_PACED_FRAME_BYTES] when it
- * names no limit, and of what the far end said it takes in. This link's [LinkTraits.sends] says so, and a larger frame
- * is refused here. Where that is less than a full piece and its tag, the pieces are smaller. A transport that cannot
- * carry a report is refused.
+ * **How large a frame may be.** What the far end said it takes in, and at most [DEFAULT_PACED_FRAME_BYTES], or what this
+ * end's transport takes in one message if that is more. This link's [LinkTraits.sends] says so, and a larger frame is
+ * refused here.
+ *
+ * **How large a piece may be.** With its tag, no larger than what this end's transport takes in one message, nor than what
+ * the far end said it takes in. So a transport with small messages, as a browser's data channel is, has smaller pieces and
+ * not smaller frames (#3144). A transport that cannot carry a report is refused.
  *
  * A far end that sends a larger frame than this end said it takes in broke the rules, and loses the link.
  *
@@ -123,19 +129,28 @@ internal class PacedConnection(
         }
     }
 
-    /** What this link carries, whole. Its transport sees only pieces, which are smaller. */
-    private val maxFrameBytes: Int = minOf(delegate.traits.sends.bytesOrNull ?: DEFAULT_PACED_FRAME_BYTES, far.largestFrame)
+    /** What this link carries, whole. Its transport sees only pieces, and [pieceBytes] is what fits its messages. */
+    private val maxFrameBytes: Int =
+        minOf(maxOf(DEFAULT_PACED_FRAME_BYTES, delegate.traits.sends.bytesOrNull ?: 0), far.largestFrame)
 
     private val maxReceivedFrameBytes: Int = own.largestFrame
 
-    // A `send` that has returned has given the transport its last piece, so the transport's answer to a flush is
-    // the whole answer.
+    // A `send` that has returned has given the transport its last piece, so where the transport can answer a flush, that is
+    // the whole answer. Where it cannot, the far end's reports do.
+    @OptIn(CoreInternalApi::class)
     override val traits: LinkTraits = delegate.traits.copy(
         sends = FrameLimit.AtMost(maxFrameBytes),
         receives = FrameLimit.AtMost(maxReceivedFrameBytes),
+        flush = when (val below = delegate.traits.flush) {
+            is Flush.Confirms -> below
+            is Flush.No -> Flush.Confirms { timeout ->
+                if (asksOnlyThisDevice()) FlushOutcome.Unsupported else flushWithin(timeout) { awaitReports() }
+            }
+        },
     )
 
-    private val pieceBytes = minOf(MAX_PIECE_BYTES, maxFrameBytes - PacedFrame.TAG_BYTES)
+    private val pieceBytes: Int =
+        minOf(MAX_PIECE_BYTES, minOf(delegate.traits.sends.bytesOrNull ?: Int.MAX_VALUE, far.largestFrame) - PacedFrame.TAG_BYTES)
     private val time = LinkClock(source)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
@@ -169,6 +184,12 @@ internal class PacedConnection(
 
     /** Why nothing more can be sent, once that is so. */
     private var sendsOver: PacedLinkException? = null
+
+    /** How many pieces the frames had whose [send] has returned, for [awaitReports]. Guarded by [lock]. */
+    private var sentPieces = 0L
+
+    /** What the far end's reports have named, for [awaitReports]. Written under [lock]. */
+    private val confirmed = MutableStateFlow(Confirmed(pieces = 0, why = null))
     private var reportsOver = false
     private var lossTold = false
     private var closed = false
@@ -273,6 +294,7 @@ internal class PacedConnection(
         }
         is PacedFrame.Report -> {
             val fault = pace.reportArrived(frame.count, time.now())
+            if (fault == null) lock.withLock { confirmed.value = confirmed.value.upTo(frame.count) }
             lookWhetherQuiet()
             writerWake.trySend(Unit)
             tickerWake.trySend(Unit)
@@ -358,7 +380,11 @@ internal class PacedConnection(
         when {
             refusal != null -> lose(LinkLoss.SendFailed(refusal))
             to == outgoing.frame.size -> {
-                lock.withLock { outbox.remove(outgoing) }
+                lock.withLock {
+                    outbox.remove(outgoing)
+                    // Only this coroutine offers pieces, so the last one so far is this frame's.
+                    sentPieces = pace.offeredSoFar()
+                }
                 lookWhetherQuiet()
                 outgoing.done.complete(Handover.Whole)
             }
@@ -379,6 +405,27 @@ internal class PacedConnection(
             pace.handedOver(time.now())
             lookWhetherQuiet()
         }
+    }
+
+    // ── a flush ────────────────────────────────────────────────────────────
+
+    /** @param why why no report can come any more, once that is so. */
+    private data class Confirmed(val pieces: Long, val why: PacedLinkException?) {
+        fun upTo(count: Long): Confirmed = copy(pieces = maxOf(pieces, count))
+        fun over(because: PacedLinkException): Confirmed = copy(why = why ?: because)
+    }
+
+    /**
+     * Suspends until the far end has reported every piece of each frame whose [send] had returned before this call. Its kuilt has then
+     * read them off the link, so nothing that a close does to the transport can lose one.
+     *
+     * It goes by the count that a report names. A frame behind them doesn't hold it up, begun or not, and a report that names the same
+     * count again doesn't end it. It has no bound but the caller's and the link's: a far end that takes nothing loses the link after the stall bound.
+     */
+    private suspend fun awaitReports(): FlushOutcome {
+        val before = lock.withLock { sentPieces }
+        val last = confirmed.first { it.pieces >= before || it.why != null }
+        return if (last.pieces >= before) FlushOutcome.Drained else FlushOutcome.Failed(checkNotNull(last.why))
     }
 
     // ── a link that is being replaced ──────────────────────────────────────
@@ -461,6 +508,7 @@ internal class PacedConnection(
         val waiting = lock.withLock {
             if (sendsOver == null) sendsOver = why
             reportsOver = true
+            confirmed.value = confirmed.value.over(why)
             pace.noMoreReports(time.now())
             outbox.map { it to Handover.Failed(why, mayHaveArrived = it.lastPieceOffered) }.also { outbox.clear() }
         }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -128,18 +129,46 @@ class PacedConnectionTest {
         )
     }
 
-    /** A transport with a small limit gets smaller pieces, and the caller is told the limit of the whole. */
+    /** A transport with small messages has smaller pieces, and the frame may be as large as on any other (#3144). */
     @Test
-    fun aSmallTransportLimitMakesSmallerPieces(): TestResult = link(maxFrameBytes = 100) { near, far ->
-        launch { near.link.send(ByteArray(100)) }
+    fun aSmallTransportLimitMakesSmallerPiecesAndNotSmallerFrames(): TestResult = link(maxFrameBytes = 100) { near, far ->
+        launch { near.link.send(ByteArray(250)) }
         runCurrent()
         val pieces = far.pieces()
-        val tooLarge = runCatchingCancellable { near.link.send(ByteArray(101)) }.exceptionOrNull()
+        val tooLarge = runCatchingCancellable { near.link.send(ByteArray(DEFAULT_PACED_FRAME_BYTES + 1)) }.exceptionOrNull()
         assertAll(
-            { assertEquals(100, near.link.traits.sends.bytesOrNull) },
-            { assertEquals(listOf(99 to true, 1 to false), pieces.map { it.payload.size to it.more }) },
-            { assertTrue(far.frames.all { it.size <= 100 }) },
+            { assertEquals(DEFAULT_PACED_FRAME_BYTES, near.link.traits.sends.bytesOrNull) },
+            { assertEquals(listOf(99 to true, 99 to true, 52 to false), pieces.map { it.payload.size to it.more }) },
+            { assertEquals(100, far.frames.maxOf { it.size }, "no message is over the transport's limit") },
             { assertIs<IllegalArgumentException>(tooLarge) },
+        )
+    }
+
+    /** What the far end takes in limits the whole frame, and this end's transport each message. */
+    @Test
+    fun theTwoLimitsHoldForDifferentThings(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (nearRaw, farRaw) = steppedConnectionPair(1024 * KIB, maxFrameBytes = 1_000)
+        val near = Near(this, nearRaw, farTakes = 5_000).link
+        val far = Far(farRaw).also { it.collectIn(this) }
+        near.send(ByteArray(5_000))
+        runCurrent()
+        val tooLarge = runCatchingCancellable { near.send(ByteArray(5_001)) }.exceptionOrNull()
+        assertAll(
+            { assertEquals(5_000, near.traits.sends.bytesOrNull) },
+            { assertEquals(listOf(5_000), far.wholeFrames()) },
+            { assertEquals(1_000, far.frames.maxOf { it.size }) },
+            { assertIs<IllegalArgumentException>(tooLarge) },
+        )
+    }
+
+    /** A transport that takes more than the usual limit in one message says so, and keeps it. */
+    @Test
+    fun aTransportWithLargerMessagesCarriesLargerFrames(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val large = DEFAULT_PACED_FRAME_BYTES + 1
+        val (nearRaw, _) = steppedConnectionPair(ROOM, maxFrameBytes = large)
+        assertAll(
+            { assertEquals(large, Near(this, nearRaw, farTakes = Int.MAX_VALUE).link.traits.sends.bytesOrNull) },
+            { assertEquals(DEFAULT_PACED_FRAME_BYTES, Near(this, nearRaw).link.traits.sends.bytesOrNull, "the far end takes in less") },
         )
     }
 
@@ -549,6 +578,96 @@ class PacedConnectionTest {
             { assertEquals(expected, a.got.map { it.size }) },
             { assertEquals(expected, b.got.map { it.size }) },
         )
+    }
+
+    // ── a flush over a transport that cannot tell ──────────────────────────
+
+    /** Reports go by the count: neither one that repeats itself nor a frame sent later matters. */
+    @Test
+    fun aFlushWaitsForWhatHadBeenSentWhenItBegan(): TestResult = link(room = 1024 * KIB) { near, far ->
+        repeat(3) { near.link.send(byteArrayOf(it.toByte())) }
+        val flushing = async { near.link.flush(Duration.INFINITE) }
+        runCurrent()
+        repeat(2) { near.link.send(byteArrayOf(9)) }
+        val after = listOf(2L, 2L, 3L).map { count ->
+            far.report(count)
+            runCurrent()
+            flushing.isCompleted
+        }
+        assertAll(
+            { assertEquals(5, far.pieces().size, "rig: two more are still unreported") },
+            { assertEquals(listOf(false, false, true), after) },
+        )
+        assertEquals(FlushOutcome.Drained, flushing.await())
+    }
+
+    /** A frame counts once the far end has its last piece. */
+    @Test
+    fun aFlushWaitsForEveryPieceOfAFrame(): TestResult = link(room = 1024 * KIB) { near, far ->
+        launch { near.link.send(ByteArray(3 * MAX_PIECE_BYTES)) }
+        runCurrent()
+        val flushing = async { near.link.flush(Duration.INFINITE) }
+        val after = listOf(1L, 2L, 3L).map { count ->
+            far.report(count)
+            runCurrent()
+            flushing.isCompleted
+        }
+        assertEquals(listOf(false, false, true), after)
+    }
+
+    @Test
+    fun aFlushWithNothingSentReturnsAtOnce(): TestResult = link { near, _ ->
+        assertEquals(FlushOutcome.Drained, near.link.flush(Duration.INFINITE))
+        assertEquals(0, currentTime)
+    }
+
+    /** However the link ends, a flush that waits is told, and one whose frames had been reported says so. */
+    @Test
+    fun aFlushEndsWithItsLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        suspend fun outcome(end: suspend (Near, Far) -> Unit): FlushOutcome {
+            val (nearRaw, farRaw) = steppedConnectionPair(ROOM)
+            val (near, far) = Near(this, nearRaw) to Far(farRaw).also { it.collectIn(this) }
+            near.link.send(byteArrayOf(1))
+            val flushing = async { near.link.flush(Duration.INFINITE) }
+            runCurrent()
+            end(near, far)
+            return flushing.await()
+        }
+        val lost = mapOf(
+            "this end closes" to outcome { near, _ -> near.link.close() },
+            "the far end closes" to outcome { _, far -> far.raw.close() },
+            "the far end stops reading" to outcome { _, _ -> },
+        )
+        val told = outcome { near, far ->
+            far.report(1)
+            runCurrent()
+            near.link.close()
+        }
+        assertAll(
+            *lost.map { (how, said) -> { assertIs<PacedLinkException>(assertIs<FlushOutcome.Failed>(said, how).cause, how); Unit } }.toTypedArray(),
+            { assertCloseTo(BOUND, now()) },
+            { assertEquals(FlushOutcome.Drained, told) },
+        )
+    }
+
+    @Test
+    fun aFlushHasTheCallersLimit(): TestResult = link { near, _ ->
+        near.link.send(byteArrayOf(1))
+        assertEquals(FlushOutcome.TimedOut, near.link.flush(2.seconds))
+        assertAll({ assertEquals(2.seconds, now()) }, { assertEquals(emptyList(), near.losses, "the link stays") })
+    }
+
+    /** What the transport can say itself is quicker, and is what a flush there has always meant. */
+    @Test
+    fun aTransportThatCanTellIsBelieved(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (nearRaw, _) = steppedConnectionPair(ROOM)
+        val tells = object : Connection by nearRaw {
+            override val traits = nearRaw.traits.copy(flush = Flush.Confirms { FlushOutcome.Drained })
+        }
+        val near = Near(this, tells)
+        near.link.send(byteArrayOf(1))
+        assertEquals(FlushOutcome.Drained, near.link.flush(Duration.INFINITE))
+        assertEquals(0, currentTime, "nothing was reported")
     }
 
     // ── the rig ────────────────────────────────────────────────────────────

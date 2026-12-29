@@ -68,8 +68,11 @@ It sits on one of three bindings: `SocketNwApi` in `:kuilt-nw-sockets`
 - **`close` throws the queues away, and `flush` waits for them.** `Seam.close` must not wait. So an app that
   broadcasts and closes has to call `flush` in between. A mesh's `flush` says `Drained` where every link's transport can
   tell, as TCP can. A peer that goes meanwhile does not count against the answer (ruled 2026-12-28): it took its frames with it, and a close after
-  that loses none. So a hub with nobody left says `Drained`. A torn seam says `Failed`. nw's links cannot tell, so it says
-  `Unsupported` once the queues are through, unless nobody is left.
+  that loses none. So a hub with nobody left says `Drained`. A torn seam says `Failed`. nw's links cannot tell,
+  so there the far ends' reports do (#4908).
+- **A close right after the last frame used to lose it on nw.** The far end is still reading, its next report meets a connection that is gone,
+  and the TCP reset that answers it throws away what the far end's kernel holds. Network.framework cannot close one direction only
+  over TLS with a pre-shared key (`NwHalfCloseProbeTest`), so nothing but the wait helps. `NwGoodbyeArrivesTest` shows it.
 - **A frame too large for the link that is live when its turn comes** is skipped, and `sendTo` throws `PayloadTooLarge`. The peer stays.
 
 **When a replaced link is cut.** Three rules decide it, and `PACED`'s reports are what they go by:
@@ -306,7 +309,7 @@ twice in any run, and the two were together again in each. No run has been made 
 - **`NwConnection`** is one connection of a binding as a `Connection`. One coroutine reads the binding's single stream and hands each
   chunk to its own link. It never waits for an app, because a paced far end sends no more than its window. A link on which more than
   1 MiB waits unread is cut.
-- **Its `LinkTraits`:** encrypted, no answer to a flush, and a path that is watched from `connectionStates`. While the path is out a stall
+- **Its `LinkTraits`:** encrypted, no answer to a flush of its own, and a path that is watched from `connectionStates`. While the path is out a stall
   clock stands still, for `wovenPathGrace` in one outage at most.
 - **`EmptyRoster.Waits`:** with nobody there the seam is `Weaving`, and it ends only with `close`.
 - **`NwSeam` keeps which endpoint led to which peer.** An endpoint is settled, and not dialled, while its peer is in `peers` or is refused, or

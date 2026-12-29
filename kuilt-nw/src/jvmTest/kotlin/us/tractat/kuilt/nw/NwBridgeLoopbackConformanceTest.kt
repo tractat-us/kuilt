@@ -4,6 +4,7 @@ import com.sun.jna.Pointer
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-network loopback conformance harness — a real Network.framework socket driven through the dylib needs a real IO dispatcher; there is no virtual-time option here
 import org.junit.AssumptionViolatedException
 import us.tractat.kuilt.conformance.CapabilityGaps
+import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.PacedRig
@@ -134,6 +135,12 @@ class NwBridgeLoopbackConformanceTest : SeamConformanceSuite() {
      * exactly the budget arrives as 256+ chunks, which is what the lossy receive path could not survive.
      */
     override fun payloadBudgetGap(): String? = null
+
+    /** The transport cannot tell, so the far end's reports answer (#4908). */
+    override fun flushFixture(): FlushFixture =
+        FlushFixture.CannotHold(
+            "real Network.framework sockets leave no test-side hook between the mesh and the kernel. The burst runs here, over the real close",
+        )
 
     /**
      * Cancel every live connection under the pair through the bridge, so each seam observes a real

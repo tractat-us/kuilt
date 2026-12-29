@@ -376,7 +376,7 @@ The rules taught in [Changing the budget and the teams](heddle-changes.md).
 - **Static peers' own-row repairs join cleanly.** In any order, across a
   split.
 
-  `HeddleNodeReconcileOwnPropertyTest`: `ownRowRepairsJoinCleanInAnyOrderAcrossAPartition`
+  `HeddleNodeReconcileOwnPropertyTest`: `ownRowRepairsJoinCleanInAnyOrderAcrossAPartition` and `ownRowRepairsJoinCleanInTheOtherSeeds`
 
 - **A refused repair changes nothing.**
 

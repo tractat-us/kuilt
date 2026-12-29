@@ -220,7 +220,7 @@ the same files on every target, so the vectors cannot drift from what a kuilt pe
 ### Telling a caller the frames have left
 
 **Intent:** your fabric queues frames, or your transport does, and a caller wants to send and then close without losing them. You are about to add a drain to `close`, or leave a seam that reports success for a queue it never looked at.
-**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which has no default either. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `greeted()` and `identified()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`.
+**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which has no default either. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `greeted()` and `identified()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`, unless the link is `Paced`. Then the far end's reports of what it has read answer instead.
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/AgentCookbookSamples.kt#flushWithinSample -->
 ```kotlin
@@ -231,7 +231,7 @@ public suspend fun flushWithinSample(timeout: Duration, queueDrained: Completabl
     }
 ```
 
-Report `Drained` only when a close after it goes out behind the frames, so it cannot be what throws them away on this device. If your `send` returns only once the frame is handed over, that is true at once: answer `Drained`, or `Failed` after a close. Otherwise ask the transport to wait. If the transport can drop a queued frame without saying so, as an OkHttp WebSocket session does, say `Flush.No`. A decorator with no queue of its own delegates, and class delegation already does; one with a queue drains it first. To hold your fabric to it, take a `FlushFixture` arm in its `SeamConformanceSuite` harness. Only `FlushFixture.Holdable` can prove a flush waits, so prefer it where a test can reach the point a send blocks.
+Report `Drained` only when a close after it goes out behind the frames, so it cannot be what throws them away on this device. If your `send` returns only once the frame is handed over, that is true at once: answer `Drained`, or `Failed` after a close. Otherwise ask the transport to wait. If the transport can drop a queued frame without saying so, as an OkHttp WebSocket session does, say `Flush.No`, also when the link is paced: the reason then tells why the reports are asked. A decorator with no queue of its own delegates, and class delegation already does; one with a queue drains it first. To hold your fabric to it, take a `FlushFixture` arm in its `SeamConformanceSuite` harness. Only `FlushFixture.Holdable` can prove a flush waits, so prefer it where a test can reach the point a send blocks.
 
 ## A Mac and an iPhone in one room
 
@@ -674,15 +674,17 @@ Order matters if you are catching: the `Torn` check runs first, so a self-send o
 ## Payload limits
 
 **Intent:** pick a chunk size for a big payload — or explain a `FrameTooLargeException` that appears only after somebody drops out.
-**Primitive:** `Room.channel("blob")` (`:kuilt-session`) and the returned `Seam.maxPayloadBytes` (`:kuilt-core`). Send arbitrary chunks through the channel and size them to its budget, which already subtracts the channel header.
+**Primitive:** `Room.channel("blob")` (`:kuilt-session`) and the returned `Seam.maxPayloadBytes` (`:kuilt-core`). Send arbitrary chunks through the channel, each of 64 KiB or the budget, whichever is less. The budget already subtracts the channel header.
 
 `null` means **unknown, not unbounded** — the honest answer from a fabric that names no ceiling. A non-null value is a promise: a payload that size or smaller will not be refused for being too big, *whatever route the frame takes*.
 
-That last clause is the whole point. On a star, a spoke's frame reaches only the host, so once the roster diverges from what the transport can address the payload is wrapped in a relay envelope and forwarded — and the wrapper costs bytes. The budget holds them back **unconditionally**, even while no relay is in use, because routing flips the instant a member enters its reconnect window: a limit that moved with the route would be a trap for a caller that checked it and then sent. A `room.channel(id)` view reports a further-reduced budget, since its own framing costs bytes too.
+**It is the largest frame, and not a good size for a chunk.** Everything behind a frame waits for the whole of it. At 200 KiB/s a frame of 16 MiB takes 80 s, and nothing else gets through in that time. A room keeps a peer whose bytes still arrive, but not for more than 10 minutes with no whole frame. That is too short for 16 MiB below 27 KiB/s. On a link with `Paced` the budget is the largest frame that the far end takes in, and at most 16 MiB, or one message of this end's transport where that is more. So two browsers have 16 MiB, though one browser message is far smaller.
+
+"Whatever route" is the whole point. On a star, a spoke's frame reaches only the host, so once the roster diverges from what the transport can address the payload is wrapped in a relay envelope and forwarded — and the wrapper costs bytes. The budget holds them back **unconditionally**, even while no relay is in use, because routing flips the instant a member enters its reconnect window: a limit that moved with the route would be a trap for a caller that checked it and then sent. A `room.channel(id)` view reports a further-reduced budget, since its own framing costs bytes too.
 
 Every layer that wraps a seam answers the same way, so read the budget off the seam you actually hold rather than the fabric at the bottom. A `MuxSeam`/`NamedMux` channel view subtracts its channel header; a `CompositeSeam` reports the tightest of its **live** plies less its own envelope, so the number moves as plies attach and detach; a tiered union reports the tighter of its two tiers; a gossip overlay subtracts its relay header even on the `sendTo` route that does not pay it. Where several routes are folded, a member that names no ceiling is skipped rather than collapsing the answer — a bond of one bounded and one unknown transport is still bounded by what it does know — and `0` is a real answer, not a bug: it means the framing above you has eaten the whole ceiling underneath.
 
-The number is a **promise, not the refusal threshold** — refusal is measured on the frame that actually goes on the wire, so a payload above the budget that still fits (a direct send, where no envelope is applied) is delivered rather than rejected. Size to the budget anyway: it is the only number that holds whichever route the frame takes.
+The number is a **promise, not the refusal threshold** — refusal is measured on the frame that actually goes on the wire, so a payload above the budget that still fits (a direct send, where no envelope is applied) is delivered rather than rejected. Stay within the budget anyway: it is the only number that holds whichever route the frame takes.
 
 It is also **a reading, not a lease.** Route-independent is not the same as time-independent: a mesh reports the minimum across its live links, so a peer attaching over a tighter transport lowers the number under you. Re-read it per send rather than once per batch.
 
@@ -700,13 +702,15 @@ while (start < blob.size) {
     // it under you mid-blob. null means "this fabric names no ceiling" — unknown, not
     // unbounded; floored at 1 because the budget is legitimately 0 on a fabric whose ceiling is
     // under the relay and channel reservations.
-    val budget = (ch.maxPayloadBytes ?: DEFAULT_CHUNK_BYTES).coerceAtLeast(1)
-    val end = minOf(start + budget, blob.size)
+    // And no more than 64 KiB, whatever the budget is. Everything else waits behind the frame
+    // before it, so one of 16 MiB on a slow link would hold it all up for minutes.
+    val chunk = minOf(ch.maxPayloadBytes ?: DEFAULT_CHUNK_BYTES, LARGEST_CHUNK_BYTES).coerceAtLeast(1)
+    val end = minOf(start + chunk, blob.size)
     // Index arithmetic, not `asSequence().chunked()` — the latter boxes every byte and builds
     // an ArrayList<Byte> per chunk. On a blob big enough to need chunking that is the point.
     // A frame that will not fit the wire makes sendTo report PayloadTooLarge (addressed sends
     // do) while broadcast drops it with a log (lossy by contract) — neither surfaces the
-    // fabric's own oversize error. A chunk at the budget fits on every route.
+    // fabric's own oversize error. A chunk within the budget fits on every route.
     ch.sendTo(peer, blob.copyOfRange(start, end))
     start = end
 }

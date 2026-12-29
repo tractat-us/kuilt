@@ -181,7 +181,7 @@ public interface Mesh : Seam, PrincipalRoster {
 }
 
 /** One link of a mesh. Only a [FormedLink] that agreed on [Replaceable] can be one, since a mesh has to rank its links. */
-private class Link(private val formed: FormedLink, replaceable: BothEnds, scope: CoroutineScope) {
+private class Link(private val formed: FormedLink, replaceable: BothEnds, scope: CoroutineScope) : WritableLink {
     val remoteId: PeerId = formed.remoteId
     val conn: Connection = formed.connection
     val principal: Principal? = formed.principal
@@ -224,18 +224,12 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
     /** Set where the transport paces by itself. */
     private val oneByOne: GivenOneByOne? = if (conn is PacedConnection) null else GivenOneByOne(conn, scope)
 
-    /**
-     * Give [frame] its place here ([GivenFrame]). Called under the seam's lock.
-     *
-     * @param last it is this end's goodbye, and this end sends nothing here after it.
-     */
-    fun give(frame: ByteArray, last: Boolean = false): GivenFrame {
+    override fun give(frame: ByteArray, last: Boolean): GivenFrame {
         if (!last) framesOut++
         return oneByOne?.give(frame) ?: (conn as PacedConnection).give(frame, last)
     }
 
-    /** Why a payload of [bytes] cannot go here, or `null`. */
-    fun oversizeOrNull(bytes: Int): PayloadTooLarge? = conn.oversizeOrNull(bytes, reservedBytes = MeshWire.TYPE_BYTES)
+    override fun oversizeOrNull(bytes: Int): PayloadTooLarge? = conn.oversizeOrNull(bytes, reservedBytes = MeshWire.TYPE_BYTES)
 
     /** Suspends until nothing is under way here ([PacedConnection.awaitQuiet]). A transport that paces by itself does not say. */
     suspend fun awaitQuiet() {
@@ -1041,53 +1035,8 @@ private class MeshSeam(
         }
     }
 
-    /**
-     * [peer]'s one writer, for as long as [outbox] lasts. It takes a frame, puts it on the link that is live by then, and waits until that link is
-     * through with it. So the frames keep their order when a link is replaced.
-     *
-     * **Choosing the link and putting the frame on it are one step under [lock].** So this end's goodbye, which [drainOut] puts on
-     * the link after it was replaced, is always behind the frame.
-     */
-    private suspend fun write(peer: PeerId, outbox: PeerOutbox) {
-        while (true) {
-            val wakes = Wakeups()
-            var link: Link? = null
-            val given = lock.withLock {
-                if (outbox.isOver) return
-                val frame = outbox.next(wakes) ?: return@withLock null
-                val live = links.getValue(peer)
-                link = live
-                val refusal = live.oversizeOrNull(frame.bytes.size - MeshWire.TYPE_BYTES)
-                if (refusal == null) live.give(frame.bytes).also { frame.given = it } else null.also { finish(peer, outbox, PeerOutbox.Fate.TooLarge(refusal), wakes) }
-            }
-            wakes.run()
-            val on = link
-            when {
-                on == null -> outbox.awaitWork()
-                given != null -> {
-                    given.start()
-                    settle(peer, outbox, on, given.await())
-                }
-            }
-        }
-    }
-
-    /** [link] is through with the frame that [outbox] had in hand. */
-    private fun settle(peer: PeerId, outbox: PeerOutbox, link: Link, handover: Handover) {
-        if (handover is Handover.Failed) losePeerFor(link, handover.why)
-        val wakes = Wakeups()
-        lock.withLock {
-            when {
-                handover is Handover.Failed && !handover.mayHaveArrived && links[peer] !== link -> outbox.again(wakes)
-                else -> finish(peer, outbox, if (handover is Handover.Failed) PeerOutbox.Fate.Lost else PeerOutbox.Fate.Sent, wakes)
-            }
-        }
-        wakes.run()
-    }
-
-    /** The frame that [outbox] has in hand is over. MUST be called with [lock] held. */
-    private fun finish(peer: PeerId, outbox: PeerOutbox, fate: PeerOutbox.Fate, wakes: Wakeups) =
-        tellOfLost(peer, listOfNotNull(outbox.finish(fate, wakes)), wakes)
+    private suspend fun write(peer: PeerId, outbox: PeerOutbox): Unit =
+        PeerWriter(lock, outbox, live = { links[peer] }, onFailed = ::losePeerFor, onLost = { frame, wakes -> tellOfLost(peer, listOf(frame), wakes) }).run()
 
     /** One event for all of [frames], if there are any, once the lock is free. */
     private fun tellOfLost(peer: PeerId, frames: List<PeerOutbox.Frame>, wakes: Wakeups) {
@@ -1209,9 +1158,8 @@ private class MeshSeam(
      * A link with both goodbyes through waits in step 1 too, since a close may drop what is still on its way.
      */
     private suspend fun drainOut(link: Link) {
-        // In its place behind the frame that [write] may have here. The wait has its own coroutine, since a transport that is stuck
-        // may never take it.
-        val given = lock.withLock { link.give(MeshWire.encodeGoodbye(), last = true) }
+        // The wait has its own coroutine, since a transport that is stuck may never take it.
+        val given = link.giveGoodbye(lock)
         given.start()
         val goodbye = scope.launch {
             if (given.await() is Handover.Failed) endDrain(link, MeshDisplacement.Outcome.LinkLoss)
@@ -1398,6 +1346,8 @@ private class MeshSeam(
     /** What [link]'s transport says. One that ended meanwhile is no longer this seam's to close. */
     private suspend fun flushed(link: Link): FlushOutcome {
         val answer = link.conn.flush(Duration.INFINITE)
+        // The roster can be later than the link to say that it has ended.
+        if ((answer as? FlushOutcome.Failed)?.cause is PacedLinkException) return FlushOutcome.Drained
         val isOver = lock.withLock { links[link.remoteId] !== link && draining[link]?.takeIf { it.outcome == null } == null }
         return if (isOver) FlushOutcome.Drained else answer
     }

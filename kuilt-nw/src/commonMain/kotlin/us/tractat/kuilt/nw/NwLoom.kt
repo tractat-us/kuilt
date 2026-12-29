@@ -1638,7 +1638,7 @@ internal fun nwCapability(
     availability = availability,
     // Every binding opens its connections under TLS, with a key made from the room's secret ([NwPsk]).
     encrypted = Claim.Yes,
-    confirmsFlush = Claim.No(NW_FLUSH_GAP),
+    confirmsFlush = Claim.Yes,
     watchesPath = watchesPath,
     reach = Reach.DIRECT,
     features = LinkFeatures.of { FeatureSupport.Shared },

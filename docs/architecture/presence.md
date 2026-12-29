@@ -197,8 +197,9 @@ anyway when the last lease runs out.
 A device remembers only the departure's counter, like any other. That stops an older heartbeat, still on a
 slower path, from bringing the row back. The author returns by publishing again.
 
-"Sent" means handed to the link. A link that can't say when its queue has drained answers
-`FlushOutcome.Unsupported`, as a mux channel does. `leave` then returns once the seam's own queues are empty.
+"Sent" means that a close cannot throw it away. Most links know that once they have handed it over. One whose transport
+can't tell waits until the neighbour's kuilt has read it, so a neighbour whose app has stopped reading uses up that third of a
+lease. A link that knows neither answers `FlushOutcome.Unsupported`, and `leave` returns once the seam's own queues are empty.
 
 ### Clocks, and a phone that sleeps
 
@@ -249,7 +250,7 @@ The invariants name their own tests. These cover the rest:
 
 | It is wrong if… | Test |
 |---|---|
-| honest devices show someone past T + L + U | `departedDeviceGoesWithinOneLease`: a seeded mesh with random delays, in virtual time |
+| honest devices show someone past T + L + U | `departedDeviceGoesWithinOneLeaseInALine` and `…InTwoClusters`: a seeded mesh with random delays, in virtual time |
 | replay costs more than K × L | `aRecordingCostsOneLeasePerEntry`, which pins the known gap |
 | a forged header hides a device | `aForgedHeaderMutesNobody` and `anEntryRelayedWithAHopLimitOfOneStillReachesTheFarEnd`, each with a control that shows the harm under `InOrder` |
 | a slow check stalls the seam, or a liar's flood starves another link | `aSlowCheckHoldsUpNoPing`, `aFloodOnOneLinkLeavesTheOthersTheirTurn` |

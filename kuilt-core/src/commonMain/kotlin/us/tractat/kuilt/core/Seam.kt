@@ -123,6 +123,10 @@ public interface Seam {
      * fine". A non-null value is a promise: a payload of that size or smaller will not be refused
      * by this seam *for being too big*. (It may still fail for every other reason a send can fail.)
      *
+     * **It is the largest frame, and not a good size for a chunk.** Everything behind a frame waits for the whole of it. A frame
+     * of 16 MiB takes 80 s at 200 KiB/s, and nothing else gets through in that time. So send a large payload in chunks of 64 KiB, or
+     * of this many bytes where that is less.
+     *
      * ## Why the contract needs this at all
      *
      * A framed fabric rejects an oversize frame — `:kuilt-stream`'s `framed()` throws
@@ -375,8 +379,9 @@ public interface Seam {
      * **Some seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam` and `NwSeam` among
      * them. `NwSeam` first waits until its transport has taken what it had queued. On all of them, deleting a working `delay` just loses the frame sooner, so keep it or
      * an acknowledgement until your fabric answers. What confirms a drain, a list that only grows:
-     * a `LinkSeam` or a mesh whose links are WebSockets, except from an OkHttp client, or `framed()` (so TCP), and
-     * `InMemoryLoom`. A mesh waits for the queue of every peer, and one that leaves meanwhile does not count. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
+     * a `LinkSeam` or a mesh over WebSockets, TCP or WebRTC, and `InMemoryLoom`. Some of those transports cannot tell, and then the far
+     * end's kuilt has to have read the frames ([FlushOutcome.Drained]).
+     * A mesh waits for every peer, and one that leaves meanwhile does not count. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
      * and gives the least certain answer.
      *
      * @sample us.tractat.kuilt.core.flushThenCloseSample

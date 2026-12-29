@@ -19,8 +19,9 @@ import kotlin.time.Duration
  *
  * A decorator passes these on. One that adds bytes to a frame, or changes what a field says, uses [copy].
  *
- * @property sends the largest frame [Connection.send] takes. This is where a frame limit enters kuilt: it becomes
- *   [us.tractat.kuilt.core.Seam.maxPayloadBytes], and the layers above take the room for their headers out of it.
+ * @property sends the largest frame [Connection.send] takes. With [Paced] on, a transport's own limit makes the pieces
+ *   smaller and not the frames, so a transport with small messages still carries large frames. Without it, this is what
+ *   [us.tractat.kuilt.core.Seam.maxPayloadBytes] says, and the layers above take the room for their headers out of it.
  * @property receives the largest frame this end agrees to take in. It is not [sends]: a host can bound what it reads,
  *   as Ktor's `maxFrameSize` does. A larger frame ends the link. Only a link with [Paced] on tells the far end.
  * @property encrypted whether somebody between the two ends is kept from reading and from changing what is sent.
@@ -108,8 +109,9 @@ public sealed interface Flush {
     }
 
     /**
-     * It cannot, because of [why]. So a returning send may mean written, or queued in a library that a close then
-     * empties. Say this too when the transport can drop a queued frame without a word, as an OkHttp WebSocket
+     * The transport cannot, because of [why]. So a returning send may mean written, or queued in a library that a close then
+     * empties. With [Paced] on the link can all the same, since the far end reports what it has read, and then its own traits say
+     * [Confirms]. Say this too when the transport can drop a queued frame without a word, as an OkHttp WebSocket
      * session does, however orderly its close looks.
      */
     public data class No(public val why: String) : Flush {

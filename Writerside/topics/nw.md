@@ -99,10 +99,11 @@ Two things follow.
   it. It may come back at once, but if it stops again soon, they keep it out for a
   while. Hand slow work to another coroutine.
 - **Call `flush` between a last message and `close`.** `close` throws away what is
-  still queued. `flush(timeout)` waits until the system has taken it. On this fabric
-  it then answers `Unsupported`, because the last bytes can still be lost with the
-  connection. If the message must arrive, have the other side answer it. `Room.leave`
-  flushes its own goodbye.
+  still queued, and can lose what is on its way. `flush(timeout)` waits until every
+  other device has taken your messages in, and answers `Drained`. That is a round trip
+  and up to 0.1 seconds more, or longer when an app over there has stopped reading. It
+  doesn't say that the app has seen the message. If you need to know that, have the
+  other side answer it. `Room.leave` flushes its own goodbye.
 
 ## When a phone sleeps and wakes
 

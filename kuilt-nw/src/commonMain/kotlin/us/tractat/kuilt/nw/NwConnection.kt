@@ -163,7 +163,7 @@ internal class NwConnection(
     }
 }
 
-/** Why no link here can answer a flush. */
+/** Why the transport cannot answer a flush, so that the far end's reports have to (#4908). */
 internal const val NW_FLUSH_GAP: String = "the transport does not say whether a disconnect throws away what it has taken"
 
 private fun NwConnState?.toAvailability(): FabricAvailability = when (this) {

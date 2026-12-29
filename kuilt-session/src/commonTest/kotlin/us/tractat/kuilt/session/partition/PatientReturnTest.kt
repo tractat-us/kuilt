@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.asksOnlyThisDevice
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.RoomLock
@@ -51,6 +52,11 @@ class PatientReturnTest {
 
     @Test
     fun aSilentHostIsLostAfterTheWindow() = rig(arrived = { 7 }, flush = nothing) { assertEquals(60.seconds, lostAfter()) }
+
+    /** Its app has our Hello and does not read it. The Hello is not on this device any more, so nothing holds the time. */
+    @Test
+    fun aHelloThatAFarAppHasStillToReadHoldsNothing() =
+        rig(arrived = { 7 }, flush = { if (asksOnlyThisDevice()) FlushOutcome.Unsupported else awaitCancellation() }) { assertEquals(60.seconds, lostAfter()) }
 
     /** Its flush never returns either, and that alone holds nothing. */
     @Test

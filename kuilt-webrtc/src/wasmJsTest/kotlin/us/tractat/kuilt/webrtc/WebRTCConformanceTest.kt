@@ -1,6 +1,7 @@
 package us.tractat.kuilt.webrtc
 
 import us.tractat.kuilt.conformance.CapabilityGaps
+import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamConformanceSuite
@@ -103,6 +104,14 @@ abstract class WebRTCConformance internal constructor(
      * The joiner's tag. [WebRTCPeerLinkFactory] ignores [Tag.peerKey] and uses its
      * own pinned [room]; [Tag.sessionName] is used only for peer-id labelling.
      */
+    /** The browser cannot tell, so it takes a far end that reports what it has read. */
+    override fun flushFixture(): FlushFixture =
+        if (hostSettings === WITH_ALL && joinerSettings === WITH_ALL) {
+            FlushFixture.CannotHold("the browser takes every send at once; PeerMeshFlushByReportConformanceTest holds one over a transport that cannot tell")
+        } else {
+            FlushFixture.Unsupported(CapabilityGaps.FLUSH)
+        }
+
     override fun joinTag(): Tag = object : Tag {
         override val sessionName = "host"
         override val peerKey = room
