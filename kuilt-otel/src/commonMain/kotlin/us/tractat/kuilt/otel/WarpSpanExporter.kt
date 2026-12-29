@@ -82,7 +82,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpSpanExporte
  * A [WarpCausalClock] does the same for the dots in [SpanRecord.causalStamp], under an id of its own. A store that was
  * copied to a device with another `replica` begins new ids there. **A copy that runs under the same `replica` still
  * repeats ids.** An [InMemoryDurableStore] costs two ids for each run. A peer keeps the spans of every
- * run, and [merge] does not evict, so a peer that only merges grows with each.
+ * run, and [merge] does not evict, so a peer that only merges grows with each. The id of a run stays in a peer's
+ * set for good, also when its spans are gone: about 56 bytes for each run, with a `replica` of 36 characters.
  *
  * @param replica Names this device or process, and must be unique to it (a UUID is recommended).
  *   Its spans are added under an id that starts with this one; see above.
@@ -172,8 +173,8 @@ public class WarpSpanExporter(
 
     /**
      * The highest `seq` of this replica's dots that this exporter knows is used, guarded by [lock]
-     * (#3435). They are the clock's dots, not the set's, so of the id the clock mints under, and of
-     * the plain [replica] without a clock. Every span write carries it in the bytes, so a later process whose clock entry is
+     * (#3435). They are the clock's dots, not the set's; [highestOwnDot] says which ids count.
+     * Every span write carries it in the bytes, so a later process whose clock entry is
      * corrupt floors above dots no stored span still holds: one evicted past [maxSpans], one [clear]
      * removed, one only a peer has.
      *
@@ -585,14 +586,21 @@ public class WarpSpanExporter(
      * The highest `seq` among this replica's dots in [set], stamps and predecessors both. Must be
      * called with [lock] held when [set] is [spans]'s.
      *
-     * While the clock's entry is unread, nobody knows the id it names, and this looks for the plain
-     * [replica]. Nothing is missed: the entry's own `seq` is at least every dot minted under that id.
+     * While the clock's entry is unread, nobody knows the id it names, and the entry can be behind [set], in a
+     * store that was put back from a backup. So this then counts every id that may be this device's
+     * ([mayCountFor]). A lost clock's dots among them raise the floor too high, which only leaves a gap.
      */
     private fun highestOwnDot(set: Collection<SpanRecord>): Long? {
-        val own = causalClock?.author ?: replica
+        val clock = causalClock
+        val counted = clock?.author
+        val isOwn: (ReplicaId) -> Boolean = when {
+            clock == null -> { id -> id == replica }
+            counted == null -> { id -> mayCountFor(id, replica) }
+            else -> { id -> id == counted }
+        }
         return set
             .flatMap { span -> span.causalStamp?.let { it.predecessors + it.dot }.orEmpty() }
-            .filter { it.replica == own }
+            .filter { isOwn(it.replica) }
             .maxOfOrNull { it.seq }
     }
 

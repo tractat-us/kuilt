@@ -248,6 +248,17 @@ class WarpSpanExporterLostSpansTest {
     /** One plain name, and one that has a `~` and could be read as an id of the first. */
     private val replicaNames = listOf(device, ReplicaId("device~2"), ReplicaId("device~0123456789abcdef"))
 
+    @Test
+    fun aNameWithATildeIsNotTakenForAnIdOfTheShorterName() {
+        for (replica in replicaNames) {
+            val own = listOf(replica, author(replica, 1))
+            val counted = (replicaNames + replicaNames.map { author(it, 1) }).filter { mayCountFor(it, replica) }
+            // The one name that has the form of an id is counted for the shorter name too, and only leaves a gap.
+            val lookalike = replicaNames.last().takeIf { replica == device }
+            assertEquals((own + listOfNotNull(lookalike)).toSet(), counted.toSet(), "ids counted for $replica")
+        }
+    }
+
     /** Both entries load and are behind what a peer holds. The merge that hands the spans back raises the clock. */
     @Test
     fun aStorePutBackFromABackupCountsAboveWhatAPeerHandsBack() = runTest {

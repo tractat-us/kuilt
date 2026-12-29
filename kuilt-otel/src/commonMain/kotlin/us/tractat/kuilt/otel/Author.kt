@@ -101,6 +101,15 @@ internal fun freshAuthor(replica: ReplicaId, now: Instant, random: Uuid): Replic
 }
 
 /**
+ * Whether [id] is the plain [replica] or could be a [freshAuthor] of its: one `~` and 16 digits more.
+ *
+ * A plain name may hold a `~` itself. `a~2` is no id of `a`, and its own are `a~2~…`. Only a plain name that is
+ * `a~` and 16 such digits is taken for one of `a`'s, so use this only where counting one id too many does no harm.
+ */
+internal fun mayCountFor(id: ReplicaId, replica: ReplicaId): Boolean =
+    id == replica || id.value.replace(authorEnd, "") == replica.value
+
+/**
  * [sequence] with each device's records in the order its logs began, in the places that device holds.
  *
  * List order does not say which of a device's logs is the older. A device that drops its own oldest records leaves

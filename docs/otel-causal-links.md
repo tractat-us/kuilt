@@ -88,6 +88,10 @@ before that export stamps anything. It counts a span's own dot and the earlier d
 names. A merge raises the clock the same way, from the spans a peer sends, and so does a span
 the caller stamped with one of this device's dots.
 
+This device's dots are those under the id the clock counts under. Until the clock has read its
+entry it does not know that id, so a merge then counts every id that starts with the device's
+name and ends in a `~` and 16 digits. That can raise the clock too far, which only leaves a gap.
+
 The stored spans cannot name a dot whose span has left: evicted from the buffer, or cleared. So
 every span write also saves this device's high-water mark: every dot of this device's the spans
 have held and, once the clock has read its own entry, the clock's number when the write was made.
@@ -95,9 +99,9 @@ The floor is the larger of that mark and the highest dot the stored spans carry.
 from the running clock as the write is made, so it covers every dot minted before that write.
 
 If both saved entries are corrupt, the floor starts at zero, and the clock's new id keeps its dots
-apart from the old ones. One gap remains: a corrupt span entry loses its mark. A sound clock entry still covers every dot an export or
-clear wrote, since those write the clock first, but not a dot a merge wrote before any clock
-write: a merge never writes the clock.
+apart from the old ones. One gap remains: a corrupt span entry loses its mark. A sound clock entry
+still covers every dot an export or clear wrote, since those write the clock first, but not a dot a
+merge wrote before any clock write: a merge never writes the clock.
 
 A span cannot reach a peer before its dot is saved. An export shows its span in `snapshot()` only
 after both its writes have landed (#3517). Before that, a crash between the mint and the clock
