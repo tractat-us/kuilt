@@ -423,6 +423,16 @@ import us.tractat.kuilt.identity.VersionRange
  * member reads the list and another does not, they stop sharing it. So [MIN_SUPPORTED] moves up to 29, and a v28 joiner is
  * refused with [RejectCode.ProtocolMismatch].
  *
+ * ## Version 30 — how a mesh chooses between two links to one peer (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is the second frame on a link of a mesh: each end says whether it has a link
+ * to the other that it trusts, where it used to say how often it had let a peer go. So a peer whose link died is back at its next
+ * dial. The rules are `docs/architecture/link-layer.md`.
+ *
+ * On such a link a v29 and a v30 build refuse each other at that frame, so neither lists the other. This comes before the first
+ * release that has to be readable by later ones, so [MIN_SUPPORTED] moves up as well: a v29 joiner that comes over another link is refused with
+ * [RejectCode.ProtocolMismatch], and a room's devices upgrade together.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -434,10 +444,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 29
+    public const val CURRENT: Int = 30
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 29
+    public const val MIN_SUPPORTED: Int = 30
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
