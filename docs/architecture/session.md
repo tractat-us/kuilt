@@ -171,18 +171,20 @@ jar it runs, and the test stops when that is not the one it asked for.
 the floor, and each side refuses the other by name. That runs over a link of two, since a mesh of v0.7.9 cannot link to
 one of today.
 
-**What must fail it.** The test runs both of these hosts too, and passes only when the guest does not come back:
+**They share data too.** `ReleasedBuildDataTest` gives each of the three an `Rga` and an `LWWMap`. All of them write at once, two lose a delta, and first
+the guest and then the host cleans up the list. In the end nobody writes for a while. Nobody may then send a whole state, or still keep a delta. Three
+broken guests have to fail it: one writes the map in another order, one never sends `Ack`, and one adds a field to the map. A shared log comes with Raft's `needs`.
+
+**What must fail the room.** The test runs both of these hosts too, and passes only when the guest does not come back:
 
 - a host that writes a `ReturnKind` its guest does not know. The guest drops the `Welcome` that takes it back;
 - a host that has let the seat go. It lets the guest in afresh, which no roster shows.
 
-**To add a release,** the floor first:
+**Which build is the old one** is one line, `oldKuilt` in `gradle.properties`. It is empty until the floor is out. Every test then runs that build as
+the host and as the guest, and needs no change. If `MeshOf.kt` or `SharedData.kt` no longer compiles on it, that build gets its own copy.
 
-1. Give it a line in `roomPeerBuilds`, in `examples/build.gradle.kts`, with `sharesARoom = true`.
-2. Give it a `MeshOf.kt` in `src/roomPeer<name>`, which says what that release spells in its own way. Start from the one in
-   `src/roomPeerCurrent`.
-
-The tests run every build in that list, so they need no change.
+**Any published build will do for a try:** `./gradlew :examples:test -PoldKuilt=<version>`. A `-dev` version comes from the snapshots. They need a key and
+are deleted after 30 days, so none is written into the build. `-PoldKuiltRepository=<url>` names another repository, such as a folder.
 
 ## Future
 
@@ -190,7 +192,7 @@ The tests run every build in that list, so they need no change.
 
 **The floor release sets the number.** The change to the `Challenge` stepped `ProtocolVersion` and raised `MIN_SUPPORTED` to
 the same number, since no older build reads it. The floor release raises it once more, to its own number. That number is
-the floor. Later steps leave it alone. The release after it puts the floor's jar in
+the floor. Later steps leave it alone. Once it is out, `oldKuilt` names it, for
 [the test](#the-released-build-in-a-room-with-a-newer-one).
 
 ### The floor covers `Quilter` and Raft too
@@ -328,7 +330,7 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **The golden vectors of the floor release are never edited.** Those of #2557 are the start. They pin bytes and not results. So each `Quilted` type in
   kuilt also gets two states with the bytes of their `piece`, in both orders, and the bytes after a clean-up if it has one. Rig: another winner at a tie.
 - **The released-build test also shares data and a log.**
-  - *Data:* both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
+  - *Data,* which is built: both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
   - *Log:* each build leads in turn, commits, takes a move forwarded by the other, answers a read, hands over, and sends a snapshot. A voter and a learner
     join and leave. A third node takes its log from the older leader. The logs are compared entry by entry, not move by move.
   - *Rigs:* a build that writes a map in another order, one that adds a field to `LogEntry`, and one that no longer sends `Ack`.
