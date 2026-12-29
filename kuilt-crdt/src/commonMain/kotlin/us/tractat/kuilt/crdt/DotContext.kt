@@ -133,32 +133,24 @@ public class DotContext private constructor(
             DotContext(vv, cloud)
 
         /**
-         * Normalize `(vv, cloud)`: drop cloud dots already covered by the vector,
-         * and repeatedly extend the vector by any cloud dot that sits exactly at
-         * the next contiguous seq, until no more compaction is possible.
+         * Normalize `(vv, cloud)`: extend the vector over every cloud dot that it now reaches, and drop
+         * the cloud dots it covers.
+         *
+         * Θ(n) in the dots of the cloud, whatever their order. A replica's frontier starts to move only at
+         * the one dot right after it, and then walks on over all that follow it in the cloud, so no dot is
+         * looked at in more than one walk. A peer picks these dots: one that sends 3, 5, 7, … and then 2, 4,
+         * 6, … joins them all at once, and scanning the cloud once for each gap that fills took hours for
+         * two messages of 1 MB.
          */
         private fun compact(vv: Map<ReplicaId, Long>, cloud: Set<Dot>): DotContext {
             val newVv = HashMap(vv)
-            val remaining = cloud.toMutableSet()
-            var changed = true
-            while (changed) {
-                changed = false
-                val iterator = remaining.iterator()
-                while (iterator.hasNext()) {
-                    val dot = iterator.next()
-                    val current = newVv[dot.replica] ?: 0L
-                    when {
-                        dot.seq <= current -> iterator.remove()
-                        dot.seq == current + 1L -> {
-                            newVv[dot.replica] = dot.seq
-                            iterator.remove()
-                            changed = true
-                        }
-                        // else: a gap remains before this dot — keep it in the cloud
-                    }
-                }
+            for (dot in cloud) {
+                var frontier = newVv[dot.replica] ?: 0L
+                if (dot.seq <= frontier || dot.seq != frontier + 1L) continue
+                do frontier++ while (frontier < Long.MAX_VALUE && Dot(dot.replica, frontier + 1L) in cloud)
+                newVv[dot.replica] = frontier
             }
-            return DotContext(newVv, remaining)
+            return DotContext(newVv, cloud.filterNotTo(LinkedHashSet()) { it.seq <= (newVv[it.replica] ?: 0L) })
         }
     }
 }
