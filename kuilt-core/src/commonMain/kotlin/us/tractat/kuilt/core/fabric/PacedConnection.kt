@@ -25,7 +25,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.TimeSource
 
-/** The largest frame a paced link carries when its transport names no limit of its own. */
+/** The largest frame a paced link carries, unless its transport takes more than this in one message or its far end takes in less. */
 internal const val DEFAULT_PACED_FRAME_BYTES: Int = 16 * 1024 * 1024
 
 /**
@@ -87,10 +87,13 @@ internal class PacedLinkException(
  * offered to the transport, nobody can know whether that piece went. So the link finishes the frame, and the caller
  * leaves at once.
  *
- * **How large a frame may be.** The smaller of what this end's transport takes, or [DEFAULT_PACED_FRAME_BYTES] when it
- * names no limit, and of what the far end said it takes in. This link's [LinkTraits.sends] says so, and a larger frame
- * is refused here. Where that is less than a full piece and its tag, the pieces are smaller. A transport that cannot
- * carry a report is refused.
+ * **How large a frame may be.** What the far end said it takes in, and at most [DEFAULT_PACED_FRAME_BYTES], or what this
+ * end's transport takes in one message if that is more. This link's [LinkTraits.sends] says so, and a larger frame is
+ * refused here.
+ *
+ * **How large a piece may be.** With its tag, no larger than what this end's transport takes in one message, nor than what
+ * the far end said it takes in. So a transport with small messages, as a browser's data channel is, has smaller pieces and
+ * not smaller frames (#3144). A transport that cannot carry a report is refused.
  *
  * A far end that sends a larger frame than this end said it takes in broke the rules, and loses the link.
  *
@@ -116,8 +119,9 @@ internal class PacedConnection(
         }
     }
 
-    /** What this link carries, whole. Its transport sees only pieces, which are smaller. */
-    private val maxFrameBytes: Int = minOf(delegate.traits.sends.bytesOrNull ?: DEFAULT_PACED_FRAME_BYTES, far.largestFrame)
+    /** What this link carries, whole. Its transport sees only pieces, and [pieceBytes] is what fits its messages. */
+    private val maxFrameBytes: Int =
+        minOf(maxOf(DEFAULT_PACED_FRAME_BYTES, delegate.traits.sends.bytesOrNull ?: 0), far.largestFrame)
 
     private val maxReceivedFrameBytes: Int = own.largestFrame
 
@@ -128,7 +132,8 @@ internal class PacedConnection(
         receives = FrameLimit.AtMost(maxReceivedFrameBytes),
     )
 
-    private val pieceBytes = minOf(MAX_PIECE_BYTES, maxFrameBytes - PacedFrame.TAG_BYTES)
+    private val pieceBytes: Int =
+        minOf(MAX_PIECE_BYTES, minOf(delegate.traits.sends.bytesOrNull ?: Int.MAX_VALUE, far.largestFrame) - PacedFrame.TAG_BYTES)
     private val time = LinkClock(source)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 

@@ -161,7 +161,8 @@ If you write your own `Connection`, subclass `ConnectionSendConformanceSuite` (`
 `send` throws `FrameTooLargeException` before writing a byte, and a hostile length prefix on the wire
 throws *before anything is allocated for it*. The same number then travels upward as
 `LinkTraits.sends` and surfaces as `Seam.maxPayloadBytes` — the budget
-[Payload limits](#payload-limits) tells callers to chunk to. A fabric that says `Unknown` leaves
+[Payload limits](#payload-limits) tells callers to chunk to. (With `Paced` on, a message limit of the transport makes the
+pieces smaller, and the budget is the largest frame the far end takes in.) A fabric that says `Unknown` leaves
 that whole mechanism inert, which is why TCP is the in-tree fabric held to the number rather than
 declaring the gap away.
 

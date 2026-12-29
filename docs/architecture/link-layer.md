@@ -177,7 +177,8 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
   and dropped the oldest of a longer burst without a word.
 - **It takes every send.** So `send` never waits, and only `PACED` shows that the far end has stopped (#4526).
 - **The browser says what this end may send, and not what the far end may.** Chrome names 256 KiB, and Firefox about 1 GiB. So
-  each end says in its `Open` the largest frame it takes in: 16 MiB, or what it can send itself if that is more.
+  each end says in its `Open` the largest frame it takes in: 16 MiB, or what it can send itself if that is more. The
+  browser's own number limits a piece, and not a frame: two Chromes carry a frame of 16 MiB in pieces of 64 KiB (#3144).
 - **It cannot answer a flush.** `bufferedAmount` says what has not left yet, and not what arrived.
 - **ICE ends a link that it gave up on.** `failed` and `closed` go through `LossSignalled` too. The browser leaves the data
   channel open after `failed`, so nothing else would end the seam. A mesh hears `LossSignalled` as well, and lets that one link go. While ICE is `disconnected` the stall clock stands

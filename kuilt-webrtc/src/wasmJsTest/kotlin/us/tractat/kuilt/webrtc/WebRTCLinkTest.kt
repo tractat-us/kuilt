@@ -171,7 +171,7 @@ class WebRTCLinkTest {
         val rig = rawFarEnd()
         rig.far.sendBytes(PLAIN_BOBS_HELLO)
         val seam = rig.weaving.await().getOrThrow()
-        val message = ByteArray(1024 * 1024)
+        val message = ByteArray(256 * 1024)
         var sent = 0
         while (sent < 2_000 && seam.state.value == SeamState.Woven) {
             rig.far.sendBytes(message)
@@ -180,7 +180,7 @@ class WebRTCLinkTest {
         }
         val torn = assertIs<SeamState.Torn>(seam.state.value)
         assertAll(
-            { assertTrue(sent > 16, "rig: it took $sent messages") },
+            { assertTrue(sent > 64, "rig: it took $sent messages") },
             { assertContains(assertIs<CloseReason.Error>(torn.reason).throwable.message.orEmpty(), "ahead of this one") },
             { assertEquals(setOf(PeerId("ann")), seam.peers.value) },
         )
@@ -260,16 +260,22 @@ class WebRTCLinkTest {
         )
     }
 
-    /** Ann's browser sends no more than 100 KiB at a time. That says nothing of what she takes in. */
+    /**
+     * #3144: Ann's browser takes no more than 16 KiB in one message. That limits her pieces, and neither what she sends
+     * whole nor what she takes in.
+     */
     @Test
-    fun aSmallSendLimitDoesNotHoldTheOtherEndBack() = pair(maxMessageBytes = 100 * 1024, farMaxMessageBytes = 32 * MIB) { ann, bob ->
-        val arriving = async { ann.incoming.first() }
-        bob.broadcast(ByteArray(MIB))
-        val got = arriving.await().payloadSize
+    fun aBrowserWithSmallMessagesSendsLargeFrames() = pair(maxMessageBytes = 16 * 1024, farMaxMessageBytes = 32 * MIB) { ann, bob ->
+        val toAnn = async { ann.incoming.first() }
+        val toBob = async { bob.incoming.first() }
+        val large = ByteArray(16 * MIB) { (it % 251).toByte() }
+        ann.broadcast(large)
+        bob.broadcast(large)
+        val got = listOf(toBob.await(), toAnn.await())
         assertAll(
-            { assertEquals(100 * 1024, ann.maxPayloadBytes) },
-            { assertEquals(16 * MIB, bob.maxPayloadBytes) },
-            { assertEquals(MIB, got) },
+            { assertEquals(listOf<Int?>(16 * MIB, 16 * MIB), listOf(ann.maxPayloadBytes, bob.maxPayloadBytes)) },
+            { assertTrue(got.all { it.toByteArray().contentEquals(large) }, "each frame whole") },
+            { assertEquals(listOf<SeamState>(SeamState.Woven, SeamState.Woven), listOf(ann.state.value, bob.state.value)) },
         )
     }
 

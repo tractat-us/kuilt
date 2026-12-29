@@ -506,7 +506,8 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 | `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow |
 
 The pieces of one frame follow each other on a link, with nothing between them but reports.
-What the link says it sends (`LinkTraits.sends`) does not change for a caller: a frame is rebuilt before anybody sees it. On
+A caller sees only whole frames: each is rebuilt before anybody sees it, and what a paced link says it sends is the largest
+frame, not the largest piece. On
 `:kuilt-nw`, a retired link's far end is "part-way through a frame" (`awaitDrainBound`) when a `More` has
 come and its `Data` has not.
 
@@ -669,13 +670,18 @@ counts would part if it were taken back. So the link's writer finishes the frame
 once either way, on every transport. At most one frame for each link outlives its caller. It goes out whole
 or its link is cut.
 
-**How large a frame may be.** What the link says it sends (`LinkTraits.sends`), or 16 MiB when it names none, as a WebSocket
-does. The far end says in its `Open` the largest frame it takes in, and no frame is larger than that either (ruled by
-@keddie, 2026-12-27). So two ends with different limits keep their link, and `maxPayloadBytes` shows the smaller one.
+**How large a frame may be.** The far end says in its `Open` the largest frame it takes in, and no frame is larger than that
+(ruled by @keddie, 2026-12-27). It is how a host says how much it is ready to hold for a stranger. Nor is one larger than
+16 MiB, or than one message of this end's transport where that is more. `maxPayloadBytes` shows the smaller of the two.
+
+**How large a piece may be.** With its tag, no larger than one message of this end's transport (`LinkTraits.sends`), nor than
+the frame the far end takes in. So a transport with small messages has smaller pieces, and not smaller frames (#3144). A
+browser's data channel is one. The one number in `Open` is enough for both limits, since a piece is never larger than the
+frame that the far end takes in.
 
 | Limit | What happens |
 |---|---|
-| `LinkTraits.sends` under one full piece and its tag | The pieces are cut smaller. Under 9 bytes the link is refused when it is wrapped, since a report would not fit. |
+| `LinkTraits.sends` under one full piece and its tag | The pieces are cut smaller, and the frames are as large as before. Under 9 bytes the link is refused when it is wrapped, since a report would not fit. |
 | `LinkTraits.receives`: a host's own limit on what it reads, such as Ktor's `maxFrameSize` | This end says it in `Open`. With no such limit it says 16 MiB, or what it may send where that is more. A far end that sends a larger frame has broken the rules, and is let go. |
 | The same limit, under one full piece and its tag (65,473 bytes) | The far end cuts its pieces smaller, so that the host's transport refuses none. Under 9 bytes the link cannot be paced. |
 

@@ -14,15 +14,21 @@ internal fun meshNonce(vararg leading: Byte): ByteArray =
 
 // ── a far end played by hand: what it puts on the raw link, and what it finds there ──
 
-/** Says all that a mesh's greeting waits for, both frames at once. */
+/** Says all that a mesh's greeting waits for, both frames at once. The far end takes in what its [Connection.traits] say. */
 internal suspend fun Connection.greetMesh(id: PeerId, nonce: ByteArray, drops: Long = 0, heard: Long = 0) =
-    meshGreeting(id, nonce, drops, heard).forEach { send(it) }
+    meshGreeting(id, nonce, drops, heard, takes = traits.largestPacedFrame).forEach { send(it) }
 
 /** The two frames of [greetMesh]: the Hello and the `Open`. */
-internal fun meshGreeting(id: PeerId, nonce: ByteArray, drops: Long = 0, heard: Long = 0): List<ByteArray> {
+internal fun meshGreeting(
+    id: PeerId,
+    nonce: ByteArray,
+    drops: Long = 0,
+    heard: Long = 0,
+    takes: Int = DEFAULT_PACED_FRAME_BYTES,
+): List<ByteArray> {
     val settings = LinkSettings(offers = setOf(Paced, Replaceable), needs = emptySet())
     val hello = LinkHello(id, settings.offers)
-    val open = AgreedFeatures(hello, hello).open(OwnEnd(settings.window, DEFAULT_PACED_FRAME_BYTES, ReplaceableSettings(nonce, drops, heard)))
+    val open = AgreedFeatures(hello, hello).open(OwnEnd(settings.window, takes, ReplaceableSettings(nonce, drops, heard)))
     return listOf(Hello.encode(hello), requireNotNull(open))
 }
 

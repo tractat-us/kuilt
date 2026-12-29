@@ -179,9 +179,9 @@ class MeshPeerQueueTest {
         )
     }
 
-    /** The new link carries less than the one that was live when the frame was queued. That is no fault of the peer. */
+    /** The far end takes in less on the new link than on the one that was live when the frame was queued. That is no fault of the peer. */
     @Test
-    fun aFrameThatTheNewLinkCannotCarryCostsNobodyAPlace(): TestResult = test {
+    fun aFrameTooLargeForTheNewLinkCostsNobodyAPlace(): TestResult = test {
         val hub = testMesh("hub")
         val old = join(hub, a, nonce = 0xFF)
         old.stop()
@@ -512,7 +512,7 @@ class MeshPeerQueueTest {
         var flush = CompletableDeferred<FlushOutcome>(FlushOutcome.Drained)
 
         override val traits: LinkTraits = testLinkTraits(
-            sends = if (carries == null) ours.traits.sends else FrameLimit.AtMost(carries),
+            receives = if (carries == null) ours.traits.receives else FrameLimit.AtMost(carries),
             flush = Flush.Confirms { flush.await() },
             native = if (pacesItself) setOf(Paced) else emptySet(),
         )
@@ -572,7 +572,7 @@ class MeshPeerQueueTest {
     private suspend fun TestScope.join(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null, pacesItself: Boolean = false): FarEnd {
         val (mine, theirs) = connectionPair()
         val far = FarEnd(mine, carries, pacesItself)
-        val theirEnd = FarEnd(theirs, carries = null, pacesItself)
+        val theirEnd = FarEnd(theirs, carries, pacesItself)
         val link = async {
             val wanted = if (pacesItself) setOf(Replaceable) else setOf(Paced, Replaceable)
             val settings = LinkSettings(offers = wanted, needs = wanted)
