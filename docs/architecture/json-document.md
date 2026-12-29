@@ -50,9 +50,16 @@ An element can be changed in place, which today it cannot, and its fields can be
 **A caller writes values, and never a piece of the document's inside:**
 
 ```
-doc.set(replica, path, content)            doc.remove(replica, path)
-doc.insert(replica, path, after, content)  doc[path]   doc.elements(path)   doc.content
+doc.edit(replica) {                doc[path]   doc.elements(path)   doc.content
+    set(path, content)
+    val id = insert(path, after, content)
+    remove(path)
+}
 ```
+
+**All writes go through `edit`, and it returns one change for the whole block.** Two writes by one device on the same document would get the same name, so
+each would delete what the other wrote, and no error would say so. In a block each write is made on what the last one left. Two blocks on the
+same document still have that fault, so `Quilter.mutate` hands each block the newest document. `JsonEditorTest` shows both.
 
 `path` is made of keys and element ids, and `after` is an element id, or `null` for the front. `JsonNode` goes, and with it the way to build a value with a count of its own. That also ends the false conflicts of
 #3119 and #4113, and a nested write sends only itself (#2469).
@@ -334,6 +341,7 @@ The PRs, in order. Each has tests first.
 | 3 | The encoding, its checks and golden vectors. The limits on depth and on hops, in writing and in reading. | 450 lines |
 | 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
+| 4b | `edit` becomes the only way to write, so that two writes cannot delete each other. In the same release as 4. **Breaking.** | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
 **0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.

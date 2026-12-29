@@ -10,13 +10,13 @@ removed it.
 
 ## Write by path
 
-You name the place, and say what goes there. A path is made of keys and of the ids of list elements:
+You open an `edit`, name the place, and say what goes there. All that you write in one `edit` arrives as one change. A path is made of keys and of the ids of list elements:
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
 ```kotlin
 // Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
-var byAnn = JsonCrdt.empty().piece { it.set(ann, venues, JsonContent.List(venue("Café", 25))) }
-byAnn = byAnn.piece { it.insert(ann, venues, after = it.elements(venues).lastOrNull(), venue("Park", 0)) }
+var byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(venues, JsonContent.List(venue("Café", 25))) } }
+byAnn = byAnn.piece { it.edit(ann) { insert(venues, after = elements(venues).lastOrNull(), venue("Park", 0)) } }
 var byBob = byAnn
 ```
 
@@ -28,18 +28,18 @@ var byBob = byAnn
 
 ## What travels
 
-Every write returns **the change alone**. A new price for one venue sends that price and the way to it, however long the list is:
+Every `edit` returns **the change alone**. A new price for one venue sends that price and the way to it, however long the list is:
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
 ```kotlin
 // Bob changes one price. Only that price travels, however long the list is.
 val cafe = byBob.elements(venues).first()
 val price = venues / cafe / "price"
-val cheaper = byBob.set(bob, price, JsonContent.Value(20))
+val cheaper = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
 ```
 
-Hand it to a replicator with `quilter.mutate { it.set(replica, path, content) }`. Without one, `doc.piece { it.set(…) }` gives you
-the document with the change in it.
+Hand it to a replicator with `quilter.mutate { it.edit(replica) { set(path, content) } }`. Without one,
+`doc.piece { it.edit(replica) { … } }` gives you the document with the change in it.
 
 ## When two people write at once
 
@@ -48,8 +48,8 @@ the document with the change in it.
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
 ```kotlin
 // Both change it at once. Neither had seen the other's price, so both are there.
-val annsPrice = byAnn.set(ann, price, JsonContent.Value(22))
-val bobsPrice = byBob.set(bob, price, JsonContent.Value(18))
+val annsPrice = byAnn.edit(ann) { set(price, JsonContent.Value(22)) }
+val bobsPrice = byBob.edit(bob) { set(price, JsonContent.Value(18)) }
 byAnn = byAnn.piece(annsPrice).piece(bobsPrice)
 byBob = byBob.piece(bobsPrice).piece(annsPrice)
 check(byAnn == byBob)
