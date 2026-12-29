@@ -6,12 +6,12 @@ import io.ktor.network.sockets.openReadChannel
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.cancel
-import io.ktor.utils.io.discard
 import io.ktor.utils.io.jvm.javaio.toOutputStream
 import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -98,18 +98,32 @@ internal fun tcpConnection(
         /**
          * Takes the read side from the app and reads on. A child of the socket's own job, so that it ends with that.
          * An [abort] fails [reading], which ends it too.
+         *
+         * Not on [ioDispatcher], where the readers of other links can hold every thread for as long as they are open.
+         * This would then never start, and neither would its limits. Nothing in it blocks, so it needs no thread of its own.
          */
         private fun closeOnceTheFarEndHas() {
             if (!draining.compareAndSet(false, true)) return
-            CoroutineScope(socket.socketContext).launch(ioDispatcher) {
+            CoroutineScope(socket.socketContext).launch(Dispatchers.Unconfined) {
                 appReads.stop()
-                withTimeoutOrNull(lateness.time) {
+                withTimeoutOrNull(lateness.total) {
                     // A reset ends the wait as well as the end of the stream does.
-                    runCatchingCancellable { reading.discard(lateness.bytes) }
+                    runCatchingCancellable { reading.discardUntilSilent() }
                 }
                 socket.close()
                 if (withTimeoutOrNull(lateness.unsent) { sending.job.join() } == null) socket.cut()
-            }.invokeOnCompletion { socket.close() } // Not in the coroutine: a dispatcher that is shut down never runs it.
+            }.invokeOnCompletion { socket.close() } // Not in the coroutine: with the socket's job cancelled, that never runs.
+        }
+
+        /** Until the stream ends, or nothing comes for [Lateness.silence], or [Lateness.bytes] have come. */
+        private suspend fun ByteReadChannel.discardUntilSilent() {
+            val scrap = ByteArray(SCRAP_BYTES)
+            var left = lateness.bytes
+            while (left > 0) {
+                val got = withTimeoutOrNull(lateness.silence) { readAvailable(scrap, 0, scrap.size) } ?: return
+                if (got < 0) return
+                left -= got
+            }
         }
 
         // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
@@ -141,16 +155,21 @@ private fun Socket.cut() {
  * How long a closed link waits for its far end to close too, and for how much from it. Whichever is reached first
  * closes the socket, once our last byte is out.
  *
- * @property time for the far end to read up to our end of the stream. A kuilt sends nothing once it has, so closing the
- *   socket after that harms nobody, whenever its app has finished.
+ * @property silence of the far end that ends the wait. One that is still reading what we sent, and is paced, reports what it
+ *   takes. A link too slow for one report in this time is let go while it is open, too.
+ * @property total for a far end that goes on sending. The largest window takes 40 s on the slowest link that is kept, and
+ *   a kuilt sends nothing once it has read up to our end of the stream.
  * @property bytes one frame of the largest size, which the far end may be in the middle of.
  * @property unsent for our last bytes to go out after that, to a far end that has not read them. Then they are dropped.
  */
 internal class Lateness(
-    val time: Duration = 10.seconds,
+    val silence: Duration = 10.seconds,
+    val total: Duration = 60.seconds,
     val bytes: Long = DEFAULT_MAX_FRAME_SIZE.toLong(),
     val unsent: Duration = 60.seconds,
 )
+
+private const val SCRAP_BYTES = 8 * 1024
 
 /**
  * The bytes of [channel] as the app reads them, until [stop]. A Ktor channel allows one reader, so the app's has to be

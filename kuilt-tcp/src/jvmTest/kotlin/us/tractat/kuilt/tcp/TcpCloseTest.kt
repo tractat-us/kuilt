@@ -118,7 +118,7 @@ class TcpCloseTest {
     /** The far end neither closes nor sends. A link in use reads all the while, and that read has to end too. */
     @Test
     fun aCloseWaitsForNobody() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.minutes))
         val reading = async { runCatchingCancellable { link.incoming.collect { } } }
         delay(100.milliseconds)
         val closed = withTimeoutOrNull(BOUND) { link.close() }
@@ -133,7 +133,7 @@ class TcpCloseTest {
     /** The app is between two reads when the link closes. Its next read is not to push the close's own out of the way. */
     @Test
     fun anAppThatReadsOnDoesNotEndTheWait() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.minutes))
         val taken = CompletableDeferred<Unit>()
         val closed = CompletableDeferred<Unit>()
         val reading = async {
@@ -159,7 +159,7 @@ class TcpCloseTest {
 
     @Test
     fun aFarEndThatNeverClosesHoldsTheSocketForSoLong() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.seconds))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.seconds))
         link.close()
         delay(500.milliseconds)
         val heldAtFirst = dialed.socketContext.isActive
@@ -169,7 +169,7 @@ class TcpCloseTest {
 
     @Test
     fun aFarEndThatNeverStopsSendingHoldsTheSocketForSoMuch() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes, bytes = 1024 * 1024))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.minutes, bytes = 1024 * 1024))
         link.close()
         farEnd.getOutputStream().write(ByteArray(512 * 1024))
         delay(200.milliseconds)
@@ -181,10 +181,31 @@ class TcpCloseTest {
         assertAll({ assertTrue(heldAtFirst, "it was let finish") }, { assertTrue(closed) })
     }
 
+    /** Never silent for long enough, and never much: only the total ends this one. */
+    @Test
+    fun aFarEndThatSendsALittleForEverHoldsTheSocketForSoLong() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.minutes, total = 1.seconds))
+        link.close()
+        val sending = launch {
+            runCatchingCancellable {
+                while (isActive) {
+                    farEnd.getOutputStream().write(1)
+                    delay(50.milliseconds)
+                }
+            }
+        }
+        delay(500.milliseconds)
+        val heldAtFirst = dialed.socketContext.isActive
+        val closed = closesWithin(BOUND)
+        farEnd.close()
+        sending.join()
+        assertAll({ assertTrue(heldAtFirst, "it was let finish") }, { assertTrue(closed) })
+    }
+
     /** Most closes: the socket goes at once, with no limit to wait out. */
     @Test
     fun aFarEndThatClosesTooFreesTheSocketAtOnce() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.minutes))
         link.close()
         farEnd.shutdownOutput()
         assertTrue(closesWithin(BOUND))
@@ -192,7 +213,7 @@ class TcpCloseTest {
 
     @Test
     fun anAbortCutsAClosedLinkThatStillWaits() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.minutes))
         link.close()
         delay(100.milliseconds)
         val waited = dialed.socketContext.isActive
@@ -204,7 +225,7 @@ class TcpCloseTest {
     /** Ktor closes a socket only once its last byte is out, however long that takes. */
     @Test
     fun aFarEndThatNeverReadsHoldsTheSocketForSoLong() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 100.milliseconds, unsent = 1.seconds))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 100.milliseconds, unsent = 1.seconds))
         link.leaveSomethingUnsent()
         link.close()
         delay(600.milliseconds)
@@ -215,7 +236,7 @@ class TcpCloseTest {
 
     @Test
     fun anAbortCutsAClosedLinkThatNobodyReads() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 100.milliseconds, unsent = 1.minutes))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 100.milliseconds, unsent = 1.minutes))
         link.leaveSomethingUnsent()
         link.close()
         delay(500.milliseconds)
@@ -228,7 +249,7 @@ class TcpCloseTest {
     /** The far end reads late, but it reads: the time for that is not the time for its own close. */
     @Test
     fun aFarEndThatReadsLateGetsEverything() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 100.milliseconds))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 100.milliseconds))
         val sent = link.leaveSomethingUnsent()
         link.close()
         delay(1.seconds)
@@ -241,7 +262,7 @@ class TcpCloseTest {
     /** And while it reads it reports, as a paced one does. It is a silence that is waited out, not the whole of it. */
     @Test
     fun aFarEndThatReadsSlowlyAndReportsGetsEverything() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 500.milliseconds))
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 500.milliseconds))
         val sent = link.leaveSomethingUnsent()
         link.close()
         val input = DataInputStream(farEnd.getInputStream())
@@ -260,7 +281,7 @@ class TcpCloseTest {
     /** A link's reader holds a thread while it waits, so with a link for each thread the drain has none to start on. */
     @Test
     fun aCloseFreesTheSocketThoughItsOwnReaderHoldsTheOnlyThread() = real {
-        val link = tcpConnection(dialed, Dispatchers.IO.limitedParallelism(1), Lateness(time = 500.milliseconds))
+        val link = tcpConnection(dialed, Dispatchers.IO.limitedParallelism(1), Lateness(silence = 500.milliseconds))
         val reading = async { runCatchingCancellable { link.incoming.collect { } } }
         delay(200.milliseconds)
         link.close()
@@ -281,21 +302,23 @@ class TcpCloseTest {
             held.await()
         }
         holding.await()
-        val link = tcpConnection(dialed, io, Lateness(time = 500.milliseconds))
+        val link = tcpConnection(dialed, io, Lateness(silence = 500.milliseconds))
         link.close()
         val closed = closesWithin(BOUND)
         held.countDown()
         assertTrue(closed)
     }
 
-    /** The dispatcher was shut down before the link, so nothing can wait for the far end. The socket is still closed. */
+    /** The dispatcher was shut down before the link. The far end still gets its time, and then the socket is closed. */
     @Test
     fun aDispatcherThatIsGoneStillFreesTheSocket() = real {
         val io = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
-        val link = tcpConnection(dialed, io, Lateness(time = 1.minutes))
+        val link = tcpConnection(dialed, io, Lateness(silence = 500.milliseconds))
         io.close()
         link.close()
-        assertTrue(closesWithin(BOUND))
+        val heldAtFirst = dialed.socketContext.isActive
+        val closed = closesWithin(BOUND)
+        assertAll({ assertTrue(heldAtFirst, "it was given time") }, { assertTrue(closed) })
     }
 
     /** Sends less than would make a send wait, and more than the kernel takes, so Ktor holds the rest. Returns the frames. */
