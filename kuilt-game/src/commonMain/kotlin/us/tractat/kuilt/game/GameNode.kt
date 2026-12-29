@@ -1175,9 +1175,9 @@ private suspend fun freePlacesOfTheGone(seam: Seam, membership: HostMembership, 
  * and any peer in [excluded],
  * which is asked again each time the peers or the voters change.
  *
- * A joiner that has not answered the host yet stays a learner (#4906). The others go first, and it is tried again every
- * [ANSWER_PAUSE]. So one that is away holds up neither the game nor the players behind it. Whoever still waits when
- * the [target] is reached is no learner any more.
+ * A joiner gets its seat once it has answered the host (#4906), which mostly takes one round. One that is silent for longer
+ * stays a learner, and is tried again after the others. So one that is away holds up neither the game nor, for long, the
+ * players behind it. Whoever still waits when the [target] is reached is no learner any more.
  *
  * The roster can fill without this loop, when a failed eviction turns out to have been undone (#4636).
  * This returns then, rather than seat one voter too many.
@@ -1199,15 +1199,28 @@ internal suspend fun admitVotersUntil(
         }
         silent = when {
             joiner == null -> emptySet()
-            membership.admitVoter(joiner, seats = target) -> skipped
+            membership.seat(joiner, seats = target) -> skipped
             else -> skipped + joiner
         }
     }
     membership.dismissJoiners()
 }
 
-/** How long the host waits before it asks again for a joiner that has not answered yet. */
-private val ANSWER_PAUSE = 50.milliseconds
+/**
+ * [HostMembership.admitVoter] until [joiner] has answered, or has been silent for [ANSWER_TRIES] times [ANSWER_PAUSE]. The
+ * next one is not picked at once: it may be a peer that has not said yet that it only wants to watch.
+ */
+private suspend fun HostMembership.seat(joiner: NodeId, seats: Int): Boolean {
+    repeat(ANSWER_TRIES) {
+        if (admitVoter(joiner, seats)) return true
+        delay(ANSWER_PAUSE)
+    }
+    return false
+}
+
+/** How long the host waits before it tries again to seat a joiner that has not answered yet. */
+private val ANSWER_PAUSE = 10.milliseconds
+private const val ANSWER_TRIES = 25
 
 /**
  * Suspends until a voter-intending peer appears in [seam.peers] that is neither an admitted voter,

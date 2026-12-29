@@ -114,7 +114,7 @@ class ConfigEntryBudgetTest {
      */
     @Test
     fun aVoterChangeThatJustFitsCommitsWithoutADroppedFrame() = raftRunTest {
-        val budget = widestFrame(joint(votersAfter))
+        val budget = widestFrame(ConfigPayload(old = learnersAfter, new = votersAfter))
         val sim = simWithBudget(budget - 1, nodes = present + wide)
         val leader = sim.awaitLeader(among = present.toSet())
         leader.changeMembership(learnersAfter)
