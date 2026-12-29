@@ -459,7 +459,7 @@ and 4 are 7 and 8, and 6 is 10. Step 5, pacing `NwSeam` where it stands, is drop
 | `Weaving` while nobody is there, and again when the last peer leaves | `EmptyRoster.Waits`. Nearby's host needs it too. |
 | a queue for each link, so that a broadcast does not wait for the slowest | built, as a queue for each peer, in the mesh and for every fabric |
 | unsent frames move to the link that replaces theirs, for up to 30 s | built. The queue is the peer's, so nothing moves. |
-| a stalled peer is refused for a while | the mesh |
+| a stalled peer is refused for a while | built, in the mesh, from the second stall on |
 | the clock stands still while the path is out | built, from `LinkTraits.path`. nw's 10 s for one outage is a setting it still needs. |
 | dialling, redials, the listener, the dumps | `NwLoom` |
 

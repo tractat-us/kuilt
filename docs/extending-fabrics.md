@@ -824,6 +824,13 @@ that neither flushes, nor blocks, nor waits for the peer. A socket's does, so th
 close the socket under the stream instead, so that a write stuck on another thread fails.
 `tcpConnection` is the example. A wrapper written by hand has to pass `abort()` on.
 
+The peer may dial again at once, since a phone that froze is healthy when it wakes. One that stops reading again within two
+minutes is refused for 10 seconds, and each further time doubles that, up to two minutes. A peer that came back and read on for 10 seconds
+starts again from the beginning. Whoever dials for a mesh should leave out the peers in `Mesh.refused`.
+
+**Say when your path is out, if you can** (`LinkTraits.path`). While it is, the mesh does not blame the peer. Without that, an outage of 10 seconds
+with data on its way counts as a peer that stopped reading, at both ends.
+
 `send` has to suspend, not block the caller's thread, or one full socket holds up the links
 after it. Run a blocking write on an IO dispatcher.
 

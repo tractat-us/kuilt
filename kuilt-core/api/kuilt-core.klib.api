@@ -132,6 +132,9 @@ abstract interface us.tractat.kuilt.core.fabric/LossSignalled { // us.tractat.ku
 }
 
 abstract interface us.tractat.kuilt.core.fabric/Mesh : us.tractat.kuilt.core/PrincipalRoster, us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core.fabric/Mesh|null[0]
+    abstract val refused // us.tractat.kuilt.core.fabric/Mesh.refused|{}refused[0]
+        abstract fun <get-refused>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core.fabric/Mesh.refused.<get-refused>|<get-refused>(){}[0]
+
     abstract suspend fun addLink(us.tractat.kuilt.core.fabric/Connection) // us.tractat.kuilt.core.fabric/Mesh.addLink|addLink(us.tractat.kuilt.core.fabric.Connection){}[0]
 }
 
