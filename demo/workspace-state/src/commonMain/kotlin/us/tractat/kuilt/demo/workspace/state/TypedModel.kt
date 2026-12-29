@@ -175,6 +175,8 @@ public object TypedModel : DinnerModel<TypedState> {
         return TypedState(next, lastDelta = Rga.empty<Entry>().apply(op)) to op.id
     }
 
+    private val VenueHandle.dot: Dot get() = id as Dot
+
     private fun requireVisible(s: TypedState, venue: VenueHandle) {
         require(shortlist(s).any { it.handle == venue }) {
             "typed: venue $venue is not on this replica's shortlist (never added here, or removed)"

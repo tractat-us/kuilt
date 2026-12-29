@@ -13,12 +13,14 @@ lines appear only to explain a pinned result, never to supply one.
 ## The short answer
 
 Build M2 on the **typed single-log model**: one shared log of small typed entries ("venue
-added", "price set", "venue removed", "budget set"). It keeps a restaurant's identity through
-every edit, gives every input an identity of its own, and sends about a tenth of the JSON
-model's bytes per edit on a three-venue list (135 B against 1572 B), and a shrinking fraction
-as the list grows (139 B against 10988 B at 30 venues). The JSON-document model loses a
-restaurant's identity the moment someone edits its price, and its budget has no identity at
-all. The full recommendation, with its costs, is at the end.
+added", "price set", "venue removed", "budget set"). It gives every input an identity of its own, which
+others can cite, and it keeps every input, also those that lost. The JSON-document model keeps a restaurant's
+identity through every edit too, and sends less for each one (67 B against 135 B on a three-venue list). But it
+holds only the current state, and exposes no dot for what anybody wrote. The full recommendation, with its costs, is at the end.
+
+> **The JSON results are of the `JsonCrdt` that replaced the first one (#3126).** The probe was first run on that first one, where an
+> edited restaurant became a new one, two prices at once made two restaurants, and each edit sent the whole list. None of that
+> happens any more. The choice of M2 rested on those results too. It stands on the Identity row alone now.
 
 ## The two candidates
 
@@ -29,11 +31,11 @@ Both are pure values that merge with `piece`. There is no network here; replicat
   change is an `Rga` element and carries a `Dot`, the library's unit of identity. A removal is
   itself an appended entry. The model reads the log to work out the current list.
 - **JSON** (`JsonModel`) is one `JsonCrdt` document,
-  `{"shortlist": Array[Object{name, price}], "budget": Leaf}`. A restaurant is an element of
-  the `shortlist` array; the budget is a single leaf (a multi-value register).
+  `{"shortlist": [{name, price}], "budget": 30}`. A restaurant is an element of the `shortlist`, and every
+  write goes by path, so a price is set in place.
 
-A restaurant's **handle** is the `Dot` of the element that added it. The app holds handles,
-never list positions, because a position shifts under a concurrent change.
+A restaurant's **handle** names it for as long as it is there: the `Dot` of the entry that added it in the typed model, and the `ElementId`
+of the list element in the JSON model. The app holds handles, never list indexes, because an index shifts under a concurrent change.
 
 The ruling on #2869 is that identities come from dot-carrying types only. The last column of
 the table asks whether each result honours that identity requirement. The ruling's other half,
@@ -50,54 +52,27 @@ class is named.
 
 | Question | Typed result | JSON result | Pinned by | Fits the dot-only ruling? |
 |---|---|---|---|---|
-| **Identity.** Does every input carry a dot? | Yes. The venue and the budget write each add a dot. | The venue does. The budget `Leaf` write adds none: the document's dots are identical before and after it. | `IdentityTest.typedModelGivesEveryInputADot`, `IdentityTest.jsonModelBudgetLeafHasNoDot` | Typed yes. JSON **no** for the budget; that this holds for any scalar leaf is source reasoning, not tested. |
+| **Identity.** Does every input carry a dot? | Yes. The venue and the budget write each add a dot. | No. The document names every change and keeps those names to itself. A venue has an id that stays, but no write can be cited. | `IdentityTest.typedModelGivesEveryInputADot`, `IdentityTest.jsonModelExposesNoDots` | Typed yes. JSON **no**. |
 | **Identity across logs.** Can two `Rga` logs, joined in a `LatticeProduct`, supply the identities? | Ruled out. A replica's first insert into each log is `Dot(a, 1)` in both, so the product holds one dot for two inputs. Hence one log. | Not applicable. | `TwoLogProductTest.twoRgaLogsMintTheSameDot` | A dot is unique **within one log**, not across a workspace. Only a single log fits. |
-| **P1 — edit through a handle while another venue is added.** | Due shows 22 and its handle still reaches it. Rows `Uno@40, Due@22, Tre@30, Zero@10`. | Due shows 22 in the right place, but its old handle no longer resolves; Due now has a new dot `(a, 4)`. Uno's and Tre's handles survive. | `listIdentityEditLandsOnDue`; `listIdentityEditLandsButTheHandleNoLongerResolves` | Typed yes. JSON no: an edit changes the identity. |
-| *P1 caveat* | `addVenue` only appends, so P1 never puts a venue *ahead* of Due and cannot tell a handle from an index. The typed test pins that Due stayed at index 1; the JSON rows show Due still second. P1b is the arm that shifts the index. | | `listIdentityEditLandsOnDue` (index precondition); `listIdentityEditLandsButTheHandleNoLongerResolves` (rows) | — |
-| **P1b — edit through a handle while the venue ahead is removed.** Due moves from index 1 to 0. | Due at 22 at index 0, still reached by its handle. Rows `Due@22, Tre@30`. A later action on `b` through the same handle lands on Due. | Rows `Due@22, Tre@30`, but the old handle no longer resolves. The same later action on `b`, on this merged state, **throws** (see Unsupported shapes). | `listIdentityHoldsWhenTheVenueAheadIsRemoved`, `actionThroughHandleAfterShiftLandsOnDue`; `listIdentityAfterShiftAlsoLosesTheHandle`, `staleHandleActionOnTheShiftedMergeThrows` | Typed yes. JSON no. |
-| **P2 — two concurrent prices on one venue** (Uno: `a` 35, `b` 45). | One Uno, at 45. Both `PriceSet`s get Lamport 4 and both stay in the log; `(4, b)` beats `(4, a)`. The shortlist shows no trace of the loser. | **Two Unos**, at 45 then 35, each under a new dot `(b, 1)` and `(a, 4)`; the original is gone. The prices never meet in one register, so the conflict shows up as a duplicate venue. | `concurrentFieldEditKeepsOneVenueAtTheGreaterRgaIdPrice`, `TypedModelOrderTest.concurrentPriceSetsGoToTheGreatestRgaIdInBothMergeOrders`; `concurrentFieldEditDuplicatesTheVenue` | Typed yes. JSON no: one venue became two identities. |
-| **P3 — delete versus a concurrent price edit** (`a` removes Tre, `b` sets it to 28). | **Remove wins.** The shortlist hides Tre whatever its edits. Rows `Uno@40, Due@25`. | **Edit wins**, as a new venue. Tre survives at 28 under `b`'s new dot `(b, 1)`; the remove only reached the original element. Rows `Uno@40, Due@25, Tre@28`. | `deleteVersusEditRemoveWins`; `deleteVersusEditTheEditSurvivesAsANewVenue` | Typed yes: one defined outcome in both orders. JSON: defined and order-independent, but the survivor is a new identity. |
+| **P1 — edit through a handle while another venue is added.** | Due shows 22 and its handle still reaches it. Rows `Uno@40, Due@22, Tre@30, Zero@10`. | The same. | `listIdentityEditLandsOnDue` in both classes | Typed yes. JSON keeps the venue's identity, but the edit has none. |
+| *P1 caveat* | `addVenue` only appends, so P1 never puts a venue *ahead* of Due and cannot tell a handle from an index. The typed test pins that Due stayed at index 1. P1b is the arm that shifts the index. | | `TypedModelProbeTest.listIdentityEditLandsOnDue` (index precondition) | — |
+| **P1b — edit through a handle while the venue ahead is removed.** Due moves from index 1 to 0. | Due at 22 at index 0, still reached by its handle. Rows `Due@22, Tre@30`. A later action on `b` through the same handle lands on Due. | The same. | `listIdentityHoldsWhenTheVenueAheadIsRemoved` and `actionThroughHandleAfterShiftLandsOnDue` in both classes | As P1. |
+| **P2 — two concurrent prices on one venue** (Uno: `a` 35, `b` 45). | One Uno, at 45. Both `PriceSet`s get Lamport 4 and both stay in the log; `(4, b)` beats `(4, a)`. The shortlist shows no trace of the loser. | One Uno. The document has both prices until somebody writes again. The model shows the higher, 45. | `concurrentFieldEditKeepsOneVenueAtTheGreaterRgaIdPrice`, `TypedModelOrderTest.concurrentPriceSetsGoToTheGreatestRgaIdInBothMergeOrders`; `concurrentFieldEditKeepsOneVenueWithBothPrices` | Typed yes. JSON keeps one venue, and no dot for either price. |
+| **P3 — delete versus a concurrent price edit** (`a` removes Tre, `b` sets it to 28). | **Remove wins.** The shortlist hides Tre whatever its edits. Rows `Uno@40, Due@25`. | **Only the price is left.** Tre comes back as `{price: 28}`, without a name. The model hides a venue without a name, so the rows are the same. | `deleteVersusEditRemoveWins`; `deleteVersusEditLeavesAPriceWithoutAName` | Typed yes: one defined outcome in both orders. JSON: defined too, and the venue keeps its id. |
 | **P4 — two concurrent budgets** (`a` 30, `b` 50). | Effective budget 50, by greatest `RgaId`. Candidates `[50, 30]`, winner first, so the loser stays visible. | Effective budget `null`: no winner. Candidates `[30, 50]`. Both values are recoverable, so the conflict is visible. | `concurrentBudgetPicksTheGreaterRgaIdAndKeepsTheLoser`, `TypedModelOrderTest.concurrentBudgetsGoToTheGreatestRgaIdInBothMergeOrders`; `concurrentBudgetHasNoWinnerAndKeepsBoth` | Typed yes. JSON keeps the conflict visible but the budget has no dot (Identity row), so no. |
 | **Typed ordering trap.** Is "last in the log" the last writer? | **No.** `Rga.entries()` walks concurrent siblings in *descending* id order, so "last in `entries()`" picks the lower id. The model sorts by `RgaId` explicitly. | Not applicable. | `TypedModelOrderTest` (both tests pin the raw `entries()` order as a precondition) | Fits, but only because the model sorts; see Missing canonical APIs. |
-| **P5 — bytes on the wire for one price edit** on a 3-venue list (JVM CBOR), and at 1, 10 and 30 venues. | 135 B: one inserted entry. 135 B at 1 and at 10 venues, 139 B at 30. The delta never carries the list; only its two ids' integers widen as the log's history grows (a byte per field past 23 entries, and history counts every edit, not just venues). | 1572 B when the author of the venues edits; 1656 B when a non-author does. The delta still carries the whole `shortlist` array, so it grows: 843 B at 1 venue, 3997 B at 10, 10988 B at 30. | `fieldEditDeltaIs135Bytes`, `fieldEditDeltaCarriesOnlyItsIdsWidening`; `fieldEditDeltaIs1572Bytes`, `fieldEditDeltaByANonAuthor`, `fieldEditDeltaGrowsWithTheList`, `fieldEditDeltaIsLargerThanTyped` | Size is not a ruling question; it matters for the M4 phone. |
+| **P5 — bytes on the wire for one price edit** on a 3-venue list (JVM CBOR), and at 1, 10 and 30 venues. | 135 B: one inserted entry. 135 B at 1 and at 10 venues, 139 B at 30. The delta never carries the list; only its two ids' integers widen as the log's history grows (a byte per field past 23 entries, and history counts every edit, not just venues). | 67 B when the author of the venues edits, and 68 B when another does. 64 B at 1 venue, 71 B at 10 and at 30. The delta never carries the list either. | `fieldEditDeltaIs135Bytes`, `fieldEditDeltaCarriesOnlyItsIdsWidening`; `fieldEditDeltaCarriesNoOtherVenue` | Size is not a ruling question; it matters for the M4 phone. |
 
-### Where the JSON bytes come from
-
-The whole-array delta is the **model's** doing. `JsonModel.setPrice` rebuilds the venue's
-element and writes the whole `shortlist` back. `ORMap.put` also folds the caller's own earlier
-contributions into its delta (`foldOwn`), which would produce the same shape. The
-non-author arm separates them: `b` has nothing of its own to fold, and its delta is still the
-whole array (`fieldEditDeltaByANonAuthor`), so the rebuild alone produces it. That the fold
-is redundant for the author, adding 0 B, is **source reasoning, not a measurement**: the author's earlier
-contribution is the base array, whose ops are a subset of the rebuilt one's, and `Rga.piece`
-is an op union.
-
-The non-author's extra 84 B is measured. Its attribution to two co-causes, both needed, is
-**source reasoning**, from the test's KDoc:
-
-- the model: `old.map.piece { put }` at `JsonModel.kt:79` keeps every tag of the old
-  element's map, `a`'s price tag included;
-- the map: `ORMap.put` supersedes only the caller's own tags (`ORMap.kt:209`), so `b`'s put
-  leaves `a`'s price beside its own.
-
-These numbers are JVM-only. No claim is made for other targets.
+The numbers are JVM-only. No claim is made for other targets.
 
 ## Unsupported shapes
 
 Each is a shape a caller might reach for, with what they would actually get.
 
-- **An in-place edit of a JSON array element.** `JsonModel.setPrice`'s `SHAPE:` line: an `Rga`
-  has no in-place update, so a price edit inserts a rebuilt element after the old one and
-  removes the old one. The venue gets a new dot. Pinned by P1, P1b, P2 and P3 above.
-- **Acting through a handle after a remote edit replaced its element (JSON).** The call throws
-  `IllegalStateException` with the message `… is not visible (never added here, removed, or
-  replaced by a setPrice)`. Pinned on the P1b merged state (`staleHandleActionOnTheShiftedMergeThrows`)
-  and on a plain non-concurrent merge (`staleHandleActionAfterMergeThrows`). The typed model has
-  no counterpart: the same action on the P1b merged state lands
-  (`actionThroughHandleAfterShiftLandsOnDue`).
-- **A dot for a JSON scalar (`Leaf`).** A leaf write mints no dot the document exposes
-  (`IdentityTest.jsonModelBudgetLeafHasNoDot`). Nothing throws. A caller that needs the
-  budget's identity gets an empty contribution to `causalDots()` and no error, so it must
+- **A price for a restaurant that somebody removed (JSON).** The write throws `ElementGoneException`, and removing it again does
+  nothing (`aPriceForARemovedVenueIsRefused`). An app has to expect this, since the removal can arrive just before a tap.
+- **A dot for what was written in the JSON document.** There is none (`IdentityTest.jsonModelExposesNoDots`). Nothing throws. A
+  caller that needs an identity to cite gets an empty `causalDots()` and no error, so it must
   refuse at its own boundary.
 - **Identity across two `Rga` logs.** Two logs mint colliding dots
   (`TwoLogProductTest.twoRgaLogsMintTheSameDot`). Nothing throws; the product silently holds
@@ -110,9 +85,7 @@ The typed model has no `SHAPE:` line. It refuses a handle that is not on the loc
 
 ### Missing canonical APIs
 
-1. **An in-place update of an `Rga` element's value that keeps its identity.** Confirmed. It is
-   the root of the JSON identity loss in P1, P1b and P3, and of the stale-handle throw. P2 would
-   additionally need a merge rule for two concurrent in-place updates of one element. The typed
+1. **An in-place update of a list element that keeps its identity.** `JsonCrdt` has it now (#3126). `Rga` does not, and the typed
    model does not need it, because it never edits an element; it appends.
 2. **"Last writer wins by `RgaId`" over an `Rga` log, as a reusable primitive.** Confirmed. The
    obvious reading, "last in `entries()`", is wrong for concurrent writes
@@ -125,10 +98,8 @@ The typed model has no `SHAPE:` line. It refuses a handle that is not on the loc
    never drops a concurrent budget, but it can keep one the author had in fact seen. This rests
    on the model's `NEEDS:` line; the P4 tests pin the concurrent case, and **no test exercises
    the over-approximating case**.
-4. **A path-addressed nested mutator for `JsonCrdt` (#2469).** Related work, not a
-   prerequisite. It would shrink the JSON delta (P5), but to keep a venue's identity it would
-   still need item 1, and the budget leaf would still have no dot. The recommended model does
-   not use `JsonCrdt`.
+4. **A dot for each write in a `JsonCrdt`, which others can cite.** Confirmed. The document has such names inside and shows
+   none. The recommended model does not use `JsonCrdt`.
 5. **A workspace-wide dot space across several `Rga` logs.** Rejected for M2. The single log
    sidesteps it (`TwoLogProductTest`). It becomes a real need only if the state is ever split
    into several logs.
@@ -156,19 +127,17 @@ the library's to make.
 
 ## Recommendation
 
-M2 adopts the **typed single-log model**, one `Rga<Entry>` log. The deciding rows are
-Identity (every input has a dot; the JSON budget leaf has none), P1b and the stale-handle
-action (a typed handle survives an index shift and a remote edit; a JSON handle is lost to its
-own venue's first price edit), P2 (typed keeps one venue; JSON splits it into two), and P5
-(the typed delta never carries the list: 135 B at 1 and 10 venues and 139 B at 30, as only its ids'
-integers widen with history, against 843 B, 3997 B and 10988 B for JSON). It fits the
+M2 adopts the **typed single-log model**, one `Rga<Entry>` log. The deciding row is
+Identity: every input has a dot, and nothing that is written in the JSON document has one to show. The log also keeps every input
+that lost, where the document keeps only the current state. It fits the
 ruling's identity requirement (Identity row) without a new primitive. The cost is that the app,
 not the library, owns the reading of the log. It must sort for last-writer-wins by `RgaId`,
 because sequence order is not id order (`TypedModelOrderTest`). It must choose remove-wins and
 its conflict display. And it must accept that `budgetCandidates` over-approximates concurrency
-until the `Rga` carries a per-op causal context. The JSON model would need an in-place `Rga`
-element update to keep venue identities, and still could not give the budget leaf a dot, so it does
-not fit the ruling's identity requirement as the library stands.
+until the `Rga` carries a per-op causal context.
+
+An app that has no need to cite an input, and wants only to share the list, is better off with the JSON model: half the
+bytes, half the code, and no log that grows.
 
 ### Not tested here: garbage collection
 
