@@ -47,8 +47,8 @@ internal class FugueConvergenceTest : CompactableLatticeLawSuite<Fugue<String>>(
         // The `Compact.positions` map, the identical #1978 mechanism at the identical position as
         // `Rga`'s. `Fugue` additionally has the #713 axis — the order *between* several `Compact`
         // ops in one log — which only the pre-merge phase reaches.
-        compactor = { state, stableCut, frontierMax, delivered ->
-            state.compact(stableCut, frontierMax, delivered)
+        compactor = { state, stableCut, _, _ ->
+            state.compact(stableCut)
                 ?.let { (compacted, op) -> CompactionStep(compacted, op.positions.size) }
         },
     )

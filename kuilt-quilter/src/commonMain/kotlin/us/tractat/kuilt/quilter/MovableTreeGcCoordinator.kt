@@ -17,7 +17,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
 
 /**
  * Coordinator that drives move-log GC for a [MovableTree] CRDT replicated via [Quilter],
- * gated by the **eviction-safe causal-stability barrier** (ADR-003 addendum v3, #262).
+ * once every live peer has had what goes.
  *
  * ## Role
  *
@@ -26,7 +26,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
  * 1. Causally stable — `op.seq ≤ stableCut[op.replica]`.
  * 2. Superseded — a later stable op on `n` is the winning placement; this op is not.
  * 3. Not a creation op (`value != null`) still referenced by any live op.
- * 4. Frontier-complete — `delivered.dominates(frontierMax)`.
+ * 4. Nothing is on its way — `delivered.dominates(frontierMax)`: this replica has every op that a
+ *    live peer has told of. It does not wait for a peer that was evicted (#4829).
  *
  * This coordinator observes [Quilter.cutFrontier] (for cut and frontier) and
  * [Quilter.deliveredLocal] (this replica's contiguous delivered VV), then calls

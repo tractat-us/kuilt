@@ -512,10 +512,10 @@ class CanonicalSerializationTest {
         val bob = tombstonedRga(b, "b1")
 
         val (aliceCompacted, aliceOp) = alice.piece(bob)
-            .compact(bothDelivered, bothDelivered, bothDelivered)
+            .compact(bothDelivered)
             ?: error("both tombstones are causally stable and unreferenced — compact() must succeed")
         val (bobCompacted, bobOp) = bob.piece(alice)
-            .compact(bothDelivered, bothDelivered, bothDelivered)
+            .compact(bothDelivered)
             ?: error("both tombstones are causally stable and unreferenced — compact() must succeed")
 
         val ser = Rga.wireSerializer(String.serializer())
@@ -580,10 +580,10 @@ class CanonicalSerializationTest {
         val bob = tombstonedFugue(b, "b1")
 
         val (aliceCompacted, aliceOp) = alice.piece(bob)
-            .compact(bothDelivered, bothDelivered, bothDelivered)
+            .compact(bothDelivered)
             ?: error("both tombstones are causally stable and unreferenced — compact() must succeed")
         val (bobCompacted, bobOp) = bob.piece(alice)
-            .compact(bothDelivered, bothDelivered, bothDelivered)
+            .compact(bothDelivered)
             ?: error("both tombstones are causally stable and unreferenced — compact() must succeed")
 
         val ser = Fugue.wireSerializer(String.serializer())
@@ -637,9 +637,9 @@ class CanonicalSerializationTest {
     fun fugueCompactedBeforeTheMergeIsDeliveryOrderIndependent() {
         val aliceCut = VersionVector.of(mapOf(a to 1L))
         val bobCut = VersionVector.of(mapOf(b to 1L))
-        val (alice, _) = tombstonedFugue(a, "a1").compact(aliceCut, aliceCut, aliceCut)
+        val (alice, _) = tombstonedFugue(a, "a1").compact(aliceCut)
             ?: error("alice's own tombstone is causally stable and unanchored — compact() must succeed")
-        val (bob, _) = tombstonedFugue(b, "b1").compact(bobCut, bobCut, bobCut)
+        val (bob, _) = tombstonedFugue(b, "b1").compact(bobCut)
             ?: error("bob's own tombstone is causally stable and unanchored — compact() must succeed")
 
         val aliceFirst = alice.piece(bob)

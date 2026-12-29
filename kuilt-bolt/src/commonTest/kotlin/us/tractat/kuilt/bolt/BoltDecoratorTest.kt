@@ -904,7 +904,7 @@ class BoltDecoratorTest {
 
         val cut = VersionVector.of(mapOf(alice to first.id.seq, bob to second.id.seq))
         val (_, compactOp) = assertNotNull(
-            r3.compact(stableCut = cut, frontierMax = cut, delivered = cut),
+            r3.compact(cut),
             "the tombstoned, causally-stable, unanchored trailing insert must be collectable",
         )
         return CompactionFixture(listOf(first, second, removal), compactOp)

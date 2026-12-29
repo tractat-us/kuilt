@@ -76,7 +76,7 @@ class RgaCacheTest {
         val (r0, op1) = Rga.empty<String>().insertAfter(a, RgaId.HEAD, "x")
         val (r1, _) = r0.removeAt(0)!!
         val stable = VersionVector.of(mapOf(a to op1.id.seq))
-        val (compacted, compactOp) = r1.compact(stable, stable, stable)!!
+        val (compacted, compactOp) = r1.compact(stable)!!
         // The compacted Insert must no longer be in insertsById.
         assertEquals(emptyMap(), compacted.insertsById)
         // Applying the compact op to a sibling replica should also remove it.
@@ -252,7 +252,7 @@ class RgaCacheTest {
         val (t3, p3) = t2.insertAfter(b, p2.id, "p3")
         val (t4, _) = t3.removeAt(t3.toList().indexOf("p3"))!!
         val stable = VersionVector.of(mapOf(b to p3.id.seq))
-        val (_, compactOp) = t4.compact(stable, stable, stable)!!
+        val (_, compactOp) = t4.compact(stable)!!
 
         // A peer that has delivered only p1 and p2 — an ordinary out-of-order gossip window —
         // then receives the Compact through the raw op-based receive path.

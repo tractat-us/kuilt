@@ -237,7 +237,7 @@ private fun lists(): List<MergeCase<*>> {
             "Rga", Rga.wireSerializer(strings),
             checkNotNull(rga.insertAt(alpha, 1, "a").first.removeAt(2)).first, rga.insertAt(zulu, 1, "z").first,
             { it.toList().toString() },
-            { checkNotNull(it.compact(everything, everything, everything)).first },
+            { checkNotNull(it.compact(everything)).first },
         ),
         // One side has dropped its oldest two and keeps a floor in their place.
         MergeCase("Rga with a window", Rga.wireSerializer(strings), windowed, rga.insertAt(zulu, 1, "z").first, { it.toList().toString() }),
@@ -245,7 +245,7 @@ private fun lists(): List<MergeCase<*>> {
             "Fugue", Fugue.wireSerializer(strings),
             checkNotNull(fugue.insertAt(alpha, 1, "a").first.insertAt(alpha, 3, "gone").first.removeAt(3)).first, fugue.insertAt(zulu, 1, "z").first,
             { it.toList().toString() },
-            { checkNotNull(it.compact(everything, everything, everything)).first },
+            { checkNotNull(it.compact(everything)).first },
         ),
         // Both append, so both elements hang on the right of the last one. The later id comes first.
         MergeCase(

@@ -406,7 +406,7 @@ public class Quilter<S : Quilted<S>>(
     /**
      * Guards every mutation of the plain replicator state (`nextSeq`, `pendingDeltas`,
      * `knownPeers`, `ackedThrough`, `expectedReceiveSeq`, `pendingInbound`, `frontiers`,
-     * `retainedFrontier`, `monotonicStableCut`, `lastSeenAt`, `stoppedAt`, the retry-job maps) and [truth].
+     * `monotonicStableCut`, `lastSeenAt`, `stoppedAt`, the retry-job maps) and [truth].
      *
      * Four contexts read-modify-write that state — public [apply] (any caller thread) plus the
      * three `launchIn(scope)` collectors ([dispatch] over `seam.incoming`, [onPeersChanged] over
@@ -549,31 +549,18 @@ public class Quilter<S : Quilted<S>>(
     /** Exposed internally so tests can observe the matrix clock. */
     internal val frontiersForTest: Map<PeerId, VersionVector> get() = frontiers
 
-    /**
-     * The eviction-proof floor on known-to-exist dots (ADR §4.2). On eviction, a
-     * departing peer's last-gossiped frontier is folded in by elementwise max
-     * ([evictStalePeers], retain rule §4.3) so `F` never falls below a dot the peer
-     * witnessed; entries are released (§4.4 release rule) once self delivers them (R1)
-     * or a live peer dominates them (R2). Mutated only under [lock] (W2).
-     */
-    private var retainedFrontier: VersionVector = VersionVector.EMPTY
-
     /** The monotonic stable cut `S` — never decreases (ADR §4.2; a FullState-synced joiner must not lower it). */
     private var monotonicStableCut: VersionVector = VersionVector.EMPTY
 
     /**
      * The causal-stability cut + frontier, recomputed on every matrix change (local
      * apply, inbound delta, inbound [QuiltMessage.Delivered], join, eviction) and
-     * published **atomically** as a single [CutFrontier] (W1 of ADR §4.6), in one view with the
-     * [state] and [deliveredLocal] it was computed from (#4128). A
-     * [us.tractat.kuilt.crdt.Rga] GC coordinator (#270) consumes this together with
-     * [deliveredLocal] and feeds them to `Rga.compact(stableCut, frontierMax, delivered)`.
+     * published as a single [CutFrontier], in one view with the
+     * [state] and [deliveredLocal] it was computed from (#4128). The GC coordinators
+     * ([RgaGcCoordinator], [FugueGcCoordinator], [MovableTreeGcCoordinator]) read it.
      * For CRDTs that expose no dots (the delta-state zoo) it stays at [CutFrontier.EMPTY].
      */
     public val cutFrontier: StateFlow<CutFrontier> = ViewField(lock.published) { it.cut }
-
-    /** Exposed internally so tests can observe the retained frontier. */
-    internal val retainedFrontierForTest: VersionVector get() = retainedFrontier
 
     private var nextSeq: Long = 0L
 
@@ -1160,9 +1147,8 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Recomputes the stable cut `S`, the retained-frontier release (§4.4), and the
-     * frontier `F = max(F_live, retainedFrontier)`, then publishes both as one atomic
-     * [CutFrontier] (W1 of ADR §4.6 — no observable half-update). Called from every
+     * Recomputes the stable cut `S` and the frontier `F`, then publishes both as one
+     * [CutFrontier]. Called from every
      * site that mutates the matrix-clock state ([recomputeDeliveredLocal], [onDelivered],
      * [onPeersChanged], [evictStalePeers]); all hold [lock] (W2). It writes [truth], never a flow:
      * the cut is published with the rest of the view once the outermost section lets go, in one
@@ -1172,21 +1158,15 @@ public class Quilter<S : Quilted<S>>(
      *
      * `S = min over live peers ∪ self` (a known-but-not-yet-gossiped peer contributes
      * [VersionVector.EMPTY], conservatively flooring `S` to 0 until it gossips), kept
-     * monotonic. `F_live = max over live peers ∪ self`.
+     * monotonic. `F = max over live peers ∪ self`. An evicted peer's row counts in neither: it can
+     * name a write that no one else got, and `F` would then stay above what anybody can deliver (#4829).
      */
     private fun recomputeCut() {
         val self = truth.delivered
         val rows = knownPeers.map { frontiers[it] ?: VersionVector.EMPTY } + self
-        val fLive = rows.fold(VersionVector.EMPTY) { acc, vv -> acc.ceilWith(vv) }
+        val fMax = rows.fold(VersionVector.EMPTY) { acc, vv -> acc.ceilWith(vv) }
         val sMin = rows.reduce { acc, vv -> acc.floorWith(vv) } // rows always non-empty (self)
         monotonicStableCut = monotonicStableCut.ceilWith(sMin)
-        // Release rule §4.4: a retained entry survives only as the EXCESS over what self
-        // has delivered (R1) or any live peer witnesses (R2).
-        val selfOrLive = self.ceilWith(fLive)
-        retainedFrontier = VersionVector.of(
-            retainedFrontier.entries.filter { (author, seq) -> seq > selfOrLive[author] },
-        )
-        val fMax = fLive.ceilWith(retainedFrontier)
         truth.cut = CutFrontier(stableCut = monotonicStableCut, frontierMax = fMax)
     }
 
@@ -1540,15 +1520,6 @@ public class Quilter<S : Quilted<S>>(
             .toSet()
         if (toEvict.isEmpty()) return
 
-        // W1 (ADR §4.6) — retain-capture-BEFORE-drop atomicity. Fold every evicting peer's
-        // last-gossiped row into `retainedFrontier` (retain rule §4.3) FIRST, then drop the
-        // live rows. Both halves run synchronously under the held [lock] (W2)
-        // and `cutFrontier` is republished exactly once, at the end — so a compactor can
-        // never observe an intermediate where `F_live` has fallen but `retainedFrontier`
-        // has not yet floored (that intermediate is precisely the #275 hole).
-        toEvict.forEach { peer ->
-            frontiers[peer]?.let { retainedFrontier = retainedFrontier.ceilWith(it) }
-        }
         toEvict.forEach { peer ->
             knownPeers.remove(peer)
             frontiers.remove(peer)
