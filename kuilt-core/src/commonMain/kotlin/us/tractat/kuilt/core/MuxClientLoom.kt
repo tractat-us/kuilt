@@ -322,8 +322,8 @@ public class MuxClientLoom(
         override val selfId: PeerId = first.selfId
 
         /** The current generation's, with [selfId] for its own id: a base that is told no id gets a new one at each heal. */
-        override val peers: StateFlow<Set<PeerId>> = FollowingStateFlow { channel ->
-            MappedStateFlow(channel.peers) { if (channel.selfId == selfId) it else it - channel.selfId + selfId }
+        override val peers: StateFlow<Roster> = FollowingStateFlow { channel ->
+            MappedStateFlow(channel.peers) { Roster(selfId, it - channel.selfId) }
         }
         override val state: StateFlow<SeamState> = FollowingStateFlow { it.state }
 

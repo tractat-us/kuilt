@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
@@ -131,7 +132,7 @@ class CompositeRestartConcurrencyTest {
         private inner class End(private val side: Int) : Seam {
             private val inbox = Channel<Swatch>(ROOM_ENOUGH).also { inboxes[side].value = it }
             override val selfId = radio(side)
-            override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(radio(HOST), radio(PHONE)))
+            override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId, setOf(radio(HOST), radio(PHONE))))
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)
             override val capability = MutableStateFlow(testCapability(emptySet(), FabricAvailability.Available))
             override val incoming: Flow<Swatch> = inbox.receiveAsFlow()

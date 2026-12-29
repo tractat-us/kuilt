@@ -389,7 +389,7 @@ class MuxClientLoomRejoinTest {
         private var read = false
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = ADA
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(ADA, HUB))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(ADA, setOf(HUB)))
         override val state: StateFlow<SeamState>
             get() {
                 if (!read) {

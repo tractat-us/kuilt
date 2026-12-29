@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -73,7 +74,7 @@ class FabricMeshTest {
         val new = greeted(mesh, nonce = 0)
         new.close()
         runCurrent()
-        assertEquals(setOf(me) to SeamState.Woven, mesh.peers.value to mesh.state.value)
+        assertEquals(Roster(me) to SeamState.Woven, mesh.peers.value to mesh.state.value)
         old.close()
         runCurrent()
         assertEquals<SeamState>(SeamState.Torn(CloseReason.Unreachable), mesh.state.value)

@@ -262,8 +262,8 @@ private class InMemorySeam(
      * this seam tears, and a constant transform over it would re-publish `{ selfId }` on every one of
      * those changes. See that function's KDoc.
      */
-    override val peers: StateFlow<Set<PeerId>> =
-        factory.peers.latchingTo(latched = closed, terminal = setOf(selfId))
+    override val peers: StateFlow<Roster> =
+        @OptIn(CoreInternalApi::class) factory.peers.asRosterOf(selfId).latchingTo(latched = closed, terminal = Roster(selfId))
 
     // In-memory fabric is immediately live — no async link establishment.
     // ALLOW-bareSeamState: one writer. `close()` is the only site that writes it, behind the

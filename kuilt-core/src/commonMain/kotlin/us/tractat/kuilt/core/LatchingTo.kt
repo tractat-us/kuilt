@@ -16,7 +16,7 @@ import us.tractat.kuilt.core.internal.LatchingStateFlow
  *
  * ```kotlin
  * private val closed = MutableStateFlow(false)
- * override val peers: StateFlow<Set<PeerId>> =
+ * override val peers: StateFlow<Roster> =
  *     registry.latchingTo(latched = closed, terminal = setOf(selfId))
  * ```
  *

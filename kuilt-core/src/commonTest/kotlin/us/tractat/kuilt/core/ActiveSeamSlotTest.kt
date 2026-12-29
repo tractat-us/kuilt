@@ -114,7 +114,7 @@ class ActiveSeamSlotTest {
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("self")
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId))
         override val state: StateFlow<SeamState> = _state
         override val incoming: Flow<Swatch> = emptyFlow()
 
