@@ -28,10 +28,12 @@ bootstraps a singleton-voter cluster, detects duplicate-host declarations via lo
 presence (`DuplicateHostException`), and admits each connecting peer as
 learner → voter until the cluster reaches `peerCount` voters.
 
-`gameHost` requires a wall `clock`, read only for heartbeat liveness. Both entry points take
-the lobby presence replicator's `presenceClock` and `presenceRandom`. Production leaves those two
-at their defaults; under `runTest` the entry point throws while either is still the default,
-naming that parameter, so a test passes virtual time and a seeded random, as here:
+`gameHost` requires a wall `clock`, for heartbeat liveness and lobby presence. `gameJoin` and
+`gameSpectate` take the wall clock as `presenceWallClock`. With it, a player that restarts under the
+same peer id replaces what its earlier run declared. All of them take the presence replicator's
+`presenceClock` and `presenceRandom`. Production leaves these three at their defaults; under
+`runTest` the entry point throws while one is still the default, naming that parameter, so a test
+passes virtual time and a seeded random, as here:
 
 <!-- verbatim from kuilt-game/src/commonSamples/kotlin/us/tractat/kuilt/game/GameSamples.kt#sampleGameHostJoin -->
 ```kotlin
@@ -40,9 +42,10 @@ val hostDeferred = async {
         hostSeam,
         peerCount = 2,
         raftConfig = RaftConfig(expectVirtualTime = true),
-        // clock is required (no wall-clock default) and read only for heartbeat liveness,
-        // which this game leaves off. Production passes { Clock.System.now() }; a test never
-        // reads the real clock, so it passes a fixed or virtual instant.
+        // clock is the time of day, required with no default. Heartbeat liveness reads it, and so
+        // does presence, so that a restarted host replaces its old entry. Production passes
+        // { Clock.System.now() }; a test never reads the real clock, so it passes a fixed or virtual
+        // instant.
         clock = { Instant.fromEpochMilliseconds(0) },
         // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
         // random. Production leaves both defaults. Under runTest gameHost throws while either
@@ -58,6 +61,9 @@ val joinDeferred = async {
         raftConfig = RaftConfig(expectVirtualTime = true),
         presenceClock = MonotonicMillis { testScheduler.currentTime },
         presenceRandom = Random(seed = 2),
+        presenceWallClock = object : Clock {
+            override fun now() = Instant.fromEpochMilliseconds(testScheduler.currentTime)
+        },
     )
 }
 ```
@@ -233,5 +239,6 @@ supported path to virtual-time execution — the production overloads default to
 wrappers over them) also build a lobby-presence `Quilter`, and under a `TestDispatcher` each of
 them throws, naming itself, unless the test passes both
 `presenceClock = MonotonicMillis { testScheduler.currentTime }` and a seeded
-`presenceRandom = Random(seed)`. `expectVirtualTime` does not excuse either: a peer
+`presenceRandom = Random(seed)`. `gameJoin` and `gameSpectate` also want a `presenceWallClock` that
+reads virtual time. `expectVirtualTime` excuses none of them: a peer
 that runs on virtual time but reads the real clock or an unseeded random is not repeatable.

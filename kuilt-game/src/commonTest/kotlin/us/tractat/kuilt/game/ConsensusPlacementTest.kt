@@ -228,10 +228,10 @@ class ConsensusPlacementTest {
             )
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L))
+            backgroundScope.gameJoin(seam, raftConfig = fastRaftConfig(seed = 2L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L), presenceWallClock = virtualWallClock())
         }
         assertFailsWith<IllegalArgumentException> {
-            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L))
+            backgroundScope.gameSpectate(seam, raftConfig = fastRaftConfig(seed = 3L), placement = placement, presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L), presenceWallClock = virtualWallClock())
         }
     }
 
