@@ -52,7 +52,11 @@ internal fun meshPayloadOrNull(frame: ByteArray): ByteArray? {
 internal suspend fun Connection.nextMeshPayload(): ByteArray = incoming.mapNotNull(::meshPayloadOrNull).first()
 
 /** A far end that greets for real and reads all it is sent, so it is never taken for one that has stopped. */
-internal fun CoroutineScope.launchReadingFarEnd(conn: Connection, id: PeerId, nonce: ByteArray, dispatcher: CoroutineContext) = launch {
+internal fun CoroutineScope.launchReadingFarEnd(conn: Connection, id: PeerId, nonce: ByteArray, dispatcher: CoroutineContext) =
+    launch { greetAndRead(conn, id, nonce, dispatcher) }
+
+/** The whole life of that far end. It throws if it is not let in. */
+internal suspend fun greetAndRead(conn: Connection, id: PeerId, nonce: ByteArray, dispatcher: CoroutineContext) {
     val settings = LinkSettings(offers = setOf(Paced, Replaceable), needs = setOf(Paced, Replaceable))
     FormedLink.greet(conn, LinkMemory(id), settings, LinkAdmission.AcceptAll, dispatcher, Always(nonce)).connection.incoming.collect {}
 }

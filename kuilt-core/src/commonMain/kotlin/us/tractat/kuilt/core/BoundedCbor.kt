@@ -7,7 +7,7 @@ import kotlinx.serialization.SerializationStrategy
 import kotlinx.serialization.modules.SerializersModule
 
 /**
- * [cbor], refusing on decode any input whose claimed lengths its own bytes cannot hold.
+ * [cbor], refusing on decode any input whose claimed lengths its own bytes cannot hold, or whose text is not UTF-8.
  *
  * A CBOR array or map states how many items follow, and `kotlinx.serialization`'s `Cbor` sizes the collection from
  * that number before it reads one item. A frame of a few bytes can so ask for billions of elements, and the process
@@ -15,9 +15,15 @@ import kotlinx.serialization.modules.SerializersModule
  * failed allocation, and Kotlin/Native aborts.
  *
  * So [decodeFromByteArray] first walks the input's structure, allocating nothing it claims, and throws
- * [SerializationException] when a length does not fit, an item is cut short, or the structure is broken. What [cbor]
- * would decode, this decodes to the same value, and [encodeToByteArray] writes exactly [cbor]'s bytes, so a peer
- * using the plain format reads and writes the same frames.
+ * [SerializationException] when a length does not fit, an item is cut short, or the structure is broken.
+ *
+ * It refuses text that is not valid UTF-8 in the same way. Kotlin puts replacement characters where such bytes stand,
+ * and not the same number of them on every platform, so two peers would read one frame as two different values. No text
+ * that kotlinx.serialization writes is refused: where a string holds half a surrogate pair, it writes a character that
+ * stands for it, which is valid.
+ *
+ * Whatever else [cbor] would decode, this decodes to the same value, and [encodeToByteArray] writes exactly [cbor]'s
+ * bytes, so a peer using the plain format reads and writes the same frames.
  *
  * Every kuilt module decodes a peer's CBOR through this class. Wrap your own format when you decode a peer's frame
  * yourself, with [Swatch.decode] for example, because that decodes with whatever it is given.
@@ -75,7 +81,7 @@ private class CborWalk(private val bytes: ByteArray) {
         val info = head and INFO_MASK
         return when (val major = head ushr MAJOR_SHIFT) {
             BYTE_STRING, TEXT_STRING -> {
-                if (info == INDEFINITE) skipChunks(major) else skip(readLength(info, unitsPerCount = 1))
+                if (info == INDEFINITE) skipChunks(major) else skipString(major, info)
                 true
             }
             ARRAY -> open(if (info == INDEFINITE) OPEN_ARRAY else readLength(info, unitsPerCount = 1))
@@ -138,9 +144,42 @@ private class CborWalk(private val bytes: ByteArray) {
             if (head == BREAK) return
             val info = head and INFO_MASK
             if (head ushr MAJOR_SHIFT != major || info == INDEFINITE) refuse("a string chunk of another kind")
-            skip(readLength(info, unitsPerCount = 1))
+            skipString(major, info)
         }
     }
+
+    /** Text is read as it is skipped. In CBOR each chunk of a text is whole UTF-8 of its own. */
+    private fun skipString(major: Int, info: Int) {
+        val length = readLength(info, unitsPerCount = 1)
+        if (major == TEXT_STRING) skipText(end = at + length) else skip(length)
+    }
+
+    private fun skipText(end: Int) {
+        while (at < end) {
+            val lead = nextByte()
+            if (lead <= LAST_ASCII) continue
+            val more = when (lead) {
+                in 0xC2..0xDF -> 1
+                in 0xE0..0xEF -> 2
+                in 0xF0..0xF4 -> 3
+                else -> refuseText()
+            }
+            if (more > end - at || peekByte() !in secondBytes(lead)) refuseText()
+            at++
+            repeat(more - 1) { if (nextByte() !in CONTINUATION) refuseText() }
+        }
+    }
+
+    /** What may follow [lead]. The narrower ranges keep out a longer form than needed, a surrogate, and what is past U+10FFFF. */
+    private fun secondBytes(lead: Int): IntRange = when (lead) {
+        0xE0 -> AFTER_E0
+        0xED -> AFTER_ED
+        0xF0 -> AFTER_F0
+        0xF4 -> AFTER_F4
+        else -> CONTINUATION
+    }
+
+    private fun refuseText(): Nothing = refuse("text that is not valid UTF-8")
 
     /** The length [info] gives, in units of at least one byte each. Refused when the bytes left cannot hold it. */
     private fun readLength(info: Int, unitsPerCount: Int): Int {
@@ -200,6 +239,13 @@ private class CborWalk(private val bytes: ByteArray) {
         const val LAST_SIZED_ARGUMENT = 27
         const val INDEFINITE = 31
         const val BREAK = 0xFF
+
+        const val LAST_ASCII = 0x7F
+        val CONTINUATION = 0x80..0xBF
+        val AFTER_E0 = 0xA0..0xBF
+        val AFTER_ED = 0x80..0x9F
+        val AFTER_F0 = 0x90..0xBF
+        val AFTER_F4 = 0x80..0x8F
 
         const val OPEN_ARRAY = -1
         const val OPEN_MAP_AT_KEY = -2

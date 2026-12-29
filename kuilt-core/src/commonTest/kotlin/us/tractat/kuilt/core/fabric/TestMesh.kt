@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import kotlin.random.Random
+import kotlin.time.Duration
 
 /**
  * A mesh of [connections] whose links read the test's virtual time as well. With [hubMesh] or [peerMesh] they read the machine's clock
@@ -30,10 +31,12 @@ internal suspend fun TestScope.testMesh(
     connections: List<Connection> = emptyList(),
     onDisplacement: (MeshDisplacement) -> Unit = {},
     maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
+    stallBound: Duration = DEFAULT_MESH_STALL_BOUND,
+    admission: LinkAdmission = LinkAdmission.AcceptAll,
 ): Mesh = buildMesh(
-    LinkMemory(PeerId(id)), connections, StandardTestDispatcher(testScheduler), random, policy, LinkAdmission.AcceptAll,
+    LinkMemory(PeerId(id)), connections, StandardTestDispatcher(testScheduler), random, policy, admission,
     latchTornWhenDrained = endsWithItsLastPeer, DEFAULT_MESH_DRAIN_BOUND, DEFAULT_MESH_ORDERING_HOLD_CAPACITY, onDisplacement,
-    DEFAULT_MESH_STALL_BOUND, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource, maxQueuedBytes,
+    stallBound, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource, maxQueuedBytes,
 ).also { mesh ->
     // Undispatched, so that it is there however early the test ends.
     backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
