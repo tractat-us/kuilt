@@ -19,7 +19,7 @@ import kotlin.test.assertFailsWith
  * ## Changing one on purpose
  *
  * `./gradlew :kuilt-crdt:updateMergeVectors` writes the vectors anew. Before the floor release that is all. From then on
- * the floor's vectors are never edited, and `verifyWireFormats` compares them with those at its tag.
+ * a released vector is never edited, and `verifyWireFormats` compares them with those of every release.
  */
 class MergeVectorTest {
 
@@ -28,12 +28,12 @@ class MergeVectorTest {
         assertAll(*mergeCases().map { case -> { assertMerges(case) } }.toTypedArray())
 
     /**
-     * Elsewhere each state has something to add, so a merge that returned one of them would be found out. In these three
-     * types one write wins whole, and [everyMergeGivesItsCommittedBytesInBothOrders] sees which.
+     * Elsewhere each state has something to add, so a merge that returned one of them would be found out. In three of
+     * these types one write wins whole, and the delta of the fourth is an old one. There [everyMergeGivesItsCommittedBytesInBothOrders] sees which.
      */
     @Test
     fun onlyARegisterMergesToOneOfTheTwoStates() = assertEquals(
-        listOf("LWWRegister", "Gauge", "JsonNode"),
+        listOf("HyperLogLog with a delta it holds", "LWWRegister", "Gauge", "JsonNode"),
         mergeCases().map { it.name }.filter { bytes(it, MERGED) in listOf(bytes(it, ONE), bytes(it, OTHER)) },
     )
 
