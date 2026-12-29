@@ -27,7 +27,6 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -156,7 +155,7 @@ class SeatTakenWhileAwayTest {
         b.node.transferLeadership(NodeId("d"))
         test.advance(1.seconds)
         val back = if (itRestarts) join("h", storage = disk).also { test.advance(100.milliseconds) } else h
-        assertFalse("d" in back.voters, "the rig: the host has never heard of d")
+        assertTrue(disk.entries(0L).none { it.config?.new?.voters.orEmpty().contains(NodeId("d")) }, "the rig: the host has never heard of d")
         d.seats("b", "c", "d", "h")
         assertAMoveReaches(by = d, on = listOf(back, b, c, d))
     }
