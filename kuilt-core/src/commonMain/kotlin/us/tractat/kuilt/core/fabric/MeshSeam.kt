@@ -1008,13 +1008,12 @@ private class MeshSeam(
         wakes.run()
     }
 
-    /** [link] did not take a frame because of [why]. Unless it is over in good order, its peer goes, if no other link is live by now. */
-    private fun losePeerFor(link: Link, why: Throwable) {
-        val paced = why as? PacedLinkException
-        // With no loss, the far end has left in good order, and frames it sent may still be unread. [readLoop] lets it
-        // go once they are.
-        if (paced == null || paced.loss != null) letGo(link, paced?.loss)
-    }
+    /**
+     * [link] did not take a frame because of [why], so its peer goes, if no other link is live by now. Even where the far end left in good
+     * order: a peer that stayed listed until the app has read its last frames would lose, unseen, all that is queued for it. What it sent
+     * still reaches the app ([PeerArrivals]).
+     */
+    private fun losePeerFor(link: Link, why: Throwable) = letGo(link, (why as? PacedLinkException)?.loss)
 
     override suspend fun close(reason: CloseReason) {
         // Snapshot the connections to close under the lock; perform the suspending closes outside it.
