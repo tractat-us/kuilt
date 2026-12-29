@@ -141,13 +141,14 @@ class SlowLinkRoomTest {
 
     /**
      * The other direction: the host sends all the time in the healthy room, so each ping in the dead one waits behind the next frame. The
-     * pings that got out were read by nobody, and once enough of them lay there the whole link stood still. It took an hour, and may take a
-     * minute longer than with a quiet host, for the one ping that is excused.
+     * pings that got out were read by nobody, and once enough of them lay there the whole link stood still. It took an hour. Now it may
+     * take two minutes longer than with a quiet host: the one ping that is excused waits for a queue of 4 MiB, 80 s at 50 KiB/s, and the
+     * detector then waits for what was queued behind it.
      */
     @Test
     fun soItIsWhileTheHostSendsAllTheTimeInTheOtherRoom() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         for ((kibPerSecond, frame) in listOf(50 to 300, 50 to 400, 50 to 550, 50 to 700, 200 to 1024)) {
-            deadRoomBesideAHealthyOne(lostBy = 270, kibPerSecond, watched = 15.minutes) { host, _ ->
+            deadRoomBesideAHealthyOne(lostBy = 330, kibPerSecond, watched = 15.minutes) { host, _ ->
                 while (true) if (runCatchingCancellable { host.broadcast(ByteArray(frame * KIB)) }.isFailure) awaitCancellation()
             }
         }

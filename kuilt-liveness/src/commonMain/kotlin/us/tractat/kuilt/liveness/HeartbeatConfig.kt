@@ -28,7 +28,8 @@ public data class HeartbeatConfig(
      *   counts for at most 10 minutes and 32 MiB after its last whole frame. After the first 2 minutes it has to come at 3 KiB/s on
      *   average too. The peer is unresponsive 15 s after the last bytes that count, and lost 60 s later. So it is lost at most about
      *   11.5 minutes after its last whole frame, and after about 3.5 minutes if only heartbeats of another room still come. If this end
-     *   has much to send at the time, the wait of one ping on this device comes on top.
+     *   has much to send at the time, the wait of one ping on this device comes on top. In a session of two, so may the wait for what was
+     *   queued behind that ping: 4 MiB at most, or one frame that is larger.
      *   A healthy peer needs more than 10 minutes for one frame of 16 MiB on a link slower than 27 KiB/s, and is then lost as well.
      * - **A peer that is gone without a word while this end has much to send it.** Its silence does not count while a ping still waits on
      *   this device. But a link that can tell lets the peer go once it has taken nothing for 10 s, so it is lost at most 70 s after
@@ -38,7 +39,7 @@ public data class HeartbeatConfig(
      * **Only one ping that waits is an excuse, and for an hour at most.** Once it is out the peer has something to answer. Until a sign of
      * life comes, the next ping that waits excuses nothing, or a peer that has died would be kept for as long as this end goes on sending.
      *
-     * **A healthy peer can be called unresponsive for 5 to 20 s** while this end sends a frame that takes long, or one after another. The
+     * **A healthy peer can be called unresponsive for 5 to 30 s** while this end sends a frame that takes long, or one after another. The
      * answer to its ping comes too late then. It is common at 20 KiB/s and less, and gets less with a faster link. Nobody is lost by it.
      *
      * None of this helps a peer that is unresponsive already: from then on only [reconnectWindow] counts, also while a large frame

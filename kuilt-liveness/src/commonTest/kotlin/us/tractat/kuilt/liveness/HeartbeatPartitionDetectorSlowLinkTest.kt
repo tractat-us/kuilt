@@ -313,6 +313,41 @@ class HeartbeatPartitionDetectorSlowLinkTest {
         }
     }
 
+    /**
+     * The queue of a seam over one link holds 4 MiB. The first of two frames of 2.5 MiB fills it for 125 s. Then the second has room, and the
+     * ping behind it too, so the send of that ping returns 125 s before the ping leaves. A peer that dies at 6 s is lost 75 s after that.
+     */
+    @Test
+    fun aPingThatHasFoundRoomInAFullQueueHasNotGoneYet() = slowTest {
+        for (lives in listOf(true, false)) {
+            val (near, far) = Net(bytesPerSecond = 20 * KIB).seams(this)
+            val answers = answerPings(far) { lives || it < 6 }
+            val began = currentTime.milliseconds
+            val events = watch(near)
+            delay(6.seconds)
+            repeat(2) { backgroundScope.launch { near.sendTo(target, ByteArray(2_500 * KIB)) } }
+            val behind = async {
+                near.sendTo(target, byteArrayOf(1))
+                val hadRoom = currentTime
+                near.flush(Duration.INFINITE)
+                (currentTime - hadRoom).milliseconds
+            }
+            delay(8.minutes)
+            val said = events.since(began)
+            assertTrue(behind.await() > 100.seconds, "rig: a send returned long before its frame left")
+            if (lives) {
+                assertEquals(emptyList(), said, "it answers each ping")
+            } else {
+                assertEquals(listOf("Timeout", "Lost"), said.map { it.substringAfter(' ') }, "$said")
+                assertTrue(said.last().second() in 256L + 60..256L + 75 + 10, "the ping was out at 256 s: $said")
+            }
+            answers.cancel()
+            near.close()
+            far.close()
+            delay(1.seconds)
+        }
+    }
+
     // ── over a mesh of two on a slow link ─────────────────────────────────────
 
     /** The far end answers pings and sends nothing of its own accord, so no bytes come from it while this end's frame goes out. */
@@ -445,10 +480,11 @@ class HeartbeatPartitionDetectorSlowLinkTest {
         override val traits: LinkTraits = under.traits.copy(path = Path.Watched(path))
     }
 
-    /** An app that answers a ping at once, and never sends one. */
-    private fun TestScope.answerPings(seam: Seam) = backgroundScope.launch {
+    /** An app that answers a ping at once, and never sends one. It reads all the time, and answers while it [lives], given the second. */
+    private fun TestScope.answerPings(seam: Seam, lives: (Long) -> Boolean = { true }) = backgroundScope.launch {
+        val began = currentTime
         seam.incoming.collect {
-            if (HeartbeatPartitionDetector.isPingFrame(it)) seam.sendTo(self, HeartbeatPartitionDetector.pongPayload())
+            if (HeartbeatPartitionDetector.isPingFrame(it) && lives((currentTime - began) / 1_000)) seam.sendTo(self, HeartbeatPartitionDetector.pongPayload())
         }
     }
 
