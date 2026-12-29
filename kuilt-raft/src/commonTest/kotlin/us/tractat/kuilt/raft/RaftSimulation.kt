@@ -48,8 +48,8 @@ class RaftSimulation(
      * A tiny value forces InstallSnapshot to span many chunks (see [InMemoryRaftNetwork]).
      */
     maxPayloadBytes: Int? = null,
-    /** The highest [LogEntry.needs] that a node reads, for [checkInvariants]. Not 0 only where a test plays a newer build. */
-    private val knows: (NodeId) -> Int = { 0 },
+    /** The highest [LogEntry.needs] that a node reads, for [checkInvariants]. Given only where a test plays a newer build, and 0 elsewhere. */
+    private val knows: ((NodeId) -> Int)? = null,
     private val nodeFactory: (NodeId, RaftTransport, RaftStorage, CoroutineScope) -> RaftNode,
 ) {
     val network = InMemoryRaftNetwork(maxPayloadBytes, deliveryScope = nodeScope)
@@ -87,14 +87,16 @@ class RaftSimulation(
     /** What an app was given that its kuilt cannot read, see [checkInvariants]. */
     private val unreadable = mutableListOf<String>()
 
+    /** It reads the whole stored log only in a test with a newer build. For each entry of a long log that costs too much elsewhere, where nobody writes one. */
     private suspend fun noteUnreadable(id: NodeId, given: Committed) {
+        val known = knows?.invoke(id) ?: 0
         val needs = when (given) {
             is Committed.Entry -> given.entry.needs
             is Committed.Install -> storages.getValue(id).loadSnapshot()?.meta?.needs ?: 0
             is Committed.Internal -> 0
         }
-        val missed = storages.getValue(id).entries().firstOrNull { it.needs > knows(id) && it.index < given.index() }
-        if (needs > knows(id) || missed != null) unreadable += "$id was given index ${given.index()}, needs=$needs, and not ${missed?.index}"
+        val missed = if (knows == null) null else storages.getValue(id).entries().firstOrNull { it.needs > known && it.index < given.index() }
+        if (needs > known || missed != null) unreadable += "$id was given index ${given.index()}, needs=$needs, and not ${missed?.index}"
     }
 
     private fun Committed.index(): Long = when (this) {

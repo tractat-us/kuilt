@@ -41,22 +41,23 @@ class TooOldForItsLogTest {
         val leader = sim.newerLeader()
         val a = leader.propose(bytes("a"))
         val x = leader.proposeNeeding(1, bytes("X"))
-        val b = leader.propose(bytes("b"))
-        sim.awaitCommit(b.index, on = setOf(v1, v2))
-        sim.awaitTheLogOf(v3, b.index)
+        leader.propose(bytes("b"))
+        val y = leader.proposeNeeding(1, bytes("Y"))
+        sim.awaitCommit(y.index, on = setOf(v1, v2))
+        sim.awaitTheLogOf(v3, y.index)
         delay(20)
 
         val old = sim.nodes.getValue(v3)
         val replayed = replay(old)
         assertAll(
-            { assertEquals("aXb", sim.applied(v1), "the newer ones read all of it") },
+            { assertEquals("aXbY", sim.applied(v1), "the newer ones read all of it") },
             { assertFalse(sim.nodes.getValue(v1).needsUpdate.value) },
             { assertEquals("a", sim.applied(v3)) },
             { assertEquals(a.index, old.commitIndex.value) },
             { assertEquals("a", replayed.text()) },
             { assertTrue(old.needsUpdate.value) },
         )
-        assertEquals(listOf(0, 1, 0), sim.storages.getValue(v3).entries(a.index).filter { !it.isNoOp }.map { it.needs }, "it keeps all of them")
+        assertEquals(listOf(0, 1, 0, 1), sim.storages.getValue(v3).entries(a.index).filter { !it.isNoOp }.map { it.needs }, "it keeps all of them")
         assertEquals(x, sim.storages.getValue(v3).entries(x.index).first())
         sim.checkInvariants()
     }
@@ -72,7 +73,8 @@ class TooOldForItsLogTest {
 
         sim.crash(v3)
         sim.restart(v3)
-        sim.awaitTrue("v3 has read its storage") { sim.nodes.getValue(v3).needsUpdate.value }
+        testScheduler.runCurrent()
+        assertTrue(sim.nodes.getValue(v3).needsUpdate.value, "it says so before it has heard from anybody")
         val c = leader.propose(bytes("c"))
         sim.awaitTheLogOf(v3, c.index)
         delay(20)
