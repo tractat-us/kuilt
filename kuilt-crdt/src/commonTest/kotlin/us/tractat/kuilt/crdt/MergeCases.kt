@@ -97,11 +97,12 @@ private fun sketches(): List<MergeCase<*>> {
             CountMinSketch.empty(width = 8, depth = 3).add("eve").delta,
             { counts -> listOf("ada", "bob", "eve").map(counts::estimate).toString() },
         ),
+        // "ada" and "leo" share the cell of two rows, so the merge takes the larger of two counts there.
         MergeCase(
             "CountMinSketch, two deltas", CountMinSketch.serializer(),
             CountMinSketch.empty(width = 8, depth = 3).many(listOf("ada")) { add(it) }.add("ada").delta,
-            CountMinSketch.empty(width = 8, depth = 3).add("eve").delta,
-            { counts -> listOf("ada", "bob", "eve").map(counts::estimate).toString() },
+            CountMinSketch.empty(width = 8, depth = 3).add("leo").delta,
+            { counts -> listOf("ada", "bob", "leo").map(counts::estimate).toString() },
         ),
         MergeCase(
             "HyperLogLog", HyperLogLog.serializer(),
