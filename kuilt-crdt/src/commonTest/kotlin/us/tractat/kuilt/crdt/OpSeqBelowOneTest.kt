@@ -31,7 +31,7 @@ class OpSeqBelowOneTest {
             { assertRefused("rga compact") { RgaOp.Compact(mapOf(rga to RgaId.HEAD)) } },
             { assertRefused("fugue insert") { FugueOp.Insert(fugue, "v", FugueId.HEAD, FugueSide.Right, rightOrigin = null) } },
             { assertRefused("fugue remove") { FugueOp.Remove<String>(fugue) } },
-            { assertRefused("fugue compact") { FugueOp.Compact(mapOf(fugue to FugueId.HEAD)) } },
+            { assertRefused("fugue compact") { FugueOp.Compact(mapOf(fugue to FuguePlace(FugueId.HEAD, FugueSide.Right, rightOrigin = null))) } },
             { assertRefused("move") { MoveOp(ts = 1, replica = a, node = "n", newParent = "p", value = "v", seq = 0) } },
         )
     }
@@ -45,10 +45,10 @@ class OpSeqBelowOneTest {
         assertAll(
             { assertRefusedOnceSeqIsZero("rga insert", rgas, rga) },
             { assertRefusedOnceSeqIsZero("rga remove", rgas, Rga.empty<String>().apply(RgaOp.Remove(rgaInsert.id))) },
-            { assertRefusedOnceSeqIsZero("rga compact", rgas, Rga.empty<String>().apply(RgaOp.Compact(mapOf(rgaInsert.id to RgaId.HEAD)))) },
+            { assertRefused("rga compact") { Json.decodeFromString(Rga.opSerializer(String.serializer()), """{"t":3,"pl":{"by":["a"],"at":[1, 1, 0, 1, 1]}}""") } },
             { assertRefusedOnceSeqIsZero("fugue insert", fugues, fugue) },
             { assertRefusedOnceSeqIsZero("fugue remove", fugues, Fugue.empty<String>().apply(FugueOp.Remove(fugueInsert.id))) },
-            { assertRefusedOnceSeqIsZero("fugue compact", fugues, Fugue.empty<String>().apply(FugueOp.Compact(mapOf(fugueInsert.id to FugueId.HEAD)))) },
+            { assertRefused("fugue compact") { Json.decodeFromString(Fugue.opSerializer(String.serializer()), """{"t":3,"pl":{"by":["a"],"at":[1, 1, 0, 3, 1, 0]}}""") } },
             { assertRefusedOnceSeqIsZero("move", MoveOp.serializer(String.serializer()), MoveOp(ts = 1, replica = a, node = "n", newParent = "p", value = "v", seq = 1)) },
         )
     }

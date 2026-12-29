@@ -8,8 +8,7 @@ import kotlin.test.assertEquals
  * Inserts whose right origin is another child of their own parent (#4730).
  *
  * [Fugue.insertAt] never mints one: a new right child is always its parent's only one, and its right
- * origin is outside that parent's subtree. A peer can still send them, and compaction makes them when
- * it moves a child up to its grandparent. [Fugue] has to read them the same way everywhere. Right
+ * origin is outside that parent's subtree. A peer can still send them, and [Fugue] has to read them the same way everywhere. Right
  * siblings sort by where their right origins sit, so here the answer depends on the very list being
  * sorted.
  *
@@ -72,13 +71,14 @@ class FugueRightOriginUnderSameParentTest {
     }
 
     /**
-     * The honest way in. Four replicas each insert into an empty list, and two more insert after one
+     * What used to be the honest way in. Four replicas each insert into an empty list, and two more insert after one
      * of those. The compactor removes and compacts the two parents before the children reach it: every
      * replica had delivered the parents, and nothing it had heard told it of the children. Both
-     * children then move up to HEAD, beside the elements their right origins name.
+     * children then moved up to HEAD, beside the elements their right origins name. Now they stay where they were
+     * typed (#4750).
      */
     @Test
-    fun `children that compaction moved up beside their right origins sort by them`() {
+    fun `children of compacted elements stay where they were typed`() {
         val roots = listOf("A", "B", "C", "D").mapIndexed { i, name -> Fugue.empty<Int>().insertAt(ReplicaId(name), 0, i) }
         val everyRoot = roots.map { it.first }.reduce { a, b -> a.piece(b) }
         assertEquals(listOf(3, 2, 1, 0), everyRoot.toList())
@@ -91,9 +91,9 @@ class FugueRightOriginUnderSameParentTest {
         val (compacted, _) = checkNotNull(withoutDAndB.compact(delivered, delivered, delivered))
         assertEquals(listOf(2, 0), compacted.toList())
 
-        // Both name an element under HEAD now: 4 names C's, which ranks after A's, which 5 names.
-        assertEquals(listOf(2, 0, 4, 5), compacted.apply(afterD).apply(afterB).toList())
-        assertEquals(listOf(2, 0, 4, 5), compacted.apply(afterB).apply(afterD).toList())
+        // D stood before C, and B after it.
+        assertEquals(listOf(4, 2, 5, 0), compacted.apply(afterD).apply(afterB).toList())
+        assertEquals(listOf(4, 2, 5, 0), compacted.apply(afterB).apply(afterD).toList())
     }
 
     /** [count] right children of HEAD; each names an older sibling, or the end of the list. */

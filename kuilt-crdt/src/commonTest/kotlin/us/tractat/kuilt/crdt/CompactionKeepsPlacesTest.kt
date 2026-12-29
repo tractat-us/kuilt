@@ -183,6 +183,19 @@ abstract class CompactionKeepsPlacesTest<S : Quilted<S>, Op : Any> {
         }
     }
 
+    /** Each element hangs from the one before, and only the last is left. No step of reading it may recurse. */
+    @Test
+    fun `a chain of 100 000 compacted elements is read`() {
+        for (chain in chainsWithOneLeft(100_000)) {
+            val read = decode(chain)
+            assertEquals(listOf(0), read(read))
+            assertEquals(listOf(0, 1), read(read.insert(b, 1, 1)))
+        }
+    }
+
+    /** Lists of [count] elements, all but one compacted, in the deepest trees there are. The one left is `0`. */
+    protected abstract fun chainsWithOneLeft(count: Int): List<S>
+
     private fun assertSame(law: String, seed: Int, left: S, right: S) {
         assertEquals(right, left, "seed $seed: $law")
         assertEquals(read(right), read(left), "seed $seed: $law, as read")
@@ -211,6 +224,14 @@ class FugueCompactionKeepsPlacesTest : CompactionKeepsPlacesTest<Fugue<Int>, Fug
     override fun idsOf(op: FugueOp<Int>): Set<Any> = if (op is FugueOp.Compact) op.positions.keys else setOf(op.id)
     override fun namesAnyOf(op: FugueOp<Int>, ids: Set<Any>): Boolean =
         op is FugueOp.Insert && listOfNotNull(op.parent, op.rightOrigin).any { it in ids }
+    override fun chainsWithOneLeft(count: Int): List<Fugue<Int>> = FugueSide.entries.map { side ->
+        val ids = List(count) { FugueId(it + 1L, a, it + 1L) }
+        val places = ids.zip(listOf(FugueId.HEAD) + ids).toMap().mapValues { (_, parent) -> FuguePlace(parent, side, rightOrigin = null) }
+        val last = places.getValue(ids.last())
+        val left = FugueOp.Insert(ids.last(), 0, last.parent, last.side, last.rightOrigin)
+        Fugue.fromOps(setOf(left, FugueOp.Compact(places - ids.last())), count.toLong())
+    }
+
     override fun assertEnoughNamed(named: Int) = assertTrue(named > HISTORIES, "only $named inserts named a compacted element")
 
     @Test
@@ -276,6 +297,13 @@ class RgaCompactionKeepsPlacesTest : CompactionKeepsPlacesTest<Rga<Int>, RgaOp<I
         is RgaOp.Compact -> op.positions.keys
     }
     override fun namesAnyOf(op: RgaOp<Int>, ids: Set<Any>): Boolean = op is RgaOp.Insert && op.after in ids
+    override fun chainsWithOneLeft(count: Int): List<Rga<Int>> {
+        val ids = List(count) { RgaId(it + 1L, a, it + 1L) }
+        val places = ids.zip(listOf(RgaId.HEAD) + ids).toMap()
+        val left = RgaOp.Insert(ids.last(), 0, places.getValue(ids.last()))
+        return listOf(Rga.fromOps(setOf(left, RgaOp.Compact(places - ids.last())), count.toLong()))
+    }
+
     override fun assertEnoughNamed(named: Int) = assertEquals(0, named, "an Rga insert names a visible element or the head")
 
     @Test

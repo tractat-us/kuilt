@@ -16,12 +16,13 @@ import us.tractat.kuilt.test.assertAll
  * Tests for [Fugue] causal-stability GC: [Fugue.compact] and [Fugue.causalDots].
  *
  * Mirrors the shape of [RgaCompactConcurrentInsertSoundnessTest] and
- * [RgaCompactEvictionSafeBarrierTest], following the same four safety conditions
+ * [RgaCompactEvictionSafeBarrierTest], following the same three safety conditions
  * from the design note (docs/op-log-crdt-compaction.md):
  *  1. Tombstoned.
  *  2. Causally stable — `id.seq ≤ stableCut[id.replicaId]`.
  *  3. Frontier-complete — this replica has delivered every known dot.
- *  4. No surviving tree anchor — no live Insert has `parent == id` OR `rightOrigin == id`.
+ *
+ * That compaction moves no visible element is `CompactionKeepsPlacesTest`'s.
  */
 class FugueCompactTest {
 
@@ -130,15 +131,11 @@ class FugueCompactTest {
         )
     }
 
-    // ── compact — safety condition 4 (no surviving tree child) ───────────────
+    // ── compact — elements that others hang from ─────────────────────────────
 
-    /**
-     * A tombstoned Insert whose id is still a live parent MUST NOT be GC'd.
-     * This is the Fugue-specific analogue of RGA's "no surviving successor" rule —
-     * the parent in Fugue's tree, not the sequence predecessor.
-     */
+    /** Only its place is left, and `y` goes on hanging from that (#4750). */
     @Test
-    fun compactDoesNotDropNodeThatIsStillAParent() {
+    fun compactDropsANodeThatIsStillAParent() {
         // Insert "x" at position 0; then insert "y" after "x" (making x the parent of y).
         val (f1, opX) = Fugue.empty<String>().insertAt(a, 0, "x")
         val (f2, opY) = f1.insertAt(a, 1, "y")    // y is a right-child of x in the tree
@@ -153,10 +150,9 @@ class FugueCompactTest {
         val delivered = stableCut
         val frontierMax = stableCut
 
-        assertNull(
-            f3.compact(stableCut = stableCut, frontierMax = frontierMax, delivered = delivered),
-            "must not GC a tombstoned node whose id is still a live tree parent",
-        )
+        val (compacted, _) = assertNotNull(f3.compact(stableCut = stableCut, frontierMax = frontierMax, delivered = delivered))
+        assertEquals(setOf(opX.id), compacted.compactedIds)
+        assertEquals(listOf("y"), compacted.toList())
     }
 
     // ── compact — happy path ──────────────────────────────────────────────────
@@ -318,7 +314,6 @@ class FugueCompactTest {
     @Test
     fun compactedFormIsByteStable() {
         val serializer = Fugue.wireSerializer(serializer<String>())
-        // FugueOp.Compact.positions is Map<FugueId, FugueId> — requires allowStructuredMapKeys for JSON.
         val json = Json { encodeDefaults = true; allowStructuredMapKeys = true }
         val cbor = Cbor
 
@@ -372,21 +367,16 @@ class FugueCompactTest {
         assertTrue(merged.ops.filterIsInstance<FugueOp.Compact>().isNotEmpty(), "merged state must contain at least one Compact op")
     }
 
-    // ── compact — safety condition 4 (rightOrigin anchor) ────────────────────
 
     /**
-     * A tombstoned Insert whose id is still a live **rightOrigin** MUST NOT be GC'd.
-     *
-     * The rightOrigin anchors right-sibling ordering in [Fugue.buildTree]. Compacting it
-     * would cause [Fugue.buildTree] to substitute it with its nearest ancestor, changing
-     * the observed sibling order and breaking non-interleaving.
+     * The right origin of `x` still counts when only its place is left.
      *
      * The Insert is constructed directly via [FugueOp.Insert] to explicitly control the
      * [FugueOp.Insert.rightOrigin] field, which the high-level [Fugue.insertAt] API does
      * not always produce with a non-null rightOrigin.
      */
     @Test
-    fun compactDoesNotDropNodeThatIsStillARightOriginAnchor() {
+    fun compactDropsANodeThatIsStillARightOrigin() {
         // Manually construct three ops:
         //   opA: Insert("a") as right-child of HEAD
         //   opB: Insert("b") as right-child of a — this is what will become the rightOrigin
@@ -408,10 +398,10 @@ class FugueCompactTest {
         val stableCut = VersionVector.of(mapOf(a to maxOf(aId.seq, bId.seq), b to xId.seq))
         val delivered = stableCut
 
-        assertNull(
-            f.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered),
-            "must not GC a tombstoned node whose id is still a live rightOrigin anchor (condition 4)",
-        )
+        assertEquals(listOf("a", "x"), f.toList())
+        val (compacted, _) = assertNotNull(f.compact(stableCut = stableCut, frontierMax = stableCut, delivered = delivered))
+        assertEquals(setOf(bId), compacted.compactedIds)
+        assertEquals(listOf("a", "x"), compacted.toList())
     }
 
     // ── randomized fuzz — compaction preserves toList() ──────────────────────
@@ -421,8 +411,7 @@ class FugueCompactTest {
      * and removes, compact all eligible tombstones, and verify that [Fugue.toList] is
      * unchanged.
      *
-     * This covers the full condition-4 predicate (parent AND rightOrigin) across many
-     * structural shapes that are hard to enumerate by hand.
+     * Most of what it compacts is a parent or a right origin of something that is left.
      */
     @Test
     fun randomizedCompactionPreservesToList() {

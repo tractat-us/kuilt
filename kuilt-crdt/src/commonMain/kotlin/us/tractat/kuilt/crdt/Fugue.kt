@@ -65,6 +65,27 @@ public data class FugueId(
 public enum class FugueSide { Left, Right }
 
 /**
+ * Where a [Fugue] element stands: what its [FugueOp.Insert] says about that. It is all that is left of a compacted element.
+ *
+ * Places are ordered, which decides between two records of one id that disagree (#4743). No honest peer sends those.
+ */
+public data class FuguePlace(
+    /** The tree node this element is a child of. */
+    public val parent: FugueId,
+    /** The side of [parent] it is on. */
+    public val side: FugueSide,
+    /** The element that came next when this one was inserted, or `null` at the end of the list and on the left side. */
+    public val rightOrigin: FugueId?,
+) : Comparable<FuguePlace> {
+    override fun compareTo(other: FuguePlace): Int {
+        val byParent = parent.compareTo(other.parent)
+        if (byParent != 0) return byParent
+        val bySide = side.compareTo(other.side)
+        return if (bySide != 0) bySide else compareValues(rightOrigin, other.rightOrigin)
+    }
+}
+
+/**
  * An operation on a [Fugue] sequence.
  *
  * Every operation carries an [id] — the [FugueId] of the element it creates or
@@ -110,6 +131,8 @@ public sealed interface FugueOp<out V> {
             requireDotSeq(id.seq)
             requireOlder(id, parent)
         }
+
+        internal fun place(): FuguePlace = FuguePlace(parent, side, rightOrigin)
     }
 
     /**
@@ -127,47 +150,37 @@ public sealed interface FugueOp<out V> {
     }
 
     /**
-     * Records that the [positions] entries have been garbage-collected from the op-log.
+     * Records that the elements in [positions] have been garbage-collected from the op-log.
      *
-     * The map carries each compacted id's tree-parent at GC time (`id → Insert.parent`).
-     * [buildTree] uses this to re-root surviving children of a dropped node to the
-     * nearest surviving ancestor, preserving the traversal order.
-     *
-     * The ids purged are [positions].keys. Merging two [Compact] ops via [Fugue.piece]
-     * unions their [positions] maps — sound because a given id's [Insert.parent] is
-     * fixed at insert time, so two replicas always agree on the value.
+     * An element keeps its place and loses its value. The tree is still built from it, so no visible element
+     * moves, whether it named the compacted one before the compaction or arrives after it (#4750).
      *
      * Applying a [Compact] removes every [Insert] and [Remove] op whose id is in
-     * [positions].keys. Receiving the same [Compact] twice is idempotent.
+     * [positions].keys. Receiving the same [Compact] twice is idempotent. A [Fugue] keeps one [Compact], with all
+     * the places of those it was given: joining is sound because an element's place is fixed when its [Insert] is
+     * made.
      *
      * [id] is the sentinel [FugueId.HEAD] — a [Compact] carries no element id of its own
      * but must satisfy the [FugueOp] contract.
      *
-     * Every parent is lower than the id it is recorded for, as in the [Insert] it came from. So
-     * following them always ends: two that named each other would hang [Fugue.toList] (#4722).
+     * Every parent is lower than the id it is recorded for, as in the [Insert] it came from. Two that named each
+     * other would hang from nothing, and so would all that hangs from them (#4722).
      *
      * @throws IllegalArgumentException if a parent is not lower than its id, or an id's [FugueId.seq] is
      *   below 1.
      */
     @Serializable
     public data class Compact(
-        /**
-         * Serialized in canonical key order (#1978): the map is built from a merge-ordered
-         * tombstone set, so two replicas at the same logical state hold `equal` [Compact] ops
-         * whose plain-map encodings differ. `FugueOpSerializer` — the wire path, via
-         * [Fugue.wireSerializer] — applies the same [CanonicalMapSerializer]; the annotation
-         * covers the compiler-generated serializer a consumer reaches through
-         * `Compact.serializer()`.
-         */
-        @Serializable(with = CanonicalMapSerializer::class)
-        public val positions: Map<FugueId, FugueId>,
+        /** Written packed, and sorted, so that equal records have equal bytes (#1978). */
+        @Serializable(with = FuguePlacesSerializer::class)
+        public val positions: Map<FugueId, FuguePlace>,
     ) : FugueOp<Nothing> {
         override val id: FugueId get() = FugueId.HEAD
 
         init {
-            positions.forEach { (id, parent) ->
+            positions.forEach { (id, place) ->
                 requireDotSeq(id.seq)
-                requireOlder(id, parent)
+                requireOlder(id, place.parent)
             }
         }
     }
@@ -238,9 +251,9 @@ private sealed interface FugueTraversalStep {
  *
  * **Causal-stability GC.** [causalDots] exposes the delivered [Dot]s so the
  * [us.tractat.kuilt.quilter.Quilter] causal-stability machinery can drive
- * compaction. [compact] garbage-collects causally-stable tombstones whose id
- * is no longer a live tree parent. This bounds op-log growth under long-running
- * replication. See `docs/op-log-crdt-compaction.md` for the safety argument.
+ * compaction. [compact] drops the values and the ops of causally-stable tombstones, and keeps
+ * the place of each in a few bytes. So a compaction never moves a visible element (#4750). See
+ * `docs/op-log-crdt-compaction.md`.
  *
  * **Performance.** Local [insertAt]/[removeAt] maintain the materialized tree and
  * sequence incrementally ([FugueSeqState], #1211): an append is O(1) tree work
@@ -324,10 +337,7 @@ public class Fugue<V> private constructor(
      * carrier of the "once compacted, always compacted" guarantee for the ids it names, nothing
      * ever prunes one, and a peer that never received the compaction re-admits the purged elements
      * on the next [piece] — so dropping the storage that holds one silently revokes the guarantee.
-     * Count them by walking [OpLogCrdt.operations] with [OpLogCrdt.classify], since [Fugue] has no
-     * `compactOpCount`; **never** by `compactedIds.isNotEmpty()`, which is blind to a `Compact`
-     * carrying an empty positions map and so answers "may I delete this?" with a predicate that has
-     * a false-negative case. [Rga.compactOpCount] states the same argument where the counter exists.
+     * A log keeps all its places in one [FugueOp.Compact], so this set is empty exactly when there is none.
      *
      * **Publishing it adds no information, only an accessor.** The same set is already reachable
      * through the [OpLogCrdt] contract — union the [LogOp.Compact.compactedIds] of every
@@ -337,13 +347,16 @@ public class Fugue<V> private constructor(
      * member answering a question [OpLogCrdt.classify] already answers would only be a surface
      * the two routes could drift apart on.
      */
-    public val compactedIds: Set<FugueId> by lazy {
-        cache?.compactedIds ?: computeCompactedIds()
-    }
+    public val compactedIds: Set<FugueId> get() = compactPositions.keys
 
-    private val compactPositions: Map<FugueId, FugueId> by lazy {
-        cache?.compactPositions ?: computeCompactPositions()
-    }
+    /**
+     * The one [FugueOp.Compact] of this log, or `null` when nothing has been compacted. [ops] holds it too, and none
+     * with no places in it.
+     */
+    private val compaction: FugueOp.Compact? by lazy { if (cache != null) cache.compaction else compactionOf(ops) }
+
+    /** Where each compacted element stands. */
+    private val compactPositions: Map<FugueId, FuguePlace> get() = compaction?.positions.orEmpty()
 
     /**
      * Ceiling of the [FugueId.seq] seen per [ReplicaId], maintained incrementally.
@@ -419,8 +432,7 @@ public class Fugue<V> private constructor(
             insertsById = insertsById + (op.id to op),
             removed = removed,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             maxSeqByReplica = maxSeqByReplica + (replica to id.seq),
         )
         return Fugue(ops + op, newLamport, newCache, state) to op
@@ -451,8 +463,8 @@ public class Fugue<V> private constructor(
 
     /**
      * Whether [leftOrigin] is HEAD, with left children. HEAD is the one left origin they come after: any other
-     * node is read between its left children and its right ones. [insertAt] gives HEAD none, but compaction does when it moves
-     * up a left child of an element it removed, and a new right child of HEAD would be read after them (#4742).
+     * node is read between its left children and its right ones. [insertAt] gives HEAD none, but a left child of an element that
+     * has not arrived hangs there, and a new right child of HEAD would be read after it (#4742).
      */
     private fun hasLeftChildrenOfHead(leftOrigin: FugueNode): Boolean =
         leftOrigin.id == FugueId.HEAD && leftOrigin.leftChildren.isNotEmpty()
@@ -481,8 +493,7 @@ public class Fugue<V> private constructor(
             insertsById = insertsById,
             removed = removed + id,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             maxSeqByReplica = maxSeqByReplica,
         )
         return Fugue(ops + op, lamport, newCache, state) to op
@@ -498,14 +509,10 @@ public class Fugue<V> private constructor(
      *    name one that never comes, and there is nothing to purge for it.
      * 2. **Causally stable** — `sᵢ ≤ stableCut[r]`: every live peer has delivered it.
      * 3. **Frontier-complete** — `∀x: delivered[x] ≥ frontierMax[x]`: this replica has
-     *    delivered every op below every known frontier, so any concurrent
-     *    `Insert(J, parent=id)` that exists anywhere has been delivered locally.
-     * 4. **No surviving tree anchor** — no live [FugueOp.Insert] has `parent == id`
-     *    OR `rightOrigin == id`. Dropping a node while a child still refers to it as
-     *    its tree parent would detach that child's subtree; dropping a node that is
-     *    still a `rightOrigin` of a surviving insert would change the right-sibling
-     *    ordering and break non-interleaving. The compacted positions map handles
-     *    re-rooting surviving children after GC on the next compaction pass.
+     *    delivered every op below every known frontier.
+     *
+     * Others may still hang from the element. It keeps its place, so they do too, and so does an insert that names it
+     * and is still on its way (#4750). The conditions are for its value: every live peer has had it.
      *
      * Returns the compacted [Fugue] and a [FugueOp.Compact] delta to broadcast to
      * peers, or `null` if no element qualifies (or condition 3 is not yet met).
@@ -524,24 +531,15 @@ public class Fugue<V> private constructor(
         delivered: VersionVector,
     ): Pair<Fugue<V>, FugueOp.Compact>? {
         if (!delivered.dominates(frontierMax)) return null  // condition 3 — frontier-complete
-        // Condition 4: id must not be a live anchor — guard both parent AND rightOrigin.
-        // A compacted id that is still a rightOrigin of a surviving insert would break
-        // buildTree's nearestPresentAncestor chain, causing wrong sibling ordering.
-        val liveAnchors = insertsById.values.flatMapTo(mutableSetOf()) {
-            listOfNotNull(it.parent, it.rightOrigin)
-        }
-        val gcIds = removed
-            .filter { id -> id in insertsById && stableCut.contains(id.dot) && id !in liveAnchors }  // (1) + (2) + (4)
-            .toSet()
+        val gcIds = removed.filter { id -> id in insertsById && stableCut.contains(id.dot) }  // (1) + (2)
         if (gcIds.isEmpty()) return null
-        val positions = gcIds.associateWith { id -> insertsById.getValue(id).parent }
-        val compactOp = FugueOp.Compact(positions)
-        val newOps = purgeAndRecord(ops, gcIds, compactOp)
-        return withCompactCaches(newOps, gcIds, compactOp) to compactOp
+        val compactOp = FugueOp.Compact(gcIds.associateWith { id -> insertsById.getValue(id).place() })
+        return applyCompact(compactOp) to compactOp
     }
 
     /**
-     * Apply an op received from a remote replica, advancing the Lamport clock.
+     * Apply an op received from a remote replica, advancing the Lamport clock. The clock counts the ids in a
+     * [FugueOp.Compact] too, since a new element can name one of them.
      *
      * Duplicate delivery is safe — set-union is idempotent.
      */
@@ -608,21 +606,20 @@ public class Fugue<V> private constructor(
      * ops already GC'd on one peer do not re-inflate the op-log on merge.
      */
     override fun piece(other: Fugue<V>): Fugue<V> {
-        val mergedCompactedIds = compactedIds + other.compactedIds
-        val mergedCompactPositions = compactPositions.mergePositions(other.compactPositions)
+        val mergedCompaction = compaction.join(other.compaction)
+        val mergedCompactedIds = mergedCompaction?.positions?.keys.orEmpty()
         val mergedInserts = insertsWith(other.insertsById, other.contested)
         val mergedInsertsById = if (mergedCompactedIds.isEmpty()) mergedInserts.placed
             else mergedInserts.placed.filterKeys { it !in mergedCompactedIds }
         val mergedMaxSeq = maxSeqByReplica.mergeMax(other.maxSeqByReplica)
         val mergedLamport = maxOf(lamport, other.lamport)
         val rawUnion = ops + other.ops
-        val mergedOps = if (mergedCompactedIds.isEmpty()) rawUnion else purge(rawUnion, mergedCompactedIds)
+        val mergedOps = if (mergedCompaction == null) rawUnion else engine<V>().compacted(rawUnion, mergedCompactedIds, mergedCompaction)
         val newCache = FugueCache(
             insertsById = mergedInsertsById,
             removed = (removed + other.removed).without(mergedCompactedIds),
             contested = mergedInserts.contested.without(mergedCompactedIds),
-            compactedIds = mergedCompactedIds,
-            compactPositions = mergedCompactPositions,
+            compaction = mergedCompaction,
             maxSeqByReplica = mergedMaxSeq,
         )
         return Fugue(mergedOps, mergedLamport, newCache)
@@ -666,7 +663,7 @@ public class Fugue<V> private constructor(
         val nodes = buildTree()
         val traversal = mutableListOf<FugueId>()
         traverseSubtree(nodes.getValue(FugueId.HEAD), traversal, emitSelf = false)
-        return FugueSeqState.from(nodes, traversal, tombstones)
+        return FugueSeqState.from(nodes, traversal, ::isVisible)
     }
 
     /** Peek at the current [FugueSeqState] handle. Test-only: pins state threading (#1211). */
@@ -694,8 +691,10 @@ public class Fugue<V> private constructor(
     private fun visibleSequenceFrom(tree: Map<FugueId, FugueNode>): List<FugueId> {
         val all = mutableListOf<FugueId>()
         tree[FugueId.HEAD]?.let { traverseSubtree(it, all, emitSelf = false) }
-        return all.filter { it !in tombstones }
+        return all.filter(::isVisible)
     }
+
+    private fun isVisible(id: FugueId): Boolean = id in insertsById && id !in tombstones
 
     /**
      * Build the [FugueOp.Insert] for a new element at [index] in the visible sequence,
@@ -744,8 +743,7 @@ public class Fugue<V> private constructor(
             insertsById = inserts.placed,
             removed = removed,
             contested = inserts.contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             maxSeqByReplica = newSeq,
         )
         return Fugue(ops + op, newLamport, newCache)
@@ -757,36 +755,32 @@ public class Fugue<V> private constructor(
             insertsById = insertsById,
             removed = removed + op.id,
             contested = contested,
-            compactedIds = compactedIds,
-            compactPositions = compactPositions,
+            compaction = compaction,
             maxSeqByReplica = maxSeqByReplica,
         )
         return Fugue(ops + op, lamport, newCache)
     }
 
-    private fun applyCompact(op: FugueOp.Compact): Fugue<V> {
-        val newOps = purgeAndRecord(ops, op.positions.keys, op)
-        return withCompactCaches(newOps, op.positions.keys, op)
-    }
-
-    private fun withCompactCaches(
-        newOps: Set<FugueOp<V>>,
-        gcIds: Set<FugueId>,
-        compactOp: FugueOp.Compact,
-    ): Fugue<V> {
+    private fun applyCompact(compactOp: FugueOp.Compact): Fugue<V> {
+        val joined = compaction.join(compactOp)
+        if (joined === compaction || joined == null) return this
+        val gcIds = compactOp.positions.keys
         val newCache = FugueCache(
             insertsById = insertsById - gcIds,
             removed = removed - gcIds,
             contested = contested - gcIds,
-            compactedIds = compactedIds + gcIds,
-            compactPositions = compactPositions.mergePositions(compactOp.positions),
-            // Folded through the engine, not passed through (#2173) — see [Rga.withCompactCaches]
+            compaction = joined,
+            // Folded through the engine, not passed through (#2173) — see [Rga.applyCompact]
             // for the argument. [computeMaxSeqByReplica] folds a `Compact`'s dots through the same
             // [OpLogEngine], so a `Compact` above the local high-water parted the two paths here
             // exactly as it did there; [Fugue] holds no floor, so this is its only such site.
             maxSeqByReplica = engine<V>().foldMaxSeq(maxSeqByReplica, compactOp),
         )
-        return Fugue(newOps, lamport, newCache)
+        return Fugue(
+            ops = engine<V>().compacted(ops, gcIds, joined),
+            lamport = maxOf(lamport, compactOp.positions.keys.maxOf { it.lamport }),
+            cache = newCache,
+        )
     }
 
     private fun computeInserts(): InsertsById<FugueId, FugueOp.Insert<V>> =
@@ -801,13 +795,6 @@ public class Fugue<V> private constructor(
             .mapTo(mutableSetOf()) { it.id }
             .apply { removeAll(compactedIds) }
 
-    private fun computeCompactedIds(): Set<FugueId> =
-        ops.filterIsInstance<FugueOp.Compact>()
-            .flatMapTo(mutableSetOf()) { it.positions.keys }
-
-    private fun computeCompactPositions(): Map<FugueId, FugueId> =
-        highestPositions(ops.filterIsInstance<FugueOp.Compact>().map { it.positions })
-
     /**
      * Compute the maxSeqByReplica map from the op-log (fallback when no cache is provided).
      * Delegates to the shared [OpLogEngine], which folds in **compacted ids** as well as
@@ -819,55 +806,49 @@ public class Fugue<V> private constructor(
     /**
      * Build the in-memory Fugue tree from the current op-log.
      *
-     * Returns a map from [FugueId] to [FugueNode]. HEAD is NOT included; use
-     * [buildHeadNode] to obtain the virtual root.
+     * Returns a map from [FugueId] to [FugueNode], with [FugueId.HEAD] as the virtual root.
      *
      * After construction, each node's [FugueNode.leftChildren] and
      * [FugueNode.rightChildren] are sorted according to the Fugue ordering:
      * - Left children: ascending [FugueId].
      * - Right children: reverse rightOrigin sequence order, breaking ties by
      *   sender-id descending.
-     *
-     * **Positional re-root (#714).** An [FugueOp.Insert] whose [FugueOp.Insert.parent]
-     * has been compacted away does not drop from the tree. Instead, [nearestPresentAncestor]
-     * chain-walks [compactPositions] until it reaches a present (non-compacted) id or
-     * [FugueId.HEAD]. This preserves the traversal order of surviving nodes: a child of
-     * a GC'd node stays below the GC'd node's own surviving ancestor rather than
-     * floating to HEAD arbitrarily.
      */
     private fun buildTree(): MutableMap<FugueId, FugueNode> {
-        val present = insertsById.keys
-        val positions = compactPositions
+        val nodes = placeNodes()
+        sortChildrenRecursive(nodes.getValue(FugueId.HEAD))
+        return nodes
+    }
 
-        val nodes = mutableMapOf<FugueId, FugueNode>()
+    /**
+     * The tree before its children are sorted.
+     *
+     * A compacted element is in it at the place it had, and [isVisible] leaves it out of the list (#4750). So the tree is the
+     * one that there would be if nothing had been thrown away. An element whose parent is nowhere here hangs from HEAD.
+     */
+    private fun placeNodes(): MutableMap<FugueId, FugueNode> {
+        val places = HashMap(compactPositions)
+        insertsById.values.forEach { places[it.id] = it.place() }
+
         val headNode = FugueNode(id = FugueId.HEAD, parent = null, side = FugueSide.Right, rightOrigin = null)
+        val nodes = HashMap<FugueId, FugueNode>()
         nodes[FugueId.HEAD] = headNode
 
-        // Sort ascending by id — parents always have lower lamport than children,
+        // Sort ascending by id — a parent is always lower than its children,
         // so ascending order guarantees topological order (parent before child).
         // Every sibling list starts out in this order, and ties in later sorts keep it.
-        val sortedInserts = insertsById.values.sortedWith(treeOrder)
-        for (insert in sortedInserts) {
-            val effectiveParentId = if (insert.parent == FugueId.HEAD || insert.parent in present) {
-                insert.parent
-            } else {
-                nearestPresentAncestor(insert.parent, FugueId.HEAD, present, positions)
-            }
-            val parentNode = nodes[effectiveParentId]
-                ?: error("Fugue tree: parent $effectiveParentId not found for ${insert.id}.")
-            val rightOriginNode = insert.rightOrigin?.let { ro ->
-                val effectiveRo = if (ro == FugueId.HEAD || ro in present) ro else nearestPresentAncestor(ro, FugueId.HEAD, present, positions)
-                nodes[effectiveRo]
-            }
-            val node = FugueNode(id = insert.id, parent = parentNode, side = insert.side, rightOrigin = rightOriginNode)
-            nodes[insert.id] = node
-            when (insert.side) {
+        for (id in places.keys.sorted()) {
+            val place = places.getValue(id)
+            val parentNode = nodes[place.parent] ?: headNode
+            // One that is here but higher than this element has no node yet, and counts as none.
+            val rightOriginNode = place.rightOrigin?.let { nodes[it] ?: if (it in places) null else headNode }
+            val node = FugueNode(id = id, parent = parentNode, side = place.side, rightOrigin = rightOriginNode)
+            nodes[id] = node
+            when (place.side) {
                 FugueSide.Left -> parentNode.leftChildren.add(node)
                 FugueSide.Right -> parentNode.rightChildren.add(node)
             }
         }
-
-        sortChildrenRecursive(nodes.getValue(FugueId.HEAD))
         return nodes
     }
 
@@ -915,7 +896,7 @@ public class Fugue<V> private constructor(
      * never mints such an op, but compaction makes one when it moves a child up beside its right
      * origin, and a peer can send one (#4730). Sorted in place, the list changed under the
      * comparator: the JVM threw, or gave another order than Kotlin/Native. [sortedWith] sorts a
-     * copy, so the comparator always sees [treeOrder], which every replica shares.
+     * copy, so the comparator always sees them by ascending id, which every replica shares.
      */
     private fun sortRightChildren(node: FugueNode) {
         val sorted = node.rightChildren.sortedWith(rightSiblingComparator())
@@ -1091,7 +1072,7 @@ public class Fugue<V> private constructor(
     // ── Test-only differential oracle (#1207) ───────────────────────────────
     //
     // Not used by buildTree/rebuildSeqState above (production). Preserves the
-    // pre-#1207 *recursive* tree-build/sort/traverse, but for sharing treeOrder and
+    // pre-#1207 *recursive* sort/traverse, but for sharing placeNodes and
     // sortRightChildren (#4730), so a differential test can assert the iterative
     // rewrite produces identical output to this oracle across many randomized
     // trees. Recursion depth here is only ever bounded by the depth of the bushy
@@ -1110,39 +1091,12 @@ public class Fugue<V> private constructor(
         val result = mutableListOf<FugueId>()
         traverseSubtreeRecursiveOracle(headNode, result, emitSelf = false)
         return result
-            .filter { id -> id !in tombstones }
+            .filter(::isVisible)
             .map { id -> insertsById.getValue(id).value }
     }
 
     private fun buildTreeRecursiveOracle(): Map<FugueId, FugueNode> {
-        val present = insertsById.keys
-        val positions = compactPositions
-
-        val nodes = mutableMapOf<FugueId, FugueNode>()
-        val headNode = FugueNode(id = FugueId.HEAD, parent = null, side = FugueSide.Right, rightOrigin = null)
-        nodes[FugueId.HEAD] = headNode
-
-        val sortedInserts = insertsById.values.sortedWith(treeOrder)
-        for (insert in sortedInserts) {
-            val effectiveParentId = if (insert.parent == FugueId.HEAD || insert.parent in present) {
-                insert.parent
-            } else {
-                nearestPresentAncestor(insert.parent, FugueId.HEAD, present, positions)
-            }
-            val parentNode = nodes[effectiveParentId]
-                ?: error("Fugue tree oracle: parent $effectiveParentId not found for ${insert.id}.")
-            val rightOriginNode = insert.rightOrigin?.let { ro ->
-                val effectiveRo = if (ro == FugueId.HEAD || ro in present) ro else nearestPresentAncestor(ro, FugueId.HEAD, present, positions)
-                nodes[effectiveRo]
-            }
-            val node = FugueNode(id = insert.id, parent = parentNode, side = insert.side, rightOrigin = rightOriginNode)
-            nodes[insert.id] = node
-            when (insert.side) {
-                FugueSide.Left -> parentNode.leftChildren.add(node)
-                FugueSide.Right -> parentNode.rightChildren.add(node)
-            }
-        }
-
+        val nodes = placeNodes()
         sortChildrenRecursiveOracle(nodes.getValue(FugueId.HEAD))
         return nodes
     }
@@ -1165,12 +1119,8 @@ public class Fugue<V> private constructor(
     }
 
     public companion object {
-        /** The order [buildTree] adds inserts in: ascending by id. */
-        private val treeOrder: Comparator<FugueOp.Insert<*>> = compareBy { it.id }
-
         /** Orders two inserts of one id by where they put the element; the higher one places it (#4743). */
-        private val placementOrder: Comparator<FugueOp.Insert<*>> =
-            compareBy<FugueOp.Insert<*>> { it.parent }.thenBy { it.side }.thenBy { it.rightOrigin }
+        private val placementOrder: Comparator<FugueOp.Insert<*>> = compareBy { it.place() }
 
         /** The empty sequence with no ops. */
         public fun <V> empty(): Fugue<V> = Fugue(
@@ -1182,10 +1132,15 @@ public class Fugue<V> private constructor(
 
         /**
          * Package-internal factory for deserialization via [FugueSerializer].
-         * Derived state is computed lazily from [ops] on first access.
+         * Derived state is computed lazily from [ops] on first access. Its [FugueOp.Compact]s are joined into one,
+         * and win over the ops they name.
          */
-        internal fun <V> fromOps(ops: Set<FugueOp<V>>, lamport: Long): Fugue<V> =
-            Fugue(ops, lamport, cache = null)
+        internal fun <V> fromOps(ops: Set<FugueOp<V>>, lamport: Long): Fugue<V> {
+            val compaction = compactionOf(ops)
+            val compacted = if (compaction == null) ops.filterTo(mutableSetOf()) { it !is FugueOp.Compact }
+                else engine<V>().compacted(ops, compaction.positions.keys, compaction)
+            return Fugue(compacted, lamport, cache = null)
+        }
 
         /**
          * Returns a [KSerializer] for [Fugue]`<V>` that correctly threads
@@ -1241,22 +1196,17 @@ public class Fugue<V> private constructor(
             dotOf = { it.dot },
         )
 
-        /**
-         * Strip Insert and Remove ops for all [gcIds] from [ops], merging the
-         * [compactOp] in. The Compact op itself is retained.
-         */
-        internal fun <V> purgeAndRecord(
-            ops: Set<FugueOp<V>>,
-            gcIds: Set<FugueId>,
-            compactOp: FugueOp.Compact,
-        ): Set<FugueOp<V>> = engine<V>().purgeAndRecord(ops, gcIds, compactOp)
+        /** All the [FugueOp.Compact]s in [ops] as one, or `null` when they hold no places. */
+        private fun compactionOf(ops: Set<FugueOp<*>>): FugueOp.Compact? =
+            ops.filterIsInstance<FugueOp.Compact>().fold(null as FugueOp.Compact?) { all, next -> all.join(next) }
 
-        /**
-         * Remove all [FugueOp.Insert] and [FugueOp.Remove] ops whose id is in [gcIds].
-         * [FugueOp.Compact] ops are left intact.
-         */
-        internal fun <V> purge(ops: Set<FugueOp<V>>, gcIds: Set<FugueId>): Set<FugueOp<V>> =
-            engine<V>().purge(ops, gcIds)
+        /** The places of both, or `null` when there are none. The same instance when the other adds nothing. */
+        private fun FugueOp.Compact?.join(other: FugueOp.Compact?): FugueOp.Compact? {
+            if (other == null || other.positions.isEmpty()) return this
+            if (this == null) return other
+            val joined = positions.joinPlaces(other.positions)
+            return if (joined === positions) this else if (joined === other.positions) other else FugueOp.Compact(joined)
+        }
     }
 }
 
@@ -1268,8 +1218,8 @@ internal data class FugueCache<V>(
     val insertsById: Map<FugueId, FugueOp.Insert<V>>,
     val removed: Set<FugueId>,
     val contested: Set<FugueId>,
-    val compactedIds: Set<FugueId>,
-    val compactPositions: Map<FugueId, FugueId>,
+    /** The log's one [FugueOp.Compact], or `null` when nothing has been compacted. */
+    val compaction: FugueOp.Compact?,
     val maxSeqByReplica: Map<ReplicaId, Long>,
 ) {
     companion object {
@@ -1277,8 +1227,7 @@ internal data class FugueCache<V>(
             insertsById = emptyMap(),
             removed = emptySet(),
             contested = emptySet(),
-            compactedIds = emptySet(),
-            compactPositions = emptyMap(),
+            compaction = null,
             maxSeqByReplica = emptyMap(),
         )
     }
