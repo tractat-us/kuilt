@@ -2,8 +2,10 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withTimeout
@@ -441,6 +443,20 @@ class CaretakerTest {
         assertEquals(listOf(o), g.won)
     }
 
+    /** The wait is 320 ms by then. In an app it is ten seconds and more. */
+    @Test
+    fun aNodeThatIsClosedDoesNotWaitAnyMore() = raftRunTest {
+        val g = group(listOf(n1, o), logs = mapOf(o to withX), onlyOWinsFirst = 1)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.sim.awaitTrue("the wait has grown") { g.turns.size == 7 }
+        val running = g.scopes.getValue(o).coroutineContext.job.children.toList()
+        g.sim.nodes.getValue(o).close()
+        delay(1)
+
+        // What stays is what listens to the transport and to the app's snapshots. It lives as long as the node's scope.
+        assertEquals(1, running.count { it.isActive }, "of ${running.size}")
+    }
+
     /** `n2` goes away while a snapshot is on its way to it. Nobody waits for that. */
     @Test
     fun aSnapshotToAVoterThatIsGoneMakesNobodyWaitLonger() = raftRunTest {
@@ -866,7 +882,7 @@ class CaretakerTest {
 
     // ── The rig ───────────────────────────────────────────────────────────────
 
-    private class Group(val sim: RaftSimulation, private val test: TestScope, val updated: MutableSet<NodeId>) {
+    private class Group(val sim: RaftSimulation, private val test: TestScope, val updated: MutableSet<NodeId>, val scopes: Map<NodeId, CoroutineScope>) {
         /** Who won an election, in order. */
         val won = mutableListOf<NodeId>()
 
@@ -936,10 +952,12 @@ class CaretakerTest {
         val config = timers.copy(random = kotlin.random.Random(RAFT_TEST_SEED + seed))
         fun knows(id: NodeId) = if (id in updated) 1 else 0
         lateinit var group: Group
+        val scopes = mutableMapOf<NodeId, CoroutineScope>()
         val sim = RaftSimulation(ids, this, backgroundScope, budget, knows = ::knows) { id, transport, storage, scope ->
+            scopes[id] = scope
             RaftEngine(voters, transport, storage, config, scope, onMetric = { if (it is RaftMetric.ElectionWon) group.won += id }, knows = knows(id))
         }
-        group = Group(sim, this, updated)
+        group = Group(sim, this, updated, scopes)
         group.onlyOWinsFirst = onlyOWinsFirst
         sim.network.loses = group::loses
         ids.forEach { sim.crash(it) }
