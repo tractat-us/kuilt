@@ -18,7 +18,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * Unit tests for [meshSeam] edge cases not covered by [us.tractat.kuilt.conformance.MeshConformanceSuite].
+ * Unit tests for [peerMesh] edge cases not covered by [us.tractat.kuilt.conformance.MeshConformanceSuite].
  */
 class MeshSeamTest {
 
@@ -200,7 +200,7 @@ class MeshSeamTest {
      * A [Connection] that delegates to a real [Connection] for its first two [send] calls (the greeting),
      * then throws [RuntimeException] on every subsequent [send].
      *
-     * Lets the [meshSeam] handshake succeed while simulating a link failure during broadcast.
+     * Lets the [peerMesh] handshake succeed while simulating a link failure during broadcast.
      */
     private class ThrowsOnSendAfterFirstConnection(private val delegate: Connection) : Connection {
         override val traits: LinkTraits get() = delegate.traits

@@ -12,8 +12,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withContext
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
-import kotlin.time.Duration
 
 /** As the other one, for a peer that has counted nothing yet. */
 internal suspend fun TestScope.testMesh(
@@ -22,11 +23,11 @@ internal suspend fun TestScope.testMesh(
     endsWithItsLastPeer: Boolean = false,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     connections: List<Connection> = emptyList(),
-    onDisplacement: (MeshDisplacement) -> Unit = {},
-    maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
-    stallBound: Duration = DEFAULT_MESH_STALL_BOUND,
+    onEvent: (MeshEvent) -> Unit = {},
+    limits: MeshLimits = MeshLimits(),
     admission: LinkAdmission = LinkAdmission.AcceptAll,
-): Mesh = testMesh(PeerId(id), random, endsWithItsLastPeer, policy, connections, onDisplacement, maxQueuedBytes, stallBound, admission)
+    context: CoroutineContext = EmptyCoroutineContext,
+): Mesh = testMesh(PeerId(id), random, endsWithItsLastPeer, policy, connections, onEvent, limits, admission, context)
 
 /**
  * A mesh of [connections] whose links read the test's virtual time as well. With [hubMesh] or [peerMesh] they read the machine's clock
@@ -35,6 +36,7 @@ internal suspend fun TestScope.testMesh(
  * It is closed when the test is over. A seam that a failing test leaves open could keep the test's clock running for ever.
  *
  * @param endsWithItsLastPeer `true` for a [peerMesh], `false` for a [hubMesh].
+ * @param context what the mesh's own coroutines have beside the test's dispatcher.
  */
 internal suspend fun TestScope.testMesh(
     selfId: PeerId,
@@ -42,14 +44,13 @@ internal suspend fun TestScope.testMesh(
     endsWithItsLastPeer: Boolean = false,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     connections: List<Connection> = emptyList(),
-    onDisplacement: (MeshDisplacement) -> Unit = {},
-    maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
-    stallBound: Duration = DEFAULT_MESH_STALL_BOUND,
+    onEvent: (MeshEvent) -> Unit = {},
+    limits: MeshLimits = MeshLimits(),
     admission: LinkAdmission = LinkAdmission.AcceptAll,
+    context: CoroutineContext = EmptyCoroutineContext,
 ): Mesh = buildMesh(
-    selfId, connections, StandardTestDispatcher(testScheduler), random, policy, admission,
-    latchTornWhenDrained = endsWithItsLastPeer, DEFAULT_MESH_DRAIN_BOUND, DEFAULT_MESH_ORDERING_HOLD_CAPACITY, onDisplacement,
-    stallBound, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource, maxQueuedBytes,
+    selfId, connections, StandardTestDispatcher(testScheduler) + context, random, policy, admission,
+    latchTornWhenDrained = endsWithItsLastPeer, limits, onEvent, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
 ).also { mesh ->
     // Undispatched, so that it is there however early the test ends.
     backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {

@@ -166,7 +166,7 @@ class MeshLinkGreetingTest {
         cases.forEach { (how, theirBound) ->
             val far = listOf(a, c).map { id ->
                 val (mine, theirs) = watchedPair()
-                val mesh = async { hubMesh(id, listOf(theirs), dispatcher(), stallBound = theirBound).also { it.broadcast(frame(id.value.first().code)) } }
+                val mesh = async { hubMesh(id, listOf(theirs), dispatcher(), limits = MeshLimits(stallBound = theirBound)).also { it.broadcast(frame(id.value.first().code)) } }
                 mine to mesh
             }
             val startedAt = currentTime

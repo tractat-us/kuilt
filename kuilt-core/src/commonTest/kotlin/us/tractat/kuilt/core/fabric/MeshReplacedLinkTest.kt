@@ -174,6 +174,14 @@ class MeshReplacedLinkTest {
         )
     }
 
+    @Test
+    fun aDeadLinkHasTheTimeThatTheLimitsSay(): TestResult = test {
+        val rig = rig(sentBefore = 3, inDoubt = true, limits = MeshLimits(drainBound = 5.seconds))
+        advanceTimeBy(60.seconds)
+        runCurrent()
+        assertEquals(listOf(MeshDisplacement.Outcome.LinkLoss to 5_000L), rig.ended)
+    }
+
     /** The far end doubted a healthy link. */
     @Test
     fun aSlowLinkThatShowsAReportInTimeIsKept(): TestResult = test {
@@ -258,7 +266,7 @@ class MeshReplacedLinkTest {
     @Test
     fun aFirstLinkThatIsReplacedByOneThatCrossesItIsNotInDoubt(): TestResult = test {
         val ended = mutableListOf<Pair<MeshDisplacement.Outcome, Long>>()
-        val hub = testMesh("hub", onDisplacement = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime })
+        val hub = testMesh("hub", onEvent = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime })
         val (mine, theirs) = connectionPair()
         val (hello, open) = meshGreeting(PeerId("a"), meshNonce(0), LinkStanding.NEW)
         backgroundScope.launch { hub.addLink(mine) }
@@ -438,10 +446,10 @@ class MeshReplacedLinkTest {
         }
     }
 
-    private suspend fun TestScope.rig(sentBefore: Int = 0, inDoubt: Boolean = false, newNonce: Int = 0, endsWithItsLastPeer: Boolean = false): Rig {
+    private suspend fun TestScope.rig(sentBefore: Int = 0, inDoubt: Boolean = false, newNonce: Int = 0, endsWithItsLastPeer: Boolean = false, limits: MeshLimits = MeshLimits()): Rig {
         val ended = mutableListOf<Pair<MeshDisplacement.Outcome, Long>>()
         var from = 0L
-        val hub = testMesh("hub", endsWithItsLastPeer = endsWithItsLastPeer, onDisplacement = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime - from })
+        val hub = testMesh("hub", endsWithItsLastPeer = endsWithItsLastPeer, limits = limits, onEvent = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime - from })
         val old = join(hub, 0xFF, reports = sentBefore == 0)
         repeat(sentBefore) { hub.sendTo(PeerId("a"), byteArrayOf(it.toByte())) }
         val new = join(hub, newNonce, reports = true, inDoubt = inDoubt)

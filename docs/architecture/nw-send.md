@@ -323,8 +323,8 @@ arrive. In neither case is it sent again when the peer comes back.
 **What part 1 costs.** A broadcast frame can now be lost while it is queued, where a TCP or WebSocket mesh had already given it to the
 transport. `broadcast` never reported a lost frame, so no exception goes away. A server may hold up to 4 MiB for each client: for 10 s if it has
 stopped, and for as long as it is slow if it is slow. Once a slow peer's queue is full, it sets the pace of every
-broadcast, as it does today. The size is a setting of `peerMesh` and `hubMesh`. `KtorMeshClientLoom`, `MuxServerLoom`, `hostedMesh`
-and `hostedOverlay` do not pass it on yet. Each frame counts for 128 bytes more than its own, which is about what it costs in memory. Without
+broadcast, as it does today. The size is `MeshLimits.maxQueuedBytes`, and `KtorMeshClientLoom`, `KtorHubLinkLoom`, `MuxServerLoom`, `hostedMesh`
+and `hostedOverlay` pass it on. `MeshEvent.FramesLost` tells the app what a peer lost, once for all that it lost at one time. Each frame counts for 128 bytes more than its own, which is about what it costs in memory. Without
 that, 4 MiB of 20-byte frames took 25 MiB of heap.
 
 **A small frame waits behind what is queued ahead of it.** On a link of 1 MB/s, 4 MiB take about 4 s. So with a full queue a heartbeat's answer or a
@@ -531,7 +531,7 @@ short says in which way, and the test checks that claim. What was measured on 20
 
 - **`MeshSeam` has a queue for each peer** (#4572, step 2 of the order above). Before, it sent to every link at once and `broadcast` waited for the
   slowest (#4402). A stalled peer now delays the others only once its queue is full, and by one limit at most. The limit is
-  `stallBound` on `peerMesh` and `hubMesh`, 10 s. It runs from the last sign that the far end still reads, so a peer that reads slowly but
+  `MeshLimits.stallBound`, 10 s. It runs from the last sign that the far end still reads, so a peer that reads slowly but
   steadily stays (#4546, [`link-stall.md`](link-stall.md)). A `sendTo`
   whose link is dropped or fails throws `PeerNotConnected` (#4519). A queue was rejected for it then, since `broadcast` would
   mean "queued" and need a real `flush`, a back-off and a rule for replaced links. Step 5 above overturned that: nw needs all three, and moves

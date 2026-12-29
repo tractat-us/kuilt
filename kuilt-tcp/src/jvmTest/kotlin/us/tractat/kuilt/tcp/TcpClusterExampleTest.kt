@@ -21,8 +21,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Stands up a small TCP **cluster** over real loopback sockets: a hub peer A builds a
- * [meshSeam] to peer B, then a late joiner C dials in and is admitted with [Mesh.addLink].
- * Each spoke (B, C) is itself a single-link [meshSeam] to A, so all three speak the same
+ * [peerMesh] to peer B, then a late joiner C dials in and is admitted with [Mesh.addLink].
+ * Each spoke (B, C) is itself a single-link [peerMesh] to A, so all three speak the same
  * greeting on the wire. This proves the cluster path end-to-end — the mesh
  * handshake, dynamic join, broadcast, and per-sender attribution — over real TCP, not just
  * the 2-peer `greeted` path that [TcpConformanceTest] and [TcpRoundTripTest] exercise.

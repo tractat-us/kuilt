@@ -303,8 +303,7 @@ class MeshAddedLinkTest {
                 buildMesh(
                     me, emptyList(), StandardTestDispatcher(testScheduler), Always(ByteArray(16) { MIDDLE }),
                     DeliveryPolicy.Reliable, { _, _ -> if (held) letGo.await(); true },
-                    latchTornWhenDrained = false, DEFAULT_MESH_DRAIN_BOUND, DEFAULT_MESH_ORDERING_HOLD_CAPACITY, onDisplacement = {},
-                    DEFAULT_MESH_STALL_BOUND, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
+                    latchTornWhenDrained = false, MeshLimits(), onEvent = {}, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
                 )
             }
             runCurrent()

@@ -358,12 +358,12 @@ class MeshDisplacementDrainTest {
             emptyList(),
             StandardTestDispatcher(testScheduler),
             Random(0),
-            drainBound = drainBound,
-            orderingHoldCapacity = orderingHoldCapacity,
-            onDisplacement = { event ->
+            limits = MeshLimits(drainBound = drainBound, orderingHoldCapacity = orderingHoldCapacity),
+            onEvent = { event ->
                 when (event) {
                     is MeshDisplacement.Drained -> drained += event
                     is MeshDisplacement.OrderingHoldOverflowed -> overflows += event
+                    else -> Unit
                 }
             },
         )

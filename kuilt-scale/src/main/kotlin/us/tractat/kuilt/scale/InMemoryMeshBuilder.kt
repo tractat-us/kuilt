@@ -36,7 +36,7 @@ public class InMemoryMesh(public val seams: List<MeteredSeam>) {
  * Build an in-memory mesh of [n] peers wired according to [topology], wrapping each
  * resulting [Seam] in a [MeteredSeam] for message-count instrumentation.
  *
- * All [meshSeam] handshakes run concurrently (required — serial would deadlock since
+ * All [peerMesh] handshakes run concurrently (required — serial would deadlock since
  * each side suspends waiting for the peer's preamble). The function suspends until
  * every handshake in [topology]'s edge set completes.
  *
@@ -54,7 +54,7 @@ public suspend fun buildInMemoryMesh(
     val dispatcher = currentCoroutineContext()[ContinuationInterceptor]
         ?: error("no dispatcher in test context")
 
-    // Map each peer index to its list of connections for meshSeam.
+    // Map each peer index to its list of connections for peerMesh.
     val connsByPeer: Array<MutableList<Connection>> =
         Array(n) { mutableListOf() }
 
@@ -64,7 +64,7 @@ public suspend fun buildInMemoryMesh(
         connsByPeer[j].add(connJ)
     }
 
-    // Launch all meshSeam calls concurrently — Hello preambles must interleave.
+    // Launch all peerMesh calls concurrently — Hello preambles must interleave.
     val rawSeams: List<Seam> = (0 until n).map { i ->
         async {
             hubMesh(

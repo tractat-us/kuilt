@@ -22,7 +22,8 @@ public data class HeartbeatConfig(
      *
      * A frame of any kind counts. So do the bytes of one that is still on its way, over a seam that can tell
      * ([us.tractat.kuilt.core.Seam.arrivedFrom]), so that a large frame on a slow link does not cost a healthy peer its place (#3620).
-     * Two limits go with that. The times below are for the default settings.
+     * Two limits go with that. The times below are for the default settings. The 10 s is [us.tractat.kuilt.core.fabric.MeshLimits.stallBound],
+     * and an app that gives its mesh another one moves the times of a peer that is gone by as much.
      *
      * - **A peer whose app has hung.** What it had queued goes on arriving, and so does what other channels of the same link send. That
      *   counts for at most 10 minutes and 32 MiB after its last whole frame. After the first 2 minutes it has to come at 3 KiB/s on

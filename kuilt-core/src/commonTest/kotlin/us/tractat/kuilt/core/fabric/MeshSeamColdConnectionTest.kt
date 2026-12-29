@@ -21,7 +21,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /**
- * [meshSeam] (and [Mesh.addLink]) must work over a *cold, single-collection* [Connection] — the
+ * [peerMesh] (and [Mesh.addLink]) must work over a *cold, single-collection* [Connection] — the
  * shape a stream fabric's `framed()` produces — without a hot-reader pump. The mesh exchanges
  * a greeting AND launches a per-link `readLoop`; that is two
  * collections of the same conn, so over a cold conn it hangs unless the mesh wraps each link
@@ -34,7 +34,7 @@ import kotlin.test.assertEquals
 class MeshSeamColdConnectionTest {
 
     @Test
-    fun meshSeamWorksOverColdSingleCollectionConnection() = runTest {
+    fun meshWorksOverColdSingleCollectionConnection() = runTest {
         val dispatcher = currentCoroutineContext()[ContinuationInterceptor]!!
         val remote = PeerId("B")
         val conn = ColdConnection(remoteId = remote, payload = byteArrayOf(7))

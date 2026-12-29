@@ -475,10 +475,7 @@ internal class LinkSeam(
 internal const val APP_SLICES = 10
 
 /** Why a seam ends with its link. */
-private fun LinkLoss.asCloseReason(): CloseReason = when (this) {
-    is LinkLoss.Transport -> CloseReason.Error(cause)
-    LinkLoss.Stalled, LinkLoss.PathOut, is LinkLoss.BrokenRules, is LinkLoss.SendFailed -> CloseReason.Error(PacedLinkException("the link is lost: $this", loss = this))
-}
+private fun LinkLoss.asCloseReason(): CloseReason = CloseReason.Error(asThrowable())
 
 /** What a seam of two has of each feature over this link. */
 private fun FormedLink.features(): LinkFeatures = LinkFeatures.of { feature ->

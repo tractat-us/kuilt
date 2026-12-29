@@ -224,7 +224,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
 
         val displacements = mutableListOf<MeshDisplacement>()
         val mesh = async {
-            hubMesh(SELF, listOf(loserEnd, winnerEnd), dispatcher, Random(0), onDisplacement = { displacements += it })
+            hubMesh(SELF, listOf(loserEnd, winnerEnd), dispatcher, Random(0), onEvent = { if (it is MeshDisplacement) displacements += it })
         }.await()
         check(loserReplied.isCompleted && winnerReplied.isCompleted) {
             "harness: a far end never saw the mesh's handshake preamble"

@@ -596,7 +596,7 @@ class FederatedGamePerRoomE2ETest {
     // ── Federation wiring helpers ────────────────────────────────────────────────
 
     /**
-     * A K_N inter-server mesh: N [meshSeam]s (one per server) over in-memory link pairs, one link
+     * A K_N inter-server mesh: N [peerMesh]s (one per server) over in-memory link pairs, one link
      * for every unordered server pair. Woven concurrently so the handshake preambles cross.
      */
     private suspend fun interServerMesh(

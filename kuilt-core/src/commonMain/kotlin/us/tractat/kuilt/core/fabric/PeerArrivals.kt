@@ -38,7 +38,7 @@ import kotlin.time.Duration
  * @param L the links, compared with `==`.
  * @param onFull called when the hold fills up, with the number of frames in it, and not again until it has been empty. Must not
  *   suspend or throw.
- * @param onRefused the app's own [us.tractat.kuilt.core.DeliveryPolicy] refused a held frame of this link.
+ * @param onRefused the app's own [us.tractat.kuilt.core.DeliveryPolicy] refused a held frame of this link, with this failure.
  * @param onEmpty every link has left. One may have joined again by the time this is called.
  */
 internal class PeerArrivals<L : Any>(
@@ -48,7 +48,7 @@ internal class PeerArrivals<L : Any>(
     private val inbox: AppInbox,
     private val scope: CoroutineScope,
     private val onFull: (held: Int) -> Unit = {},
-    private val onRefused: (link: L) -> Unit = {},
+    private val onRefused: (link: L, why: Exception) -> Unit = { _, _ -> },
     private val onEmpty: () -> Unit = {},
 ) {
     private class Place<L>(val link: L) {
@@ -197,11 +197,11 @@ internal class PeerArrivals<L : Any>(
             val (link, frame) = next
             try {
                 inbox.deliver(peer, frame)
-            } catch (_: Exception) {
+            } catch (refusal: Exception) {
                 currentCoroutineContext().ensureActive()
                 // What is behind it cannot be delivered either, and must not come after a gap.
                 lock.withLock { drop(link) }
-                onRefused(link)
+                onRefused(link, refusal)
             }
         }
     }

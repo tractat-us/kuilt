@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -78,7 +79,8 @@ import kotlin.random.Random
  *   [DeliveryPolicy.Reliable].
  * @param weft Supplies a [WebSocketDialContext] fresh on every dial: its query params join the
  *   `?peer=` one, which a `peer` key in them never overrides, and its headers go on the upgrade.
- *   Defaults to an empty context. Appended **last**, so no positional caller is re-bound.
+ *   Defaults to an empty context.
+ * @param limits how long this end waits for the hub, and how much it holds for it.
  *
  * @see KtorClientLoom the 2-peer relay client (pairs with [KtorServerLoom]/[KtorRoomHost]).
  * @see us.tractat.kuilt.core.MuxServerLoom the hub this spoke joins.
@@ -92,6 +94,7 @@ public class KtorMeshClientLoom(
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
+    private val limits: MeshLimits = MeshLimits(),
 ) : Loom {
     override fun capability(): TransportCapability =
         webSocketCapability(
@@ -131,6 +134,7 @@ public class KtorMeshClientLoom(
                     dispatcher,
                     random,
                     policy,
+                    limits,
                 )
             }
         }

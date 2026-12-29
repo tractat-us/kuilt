@@ -30,7 +30,7 @@ import us.tractat.kuilt.stream.framed
  * Builds a fully-connected TCP mesh of [n] peers on loopback sockets.
  *
  * Opens N*(N-1)/2 real TCP socket pairs (one per edge in a complete graph),
- * assembles per-node connection lists, then calls [meshSeam] on all nodes
+ * assembles per-node connection lists, then calls [peerMesh] on all nodes
  * concurrently so the greetings cross in parallel.
  *
  * This is Layer B of the kuilt-scale harness: real-IO, real wall-clock,

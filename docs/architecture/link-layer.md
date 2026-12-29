@@ -196,7 +196,7 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
 channel had to open, 30 s by default, and a weave that fails closes its peer connection. `WebRTCConformanceTest` and the two
 beside it run the suite with `PACED` at both ends and at one. `BrowserDataChannelTest` meets over two real peer connections.
 
-**A mesh runs over the greeting and the features too.** `meshSeam`, `peerMesh` and `hubMesh` take this peer's id and nothing
+**A mesh runs over the greeting and the features too.** `peerMesh` and `hubMesh` take this peer's id and nothing
 from an earlier session. A mesh is made with no links, and takes one given at the start just as it takes one given later. Until a new link is open at both ends, nothing about the old one changes.
 
 - **Of two links to one peer the greater `LinkRank` stays:** the one with the higher number, and then the smaller nonce.

@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.Mesh
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
 import kotlin.coroutines.ContinuationInterceptor
@@ -155,6 +156,8 @@ import kotlin.time.Duration.Companion.seconds
  *   so it can never wedge the accept loop. Each accepted connection is admitted concurrently in its
  *   own child coroutine (all shared state is lock-guarded), so a slow handshake never starves later
  *   connections either.
+ * @param limits how long this server waits for a client, and how much it holds. **It may hold [MeshLimits.maxQueuedBytes] for each
+ *   client,** so a server with many of them may want less than the default 4 MiB.
  */
 public class MuxServerLoom(
     private val source: ConnectionSource,
@@ -166,6 +169,7 @@ public class MuxServerLoom(
     },
     private val random: Random = Random.Default,
     private val handshakeTimeout: Duration = 10.seconds,
+    private val limits: MeshLimits = MeshLimits(),
 ) : Loom, ScopedCloseable(scope) {
 
     private val lock = reentrantLock()
@@ -388,6 +392,7 @@ public class MuxServerLoom(
                 connections = emptyList(),
                 dispatcher = dispatcher,
                 random = random,
+                limits = limits,
             )
             rawSeam = seam
             // A mesh with this one link takes it, unless it leads back to this server or the loom has closed.

@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Mesh
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.OneSidedLink
@@ -96,10 +97,10 @@ private class MeshPair(
         private set
 
     suspend fun start() {
-        asleepMesh = hubMesh(PeerId("asleep"), emptyList(), dispatcher, asleepNonces, drainBound = drainBound)
+        asleepMesh = hubMesh(PeerId("asleep"), emptyList(), dispatcher, asleepNonces, limits = MeshLimits(drainBound = drainBound))
         asleep = over(asleepMesh)
         if (comesBack == MeshReturn.ON_THE_SAME_SEAM) {
-            awakeMesh = hubMesh(AWAKE, emptyList(), dispatcher, nonces, drainBound = drainBound)
+            awakeMesh = hubMesh(AWAKE, emptyList(), dispatcher, nonces, limits = MeshLimits(drainBound = drainBound))
             awake = over(awakeMesh)
         }
     }
@@ -147,7 +148,7 @@ private class MeshPair(
         when (comesBack) {
             MeshReturn.ON_THE_SAME_SEAM -> awakeMesh.addLink(near)
             MeshReturn.ON_A_NEW_SEAM -> {
-                awakeMesh = peerMesh(AWAKE, listOf(near), dispatcher, nonces, drainBound = drainBound)
+                awakeMesh = peerMesh(AWAKE, listOf(near), dispatcher, nonces, limits = MeshLimits(drainBound = drainBound))
                 awake = over(awakeMesh)
             }
         }
