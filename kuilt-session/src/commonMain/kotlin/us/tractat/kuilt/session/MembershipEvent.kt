@@ -136,8 +136,13 @@ public sealed interface MembershipEvent {
      * when the host had let it go and admitted this room afresh — a new membership, though the room
      * stays in session. Otherwise the window ends in [HostLost] (#3615). Where the host merely went
      * quiet and the link heals with no tear, no Hello is said and [Recovered] ends the window.
-     * [expiresAt] is the wall-clock instant at which the window closes. On a joiner it can move while a large frame
-     * holds up the host's answer. The event then comes again, every few seconds, with the later time.
+     * [expiresAt] is the wall-clock instant at which the window closes.
+     *
+     * **A second one for a member whose window is still open is a new time, not a new outage.** Show the new [expiresAt], and no second
+     * message. A new outage begins with [Partitioned]. It comes on both sides in the same way, whenever the deadline moves. On the host that is
+     * when it notices the loss again, or when its [JoinerReconnectController][us.tractat.kuilt.session.partition.JoinerReconnectController]
+     * gives another deadline than the one announced. On a joiner it is about every 5 s for as long
+     * as a large frame holds up the host's answer (#3620).
      */
     public data class WindowOpened(val peerId: PeerId, val expiresAt: Instant) : MembershipEvent
 
