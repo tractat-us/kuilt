@@ -371,8 +371,8 @@ that too (`peerDoubtStormOne`).
 link the 2 s of a link that is probably dead. If our app reads nothing for that long, up to one window of what the far end sent is lost, as [above](#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh).
 Our own side keeps its 10 s. If both ends dial at once, each with a drop counted, both have the 2 s.
 
-**The PR of step 4 builds the rule,** with a conformance case beside `aLinkThatOneEndKnowsIsDead`, for a link that neither end knows is dead. Step 5
-makes `NwLoom` keep to it.
+**Built in the mesh:** a dial names the peer with `Mesh.addLink(conn, redialOf = peer)`. `MeshConformanceSuite` has `aLinkThatNeitherEndKnowsIsDead`
+beside `aLinkThatOneEndKnowsIsDead`. Step 5 makes `NwLoom` keep to the rule.
 
 **What goes, and why it is safe:**
 
@@ -432,7 +432,8 @@ stays without a back-off, as now.
    that the others go on hearing while one peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
 4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests. An end that dials a peer it still lists counts
-   a drop first, and `MeshConformanceSuite` gets the case of a link that neither end knows is dead. **Built so far:** the back-off from the second stall, in every mesh.
+   a drop first, and `MeshConformanceSuite` gets the case of a link that neither end knows is dead. **Built so far:** both of those, the
+   back-off from the second stall, and what `addLink` answers.
 5. `:kuilt-nw` moves, and the old classes go in the same PR. Each test of `NwSeam` moves, or the PR says what covers it now.
 6. Two iPhones and a Mac run `spike/stalled-reader.sh` again, before the release. It measures how long a woken phone takes, and how fast one large
    transfer is.

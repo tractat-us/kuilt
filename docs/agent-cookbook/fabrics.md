@@ -934,6 +934,11 @@ internal class HubDialer(private val dial: suspend () -> Connection, private val
 An app that has just started again has no count, and is back at its second dial at the latest. One that makes a new memory for
 each dial may be kept out until the hub next writes to the dead link and hears nothing for 10 seconds.
 
+**Neither end may have noticed.** Your app comes back to the front, or the network changes, and `peers` still has everybody. Dial with
+`mesh.addLink(connection, redialOf = peer)`, once for each such reason. Then the new link wins at both ends, and the peer never leaves
+`peers`. Never dial like that each time discovery sights the peer, since every such dial replaces the link. `addLink` answers what
+became of yours (`AddedLink`): in use, a duplicate, or turned away and for how long.
+
 This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
 of its own, and writes to the link it last heard the peer on. So a new link takes over with its first frame.
 

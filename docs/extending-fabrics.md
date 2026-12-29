@@ -776,6 +776,22 @@ rest. A late joiner that dials in after construction is admitted with
 (`kuilt-core/.../MeshSeam.kt`), which runs the same greeting and
 dedup, then launches the new link's read loop.
 
+`addLink` answers with an `AddedLink`, which tells whoever dials what to do next. A link that fails to open is an exception instead.
+
+| Answer | What became of the link | What to do |
+|---|---|---|
+| `Live` | It is in use. | Nothing. |
+| `Duplicate` | Another link to that peer is in use. | Nothing. Do not dial again. |
+| `Itself` | It led back to this mesh. | Leave that address out. |
+| `Stale` | The peer was let go while this link was still opening. | Dial again now. |
+| `Refused` | The peer stalled twice and is kept out for `wait`. | Dial once `Mesh.refused` no longer has it. |
+| `SeamOver` | The mesh ended meanwhile. | Stop. |
+
+**If you dial a peer that the mesh still lists, say so:** `addLink(connection, redialOf = peer)`. A phone comes back to the front, say,
+and doubts the link it has. Without `redialOf` a random draw chooses between the two links, and can choose the dead one. With it the
+new one wins at both ends. Do it once for each reason to doubt, and never each time that discovery sights the peer. Each such dial
+replaces the link, a healthy one too.
+
 **A deduplicated loser is drained, not dropped — at construction and via `addLink`
 alike — so your `Connection.close` owes the mesh nothing.** Whichever link loses the
 tiebreak stays open and keeps being read
@@ -827,6 +843,7 @@ close the socket under the stream instead, so that a write stuck on another thre
 The peer may dial again at once, since a phone that froze is healthy when it wakes. One that stops reading again within two
 minutes is refused for 10 seconds, and each further time doubles that, up to two minutes. A peer that came back and kept up for 10 seconds
 starts again from the beginning: it read on, or was sent nothing. Whoever dials for a mesh should leave out the peers in `Mesh.refused`.
+A dial that is made all the same is answered with `AddedLink.Refused`.
 
 **Say when your path is out, if you can** (`LinkTraits.path`). While it is, the mesh does not blame the peer. Without that, an outage of 10 seconds
 with data on its way counts as a peer that stopped reading, at both ends.
