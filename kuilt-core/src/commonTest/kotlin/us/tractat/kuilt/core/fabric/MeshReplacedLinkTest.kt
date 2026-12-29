@@ -283,25 +283,29 @@ class MeshReplacedLinkTest {
     // ── two links that open at one moment ──
 
     /**
-     * The far end had the losing link first, and wrote 0 and 1 there. The winner's bytes get here before them. Nobody can know by then that
-     * the other link has frames, so 2 is with the app already. It is the one case in which frames change places, and `peerMesh` says so.
+     * The far end had the losing link first, and wrote 0 and 1 there. The winner's bytes get here before them. This end's `Open` is out on the
+     * other link, so the far end may have written there, and 2 waits to see.
      */
     @Test
-    fun framesOfAFirstLinkThatLosesComeLateIfTheWinnerIsHereFirst(): TestResult = test {
+    fun framesOfTwoFirstLinksStayInOrderIfTheWinnerIsHereFirst(): TestResult = test {
         val hub = testMesh("hub", Always(meshNonce(0x60)))
         val got = got(hub)
         val (loser, winner) = greeting(hub, LinkStanding.NEW, 0x50, 0)
         winner.open(2)
+        val before = got.toList()
         loser.open(0, 1)
         winner.link.send(meshData(byteArrayOf(3)))
         loser.link.send(meshGoodbye())
         runCurrent()
-        assertEquals(listOf(2, 0, 1, 3), got)
+        assertAll(
+            { assertEquals(emptyList(), before) },
+            { assertEquals(listOf(0, 1, 2, 3), got) },
+        )
     }
 
     /** The same over an old link that is healthy: both ends doubt it at one moment, and dial. */
     @Test
-    fun framesOfARedialThatLosesComeLateIfTheWinnerIsHereFirst(): TestResult = test {
+    fun framesOfTwoRedialsStayInOrderIfTheWinnerIsHereFirst(): TestResult = test {
         val hub = testMesh("hub", Always(meshNonce(0x60)))
         val got = got(hub)
         val (old) = greeting(hub, LinkStanding.NEW, 0x50)
@@ -310,7 +314,9 @@ class MeshReplacedLinkTest {
         old.link.send(meshGoodbye())
         winner.open(3)
         loser.open(1, 2)
-        assertEquals(listOf(0, 3, 1, 2), got)
+        loser.link.send(meshGoodbye())
+        runCurrent()
+        assertEquals(listOf(0, 1, 2, 3), got)
     }
 
     /** Three links are open. The one that opened last lost to the newest, and is newer than the oldest. So its frames wait for the oldest's. */
@@ -331,29 +337,6 @@ class MeshReplacedLinkTest {
         runCurrent()
         assertEquals(listOf(0, 1, 2, 3), got)
     }
-
-    /** The far end of a link on which the hub waits for [open]. */
-    private class Greeting(private val scope: TestScope, val link: Connection, private val open: ByteArray) {
-        /** Lets the link open, with [frames] right behind. */
-        suspend fun open(vararg frames: Int) {
-            link.send(open)
-            frames.forEach { link.send(meshData(byteArrayOf(it.toByte()))) }
-            scope.runCurrent()
-        }
-    }
-
-    /** A link for each of [nonces], and all of them wait at once. */
-    private suspend fun TestScope.greeting(hub: Mesh, standing: LinkStanding, vararg nonces: Int): List<Greeting> = nonces.map { nonce ->
-        val (mine, theirs) = connectionPair()
-        val (hello, open) = meshGreeting(PeerId("a"), meshNonce(nonce.toByte()), standing)
-        backgroundScope.launch { hub.addLink(mine) }
-        theirs.send(hello)
-        runCurrent()
-        Greeting(this, theirs, open)
-    }
-
-    private fun TestScope.got(hub: Mesh): List<Int> =
-        mutableListOf<Int>().also { got -> backgroundScope.launch { hub.incoming.collect { got += it.toByteArray().single().toInt() } } }
 
     /**
      * **What the rule can cost.** The far end doubts its old link to us and dials again. That link is healthy and full, and its app takes

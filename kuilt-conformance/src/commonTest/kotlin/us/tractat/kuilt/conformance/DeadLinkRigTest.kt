@@ -128,26 +128,22 @@ class DeadLinkRigTest {
     fun aFabricThatRepeatsAFrameWhileItsFirstLinksCrossIsRefused(): TestResult =
         refused("heard", DeadLink.LetsThePeerBack(rig { SaysItTwice(it) })) { runTwoFirstLinksThatCross() }
 
-    /** The one exception. The far end wrote 0 and 1 on the link that lost, and that link opened here after the winner had brought 2. */
+    /** The far end wrote 0 and 1 on the link that lost, and that link opened here after the winner had brought 2. */
     @Test
-    fun theFirstFramesMayComeLateAsOneRun(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        harness(DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) })).runTwoFirstLinksThatCross()
-    }
+    fun aMeshThatGivesTheWinnersFramesFirstIsRefused(): TestResult =
+        refused("not the frames that were sent, in that order", DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) })) {
+            runTwoFirstLinksThatCross()
+        }
 
-    @Test
-    fun aMeshThatMixesTheFramesOfTwoFirstLinksIsRefused(): TestResult =
-        refused("in order but for one run", DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 3, 1)) })) { runTwoFirstLinksThatCross() }
-
-    @Test
-    fun aMeshWhoseTwoEndsBothHearFirstFramesLateIsRefused(): TestResult = refused(
-        "both ends heard a run late",
-        DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1), atAwake = listOf(1, 0)) }),
-    ) { runTwoFirstLinksThatCross() }
-
-    /** Only when both ends dial can two new links cross. With one dial, no frame may come late. */
     @Test
     fun aFabricWhoseRedialPutsFramesOutOfOrderIsRefused(): TestResult = refused(
         "one end dials: asleep heard",
+        DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) }),
+    ) { runAHealthyLinkThatIsDialledAgain() }
+
+    @Test
+    fun aFabricWhoseTwoRedialsPutFramesOutOfOrderIsRefused(): TestResult = refused(
+        "both ends dial: asleep heard",
         DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) }),
     ) { runAHealthyLinkThatIsDialledAgain() }
 
@@ -222,8 +218,7 @@ class DeadLinkRigTest {
     }
 
     /** Each end's app gets the first frames in another order than they came. */
-    private class HearsInOrder(base: DeadLinkPair, atAsleep: List<Int>, atAwake: List<Int> = emptyList()) : DeadLinkPair by base {
-        override val awake: Seam = Shuffled(base.awake, atAwake)
+    private class HearsInOrder(base: DeadLinkPair, atAsleep: List<Int>) : DeadLinkPair by base {
         override val asleep: Seam = Shuffled(base.asleep, atAsleep)
 
         private class Shuffled(base: Seam, order: List<Int>) : Seam by base {

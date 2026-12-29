@@ -56,7 +56,7 @@ public abstract class MeshDisplacement internal constructor() : MeshEvent() {
     /**
      * The hold for [peer] is full: [buffered] frames of its newer link wait until the app has read what arrived on an
      * older one. **The order stays, and nothing is lost.** The peer has to wait before it can send much more, so its
-     * sends get slow. It mostly means that the app reads slowly.
+     * sends get slow. It means that the app reads slowly, or that the peer sends much while another link to it is still opening, for 2 s at most.
      *
      * It is told once, and not again until the hold has been empty. Before #4572 a full hold let its frames go early and
      * out of order.

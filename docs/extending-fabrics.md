@@ -691,8 +691,9 @@ fabric keeps the dead one, the peer stays out. `deadLink()` says what yours does
 `TcpMeshConformanceTest` is a template over real sockets.
 
 **Frames of one peer arrive in the order it sent them, with one exception.** Two peers may dial each other at one moment, so that two links open
-at once and one of them loses. What a peer wrote on the loser can then come after the first frames of the winner. It comes as one run, in its own
-order, and nothing is lost. The suite allows that and no other change of order. [`link-layer.md`](architecture/link-layer.md) says why.
+at once and one of them loses. If the loser opens more than 2 s after the winner, what a peer wrote there comes late, as one run in its own order, and
+nothing is lost. The suite allows no change of order at all, so a rig has to open its links within that time.
+[`link-layer.md`](architecture/link-layer.md) says why.
 
 ---
 

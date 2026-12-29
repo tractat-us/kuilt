@@ -210,10 +210,10 @@ from an earlier session. A mesh is made with no links, and takes one given at th
   second link has the higher number. The peer stays listed, and no frame is lost if a round trip takes well under 2 s
   (`MeshConformanceSuite.twoFirstLinksThatCross`). On a slower link the 2 s of [`nw-send.md`](nw-send.md) can cut the replaced link, healthy as it is, with
   frames still on it.
-- **Of two links that open at one moment, the loser's frames can come late.** The far end may have had the loser first, and written there. If the winner's
-  frames are here before the loser opens, this end cannot know that there are others to wait for. The loser's then come behind them, as one run in their
-  own order. That happens on first links and when both ends redial, and only to frames written before their sender had the winner. So an answer can
-  overtake them. A protocol that counts on a first frame being first has to say so itself, for example with a number (#4855).
+- **A link's frames wait for the links that are still opening as the first of them comes.** The far end may have had one of those first, and written there.
+  So the frames wait until each has opened or failed, for 2 s at most. [`nw-send.md`](nw-send.md#a-link-that-is-still-opening-may-have-been-first) has the
+  rule. After the 2 s the loser's frames come late, as one run in their own order, and an answer can overtake them. A protocol that cannot bear
+  that has to say so itself, for example with a number (#4855).
 - **A link that was opening while its peer was let go is refused, unless it outranks the link that was lost.** This end said on it that it still had
   the other. The far end can rank it below the dead link, then, and leave it. The next dial says that the other is lost. A redial outranks the dead link
   if that is found dead while it greets.

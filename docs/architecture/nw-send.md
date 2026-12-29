@@ -433,7 +433,7 @@ stays without a back-off, as now.
 
 1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. Run on 2026-12-28, before any code. No frame comes
    twice and none is lost without an excuse, at two links and at three. The order holds too, but for an `Open` that is
-   read late. The model found [one more late frame](#what-had-arrived-on-an-older-link-comes-first), and part 1 now has a rule for it.
+   read late, which [has a rule now](#a-link-that-is-still-opening-may-have-been-first). The model found [one more late frame](#what-had-arrived-on-an-older-link-comes-first), and part 1 now has a rule for it.
 2. Built: the peer's queue and the new cut in the mesh, and the order of what had arrived on older links. `aMemberThatStopsReading` also asks
    that the others go on hearing while one peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
@@ -449,7 +449,7 @@ stays without a back-off, as now.
 phones show the need. No run has been made over AWDL.
 
 **What stays as it is.** One order of events can still deliver a late frame out of place, and #4481 would end it: an `Open`
-that is read late. A frame whose last piece was on a link that broke can still go missing.
+that is read [more than 2 s late](#a-link-that-is-still-opening-may-have-been-first). A frame whose last piece was on a link that broke can still go missing.
 
 #### What had arrived on an older link comes first
 
@@ -513,6 +513,56 @@ app takes 20 frames a second.
 | empties at once under the seam's lock, and early at 256, as before | **both peers cut** | **both peers cut**, and out of order |
 | empties one at a time, and waits when full | nobody cut | **the new link cut** |
 | the same, and takes one more frame every 3 s | nobody cut | nobody cut, 277 frames held at most |
+
+#### A link that is still opening may have been first
+
+Two phones dial each other at one moment. Phone A has link 1 open first and sends "hello" there. Then it has link 2 as well, which wins, and it
+sends "3, 2, 1" there. A frame of link 1 is sent again by the radio, so phone B has link 2 open first. Its app gets "3, 2, 1" and then "hello".
+
+**The rule.** When the first frame of a link is here, it and those behind it wait for each link from that peer that is still opening. Such a link counts if
+our `Open` on it is out, since the far end writes nothing before it has read that. The wait ends when each has opened or failed, and 2 s after that
+first frame at most. If several links wait, each waits for 2 s at most, also for what an older one waits for.
+
+**The first frame fixes the set.** The far end had this link when it wrote that frame. Our `Open` on a link that begins to open later goes out after that. So
+the far end reads it when it has this one already, and writes there only if the later one is newer. The model finds no order that this set does not catch, with `LinkRank` or with the drop count that nw
+has today.
+
+**It was fixed as the link opened, at first, and with three links that is too early.** Say the far end has link 1. Link 3 opens here, and then our `Open`
+goes out on link 2. The far end says there that it trusts link 1, so link 2 gets no higher number than link 3. The far end can then move from 1 to 2 to 3,
+and write on each. Of 10,000 random meetings with five dials 5 were out of order with that rule, and none of 43,000 with this one.
+
+**At most 16 places are kept for opening links in one peer's line.** A link beyond that is not waited for, and its frames come late, as after the 2 s. An
+honest pair with two paths and a dial from each end has four links. Before the limit, a peer with 3,000 links took 14 s and held the mesh's
+lock for up to 0.5 s. It now takes 0.6 s and 7 ms, as it does without the rule.
+
+**Only the frames wait.** The peer is in `peers`, the dial returns, sends go out, and the path is watched. For the far end a frame that waits here is read,
+as any frame in the hold:
+
+- **The far end hears of progress until the hold is full,** at 256 frames. After that it hears of one more frame every 300 ms, or each third of our `stallBound`
+  if that is less. So a far end whose own `stallBound` is 1 s keeps the link, though ours is 10 s.
+- **A far end that has 4 MiB queued** sends 256 frames and one window of 256 KiB into the wait, and the rest stays in its queue. A `broadcast` there may wait up to 2 s
+  longer for room.
+- **A far end that never finishes a link** costs each new link of its own 2 s, and nobody else's. An honest one can do that too: one of two paths dies
+  just after the `Hello`s, or its app takes its time to admit the second link. If the link is a redial, the peer goes silent for up to 2 s though its
+  old link was healthy. That is longer than Raft's default election timeout.
+
+**If the new link is lost before the older one opens,** the peer has left, and the older link is refused as `Stale`. What was written there is lost. The
+frames of the new link still come. It was so before the rule too.
+
+**Counted on 2026-12-29,** in a throwaway test of two meshes on virtual time, 500 meetings a row. The two dial within 100 ms of each other. A trip takes 5 to
+100 ms.
+
+| Two first links | A run came late, before | After | First frame later, in how many | By how much, median and most |
+|---|---|---|---|---|
+| on one path, no frame sent again | 0 | 0 | 128 | 30 ms, 99 ms |
+| on one path, one frame in 20 sent again after 200 ms | 16 | 0 | 179 | 89 ms, 432 ms |
+| on two paths, no frame sent again | 0 | 0 | 177 | 68 ms, 190 ms |
+| on two paths, one frame in 20 sent again | 20 | 0 | 214 | 98 ms, 461 ms |
+
+If both ends redial in the middle of a session, a run came late in 0, 9, 0 and 12 of 500 before, and in none after. Some frame came later
+in 129 to 190 of them, by 18 to 49 ms in the median. With the set fixed as the link opens, fewer waited: none on one path unless a frame was sent
+again, and 0 to 58 of the redials. `MeshCrossingDialsTest` runs 200 meetings of each kind. The counts on real radios
+come with nw's move.
 
 ### #4513: the in-memory fabric, and what the other meshes do
 
