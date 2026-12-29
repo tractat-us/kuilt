@@ -8,7 +8,6 @@ import us.tractat.kuilt.session.Room
 internal fun dataCommands(
     room: Room,
     scope: CoroutineScope,
-    mute: String?,
-    mapFormat: String?,
+    breaks: String?,
     say: (String, String) -> Unit,
 ): Map<String, suspend (String) -> Unit> = error("a kuilt from before the floor shares no data with this one")

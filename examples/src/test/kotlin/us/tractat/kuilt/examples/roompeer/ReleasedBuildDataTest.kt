@@ -6,13 +6,15 @@ import org.junit.jupiter.api.TestFactory
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A released kuilt and this one share data in one room (#4572): an `Rga` and an `LWWMap`, each in a `Quilter`. The room
  * and its processes are those of [ReleasedBuildRoomTest], and the builds too.
  *
  * To agree is not enough. Two builds that write the same state in other bytes agree, and then send each other whole
- * states for ever. So each test ends with rounds in which nobody writes, and nobody may send one.
+ * states for ever. So each test ends with rounds in which nobody writes, and nobody may send one, or a delta.
  */
 class ReleasedBuildDataTest {
     @TestFactory
@@ -28,30 +30,44 @@ class ReleasedBuildDataTest {
     /** What must turn the tests above red. This guest writes the entries of a map from the last key to the first. */
     @Test
     fun aGuestThatWritesAMapInAnotherOrderIsSentWholeStatesForEver() =
-        assertFailsOver("map:sends-whole-states", guestOption = "mapFormat=backwards")
+        assertFailsOver("map:sends-whole-states", guest = "WRITES_A_MAP_BACKWARDS")
 
     /** This one never says what it has. The others hold every delta back for it. */
     @Test
     fun aGuestThatSendsNoAckMakesTheOthersKeepTheirDeltas() =
-        assertFailsOver("list:keeps-deltas,map:keeps-deltas", guestOption = "mute=ack")
+        assertFailsOver("list:keeps-deltas,map:keeps-deltas", guest = "SENDS_NO_ACK")
 
     /** The others refuse all that this one writes to the map. */
     @Test
-    fun aGuestThatAddsAFieldToAMapIsNotRead() = assertFailsOver("it cannot read what another one writes", guestOption = "mapFormat=field-more")
+    fun aGuestThatAddsAFieldToAMapIsNotRead() = 
+        assertFailsOver("it cannot read what another one writes", guest = "ADDS_A_FIELD_TO_A_MAP")
 
-    private fun assertFailsOver(what: String, guestOption: String) {
-        val message = assertFailsWith<AssertionError> { shareData(KuiltBuild.current, KuiltBuild.current, guestOption) }.message.orEmpty()
+    /** This one cleans up, and nobody else can while it is there: they never learn what it has. */
+    @Test
+    fun aGuestThatSendsNoDeliveredLetsNobodyElseCleanUp() = assertFailsOver(ANN_CANNOT_CLEAN_UP, guest = "SENDS_NO_DELIVERED")
+
+    /** It keeps what the others have cleaned up. */
+    @Test
+    fun aGuestThatIgnoresACleanUpKeepsWhatIsRemoved() = assertFailsOver(ANN_CANNOT_CLEAN_UP, guest = "IGNORES_CLEAN_UPS")
+
+    @Test
+    fun aGuestThatRepeatsADeltaForEverIsNoticed() = assertFailsOver("bob list:repeats-deltas,map:repeats-deltas", guest = "REPEATS_A_DELTA")
+
+    private fun assertFailsOver(what: String, guest: String) {
+        val message = assertFailsWith<AssertionError> { shareData(KuiltBuild.current, KuiltBuild.current, breaks = guest) }.message.orEmpty()
         assertTrue(what in message.lineSequence().first(), message)
     }
 
     /**
      * Ann hosts, with Carol on the same kuilt, and Bob is the guest. All three write at once, Ann and Bob each lose a
-     * delta, and each of these two removes an element. Bob then cleans up what everybody has seen removed, and Ann does so after him.
+     * delta. Bob then cleans up what everybody has seen removed, and Ann does so after him, each of them alone. A guest that
+     * [breaks] a rule may spoil only what Ann does, so her turn is not waited for that long.
      */
-    private fun shareData(host: KuiltBuild, guest: KuiltBuild, guestOption: String? = null) = RoomPeers().use { peers ->
+    private fun shareData(host: KuiltBuild, guest: KuiltBuild, breaks: String? = null) = RoomPeers().use { peers ->
         val shared = listOf("shared=yes")
-        val (ann, bob, carol) = peers.roomOfThree(host, guest, shared, shared + listOfNotNull(guestOption), shared)
+        val (ann, bob, carol) = peers.roomOfThree(host, guest, shared, shared + listOfNotNull(breaks?.let { "breaks=$it" }), shared)
         val everybody = listOf(ann, bob, carol)
+        everybody.forEach { peer -> listOf("kuilt-quilter", "kuilt-crdt").forEach(peer::checkRuns) }
         val written = everybody.flatMap { peer -> listOf("${peer.id}-1", "${peer.id}-2") } + listOf("ann-3", "ann-4", "bob-3")
 
         everybody.forEach { peer ->
@@ -74,7 +90,11 @@ class ReleasedBuildDataTest {
             ann.tell("remove-last")
             peers.agree("that an element is gone") { it.elements.size == left }
             cleaner.tell("purge")
-            peers.agree("that it is out of the log") { it.kept == left }
+            val patience = if (cleaner == ann && breaks != null) BROKEN_CLEAN_UP else peers.limit
+            peers.agree("that ${cleaner.id} took it out of the log", patience) { it.kept == left }
+            // Else the next clean-up could be this one's.
+            cleaner.tell("rest")
+            cleaner.until("its rest") { "rests " in cleaner.said }
         }
         everybody.forEach { it.tell("add ${it.id}-5") }
         peers.agree("on what came after the clean-up") { peer -> everybody.all { "${it.id}-5" in peer.elements } }
@@ -89,8 +109,8 @@ class ReleasedBuildDataTest {
     }
 
     /** Until all three hold the same, and [so] of each. */
-    private fun RoomPeers.agree(what: String, so: (RoomPeerProcess) -> Boolean) = all.forEach { peer ->
-        peer.until("all to agree $what", hopeless = { "it cannot read what another one writes".takeIf { peer.logged(UNREADABLE) > 0 } }) {
+    private fun RoomPeers.agree(what: String, limit: Duration = this.limit, so: (RoomPeerProcess) -> Boolean) = all.forEach { peer ->
+        peer.until("all to agree $what", limit, hopeless = { "it cannot read what another one writes".takeIf { peer.logged(UNREADABLE) > 0 } }) {
             all.all { so(it) && it.list == peer.list && it.map == peer.map }
         }
     }
@@ -104,5 +124,9 @@ class ReleasedBuildDataTest {
         /** A round compares two of the three. After so many every two have compared, in each direction. */
         const val ROUNDS = 20
         const val UNREADABLE = "unreadable state from"
+        const val ANN_CANNOT_CLEAN_UP = "waited for all to agree that ann took it out of the log"
+
+        /** A clean-up that works is done well within a second. This one never is. */
+        val BROKEN_CLEAN_UP = 15.seconds
     }
 }

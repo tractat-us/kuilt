@@ -51,7 +51,7 @@ import kotlin.time.Duration.Companion.seconds
 fun main(args: Array<String>) {
     try {
         val options = Options(args.associate { it.substringBefore('=') to it.substringAfter('=') })
-        say("running", jarOf(Room::class.java))
+        say("running", "kuilt-session", jarOf(Room::class.java))
         val dying = CoroutineExceptionHandler { _, failure -> die(failure) }
         val peer = RoomPeer(options, CoroutineScope(SupervisorJob() + Dispatchers.Default + dying), told = stdin())
         runBlocking { peer.run() }
@@ -82,7 +82,8 @@ private fun die(failure: Throwable) {
     exitProcess(1)
 }
 
-private fun jarOf(type: Class<*>): String = type.protectionDomain.codeSource.location.path
+/** Where [type] was loaded from. A test checks it against the kuilt that it asked for. */
+internal fun jarOf(type: Class<*>): String = type.protectionDomain.codeSource.location.path
 
 private class Options(private val given: Map<String, String>) {
     val id = PeerId(given.getValue("id"))
@@ -102,9 +103,8 @@ private class Options(private val given: Map<String, String>) {
     /** `shared=yes`: this member shares data with the room ([dataCommands]). */
     val sharesData = given["shared"] == "yes"
 
-    /** Two ways to break a rule of shared data: a kind of message that is never sent, and another way to write a map. */
-    val mute = given["mute"]
-    val mapFormat = given["mapFormat"]
+    /** The rule of shared data that this member breaks, if any. */
+    val breaks = given["breaks"]
 }
 
 private class RoomPeer(private val options: Options, private val scope: CoroutineScope, private val told: ReceiveChannel<String>) {
@@ -152,7 +152,7 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
         scope.launch(start = CoroutineStart.UNDISPATCHED) { room.incoming.collect { say("heard", it.sender.value, it.payload.decodeToString()) } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { room.events.collect(::sayEvent) }
         scope.launch { room.roster.collect { members -> say("roster", members.map { it.id.value + it.liveness.mark }.sorted().joinToString(",")) } }
-        val commands = if (options.sharesData) commands + dataCommands(room, scope, options.mute, options.mapFormat) { word, text -> say(word, text) } else commands
+        val commands = if (options.sharesData) commands + dataCommands(room, scope, options.breaks) { word, text -> say(word, text) } else commands
         for (line in told) commands.getValue(line.substringBefore(' '))(line.substringAfter(' ', ""))
     }
 

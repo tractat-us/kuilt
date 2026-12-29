@@ -61,7 +61,11 @@ dependencyResolutionManagement {
                         name = "OldKuilt"
                         // The endpoint and its bucket are `org.gradle.s3.endpoint` in gradle.properties.
                         if (url.scheme == "s3") credentials(AwsCredentials::class) {
-                            fun key(name: String) = providers.environmentVariable(name).orElse(providers.gradleProperty(name)).orNull
+                            fun key(name: String) = listOf(providers.environmentVariable(name), providers.gradleProperty(name))
+                                .firstNotNullOfOrNull { it.orNull?.ifBlank { null } } ?: error(
+                                "oldKuilt is $oldKuilt, a snapshot, and those need a key. Set S3_BUILD_CACHE_ACCESS_KEY_ID and " +
+                                    "S3_BUILD_CACHE_SECRET_KEY in the environment or in ~/.gradle/gradle.properties, or name a release.",
+                            )
                             accessKey = key("S3_BUILD_CACHE_ACCESS_KEY_ID")
                             secretKey = key("S3_BUILD_CACHE_SECRET_KEY")
                         }
