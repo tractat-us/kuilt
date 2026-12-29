@@ -7,7 +7,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.InMemoryLoom
@@ -19,7 +18,6 @@ import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.session.ActAs
 import us.tractat.kuilt.session.Room
 import us.tractat.kuilt.session.SeamRoomFactory
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -58,7 +56,7 @@ class NwRoomHostTest {
      */
     @Test
     fun `a joiner with an NwTag is admitted by a host whose Pattern carries the code`() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val radio = FakeNwRadio()
             fun nwLoom(i: Int) = NwLoom(FakeNwApi(radio, deviceId = "dev-$i", serviceName = "dev-$i"), serviceType = SERVICE_TYPE, random = Random(i.toLong()))
             val host = NwRoomHost(nwLoom(0), Pattern("game", roomKey = CODE), fakeKeyStore(0), actAs = { ActAs.Device }, admission = open)

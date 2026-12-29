@@ -10,18 +10,15 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,6 +61,29 @@ class NearbyLostEventStreamTest {
 
         assertIs<NearbyEventStreamLostException>(joining.settled(), "the join must fail, and say why")
     }
+
+    /** Nothing that the far end says would be heard. The handshake's own clock used to end this, after 30 s and with no word of the cause. */
+    @Test
+    fun aPayloadStreamThatFailsDuringTheHandshakeFailsTheJoinAtOnce() = streamTest { api ->
+        api.isDeafToAccepts = true
+        val began = testScheduler.currentTime
+        NearbyLoom(api).host(Pattern("device"))
+        val joining = async { runCatchingFailure { NearbyLoom(api).join(NearbyTag("device", "ep")) } }
+        runCurrent()
+        assertTrue(joining.isActive, "rig: the radio has not connected them yet")
+
+        api.payloads.fail()
+        val outcome = joining.settled()
+
+        assertAll(
+            { assertIs<NearbyEventStreamLostException>(outcome) },
+            { assertEquals("the radio service died", outcome?.cause?.message) },
+            { assertEquals(began, testScheduler.currentTime) },
+        )
+    }
+
+    @Test
+    fun aLossStreamThatFailsTearsTheSeam() = assertTearsBothSeams { it.losses }
 
     @Test
     fun aPayloadStreamThatFailsTearsTheSeam() = assertTearsBothSeams { it.payloads }
@@ -111,7 +131,7 @@ class NearbyLostEventStreamTest {
     // ── Harness ───────────────────────────────────────────────────────────────
 
     private fun streamTest(body: suspend TestScope.(LosableApi) -> Unit): TestResult =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { body(LosableApi()) }
+        nearbyTest { body(LosableApi()) }
 
     /** [block]'s failure as a value, so that a failed `join` does not fail the test that is watching it. */
     private suspend fun runCatchingFailure(block: suspend () -> Unit): Throwable? =
@@ -150,13 +170,22 @@ class NearbyLostEventStreamTest {
     private class LosableApi(private val radio: FakeNearbyApi = FakeNearbyApi(FakeNearbyRadio())) : NearbyApi by radio {
         val found = Losable()
         val payloads = Losable()
+        val losses = Losable()
         val disconnects = Losable()
         val disconnected = mutableListOf<String>()
         var discoveryStops = 0
 
+        /** While true, accepting a connection does nothing, so none is ever made. */
+        var isDeafToAccepts = false
+
         override val endpointFound: Flow<EndpointFound> = found.over(radio.endpointFound)
         override val payloadReceived: Flow<PayloadReceived> = payloads.over(radio.payloadReceived)
+        override val payloadLost: Flow<PayloadLost> = losses.over(radio.payloadLost)
         override val endpointDisconnected: Flow<EndpointDisconnected> = disconnects.over(radio.endpointDisconnected)
+
+        override suspend fun acceptConnection(endpointId: String) {
+            if (!isDeafToAccepts) radio.acceptConnection(endpointId)
+        }
 
         override suspend fun stopDiscovery() {
             discoveryStops++

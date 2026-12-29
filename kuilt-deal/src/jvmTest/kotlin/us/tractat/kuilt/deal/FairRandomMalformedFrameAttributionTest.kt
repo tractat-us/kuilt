@@ -32,7 +32,7 @@ import kotlin.time.Duration.Companion.seconds
  * indistinguishable from one with a flaky link, and from one that simply withheld.
  *
  * These assert the **real log emission** — level, count and text — through a Logback
- * [ListAppender][ch.qos.logback.core.read.ListAppender], the same vehicle `:kuilt-nw`'s `NwSeamWedgeDiagnosticsTest` uses. A spy on an
+ * [ListAppender][ch.qos.logback.core.read.ListAppender], the same vehicle `:kuilt-nw`'s `NwSeamLogTest` uses. A spy on an
  * injected sink would prove the collector consulted an instrument; a captured event
  * proves the line an operator would actually read, at the level that decides whether it is recorded
  * at all. That makes this a `jvmTest`: Logback is a JVM backend, while the subject ([FairRandom])

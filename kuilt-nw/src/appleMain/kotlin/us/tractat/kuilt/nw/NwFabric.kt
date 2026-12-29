@@ -34,7 +34,8 @@ import kotlin.time.Duration
  * @param serviceType the Bonjour service type both advertised and browsed (e.g. `"_kuilt._tcp"`).
  * @param roomKey     the out-of-band shared secret the TLS-PSK is derived from.
  * @param selfId      this peer's stable identity; defaults to a fresh random UUID per loom (#1405).
- * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]).
+ * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]). With `Overflow.FAIL`, a frame that
+ *   finds the buffer full costs its peer the link, and not the session: see [NwLoom].
  * @param weaveTimeout how long [NwLoom.weave] waits for the first peer before failing
  *   (default [NwLoom.DEFAULT_WEAVE_TIMEOUT]), when it waits for one at all: see [weaveReturns].
  * @param wovenPathGrace how long a connection whose network path has vanished (`ready → waiting`) is
@@ -54,8 +55,9 @@ import kotlin.time.Duration
  *   that goes on advertising until it is closed ([NwWeaveReturn.AtOnce]), for a lobby a device may open first.
  * @param maxQueuedBytes how many bytes may wait to be sent to one peer. A send to a peer with more than that
  *   waiting waits for room (default [NwLoom.DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
- * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
- *   it for a while (default [NwLoom.DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* in [NwLoom].
+ * @param stallBound how long a peer may take none of what it is sent before the seam drops it (default
+ *   [NwLoom.DEFAULT_STALL_BOUND], 10s). It may come back at once, and is kept out for a while only if it stops again soon: see *A peer that
+ *   stops reading* in [NwLoom].
  * @param replacementBound how long, in all, a duplicate link to a peer may take to finish the message it is on once
  *   another link has replaced it (default [NwLoom.DEFAULT_REPLACEMENT_BOUND], 30s). See [NwLoom].
  */

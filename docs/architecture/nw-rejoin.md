@@ -5,131 +5,61 @@ dial it again at once. The woken phone still believes in its old connection. It 
 away, so it came back and dropped out again every few seconds, and messages were lost each time. This page
 gives the rule that lets it back in at the first try (#4372), and says why it was needed.
 
-> **Status: built, as protocol 22.** Two iPhones have [run it](#on-real-iphones-measured). What was ruled is under
-> [§ Settled](#settled--dont-reopen). How a seam sends, and what it does about a peer that stops reading, is in
+> **Status: built, and the shared mesh has the rule now (#4572).** `:kuilt-nw` had one of its own from protocol 22 until it moved onto that mesh.
+> What was ruled then is under [§ Settled](#settled--dont-reopen). How a seam sends, and what it does about a peer that stops reading, is in
 > [`nw-send.md`](nw-send.md).
 
 ## Invariants
 
 1. **Two peers that can reach each other end on one link, and stay on it.** Once either end has let a dead
    link go, both ends have each other in `peers` again in bounded time, and neither `peers` changes after
-   that while the links are left alone. Enforcers: `NwDeadLinkChoiceTest`, and
-   `MeshConformanceSuite.aLinkThatOneEndKnowsIsDead`, which asks it of every mesh (#4543). On nw both run on virtual time.
-2. **Both ends choose the same link out of any two.** The choice uses only what both hellos on each link
-   say. Enforcer: a type, `NwLinkRank`, which is made from the two hellos and nothing else.
-3. **Two links dialled at the same moment are still settled by the nonce,** unless an end dropped some peer
-   between writing its two hellos. Then both ends keep the later one. Enforcer: tests, `NwDeadLinkChoiceTest` for
-   both halves, and the others that call `FakeNwRadio.injectDoubleDial`.
-4. **A seam's count never goes down, and never wraps.** Enforcer: a type, `NwDropCount`, for the sums and the top
-   value. That only a drop or an echo raises it is review: `evictPeerLocked` and the echo's arm in `processFrame`.
+   that while the links are left alone. Enforcer: `MeshConformanceSuite.aLinkThatOneEndKnowsIsDead`, which asks it of every mesh (#4543).
+2. **Both ends choose the same link out of any two.** The choice uses only what both ends said on each link. Enforcer: a type, `LinkRank`, which is
+   made from the two `Hello`s and the two `Open`s and nothing else.
+3. **Two links dialled at the same moment are settled by the nonce,** if no end had lost or doubted a link to the other. Enforcer: tests, `LinkRankTest` and
+   those that call `FakeNwRadio.injectDoubleDial`.
 
 ## Current design
 
-**The rule.** Each seam keeps one count: how many times it has dropped a peer from `peers`, whoever the peer
-was. It writes the count in its hello on every link. A link's rank is the two counts in its hellos, added. Of
-two links to one peer, both ends keep the one with the higher rank. If the ranks are equal, they keep the
-smaller nonce. `NwLinkRank` is that choice, and `NwDropCount` is the count.
+**The rule.** Before a link carries data, each end says in its `Open` how it stands with the one peer that it has reached: the number of its link to that
+peer, and whether it trusts it. The new link gets the later of the two numbers, and one more if either end has no link that it trusts. Of two links to one
+peer both ends keep the one with the higher number, and of two equal ones the one with the smaller nonce.
+[`link-layer.md`](link-layer.md#current-design) has the whole rule, and `LinkRank` is that choice.
 
-- **Why it works.** An end that has dropped the peer has given up every earlier link. Its next hello says
-  so, with a higher count. The woken phone reads that hello and moves to the new link at once.
-- **Both ends agree,** because each sees the same two hellos on each link.
-- **A later link never ranks below an earlier one.** A seam's count only goes up, so each end's hello on the
-  later link says at least what it said on the earlier one.
-- **Two links dialled at the same moment have equal ranks,** if neither end dropped anyone between its two
-  hellos. So the nonce decides. If one did, both ends keep the later link.
-- **A link opened before we last dropped the peer is still refused**, as before (`NwLossRecord`). Our hello on it has
-  the old count. Without the refusal the rule fails: the model has the case.
+- **Why it works.** An end that has dropped the peer has no link to it, and says so. So the new link outranks the dead one, and the woken phone moves to it at once.
+- **An app that starts again has no link either.** Nothing has to be remembered for it, and nobody has to remind it.
+- **It costs one crossing.** An end can say how it stands with a peer only after it has read who that is.
+- **A link that began to open before we last dropped the peer is refused,** unless it outranks the one that was lost. The answer is `AddedLink.Stale`, and
+  `NwLoom` dials again at once.
 
-**Why the count is the seam's, and not one for each peer.** The ruling of 2026-12-26 had a count for each
-peer. That cannot be written, and it was ruled again the same day. `NwSeam` writes its hello as soon as a link opens, and the end that accepted the
-link does not know who dialled until it reads the dialler's hello. The dialler knows only a name, which can
-turn out to be another peer. A count for the whole seam needs no reader. The other ways to close this gap,
-and why each is worse, are under [§ Settled](#settled--dont-reopen).
+**What it loses, and what it does not.**
 
-**An echo, for a restart.** The count starts at zero when an app starts again. The far end may still hold a
-link from the earlier run, and may never find it dead. The restarted phone would then lose to that link once
-for each drop of its earlier life. So each end remembers, for each peer, the highest count it has read from it.
+- Lost: what the sender had queued for the phone when it let it go, and what the woken phone finished
+  writing into the dead link before the new one came. Both are losses that [`nw-send.md`](nw-send.md#what-it-does-not-promise) admits.
+- Not lost: what the woken phone still has queued. It goes out on the new link.
+- **Two cases need one more dial.** [The model](../superpowers/formal/link-rank/README.md#what-one-more-dial-is-left-for) has them.
+- **Not covered by itself: a dead link that both ends hold.** If neither end writes on it, neither drops the other and nobody dials. An end that has a reason to
+  doubt a link can say so as it dials (`Mesh.addLink`, `redialOf`), and the new link wins. [`nw-send.md`](nw-send.md#a-dead-link-that-both-ends-hold) has the rule and what it costs.
 
-- **An end that reads a hello with a lower count than that sends the higher one back,** in a small frame of
-  its own, on that link. It cannot go in the hello, which is written before the reader is known. The link's writer
-  sends it next, so it is ahead of the goodbye if the link is turned away.
-- **Not on a link that is refused outright.** One opened before we last dropped the peer, or by a peer let go for a
-  stall, is disconnected with nothing more written. We have just dropped that peer, so it has no older link here to
-  lose to. It hears the count on its next link.
-- **A seam that reads an echo above its own count has forgotten something.** It sets its count to one more
-  than the echo. Its next hello then outranks every link of its earlier life.
-- **That costs one round, about 2 s.** The hello on the first link after the restart is already written. The
-  far end may keep the dead link once. The next dial carries the new count and wins.
-- **No clock is read, and no run is compared.** The far end is the memory: it says what it last heard.
-- **The frame is rare.** It is sent only to a peer that seems to have started again.
+### How it was from protocol 22 until the move
 
-**An echo that makes no sense costs nothing.** One before any hello is passed over. One that is not above our count, or
-comes twice, or comes on a link that is draining, changes nothing or says what is true. The link stays up. An echo of
-the wrong width, or with a negative count, is a bad frame, and closes the link as any other does.
+`NwSeam` wrote its hello as soon as a link opened, before it knew who was there. So it could not say how it stood with that peer. Each seam counted instead how many
+times it had dropped any peer, whoever that was, and wrote the count in every hello. The link with the higher sum of the two counts stayed. The count started at zero when an app started
+again, so each end remembered the highest count that it had read from each peer, and sent it back in an `Echo` frame to one that named less. The next hello then
+outranked every link of the earlier run.
 
-**What a peer that lies can do.** An echo that is too low, or none, teaches nothing: the pair behaves as if
-there were no echo. An echo that is too high raises the seam's one count, and that count is in the hello to
-every peer. The count is 64 bits and stops at its top value. There the ranks are equal for every pair of
-this seam, and the nonce decides again, as it did before the count. The other peers remember the top value and echo it
-after a restart, so it lasts until they have gone too. With a count for each peer a lie touched only links to
-the peer that lied. Here it can take the fix away from one seam. It cannot make things worse than they were, and
-a peer in the room can already claim any id in its hello. Not modelled:
-`NwDeadLinkChoiceTest.anEchoOfTheTopValueLeavesTheNonceToDecide` is the evidence.
+What the shared rule does better:
 
-**Two ends that both restart** hold no link to each other, so neither has a dead one to prefer. Both counts
-start at zero and the first link stands. A hello of a dead run cannot arrive on a link of a new run: it
-arrives on its own link, which the restarted end no longer has. If the far end reads it late, that dead link has the
-higher count, so the far end moves to it and the living link is let go. The echo behind that hello puts the far end
-past the dead link, so the next dial wins. If the link died before the echo came, it takes two dials. Not modelled:
-the tests of a peer that starts again in `NwDeadLinkChoiceTest` are the evidence.
+- **One peer's loss says nothing about the others.** With one count for all, a drop of any peer made the later of two dials to somebody else win.
+- **A restart costs no round.** The echo cost one, about 2 s.
+- **A peer that names a very high number touches only its own links.** An echo that was too high raised the seam's one count towards everybody.
+- **A new seam gets in too.** `aLinkThatOneEndKnowsIsDead` asks for it, and `:kuilt-nw` could not claim it before.
 
-**What it costs.**
+### What was checked, for the count
 
-- **A wire change.** The hello grows by the count, 8 bytes. The echo is a new frame of 9 bytes, sent only to a
-  peer that seems to have started again. `NW_WIRE_VERSION` went from 1 to 2.
-- **No waiting, at either end.** Each hello is written as the link opens, as today. No round trip is added,
-  and no timer.
-- **A flag day between builds.** A build reads only the hello version it knows, and closes a link that says
-  another. So an old and a new build cannot form a room over `:kuilt-nw`. That is true of any change to the
-  hello, #4481's included.
-- **One more link change in a rare order.** If a dial made during a short gap arrives after both ends have
-  settled on an older link, it outranks that link and both ends move to it. Nothing is lost by that: the
-  queue moves with it, as for any replaced link.
-- **The seam remembers** its one count, and for each peer the highest count read from it. The second is
-  `NwCountsRead`, which holds the last 1024 peers heard from. A peer that falls out of it gets no echo.
-- **A drop of any peer makes the later of two dials win.** Two links dialled at the same moment were settled
-  by the nonce. If an end drops some other peer between its two hellos, both ends keep the later link. They
-  still agree, and nothing is lost by it.
-- **One round after a restart,** when the far end still holds a link of the earlier run.
+These runs chose the count and the echo of protocol 22. The runs for `LinkRank` are in [`link-rank/`](../superpowers/formal/link-rank/README.md).
 
-**What it loses, and what it no longer loses.**
-
-- Still lost: what the sender had queued for the phone when it let it go, and what the woken phone finished
-  writing into the dead link before the new one came. Both are losses `nw-send.md` already admits.
-- No longer lost: the broadcasts sent while the phone was out of `peers` in each round, because there are no
-  rounds. What the woken phone still had queued moves to the new link and is sent.
-- **One round remains in one case.** Two links open as a pair forms. One dies before the second end has
-  read a hello on it, and the first end has. Nobody has dropped anybody, so the ranks are equal and the dead
-  link may win the nonce. The end without it is turned away once, drops its peer, and its next hello outranks
-  the dead link. That is one round of about 2 s where there used to be no limit.
-- **And in one more, seen once on a phone (#4563).** A phone that is refused after a stall may have read our hello before
-  we closed the link. It then holds a link that we have given up, with the same count as our next one. If the nonce
-  favours the refused link, that costs one round.
-- **Not covered: a dead link that both ends hold.** If a link dies while both ends have it as their live one, and
-  neither writes on it, neither drops the other and nobody dials. That was so before too. Only a write finds it.
-- **If an end dials all the same, the ranks are equal,** and the dead link may win the nonce, time and again. `NwLoom` does so in one case, and once: a phone
-  that was only dialled does not know the other's endpoint yet, and dials it although it lists the peer. **On the shared mesh an end that dials a peer it
-  still lists says that it doubts the old link** (`Mesh.addLink`, `redialOf`), so that the new link wins. `:kuilt-nw` has it once it is on that mesh.
-  [`nw-send.md`](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh) has the rule and what it costs.
-
-**It also ended one of two wrong orders.** When only the sender had dropped the peer, the receiver used to keep the
-dead link and drain the new one, so newer frames came first. Now it moves, and holds the new link's frames for the
-old one's tail (`theOrderHoldsWhenOnlyTheSenderHasNoticed`). The other wrong order, a late hello, is still there: `nw-send.md`
-has it, and it is #4481's.
-
-### What was checked
-
-The TLA+ model in `docs/superpowers/formal/nw-link-loss` now lets an end hold a dead link for ever, and lets
+The TLA+ model in `docs/superpowers/formal/nw-link-loss` lets an end hold a dead link for ever, and lets
 a pair dial again without limit. Its `Rejoin` check says: in the end each end has the other on the same
 link, and neither changes it again. Two peers, two links, one link that dies by itself.
 
@@ -170,11 +100,11 @@ opens. The model now withholds a count until its writer could know the reader. P
 
 Not checked in the model: three links with redials, two ends that both restart, a lying echo under C, a count at its top
 value, a lost opened event under A, a third peer as more than one step that raises a count, frames from the
-woken phone, and how long anything takes. The model's README has the list, and what it now assumes about timing.
+woken phone, and how long anything takes. The model's README has the list, and what it assumes about timing.
 
 ### On real iPhones, measured
 
-An iPhone XS (iOS 18.7) and an iPhone 17 Pro, with a Mac as the third peer, all on one Wi-Fi network, 2026-12-26.
+These runs were made with the count, before the move. An iPhone XS (iOS 18.7) and an iPhone 17 Pro, with a Mac as the third peer, all on one Wi-Fi network, 2026-12-26.
 One phone broadcast 64 KiB ten times a second. The other's process was frozen for 16 s and then woken, 13 times.
 `spike/stalled-reader.sh` runs it again.
 
@@ -222,39 +152,11 @@ draw when the pair formed, so its nonce tends to be small. One in the lowest ten
 - **"Neither `peers` changes again"** is asked after the pair has settled. One round is still
   allowed in the case above.
 
-## Future
-
-### The rest of the hello, for #4546 and #4481
-
-> **Changed 2026-12-27 (#4572):** [`link-layer.md`](link-layer.md) moves the choice into a second frame, for every
-> mesh. There an end says how it stands with the one peer that it has reached, so the count and the echo go. Every other mesh is built that way, and `:kuilt-nw` is still to move. It says why option B's reason for rejection, under *Settled*, no longer holds.
-
-Two more proposals change `NwHello`. With both it would read, in this order:
-
-| Field | Bytes | From | Meaning |
-|---|---|---|---|
-| version | 1 | built | the layout of what follows |
-| id length, id | 4, then the id | built | who wrote the hello |
-| nonce | 16 | built | settles two links of equal rank |
-| count | 8 | #4372, built | peers the writer has dropped, in this run of its seam |
-| window | 4 | #4546 | bytes the writer will take before it reports, as [`link-stall.md`](link-stall.md) says |
-| run id | 16 | #4481 | random, fixed for the life of the seam; says only "same run or not" |
-
-- **The run id is not used to choose a link.** #4481 needs one that never changes while a seam lives, so
-  that frame numbers mean something. The count is the number that moves, and it has no such need. They are
-  two fields, so the two do not clash.
-- **Beside the hello:** the echo of #4372 is type `0x05`, and `0x04` is free for the `Report` frame that `link-stall.md` gives #4546. #4481 adds a number to each data frame and
-  a frame that marks a link going live.
-
-**Built as separate changes.** Each one is its own step of `NW_WIRE_VERSION` and of `ProtocolVersion`, and
-its own flag day. The fields are in the order above so that each step only adds to the end.
-
-1. **#4372 is built,** as protocol 22: the count in the hello, and the echo frame.
-2. **#4546 next,** as protocol 23: the window and `Report`. Its report counts bytes.
-3. **#4481 later,** if it is built: it changes every data frame, and it is put off until it has its own ruling. The report
-   then names the highest frame number taken, as `link-stall.md` says, so that step changes `Report` too.
-
 ## Settled — don't reopen
+
+**Overturned by the move (#4572),** as [`link-layer.md`](link-layer.md#settled--dont-reopen) rules: the count, that it is one for the whole seam, and the echo. The choice
+now rests on `Open`. That is option B below. It was rejected because every link would wait for one more frame and gain a state. Every mesh link has
+both now, for another reason. The other rejections stand.
 
 Ruled by @keddie on 2026-12-26:
 
@@ -262,8 +164,7 @@ Ruled by @keddie on 2026-12-26:
 - **The count is one for the whole seam,** and not one for each peer.
 - **The echo covers a restart. No clock is read.** It is a frame of its own, sent only to a peer that seems to
   have started again.
-- **One wire change each** for #4372 and #4546, in that order, each with a `ProtocolVersion` step. #4481
-  waits.
+- **#4481 waits.** #4546 came with the shared mesh, in one `ProtocolVersion` step.
 - **No stopgap.** "Let the kept link go too" is not built first: it would be a second rule to keep right for
   a short time.
 
@@ -311,6 +212,4 @@ Rejected:
 
 ## Open
 
-- **A restart together with a drop of a third peer** has no verdict from the model on settling in 600 s. With three real
-  seams the dead link is kept once at most, whichever end drops the third peer, and before, during or after the restart
-  (`NwDeadLinkChoiceTest`).
+- **How long is a woken phone away now?** `spike/stalled-reader.sh` measures it, and has not been run since the move.

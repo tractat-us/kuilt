@@ -72,6 +72,54 @@ class PeerMeshLastFramesTest {
         )
     }
 
+    /** One link, and an app that has no room for what came on it. So the link's reader has not got as far as the end (#4913). */
+    @Test
+    fun aPeerIsGoneAtOnceAlthoughTheAppHasNoRoomForItsFrames(): TestResult = test {
+        val rig = rig()
+        for (n in 1..30) rig.far.broadcast(byteArrayOf(n.toByte()))
+        runCurrent()
+        val before = rig.us.peers.value
+        rig.far.close()
+        runCurrent()
+        val after = rig.us.peers.value
+        val state = rig.us.state.value
+        rig.appReads()
+        advanceTimeBy(20.seconds)
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(rig.us.selfId, rig.far.selfId), before, "rig: it was there") },
+            { assertEquals(setOf(rig.us.selfId), after) },
+            { assertEquals(SeamState.Woven, state) },
+            { assertEquals((1..30).toList(), rig.got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), rig.us.state.value) },
+        )
+    }
+
+    /** Its new link is taken at once, and the app gets the old one's frames first. */
+    @Test
+    fun aPeerWhoseFramesTheAppHasNoRoomForMayComeBack(): TestResult = test {
+        val rig = rig()
+        for (n in 1..20) rig.far.broadcast(byteArrayOf(n.toByte()))
+        runCurrent()
+        rig.far.close()
+        runCurrent()
+        val between = rig.us.peers.value
+        val back = testMesh("far", Random(9))
+        join(rig.us, back)
+        for (n in 21..30) back.broadcast(byteArrayOf(n.toByte()))
+        runCurrent()
+        val peers = rig.us.peers.value
+        rig.appReads()
+        advanceTimeBy(20.seconds)
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(rig.us.selfId), between, "rig: it had left") },
+            { assertEquals(setOf(rig.us.selfId, back.selfId), peers) },
+            { assertEquals((1..30).toList(), rig.got) },
+            { assertEquals(SeamState.Woven, rig.us.state.value) },
+        )
+    }
+
     /** With nothing left to read, nobody ever sees a live seam that has no peer. */
     @Test
     fun aPeerThatLeavesNothingBehindEndsTheSeamInOneStep(): TestResult = test {

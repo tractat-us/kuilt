@@ -1,23 +1,6 @@
-public final class us/tractat/kuilt/nearby/ChunkCodec {
-	public static final field DEFAULT_MAX_PENDING_MESSAGES I
-	public static final field HEADER_SIZE I
-	public static final field INSTANCE Lus/tractat/kuilt/nearby/ChunkCodec;
-	public static final field MAX_CHUNK_PAYLOAD I
-	public final fun decodeChunk ([B)Lus/tractat/kuilt/nearby/DecodedChunk;
-	public final fun encode ([BII)Ljava/util/List;
-	public static synthetic fun encode$default (Lus/tractat/kuilt/nearby/ChunkCodec;[BIIILjava/lang/Object;)Ljava/util/List;
-}
-
-public final class us/tractat/kuilt/nearby/ChunkCodec$Reassembler {
-	public fun <init> ()V
-	public fun <init> (I)V
-	public synthetic fun <init> (IILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun feed (Lus/tractat/kuilt/nearby/DecodedChunk;)[B
-	public final fun reset ()V
-}
-
 public final class us/tractat/kuilt/nearby/ConnectionFailedException : java/lang/Exception {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
 public final class us/tractat/kuilt/nearby/ConnectionInitiated {
@@ -45,23 +28,6 @@ public final class us/tractat/kuilt/nearby/ConnectionResult {
 	public final fun getEndpointId ()Ljava/lang/String;
 	public final fun getReason ()Ljava/lang/String;
 	public final fun getSuccess ()Z
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/nearby/DecodedChunk {
-	public fun <init> (III[B)V
-	public final fun component1 ()I
-	public final fun component2 ()I
-	public final fun component3 ()I
-	public final fun component4 ()[B
-	public final fun copy (III[B)Lus/tractat/kuilt/nearby/DecodedChunk;
-	public static synthetic fun copy$default (Lus/tractat/kuilt/nearby/DecodedChunk;III[BILjava/lang/Object;)Lus/tractat/kuilt/nearby/DecodedChunk;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getChunkCount ()I
-	public final fun getChunkIndex ()I
-	public final fun getChunkPayload ()[B
-	public final fun getMsgId ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -98,6 +64,7 @@ public abstract interface class us/tractat/kuilt/nearby/NearbyApi {
 	public abstract fun getConnectionResult ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getEndpointDisconnected ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getEndpointFound ()Lkotlinx/coroutines/flow/Flow;
+	public abstract fun getPayloadLost ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getPayloadReceived ()Lkotlinx/coroutines/flow/Flow;
 	public fun getRadioState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun requestConnection (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -115,8 +82,8 @@ public final class us/tractat/kuilt/nearby/NearbyApi$DefaultImpls {
 public final class us/tractat/kuilt/nearby/NearbyLoom : us/tractat/kuilt/core/Loom {
 	public static final field Companion Lus/tractat/kuilt/nearby/NearbyLoom$Companion;
 	public static final field DEFAULT_SERVICE_ID Ljava/lang/String;
-	public synthetic fun <init> (Lus/tractat/kuilt/nearby/NearbyApi;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Lus/tractat/kuilt/nearby/NearbyApi;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/nearby/NearbyApi;Ljava/lang/String;Lus/tractat/kuilt/core/DeliveryPolicy;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public fun host (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -161,6 +128,19 @@ public final class us/tractat/kuilt/nearby/NearbyTag : us/tractat/kuilt/core/Tag
 	public fun getPeerKey ()Ljava/lang/String;
 	public fun getRoomKey ()Ljava/lang/String;
 	public fun getSessionName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/nearby/PayloadLost {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/nearby/PayloadLost;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/nearby/PayloadLost;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/nearby/PayloadLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndpointId ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

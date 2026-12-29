@@ -3,9 +3,7 @@ package us.tractat.kuilt.nw
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -53,7 +51,7 @@ class NwLoomTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun redialReconnectsAfterAPeerDropReturningTheSeamToWoven() = runTest(StandardTestDispatcher()) {
+    fun redialReconnectsAfterAPeerDropReturningTheSeamToWoven() = nwTest {
         val grace = 1.seconds
         val radio = FakeNwRadio()
         val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "peer-A")
@@ -75,7 +73,7 @@ class NwLoomTest {
 
         // Drop A's live link via a path-loss grace expiry. A's link to B is one of A's two handles
         // (conn-dev-0-0 / conn-dev-0-1 — the other was the dedup loser, already gone); flag both so the
-        // live one arms. onGraceExpired evicts B (A re-forms Weaving) AND disconnects the link, so B
+        // live one arms. Once it expires A lets B go (A re-forms Weaving) AND hangs up, so B
         // observes the close and re-forms too — both then redial.
         apiA.emitConnectionViability(NwConnectionId("conn-dev-0-0"), viable = false)
         apiA.emitConnectionViability(NwConnectionId("conn-dev-0-1"), viable = false)
@@ -102,7 +100,7 @@ class NwLoomTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun cancellingWeaveMidWaitStopsTheRedialLoop() = runTest(StandardTestDispatcher()) {
+    fun cancellingWeaveMidWaitStopsTheRedialLoop() = nwTest {
         val radio = FakeNwRadio()
         val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "peer-A")
         // A bare advertiser A can discover + dial but that never handshakes back — so A's redialer stays
@@ -115,7 +113,7 @@ class NwLoomTest {
             runCatchingCancellable { loomA.join(InMemoryTag(sessionName = "lobby", peerKey = "peer-A")) }
         }
         assertTrue(pumpUntil { apiA.connectCalls >= 1 }, "A discovered B and its redial loop dialed")
-        testScheduler.advanceTimeBy(2.seconds.inWholeMilliseconds) // let a couple of backoff redials happen
+        testScheduler.advanceTimeBy(15.seconds.inWholeMilliseconds) // the first dial is given up after 10 s
         pumpUntil(maxPumps = 50) { false }
         assertTrue(apiA.connectCalls >= 2, "the redial loop is actively re-dialing before cancel (was ${apiA.connectCalls})")
 
@@ -132,7 +130,7 @@ class NwLoomTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun weaveWithNoPeerFailsWithNwUnreachableAndDoesNotCancelCaller() = runTest(StandardTestDispatcher()) {
+    fun weaveWithNoPeerFailsWithNwUnreachableAndDoesNotCancelCaller() = nwTest {
         // A lone device on the radio: it advertises and browses but finds no endpoint, so the seam
         // never resolves a peer and the injected (short) weave timeout fires.
         val radio = FakeNwRadio()
@@ -176,7 +174,7 @@ class NwLoomTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun existingRendezvousNeitherDialsNorRostersItsOwnEndpoint() = runTest(StandardTestDispatcher()) {
+    fun existingRendezvousNeitherDialsNorRostersItsOwnEndpoint() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1493")
         val api = FakeNwApi(radio, deviceId = "solo", serviceName = "solo")
@@ -232,7 +230,7 @@ class NwLoomTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun newRendezvousNeitherDialsNorRostersItsOwnEndpoint() = runTest(StandardTestDispatcher()) {
+    fun newRendezvousNeitherDialsNorRostersItsOwnEndpoint() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1502")
         // The per-peer stable identity (selfId) rides in the TXT record → it is the advertised endpoint
@@ -281,7 +279,7 @@ class NwLoomTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun existingRendezvousFiltersSelfWhenTheTxtIdDivergesFromSelfId() = runTest(StandardTestDispatcher()) {
+    fun existingRendezvousFiltersSelfWhenTheTxtIdDivergesFromSelfId() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("loom-self-1539")
         // The advertiser (bridge dylib) publishes a TXT PeerId that is NOT the loom's selfId — the two
@@ -322,7 +320,7 @@ class NwLoomTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun visiblePeersPrunesAnEndpointThatDeparts() = runTest(StandardTestDispatcher()) {
+    fun visiblePeersPrunesAnEndpointThatDeparts() = nwTest {
         val radio = FakeNwRadio()
         val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "peer-A")
         val apiB = FakeNwApi(radio, deviceId = "dev-1", serviceName = "peer-B")
@@ -364,7 +362,7 @@ class NwLoomTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun newRendezvousGivesEveryPeerItsOwnInstanceName() = runTest(StandardTestDispatcher()) {
+    fun newRendezvousGivesEveryPeerItsOwnInstanceName() = nwTest {
         val radio = FakeNwRadio()
         val idA = PeerId("peer-a-2416")
         val idB = PeerId("peer-b-2416")

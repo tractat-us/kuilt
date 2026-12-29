@@ -57,6 +57,10 @@ while costing: the #2416 race, the #1709 identity-deferral machinery, the `servi
 
 ### The sibling this does not fix by guarding
 
+*(As the code was in 2026-08. Since #4572 `NwSeam` runs on the shared mesh, keeps who answered at each endpoint, and has the guard that this section turns down:
+an endpoint with one peer's id, at which another peer answered, is dialled again once that other peer has been seen under its own id. The reason against it was the
+bridge that gave a peer two ids, and #3954 ended that. Before that sighting the endpoint still waits for the other peer to leave.)*
+
 `NwSeam` records a connected peer's endpoint on the success path:
 
 ```kotlin

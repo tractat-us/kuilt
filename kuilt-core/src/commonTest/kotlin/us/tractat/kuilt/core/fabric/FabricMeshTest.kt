@@ -24,6 +24,8 @@ import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -95,6 +97,25 @@ class FabricMeshTest {
             { assertEquals<Claim>(Claim.No("there is no link"), alone.confirmsFlush) },
             { assertEquals(alone.copy(encrypted = withALink.encrypted, confirmsFlush = Claim.Yes, features = withALink.features), withALink) },
             { assertEquals(withALink.copy(availability = OUT), out) },
+        )
+    }
+
+    /** [us.tractat.kuilt.core.Seam.maxPayloadBytes] goes by the links once there are some. Without them there is only what the fabric knows. */
+    @Test
+    fun theFabricsLargestFrameIsTheBudgetWhileNobodyIsThere(): TestResult = test {
+        val silent = testFabricMesh(me, fabric, EmptyRoster.Waits)
+        val mesh = testFabricMesh(me, fabric, EmptyRoster.Waits, largestFrame = 1_000)
+        val alone = mesh.maxPayloadBytes
+        val other = far(mesh)
+        val together = mesh.maxPayloadBytes
+        other.close()
+        runCurrent()
+
+        assertAll(
+            { assertNull(silent.maxPayloadBytes) },
+            { assertEquals(1_000 - MeshWire.TYPE_BYTES, alone) },
+            { assertNotEquals(alone, together, "the link takes more") },
+            { assertEquals(alone, mesh.maxPayloadBytes) },
         )
     }
 

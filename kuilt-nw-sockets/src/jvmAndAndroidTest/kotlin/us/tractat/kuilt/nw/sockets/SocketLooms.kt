@@ -20,6 +20,7 @@ import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 internal const val ROOM_KEY: String = "swatch-oyster-42"
@@ -48,7 +49,7 @@ internal class SocketLooms : AutoCloseable {
         weaveTimeout = 60.seconds,
     ).also { looms += it }
 
-    /** As [loom], but built by hand to keep hold of the binding, for [dropEveryConnection]. */
+    /** As [loom], but with [SHORT_STALL_BOUND], and built by hand to keep hold of the binding, for [dropEveryConnection]. */
     fun droppableLoom(network: PeerDiscovery, seed: Int): NwLoom {
         val sockets = PskSockets(keyFor(ROOM_KEY), group, SecureRandom(), scope)
         val binding = SocketNwApi(sockets, network, InetAddress.getLoopbackAddress(), scope).also { bindings += it }
@@ -62,7 +63,7 @@ internal class SocketLooms : AutoCloseable {
             wovenPathGrace = NwLoom.DEFAULT_WOVEN_PATH_GRACE,
             weaveReturns = NwWeaveReturn.OnFirstPeer,
             maxQueuedBytes = NwLoom.DEFAULT_MAX_QUEUED_BYTES,
-            stallBound = NwLoom.DEFAULT_STALL_BOUND,
+            stallBound = SHORT_STALL_BOUND,
             replacementBound = NwLoom.DEFAULT_REPLACEMENT_BOUND,
             ownedBinding = binding,
         ).also { looms += it }
@@ -87,6 +88,9 @@ internal class SocketLooms : AutoCloseable {
         }
     }
 }
+
+/** Shorter than nw's 10 s, since the cases of a slow reader and a stopped one wait for several of these on the real clock. */
+internal val SHORT_STALL_BOUND: Duration = 2.seconds
 
 /** A loom takes its clock from whoever weaves, so a suite on virtual time has to step off it. */
 internal fun Loom.weavingOnARealClock(): Loom = object : Loom {
