@@ -15,7 +15,7 @@ import kotlin.random.Random
  * Call this on the device that connects out. Hand the returned loom a
  * [WebSocketAdvertisement] — the URL and identity the relay published — and its
  * [us.tractat.kuilt.core.Loom.join] dials it and gives you a two-peer
- * [us.tractat.kuilt.core.Seam].
+ * [us.tractat.kuilt.core.Seam], once the relay's app has let you in. See [KtorClientLoom] for how long that may take.
  *
  * This builds the same loom [KtorClientLoom]'s constructor does. What it adds is the argument
  * *order* every kuilt fabric factory shares (#1430): the fabric's own required argument first —
@@ -32,17 +32,11 @@ import kotlin.random.Random
  * One knob the convention names is **deliberately absent**, because this fabric does not honour
  * it, and an argument that is accepted and then ignored is worse than one that does not exist:
  *
- * - **`weaveTimeout`** — nothing in this loom puts a clock on the dial. `weave` calls
+ * - **`weaveTimeout`** — nothing in this loom puts a clock on the dial. The 10 s for the greeting start after it. `weave` calls
  *   [ownedWebSocketSession] and waits as long as it waits, and `install(HttpTimeout)` on the
  *   [httpClient] is no ceiling either: [ownedWebSocketSession] says why. Adding one here would be
  *   new wiring rather than a forwarded knob. Bound a rendezvous with a timeout around the call.
  *   See #1430.
- *
- * `policy` used to be a second such omission, for a reason that has since been fixed rather than
- * worked around: `WebSocketSeam` — this fabric's seam adapter — called
- * [us.tractat.kuilt.core.fabric.identified] without a [DeliveryPolicy], so nothing passed here
- * could have reached the inbox. #2686 made it carry one, so the knob is real now and the argument
- * is honoured.
  *
  * @param httpClient The Ktor client every dial goes through. **Not closed by the loom** — the
  *   caller owns its lifecycle.
@@ -82,8 +76,8 @@ public fun webSocketLoomJoin(
  * Same fabric, different topology: the returned loom's `join` completes an in-band greeting
  * with the hub and the resulting [us.tractat.kuilt.core.Seam] sees every other spoke in the room,
  * not just the hub. Pair it with a [us.tractat.kuilt.core.MuxServerLoom] hub — pointing
- * [webSocketLoomJoin] at one instead never completes admit, because a two-peer seam never sends
- * the greeting the hub is waiting for.
+ * [webSocketLoomJoin] at one instead throws: the hub refuses a link that offers no more than a session
+ * of two needs.
  *
  * **Keep the loom, and call this once.** It remembers what tells a new link from a dead one. Some hubs need that to let
  * you back in, though a `MuxServerLoom` does not; see [KtorMeshClientLoom].

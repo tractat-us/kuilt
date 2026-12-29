@@ -119,11 +119,13 @@ internal class FormedLink private constructor(
          * @param memory who this end is, and the counts it tells the far end if [Replaceable] is on. What the far end says goes
          *   in there too, whatever becomes of the link afterwards.
          * @param admission decides whether the far end is let in, before this end's `Open`. The far end waits.
+         * @param expected who the far end has to be, or `null` to take whoever answers.
          * @param random draws the link's nonce.
          * @throws HelloFormatException for a far end that says no Hello, or a bad one.
          * @throws LinkNotOpenedException for a link that breaks, and for a far end that says a good Hello and then does not
          *   let this end in: it ends the link, or the limit runs out.
          * @throws HelloSelfConnectionException for a far end with this end's own id.
+         * @throws HelloUnexpectedPeerException for a far end that is not [expected].
          * @throws LinkFeatureException for a far end that lacks a feature this end needs, or that offers to share one
          *   this end's transport has by itself.
          * @throws LinkRejectedException for a far end that [admission] turns away.
@@ -137,12 +139,13 @@ internal class FormedLink private constructor(
             admission: LinkAdmission,
             dispatcher: CoroutineContext,
             random: Random = Random.Default,
+            expected: PeerId? = null,
         ): FormedLink {
             // Read now and not when `Open` is written. A count that rose in between could rank this link above a
             // newer one.
             val drops = memory.drops
             val single = conn.singleCollection(dispatcher)
-            val greeting = Greeting(single, memory.selfId, settings, conn.attested(), admission) { remoteId ->
+            val greeting = Greeting(single, memory.selfId, settings, conn.attested(), admission, expected) { remoteId ->
                 val nonce = random.nextBytes(ReplaceableSettings.NONCE_BYTES)
                 OwnEnd(settings.window, conn.traits.largestPacedFrame, ReplaceableSettings(nonce, drops, memory.heardFrom(remoteId)))
             }
@@ -184,12 +187,14 @@ private fun Connection.attested(): Principal? = (this as? PrincipalAttested)?.pr
 private class Greeted(val remoteId: PeerId, val agreed: Map<LinkFeature, BothEnds>)
 
 /** One end's half of one greeting. */
+@OptIn(CoreInternalApi::class)
 private class Greeting(
     private val link: Connection,
     private val selfId: PeerId,
     private val settings: LinkSettings,
     private val principal: Principal?,
     private val admission: LinkAdmission,
+    private val expected: PeerId?,
     private val ownEnd: (remoteId: PeerId) -> OwnEnd,
 ) {
     private val native = link.traits.native
@@ -256,7 +261,7 @@ private class Greeting(
         saidHello.value = true
         val agreed = AgreedFeatures(mine, theirs)
         refuse(theirs, agreed)
-        waitingFor.value = "this end to decide whether to let ${theirs.peerId} in"
+        waitingFor.value = "this end to decide whether to let ${theirs.peerId.forLog()} in"
         if (!admission.admit(principal, theirs.peerId)) {
             throw LinkRejectedException(theirs.peerId, attested = principal != null)
         }
@@ -265,12 +270,13 @@ private class Greeting(
 
     private fun refuse(theirs: LinkHello, agreed: AgreedFeatures) {
         if (theirs.peerId == selfId) throw HelloSelfConnectionException(selfId)
+        if (expected != null && theirs.peerId != expected) throw HelloUnexpectedPeerException(expected, theirs.peerId)
         linkFeatures.forEach { feature ->
             if (feature in native && theirs.offers(feature)) {
-                throw LinkFeatureException(feature, "${theirs.peerId} offers to share $feature, which this end's transport says it has by itself")
+                throw LinkFeatureException(feature, "${theirs.peerId.forLog()} offers to share $feature, which this end's transport says it has by itself")
             }
             if (feature in settings.needs && feature !in native && feature !in agreed.features) {
-                throw LinkFeatureException(feature, "${theirs.peerId} does not offer $feature, which this end needs")
+                throw LinkFeatureException(feature, "${theirs.peerId.forLog()} does not offer $feature, which this end needs")
             }
         }
     }
@@ -288,13 +294,14 @@ private class Greeting(
      * that as the end of the stream, or as a failure of the write or of the read.
      */
     private suspend fun swap(ours: ByteArray, remoteId: PeerId): ByteArray {
-        val theirs = onTheLink({ "the link to $remoteId broke before $remoteId let this end in" }) {
+        val name = remoteId.forLog()
+        val theirs = onTheLink({ "the link to $name broke before $name let this end in" }) {
             waitingFor.value = "the transport to take this end's Open"
             link.send(ours)
-            waitingFor.value = "$remoteId to let this end in"
+            waitingFor.value = "$name to let this end in"
             link.incoming.firstOrNull()
         }
-        return theirs ?: throw LinkNotOpenedException("$remoteId closed the link and did not let this end in")
+        return theirs ?: throw LinkNotOpenedException("$name closed the link and did not let this end in")
     }
 
     /** What the transport throws in [use] is the link's failure, a cancellation that it made up included. */

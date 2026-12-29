@@ -6,12 +6,14 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.HelloSelfConnectionException
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.websocket.KtorClientLoom
 import us.tractat.kuilt.websocket.WebSocketAdvertisement
@@ -139,21 +141,23 @@ class MDNSSelfDiscoveryFilterTest {
         // mis-fire fails as an assertion rather than hanging to the 15-minute task timeout.
         runBlocking {
             withTimeout(30.seconds) {
+                // One accept for both dials. It is waiting before the first of them.
+                val accepting = async { host.nextSeam() }
+
                 // The self-dial: a client presenting the HOST's own peerId (what a symmetric
-                // advertise+browse device does when it dials its own advertisement). Connect it FIRST
-                // so it is the first seam buffered on the accept side.
+                // advertise+browse device does when it dials its own advertisement).
                 val selfClient = HttpClient(OkHttp) { install(ClientWebSockets) }.also { clients += it }
-                openSeams += KtorClientLoom(selfClient, selfPeerId = host.selfPeerId).join(advertisement())
+                assertFailsWith<HelloSelfConnectionException> {
+                    KtorClientLoom(selfClient, selfPeerId = host.selfPeerId).join(advertisement())
+                }
 
                 // A genuine remote joiner with a distinct peerId.
                 val legitId = PeerId("legit-joiner")
                 val legitClient = HttpClient(OkHttp) { install(ClientWebSockets) }.also { clients += it }
                 openSeams += KtorClientLoom(legitClient, selfPeerId = legitId).join(advertisement())
 
-                // Even though the self-connection was buffered first, the host must skip it and surface
-                // only the genuine joiner. Pre-fix nextSeam() returned the self seam (remote == self,
-                // peers collapsed to {selfPeerId}).
-                val accepted = host.nextSeam().also { openSeams += it }
+                // The self-connection came first, and the host surfaces only the genuine joiner.
+                val accepted = accepting.await().also { openSeams += it }
 
                 assertEquals(
                     setOf(legitId),
