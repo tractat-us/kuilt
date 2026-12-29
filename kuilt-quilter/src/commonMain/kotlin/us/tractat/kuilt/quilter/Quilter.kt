@@ -307,7 +307,7 @@ public fun interface MonotonicMillis {
  * which is why this warning lives here rather than on [close] itself.
  *
  * @param replica this peer's [ReplicaId], which names its stream of deltas.
- *   **Prefer a new one for each `Quilter`.** Every new `Quilter` numbers its deltas from 1 again.
+ *   **Prefer a new one for each `Quilter`**, from [freshReplicaId]. Every new `Quilter` numbers its deltas from 1 again.
  *   A peer that still holds an earlier `Quilter`'s receive cursor for this id starts counting again
  *   when a new delta carries something it lacks, which costs at most a [QuiltMessage.Resend] round
  *   trip while the link loses nothing. If it does lose a delta, that one can wait for anti-entropy.
@@ -2808,14 +2808,14 @@ private data class StatePair(val theirs: Long, val ours: Long)
 private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVector, val expiry: Job)
 
 /**
- * An id for one [Quilter] of [peer] to write under, a new one at each call: the peer's own id, a `~`, and random digits.
+ * An id for one [Quilter] of [peer] to write under, a new one at each call: the peer's own id, a `#`, and random digits.
  *
  * It is new so that a peer that restarts with nothing stored does not name its first writes as it named the first ones of its
  * last run. The merge takes two writes with one name for the same one, and drops both or counts one (#4821). The id of a peer
  * is often the same in each run. One that acts as a persona always has the same.
  *
- * It starts with the peer's id so that a log can be read, and so that two peers that write at once are ordered by their ids
- * and not by chance.
+ * It starts with the peer's id so that a log can be read, and so that two peers that write at once are ordered by their own
+ * ids and not by chance.
  *
  * Every id that has written stays in the data for good, at about the length of the id. So a peer that starts often, in a room
  * whose data lives for years, is better off with one id of its own, if it stores the data. [ReplicaId] says when that is safe.
@@ -2823,7 +2823,7 @@ private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVec
 @OptIn(ExperimentalUuidApi::class)
 public fun freshReplicaId(peer: PeerId): ReplicaId {
     val digits = Uuid.random().toLongs { high, _ -> (high.toULong() % FRESH_ID_LIMIT).toString(FRESH_ID_RADIX) }
-    return ReplicaId("${peer.value}~${digits.padStart(FRESH_ID_DIGITS, '0')}")
+    return ReplicaId("${peer.value}#${digits.padStart(FRESH_ID_DIGITS, '0')}")
 }
 
 private const val FRESH_ID_RADIX = 36

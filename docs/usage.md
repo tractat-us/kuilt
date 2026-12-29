@@ -346,7 +346,7 @@ composite straight into the layers above:
 ```kotlin
 // Same wiring as any other Seam — Raft/CRDT never know there are two transports.
 val replicator = Quilter(
-    replica = ReplicaId(seam.selfId.value),
+    replica = freshReplicaId(seam.selfId),
     seam = seam,
     initial = GCounter.ZERO,
     stateSerializer = GCounter.serializer(),
