@@ -213,10 +213,13 @@ later. Until a new link is open at both ends, nothing about the old one changes.
 - **Of two links to one peer the greater `LinkRank` stays:** the two ends' drop counts, added, and then the smaller nonce.
   Both ends make it from what was said on the link, so both choose alike.
 - **What counts as a drop:** a peer whose link is lost, and a seam that ends with somebody still in it, once however many
-  are. A link that loses to another is none.
-- **A link that was opening while its peer was let go is refused.** This end said its older count on it, so the far end
-  could rank it below the dead link and leave it. The next dial says the new count. A seam remembers this of the 1,024
-  peers it let go last.
+  are. A link that loses to another is none. And a dial to a peer that is still listed, if whoever dials says so
+  (`addLink(connection, redialOf = peer)`): then the new link wins, which is what somebody wants who doubts the old one. If the far end has started
+  again meanwhile, [the second such dial wins](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh), and the first may not.
+- **A link that was opening while its peer was let go is refused, unless it outranks the link that was lost.** This end said its older count on it,
+  so the far end can rank it below the dead link and leave it. The next dial says the new count. One that outranks the dead link is taken, since the
+  far end moves to it as well. A redial is such a link, if its old link is found dead while it greets. A seam remembers this
+  of the 1,024 peers it let go last.
 - **The link that loses is closed once both goodbyes are through and the far end has read what we sent there.** A close on the far
   end's goodbye alone could lose a frame of ours. [`nw-send.md`](nw-send.md) says when it is cut instead. The new link's frames wait
   until the app has all that arrived on the old one, and never for its close, which could wait behind a full queue.
@@ -294,6 +297,11 @@ second. Each mesh harness says what its fabric does, and a declaration that is n
 | `:kuilt-nw` | lets the peer back on the same seam. Its count is the seam's, so a new seam is not claimed until it moves. |
 | `InMemoryLoom`, `CompositeLoom` | never has two links between the same two peers |
 | `:kuilt-nw-sockets` | cannot kill a link at one end only, so nothing is checked |
+
+`aLinkThatNeitherEndKnowsIsDead` stages the other case: nobody has noticed, and one end doubts the link and dials with `redialOf`. The new link
+has to win whatever the draw, with neither end missing the other for a moment. Every mesh does that. `:kuilt-nw` declares that it leaves
+it to the draw, until it moves. `aHealthyLinkThatIsDialledAgain` stages a wrong guess: the old link is fine, and one end redials it, or both at one
+moment. Nothing may be lost or repeated, and both ends have to keep the same link. All of them do, `:kuilt-nw` too.
 
 Nearby and WebRTC have no mesh suite, and so no answer yet.
 
