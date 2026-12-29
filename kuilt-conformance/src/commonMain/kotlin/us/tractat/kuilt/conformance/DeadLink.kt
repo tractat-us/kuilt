@@ -108,6 +108,21 @@ public sealed interface LateLoser {
     }
 }
 
+/** What came of [DeadLinkPair.crossWithALateLoser]. */
+public enum class LateLoserSeen {
+    /** The sender had written on its own link, which then lost. */
+    YES,
+
+    /** The reader's own link lost, so there was nothing to see. The links just opened. */
+    NO,
+
+    /**
+     * The links were held back for longer than the fabric waits for them, because the machine stood still. An order that is wrong says nothing
+     * then. The suite does it again with a new pair.
+     */
+    TOO_SLOW,
+}
+
 /** Which of two links to one peer a random draw favours. A harness has to fix it, since one run can pass by luck. */
 public enum class Favours {
     THE_OLDER_LINK,
@@ -198,10 +213,8 @@ public interface DeadLinkPair {
      * Each end has its own link open first, and [reader] hears nothing of the other's until its own has brought it a few frames.
      *
      * @param reader the id of [awake] or of [asleep].
-     * @return whether that was seen: the sender had written on its own link, which then lost. If the reader's own link loses there is
-     *   nothing to see, and the links just open.
      */
-    public suspend fun crossWithALateLoser(reader: PeerId): Boolean
+    public suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen
 
     /** Let go of both seams, and of whatever [die] left open. */
     public suspend fun release()

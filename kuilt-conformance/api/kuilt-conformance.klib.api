@@ -30,6 +30,18 @@ final enum class us.tractat.kuilt.conformance/Favours : kotlin/Enum<us.tractat.k
     final fun values(): kotlin/Array<us.tractat.kuilt.conformance/Favours> // us.tractat.kuilt.conformance/Favours.values|values#static(){}[0]
 }
 
+final enum class us.tractat.kuilt.conformance/LateLoserSeen : kotlin/Enum<us.tractat.kuilt.conformance/LateLoserSeen> { // us.tractat.kuilt.conformance/LateLoserSeen|null[0]
+    enum entry NO // us.tractat.kuilt.conformance/LateLoserSeen.NO|null[0]
+    enum entry TOO_SLOW // us.tractat.kuilt.conformance/LateLoserSeen.TOO_SLOW|null[0]
+    enum entry YES // us.tractat.kuilt.conformance/LateLoserSeen.YES|null[0]
+
+    final val entries // us.tractat.kuilt.conformance/LateLoserSeen.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance/LateLoserSeen> // us.tractat.kuilt.conformance/LateLoserSeen.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/LateLoserSeen // us.tractat.kuilt.conformance/LateLoserSeen.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.conformance/LateLoserSeen> // us.tractat.kuilt.conformance/LateLoserSeen.values|values#static(){}[0]
+}
+
 final enum class us.tractat.kuilt.conformance/MeshReturn : kotlin/Enum<us.tractat.kuilt.conformance/MeshReturn> { // us.tractat.kuilt.conformance/MeshReturn|null[0]
     enum entry ON_A_NEW_SEAM // us.tractat.kuilt.conformance/MeshReturn.ON_A_NEW_SEAM|null[0]
     enum entry ON_THE_SAME_SEAM // us.tractat.kuilt.conformance/MeshReturn.ON_THE_SAME_SEAM|null[0]
@@ -116,7 +128,7 @@ abstract interface us.tractat.kuilt.conformance/DeadLinkPair { // us.tractat.kui
     abstract val awake // us.tractat.kuilt.conformance/DeadLinkPair.awake|{}awake[0]
         abstract fun <get-awake>(): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/DeadLinkPair.awake.<get-awake>|<get-awake>(){}[0]
 
-    abstract suspend fun crossWithALateLoser(us.tractat.kuilt.core/PeerId): kotlin/Boolean // us.tractat.kuilt.conformance/DeadLinkPair.crossWithALateLoser|crossWithALateLoser(us.tractat.kuilt.core.PeerId){}[0]
+    abstract suspend fun crossWithALateLoser(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.conformance/LateLoserSeen // us.tractat.kuilt.conformance/DeadLinkPair.crossWithALateLoser|crossWithALateLoser(us.tractat.kuilt.core.PeerId){}[0]
     abstract suspend fun dialAgain() // us.tractat.kuilt.conformance/DeadLinkPair.dialAgain|dialAgain(){}[0]
     abstract suspend fun die() // us.tractat.kuilt.conformance/DeadLinkPair.die|die(){}[0]
     abstract suspend fun dieUnnoticed() // us.tractat.kuilt.conformance/DeadLinkPair.dieUnnoticed|dieUnnoticed(){}[0]

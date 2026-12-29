@@ -172,6 +172,19 @@ class DeadLinkRigTest {
     fun aRigThatNeverSeesTheLoserIsRefused(): TestResult =
         refused("nothing was seen", DeadLink.LetsThePeerBack(spoiled { SawNothing(it) })) { runAFirstLinkThatLosesAndOpensLast() }
 
+    /** The first run of each pair is too slow, and out of order. A mesh is not to blame for that. */
+    @Test
+    fun aRunThatWasTooSlowIsDoneAgain(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        var slow = 4
+        val rig = spoiled { if (slow-- > 0) TooSlow(HearsInOrder(it, atAsleep = listOf(2, 0, 1))) else it }
+        harness(DeadLink.LetsThePeerBack(rig)).runAFirstLinkThatLosesAndOpensLast()
+        assertTrue(slow < 0, "nothing was done again")
+    }
+
+    @Test
+    fun aRigThatIsAlwaysTooSlowIsRefused(): TestResult =
+        refused("too slow in", DeadLink.LetsThePeerBack(spoiled { TooSlow(it) })) { runAFirstLinkThatLosesAndOpensLast() }
+
     @Test
     fun aLateLoserNeedsAReason(): Unit = assertAll(
         { assertFailsWith<IllegalArgumentException> { LateLoser.ComesLate(" ") } },
@@ -285,7 +298,11 @@ class DeadLinkRigTest {
     }
 
     private class SawNothing(private val base: DeadLinkPair) : DeadLinkPair by base {
-        override suspend fun crossWithALateLoser(reader: PeerId): Boolean = base.crossWithALateLoser(reader).let { false }
+        override suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen = base.crossWithALateLoser(reader).let { LateLoserSeen.NO }
+    }
+
+    private class TooSlow(private val base: DeadLinkPair) : DeadLinkPair by base {
+        override suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen = base.crossWithALateLoser(reader).let { LateLoserSeen.TOO_SLOW }
     }
 
     private class Tells(private val base: DeadLinkPair) : DeadLinkPair by base {

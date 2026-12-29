@@ -25,6 +25,7 @@ import us.tractat.kuilt.conformance.DeadLinkPair
 import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.Favours
 import us.tractat.kuilt.conformance.LateLoser
+import us.tractat.kuilt.conformance.LateLoserSeen
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.RedialInDoubt
@@ -163,7 +164,7 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
             gate.complete(Unit)
         }
 
-        override suspend fun crossWithALateLoser(reader: PeerId): Boolean {
+        override suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen {
             val (writes, reads) = if (reader.value == "asleep") "awake" to "asleep" else "asleep" to "awake"
             val (writers, readers) = if (reader.value == "asleep") awakesAir to asleepsAir else asleepsAir to awakesAir
             val writersLink = radio.connect(writes, NwEndpoint(id = "ep-$reads", serviceName = reads))
@@ -179,7 +180,7 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
                 while ((readers.chunksIn[checkNotNull(readersLink.endOn(reads))] ?: 0) < 4) delay(1.milliseconds)
             }
             readers.letIn(loserHere)
-            return moved != null
+            return if (moved != null) LateLoserSeen.YES else LateLoserSeen.NO
         }
 
         override suspend fun die() = dieUnseenBy("asleep" to asleepApi)

@@ -465,6 +465,15 @@ public final class us/tractat/kuilt/conformance/LateLoser$KeepsTheOrder : us/tra
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/conformance/LateLoserSeen : java/lang/Enum {
+	public static final field NO Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static final field TOO_SLOW Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static final field YES Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static fun values ()[Lus/tractat/kuilt/conformance/LateLoserSeen;
+}
+
 public final class us/tractat/kuilt/conformance/LimitedRoute {
 	public fun <init> (Lus/tractat/kuilt/session/Room;Lus/tractat/kuilt/session/Room;ILkotlin/jvm/functions/Function0;)V
 	public final fun getFrameLimit ()I

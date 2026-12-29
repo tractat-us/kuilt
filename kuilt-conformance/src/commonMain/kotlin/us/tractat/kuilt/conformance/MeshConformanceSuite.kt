@@ -38,6 +38,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -741,8 +742,16 @@ public abstract class MeshConformanceSuite {
         override fun toString(): String = "$what heard $heard of ${sent.size}"
     }
 
-    /** `null` if the link that opened last won, so that there was nothing to see. */
-    private suspend fun lateLoserRun(rig: DeadLinkRig, favours: Favours, readerIsAwake: Boolean): LateLoserRun? = coroutineScope {
+    /** `null` if the link that opened last won, so that there was nothing to see. A machine that stood still gets another run. */
+    private suspend fun lateLoserRun(rig: DeadLinkRig, favours: Favours, readerIsAwake: Boolean): LateLoserRun? {
+        repeat(MOST_SLOW_RUNS) {
+            val (seen, run) = oneLateLoserRun(rig, favours, readerIsAwake)
+            if (seen != LateLoserSeen.TOO_SLOW) return run.takeIf { seen == LateLoserSeen.YES }
+        }
+        fail("rig: too slow in each of $MOST_SLOW_RUNS runs, so nothing was seen")
+    }
+
+    private suspend fun oneLateLoserRun(rig: DeadLinkRig, favours: Favours, readerIsAwake: Boolean): Pair<LateLoserSeen, LateLoserRun> = coroutineScope {
         val pair = rig.strangers(favours)
         val (reader, writer) = if (readerIsAwake) pair.awake to pair.asleep else pair.asleep to pair.awake
         val heard = reading(reader)
@@ -766,7 +775,7 @@ public abstract class MeshConformanceSuite {
             withTimeoutOrNull(rig.patience) { while (heard.texts().size < sent.size) delay(rig.step / 10) }
             // Long enough for a frame that is repeated.
             delay(rig.step)
-            LateLoserRun("the draw favours $favours, ${reader.selfId.value}", sent, heard.texts().map { it.toInt() }).takeIf { seen }
+            seen to LateLoserRun("the draw favours $favours, ${reader.selfId.value}", sent, heard.texts().map { it.toInt() })
         } finally {
             heard.job.cancel()
             withContext(NonCancellable) { pair.release() }
@@ -977,6 +986,9 @@ public abstract class MeshConformanceSuite {
         const val DEAD_LINK_FRAMES: Int = 3
         const val REDIAL_FRAMES: Int = 200
         const val REDIAL_BURST: Int = 10
+
+        /** How many runs a machine that stands still gets. */
+        const val MOST_SLOW_RUNS: Int = 5
 
         /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
         const val STALL_FRAMES: Int = 1_536
