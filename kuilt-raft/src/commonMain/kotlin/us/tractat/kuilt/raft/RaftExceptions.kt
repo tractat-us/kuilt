@@ -102,18 +102,20 @@ private const val DEFAULT_MEMBERSHIP_IN_PROGRESS_MESSAGE: String =
     "a membership change is already in progress — wait for it to commit before starting another"
 
 /**
- * Thrown by [RaftNode.changeMembership] when the change would make a voter of a node that has not yet answered this
- * leader in its current term. Nothing was appended, and the membership is unchanged.
+ * Thrown by [RaftNode.changeMembership] when the change would make a voter of a node that has not yet caught up with the
+ * present voters. Nothing was appended, and the membership is unchanged.
  *
- * [nodes] are the ones that are missing. Make each a learner first. The leader then sends it the log, and the change
- * goes through once it has accepted some of it. A node that is not a learner is sent nothing, so for it no retry helps.
+ * [nodes] are the ones that are behind. Make each a learner first. The leader then sends it the log, and the change goes
+ * through once the node has accepted it, from this leader and in its current term, as far as the entry that names the
+ * present voters. With a long log to read that takes a while. A node that is not a learner is sent nothing, so for it no
+ * retry helps.
  *
  * A voter that the others cannot reach counts against the majority from the moment it is added. If it has never heard of
  * this leader it can refuse it when it comes back, and then nothing can be committed any more (#4906).
  */
-public class VoterHasNotAnsweredException(
+public class VoterNotCaughtUpException(
     public val nodes: Set<NodeId>,
-) : Exception("cannot make a voter of ${nodes.map { it.value }.sorted()}: no answer yet to this leader in its term — add it as a learner first")
+) : Exception("cannot make a voter of ${nodes.map { it.value }.sorted()}: not caught up with the present voters yet — add it as a learner first, and try again")
 
 /**
  * Thrown by [RaftNode.transferLeadership] when the transfer could not complete.

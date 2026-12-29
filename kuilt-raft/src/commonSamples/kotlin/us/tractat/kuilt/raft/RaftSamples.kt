@@ -87,10 +87,10 @@ internal suspend fun sampleAddAVoter(leader: RaftNode, joiner: NodeId) {
     // A learner first. The leader sends it the log, and it counts toward no majority. A joiner that never comes costs nobody anything.
     leader.changeMembershipWithRetry(ClusterConfig(now.voters, now.learners + joiner))
 
-    // Then a voter. This tries for about four seconds, until the joiner has answered.
+    // Then a voter. This tries for about four seconds, until the joiner has caught up.
     try {
         leader.changeMembershipWithRetry(ClusterConfig(now.voters + joiner, now.learners - joiner))
-    } catch (e: VoterHasNotAnsweredException) {
-        // It is away. The group goes on without its vote, and `e.nodes` says who is missing. Try again when it is back.
+    } catch (e: VoterNotCaughtUpException) {
+        // It is away, or still reading a long log. The group goes on without its vote. Try again later.
     }
 }

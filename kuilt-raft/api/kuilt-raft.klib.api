@@ -1368,11 +1368,11 @@ final class us.tractat.kuilt.raft/StoredSnapshot { // us.tractat.kuilt.raft/Stor
         final fun <get-state>(): kotlin/ByteArray // us.tractat.kuilt.raft/StoredSnapshot.state.<get-state>|<get-state>(){}[0]
 }
 
-final class us.tractat.kuilt.raft/VoterHasNotAnsweredException : kotlin/Exception { // us.tractat.kuilt.raft/VoterHasNotAnsweredException|null[0]
-    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.raft/NodeId>) // us.tractat.kuilt.raft/VoterHasNotAnsweredException.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.raft.NodeId>){}[0]
+final class us.tractat.kuilt.raft/VoterNotCaughtUpException : kotlin/Exception { // us.tractat.kuilt.raft/VoterNotCaughtUpException|null[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.raft/NodeId>) // us.tractat.kuilt.raft/VoterNotCaughtUpException.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.raft.NodeId>){}[0]
 
-    final val nodes // us.tractat.kuilt.raft/VoterHasNotAnsweredException.nodes|{}nodes[0]
-        final fun <get-nodes>(): kotlin.collections/Set<us.tractat.kuilt.raft/NodeId> // us.tractat.kuilt.raft/VoterHasNotAnsweredException.nodes.<get-nodes>|<get-nodes>(){}[0]
+    final val nodes // us.tractat.kuilt.raft/VoterNotCaughtUpException.nodes|{}nodes[0]
+        final fun <get-nodes>(): kotlin.collections/Set<us.tractat.kuilt.raft/NodeId> // us.tractat.kuilt.raft/VoterNotCaughtUpException.nodes.<get-nodes>|<get-nodes>(){}[0]
 }
 
 final value class us.tractat.kuilt.raft/ClientId { // us.tractat.kuilt.raft/ClientId|null[0]

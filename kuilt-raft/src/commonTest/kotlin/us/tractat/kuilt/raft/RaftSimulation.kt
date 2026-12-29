@@ -395,7 +395,7 @@ class RaftSimulation(
      * and retrying as leadership moves. A dynamic-membership change legitimately races leader
      * elections (a freshly-promoted voter may time out and unseat the leader, a removed leader steps
      * down), so a test must not pin a single `leader` reference across the call. Retries on
-     * [NotLeaderException] (leadership moved), [VoterHasNotAnsweredException] and [MembershipChangeInProgressException] (a change —
+     * [NotLeaderException] (leadership moved), [VoterNotCaughtUpException] and [MembershipChangeInProgressException] (a change —
      * possibly a prior attempt completed by a new leader — is still settling). Returns the committed
      * config once a leader accepts and commits the change. A new voter is made a learner first, which is the only way in (#4906).
      */
@@ -409,7 +409,7 @@ class RaftSimulation(
                     return@awaitOrDump l.changeMembership(target)
                 } catch (_: NotLeaderException) {
                     tick()
-                } catch (_: VoterHasNotAnsweredException) {
+                } catch (_: VoterNotCaughtUpException) {
                     tick()
                 } catch (_: MembershipChangeInProgressException) {
                     tick()

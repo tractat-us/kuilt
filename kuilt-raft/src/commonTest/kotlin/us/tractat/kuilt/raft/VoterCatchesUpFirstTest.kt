@@ -16,11 +16,12 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The leader makes a voter only of a node that has accepted something from it in its term (#4906).
+ * The leader makes a voter only of a node that has accepted the log from it, in its term, as far as the entry that names the
+ * present voters (#4906).
  *
  * a, b and c start as voters unless a test says otherwise, d and e as learners.
  */
-class VoterAnswersFirstTest {
+class VoterCatchesUpFirstTest {
 
     private val a = NodeId("a")
     private val b = NodeId("b")
@@ -61,7 +62,7 @@ class VoterAnswersFirstTest {
         val id = nodes.entries.single { it.value === leader }.key
         val before = storages.getValue(id).entries().size
         val config = leader.membership.value
-        val refusal = assertFailsWith<VoterHasNotAnsweredException> { change(target) }
+        val refusal = assertFailsWith<VoterNotCaughtUpException> { change(target) }
         assertAll(
             { assertEquals(missing, refusal.nodes) },
             { assertEquals(config, leader.membership.value) },
@@ -138,6 +139,33 @@ class VoterAnswersFirstTest {
         assertRefused(ClusterConfig(setOf(a, c)), missing = setOf(c))
     }
 
+    /** d knows who votes. That e has become a learner since is nothing that it has to know. */
+    @Test
+    fun learnersThatComeAndGoKeepNobodyFromCatchingUp() = group {
+        change(ClusterConfig(setOf(a, b, c), setOf(d)))
+        delay(SHORT)
+        cutOff(d)
+        change(ClusterConfig(setOf(a, b, c), setOf(d, e)))
+        change(ClusterConfig(setOf(a, b, c, d), setOf(e)))
+        assertEquals(setOf(a, b, c, d), awaitLeader().membership.value.voters)
+    }
+
+    /** The entry that names the present voters is in a snapshot by now, and d has only what came before it. */
+    @Test
+    fun aNodeThatLacksTheSnapshotWithThePresentVotersIsBehind() = group {
+        val voters = setOf(a, b, e)
+        cutOff(d)
+        change(ClusterConfig(voters, setOf(c, d)))
+        val leader = awaitLeader(among = voters)
+        val through = leader.commitIndex.value
+        leader.snapshots.value = Snapshot(through, byteArrayOf(1))
+        awaitTrue("the leader has only the snapshot") { leader.compactionFloor.value == through }
+        assertRefused(ClusterConfig(voters + d, setOf(c)), missing = setOf(d))
+        heal()
+        delay(1.seconds)
+        change(ClusterConfig(voters + d, setOf(c)))
+    }
+
     /** d refuses what the leader sends, and that comes through. */
     @Test
     fun aRefusalIsNoAnswer() = group {
@@ -166,7 +194,7 @@ class VoterAnswersFirstTest {
         change(ClusterConfig(setOf(a, b, c)))
         val leader = awaitLeader()
         val began = now()
-        val refusal = assertFailsWith<VoterHasNotAnsweredException> { leader.changeMembershipWithRetry(ClusterConfig(setOf(a, b, c, e))) }
+        val refusal = assertFailsWith<VoterNotCaughtUpException> { leader.changeMembershipWithRetry(ClusterConfig(setOf(a, b, c, e))) }
         val took = now() - began
         assertAll(
             { assertEquals(setOf(e), refusal.nodes) },
@@ -180,7 +208,7 @@ class VoterAnswersFirstTest {
         cutOff(d)
         val leader = lead(b)
         val target = ClusterConfig(setOf(a, b, c, d), setOf(e))
-        assertFailsWith<VoterHasNotAnsweredException> { leader.changeMembershipWithRetry(target, maxAttempts = 3) }
+        assertFailsWith<VoterNotCaughtUpException> { leader.changeMembershipWithRetry(target, maxAttempts = 3) }
         heal()
         leader.changeMembershipWithRetry(target)
         assertEquals(target, leader.membership.value)

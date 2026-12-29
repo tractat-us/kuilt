@@ -47,7 +47,7 @@ import us.tractat.kuilt.raft.LeadershipTransferException
 import us.tractat.kuilt.raft.LogEntry
 import us.tractat.kuilt.raft.MembershipChangeInProgressException
 import us.tractat.kuilt.raft.MembershipRefusal
-import us.tractat.kuilt.raft.VoterHasNotAnsweredException
+import us.tractat.kuilt.raft.VoterNotCaughtUpException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftConfig
@@ -4225,6 +4225,24 @@ internal class RaftEngine(
     }
 
     /**
+     * The index from which on the log says that [voters], the present ones, are the voters. A node that holds the log up to here
+     * knows them, this leader among them, and refuses it no more. A log that is read in pieces can end at an older set before.
+     *
+     * A change of the learners alone does not move it, so learners that come and go keep nobody from catching up. At least 1:
+     * a node that has accepted nothing knows only what it was started with.
+     */
+    private fun firstIndexThatNames(voters: Set<NodeId>): Long {
+        fun ConfigPayload.says() = old == null && new.voters == voters
+        var from = 1L
+        for (entry in state.log.asReversed()) {
+            val config = entry.config ?: continue
+            if (!config.says()) return from
+            from = entry.index
+        }
+        return if (state.snapshotConfig?.says() == true) maxOf(1L, state.snapshotIndex) else from
+    }
+
+    /**
      * Leader: validate and initiate a membershipState change request from [changeMembership].
      *
      * A learner-set-only change (voter set unchanged) appends a single `Simple(target)` entry — no
@@ -4232,7 +4250,7 @@ internal class RaftEngine(
      * transitions through §6 joint consensus: dual majorities for commit/election until C_new commits,
      * at which point [onConfigCommitted] appends `Simple(new)` and completes the change. Rejected when
      * not leader, when a change is already in progress, when the target voter set is empty, when a new
-     * voter has not answered this leader in its term (#4906), or when the config entry cannot fit the
+     * voter does not yet hold the present voter set (#4906), or when the config entry cannot fit the
      * transport ([configRefusal]).
      */
     private suspend fun onChangeMembership(target: ClusterConfig, deferred: CompletableDeferred<ClusterConfig>) {
@@ -4298,11 +4316,12 @@ internal class RaftEngine(
             return
         }
         // Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole
-        // snapshot moves it off 0. A voter that stays one is not asked, or a dead one could never be removed.
-        val unanswered = (target.voters - current.config.voters).filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) == 0L }
-        if (unanswered.isNotEmpty()) {
-            debug { "onChangeMembership: rejected — no answer in term ${state.currentTerm} from $unanswered" }
-            deferred.completeExceptionally(VoterHasNotAnsweredException(unanswered))
+        // snapshot moves it. A voter that stays one is not asked, or a dead one could never be removed.
+        val from = firstIndexThatNames(current.config.voters)
+        val behind = (target.voters - current.config.voters).filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) < from }
+        if (behind.isNotEmpty()) {
+            debug { "onChangeMembership: rejected — not caught up to index $from in term ${state.currentTerm}: $behind" }
+            deferred.completeExceptionally(VoterNotCaughtUpException(behind))
             return
         }
         pendingConfigChange = deferred

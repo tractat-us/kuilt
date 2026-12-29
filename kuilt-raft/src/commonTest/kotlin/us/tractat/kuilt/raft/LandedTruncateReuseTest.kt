@@ -399,7 +399,7 @@ class LandedTruncateReuseTest {
                 } catch (_: NotLeaderException) {
                 } catch (_: LeadershipLostException) {
                 } catch (_: MembershipChangeInProgressException) {
-                } catch (_: VoterHasNotAnsweredException) {
+                } catch (_: VoterNotCaughtUpException) {
                 }
             }
         }

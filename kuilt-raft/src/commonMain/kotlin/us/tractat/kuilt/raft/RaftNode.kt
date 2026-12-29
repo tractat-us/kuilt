@@ -410,9 +410,9 @@ public interface RaftNode {
      *
      * ## A new voter is a learner first
      *
-     * The leader makes a node a voter only once that node has accepted something from it in its current term. Only a
-     * member is sent anything, so add the node as a learner, then make it a voter in a second change. The sample below
-     * does it, with [changeMembershipWithRetry] to wait for the answer.
+     * The leader makes a node a voter only once that node has accepted the log from it, in its current term, as far as the
+     * entry that names the present voters. Only a member is sent anything, so add the node as a learner, then make it a voter in a second change. The sample below
+     * does it, with [changeMembershipWithRetry] to wait until the node has caught up. With a long log that takes a while.
      *
      * A node that is away then costs nobody anything. As a voter it would count against the majority at once, and one
      * that has never heard of the leader can refuse it when it comes back, which could stop the group for good. A voter
@@ -421,7 +421,7 @@ public interface RaftNode {
      * ## Failure modes
      *
      * - [NotLeaderException] — this node is not the leader, or a leadership transfer is in flight.
-     * - [VoterHasNotAnsweredException] — a new voter has not answered this leader yet. Nothing was appended. It names
+     * - [VoterNotCaughtUpException] — a new voter has not caught up yet. Nothing was appended. It names
      *   the nodes.
      * - [MembershipChangeInProgressException] — a config entry is already uncommitted;
      *   only one change may be in flight at a time. Its

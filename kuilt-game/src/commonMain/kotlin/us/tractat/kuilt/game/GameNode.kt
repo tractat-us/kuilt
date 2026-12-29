@@ -1175,9 +1175,9 @@ private suspend fun freePlacesOfTheGone(seam: Seam, membership: HostMembership, 
  * and any peer in [excluded],
  * which is asked again each time the peers or the voters change.
  *
- * A joiner gets its seat once it has answered the host (#4906), which mostly takes one round. One that is silent for longer
- * stays a learner, and is tried again after the others. So one that is away holds up neither the game nor, for long, the
- * players behind it. Whoever still waits when the [target] is reached is no learner any more.
+ * A joiner gets its seat once it has caught up (#4906), which mostly takes one round. One that takes longer stays a learner,
+ * and is tried again after the others, for as long as there is a seat. So one that is away holds up neither the game nor,
+ * for long, the players behind it. Whoever still waits when the [target] is reached is no learner any more.
  *
  * The roster can fill without this loop, when a failed eviction turns out to have been undone (#4636).
  * This returns then, rather than seat one voter too many.
@@ -1189,15 +1189,15 @@ internal suspend fun admitVotersUntil(
     presence: GamePresence,
     excluded: () -> Set<NodeId> = { emptySet() },
 ) {
-    var silent = emptySet<NodeId>()
+    var behind = emptySet<NodeId>()
     while (membership.voters.value.size < target) {
-        val skipped = silent
+        val skipped = behind
         val joiner = if (skipped.isEmpty()) {
             nextVoterPeer(seam, membership, target, excluded, presence)
         } else {
-            withTimeoutOrNull(ANSWER_PAUSE) { nextVoterPeer(seam, membership, target, { excluded() + skipped }, presence) }
+            withTimeoutOrNull(CATCH_UP_PAUSE) { nextVoterPeer(seam, membership, target, { excluded() + skipped }, presence) }
         }
-        silent = when {
+        behind = when {
             joiner == null -> emptySet()
             membership.seat(joiner, seats = target) -> skipped
             else -> skipped + joiner
@@ -1207,20 +1207,20 @@ internal suspend fun admitVotersUntil(
 }
 
 /**
- * [HostMembership.admitVoter] until [joiner] has answered, or has been silent for [ANSWER_TRIES] times [ANSWER_PAUSE]. The
+ * [HostMembership.admitVoter] until [joiner] has caught up, for at most [CATCH_UP_TRIES] times [CATCH_UP_PAUSE]. The
  * next one is not picked at once: it may be a peer that has not said yet that it only wants to watch.
  */
 private suspend fun HostMembership.seat(joiner: NodeId, seats: Int): Boolean {
-    repeat(ANSWER_TRIES) {
+    repeat(CATCH_UP_TRIES) {
         if (admitVoter(joiner, seats)) return true
-        delay(ANSWER_PAUSE)
+        delay(CATCH_UP_PAUSE)
     }
     return false
 }
 
-/** How long the host waits before it tries again to seat a joiner that has not answered yet. */
-private val ANSWER_PAUSE = 10.milliseconds
-private const val ANSWER_TRIES = 25
+/** How long the host waits before it tries again to seat a joiner that has not caught up yet. */
+private val CATCH_UP_PAUSE = 10.milliseconds
+private const val CATCH_UP_TRIES = 25
 
 /**
  * Suspends until a voter-intending peer appears in [seam.peers] that is neither an admitted voter,
