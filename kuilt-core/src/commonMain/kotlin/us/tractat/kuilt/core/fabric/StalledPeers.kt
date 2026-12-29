@@ -20,11 +20,19 @@ import kotlin.time.Duration.Companion.minutes
  * An app that hangs while its networking runs on comes back at every redial. It takes one window of data, and is let go
  * again a stall bound later, for ever. A phone that froze looks the same the first time, and is healthy once it wakes. So
  * **the first stall costs nothing, and the second one keeps the peer out for [stallBound].** Each one after that doubles
- * the time, up to [LONGEST]. A peer that goes [LONGEST] without a stall, and was not kept out in that time, starts again
- * from the beginning.
+ * the time, up to [LONGEST].
  *
- * Only a stall counts. A link that broke, or was replaced, or whose path was out for too long, says nothing about the
- * far end.
+ * **A peer starts again from the beginning** in two ways:
+ * - It came back and read on, for [stallBound] or longer. An app that hangs takes what fits in a buffer and stops. A peer whose
+ *   network was out reads on as soon as it is back.
+ * - It did not stop reading within [LONGEST] of being let back in. A stall is found a [stallBound] later.
+ *
+ * Only a stall counts. A link that broke, or was replaced, says nothing about the far end. Nor does one whose path was out,
+ * **where the transport watches its path** ([LinkTraits.path]). Where it does not, as on TCP and WebSocket, an outage of [stallBound]
+ * with data out is a stall like any other. The first of the two ways keeps such outages from adding up.
+ *
+ * It takes no lock but its own, so it may be called under a mesh's. Like any `MutableStateFlow`, [keptOut] can run a collector
+ * inside the call, if that collector is on an unconfined dispatcher.
  *
  * @param scope is the mesh's, which says with [clear] that it has ended.
  */
@@ -33,7 +41,6 @@ internal class StalledPeers(private val stallBound: Duration, private val scope:
         var timer: Job? = null
     }
 
-    /** No other lock is taken while this is held, so a mesh may call in here under its own. */
     private val lock = reentrantLock()
     private val stalls = mutableMapOf<PeerId, Stall>()
 
@@ -41,18 +48,18 @@ internal class StalledPeers(private val stallBound: Duration, private val scope:
     private val _keptOut = MutableStateFlow(emptySet<PeerId>())
     val keptOut: StateFlow<Set<PeerId>> = _keptOut.asStateFlow()
 
-    /** [peer] has just been let go for a stall. */
-    fun add(peer: PeerId) {
-        val timer = lock.withLock {
-            val before = stalls[peer]
-            before?.timer?.cancel()
-            val keptOutFor =
-                if (before == null) Duration.ZERO else (before.keptOutFor * 2).coerceIn(stallBound, maxOf(LONGEST, stallBound))
-            val stall = Stall(keptOutFor).also { stalls[peer] = it }
-            if (keptOutFor.isPositive()) _keptOut.value += peer
-            scope.launch(start = CoroutineStart.LAZY) { letBackIn(peer, stall) }.also { stall.timer = it }
-        }
-        timer.start()
+    /** [peer] has just been let go for a stall, on a link on which it had read on [for][readOnFor] so long. [wakes] starts the timer. */
+    fun add(peer: PeerId, readOnFor: Duration, wakes: Wakeups): Unit = lock.withLock {
+        val before = stalls[peer]
+        before?.timer?.cancel()
+        val keptOutFor =
+            if (before == null || readOnFor >= stallBound) Duration.ZERO
+            else (before.keptOutFor * 2).coerceIn(stallBound, maxOf(LONGEST, stallBound))
+        val stall = Stall(keptOutFor).also { stalls[peer] = it }
+        if (keptOutFor.isPositive()) _keptOut.value += peer
+        val timer = scope.launch(start = CoroutineStart.LAZY) { letBackIn(peer, stall) }
+        stall.timer = timer
+        wakes += { timer.start() }
     }
 
     /** The mesh has ended, and its timers with it. */
@@ -65,7 +72,7 @@ internal class StalledPeers(private val stallBound: Duration, private val scope:
         delay(stall.keptOutFor)
         // A newer stall cancels this timer, but it may be past the wait by then. So may one of a mesh that ends.
         lock.withLock { if (stalls[peer] === stall) _keptOut.value -= peer }
-        delay(LONGEST)
+        delay(LONGEST + stallBound)
         lock.withLock { if (stalls[peer] === stall) stalls.remove(peer) }
     }
 

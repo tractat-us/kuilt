@@ -94,12 +94,17 @@ import us.tractat.kuilt.core.SeamTorn
  */
 public interface Mesh : Seam, PrincipalRoster {
     /**
-     * The peers that are kept out for now, because they stopped reading more than once within two minutes. **Do not dial
+     * The peers that are kept out for now, because they have stopped reading again and again. **Do not dial
      * them:** the link would be cut before either end lists the other. Dial one again once it has left this set.
      *
      * The first time a peer stops reading it is let go, and may come back at once, since a phone that froze looks the same. After the
      * second time it is kept out for the stall bound, which is 10 s by default. Each further time doubles that, up to two
-     * minutes. A peer that is let back in, and then goes two minutes without stopping, starts again from the beginning.
+     * minutes. **It starts again from the beginning** once it has been let back in and has then either read on for a stall
+     * bound, or not stopped within two minutes.
+     *
+     * **An outage of the network can look the same.** Where the transport does not watch its path, as TCP and WebSocket do not
+     * ([LinkTraits.path]), one that outlasts the stall bound while something is being sent counts as a peer that stopped. Outages
+     * do not add up, since a healthy peer reads on in between. If they come so close together that it cannot, it may be in here for a while.
      *
      * A peer is in here before it leaves [peers], so whoever sees it leave can look here first. It is empty once the seam has ended.
      */
@@ -174,6 +179,9 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
     val farGoodbye = CompletableDeferred<Unit>()
 
     suspend fun awaitLost(): LinkLoss = formed.awaitLost()
+
+    /** How long the far end has been seen to read on here ([PacedConnection.readOnFor]). */
+    val readOnFor: Duration get() = (conn as? PacedConnection)?.readOnFor ?: Duration.ZERO
 
     /** Whether a feature of the link has found it lost. Then [awaitQuiet] returns too. */
     val isLost: Boolean get() = formed.lost.isCompleted
@@ -335,7 +343,8 @@ public suspend fun meshSeam(
  *
  * All other parameters behave exactly as documented on [meshSeam].
  *
- * @param stallBound how long a peer may show no sign of reading before the mesh lets it go. See [DEFAULT_MESH_STALL_BOUND].
+ * @param stallBound how long a peer may show no sign of reading before the mesh lets it go. See [DEFAULT_MESH_STALL_BOUND]. It is also how
+ *   long a peer is first kept out, and how long it has to read on to start again from the beginning: see [Mesh.refused].
  * @param maxQueuedBytes how much may wait for one peer before a [Seam.broadcast] waits. See [DEFAULT_MESH_MAX_QUEUED_BYTES].
  * @param onLinkNotOpened called for each of [connections] that does not open, as it fails, with that one of [connections]
  *   and the reason. `kuilt-core` has no logger, and a mesh that goes on without a peer throws nothing. So **write a log
@@ -420,7 +429,8 @@ public const val DEFAULT_MESH_ORDERING_HOLD_CAPACITY: Int = DeliveryPolicy.DEFAU
  * tune, not a derived one (#4402).
  *
  * Each end tells the other how much it has read. So a peer that reads slowly is kept, however slow it is, and one that
- * has stopped is let go: its link is cut and it leaves [Seam.peers] (#4546). It may dial in again.
+ * has stopped is let go: its link is cut and it leaves [Seam.peers] (#4546). It may dial in again at once the first time, and
+ * is kept out for this long the second time: see [Mesh.refused].
  * `docs/architecture/link-stall.md` has the rule.
  *
  * Frames for a slow peer wait in a queue of its own, so they hold up nobody else until it is full: see [DEFAULT_MESH_MAX_QUEUED_BYTES].
@@ -1259,7 +1269,7 @@ private class MeshSeam(
             outboxes.remove(link.remoteId)?.end(wakes)
             letGoAt[link.remoteId] = memory.dropped()
             // Before the roster too, so that a redial which that sets off is already turned away.
-            if (loss == LinkLoss.Stalled) stalledPeers.add(link.remoteId)
+            if (loss == LinkLoss.Stalled) stalledPeers.add(link.remoteId, link.readOnFor, wakes)
             // Before the roster, so that whoever is told of `Torn` finds nobody's principal.
             publishClaims()
             if (loss == null) arrivals[link.remoteId]?.oweWhatIsInLine()
