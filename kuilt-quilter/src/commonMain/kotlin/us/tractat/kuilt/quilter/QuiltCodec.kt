@@ -53,7 +53,7 @@ internal class QuiltCodec<S>(val stateSerializer: KSerializer<S>, stateFormat: B
  * `alwaysUseByteString`, or a `ByteArray` in the state would be a list of numbers, where every byte outside `-24..23` costs two. That
  * nearly doubled a `HyperLogLog`. Nothing else in a state is written another way because of it.
  *
- * A build from before protocol 31 refuses a `ByteArray` written like this, and this one refuses its.
+ * A build from before this setting refuses a `ByteArray` written like this, and this one refuses its.
  */
 internal val STATE_FORMAT: BinaryFormat = Cbor { alwaysUseByteString = true }
 

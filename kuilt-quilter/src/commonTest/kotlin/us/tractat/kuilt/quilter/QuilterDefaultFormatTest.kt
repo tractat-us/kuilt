@@ -22,7 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 /**
- * How a [Quilter] writes a [ByteArray] in its state when the app gives it no format: as a byte string, and before protocol 31 as a
+ * How a [Quilter] writes a [ByteArray] in its state when the app gives it no format: as a byte string, and in older builds as a
  * list of numbers, at up to twice the size. A `HyperLogLog` holds one, and so may an app's own value.
  */
 class QuilterDefaultFormatTest {
@@ -34,7 +34,7 @@ class QuilterDefaultFormatTest {
 
     private val today = QuiltCodec(sketches)
 
-    /** The one that every build before protocol 31 had by default. */
+    /** The one that older builds have by default. */
     private val before = QuiltCodec(sketches, Cbor)
 
     @Test
