@@ -35,6 +35,7 @@ CONSTANTS
     LogCheck,       \* a vote goes only to a log as good as the voter's
     VotesOnce,      \* a voter gives one vote in a term
     OwnTermOnly,    \* a leader counts copies only of entries of its own term
+    Gate,           \* whom a node lets lead it: "anyone"; "own", a voter of its own configuration; or "vouched", also one that such a voter follows
     Begun,          \* the leader that the group has when the search begins, with an entry that only the newest know; or NoNode
     NoNode
 
@@ -43,10 +44,11 @@ VARIABLES
     up, role, votes, commit,      \* lost in a crash
     tried,                        \* tried[i]: whom caretaker i has handed over to since a leader that was none
     tn,                           \* tn[j]: the term of the TimeoutNow on its way to j, or 0
+    hears,                        \* hears[j]: whose messages j has taken in its term.  Kept only where Gate is not "anyone".
     chosen, lost,                 \* ghosts: the longest log ever committed, and whether another one was
     moves, crashes, flaps, losses, compacts, changes
 
-raft == <<term, voted, log, base, snap, up, role, votes, commit, tn, tried, chosen, lost>>
+raft == <<term, voted, log, base, snap, up, role, votes, commit, tn, tried, chosen, lost, hears>>
 budgets == <<moves, crashes, flaps, losses, compacts, changes>>
 vars == <<raft, budgets>>
 
@@ -77,6 +79,20 @@ Promotable(i) ==
     \/ \E k \in CfgIdx(l) : i \in VotersOf(l[k].cf) /\ \A k2 \in CfgIdx(l) : k2 > k => k2 > commit[i]
     \/ i \in FirstVoters /\ \A k \in CfgIdx(l) : k > commit[i]
 
+(* Whom a node lets lead it (#4899) *)
+
+Up == {i \in Nodes : up[i]}
+Names(v, l) == l \in VotersOf(CfgOf(log[v]))
+\* v takes a message of l now
+Takes(l, v) ==
+    \/ Gate = "anyone" \/ Names(v, l)
+    \/ Gate = "vouched" /\ \E k \in (VotersOf(CfgOf(log[v])) \cap Reach(v)) \ {v} : up[k] /\ term[k] = term[l] /\ hears[k] = l
+\* Those that would come to take l's messages if it led: of those that it sends to, whoever knows it, whoever knows one of those, and so on
+More(l, S) == S \cup {v \in Up \cap Targets(l) \cap Reach(l) : Names(v, l) \/ \E k \in (S \cap Reach(v)) \ {l} : Names(v, k)}
+WouldFollow(l) == IF Gate = "anyone" THEN {v \in Reach(l) : up[v]} ELSE More(l, More(l, More(l, {l})))
+Answer(l) == IF Gate = "own" THEN {l} \cup {v \in Reach(l) : up[v] /\ Names(v, l)} ELSE WouldFollow(l)
+Heard(j, i) == IF Gate = "anyone" THEN hears ELSE [hears EXCEPT ![j] = i]
+
 LastTerm(l) == IF l = <<>> THEN 0 ELSE l[Len(l)].t
 LogOk(i, v) ==
     \/ ~LogCheck
@@ -103,7 +119,6 @@ MayStand(i) ==
 Leads(i) == up[i] /\ role[i] = "L"
 Caretaker(i) == Leads(i) /\ TooOld(i) /\ Stand = "caretaker"
 Ordinary(i) == Leads(i) /\ ~Caretaker(i)
-Up == {i \in Nodes : up[i]}
 
 -----------------------------------------------------------------------------
 Init ==
@@ -114,6 +129,7 @@ Init ==
     /\ up = [i \in Nodes |-> TRUE] /\ role = [i \in Nodes |-> IF i = Begun THEN "L" ELSE "F"]
     /\ votes = [i \in Nodes |-> {}] /\ commit = [i \in Nodes |-> 0] /\ tn = [i \in Nodes |-> 0]
     /\ tried = [i \in Nodes |-> {}] /\ chosen = <<>> /\ lost = FALSE
+    /\ hears = [i \in Nodes |-> NoNode]
     /\ moves = 0 /\ crashes = 0 /\ flaps = 0 /\ losses = 0 /\ compacts = 0 /\ changes = 0
 
 (* Elections *)
@@ -123,13 +139,14 @@ Campaign(i, t) ==
     /\ voted' = [voted EXCEPT ![i] = i]
     /\ role' = [role EXCEPT ![i] = "C"]
     /\ votes' = [votes EXCEPT ![i] = {i}]
+    /\ hears' = Heard(i, NoNode)
     /\ UNCHANGED <<log, base, snap, up, commit, chosen, lost>>
 
 CouldVote(c, v) ==
     /\ up[v] /\ v \in Reach(c) /\ LogOk(c, v)
     /\ term[v] < term[c] \/ (term[v] = term[c] /\ (voted[v] \in {NoNode, c} \/ ~VotesOnce) /\ role[v] # "L")
 CanWin(c) == Quorum(votes[c] \cup {v \in Nodes : CouldVote(c, v)}, CfgOf(log[c]))
-Hears(v) == \E l \in Nodes : Leads(l) /\ term[l] >= term[v] /\ (v = l \/ v \in Targets(l) \cap Reach(l))
+Hears(v) == \E l \in Nodes : Leads(l) /\ term[l] >= term[v] /\ (v = l \/ v \in Targets(l) \cap Answer(l))
 PreVotes(i) == {v \in Up \cap Reach(i) : LogOk(i, v)}
 \* Those that a majority of those that are up would make a leader, if they stood
 Electable == {i \in Up : Promotable(i) /\ Quorum(PreVotes(i), CfgOf(log[i]))}
@@ -151,10 +168,11 @@ Flap(i) ==
     /\ Campaign(i, NextTerm) /\ flaps' = flaps + 1
     /\ UNCHANGED <<tn, tried, moves, crashes, losses, compacts, changes>>
 
-Follow(v, t) ==      \* v learns of a later term
+Follow(v, t, by) ==  \* v learns of a later term, or takes a message of leader `by`
     /\ term' = [term EXCEPT ![v] = t]
     /\ role' = [role EXCEPT ![v] = "F"]
     /\ votes' = [votes EXCEPT ![v] = {}]
+    /\ hears' = Heard(v, by)
 
 \* The vote that makes a majority also makes the leader, in one step.
 Wins(i, from) ==
@@ -172,27 +190,28 @@ Vote(i, v) ==
           /\ IF won THEN Wins(i, from) ELSE log' = log
     /\ term' = [term EXCEPT ![v] = term[i]]
     /\ voted' = [voted EXCEPT ![v] = i]
+    /\ hears' = Heard(v, NoNode)
     /\ UNCHANGED <<base, snap, up, commit, tn, tried, chosen, lost, budgets>>
 
 \* v has a later term than leader or candidate i, or refuses it a vote and takes its term
 Learns(i, v) ==
     /\ up[i] /\ up[v] /\ v \in Reach(i) /\ role[i] = "C" /\ ~LogOk(i, v) /\ term[v] < term[i] /\ v \in VotersOf(CfgOf(log[i]))
-    /\ Follow(v, term[i]) /\ voted' = [voted EXCEPT ![v] = NoNode]
+    /\ Follow(v, term[i], NoNode) /\ voted' = [voted EXCEPT ![v] = NoNode]
     /\ UNCHANGED <<log, base, snap, up, commit, tn, tried, chosen, lost, budgets>>
 Deposed(l, v) ==
-    /\ Leads(l) /\ up[v] /\ v \in Targets(l) \cap Reach(l) /\ term[v] > term[l]
-    /\ Follow(l, term[v]) /\ voted' = [voted EXCEPT ![l] = NoNode]
+    /\ Leads(l) /\ up[v] /\ v \in Targets(l) \cap Reach(l) /\ term[v] > term[l] /\ Takes(l, v)
+    /\ Follow(l, term[v], NoNode) /\ voted' = [voted EXCEPT ![l] = NoNode]
     /\ UNCHANGED <<log, base, snap, up, commit, tn, tried, chosen, lost, budgets>>
 
 StopLeading(l) ==
     /\ Leads(l)
-    /\ \/ ~Quorum(Up \cap Reach(l), CfgOf(log[l]))                    \* CheckQuorum
+    /\ \/ ~Quorum(Answer(l), CfgOf(log[l]))                          \* CheckQuorum
        \/ ~Promotable(l)                                              \* removed, and that is committed
        \/ ~MayStand(l)                                                \* learned that it is too old
        \/ /\ Caretaker(l) /\ LetsGo = "stepsDown"
           /\ \E j \in Up \cap VotersOf(CfgOf(log[l])) : HasLogOf(j, l) /\ ~TooOld(j)
     /\ role' = [role EXCEPT ![l] = "F"]
-    /\ UNCHANGED <<term, voted, log, base, snap, up, votes, commit, tn, tried, chosen, lost, budgets>>
+    /\ UNCHANGED <<term, voted, log, base, snap, up, votes, commit, tn, tried, chosen, lost, hears, budgets>>
 
 (* A caretaker hands over *)
 
@@ -211,7 +230,7 @@ Hand(i, j) ==
     /\ GoesRound /\ j \in tried[i] => \A k \in Rivals(i) \ tried[i] : ~MayBeFit(i, k)
     /\ tried' = [tried EXCEPT ![i] = IF ~GoesRound THEN {} ELSE IF j \in @ THEN {j} ELSE @ \cup {j}]
     /\ tn' = [tn EXCEPT ![j] = term[i]]
-    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, chosen, lost, budgets>>
+    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, chosen, lost, hears, budgets>>
 
 TakeOver(j) ==
     /\ up[j] /\ role[j] = "F" /\ tn[j] # 0 /\ tn[j] = term[j] /\ MayStand(j) /\ term[j] < MaxTerm
@@ -220,13 +239,13 @@ TakeOver(j) ==
 
 Lose(j) ==
     /\ losses < MaxLosses /\ tn[j] # 0 /\ tn' = [tn EXCEPT ![j] = 0] /\ losses' = losses + 1
-    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, tried, chosen, lost>>
+    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, tried, chosen, lost, hears>>
     /\ UNCHANGED <<moves, crashes, flaps, compacts, changes>>
 
 (* The log *)
 
 Copy(i, j) ==
-    /\ Leads(i) /\ up[j] /\ j \in Targets(i) \cap Reach(i) /\ term[j] <= term[i]
+    /\ Leads(i) /\ up[j] /\ j \in Targets(i) \cap Reach(i) /\ term[j] <= term[i] /\ Takes(i, j)
     /\ LET same == Common(log[i], log[j])
            installs == same < base[i]
            ends == IF installs THEN {base[i]}
@@ -237,9 +256,9 @@ Copy(i, j) ==
             /\ snap' = [snap EXCEPT ![j] = IF installs THEN snap[i] ELSE @]
             /\ tried' = IF Ordinary(i) THEN [tried EXCEPT ![j] = {}] ELSE tried
             /\ commit' = [commit EXCEPT ![j] = Max({@, Min(commit[i], k), IF installs THEN base[i] ELSE 0})]
-    /\ Follow(j, term[i])
+    /\ Follow(j, term[i], i)
     /\ voted' = IF term[j] < term[i] THEN [voted EXCEPT ![j] = NoNode] ELSE voted
-    /\ <<term, role, log, base, snap, commit, tried>>' # <<term, role, log, base, snap, commit, tried>>
+    /\ <<term, role, log, base, snap, commit, tried, hears>>' # <<term, role, log, base, snap, commit, tried, hears>>
     /\ UNCHANGED <<up, tn, chosen, lost, budgets>>
 
 \* `from` are those whose copies count.  A copy counts from the moment it is there.
@@ -253,7 +272,7 @@ CommitFrom(i, from) ==
           /\ LET now == SubSeq(log[i], 1, Max(ks)) IN
                /\ lost' = (lost \/ ~Agree(chosen, now))
                /\ chosen' = IF Len(now) > Len(chosen) THEN now ELSE chosen
-    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, tn, tried, budgets>>
+    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, tn, tried, hears, budgets>>
 
 \* A caretaker takes no proposal.  A newer node's proposal reaches an old leader through Forward.
 Propose(i) ==
@@ -263,7 +282,7 @@ Propose(i) ==
         /\ r > Knows(i) => ~ForwardSays
         /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], IF r > Knows(i) THEN 0 ELSE r, r, NoCfg))]
     /\ moves' = moves + 1
-    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost>>
+    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost, hears>>
     /\ UNCHANGED <<crashes, flaps, losses, compacts, changes>>
 
 ChangeVoters(i) ==
@@ -272,14 +291,14 @@ ChangeVoters(i) ==
     /\ CfgOf(log[i]).o = {}
     /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], 0, 0, [o |-> CfgOf(log[i]).w, w |-> NextVoters]))]
     /\ changes' = changes + 1
-    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost>>
+    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost, hears>>
     /\ UNCHANGED <<moves, crashes, flaps, losses, compacts>>
 
 FinishChange(i) ==
     /\ Ordinary(i) \/ (Caretaker(i) /\ AddsNoOp /\ HandedToNobody(i))      \* or its last voter would lack this entry
     /\ CfgOf(log[i]).o # {} /\ Max(CfgIdx(log[i])) <= commit[i]
     /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], 0, 0, [o |-> {}, w |-> CfgOf(log[i]).w]))]
-    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost, budgets>>
+    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost, hears, budgets>>
 
 \* The app has applied everything that is committed, and takes a snapshot
 Compact(i) ==
@@ -287,18 +306,18 @@ Compact(i) ==
     /\ base' = [base EXCEPT ![i] = commit[i]]
     /\ snap' = [snap EXCEPT ![i] = IF SnapSays THEN Max({@} \cup {log[i][k].n : k \in 1..commit[i]}) ELSE 0]
     /\ compacts' = compacts + 1
-    /\ UNCHANGED <<term, voted, log, up, role, votes, commit, tn, tried, chosen, lost>>
+    /\ UNCHANGED <<term, voted, log, up, role, votes, commit, tn, tried, chosen, lost, hears>>
     /\ UNCHANGED <<moves, crashes, flaps, losses, changes>>
 
 Crash(i) ==
     /\ crashes < MaxCrashes /\ up[i]
     /\ up' = [up EXCEPT ![i] = FALSE] /\ role' = [role EXCEPT ![i] = "F"]
     /\ votes' = [votes EXCEPT ![i] = {}] /\ commit' = [commit EXCEPT ![i] = base[i]] /\ tried' = [tried EXCEPT ![i] = {}]
-    /\ tn' = [tn EXCEPT ![i] = 0] /\ crashes' = crashes + 1
+    /\ tn' = [tn EXCEPT ![i] = 0] /\ crashes' = crashes + 1 /\ hears' = Heard(i, NoNode)
     /\ UNCHANGED <<term, voted, log, base, snap, chosen, lost, moves, flaps, losses, compacts, changes>>
 Restart(i) ==
     /\ ~up[i] /\ up' = [up EXCEPT ![i] = TRUE]
-    /\ UNCHANGED <<term, voted, log, base, snap, role, votes, commit, tn, tried, chosen, lost, budgets>>
+    /\ UNCHANGED <<term, voted, log, base, snap, role, votes, commit, tn, tried, chosen, lost, hears, budgets>>
 
 -----------------------------------------------------------------------------
 Quiet ==
@@ -339,15 +358,22 @@ KnowsLog(j, l) == \A k \in 1..Len(l) : l[k].n <= Knows(j)
 Able ==
     /\ Electable # {}       \* fails only in a change of voters, and then in today's Raft too: README.md, What it leaves out
     /\ \A b \in Electable : \E j \in Up \cap VotersOf(CfgOf(log[b])) \cap Reach(b) :
-         KnowsLog(j, log[b]) /\ Quorum(Up \cap Reach(j), CfgOf(log[b]))
+         KnowsLog(j, log[b]) /\ Quorum(WouldFollow(j), CfgOf(log[b]))
 
-NoDeadEnd == Able /\ ~Works => ENABLED Quiet
-Room == \A i \in Nodes : term[i] < MaxTerm
+\* With a gate, a node can win whom too few would follow, and win again.  Random time limits end that, if NoStrangers holds, and terms say nothing.
+Room == Gate # "anyone" \/ \A i \in Nodes : term[i] < MaxTerm
+NoDeadEnd == Able /\ ~Works => ENABLED Quiet \/ (Gate # "anyone" /\ \E i \in Nodes : term[i] = MaxTerm)
 Goes == NoDeadEnd /\ Room
-All == Safe /\ Goes
+\* A leader that a majority follows, and that has committed, reaches everybody that it sends to
+NobodyLeftOut == \A l \in Nodes :
+    Leads(l) /\ Quorum(Answer(l), CfgOf(log[l])) /\ (\E k \in 1..commit[l] : log[l][k].t = term[l]) => Targets(l) \cap Up \cap Reach(l) \subseteq Answer(l)
+All == Safe /\ Goes /\ NobodyLeftOut
 
 (* This fails, and that is the limit of the design: with a majority up, the group may still wait for a node that knows enough *)
 NeverWaits == (\E b \in BestUp : Quorum(Up, CfgOf(log[b]))) /\ ~Works => ENABLED Quiet
+
+(* This fails too, in a change of voters: a node that was away may know nobody who could tell it of the new leader (#4906) *)
+NoStrangers == Electable # {} => \E b \in Electable : Quorum(Answer(b), CfgOf(log[b]))
 
 (* These must fail: they show that the model gets there *)
 NoCaretaker == \A i \in Nodes : ~Caretaker(i)

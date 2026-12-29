@@ -15,6 +15,8 @@ design unevenLinks All holds
 design learner All holds
 design promotesNew All holds
 design removesNew All holds
+design addsNew All holds
+design replaces All holds
 design randomFive All holds
 design randomFiveOld All holds
 design randomChange All holds
@@ -24,6 +26,12 @@ design moves NoCaretaker VIOLATED
 design moves NeverHandedOver VIOLATED
 design promotesNew NeverFinishes VIOLATED
 design removesNew NeverFinishes VIOLATED
+# The limit of the vouching for a leader, and the gate as it was without that.
+design replaces NoStrangers VIOLATED
+design addsNew NoStrangers holds
+knowsOnlyItsOwn addsNew NoStrangers VIOLATED
+knowsOnlyItsOwn addsNew NobodyLeftOut VIOLATED
+knowsOnlyItsOwn replaces NobodyLeftOut VIOLATED
 # The design as it was accepted, and what else a node that is too old could do.
 neverStands crashes Goes VIOLATED
 neverStands crashes Safe holds

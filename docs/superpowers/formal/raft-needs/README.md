@@ -6,6 +6,8 @@ only by halves, and can the group be left with nobody who may lead (#4572)?
 
 The design is [`session.md`](../../../architecture/session.md#raft-a-leader-that-is-too-old-for-its-own-log). No code follows it yet.
 
+The model also has the gate by which a node refuses a leader that it does not know, and what a node does that was away while the voters changed (#4899). The code follows that part.
+
 ## The case that started it
 
 `neverStands` is the design as it was first accepted: a node that is too old for its log never leads. TLC finds this in a group of three, N1 and N2 new and O old:
@@ -29,6 +31,7 @@ that log and is not too old: to one at a time, and to each such voter once befor
 - **Elections that nobody needed,** begun by a slow network while there is a leader (*flaps*), and a `TimeoutNow` that is lost.
 - **Uneven links:** two nodes that never hear each other, though others hear both. This is in one scope only.
 - **Learners, and a change of voters** through a joint configuration, which takes effect once it is in the log.
+- **Whom a node lets lead it,** in the scopes `addsNew` and `replaces`. It takes messages from a leader that its own configuration names, or that a voter named there is following in that term. The other scopes are older, and there a node takes them from anybody.
 
 | Property | Says |
 |---|---|
@@ -39,15 +42,19 @@ that log and is not too old: to one at a time, and to each such voter once befor
 | `NoDeadEnd` | while the group is *able*, there is always a step that it takes by itself, until a leader that is not too old has committed |
 | `Room` | no term reaches the highest one (9), so elections do not go round for ever |
 | `Goes` | both |
-| `All` | `Safe` and `Goes` |
+| `NobodyLeftOut` | a leader at work reaches every node that is up and that it sends to |
+| `All` | `Safe`, `Goes` and `NobodyLeftOut` |
 | `NeverWaits` | `NoDeadEnd`, for every group with a majority up |
+| `NoStrangers` | if anybody could be elected, then one of them would be followed by a majority |
 
-*Able* means that somebody could be elected, and that whoever could be has a voter that it can reach, that could win, and that knows every entry in the log of the one elected.
+*Able* means that somebody could be elected, and that whoever could be has a voter that it can reach, that a majority would elect and follow, and that knows every entry in the log of the one elected.
 
 There is no temporal property. Each step that a group takes by itself moves something forward or starts an election, and that raises a term. So `NoDeadEnd` and
 `Room` together say that the group gets there. If elections could go round between two caretakers, a term would reach 9.
 
-## Results (2026-12-28, TLC 2.19 from tla2tools v1.7.4)
+`Room` says nothing in `addsNew` and `replaces`, where terms stop at 4. There a node can win whom too few would follow, and win again. Random timeouts end that when somebody else could win and be followed, and `NoStrangers` says that somebody could.
+
+## Results (2026-12-29, TLC 2.19 from tla2tools v1.7.4)
 
 The design holds `All` in every scope. `expected.txt` has every verdict.
 
@@ -68,8 +75,10 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 | `learner` | voters: 1 new, 2 old; 1 new learner | 1 | 1 | | 171,916 |
 | `promotesNew` | voters: 1 new, 2 old; 1 new learner | * | 1 | the learner takes the place of an old voter | 1,044,073 |
 | `removesNew` | voters: 2 new, 1 old; 1 old learner | * | 1 | the learner takes the place of a new voter | 1,084,775 |
+| `addsNew` | voters: 3; 1 learner; all of one build | * | 1 | the learner becomes the fourth voter | 217,438 |
+| `replaces` | voters: 3; 1 learner; all of one build | * | 1 | the learner takes the place of a voter | 616,302 |
 
-\* These four begin with a new leader that has already written an entry which only the new nodes know, and nobody has it yet. Nobody writes after that. From an empty log and with one move more, an earlier form of `promotesNew` and
+\* These six begin with a new leader that has already written an entry which only the new nodes know, and nobody has it yet. Nobody writes after that. From an empty log and with one move more, an earlier form of `promotesNew` and
 `removesNew` passed 1.1 million states without an end, and that is no result.
 
 **Random walks,** 4,000 in each scope, at most 600 steps long. They have up to 4 moves, 5 crashes, 3 flaps, 2 lost `TimeoutNow` and 2 snapshots, and terms up to 40. No walk broke `All`:
@@ -83,6 +92,11 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 **The limit: `NeverWaits` fails** (`twoOld`). One new node writes X and goes, and the two old ones have it. One of them is the caretaker until the new node comes back, or one is updated.
 Nothing is lost.
 
+**The vouching** holds `All` in both of its scopes, and `NoStrangers` in `addsNew`. Without it, a healthy leader leaves out for good a node that was away (`knowsOnlyItsOwn`).
+
+**Its limit: `NoStrangers` fails** (`replaces`). A leader puts a new voter in the place of one of three, while another of the three is away. Then it goes. The new voter is elected, by the one that was away. That one knows
+the leader that has gone, and the voter that was replaced, and neither can tell it who leads now. So the new leader has no majority until the old one comes back. Without the vouching it is the same. #4906 is about a node in that place.
+
 Each variant changes one rule:
 
 | Variant | The rule it changes | Fails | What went wrong |
@@ -95,6 +109,7 @@ Each variant changes one rule:
 | `handsToAnyone` | it hands over to another old node too | `Goes` | two old nodes hand over to each other for ever |
 | `handsToTwo` | it hands over to a second node without waiting for the first | `Goes` | with four voters, the two split the vote, the caretaker wins again, and the terms go round |
 | `sameAgain` | it may hand over to the same node each time | `Goes` | one new node hears only the caretaker, stands, and cannot win. It is chosen again and again, though the other new node could win |
+| `knowsOnlyItsOwn` | a node takes messages only from a leader that its own configuration names, as until #4899 | `NobodyLeftOut` in both scopes, `NoStrangers` in `addsNew` | the new voter leads with a majority behind it. A node that was away refuses it, and nobody tells that node better |
 | `snapshotSilent` | a snapshot does not say what it needs | `Safe` | an old app is given a snapshot of what it cannot read |
 | `forwardSilent` | a forwarded proposal does not say it either | `Safe` | an old leader writes it as an entry that anybody may read |
 | `noLogCheck` | a voter does not compare logs | `Safe` | a committed entry is lost. This is Raft's own rule, and shows that the model can lose one |
@@ -150,4 +165,5 @@ The matrix takes about 45 minutes with four runs at once (`JOBS=4`) on a busy la
 - **A group that today's Raft leaves stuck as well.** `randomChange` found one, with no entry in it that is too new for anybody. A leader wrote a change that makes a learner a voter, and only it has that change. Another leader's
   entry reached only the learner. Then two of the five voters are down, that other leader among them. The first leader now needs the learner's vote, and the learner refuses, since its own log is newer. The other two that are
   up have no majority without the first leader. It ends when either of the two comes back. *Able* leaves this out, and the caretaker does not change it.
-- **Damaged storage and hostile nodes.**
+- **The question itself.** A node that was away sees at once whom its voters follow. In the code it asks them, once in an election timeout.
+- **Damaged storage and hostile nodes.** So it says nothing about a voter that lies about whom it follows.
