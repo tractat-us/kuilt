@@ -7,6 +7,6 @@ import kotlin.test.assertEquals
 class TxtRecordGoldenVectorTest {
     // wire vectors: the Bonjour record of an Apple peer
     @Test
-    fun thePeersId() = assertEquals("pid", RealNwApi.TXT_KEY_PEER_ID)
+    fun thePeersId() = assertEquals("pid", TXT_KEY_PEER_ID)
     // end of wire vectors
 }
