@@ -182,6 +182,31 @@ class RemovedNodeCampaignTest {
         handsOver(old = setOf(v1, v2), new = setOf(v3), learners = setOf(v1))
     }
 
+    /** v3 follows and never goes down. Only a heartbeat tells it that the change is committed. */
+    @Test
+    fun aFollowerIsALearnerFromTheCommitOnAndNotBefore() = raftRunTest {
+        val sim = raftSim(this, backgroundScope, n = 3)
+        sim.leadBy(v1)
+        var end = Long.MAX_VALUE
+        sim.network.loses = { (_, to, m) ->
+            if (m is RaftMessage.AppendEntries) m.entries.firstOrNull { it.config?.old == null && it.config != null }?.let { end = it.index }
+            to == v3 && m is RaftMessage.AppendEntries && m.leaderCommit >= end
+        }
+        val v3Node = sim.nodes.getValue(v3)
+        sim.changeMembershipOnLeader(ClusterConfig(voters = setOf(v1, v2), learners = setOf(v3)))
+        delay(20)
+        val hasTheEnd = sim.storages.getValue(v3).entries().any { it.index == end }
+        val before = v3Node.role.value
+        sim.network.loses = { false }
+        sim.awaitTrue("v3 knows that it is committed") { v3Node.commitIndex.value >= end }
+        sim.settle()
+        assertAll(
+            { assertTrue(hasTheEnd, "the rig: v3 had the end of the change") },
+            { assertTrue(before !is RaftRole.Learner, "the group may still need v3, which was $before") },
+            { assertIs<RaftRole.Learner>(v3Node.role.value) },
+        )
+    }
+
     /** v1 leads [old], and the entry that ends the change to [new] reaches nobody else before v1 crashes. */
     private suspend fun TestScope.handsOver(old: Set<NodeId>, new: Set<NodeId>, learners: Set<NodeId> = old) {
         val ids = (old + new).toList()
