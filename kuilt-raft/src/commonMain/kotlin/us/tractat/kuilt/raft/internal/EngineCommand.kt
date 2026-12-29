@@ -107,7 +107,7 @@ internal sealed interface EngineCommand {
 
 /**
  * Which peers each piece of leader-side per-peer state holds an entry for: [nextIndex] and
- * [matchIndex] from [RaftState], [snapshotPeers] from [SnapshotSender] (in-flight transfers and
+ * [matchIndex] from [RaftState] (`nextIndex` lives in its [EntryStream]s), [snapshotPeers] from [SnapshotSender] (in-flight transfers and
  * last-stamped rounds), [readAckPeers] from [ReadIndexTracker]. Pruned to the replication targets on
  * every membership change (#3124).
  */

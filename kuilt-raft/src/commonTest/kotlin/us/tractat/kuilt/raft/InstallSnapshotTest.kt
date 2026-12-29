@@ -102,7 +102,7 @@ class InstallSnapshotTest {
      * §7 sender semantics (#1222): a heartbeat that fires **during** an in-flight snapshot transfer
      * must *resume* it from the follower's acked offset — never restart the stream from offset 0.
      *
-     * [onHeartbeat] diverts to InstallSnapshot for every peer whose `nextIndex` is still below the
+     * [onHeartbeat] diverts to InstallSnapshot for every peer whose next message would begin below the
      * compaction floor, which holds for the whole transfer. The bug: that divert passed
      * `restart = true`, so each heartbeat reloaded the snapshot and reset `nextOffset = 0`, discarding
      * all reassembled progress — a livelock for any snapshot whose transfer spans more than one
@@ -151,9 +151,13 @@ class InstallSnapshotTest {
         leader.snapshots.value = Snapshot(through, ByteArray(1000) { it.toByte() })
         leader.compactionFloor.first { it == through }
 
-        // Heartbeat #1: the leader diverts and sends chunk 0 (offset 0) — the transfer starts.
+        // The entries are still on their way to `offline`, as far as the leader knows, so it sends no snapshot yet. A
+        // refusal says that they are lost: the leader diverts and sends chunk 0 (offset 0) — the transfer starts.
         sim.network.recording = true
         advanceTimeBy(hb); runCurrent(); sim.settle()
+        val lastRound = sim.network.sent.last { it.from == leaderId && it.to == offline }.let { (it.message as RaftMessage.AppendEntries).round }
+        sim.deliverAppendEntriesResponse(to = leaderId, from = offline, term = leaderTerm, echoedRound = lastRound)
+        runCurrent(); sim.settle()
         assertTrue(0L in sentOffsets, "the transfer must start at offset 0 (sent=$sentOffsets)")
         assertTrue(leaderTerm > 0L, "captured the leader's term for the injected ack")
         // The injected ack echoes the round the leader stamped on chunk 0, as an honest follower's

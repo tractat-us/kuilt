@@ -468,6 +468,7 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 | a new meaning for an old field | acts on the old one | no: use a new field |
 | a new kind of message | drops it, and reports `FrameUndecodable` | yes, if the group gets on without an answer |
 | a new `ForwardOutcome` | cannot read the reply, and the caller waits for its own time limit | no: send `Failed`, or `NotLeader` if the caller may try again, with a new field |
+| sending only the newest of the answers that wait for a slow leader | takes it for all that the peer has | only if an accepting answer keeps the higher `matchIndex` of the two, within one term. If not, the leader takes what it sent for lost, sends it again, and the peer never catches up (#4833). |
 | granting a vote, reporting a copy, or committing in fewer cases | looks like a lost message | yes, if a leader can still be elected, and can still commit what an old node sends and acks |
 | any of these in more cases | still counts on the old rule | no |
 | refusing a message that was taken before | goes on sending it, and is refused each time | yes, if no build since the floor can send it |
