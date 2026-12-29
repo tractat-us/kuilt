@@ -67,6 +67,10 @@ public final class us/tractat/kuilt/nw/NwConnState$Viable : us/tractat/kuilt/nw/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/nw/NwConnectFailedException : java/lang/Exception {
+	public fun <init> (Ljava/lang/String;)V
+}
+
 public final class us/tractat/kuilt/nw/NwConnectionClosed {
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V

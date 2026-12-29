@@ -192,6 +192,10 @@ internal interface NwNativeLib : Library {
     @Suppress("ktlint:standard:function-naming")
     fun nw_stop_browsing(handle: Pointer?): Int
 
+    /**
+     * Dials and returns at once: the number of the dial, or `<0` if nothing was dialled. Its connection is called [CONNECTION_ID_PREFIX] and
+     * the number.
+     */
     @Suppress("ktlint:standard:function-naming")
     fun nw_connect(handle: Pointer?, endpointId: String): Int
 
@@ -218,8 +222,10 @@ internal interface NwNativeLib : Library {
          * ABI check ([openBridge]) rather than the later JNA `UnsatisfiedLinkError`.
          *
          * Bumped to `3` for `nw_set_send_completed_callback` and `nw_send_async` (#4368), for the same reason.
+         *
+         * Bumped to `4` because `nw_connect` returns the number of its dial (#4572). An older dylib returns `0` for every one.
          */
-        const val EXPECTED_PROTOCOL_VERSION: Int = 3
+        const val EXPECTED_PROTOCOL_VERSION: Int = 4
 
         /** The reason attached to [FabricAvailability.Unavailable] off macOS-arm64. */
         const val UNAVAILABLE_REASON: String =

@@ -797,6 +797,14 @@ public class NwLoom @NwInternalApi public constructor(
         /** First redial backoff after a dial that has not (yet) connected (#1513). */
         internal val INITIAL_REDIAL_BACKOFF: Duration = 250.milliseconds
 
+        /**
+         * How long one dial may take to open. It is given up then, and dialled again after the backoff.
+         *
+         * A dial can hang without opening or failing: to a phone that sleeps, or over a path that is out. Another beside it would
+         * not do better, and each one that a sleeping phone has not answered may still open once it wakes.
+         */
+        internal val DIAL_BOUND: Duration = 10.seconds
+
         /** Ceiling the redial backoff doubles up to — a gone endpoint's dials keep failing fast here (#1513). */
         internal val MAX_REDIAL_BACKOFF: Duration = 5.seconds
 
@@ -1169,6 +1177,9 @@ private class ListenSupervisor(
  * flow and wakes only when the endpoint's peer drops (the seam re-forms to Weaving). A genuinely-new
  * `endpointFound` sighting starts a redialer at the initial backoff; a re-emit for an already-tracked
  * endpoint does NOT reset it. Every coroutine runs on the seam [scope], so [Seam.close] cancels them all.
+ *
+ * **One dial for each endpoint at a time.** [NwApi.connect] returns once the dial has opened or failed, and one that does neither is
+ * given up after [NwLoom.DIAL_BOUND].
  *
  * ## Why key on [NwSeam.settledEndpoints], not on this loom's own connections
  * The full-mesh double-dial means the dedup loser's `connectionClosed` fires for an endpoint whose peer is
@@ -1558,7 +1569,10 @@ private class RedialCoordinator(
             }
             val attempt = lock.withLock { redialers[endpointId]?.let { it.attempts += 1; it.attempts } } ?: return
             try {
-                api.connect(endpoint)
+                // One dial at a time: the next one waits until this has opened, failed, or been given up.
+                withTimeoutOrNull(NwLoom.DIAL_BOUND) { api.connect(endpoint) } ?: log.debug {
+                    "nw.loom.redial-given-up endpoint=$endpointId self=${selfId.value} attempt=$attempt after=${NwLoom.DIAL_BOUND}"
+                }
             } catch (failure: Throwable) {
                 // Not `runCatchingCancellable`: a binding that times out its own dial throws a cancellation
                 // here without cancelling this loop, and rethrown it would end the campaign silently.

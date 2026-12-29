@@ -26,11 +26,13 @@ import platform.posix.sockaddr_in
 import platform.posix.socket
 import platform.posix.socklen_tVar
 import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -89,6 +91,9 @@ class NwStoppedHangsUpTest {
         val port = address.sin_port.toInt()
         ((port and 0xFF) shl 8) or (port shr 8)
     }
+
+    /** A port that nobody listens on: one that was free a moment ago. */
+    private fun closedPort(): Int = silentPort().also { platform.posix.close(sockets.removeAt(sockets.lastIndex)) }
 
     private fun dialsNobodyAnswers() = NwLoopbackRendezvous().apply { hostPort.complete(silentPort()) }
 
@@ -155,14 +160,53 @@ class NwStoppedHangsUpTest {
         api.stopBrowsing()
 
         // A redial that was already on its way when the seam closed.
-        api.connect(HOST)
+        assertFailsWith<NwConnectFailedException> { api.connect(HOST) }
         val betweenSessions = api.liveConnectionCount()
         api.startBrowsing(SERVICE_TYPE)
-        api.connect(HOST)
+        val dial = launch(start = CoroutineStart.UNDISPATCHED) { api.connect(HOST) }
+        val inTheNext = api.liveConnectionCount()
+        dial.cancelAndJoin()
 
         assertAll(
             { assertEquals(0, betweenSessions, "nobody is there to take this link") },
-            { assertEquals(1, api.liveConnectionCount(), "the next session dials as usual") },
+            { assertEquals(1, inTheNext, "the next session dials as usual") },
+        )
+    }
+
+    @Test
+    fun aDialThatItsCallerGivesUpIsHungUp() = runBlocking(Dispatchers.Default) {
+        val api = api(dial = true, dialsNobodyAnswers())
+        api.startBrowsing(SERVICE_TYPE)
+
+        val opened = withTimeoutOrNull(100.milliseconds) { api.connect(HOST) }
+        val hungUp = eventually { api.liveConnectionCount() == 0 }
+
+        assertAll(
+            { assertEquals(null, opened, "rig: nobody answers, so the dial does not end by itself") },
+            { assertTrue(hungUp, "still dialling: ${api.liveConnectionCount()}") },
+        )
+    }
+
+    @Test
+    fun aDialEndsWithTheConnectionOpenOrAFailure() = runBlocking(Dispatchers.Default) {
+        val rendezvous = NwLoopbackRendezvous()
+        val host = api(dial = false, rendezvous)
+        val dialler = api(dial = true, rendezvous)
+        host.startListening("host", SERVICE_TYPE)
+        dialler.startBrowsing(SERVICE_TYPE)
+        val nobodyThere = api(dial = true, NwLoopbackRendezvous().apply { hostPort.complete(closedPort()) })
+        nobodyThere.startBrowsing(SERVICE_TYPE)
+
+        dialler.connect(HOST)
+        val openOnReturn = dialler.openConnections()
+        // Apple's stack may retry a refused port for ever, so what counts is that it does not return as if it had opened.
+        val refused = withTimeoutOrNull(1.seconds) { runCatchingCancellable { nobodyThere.connect(HOST) } }
+        val unknown = runCatchingCancellable { dialler.connect(NwEndpoint(id = "never seen", serviceName = "never seen")) }
+
+        assertAll(
+            { assertEquals(1, openOnReturn, "the dial returns once its connection is open") },
+            { assertTrue(refused == null || refused.exceptionOrNull() is NwConnectFailedException, "a closed port: $refused") },
+            { assertTrue(unknown.exceptionOrNull() is NwConnectFailedException, "an endpoint nobody sighted: $unknown") },
         )
     }
 }
