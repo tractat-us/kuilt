@@ -116,6 +116,28 @@ class VoterAnswersFirstTest {
         change(target)
     }
 
+    /**
+     * The seat of the only voter went from a to b and back while c was away. c reads that log in pieces. The first one ends where b
+     * has the seat, so from there on c refuses a, and b, which has gone, can vouch for nobody. c has answered a by then.
+     */
+    @Test
+    fun aNodeThatHasReadOnlyAnOldMembershipCannotStopTheGroup() = group(voters = setOf(a)) {
+        cutOff(c)
+        change(ClusterConfig(setOf(b)))
+        awaitRole(b, RaftRole.Leader, within = 5.seconds)
+        repeat(6) { proposeOnLeader(ByteArray(3_000)) }
+        change(ClusterConfig(setOf(b), setOf(a)))
+        delay(SHORT)
+        change(ClusterConfig(setOf(a)))
+        awaitRole(a, RaftRole.Leader, within = 5.seconds)
+        network.maxPayloadBytes = 8 * 1024
+        heal()
+        change(ClusterConfig(setOf(a), setOf(c)))
+        delay(1.seconds)
+        assertEquals(setOf(b), nodes.getValue(c).membership.value.voters, "the rig: c has the first piece alone")
+        assertRefused(ClusterConfig(setOf(a, c)), missing = setOf(c))
+    }
+
     /** d refuses what the leader sends, and that comes through. */
     @Test
     fun aRefusalIsNoAnswer() = group {
