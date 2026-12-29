@@ -62,7 +62,7 @@ class BoltArchiveFormatTest {
         val (f3, removal) = assertNotNull(f2.removeAt(1), "removeAt(1) must find the trailing element")
         val cut = VersionVector.of(mapOf(alice to first.id.seq, bob to second.id.seq))
         val (compacted, compactOp) = assertNotNull(
-            f3.compact(stableCut = cut, frontierMax = cut, delivered = cut),
+            f3.compact(cut),
             "the tombstoned, causally-stable, unanchored TRAILING insert must be GC-eligible",
         )
 

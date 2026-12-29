@@ -61,7 +61,6 @@ class RgaWindowByCountIntegrationTest {
         RgaGcCoordinator(
             state = replicator.state,
             cutFrontier = replicator.cutFrontier,
-            delivered = replicator.deliveredLocal,
             applyCompaction = { patch -> replicator.apply(patch) },
             windowPolicy = policy,
             scope = scope,

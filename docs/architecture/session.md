@@ -247,6 +247,10 @@ it every time, and not once. So the group also has to go on without it: still sh
 - **A member remembers how far it had heard an author that it evicts,** for the last 256 of them. The author comes back with its old deltas gone and a state that
   cannot be read, so nothing else can tell a delta that was heard from one that was missed.
 - **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
+- **A clean-up of a `MovableTree` follows a new rule, and that one is fixed from 0.8 on** (#4829). Two members that clean up at the same time by
+  different rules can each drop what the other's result rests on, and a node then moves for everybody. So the rule for which moves go is part of the floor,
+  as the format is, though it is not on the wire. Golden vectors pin it: *what a clean-up of a tree drops*, in `MovableTreeCleanUpsTogetherTest`. A build may
+  drop less, by a lower cut or in smaller parts, since that is what a member does that is behind.
 - **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
   shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.
 
@@ -289,7 +293,7 @@ older one's frames so.
 | writing one that an older build refuses | loses it each time | no |
 | writing one that an older build reads but whose `piece` throws | counts it as one that it cannot read: warns, takes nothing more from its author, and keeps what it has | no, as in the row above |
 | another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write. Else only with a higher `needs`. The pairs of #4743 are not quite such states: a log exporter that restarts while its store refuses the index can still write one (#3521). |
-| another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`. |
+| another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`, and that goes for the rule of `MovableTree.compact`. |
 | a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
 
 **A new optional field in a state is left out while it is not used.** It gets `@EncodeDefault(NEVER)`. Without that, an app whose format writes defaults sends the

@@ -544,7 +544,7 @@ class OpLogCrdtTest {
 
         val cut = VersionVector.of(mapOf(author to i1.id.seq, coauthor to i2.id.seq))
         val (compacted, compactOp) = assertNotNull(
-            r3.compact(stableCut = cut, frontierMax = cut, delivered = cut),
+            r3.compact(cut),
             "the tombstoned, causally-stable, unanchored insert must be GC-eligible",
         )
         assertIs<RgaOp.Compact>(compactOp, "compact must hand back a Compact op")
@@ -562,7 +562,7 @@ class OpLogCrdtTest {
 
         val cut = VersionVector.of(mapOf(author to i1.id.seq, coauthor to i2.id.seq))
         val (compacted, compactOp) = assertNotNull(
-            f3.compact(stableCut = cut, frontierMax = cut, delivered = cut),
+            f3.compact(cut),
             "the tombstoned, causally-stable, unanchored insert must be GC-eligible",
         )
         assertIs<FugueOp.Compact>(compactOp, "compact must hand back a Compact op")

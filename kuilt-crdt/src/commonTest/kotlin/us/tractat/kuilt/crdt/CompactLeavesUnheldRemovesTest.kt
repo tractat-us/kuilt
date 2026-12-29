@@ -21,12 +21,12 @@ class CompactLeavesUnheldRemovesTest {
         val stray = RgaOp.Remove<String>(insert.id.copy(lamport = 99L))
         val removed = one.apply(RgaOp.Remove(insert.id)).apply(stray)
 
-        val (compacted, op) = checkNotNull(removed.compact(stable, stable, stable))
+        val (compacted, op) = checkNotNull(removed.compact(stable))
 
         assertAll(
             { assertEquals(mapOf(insert.id to RgaId.HEAD), op.positions) },
             { assertEquals(setOf(stray.id), compacted.tombstones, "the stray remove is kept") },
-            { assertEquals(null, compacted.compact(stable, stable, stable), "nothing is left to collect") },
+            { assertEquals(null, compacted.compact(stable), "nothing is left to collect") },
         )
     }
 
@@ -36,12 +36,12 @@ class CompactLeavesUnheldRemovesTest {
         val stray = FugueOp.Remove<String>(insert.id.copy(lamport = 99L))
         val removed = one.apply(FugueOp.Remove(insert.id)).apply(stray)
 
-        val (compacted, op) = checkNotNull(removed.compact(stable, stable, stable))
+        val (compacted, op) = checkNotNull(removed.compact(stable))
 
         assertAll(
             { assertEquals(mapOf(insert.id to insert.place()), op.positions) },
             { assertEquals(setOf(stray, op), compacted.operations().toSet(), "the stray remove is kept") },
-            { assertEquals(null, compacted.compact(stable, stable, stable), "nothing is left to collect") },
+            { assertEquals(null, compacted.compact(stable), "nothing is left to collect") },
         )
     }
 }

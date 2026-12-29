@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  * addendum v3 (#262):
  * - the compactor's own contiguous **delivered** VV,
  * - the **stable cut** `S = min over live peers`,
- * - the **frontier** `F = max(F_live, retainedFrontier)`.
+ * - the **frontier** `F = max over live peers`, which `MovableTree.compact` waits for.
  *
  * Absent authors read as `0` ([get]); the vector is sparse — only positive
  * high-waters are stored.
@@ -72,9 +72,9 @@ public data class VersionVector(
          * The **delivered** vector a replica holding [dots] above [floor] can honestly claim: per
          * author, the highest seq reachable from [floor] without a gap.
          *
-         * This is the quantity every causal-stability decision is expressed in — the `delivered`
-         * argument of `Rga.compact` / `Fugue.compact` / `MovableTree.compact`, and the row a peer
-         * gossips so the group can agree a stable cut. It stops at the first gap on purpose: a
+         * This is the quantity every causal-stability decision is expressed in: the row a peer
+         * gossips so the group can agree a stable cut, and the `delivered` argument of
+         * `MovableTree.compact`. It stops at the first gap on purpose: a
          * replica that holds `1, 2, 4` has **not** delivered `4`, because `3` is still in flight and
          * something it has not seen may depend on it. Claiming `4` would authorise the group to drop
          * history `3` still refers to.

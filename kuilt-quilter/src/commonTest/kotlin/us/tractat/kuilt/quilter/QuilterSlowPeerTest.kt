@@ -131,7 +131,7 @@ class QuilterSlowPeerTest {
             runCurrent()
             val quilters = (listOf(star.hub) + star.clients).mapIndexed { i, seam -> seam.selfId to quilter(seam, seed = i + 1) }
             quilters.forEach { (_, quilter) ->
-                RgaGcCoordinator(quilter.state, quilter.cutFrontier, quilter.deliveredLocal, quilter::apply, scope = backgroundScope)
+                RgaGcCoordinator(quilter.state, quilter.cutFrontier, quilter::apply, scope = backgroundScope)
             }
             settle()
 

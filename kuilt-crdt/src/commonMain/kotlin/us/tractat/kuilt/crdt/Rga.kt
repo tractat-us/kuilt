@@ -804,36 +804,26 @@ public class Rga<V> private constructor(
     }
 
     /**
-     * Garbage-collect tombstoned elements that are **causally stable** under the
-     * eviction-safe causal-stability barrier (ADR-003 addendum v3, #262).
+     * Garbage-collect the removed elements whose value every live peer has had.
      *
-     * A tombstoned element with dot `(r, sᵢ)` is purged iff **all** hold:
-     * 1. **Tombstoned, with its insert held** — a [RgaOp.Remove] may arrive before its insert, or
-     *    name one that never comes, and there is nothing to purge for it.
-     * 2. **Causally stable** — `sᵢ ≤ stableCut[r]`: every live peer has delivered it.
-     * 3. **Frontier-complete** — `∀x: delivered[x] ≥ frontierMax[x]`: this replica
-     *    has delivered every op below every known frontier.
+     * An element with dot `(r, seq)` goes if both hold:
+     * 1. **It is removed, and its insert is held.** A [RgaOp.Remove] may arrive before its insert, or
+     *    name one that never comes, and there is nothing to collect for it.
+     * 2. **It is causally stable:** `seq ≤ stableCut[r]`, so every live peer has delivered it.
      *
-     * Others may still stand after the element. It keeps its place, so they do too, and so does an insert after it that
-     * is still on its way (#4750). The conditions are for its value: every live peer has had it.
+     * Only the value goes. The element keeps its place, so whatever hangs from it stays where it is,
+     * and so does an insert next to it that is still on its way, from a peer that is here or from one
+     * that left long ago (#4750). So nothing has to be known about writes that have not arrived.
      *
-     * @param stableCut `S` — elementwise **min** over all live peers' delivered VVs.
-     * @param frontierMax `F` — elementwise **max** of the live frontier and the
-     *   retained (evicted-peer) frontier; the set of dots known to *exist*.
-     * @param delivered this replica's own contiguous delivered VV.
+     * Returns the compacted [Rga] and a [RgaOp.Compact] delta to broadcast to peers, or `null` if no
+     * element qualifies. Peers that receive the [RgaOp.Compact] apply it via [apply] or absorb it
+     * through [piece]. Both strip the referenced ops from the log.
      *
-     * Returns the compacted [Rga] and a [RgaOp.Compact] delta to broadcast to
-     * peers, or `null` if no element qualifies (or condition 3 is not yet met).
-     *
-     * Peers that receive the [RgaOp.Compact] delta apply it via [apply] or absorb
-     * it through [piece] — both paths strip the referenced ops from the log.
+     * @param stableCut elementwise **min** over all live peers' delivered vectors, as
+     *   `Quilter.cutFrontier` publishes it. A cut above what a peer has delivered can cost that peer
+     *   a value that it never sees, but no order.
      */
-    public fun compact(
-        stableCut: VersionVector,
-        frontierMax: VersionVector,
-        delivered: VersionVector,
-    ): Pair<Rga<V>, RgaOp.Compact>? {
-        if (!delivered.dominates(frontierMax)) return null // condition 3 — frontier-complete
+    public fun compact(stableCut: VersionVector): Pair<Rga<V>, RgaOp.Compact>? {
         val gcIds = removed.filterTo(mutableSetOf()) { id -> id in insertsById && stableCut.contains(id.dot) } // (1) + (2)
         if (gcIds.isEmpty()) return null
         val compactOp = RgaOp.Compact(positionsFor(gcIds))
@@ -898,8 +888,8 @@ public class Rga<V> private constructor(
      * dot is delivered if it is in [causalDots] **or** at-or-below [causalFloor]); reading only
      * the dots would stop the walk at the first swallowed seq, and since the floor is
      * downward-closed that seq is `1`, collapsing the author's frontier to `0` — a regression
-     * that, once gossiped, would leave [compact]'s condition 3 (`delivered.dominates(frontierMax)`)
-     * permanently unsatisfiable for that author. `Quilter` reads both (#2127); a consumer that
+     * that, once gossiped, would keep the stable cut at `0` for that author on every peer, so [compact]
+     * would never again collect anything of its. `Quilter` reads both (#2127); a consumer that
      * folds its own frontier must do the same.
      *
      * @return `(newState, delta)` — the delta is a minimal [Rga], wrapped as a [Patch] so it

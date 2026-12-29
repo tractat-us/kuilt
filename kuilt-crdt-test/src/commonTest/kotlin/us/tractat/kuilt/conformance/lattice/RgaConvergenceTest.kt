@@ -42,8 +42,8 @@ internal class RgaConvergenceTest : CompactableLatticeLawSuite<Rga<String>>() {
         // #1978 field: derived from `tombstones`, which `piece` builds with `Set.plus` — a
         // `LinkedHashSet` in merge order — so its key order is a function of the fold, and the
         // post-merge phase is what varies the fold.
-        compactor = { state, stableCut, frontierMax, delivered ->
-            state.compact(stableCut, frontierMax, delivered)
+        compactor = { state, stableCut, _, _ ->
+            state.compact(stableCut)
                 ?.let { (compacted, op) -> CompactionStep(compacted, op.positions.size) }
         },
     )
