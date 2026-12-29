@@ -38,6 +38,14 @@ class RecreatedKeyDeepSearchTest {
         cleanAndLong("gaps=$gaps", RandomHistories(StoredDocument, people = 4, actions = 20, gaps).run(1..800), runs = 800, actions = 20)
 
     @Test
+    fun historiesKeepThePlainRuleOverTheBytes() {
+        for ((name, alphabet) in Alphabets.all) {
+            clean(name, HistorySearch(WrittenDocument(), alphabet, people = 2, length = 3, gaps = true).run())
+        }
+        cleanAndLong("random", RandomHistories(WrittenDocument(), people = 4, actions = 20, gaps = true).run(1..40), runs = 40, actions = 20)
+    }
+
+    @Test
     fun manyRunsAtOneSpotStayWhole() = check(StoredList, together = true, 1..2000)
 
     @Test

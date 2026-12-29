@@ -17,6 +17,7 @@ public class DotSet(override val dots: Set<Dot> = emptySet()) : DotStore<DotSet>
     override val empty: DotSet get() = DotSet()
 
     override fun join(other: DotSet, context: DotContext, otherContext: DotContext): DotSet {
+        if (dots.isEmpty() && other.dots.isEmpty()) return this
         val kept = LinkedHashSet<Dot>()
         for (dot in dots) {
             if (dot in other.dots || !otherContext.contains(dot)) kept.add(dot)
