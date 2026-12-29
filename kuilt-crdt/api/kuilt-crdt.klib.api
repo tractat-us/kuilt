@@ -138,15 +138,15 @@ sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.crdt/FugueOp { // us.tra
     }
 
     final class Compact : us.tractat.kuilt.crdt/FugueOp<kotlin/Nothing> { // us.tractat.kuilt.crdt/FugueOp.Compact|null[0]
-        constructor <init>(kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FugueId>) // us.tractat.kuilt.crdt/FugueOp.Compact.<init>|<init>(kotlin.collections.Map<us.tractat.kuilt.crdt.FugueId,us.tractat.kuilt.crdt.FugueId>){}[0]
+        constructor <init>(kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FuguePlace>) // us.tractat.kuilt.crdt/FugueOp.Compact.<init>|<init>(kotlin.collections.Map<us.tractat.kuilt.crdt.FugueId,us.tractat.kuilt.crdt.FuguePlace>){}[0]
 
         final val id // us.tractat.kuilt.crdt/FugueOp.Compact.id|{}id[0]
             final fun <get-id>(): us.tractat.kuilt.crdt/FugueId // us.tractat.kuilt.crdt/FugueOp.Compact.id.<get-id>|<get-id>(){}[0]
         final val positions // us.tractat.kuilt.crdt/FugueOp.Compact.positions|{}positions[0]
-            final fun <get-positions>(): kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FugueId> // us.tractat.kuilt.crdt/FugueOp.Compact.positions.<get-positions>|<get-positions>(){}[0]
+            final fun <get-positions>(): kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FuguePlace> // us.tractat.kuilt.crdt/FugueOp.Compact.positions.<get-positions>|<get-positions>(){}[0]
 
-        final fun component1(): kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FugueId> // us.tractat.kuilt.crdt/FugueOp.Compact.component1|component1(){}[0]
-        final fun copy(kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FugueId> = ...): us.tractat.kuilt.crdt/FugueOp.Compact // us.tractat.kuilt.crdt/FugueOp.Compact.copy|copy(kotlin.collections.Map<us.tractat.kuilt.crdt.FugueId,us.tractat.kuilt.crdt.FugueId>){}[0]
+        final fun component1(): kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FuguePlace> // us.tractat.kuilt.crdt/FugueOp.Compact.component1|component1(){}[0]
+        final fun copy(kotlin.collections/Map<us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FuguePlace> = ...): us.tractat.kuilt.crdt/FugueOp.Compact // us.tractat.kuilt.crdt/FugueOp.Compact.copy|copy(kotlin.collections.Map<us.tractat.kuilt.crdt.FugueId,us.tractat.kuilt.crdt.FuguePlace>){}[0]
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/FugueOp.Compact.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/FugueOp.Compact.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.crdt/FugueOp.Compact.toString|toString(){}[0]
@@ -161,8 +161,6 @@ sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.crdt/FugueOp { // us.tra
         }
 
         final object Companion { // us.tractat.kuilt.crdt/FugueOp.Compact.Companion|null[0]
-            final val $childSerializers // us.tractat.kuilt.crdt/FugueOp.Compact.Companion.$childSerializers|{}$childSerializers[0]
-
             final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/FugueOp.Compact> // us.tractat.kuilt.crdt/FugueOp.Compact.Companion.serializer|serializer(){}[0]
         }
     }
@@ -311,8 +309,6 @@ sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.crdt/RgaOp { // us.tract
         }
 
         final object Companion { // us.tractat.kuilt.crdt/RgaOp.Compact.Companion|null[0]
-            final val $childSerializers // us.tractat.kuilt.crdt/RgaOp.Compact.Companion.$childSerializers|{}$childSerializers[0]
-
             final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/RgaOp.Compact> // us.tractat.kuilt.crdt/RgaOp.Compact.Companion.serializer|serializer(){}[0]
         }
     }
@@ -1454,6 +1450,25 @@ final class us.tractat.kuilt.crdt/FugueId : kotlin/Comparable<us.tractat.kuilt.c
     }
 }
 
+final class us.tractat.kuilt.crdt/FuguePlace { // us.tractat.kuilt.crdt/FuguePlace|null[0]
+    constructor <init>(us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FugueSide, us.tractat.kuilt.crdt/FugueId?) // us.tractat.kuilt.crdt/FuguePlace.<init>|<init>(us.tractat.kuilt.crdt.FugueId;us.tractat.kuilt.crdt.FugueSide;us.tractat.kuilt.crdt.FugueId?){}[0]
+
+    final val parent // us.tractat.kuilt.crdt/FuguePlace.parent|{}parent[0]
+        final fun <get-parent>(): us.tractat.kuilt.crdt/FugueId // us.tractat.kuilt.crdt/FuguePlace.parent.<get-parent>|<get-parent>(){}[0]
+    final val rightOrigin // us.tractat.kuilt.crdt/FuguePlace.rightOrigin|{}rightOrigin[0]
+        final fun <get-rightOrigin>(): us.tractat.kuilt.crdt/FugueId? // us.tractat.kuilt.crdt/FuguePlace.rightOrigin.<get-rightOrigin>|<get-rightOrigin>(){}[0]
+    final val side // us.tractat.kuilt.crdt/FuguePlace.side|{}side[0]
+        final fun <get-side>(): us.tractat.kuilt.crdt/FugueSide // us.tractat.kuilt.crdt/FuguePlace.side.<get-side>|<get-side>(){}[0]
+
+    final fun component1(): us.tractat.kuilt.crdt/FugueId // us.tractat.kuilt.crdt/FuguePlace.component1|component1(){}[0]
+    final fun component2(): us.tractat.kuilt.crdt/FugueSide // us.tractat.kuilt.crdt/FuguePlace.component2|component2(){}[0]
+    final fun component3(): us.tractat.kuilt.crdt/FugueId? // us.tractat.kuilt.crdt/FuguePlace.component3|component3(){}[0]
+    final fun copy(us.tractat.kuilt.crdt/FugueId = ..., us.tractat.kuilt.crdt/FugueSide = ..., us.tractat.kuilt.crdt/FugueId? = ...): us.tractat.kuilt.crdt/FuguePlace // us.tractat.kuilt.crdt/FuguePlace.copy|copy(us.tractat.kuilt.crdt.FugueId;us.tractat.kuilt.crdt.FugueSide;us.tractat.kuilt.crdt.FugueId?){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/FuguePlace.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/FuguePlace.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.crdt/FuguePlace.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.crdt/GCounter : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.crdt/GCounter> { // us.tractat.kuilt.crdt/GCounter|null[0]
     final val value // us.tractat.kuilt.crdt/GCounter.value|{}value[0]
         final fun <get-value>(): kotlin/Long // us.tractat.kuilt.crdt/GCounter.value.<get-value>|<get-value>(){}[0]
@@ -1908,6 +1923,27 @@ sealed class us.tractat.kuilt.crdt/JsonValue { // us.tractat.kuilt.crdt/JsonValu
 
         final object Companion { // us.tractat.kuilt.crdt/JsonValue.Bool.Companion|null[0]
             final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/JsonValue.Bool> // us.tractat.kuilt.crdt/JsonValue.Bool.Companion.serializer|serializer(){}[0]
+        }
+    }
+
+    final class Newer : us.tractat.kuilt.crdt/JsonValue { // us.tractat.kuilt.crdt/JsonValue.Newer|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.crdt/JsonValue.Newer.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/JsonValue.Newer.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.crdt/JsonValue.Newer.toString|toString(){}[0]
+
+        final object $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/JsonValue.Newer> { // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer|null[0]
+            final val descriptor // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.descriptor|{}descriptor[0]
+                final fun <get-descriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.descriptor.<get-descriptor>|<get-descriptor>(){}[0]
+
+            final fun childSerializers(): kotlin/Array<kotlinx.serialization/KSerializer<*>> // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.childSerializers|childSerializers(){}[0]
+            final fun deserialize(kotlinx.serialization.encoding/Decoder): us.tractat.kuilt.crdt/JsonValue.Newer // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.deserialize|deserialize(kotlinx.serialization.encoding.Decoder){}[0]
+            final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.crdt/JsonValue.Newer) // us.tractat.kuilt.crdt/JsonValue.Newer.$serializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.crdt.JsonValue.Newer){}[0]
+        }
+
+        final object Companion { // us.tractat.kuilt.crdt/JsonValue.Newer.Companion|null[0]
+            final val $childSerializers // us.tractat.kuilt.crdt/JsonValue.Newer.Companion.$childSerializers|{}$childSerializers[0]
+
+            final fun serializer(): kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/JsonValue.Newer> // us.tractat.kuilt.crdt/JsonValue.Newer.Companion.serializer|serializer(){}[0]
         }
     }
 

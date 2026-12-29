@@ -56,7 +56,7 @@ class OneIdTwoOpsTest {
         val two = fugueInsert(2, 2, parent = one.id)
         val gone = FugueId(3L, r, 3L)
         val four = fugueInsert(4, 4, parent = gone)
-        val compacts = listOf(FugueId.HEAD, one.id, two.id).map { FugueOp.Compact(mapOf(gone to it)) }
+        val compacts = listOf(FugueId.HEAD, one.id, two.id).map { FugueOp.Compact(mapOf(gone to FuguePlace(it, FugueSide.Right, rightOrigin = null))) }
         assertEquals(setOf(listOf(1, 2, 4)), fugueReadings(listOf<FugueOp<Int>>(one, two, four) + compacts))
     }
 
@@ -139,7 +139,7 @@ class OneIdTwoOpsTest {
         val older = listOf(FugueId.HEAD) + ids.take(minOf(at, if (at == 2) 1 else at))
         return when (random.nextInt(8)) {
             0 -> FugueOp.Remove(ids[at])
-            1 -> FugueOp.Compact(mapOf(ids[at] to older.random(random)))
+            1 -> FugueOp.Compact(mapOf(ids[at] to FuguePlace(older.random(random), if (random.nextBoolean()) FugueSide.Left else FugueSide.Right, (older + null).random(random))))
             else -> {
                 val side = listOf(FugueSide.Left, FugueSide.Right).random(random)
                 val rightOrigin = if (side == FugueSide.Right) (older + null).random(random) else null

@@ -43,8 +43,9 @@ public class BoundedCbor(private val cbor: BinaryFormat) : BinaryFormat {
  * One pass over the first CBOR item (RFC 8949) of [bytes].
  *
  * Every array item, map key, map value and string byte takes at least one byte, so a count larger than the bytes left
- * is false. Walking to the item's end also proves the items are there, so all the collections a decoder builds hold
- * together no more elements than the input has bytes. Bytes after the item are left for the decoder to judge.
+ * is false. Walking to the item's end also proves the items are there, so all the collections in the input hold
+ * together no more elements than it has bytes. A serializer may still make more of them than that: `:kuilt-crdt` packs the places
+ * of compacted list elements, about five to a byte at most. Bytes after the item are left for the decoder to judge.
  *
  * It does not recurse, and keeps one `Int` for each open level, which took at least one byte to open.
  */

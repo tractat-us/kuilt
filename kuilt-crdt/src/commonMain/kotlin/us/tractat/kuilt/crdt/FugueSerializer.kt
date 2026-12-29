@@ -52,7 +52,7 @@ internal class FugueSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Fug
      * Insert/Remove ops.
      *
      * `id` alone is **not** deterministic, which is what [fugueOpComparator] exists to fix: it is
-     * shared by an Insert and its Remove, and by *every* [FugueOp.Compact], and a stable sort
+     * shared by an Insert and its Remove, and a stable sort
      * resolves those ties by the merge/arrival order of the `ops` set rather than by the value
      * (#1978).
      *
@@ -102,36 +102,18 @@ internal class FugueSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Fug
 }
 
 /**
- * Orders [FugueOp]s canonically for [Fugue.sortedOps] — a **total** order, where the bare
- * `compareBy { it.id }` this replaced was only a preorder.
+ * Orders [FugueOp]s canonically for [Fugue.sortedOps].
  *
- * [FugueOp.id] stays the primary key, so [FugueOp.Compact] still sorts before every real op via
- * the [FugueId.HEAD] sentinel and no already-tie-free log changes bytes. Two further terms resolve
- * the ties `id` alone leaves, both of which are reachable and both of which made two *equal*
- * `Fugue`s encode differently (#1978):
- *
- * - **Op type.** [FugueOp.Insert] and the [FugueOp.Remove] that tombstones it share an id. A
- *   stable sort then falls back to the iteration order of `ops` — arrival order — so a consumer
- *   that received the Remove first (out-of-order op delivery; [Fugue.apply] permits it, and
- *   [Fugue.causalDots]' KDoc contemplates it) diverged on the wire from one that received the
- *   Insert first.
- * - **Positions.** *Every* [FugueOp.Compact] reports [FugueId.HEAD], so any two of them tied, and
- *   the fallback was the merge order of the `ops` `LinkedHashSet`. Two replicas that each compacted
- *   before merging reach this on the plain `piece` path, with no adversary.
- *
- * [Rga] never had either hole: `RgaSerializer.opComparator` keys on the op type *first*.
+ * [FugueOp.id] is the primary key, so the log's one [FugueOp.Compact], which reports the [FugueId.HEAD]
+ * sentinel, sorts before every real op. An Insert and the Remove that tombstones it share an id, so the op type
+ * comes second. Left as a tie, they stood in the order they had arrived in, and equal logs had different bytes (#1978).
  */
 internal fun fugueOpComparator(): Comparator<FugueOp<*>> = Comparator { a, b ->
     val byId = a.id.compareTo(b.id)
     if (byId != 0) return@Comparator byId
     val typeA = fugueOpTypeOrdinal(a)
     val typeB = fugueOpTypeOrdinal(b)
-    if (typeA != typeB) return@Comparator typeA - typeB
-    if (a is FugueOp.Compact && b is FugueOp.Compact) {
-        compareCompactPositions(a.positions, b.positions)
-    } else {
-        0
-    }
+    typeA - typeB
 }
 
 /** Ordinal used for intra-id ordering: Insert=0, Remove=1, Compact=2 — mirrors `RgaSerializer`. */
@@ -148,7 +130,11 @@ private fun fugueOpTypeOrdinal(op: FugueOp<*>): Int = when (op) {
  * Wire format (a map with mandatory type discriminator `t`):
  * - Insert: `{ "t": 0, "id": FugueId, "v": V, "p": FugueId, "s": FugueSide, "ro": FugueId? }`
  * - Remove: `{ "t": 1, "id": FugueId }`
- * - Compact: `{ "t": 2, "pos": Map<FugueId, FugueId> }`
+ * - Compact: `{ "t": 3, "pl": { "by": List<ReplicaId>, "at": List<Long> } }`, whose numbers are explained at
+ *   [PlacesSerializer]
+ *
+ * Builds before 0.8 wrote a Compact as `t` 2, with nothing of an element but its parent. That is too little to put
+ * the others in order, and the bytes do not tell when it goes wrong, so it is refused (#4750).
  */
 @OptIn(ExperimentalSerializationApi::class)
 internal class FugueOpSerializer<V>(
@@ -157,28 +143,15 @@ internal class FugueOpSerializer<V>(
 
     private val idSerializer: KSerializer<FugueId> = FugueId.serializer()
     private val sideSerializer: KSerializer<FugueSide> = FugueSide.serializer()
-    /**
-     * Canonical, **not** a plain `MapSerializer`: [Fugue.compact] derives
-     * [FugueOp.Compact.positions] from a tombstone set that [Fugue.piece] builds with `Set.plus` —
-     * a `LinkedHashSet` in merge order — so two replicas at the same logical state hold *equal*
-     * `Compact` ops that a plain map serializer would write in two different orders, inside the
-     * serialized `ops` set (#1978).
-     *
-     * This is the identical mechanism [RgaOpSerializer] documents, at the identical position. It
-     * canonicalises the order *within* one map only; the order *between* several `Compact` ops is
-     * [fugueOpComparator]'s job, and was a second, distinct hole in this type that [Rga] never had.
-     */
-    private val positionsSerializer: KSerializer<Map<FugueId, FugueId>> =
-        CanonicalMapSerializer(idSerializer, idSerializer)
 
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("us.tractat.kuilt.crdt.FugueOp") {
-        element<Int>("t")                                                            // 0=Insert, 1=Remove, 2=Compact
+        element<Int>("t")                                                            // 0=Insert, 1=Remove, 3=Compact
         element("id", idSerializer.descriptor, isOptional = true)                    // Insert + Remove
         element("v", vSerializer.descriptor, isOptional = true)                      // Insert only
         element("p", idSerializer.descriptor, isOptional = true)                     // Insert: parent
         element("s", sideSerializer.descriptor, isOptional = true)                   // Insert: side
         element("ro", idSerializer.descriptor, isOptional = true)                    // Insert: rightOrigin (R-side only)
-        element("pos", positionsSerializer.descriptor, isOptional = true)            // Compact only
+        element("pl", FuguePlacesSerializer.descriptor, isOptional = true)           // Compact only
     }
 
     override fun serialize(encoder: Encoder, value: FugueOp<V>): Unit = encoder.encodeStructure(descriptor) {
@@ -199,7 +172,7 @@ internal class FugueOpSerializer<V>(
             }
             is FugueOp.Compact -> {
                 encodeIntElement(descriptor, 0, TYPE_COMPACT)
-                encodeSerializableElement(descriptor, 6, positionsSerializer, value.positions)
+                encodeSerializableElement(descriptor, 6, FuguePlacesSerializer, value.positions)
             }
         }
     }
@@ -213,18 +186,21 @@ internal class FugueOpSerializer<V>(
         var parent: FugueId? = null
         var side: FugueSide? = null
         var rightOrigin: FugueId? = null
-        var positions: Map<FugueId, FugueId>? = null
+        var positions: Map<FugueId, FuguePlace>? = null
 
         mainLoop@ while (true) {
             when (val index = decodeElementIndex(descriptor)) {
                 CompositeDecoder.DECODE_DONE -> break@mainLoop
-                0 -> type = decodeIntElement(descriptor, 0)
+                0 -> {
+                    type = decodeIntElement(descriptor, 0)
+                    if (type == TYPE_COMPACT_BY_PARENT) throw SerializationException(COMPACTED_BY_AN_OLDER_BUILD)
+                }
                 1 -> id = decodeSerializableElement(descriptor, 1, idSerializer)
                 2 -> { value = decodeSerializableElement(descriptor, 2, vSerializer); hasValue = true }
                 3 -> parent = decodeSerializableElement(descriptor, 3, idSerializer)
                 4 -> side = decodeSerializableElement(descriptor, 4, sideSerializer)
                 5 -> rightOrigin = decodeSerializableElement(descriptor, 5, idSerializer)
-                6 -> positions = decodeSerializableElement(descriptor, 6, positionsSerializer)
+                6 -> positions = decodeSerializableElement(descriptor, 6, FuguePlacesSerializer)
                 else -> throw SerializationException("Unexpected index: $index")
             }
         }
@@ -238,7 +214,7 @@ internal class FugueOpSerializer<V>(
                 rightOrigin = rightOrigin,  // nullable, may be absent
             )
             TYPE_REMOVE -> FugueOp.Remove(id = id ?: missingField("Remove", "id"))
-            TYPE_COMPACT -> FugueOp.Compact(positions = positions ?: missingField("Compact", "pos"))
+            TYPE_COMPACT -> FugueOp.Compact(positions = positions ?: missingField("Compact", "pl"))
             else -> throw SerializationException("Unknown FugueOp type discriminator: $type")
         }
     }
@@ -249,6 +225,10 @@ internal class FugueOpSerializer<V>(
     private companion object {
         const val TYPE_INSERT = 0
         const val TYPE_REMOVE = 1
-        const val TYPE_COMPACT = 2
+        const val TYPE_COMPACT_BY_PARENT = 2
+        const val TYPE_COMPACT = 3
+        const val COMPACTED_BY_AN_OLDER_BUILD =
+            "a build of kuilt before 0.8 compacted this Fugue log. It kept too little to put the elements that are left " +
+                "in order, so the log cannot be read. Take the list from a copy that was not compacted."
     }
 }

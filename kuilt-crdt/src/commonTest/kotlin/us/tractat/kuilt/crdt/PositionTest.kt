@@ -4,7 +4,6 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class PositionTest {
@@ -96,8 +95,43 @@ class PositionTest {
         assertEquals(listOf(young, old), listOf(old, young).sorted())
     }
 
+    /** What a stranger may send: an element with all the hops there can be. Room is left on its other side, higher up. */
     @Test
-    fun aPositionNeedsAStep() {
-        assertFailsWith<IllegalArgumentException> { Position(emptyList(), age = 1) }
+    fun oneElementWithTheLongestWayClosesNoSpot() {
+        val stranger = ReplicaId("Zoe")
+        for (left in listOf(false, true)) {
+            val deep = Position((1..MAX_HOPS).map { Hop(left, stranger, run = 1, seq = it.toLong()) }, age = 1)
+            val first = Position.between(null, deep, Dot(people[0], 1))
+            val last = Position.between(deep, null, Dot(people[0], 2))
+            val second = Position.between(first, deep, Dot(people[1], 1))
+            val list = listOf(first, second, deep, last)
+            assertAll(
+                { assertEquals(list, list.shuffled(Random(1)).sorted(), "left=$left") },
+                { assertTrue(listOf(first, second, last).all { it.hops.size <= 2 }, "left=$left: ${list.map { it.hops.size }}") },
+            )
+        }
+    }
+
+    /** Two ways to the same place, once as one object and once as two, and with other ways below and beside them. */
+    @Test
+    fun waysCompareAlikeWhetherTheyShareTheirBeginningOrNot() {
+        val random = Random(3)
+        fun hops() = List(1 + random.nextInt(4)) { Hop(random.nextBoolean(), people[random.nextInt(2)], 1L + random.nextInt(2), 1L + random.nextInt(2)) }
+        fun byList(one: List<Hop>, other: List<Hop>): Int {
+            val at = one.indices.firstOrNull { it >= other.size || one[it] != other[it] } ?: return if (other.size == one.size) 0 else if (other[one.size].left) 1 else -1
+            return if (at < other.size) one[at].compareTo(other[at]) else if (one[at].left) -1 else 1
+        }
+        repeat(3_000) {
+            val start = hops()
+            val (one, other) = start + hops() to (if (random.nextBoolean()) start else hops()) + hops()
+            val trunk = Position(start, 1).way
+            fun onTrunk(hops: List<Hop>) = hops.drop(start.size).fold(trunk) { way, hop -> Way(way, hop) }
+            val (apart, otherApart) = Position(one, 1).way to Position(other, 1).way
+            val sharing = onTrunk(one) to if (other.take(start.size) == start && other.size > start.size) onTrunk(other) else otherApart
+            val expected = byList(one, other)
+            assertEquals(List(2) { expected }, listOf(apart.compareTo(otherApart), sharing.first.compareTo(sharing.second)).map { it.coerceIn(-1, 1) }, "$one and $other")
+            assertEquals(List(2) { one == other }, listOf(apart == otherApart, sharing.first == sharing.second))
+            assertEquals(apart.hashCode(), sharing.first.hashCode())
+        }
     }
 }

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """What compaction frees, and what a compacted element costs, for texts edited in different ways (#4750).
 
-Every insert is stable, so each rule compacts all that it may. "Kept whole", "today's entry" and "by name" are
-CBOR as kotlinx-serialization writes it by default: maps with field names, of indefinite length. "Packed" is
-the design's proposal. It is really written here, and read back, so its size is counted and not estimated.
+Every insert is stable, so each rule compacts all that it may. All sizes are CBOR as kotlinx-serialization writes it by
+default. "The old entry" is what a `Fugue` kept until 2026-12-28, and "by name" is the place with field names. "Packed" is
+what `PackedPlaces.kt` writes. It is written here too, and read back.
 """
 import random
 import sys
@@ -92,8 +92,8 @@ def scattered(n, seed, clock=0, seq=0):
     return d
 
 
-def today(d):
-    """What Fugue.compact purges, pass after pass: removed, and named by no insert that is left."""
+def purged_before(d):
+    """What Fugue.compact purged until 2026-12-28, pass after pass: removed, and named by no insert that is left."""
     uses, stack, gone = {}, [], set()
     for o in d.ops.values():
         for n in {o[1], o[3]}:
@@ -118,7 +118,7 @@ def text(n):
 
 
 def by_name(d, name):
-    """Bytes for each removed element: kept whole, today's entry, and the place with field names."""
+    """Bytes for each removed element: kept whole, the old entry, and the place with field names."""
 
     def ident(i):
         if i == HEAD:
@@ -136,97 +136,68 @@ def by_name(d, name):
             sum(ident(o[0]) + 2 + place(o) for o in gone) / n)
 
 
-def pack(d, removed):
-    """The places of [removed] by author and then by seq, and how many runs they made.
+def pack(d, removed, longest=32):
+    """The places of [removed] by author and then by seq, as `PackedPlaces.kt` lists them, and how many runs they made.
 
     A run is elements one author typed one after another: each is the right child of the one before, all have
     one right origin, and the clock grows by the same step. The clock step is there because it grows by more
-    than one when somebody else types at the same time.
+    than one when somebody else types at the same time. A run stops at [longest] elements, so that a few bytes
+    cannot ask a reader for a million.
     """
-    out, count = bytearray(), 0
+    out, count = [], 0
 
-    def put(n):
-        while n > 127:
-            out.append(n & 127 | 128)
-            n >>= 7
-        out.append(n)
-
-    def signed(n):
-        put(2 * n if n >= 0 else -2 * n - 1)
-
-    def ref(i, own):  # 0 is no element, and author + 1 leaves room for the head
+    def ref(i, own):  # 0 is no element, 1 the head
         if i is None or i == HEAD:
-            return put(0 if i is None else 1)
-        put(i[1] + 1)
-        signed(own[0] - i[0])
-        signed(d.seqs[own] - d.seqs[i] if i[1] == own[1] else d.seqs[i])
+            return out.append(0 if i is None else 1)
+        out.extend((authors.index(i[1]) + 2, own[0] - i[0], d.seqs[own] - d.seqs[i] if i[1] == own[1] else d.seqs[i]))
 
-    authors = sorted({i[1] for i in removed})
-    put(len(authors))
+    named = {n for i in removed for n in (i, d.ops[i][1], d.ops[i][3]) if n is not None and n != HEAD}
+    authors = sorted({i[1] for i in named})
     for who in authors:
         ids = sorted((i for i in removed if i[1] == who), key=d.seqs.get)
         spans, k = [], 0
         while k < len(ids):
-            end, step = k + 1, 0
-            while end < len(ids):
+            end, step = k + 1, None
+            while end < len(ids) and end - k < longest:
                 a, b = ids[end - 1], ids[end]
                 next_step = b[0] - a[0]
                 if (d.seqs[b] != d.seqs[a] + 1 or d.ops[b][1:] != (a, R, d.ops[ids[k]][3])
-                        or step not in (0, next_step)):
+                        or step not in (None, next_step)):
                     break
                 step, end = next_step, end + 1
             spans.append((k, end, step))
             k = end
-        put(who)
-        put(len(spans))
+        out.append(len(spans))
         clock = seq = 0
         for k, end, step in spans:
             i, last = ids[k], ids[end - 1]
             _, parent, side, right = d.ops[i]
-            put(i[0] - clock)
-            put(d.seqs[i] - seq)
-            put(2 * (end - k) + side)
+            out.extend((i[0] - clock, d.seqs[i] - seq, 2 * (end - k) + side))
             if end - k > 1:
-                put(step)
+                out.append(step)
             ref(parent, i)
             ref(right, i)
             clock, seq = last[0], d.seqs[last]
         count += len(spans)
-    return bytes(out), count
+    return authors, out, count
 
 
-def unpack(data):
-    """What pack wrote: id to its seq, parent, side and right origin, each id with its seq."""
-    at, places = 0, {}
-
-    def get():
-        nonlocal at
-        n = shift = 0
-        while True:
-            b = data[at]
-            at += 1
-            n |= (b & 127) << shift
-            shift += 7
-            if b < 128:
-                return n
-
-    def signed():
-        n = get()
-        return -(n + 1) // 2 if n & 1 else n // 2
+def unpack(authors, numbers):
+    """The places again, each id with its seq."""
+    at, places = iter(numbers), {}
 
     def ref(clock, who, seq):
-        a = get()
+        a = next(at)
         if a < 2:
             return None if a == 0 else HEAD
-        c, s = clock - signed(), signed()
-        return (c, a - 1), (seq - s if a - 1 == who else s)
+        c, s = clock - next(at), next(at)
+        return (c, authors[a - 2]), (seq - s if authors[a - 2] == who else s)
 
-    for _ in range(get()):
-        who, spans, clock, seq = get(), get(), 0, 0
-        for _ in range(spans):
-            clock, seq = clock + get(), seq + get()
-            n = get()
-            step = get() if n > 3 else 0
+    for who in authors:
+        clock = seq = 0
+        for _ in range(next(at)):
+            clock, seq, n = clock + next(at), seq + next(at), next(at)
+            step = next(at) if n > 3 else 0
             parent, right = ref(clock, who, seq), ref(clock, who, seq)
             side, n = n & 1, n >> 1
             places[(clock, who), seq] = (parent, side, right)
@@ -234,8 +205,13 @@ def unpack(data):
                 parent = (clock, who), seq
                 clock, seq = clock + step, seq + 1
                 places[(clock, who), seq] = (parent, R, right)
-    assert at == len(data)
+    assert next(at, None) is None
     return places
+
+
+def size_of(numbers):
+    """Bytes of the numbers as a CBOR list."""
+    return 2 + sum(head(n if n >= 0 else -1 - n) for n in numbers)
 
 
 def main():
@@ -250,18 +226,18 @@ def main():
         ("scattered", scattered(n, 7)),
         ("scattered, clocks in the millions", scattered(n, 7, 3_000_000, 1_000_000)),
     )
-    print("text | removed | purged today | bytes for each removed element, author ids of 8 and of 36:"
-          " kept whole, today's entry, by name, packed (runs)")
+    print("text | removed | purged before | bytes for each removed element, author ids of 8 and of 36:"
+          " kept whole, the old entry, by name, packed (runs)")
     for name, d in texts:
-        data, count = pack(d, d.removed)
+        authors, numbers, count = pack(d, d.removed)
         own = lambda i: i if i is None or i == HEAD else (i, d.seqs[i])
-        assert unpack(data) == {(i, d.seqs[i]): (own(d.ops[i][1]), d.ops[i][2], own(d.ops[i][3])) for i in d.removed}
+        assert unpack(authors, numbers) == {(i, d.seqs[i]): (own(d.ops[i][1]), d.ops[i][2], own(d.ops[i][3])) for i in d.removed}
         gone = len(d.removed)
         columns = []
         for size in (8, 36):
-            authors = len({i[1] for i in d.ops}) * text(size)
-            columns.append(", ".join(f"{b:.0f}" for b in by_name(d, size)) + f", {(len(data) + authors) / gone:.1f}")
-        print(f"{name:33} | {100 * gone // n} % | {100 * len(today(d)) // gone} % | {' | '.join(columns)} ({count})")
+            packed = size_of(numbers) + len(authors) * text(size)
+            columns.append(", ".join(f"{b:.0f}" for b in by_name(d, size)) + f", {packed / gone:.1f}")
+        print(f"{name:33} | {100 * gone // n} % | {100 * len(purged_before(d)) // gone} % | {' | '.join(columns)} ({count})")
 
 
 if __name__ == "__main__":

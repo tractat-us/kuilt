@@ -52,6 +52,14 @@ fixed us.tractat.kuilt.crdt.DDSketch = fields
   zeros: us.tractat.kuilt.crdt.GCounter
   overflows: us.tractat.kuilt.crdt.GCounter
 
+// A document is outside the floor until a release has it (#3126).
+outside us.tractat.kuilt.crdt.DocumentSerializer = fields
+  f: Int
+  by: list<us.tractat.kuilt.crdt.ReplicaId>
+  n: list<Long>
+  s: list<String>
+  causal: Boolean (optional)
+
 fixed us.tractat.kuilt.crdt.Dot = fields
   replica: us.tractat.kuilt.crdt.ReplicaId
   seq: Long
@@ -81,7 +89,7 @@ fixed us.tractat.kuilt.crdt.FugueId = fields
 // What the compiler makes of the class. FugueOpSerializer is what is sent.
 outside us.tractat.kuilt.crdt.FugueOp = one of
   us.tractat.kuilt.crdt.FugueOp.Compact = fields
-    positions: map<us.tractat.kuilt.crdt.FugueId, us.tractat.kuilt.crdt.FugueId>
+    positions: us.tractat.kuilt.crdt.PackedPlaces
   us.tractat.kuilt.crdt.FugueOp.Insert = fields
     id: us.tractat.kuilt.crdt.FugueId
     value: V
@@ -98,10 +106,10 @@ fixed us.tractat.kuilt.crdt.FugueOpSerializer = fields
   p: us.tractat.kuilt.crdt.FugueId (optional)
   s: us.tractat.kuilt.crdt.FugueSide (optional)
   ro: us.tractat.kuilt.crdt.FugueId (optional)
-  pos: map<us.tractat.kuilt.crdt.FugueId, us.tractat.kuilt.crdt.FugueId> (optional)
+  pl: us.tractat.kuilt.crdt.PackedPlaces (optional)
 
 fixed us.tractat.kuilt.crdt.FugueSerializer = fields
-  ops: list<us.tractat.kuilt.crdt.FugueOp{t: Int, id: us.tractat.kuilt.crdt.FugueId (optional), v: V (optional), p: us.tractat.kuilt.crdt.FugueId (optional), s: us.tractat.kuilt.crdt.FugueSide (optional), ro: us.tractat.kuilt.crdt.FugueId (optional), pos: map<us.tractat.kuilt.crdt.FugueId, us.tractat.kuilt.crdt.FugueId> (optional)}>
+  ops: list<us.tractat.kuilt.crdt.FugueOp{t: Int, id: us.tractat.kuilt.crdt.FugueId (optional), v: V (optional), p: us.tractat.kuilt.crdt.FugueId (optional), s: us.tractat.kuilt.crdt.FugueSide (optional), ro: us.tractat.kuilt.crdt.FugueId (optional), pl: us.tractat.kuilt.crdt.PackedPlaces (optional)}>
 
 fixed us.tractat.kuilt.crdt.FugueSide = enum
   Left
@@ -145,6 +153,10 @@ outside us.tractat.kuilt.crdt.JsonNodeSerializer = fields
 outside us.tractat.kuilt.crdt.JsonValue = one of
   bool = fields
     value: Boolean
+  newer = fields
+    kind: Long
+    numbers: list<Long>
+    texts: list<String>
   null = fields
   num = fields
     value: Double
@@ -196,6 +208,10 @@ fixed us.tractat.kuilt.crdt.PNCounter = fields
   inc: us.tractat.kuilt.crdt.GCounter
   dec: us.tractat.kuilt.crdt.GCounter
 
+fixed us.tractat.kuilt.crdt.PackedPlaces = fields
+  by: list<us.tractat.kuilt.crdt.ReplicaId>
+  at: list<Long>
+
 fixed us.tractat.kuilt.crdt.ReplicaId = String
 
 fixed us.tractat.kuilt.crdt.ResettableCounter = fields
@@ -203,7 +219,7 @@ fixed us.tractat.kuilt.crdt.ResettableCounter = fields
 
 // What the compiler makes of the class, which no codec can write. RgaSerializer is what is sent.
 outside us.tractat.kuilt.crdt.Rga = fields
-  ops: list<us.tractat.kuilt.crdt.RgaOp{us.tractat.kuilt.crdt.RgaOp.Compact{positions: map<us.tractat.kuilt.crdt.RgaId, us.tractat.kuilt.crdt.RgaId>}, us.tractat.kuilt.crdt.RgaOp.Insert{id: us.tractat.kuilt.crdt.RgaId, value: kotlin.Unit{}, after: us.tractat.kuilt.crdt.RgaId}, us.tractat.kuilt.crdt.RgaOp.Remove{id: us.tractat.kuilt.crdt.RgaId}}>
+  ops: list<us.tractat.kuilt.crdt.RgaOp{us.tractat.kuilt.crdt.RgaOp.Compact{positions: us.tractat.kuilt.crdt.PackedPlaces}, us.tractat.kuilt.crdt.RgaOp.Insert{id: us.tractat.kuilt.crdt.RgaId, value: kotlin.Unit{}, after: us.tractat.kuilt.crdt.RgaId}, us.tractat.kuilt.crdt.RgaOp.Remove{id: us.tractat.kuilt.crdt.RgaId}}>
   lamport: Long
   compactedBelow: us.tractat.kuilt.crdt.VersionVector (optional)
   sequenceLazy: any registered kotlinx.serialization.Polymorphic<Lazy> (optional)
@@ -216,7 +232,7 @@ fixed us.tractat.kuilt.crdt.RgaId = fields
 // What the compiler makes of the class. RgaOpSerializer is what is sent.
 outside us.tractat.kuilt.crdt.RgaOp = one of
   us.tractat.kuilt.crdt.RgaOp.Compact = fields
-    positions: map<us.tractat.kuilt.crdt.RgaId, us.tractat.kuilt.crdt.RgaId>
+    positions: us.tractat.kuilt.crdt.PackedPlaces
   us.tractat.kuilt.crdt.RgaOp.Insert = fields
     id: us.tractat.kuilt.crdt.RgaId
     value: V
@@ -230,9 +246,10 @@ fixed us.tractat.kuilt.crdt.RgaOpSerializer = fields
   v: V (optional)
   a: us.tractat.kuilt.crdt.RgaId (optional)
   pos: map<us.tractat.kuilt.crdt.RgaId, us.tractat.kuilt.crdt.RgaId> (optional)
+  pl: us.tractat.kuilt.crdt.PackedPlaces (optional)
 
 fixed us.tractat.kuilt.crdt.RgaSerializer = fields
-  ops: list<us.tractat.kuilt.crdt.RgaOp{t: Int, id: us.tractat.kuilt.crdt.RgaId (optional), v: V (optional), a: us.tractat.kuilt.crdt.RgaId (optional), pos: map<us.tractat.kuilt.crdt.RgaId, us.tractat.kuilt.crdt.RgaId> (optional)}>
+  ops: list<us.tractat.kuilt.crdt.RgaOp{t: Int, id: us.tractat.kuilt.crdt.RgaId (optional), v: V (optional), a: us.tractat.kuilt.crdt.RgaId (optional), pos: map<us.tractat.kuilt.crdt.RgaId, us.tractat.kuilt.crdt.RgaId> (optional), pl: us.tractat.kuilt.crdt.PackedPlaces (optional)}>
   compactedBelow: us.tractat.kuilt.crdt.VersionVector
 
 fixed us.tractat.kuilt.crdt.TwoPhaseSet = fields
