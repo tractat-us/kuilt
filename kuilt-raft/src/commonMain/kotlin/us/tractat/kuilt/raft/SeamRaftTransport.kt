@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.raft.SeamRaftTransport")
 
@@ -121,26 +122,27 @@ public class SeamRaftTransport(private val seam: Seam) : RaftTransport {
                     "reason=payload-over-budget ${tooLarge.message}"
             }
         } catch (refused: IllegalStateException) {
-            // A torn seam refuses with a plain IllegalStateException, and the node must outlive it: a
-            // torn seam is an unreachable peer, and the engine goes on sending to a peer it cannot
-            // reach (#3022). Decided from the seam's state rather than the exception's type, because
-            // the type is shared: a cancellation is one too, and so is a programming error, which must
-            // still surface. Read AFTER the refusal, which is what covers a tear landing between the
-            // seam's own check and its send. That a refusing seam has already published Torn is an
-            // assumption, not an invariant: two seams can refuse while still reading live, tracked
-            // by #3048. Where it fails the refusal rethrows and the node's scope dies, as it did
-            // before this drop.
+            // A torn seam is an unreachable peer, and the engine goes on sending to a peer it cannot reach (#3022). The
+            // type says so, also when only a seam underneath has torn and `state` reads live (#3048). A seam that is not
+            // kuilt's may still throw the plain type, which a cancellation and a programming error share. For that one
+            // the state decides, read AFTER the refusal, so that a tear between its check and its send is seen.
             currentCoroutineContext().ensureActive()
-            val torn = seam.state.value as? SeamState.Torn ?: throw refused
-            // Warn once: a tear never heals, so every later drop is the same news at debug.
-            if (tornDropLogged.compareAndSet(false, true)) {
-                log.warn {
-                    "raft.send.drop self=${selfId.value} to=${peer.value} reason=seam-torn " +
-                        "closeReason=${torn.reason}; the node stays up and drops every send until closed"
-                }
-            } else {
-                log.debug { "raft.send.drop self=${selfId.value} to=${peer.value} reason=seam-torn" }
+            val torn = seam.state.value as? SeamState.Torn
+            if (refused !is SeamTorn && torn == null) throw refused
+            logTornDrop(peer, torn)
+        }
+    }
+
+    /** [torn] is `null` when only a seam underneath has torn: a later send may well go through, so that is no warning. */
+    private fun logTornDrop(peer: NodeId, torn: SeamState.Torn?) {
+        // Warn once: a tear never heals, so every later drop is the same news at debug.
+        if (torn != null && tornDropLogged.compareAndSet(false, true)) {
+            log.warn {
+                "raft.send.drop self=${selfId.value} to=${peer.value} reason=seam-torn " +
+                    "closeReason=${torn.reason}; the node stays up and drops every send until closed"
             }
+        } else {
+            log.debug { "raft.send.drop self=${selfId.value} to=${peer.value} reason=${if (torn != null) "seam-torn" else "link-torn"}" }
         }
     }
 

@@ -8,7 +8,9 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -75,5 +77,13 @@ class DelayedWovenLoomTest {
             seam.markWoven()
 
             assertIs<SeamState.Woven>(wovenState.await(), "state flow must emit Woven")
+        }
+
+    @Test
+    fun aClosedSeamRefusesASendWithSeamTorn() =
+        runTest {
+            val seam = DelayedWovenLoom().host(Pattern("test"))
+            seam.close()
+            assertFailsWith<SeamTorn> { seam.broadcast(byteArrayOf(1)) }
         }
 }

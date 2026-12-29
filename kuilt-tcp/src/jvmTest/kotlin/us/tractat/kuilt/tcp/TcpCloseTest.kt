@@ -1,5 +1,6 @@
 package us.tractat.kuilt.tcp
 
+import io.ktor.network.selector.Selectable
 import io.ktor.network.selector.SelectorManager
 import io.ktor.network.sockets.InetSocketAddress
 import io.ktor.network.sockets.ServerSocket
@@ -11,7 +12,6 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real socket's c
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.isActive
@@ -23,15 +23,17 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import java.io.DataInputStream
+import java.net.StandardSocketOptions
+import java.nio.channels.SocketChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -48,12 +50,15 @@ class TcpCloseTest {
     private lateinit var farEnd: java.net.Socket
 
     @BeforeTest
-    fun connect() = runBlocking {
+    fun connect(): Unit = runBlocking {
         listener = aSocket(selector).tcp().bind("127.0.0.1", 0)
         val accepting = scope.async { listener.accept() }
-        farEnd = java.net.Socket("127.0.0.1", (listener.localAddress as InetSocketAddress).port)
+        farEnd = java.net.Socket()
+        farEnd.receiveBufferSize = KERNEL
+        farEnd.connect(java.net.InetSocketAddress("127.0.0.1", (listener.localAddress as InetSocketAddress).port))
         farEnd.soTimeout = 5_000
         dialed = accepting.await()
+        channel().setOption(StandardSocketOptions.SO_SNDBUF, KERNEL)
     }
 
     @AfterTest
@@ -321,40 +326,44 @@ class TcpCloseTest {
         assertAll({ assertTrue(heldAtFirst, "it was given time") }, { assertTrue(closed) })
     }
 
-    /** Sends less than would make a send wait, and more than the kernel takes, so Ktor holds the rest. Returns the frames. */
+    /**
+     * Sends less than Ktor holds, so no send waits, and more than the kernel takes on this link, so Ktor still has the
+     * rest. [connect] fixes the kernel's share: left alone, it differs from link to link. Returns the frames.
+     */
     private suspend fun Connection.leaveSomethingUnsent(): Int {
-        val frames = framesUntilASendWaits() - 6
-        repeat(frames) { send(ByteArray(PIECE)) }
-        return frames
+        val kernel = channel().getOption(StandardSocketOptions.SO_SNDBUF) + farEnd.receiveBufferSize
+        assertTrue(kernel < UNSENT_FRAMES * PIECE, "rig: the kernel takes up to $kernel bytes")
+        repeat(UNSENT_FRAMES) { send(ByteArray(PIECE)) }
+        return UNSENT_FRAMES
     }
 
-    /** Measured on a second link like this one: how much the kernel takes differs from one system to the next. */
-    private suspend fun framesUntilASendWaits(): Int = coroutineScope {
-        val accepting = async { listener.accept() }
-        java.net.Socket("127.0.0.1", (listener.localAddress as InetSocketAddress).port).use {
-            val link = tcpConnection(accepting.await(), Dispatchers.IO)
-            val sent = AtomicInteger()
-            val sending = launch { runCatchingCancellable { while (true) { link.send(ByteArray(PIECE)); sent.incrementAndGet() } } }
-            do {
-                val before = sent.get()
-                delay(500.milliseconds)
-            } while (sent.get() != before || before == 0)
-            link.abort()
-            sending.join()
-            sent.get()
-        }
-    }
+    private fun channel() = (dialed as Selectable).channel as SocketChannel
 
     private suspend fun closesWithin(bound: Duration): Boolean = withTimeoutOrNull(bound) { dialed.socketContext.join() } != null
 
     private fun DataInputStream.readFrame(): ByteArray = ByteArray(readInt()).also(::readFully)
 
-    private fun real(body: suspend CoroutineScope.() -> Unit) = runBlocking { scope.async(block = body).await() }
+    /** A send that is stuck holds its thread, and only the end of its socket ends it: no timeout inside [body] would. */
+    private fun real(body: suspend CoroutineScope.() -> Unit) = runBlocking {
+        val test = scope.async(block = body)
+        if (withTimeoutOrNull(LIMIT) { test.join() } == null) {
+            channel().close()
+            farEnd.close()
+            test.cancel()
+            fail("still running after $LIMIT")
+        }
+        test.await()
+    }
 
     private companion object {
         const val FRAMES = 100
         const val PIECE = 64 * 1024
+
+        /** 768 KiB. Ktor holds 1 MiB. With [KERNEL] asked for at both ends, Linux takes 256 KiB and macOS 400 KiB. */
+        const val UNSENT_FRAMES = 12
+        const val KERNEL = 64 * 1024
         val BOUND = 5.seconds
+        val LIMIT = 30.seconds
         const val MORE_THAN_KTOR_HOLDS = 1_300_000
     }
 }

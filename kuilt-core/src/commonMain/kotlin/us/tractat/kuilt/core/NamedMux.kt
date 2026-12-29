@@ -74,7 +74,7 @@ import kotlinx.coroutines.flow.StateFlow
  * [channel] goes on returning a closed view. A weave through [loom] opens a fresh one in its place
  * while the base lives on, and the closed view, closed for good, stops reading the base.
  *
- * A send on a closed view is **refused** with an [IllegalStateException], as [Seam] requires of
+ * A send on a closed view is **refused** with a [SeamTorn], as [Seam] requires of
  * any torn seam — it used to be swallowed, which was only defensible while the view still claimed
  * to be [SeamState.Woven] (#2372).
  *
