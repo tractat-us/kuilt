@@ -24,19 +24,21 @@ class GalleryPlaceTest {
 
     @Test
     fun `a spectator who comes back to play gets the open seat and leaves his place to the next`() = atTheTable {
-        val host = tableWithOpenSeat(gallery = 1)
+        // He is there before the host. A spectator who comes while a seat is open can be given it (#3693).
         val old = start("xavier", watch())
         advance(1.seconds)
+        val host = tableOf(3)
         assertEquals(setOf("xavier"), host.gallery(), "rig: he is in the gallery")
         old.dies()
         val xavier = start("xavier", join())
         advance(SETTLED)
         val seated = host.voters()
+        val outcome = xavier.outcome()
         val wanda = start("wanda", watch())
         advance(SETTLED)
 
         assertAll(
-            { assertEquals(IN_GAME, xavier.outcome()) },
+            { assertEquals(IN_GAME, outcome) },
             { assertEquals(setOf("host", "yan", "xavier"), seated) },
             { assertEquals(IN_GAME, wanda.outcome()) },
             { assertEquals(setOf("wanda"), host.gallery()) },
@@ -46,9 +48,7 @@ class GalleryPlaceTest {
     /** With every seat taken there is nothing to give him. He is still in the gallery if he comes back to watch. */
     @Test
     fun `a spectator who finds no open seat keeps his place`() = atTheTable {
-        val host = start("host", host(peerCount = 2, spectators = 1))
-        start("yan", join())
-        advance(1.seconds)
+        val host = tableOf(2)
         val old = start("xavier", watch())
         advance(1.seconds)
         old.dies()
@@ -65,7 +65,7 @@ class GalleryPlaceTest {
     /** The gallery is full and has turned Wanda away, so its place coming free has to open it again. */
     @Test
     fun `a spectator who is gone for good leaves his place to the next`() = atTheTable {
-        val host = tableWithOpenSeat(gallery = 1, seats = 2)
+        val host = tableOf(2)
         val xavier = start("xavier", watch())
         advance(1.seconds)
         val refused = start("wanda", watch())
@@ -87,7 +87,7 @@ class GalleryPlaceTest {
 
     @Test
     fun `a spectator who is back within the window keeps his place`() = atTheTable {
-        val host = tableWithOpenSeat(gallery = 1, seats = 2)
+        val host = tableOf(2)
         repeat(3) { round ->
             val xavier = start("xavier", watch())
             advance(1.seconds)
@@ -97,12 +97,14 @@ class GalleryPlaceTest {
             advance(fastLivenessConfig().reconnectWindow * 0.9)
         }
         assertEquals(setOf("xavier"), host.gallery(), "each absence is counted by itself")
+        advance(PAST_THE_WINDOW)
+        assertEquals(emptySet(), host.gallery(), "and the last one is for good")
     }
 
     /** As for a seat: a host with no liveness configuration never decides that somebody is gone. */
     @Test
     fun `without a liveness configuration his place is kept`() = atTheTable(livenessConfig = null) {
-        val host = tableWithOpenSeat(gallery = 1, seats = 2)
+        val host = tableOf(2)
         val xavier = start("xavier", watch())
         advance(1.seconds)
         xavier.dies()
@@ -138,9 +140,9 @@ class GalleryPlaceTest {
     private fun atTheTable(livenessConfig: HeartbeatConfig? = fastLivenessConfig(), body: suspend PeerTable.() -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { PeerTable(this, livenessConfig).body() }
 
-    /** The host and Yan are seated. With three [seats] one is open. */
-    private suspend fun PeerTable.tableWithOpenSeat(gallery: Int, seats: Int = 3): Life {
-        val host = start("host", host(peerCount = seats, spectators = gallery))
+    /** The host and Yan are seated, with room for one spectator. With three [seats] one is open. */
+    private suspend fun PeerTable.tableOf(seats: Int): Life {
+        val host = start("host", host(peerCount = seats, spectators = 1))
         start("yan", join())
         advance(1.seconds)
         return host

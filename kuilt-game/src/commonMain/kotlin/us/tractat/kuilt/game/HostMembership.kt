@@ -81,12 +81,19 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
 
     private val _spectators = MutableStateFlow(emptySet<NodeId>())
 
-    /** The spectators this host has admitted as permanent learners. */
+    /**
+     * The spectators this host has admitted as permanent learners, each with a place in the gallery. One leaves when
+     * [admitVoter] seats him or [dismissSpectator] takes him out.
+     */
     val spectators: StateFlow<Set<NodeId>> = _spectators.asStateFlow()
 
     /**
      * Admit [joiner] as a learner, then promote it to voter, unless all [seats] are taken by then. Every
      * other member is kept.
+     *
+     * A joiner who was a spectator gives his place in the gallery up for the seat, and keeps it if every seat is taken.
+     * He is taken out of the config first: he comes back with an empty log, and what the node remembers of the old
+     * one must not count for a voter.
      *
      * A joiner that is already a voter is left alone, so a voter is never added to the learner set as
      * well. The seats are counted under the lock and on the node, not in [voters], which can still show
@@ -102,6 +109,7 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
             return@withLock
         }
         if (joiner !in seated) {
+            if (joiner in _spectators.value) dismiss(joiner)
             commit { it.copy(learners = it.learners + joiner) }
             commit { it.copy(voters = it.voters + joiner, learners = it.learners - joiner) }
         }
@@ -125,6 +133,14 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
         }
         commit { it.copy(learners = it.learners + spectator) }
         _spectators.update { it + spectator }
+    }
+
+    /** Remove [spectator] from the learners, and free his place. Every other member is kept, and so is he if he has a seat by now. */
+    suspend fun dismissSpectator(spectator: NodeId): Unit = lock.withLock { dismiss(spectator) }
+
+    private suspend fun dismiss(spectator: NodeId) {
+        commit { it.copy(learners = it.learners - spectator) }
+        _spectators.update { it - spectator }
     }
 
     /**

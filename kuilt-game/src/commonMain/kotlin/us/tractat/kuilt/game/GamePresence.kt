@@ -189,14 +189,14 @@ public class GamePresence(
             .stateIn(presenceScope, SharingStarted.Eagerly, admissionClosedFrom(quilter.state.value))
 
     /**
-     * `true` once the host has signalled that the spectator gallery is closed — either because
+     * `true` while the host's last word is that the spectator gallery is closed — either because
      * spectators are disabled or because [maxSpectators] has been reached.
      *
      * Driven by [declareSpectatorsClosed] on the host side; observed by [gameSpectate] to detect
      * and throw [SpectatorsClosedException]. `false` until then. Once `true` it survives admission
      * reopening and closing again, since [declareAdmissionOpen] and [declareAdmissionClosed] both
-     * carry the mark forward (#3689). Only the host's own [declareVacate] clears it, by
-     * overwriting the host slot.
+     * carry the mark forward (#3689). The host clears it when a place comes free (#4837), and its own
+     * [declareVacate] does by overwriting the host slot.
      */
     public val spectatorsClosed: StateFlow<Boolean> =
         quilter.state
@@ -292,14 +292,19 @@ public class GamePresence(
      * instance last declared, so the signal coexists with [admissionClosed].
      *
      * No other host declaration retracts the signal: [declareAdmissionClosed] and
-     * [declareAdmissionOpen] both carry it forward. The exception is the host's own
-     * [declareVacate], which overwrites the whole slot.
+     * [declareAdmissionOpen] both carry it forward. The exceptions are [declareSpectatorsOpen] and the
+     * host's own [declareVacate], which overwrites the whole slot.
      */
     public fun declareSpectatorsClosed() {
         declareIf { board ->
             val closed = (last?.value ?: HOST_DECLARED).removeSuffix(SPECTATORS_CLOSED_SUFFIX) + SPECTATORS_CLOSED_SUFFIX
             closed.takeIf { it != board.entries[quilter.replica]?.value }
         }
+    }
+
+    /** Takes [declareSpectatorsClosed] back once the gallery has a place again (#4837). Publishes nothing if it stands open. */
+    internal fun declareSpectatorsOpen() {
+        declareIf { last?.value?.takeIf { it.endsWith(SPECTATORS_CLOSED_SUFFIX) }?.removeSuffix(SPECTATORS_CLOSED_SUFFIX) }
     }
 
     /**
@@ -316,6 +321,10 @@ public class GamePresence(
      */
     internal val spectating: Flow<Set<ReplicaId>> =
         quilter.state.map { board -> spectatorsFrom(board) }.distinctUntilChanged()
+
+    /** The replicas that say they are here to play, as that changes. */
+    internal val playing: Flow<Set<ReplicaId>> =
+        quilter.state.map { board -> board.entries.filterValues { it.value == PRESENT_DECLARED }.keys }.distinctUntilChanged()
 
     /**
      * The converged set of replicas that have declared a voluntary departure via [declareVacate].
