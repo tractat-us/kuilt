@@ -392,6 +392,8 @@ internal class PerPeerSeam(
         payload: ByteArray,
     ): Unit = delegate.sendTo(peer, payload)
 
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
+
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     override suspend fun close(reason: CloseReason) = Unit

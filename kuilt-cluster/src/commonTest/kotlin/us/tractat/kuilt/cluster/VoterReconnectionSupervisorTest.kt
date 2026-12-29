@@ -478,5 +478,6 @@ private class FakeMesh(
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
     override suspend fun close(reason: CloseReason) = Unit
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

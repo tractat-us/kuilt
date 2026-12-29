@@ -18,8 +18,18 @@ public data class HeartbeatConfig(
      */
     val interval: Duration = 5.seconds,
     /**
-     * How long without any inbound frame (ping or application) before the peer
-     * is considered unresponsive.
+     * How long nothing may arrive from the peer before it is considered unresponsive.
+     *
+     * A frame of any kind counts. So do the bytes of one that is still on its way, over a seam that can tell
+     * ([us.tractat.kuilt.core.Seam.arrivedFrom]), so that a large frame on a slow link does not cost a healthy peer its place (#3620).
+     * Two limits go with that. The times below are for the default settings.
+     *
+     * - **A peer whose app has hung.** What it had queued goes on arriving, and up to 32 MiB of it count after its last whole frame. So it
+     *   is unresponsive 15 s after those, and lost 60 s later. 32 MiB take 2.7 minutes at 200 KiB/s.
+     * - **A peer that is gone without a word while this end has much to send it.** Its silence does not count while a ping still waits on
+     *   this device. But a link that can tell lets the peer go once it has taken nothing for 10 s. So it is lost at most 70 s after
+     *   it took the last of what was sent. If the device's own network is out as well, it is 90 s. Where a seam has several links and one of them
+     *   is stuck without letting anybody go, a ping can wait for 5 minutes, and the peer is lost after 6 minutes and 15 s.
      *
      * Default: 15 seconds.
      */

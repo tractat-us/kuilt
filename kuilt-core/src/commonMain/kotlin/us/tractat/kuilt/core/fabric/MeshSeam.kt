@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
+import us.tractat.kuilt.core.ArrivalTally
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.FabricAvailability
@@ -182,6 +183,9 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
 
     /** How long the far end gave no cause for complaint here ([PacedConnection.wasGoodFor]). */
     val wasGoodFor: Duration get() = (conn as? PacedConnection)?.wasGoodFor ?: Duration.ZERO
+
+    /** How much has come from the far end here ([FormedLink.arrived]). */
+    val arrived: Long? get() = formed.arrived
 
     /** Whether a feature of the link has found it lost. Then [awaitQuiet] returns too. */
     val isLost: Boolean get() = formed.lost.isCompleted
@@ -728,6 +732,14 @@ private class MeshSeam(
             links.values.mapNotNull { it.conn.traits.sends.bytesOrNull }.minOrNull()
                 ?.let { (it - MeshWire.TYPE_BYTES).coerceAtLeast(0) }
         }
+
+    private val tally = ArrivalTally<Link>(peers)
+
+    // A link that has been replaced still brings the rest of what the peer wrote there.
+    override fun arrivedFrom(peer: PeerId): Long? = tally.read(peer) {
+        val its = lock.withLock { draining.keys.filter { it.remoteId == peer } + listOfNotNull(links[peer]) }
+        its.associateWith { it.arrived }
+    }
 
     // Host-verified principals of currently-linked peers (PrincipalRoster). Updated ONLY under
     // `lock`, in the same critical sections that mutate `links`, so it can never desync from the

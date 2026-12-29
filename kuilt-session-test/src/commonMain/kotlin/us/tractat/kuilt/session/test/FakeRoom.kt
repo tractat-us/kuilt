@@ -719,6 +719,8 @@ public class FakeRoom(
             if (state.value is SeamState.Torn) throw SeamTorn("the seam under the room of $selfId is torn")
         }
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
+
         /** The room's answer ([FakeRoom.flushOutcome]), as with a real room's channel. */
         override suspend fun flush(timeout: Duration): FlushOutcome = this@FakeRoom.flush(timeout)
 

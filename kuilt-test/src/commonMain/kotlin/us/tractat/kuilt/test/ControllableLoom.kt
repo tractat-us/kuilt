@@ -282,6 +282,8 @@ public class ControllableSeam internal constructor(
         if (_state.value is SeamState.Torn) throw SeamTorn("Seam for $selfId is closed")
     }
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
+
     // The test decides when a frame is delivered, so none has left until it says so.
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

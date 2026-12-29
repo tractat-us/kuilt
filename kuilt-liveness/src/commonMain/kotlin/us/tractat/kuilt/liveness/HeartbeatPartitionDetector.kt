@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPartitionDetector")
@@ -74,7 +75,7 @@ public class HeartbeatPartitionDetector(
 
     /**
      * When the monitored peer was last heard from: the instant of the latest inbound frame of any
-     * kind, ping, pong or application, or of [start] if nothing has arrived since. `null` before
+     * kind, ping, pong or application, or a look that found more of an unfinished one, or of [start] if nothing has arrived since. `null` before
      * [start].
      *
      * A detector already watches every frame from its peer, so this is the cheapest record of last
@@ -92,6 +93,13 @@ public class HeartbeatPartitionDetector(
     // [lastSeenEpochMs] unchanged while frames are demonstrably flowing. Only ever compared for
     // inequality against a snapshot, so a lost concurrent increment cannot make it read backwards.
     private val inboundCount = atomic(0L)
+
+    // How many whole frames have come, or were reported through [observedPeer]. Written by the inbound collector and read by the
+    // heartbeat loop. Bytes alone do not count here: only so many of them are a sign of life between two of these.
+    private val wholeFrames = atomic(0L)
+
+    // Touched only by the heartbeat loop.
+    private val arrivingBytes = ArrivingBytes()
 
     // Set by onBackpressure; consumed at the next evaluation cycle. Atomic for the reason
     // [inboundCount] above is: onBackpressure is called by the consumer on whatever thread its own
@@ -112,6 +120,8 @@ public class HeartbeatPartitionDetector(
 
     override fun start(scope: CoroutineScope) {
         lastSeenEpochMs.value = clock().toEpochMilliseconds()
+        // What came before the start is no sign of life after it.
+        arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value)
         logger.info {
             "heartbeat.start peer=${peerId.value} interval=${config.interval} " +
                 "timeout=${config.timeout} window=${config.reconnectWindow}"
@@ -128,9 +138,19 @@ public class HeartbeatPartitionDetector(
 
     override fun observedPeer(peerId: PeerId) {
         if (peerId == this.peerId) {
-            lastSeenEpochMs.value = clock().toEpochMilliseconds()
-            inboundCount.incrementAndGet()
+            wholeFrames.incrementAndGet()
+            heard()
         }
+    }
+
+    private fun heard() {
+        lastSeenEpochMs.value = clock().toEpochMilliseconds()
+        inboundCount.incrementAndGet()
+    }
+
+    /** Takes what has come of a frame that is still on its way as a sign of life (#3620). */
+    private fun lookForBytes() {
+        if (arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value)) heard()
     }
 
     override fun onBackpressure(peerId: PeerId) {
@@ -171,13 +191,14 @@ public class HeartbeatPartitionDetector(
     // ── Heartbeat loop ────────────────────────────────────────────────────────
 
     private suspend fun runHeartbeatLoop() = coroutineScope {
-        watch(pings = OneAtATime(this, pingPayload()))
+        watch(pings = OneAtATime(this, pingPayload()), queue = OwnQueue(this))
         // The peer is lost. A ping still on its way to it would keep this scope open.
         coroutineContext.cancelChildren()
     }
 
     /** Pings and checks, once an interval, until [PartitionEvent.PeerLost]. */
-    private suspend fun watch(pings: OneAtATime) {
+    private suspend fun watch(pings: OneAtATime, queue: OwnQueue) {
+        val silence = Silence()
         var observedPresent = false
         var pingWasHeldUp = false
         while (true) {
@@ -205,9 +226,12 @@ public class HeartbeatPartitionDetector(
             // may be on its way, so silence is not held against the peer until the next check (#3620).
             val pingJustGotOut = pinged && pingWasHeldUp
             pingWasHeldUp = !pinged
+            lookForBytes()
+            val silenceMs = silence.at(clock().toEpochMilliseconds(), lastSeenEpochMs.value, pingWaits = queue.isWaiting)
             if (pingJustGotOut) continue
 
-            val silenceMs = clock().toEpochMilliseconds() - lastSeenEpochMs.value
+            // Only once the peer has been silent for longer than an answer takes: a flush asks every link of the seam.
+            if (silenceMs > config.interval.inWholeMilliseconds) queue.watch()
             if (silenceMs >= config.timeout.inWholeMilliseconds) {
                 if (!handleUnresponsive(PartitionEvent.Reason.Timeout, pings)) return
             }
@@ -285,6 +309,7 @@ public class HeartbeatPartitionDetector(
         while (elapsed < windowMs) {
             delay(pollMs)
             elapsed += pollMs
+            lookForBytes()
 
             val nowMs = clock().toEpochMilliseconds()
             val silenceMs = nowMs - lastSeenEpochMs.value
@@ -375,6 +400,29 @@ public class HeartbeatPartitionDetector(
                 runCatchingCancellable { link.sendTo(peerId, payload) }
             }
             return true
+        }
+    }
+
+    /**
+     * Whether what this end has queued is still waiting on this device, a ping among it (#3620). A mesh takes a ping at once and queues it, so
+     * the send says nothing about that.
+     *
+     * It is asked only where the seam counts what arrives. Such a link lets a peer go by itself when it takes nothing. On any other, a
+     * full queue may be all there is to see of a peer that has gone.
+     *
+     * Used by one coroutine, the one whose [scope] it is given.
+     */
+    private inner class OwnQueue(private val scope: CoroutineScope) {
+        private var flushing: Job? = null
+
+        val isWaiting: Boolean get() = flushing?.isActive == true
+
+        /** Begin to wait for all that is queued now, unless a wait is under way. */
+        fun watch() {
+            if (isWaiting || link.arrivedFrom(peerId) == null) return
+            flushing = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                runCatchingCancellable { link.flush(Duration.INFINITE) }
+            }
         }
     }
 

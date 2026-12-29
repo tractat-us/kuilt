@@ -169,6 +169,8 @@ public class DelayedWovenSeam internal constructor(
         if (_state.value is SeamState.Torn) throw SeamTorn("DelayedWovenSeam for $selfId is closed")
     }
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
+
     // A test seam for the Weaving state, with nothing to say about sends.
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

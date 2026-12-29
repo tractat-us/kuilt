@@ -148,6 +148,8 @@ internal class LinkSeam(
      */
     override val maxPayloadBytes: Int? get() = conn.traits.sends.bytesOrNull
 
+    override fun arrivedFrom(peer: PeerId): Long? = if (peer == remoteId && peer in _peers.value) link.arrived else null
+
     private val inbox = Spool<Swatch>(policy)
     override val incoming: Flow<Swatch> = inbox.incoming
 

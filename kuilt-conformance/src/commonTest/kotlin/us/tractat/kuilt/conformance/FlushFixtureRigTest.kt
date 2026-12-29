@@ -158,6 +158,7 @@ class FlushFixtureRigTest {
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = inner.sendTo(peer, payload)
         override suspend fun close(reason: CloseReason) = inner.close(reason)
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }
