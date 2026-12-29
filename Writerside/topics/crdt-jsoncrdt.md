@@ -145,6 +145,8 @@ More of each, as tests:
 
 To store a document, encode it with `JsonCrdt.serializer()`.
 
+**The format is not final yet.** Until it is, everybody in a room that shares a document must run the same kuilt version, and the next version may refuse a stored one.
+
 ## Limits
 
 - **There is no move.** Remove the element and insert it again. It is a new element then, with a new id. What somebody changes in the old one meanwhile stays at the old place.
