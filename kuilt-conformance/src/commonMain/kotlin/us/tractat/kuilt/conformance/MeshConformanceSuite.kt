@@ -726,18 +726,20 @@ public abstract class MeshConformanceSuite {
         }.filterNotNull()
         assertTrue(runs.isNotEmpty(), "rig: the reader's own link lost in every run, so nothing was seen")
         assertAll(
-            *runs.map { run -> { assertEquals(run.sent.sorted(), run.heard.sorted(), "${run.what}: not the frames that were sent") } }.toTypedArray(),
+            *runs.map { run -> { assertTrue(run.heard.sorted() == run.sent, "not the frames that were sent: $run") } }.toTypedArray(),
             {
                 when (rig.lateLoser) {
                     is LateLoser.ComesLate ->
                         assertTrue(runs.any { it.heard != it.sent }, "every frame came in order, so this harness should say ${LateLoser.KeepsTheOrder}")
-                    else -> runs.forEach { assertEquals(it.sent, it.heard, "${it.what}: not in the order they were sent") }
+                    else -> assertEquals(emptyList(), runs.filter { it.heard != it.sent }, "not in the order they were sent")
                 }
             },
         )
     }
 
-    private class LateLoserRun(val what: String, val sent: List<Int>, val heard: List<Int>)
+    private class LateLoserRun(private val what: String, val sent: List<Int>, val heard: List<Int>) {
+        override fun toString(): String = "$what heard $heard of ${sent.size}"
+    }
 
     /** `null` if the link that opened last won, so that there was nothing to see. */
     private suspend fun lateLoserRun(rig: DeadLinkRig, favours: Favours, readerIsAwake: Boolean): LateLoserRun? = coroutineScope {
@@ -764,7 +766,7 @@ public abstract class MeshConformanceSuite {
             withTimeoutOrNull(rig.patience) { while (heard.texts().size < sent.size) delay(rig.step / 10) }
             // Long enough for a frame that is repeated.
             delay(rig.step)
-            LateLoserRun("the draw favours $favours, ${reader.selfId.value} reads", sent, heard.texts().map { it.toInt() }).takeIf { seen }
+            LateLoserRun("the draw favours $favours, ${reader.selfId.value}", sent, heard.texts().map { it.toInt() }).takeIf { seen }
         } finally {
             heard.job.cancel()
             withContext(NonCancellable) { pair.release() }
