@@ -157,8 +157,8 @@ public enum class RefusalGate {
     TimeoutNowSenderNotEstablishedLeader,
 
     /**
-     * `onTimeoutNow` guard 5: this node is a [RaftRole.Learner]. A learner never votes and must never
-     * start an election.
+     * `onTimeoutNow` guard 5: this node is a [RaftRole.Learner]. A learner must never start an
+     * election.
      *
      * Terminal and **unshadowed** — nothing downstream of it refuses anything, so no other guard can
      * stand in for it. A learner runs the leader-pinning path on `AppendEntries` exactly as a voter

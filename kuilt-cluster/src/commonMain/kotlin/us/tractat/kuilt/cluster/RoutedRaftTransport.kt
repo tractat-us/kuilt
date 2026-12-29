@@ -90,7 +90,9 @@ internal const val RELAY_HEADER_BUDGET: Int = 256
  * **A player** checks no origin. Its server has checked it: a co-player behind the same server
  * speaks under its own name or not at all. Whether the one named may lead is for the player's
  * Raft to say, as on every other transport. It refuses a leader's message from a node that is no
- * voter of its own set, unless a voter of that set says that it follows that node.
+ * voter of its own set, unless a voter of that set says that it follows that node. That needs a set: a
+ * Raft node that knows no voters yet follows whoever leads it, and here that can be another player. So the
+ * `ClusterConfig` that a player starts with has to name the voters.
  *
  * This transport had a check of its own, against a voter set that it was given, from the time before
  * Raft had one. It would drop the messages of a server that became a voter while the player was
@@ -459,6 +461,10 @@ public fun serverRelayTransport(
  *
  * It hands on whatever its server relays, under the name of the node that sent it. The player's
  * Raft decides which of them may lead (#4899).
+ *
+ * **Start that Raft node with a `ClusterConfig` that names the cluster's voters.** With an empty voter
+ * set, the seed of a learner that has never joined anything, it follows whoever leads it. Any other
+ * player behind the same server can then lead it, and write its log.
  *
  * @param inner the player's direct transport (its one peer is its server).
  * @param relayChannel the seam to its server; the transport owns its `incoming`.
