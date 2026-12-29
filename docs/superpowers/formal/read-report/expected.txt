@@ -119,3 +119,24 @@ piecesOpenClock openLate SlowIsKept VIOLATED
 piecesCloseOnBye goodbye ClosedClean VIOLATED
 pieces goodbye ClosedClean holds
 pieces bigGoodbye ClosedClean holds
+# A frame that waits behind those of other peers, and a report that is repeated meanwhile (#4903).
+pieces behind SlowIsKept VIOLATED
+pieces behindBig SlowIsKept VIOLATED
+pieces behindSlow SlowIsKept VIOLATED
+piecesRepeat behind SlowIsKept holds
+piecesRepeat behind NeverRepeated VIOLATED
+piecesRepeat behind NeverAllHeard VIOLATED
+piecesRepeat behindBig SlowIsKept holds
+piecesRepeat behindBothWays SlowIsKept holds
+piecesRepeat behindSlow SlowIsKept holds
+piecesRepeatOften behindSlow SlowIsKept VIOLATED
+piecesRepeat behindSleeps SlowIsKept holds
+piecesRepeat behindStops NoticedInBound holds
+piecesRepeat behindStops HeldForBound holds
+piecesRepeat behindHangs HeldForBound holds
+piecesRepeat behindGoodbye SlowIsKept holds
+piecesRepeat behindGoodbye ClosedClean holds
+piecesRepeat behindGoodbye NeverClosed VIOLATED
+piecesRepeat refused HandoverInBound holds
+# A far end that repeats a report without end is a liar, and holds a sender for as long as it likes.
+piecesRepeat liar HeldForBuffers VIOLATED
