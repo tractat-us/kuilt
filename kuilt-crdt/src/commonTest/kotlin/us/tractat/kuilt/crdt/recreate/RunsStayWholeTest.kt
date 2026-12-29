@@ -5,16 +5,16 @@ import us.tractat.kuilt.crdt.ReplicaId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** [RunsStayWhole] for the list of the prototype and for [Fugue], which make the same promise in different ways. */
+/** [RunsStayWhole] for the list in a document and for [Fugue], which make the same promise in different ways. */
 class RunsStayWholeTest {
     @Test
-    fun runsInADocumentStayWholeWhenAllHaveSeenTheSame() = check(ProposedList, together = true)
+    fun runsInADocumentStayWholeWhenAllHaveSeenTheSame() = check(StoredList, together = true)
 
     @Test
-    fun runsInADocumentStayWholeWhenEachHasSeenAnotherPart() = check(ProposedList, together = false)
+    fun runsInADocumentStayWholeWhenEachHasSeenAnotherPart() = check(StoredList, together = false)
 
     @Test
-    fun runsInADocumentStayWholeWhenSomeChangesAreMissing() = check(ProposedListWithGaps, together = false)
+    fun runsInADocumentStayWholeWhenSomeChangesAreMissing() = check(StoredListWithGaps, together = false)
 
     @Test
     fun runsInAFugueStayWhole() = listOf(true, false).forEach { check(FugueList, it) }

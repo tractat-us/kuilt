@@ -44,7 +44,7 @@ class RecreatedKeySearchTest {
     @Test
     fun everyShortHistoryKeepsThePlainRule() {
         for ((name, alphabet) in Alphabets.all) {
-            clean(name, HistorySearch(ProposedDocument, alphabet, people = 3, length = 3, gaps = false).run())
+            clean(name, HistorySearch(StoredDocument, alphabet, people = 3, length = 3, gaps = false).run())
         }
     }
 
@@ -52,14 +52,14 @@ class RecreatedKeySearchTest {
     @Test
     fun everyShortHistoryWithGapsKeepsThePlainRule() {
         for ((name, alphabet) in Alphabets.all) {
-            clean(name, HistorySearch(ProposedDocument, alphabet, people = 3, length = 3, gaps = true).run())
+            clean(name, HistorySearch(StoredDocument, alphabet, people = 3, length = 3, gaps = true).run())
         }
     }
 
     @Test
     fun longRandomHistoriesKeepThePlainRule() {
         for (gaps in listOf(false, true)) {
-            cleanAndLong("gaps=$gaps", RandomHistories(ProposedDocument, people = 3, actions = 14, gaps).run(1..60), runs = 60, actions = 14)
+            cleanAndLong("gaps=$gaps", RandomHistories(StoredDocument, people = 3, actions = 14, gaps).run(1..60), runs = 60, actions = 14)
         }
     }
 }

@@ -145,8 +145,107 @@ class DocumentTest {
             anObject,
             DocumentNode(values = DotFun(mapOf(dot to JsonValue.Null))),
             DocumentNode(fields = DotMap(mapOf("x" to anObject))),
+            DocumentNode(lists = DotSet(setOf(dot))),
+            DocumentNode(elements = DotMap(mapOf(Position.between(null, null, dot) to anObject))),
         )
         assertAll(*places.flatMap { a -> places.filter { it !== a }.map { b -> { assertNotEquals(a, b) } } }.toTypedArray())
+    }
+
+    private fun list(vararg elements: JsonContent): JsonContent = JsonContent.List(elements.asList())
+    private fun Document.elementsAt(vararg keys: String): List<Position> =
+        keys.drop(1).fold(this[keys.first()]) { node, key -> node?.at(PathStep.Key(key)) }?.order().orEmpty()
+
+    /** Three venues, written in one go. */
+    private val venues = start.piece { it.set(ann, path("venues"), list(text("bar"), text("café"), text("park"))) }
+
+    @Test
+    fun anElementGoesWhereItIsPut() {
+        val (bar, _, park) = venues.elementsAt("venues")
+        fun after(place: Position?) = venues.piece { it.insert(bob, path("venues"), place, text("new")) }.read(path("venues"))
+        assertAll(
+            { assertEquals(list(text("new"), text("bar"), text("café"), text("park")), after(null)) },
+            { assertEquals(list(text("bar"), text("new"), text("café"), text("park")), after(bar)) },
+            { assertEquals(list(text("bar"), text("café"), text("park"), text("new")), after(park)) },
+            { assertEquals(list(text("new")), start.piece { it.insert(bob, path("a", "b"), null, text("new")) }.read(path("a", "b")), "a list is made if missing") },
+        )
+    }
+
+    /** Ann removes the venue that Bob just pointed at. The new one goes to where it stood. */
+    @Test
+    fun anElementCanBePutAfterOneThatIsGone() {
+        val (_, cafe, _) = venues.elementsAt("venues")
+        val without = venues.piece { it.remove(ann, path("venues") + PathStep.Element(cafe)) }
+        val then = without.piece { it.insert(bob, path("venues"), cafe, text("new")) }
+        assertEquals(list(text("bar"), text("new"), text("park")), then.read(path("venues")))
+    }
+
+    /** Bob changes the price while Ann removes the venue. It comes back in its place, with a price and no name. */
+    @Test
+    fun anElementChangedWhileItIsRemovedComesBackWithOnlyWhatWasChanged() {
+        val base = venues.piece { it.insert(ann, path("venues"), it.elementsAt("venues")[0], fields("name" to text("pier"), "price" to text("1"))) }
+        val pier = PathStep.Element(base.elementsAt("venues")[1])
+        val byAnn = base.piece { it.remove(ann, path("venues") + pier) }
+        val byBob = base.piece { it.set(bob, path("venues") + pier + PathStep.Key("price"), text("2")) }
+        assertAll(
+            { assertEquals(list(text("bar"), text("café"), text("park")), byAnn.read(path("venues"))) },
+            { assertEquals(list(text("bar"), fields("price" to text("2")), text("café"), text("park")), merged(byAnn, byBob).read(path("venues"))) },
+            { assertEquals(text("2"), merged(byAnn, byBob).read(path("venues") + pier + PathStep.Key("price"))) },
+        )
+    }
+
+    /** What is not there can be removed, as with a field. It cannot be written, since nothing says what it was. */
+    /** Somebody sends two elements that stand at one spot, and differ in their age alone. Equal documents still read the same. */
+    @Test
+    fun equalDocumentsReadTheSameAlsoIfAPositionWasUsedTwice() {
+        val hops = Position.between(null, null, Dot(ann, 1)).hops
+        fun sent(age: Long, dot: Dot, value: String): Document {
+            val element = DocumentNode(values = DotFun(mapOf(dot to JsonValue.Str(value))))
+            val list = DocumentNode(elements = DotMap(mapOf(Position(hops, age) to element)))
+            return CausalMap.decoded(Causal(DotMap(mapOf("venues" to list)), DotContext.of(dot)))
+        }
+        val first = sent(age = 1, Dot(ann, 1), "Café")
+        val second = sent(age = 2, Dot(ann, 2), "Park")
+        val seen = listOf(first.piece(second), second.piece(first)).map { it.read(path("venues")) }
+        assertAll(
+            { assertEquals(first.piece(second), second.piece(first)) },
+            { assertEquals(List(2) { list(text("Café"), text("Park")) }, seen) },
+        )
+    }
+
+    @Test
+    fun anElementThatIsGoneCannotBeWritten() {
+        val gone = path("venues") + PathStep.Element(venues.elementsAt("venues")[0])
+        val without = venues.piece { it.remove(ann, gone) }
+        assertAll(
+            { assertEquals(start, without.remove(bob, gone).delta) },
+            { assertNull(without.read(gone)) },
+            { assertFailsWith<IllegalArgumentException> { without.set(bob, gone, text("bar")) } },
+            { assertFailsWith<IllegalArgumentException> { without.set(bob, gone + PathStep.Key("price"), text("1")) } },
+            { assertFailsWith<IllegalArgumentException> { without.insert(bob, gone, null, text("1")) } },
+        )
+    }
+
+    /** An object, a list and a value at one key, each by somebody who knew of none. They show in that order. */
+    @Test
+    fun aReaderSeesAnObjectBeforeAListBeforeAValue() {
+        val anObject = start.piece { it.set(ann, path("p"), fields("x" to text("1"))) }
+        val aList = start.piece { it.insert(bob, path("p"), null, text("2")) }
+        val aValue = start.piece { it.set(ReplicaId("Cy"), path("p"), text("3")) }
+        val all = merged(merged(aList, aValue), anObject)
+        assertAll(
+            { assertEquals(fields("x" to text("1")), all.read(path("p"))) },
+            { assertEquals(list(text("2")), all.piece(anObject.remove(ann, path("p"))).read(path("p"))) },
+            { assertEquals(text("3"), all.piece(anObject.remove(ann, path("p"))).piece(aList.remove(bob, path("p"))).read(path("p"))) },
+        )
+    }
+
+    @Test
+    fun anEmptyListIsSomething() {
+        val empty = venues.elementsAt("venues").fold(venues) { doc, it -> doc.piece(doc.remove(ann, path("venues") + PathStep.Element(it))) }
+        assertAll(
+            { assertEquals(list(), empty.read(path("venues"))) },
+            { assertEquals(list(), start.piece { it.set(ann, path("p"), list()) }.read(path("p"))) },
+        )
     }
 
     /** [CausalMap] looks inside a place too, so a dot that is written twice there is refused. */
@@ -165,6 +264,8 @@ class DocumentTest {
         { assertFailsWith<IllegalArgumentException> { start.set(ann, emptyList(), text("1")) } },
         { assertFailsWith<IllegalArgumentException> { start.remove(ann, emptyList()) } },
         { assertFailsWith<IllegalArgumentException> { start.read(emptyList()) } },
+        { assertFailsWith<IllegalArgumentException> { start.insert(ann, emptyList(), null, text("1")) } },
+        { assertFailsWith<IllegalArgumentException> { start.read(listOf(PathStep.Element(venues.elementsAt("venues")[0]))) } },
         { assertFailsWith<IllegalArgumentException> { JsonContent.Value(emptySet()) } },
     )
 }

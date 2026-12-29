@@ -6,8 +6,8 @@ that it is missing (#3126).
 
 This page is about the document that replaces today's `JsonCrdt`, and about which other maps have the same fault.
 
-> **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The document itself is not built yet: a prototype and a search back it,
-> in the tests of `:kuilt-crdt` under `recreate`.
+> **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The store under the document is built, with values, objects and lists, and a search
+> backs it, in the tests of `:kuilt-crdt` under `recreate`. It has no encoding yet, and `JsonCrdt` does not use it yet.
 
 ## The problem
 
@@ -96,16 +96,21 @@ A run is what one person adds going on from one spot. The dot makes a position u
 
 **Three rules choose a new position,** and the sort order goes with them:
 
-- **It hangs beside the newer of its two neighbours,** right of the one before or left of the one after. So what somebody types in one go, forwards, backwards or in any order, stays in one piece,
-  though another types at the same spot. To tell which is newer, a position carries its *age*: one more than that of the newer neighbour it was made beside.
+- **It hangs beside one of its two neighbours,** right of the one before or left of the one after: its author's own, or else the newer. So what somebody types in one go, forwards, backwards or
+  in any order, stays in one piece, though another types at the same spot. To tell which is newer, a position carries its *age*: one more than that of the newer neighbour it was made beside.
 - **It hangs as high in the tree as it fits.** If its author has a run there it goes on with that, and else it starts one. So a list that grows at an end stays flat, whoever adds to it.
 - **Of several runs at one spot, the newer stands further out.** Without this the second rule finds no room.
 
-The age is not part of the order. If it is wrong, no element moves and none is lost: runs may mix, and positions may get longer. The first version of these rules looked at neither age nor height. Two people's runs could mix,
+If one neighbour is on the way to the other, only the spot beside the lower one is free, and the first rule does not choose.
+
+The age comes last in the order: it counts only between two positions with the same steps, which no device makes unless it used a dot twice. If an age is wrong, no element moves and none is lost: runs may mix, and positions may get longer. The first version of these rules looked at neither age nor height. Two people's runs could mix,
 and 300 people who each added one element made a position of 300 steps.
 
+**One's own neighbour goes before a newer one,** for people who hear of each other while they type. Bob types, Ann adds something behind it, and Bob types on. Hung beside Ann's, his next
+element would be the start of a new run, and what a third person typed could land inside his. The second version of the rules did that.
+
 **What a removed element does leave is its steps,** inside the positions of elements that were put beside it. They go when those go. They stay few: a list of 100 in which three people made 10,000 moves
-has 14 steps on average.
+has 16 steps on average.
 
 **A position is never replaced.** It is the element's id. So this version has no *move*: remove and insert do it, and a change made at the same time stays at the old place.
 A real move can come later as a second, replaceable position beside the first. That is a new format number.
@@ -133,7 +138,7 @@ They can share the packed form: each author named once, and runs written as one 
 
 `HistorySearch` plays **every** history of a few actions by two or three people, who have heard of any part of
 each other's changes. After each action it compares every possible reader with the plain rule: what the document holds, what `read()` shows, and the order of every list.
-The rule is worked out from who had seen what, and not from the document. Six sets of actions cover fields, a list, changes inside a list, three kinds at one key, a list in an object,
+The rule is worked out from who had seen what, and not from the document. Seven sets of actions cover fields, an object in an object, a list, changes inside a list, three kinds at one key, a list in an object,
 and objects and lists in a list.
 
 | 5 actions, by 2 people if it does not say 3 | Histories | Readers | Lost | Came back | Shown wrong | Moved |
@@ -143,6 +148,7 @@ and objects and lists in a list.
 | **Names never used twice**, fields | 44,085 | 81,640 | 0 | **5,635** | **822** | 0 |
 | **Names never used twice**, a list | 249,867 | 467,616 | 0 | **46,518** | **3,720** | 0 |
 | **The new document**, fields | 46,957 | 85,472 | 0 | 0 | 0 | 0 |
+| **The new document**, an object in an object | 345,529 | 630,808 | 0 | 0 | 0 | 0 |
 | **The new document**, a list | 273,519 | 499,206 | 0 | 0 | 0 | 0 |
 | **The new document**, a list in an object | 71,009 | 129,519 | 0 | 0 | 0 | 0 |
 | **The new document**, objects and lists in a list | 280,510 | 502,938 | 0 | 0 | 0 | 0 |
@@ -151,15 +157,20 @@ and objects and lists in a list.
 
 Here everybody gets a change after those that it builds on. In all of them the same changes gave the same document in every order. Nobody acts on a document that is already wrong, so the counts for today are of first faults.
 
-**With gaps,** when a change comes before one that it builds on, the new document keeps the same rule, the order too: all six sets, 3 people and 4 actions, 2,432,569 readers, none wrong.
+**With gaps,** when a change comes before one that it builds on, the new document keeps the same rule, the order too: all seven sets, 3 people and 4 actions, 2,968,414 readers, none wrong.
 
-**Longer histories are drawn at random:** up to 20 actions by 4 people, up to five steps deep, 3,000 of them with gaps and 3,000 without. None was wrong.
+**Longer histories are drawn at random:** 20 actions by 4 people, up to five steps deep, 3,000 of them with gaps and 3,000 without. None was wrong.
 
 **What somebody types stays in one piece.** `RunsStayWhole` lets three people change a list, and then type four elements each at one time. In 180,000 such runs where all had seen the same, 180,000 where each had seen
 another part, and 180,000 with gaps too, none had anything in it that its author had not seen. A `Fugue` passes the same test.
 
-**Twelve faults were put into the prototype on purpose, and each turned a test red.** The search finds seven of them. It cannot see that runs mix or that positions grow, and the tests for those find the other five. Among the seven are the two that an earlier search let pass, *an object does not say that it is there* and *the reader sees a value before an object*,
-and a remove that is passed up as a write. That last one was a real fault of the first version: removing an element of the list `p/l` took away a value that somebody else had just written to `p`.
+**People who hear of each other as they type can still get mixed, but rarely.** Three people typed four elements each, and before each element heard of another every second time.
+In 120,000 such lists, 1.1 % had a run with something else in it. With the newer neighbour first it was 2.6 % for typing forwards, 4.6 % backwards, and 6.0 % for each their own way. In a `Fugue`
+it is 4 to 10 %, of 18,000 lists.
+
+**Faults were put into the code on purpose, and each turned a test red:** ten in the store, and fifteen more in the lists. Of the fifteen the search finds seven. It cannot see that runs mix or that
+positions grow, and the tests for those find the others. Among the faults are a remove that is passed up as a write, which was a real one of the first version: removing an element of the list `p/l`
+took away a value that somebody else had just written to `p`.
 
 ### What the search does not see
 
@@ -171,7 +182,8 @@ and a remove that is passed up as a write. That last one was a real fault of the
 - **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt, and then two
   readers can differ for good: one sees the old value under that name, and the other the new one. `ReplicaId` says how to avoid that.
 
-The short runs are tests, and run in CI on every target but Apple's, which the nightly runs. The table was made once, on 2026-12-28, on the JVM.
+The short runs are tests, and run in CI on every target but Apple's, which the nightly runs. The JVM has longer ones. The table was made once, on 2026-12-28, on the JVM, and the rows of the new document are of the
+code that is built.
 
 ## What it costs
 
@@ -200,8 +212,8 @@ a whole document that it removed leaves no more. Today the history of one value 
 | **a sign-up list: 300 people add one each at the end** | 1 / 1 | 142 | 22,752 |
 | the same, above a last line that stays last | 3 / 3 | 226 | 22,752 |
 | the same, under a first line that stays first | 2 / 2 | 184 | 22,752 |
-| 300 anywhere, by two people | 5.4 / 11 | 182 | 10,347 |
-| a to-do list of 100, after 10,000 moves by three people | 14 / 30 | 234 | 4,825 |
+| 300 anywhere, by two people | 4.8 / 11 | 166 | 10,347 |
+| a to-do list of 100, after 10,000 moves by three people | 16 / 34 | 187 | 4,846 |
 | **300, always in the exact middle, by one person** | 150 / 300 | **1,788** | 11,550 |
 
 **The exact middle is the worst case, and stays so.** Every element goes between the last two, so each hangs from the one before. A message grows by about 6 bytes for each
@@ -222,6 +234,10 @@ also walk the whole list. The checks can be narrowed to the path when somebody n
 
 The order is fixed, so equal documents have equal bytes. Reading refuses what no document can hold: a name the history does not have, a name in two places, an empty place, a position with no steps.
 
+**A document is at most 100 steps deep, and that is a rule of the format.** Whoever writes is refused a deeper one, and so is whoever reads one that somebody sent. Without a limit, a device with much stack
+could send a document that a device with little cannot merge, and it would fail again each time that it arrives. On the JVM with 512 KB of stack a write works to a depth of about 970 (measured in the review of the store), so 100
+leaves room. Merging makes nothing deeper. PR 3 brings the check, and measures the other targets first: if one of them needs a lower number, that number is the rule for all.
+
 `ORMap` and `CausalMap` keep their bytes. `Quilter` does not change.
 
 ## What an app has stored
@@ -241,8 +257,8 @@ The PRs, in order. Each has tests first.
 |---|---|---|
 | 1 | The store: values and objects, set and remove by path, over `CausalMap`. Not public yet. | 250 lines |
 | 2 | Lists in it: positions and how they are chosen, insert, change, remove. `RunsStayWhole` moves to it, and stays shared with `Fugue`. | 150 lines |
-| 3 | The encoding, its checks and golden vectors. | 300 lines |
-| 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 and the search move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
+| 3 | The encoding, its checks and golden vectors. The limit on depth, in writing and in reading. | 300 lines |
+| 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 

@@ -15,4 +15,6 @@ internal sealed interface JsonContent {
     }
 
     data class Object(val fields: Map<String, JsonContent> = emptyMap()) : JsonContent
+
+    data class List(val elements: kotlin.collections.List<JsonContent> = emptyList()) : JsonContent
 }
