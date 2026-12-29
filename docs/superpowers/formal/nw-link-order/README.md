@@ -1,5 +1,8 @@
 # A model of the order of writes on a link (TLA+)
 
+> **History since #4572.** `NwSeam` runs on the shared mesh, and the code that this model follows is gone, with the tests named below. The mesh keeps the
+> order by construction: data goes only on a link that is open at both ends, and choosing a link and marking it in use are one step.
+
 When two devices meet over Apple's networking, both may dial, so for a moment they share two links.
 Each device says hello on both, keeps one, and says goodbye on the other. A message sent in that
 moment used to vanish: it could reach the far end before our own hello, or after our goodbye, and the

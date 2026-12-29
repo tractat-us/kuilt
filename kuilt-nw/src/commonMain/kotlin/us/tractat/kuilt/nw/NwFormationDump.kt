@@ -1,5 +1,7 @@
 package us.tractat.kuilt.nw
 
+import us.tractat.kuilt.core.fabric.LinkReport
+
 /**
  * The formation-stuck STATE dump (#2420) — the pieces each collaborator contributes, and the one line
  * they render into.
@@ -68,32 +70,30 @@ internal data class NwRedialSnapshot(
     val sawSomebody: Boolean get() = redialers.isNotEmpty()
 }
 
-/** One connection the seam is tracking, as it appears in a dump (#2420). */
-internal data class NwLinkState(
+/** One connection the binding has, as it appears in a dump (#2420). */
+internal data class NwConnectionSnapshot(
     val connId: String,
-    /** The endpoint this link was dialled on, or [NwSeam.INBOUND_LINK] for one the far end opened. */
+    /** The endpoint this connection was dialled on, or [NwSeam.INBOUND_LINK] for one the far end opened. */
     val dialled: String,
-    /** The remote identity the [NwHello] handshake resolved, or `null` while the link is still anonymous. */
-    val resolvedPeer: String?,
-    /** `live` (the registry's link for its peer), `draining` (#2425 displacement), or `unbound`. */
-    val role: String,
-    /** The transport's own latest verdict on the link, or `unknown` when the binding publishes none. */
+    /** What became of it in the mesh: `OPENING` while the two ends greet, `FAILED`, or the answer, which names the peer. */
+    val answer: String,
+    /** The transport's own latest verdict on the connection, or `unknown` when the binding publishes none. */
     val connState: String,
-    val framesIn: Long,
-    val framesOut: Long,
 ) {
-    fun render(): String =
-        "$connId(dialled=$dialled peer=${resolvedPeer ?: "UNRESOLVED"} role=$role " +
-            "state=$connState in=$framesIn out=$framesOut)"
+    fun render(): String = "$connId(dialled=$dialled answer=$answer state=$connState)"
 }
 
 /** [NwSeam]'s read-only view for the dump (#2420). */
 internal data class NwSeamSnapshot(
     val state: String,
     val peers: List<String>,
+    /** Peers that are kept out for now, because they stopped reading again and again. */
+    val refused: List<String>,
     /** Settled endpoint ids, each with the `self`/`peer=<id>` provenance that says WHY it parks a redialer. */
     val settled: List<String>,
-    val links: List<NwLinkState>,
+    val connections: List<NwConnectionSnapshot>,
+    /** The mesh's own word on each link that has opened: who is there, live or replaced, and how many frames went each way. */
+    val links: List<LinkReport>,
     /**
      * The seam's LIVE roles — the base fabric pair plus whichever medium the path monitor observed
      * (#1554). `WifiDirect` present says this session is on AWDL; its absence on a formation that
@@ -138,12 +138,14 @@ internal fun renderFormationDump(
     append(" renamed=").append(effectiveName != null && effectiveName != requestedName)
     append(" state=").append(seam.state)
     append(" peers=").append(seam.peers.sorted())
+    append(" refused=").append(seam.refused.sorted())
     append(" visible=").append(visible.map { "${it.id}(name=${it.serviceName} resolved=${it.identityResolved})" }.sorted())
     append(" settled=").append(seam.settled)
     append(" redialers=").append(redial.redialers.map { it.render() })
     append(" deferrals=").append(redial.deferrals)
     append(" name-owners=").append(redial.nameOwners.entries.sortedBy { it.key }.map { "${it.key}→${it.value}" })
-    append(" links=").append(seam.links.map { it.render() })
+    append(" connections=").append(seam.connections.map { it.render() })
+    append(" links=").append(seam.links)
     append(" roles=").append(seam.roles.sorted())
     append(" availability=").append(seam.availability)
     append(" path=").append(

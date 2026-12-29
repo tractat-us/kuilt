@@ -2642,7 +2642,7 @@ public abstract class SeamConformanceSuite {
     //       peer's own broadcast to itself). Caught by the broadcast-echo assertion below.
     // Both are asserted, but each needs its own observable consequence (see the KDoc below). A
     // *passive* "no self-frame arrives" check (no broadcast) would be near-vacuous — a self-link's only
-    // frames are the identity `NwHello`s, consumed as identity and never surfaced to `incoming` — so we
+    // frames are the greeting, consumed as identity and never surfaced to `incoming` — so we
     // broadcast to force a live self-loopback (shape b) to reveal itself. (For the reference `NwSeam`
     // fake a self-dial's two connection ends share one radio link and tear each other, so a broken guard
     // there surfaces as shape (a), the roster eviction; a fabric whose self-link is a durable loopback

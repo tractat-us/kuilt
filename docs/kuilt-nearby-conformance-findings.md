@@ -1,6 +1,7 @@
 # `:kuilt-nearby` — Nearby Conformance Spike Findings
 
-**Date:** 2026-05-27
+**Date:** 2026-05-27. **What was found then.** Since then Nearby has moved onto kuilt's shared mesh, which greets, cuts messages up and
+paces for every fabric: `ChunkCodec` and the bare id of strain 1 and 2 are gone. See [`link-layer.md`](architecture/link-layer.md).
 
 Phase 3 wrote `:kuilt-nearby` as a contract-conformance adapter for Google Nearby
 Connections against the cohered `Loom` / `Seam` / `Swatch` contract (ADR-034), to

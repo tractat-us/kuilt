@@ -83,23 +83,26 @@ import kotlin.concurrent.Volatile
  * [disconnect] delivers `connectionClosed` to the OTHER device only (a peer that cancels its own
  * side tears it down directly; only the remote observes the close) and drops the link.
  *
+ * A device that has stopped both roles holds no link, as [NwApi] asks of every binding (#4367): the radio hangs up what it still has, and refuses
+ * each dial from it or to it until it listens or browses again. Without that a link could stay open for ever whose opening the seam had not yet
+ * read when it closed.
+ *
  * ## Chunked receive — [maxChunkBytes] / [betweenChunks] (#2479)
  * A real `nw_connection_receive` hands over **at most ~64 KiB per completion**, so a 16 MiB frame
  * reaches the far end as 256+ separate `bytesReceived` events. This fake delivered every payload
  * whole, so no test over it had ever driven `NwSeam` across a chunk boundary — the per-connection
- * [NwFramer] accumulator inside the shared `bytesReceivedLoop` was exercised only by
- * `NwFramingTest`, which drives the framer in isolation and knows nothing of the demux loop, the
- * tombstones, or the ordering hold. [maxChunkBytes] splits each delivery into that many bytes per
+ * [NwFramer] was exercised only by `NwFramingTest`, which drives it in isolation and knows nothing of
+ * the one stream of bytes that all connections share. [maxChunkBytes] splits each delivery into that many bytes per
  * emission; **`null` (the default) is the whole payload**, so the knob is off unless a test asks.
  *
  * The split models the RECEIVING side's delivery granularity, not a send-side fragmentation: every
  * byte has already crossed by the time the first chunk is emitted. Tearing the link down between
  * two chunks therefore does NOT retract the rest — which is the whole point, because that is the
- * only way to reach a connId tombstoned *mid-frame* (the #1528 hazard, with a real partial frame in
- * the accumulator rather than an empty one).
+ * only way to reach a connection that is over *mid-frame* (the #1528 hazard, with a real partial frame
+ * in the framer rather than an empty one).
  *
  * [betweenChunks] is what lets a test act in that gap — inject another connection's traffic onto the
- * shared demux loop, or tear this one down — and it fires exactly `chunks - 1` times, so a test can
+ * shared stream, or tear this one down — and it fires exactly `chunks - 1` times, so a test can
  * read it as its own rig receipt. It is not re-entered from a delivery it itself provokes.
  *
  * ## In-flight bytes — [holdSends] / [releaseSends] and the [sentFrames] ledger (#2425)
@@ -108,7 +111,7 @@ import kotlin.concurrent.Volatile
  * accepts bytes, and cancelling that connection destroys whatever it has not yet put on the wire.
  * Two things in `NwSeam` are only observable through that state, and both are #2425:
  *
- *  - **Which link the seam RESOLVES on** is decided by which remote [NwHello] arrives first, and
+ *  - **Which link the seam RESOLVES on** is decided by which greeting ends first, and
  *    that is independent of which link the dedup then KEEPS (a function of the two nonces, i.e. of
  *    each seam's seeded `random`). Holding one link's traffic separates the two, so a test can drive
  *    the field's discriminating shape — *the seam resolves on the link the dedup then discards* —
@@ -174,7 +177,7 @@ internal enum class SendFate {
     /**
      * Refused outright: [FakeNwRadio.send] threw [NwSendFailedException] because the addressed link was
      * already gone when the caller asked (#2455/#2459). The transport never took the frame and
-     * **the caller was told**, which is what drives `NwSeam`'s `removeByConn`.
+     * **the caller was told**, which is what makes `NwSeam` give the link up.
      */
     Refused,
 }
@@ -311,6 +314,17 @@ internal class FakeNwRadio {
     private val listening = mutableMapOf<String, Listening>()
     private val browsing = mutableMapOf<String, Browsing>()
 
+    /** The devices whose session is over: both roles have been stopped, and neither has begun again. A device that never had one is not here. */
+    private val ended = mutableSetOf<String>()
+
+    private val _leftToTheBinding = mutableListOf<NwConnectionId>()
+
+    /**
+     * The connections that a device still had when it stopped both roles, as that device names them. The radio hung them up. A closing seam hangs up
+     * all that it knows of, so these are ones that it never heard of. A test that asks whether the seam itself hung up looks here.
+     */
+    val leftToTheBinding: List<NwConnectionId> get() = lock.withLock { _leftToTheBinding.toList() }
+
     /**
      * Emitted-endpoint-id → the device ids advertising it, in advertise order, populated on
      * [markListening] (#1502/#2416). This is the fake twin of `RealNwApi.endpointsById`: when two devices
@@ -405,11 +419,10 @@ internal class FakeNwRadio {
      * descriptors (#2390).
      *
      * This is the ONLY place a surviving duplicate link is observable. `NwSeam.broadcast`/`sendTo`
-     * fan out over its `registry`, one connection per peer, so a duplicate link that dedup failed
+     * send on one link to each peer, so a duplicate link that the mesh failed
      * to disconnect is a *wasted* socket rather than a *duplicating* one: it changes no frame any
-     * receiver sees, and it cannot change `Seam.peers`, which is a `Set<PeerId>`. Deleting
-     * `NwSeam.resolveIdentity`'s dedup outright therefore reddened nothing in this module until a
-     * test read this counter.
+     * receiver sees, and it cannot change `Seam.peers`, which is a `Set<PeerId>`. So a mesh
+     * that kept both links reddened nothing in this module until a test read this counter.
      *
      * [links] holds both ends of every link under their own connId, so the count is half its size;
      * the parity [check] fails loudly rather than silently halving an odd map if that ever stops
@@ -533,6 +546,7 @@ internal class FakeNwRadio {
         val deliveries = lock.withLock {
             val l = Listening(serviceName, serviceType, peerId, txtResolved)
             listening[deviceId] = l
+            ended -= deviceId
             // Register the id → device mappings (the fake twin of RealNwApi.endpointsById). Under a shared
             // serviceName with no peerId, a later listener OVERWRITES an earlier one on the same id — the
             // self/peer collapse Option A prevents.
@@ -603,6 +617,7 @@ internal class FakeNwRadio {
             deliveriesFor(gone, gone.serviceType)
         }
         for (d in deliveries) d.browser.emitEndpointLost(d.endpoint)
+        hangUpIfOver(deviceId)
     }
 
     /**
@@ -616,6 +631,7 @@ internal class FakeNwRadio {
     suspend fun markBrowsing(deviceId: String, serviceType: String, includeTxtRecord: Boolean = false) {
         val deliveries = lock.withLock {
             browsing[deviceId] = Browsing(serviceType, includeTxtRecord)
+            ended -= deviceId
             // Deliver every device already listening on the type to this browser — INCLUDING
             // itself if it also advertises `serviceType` (real mDNS returns self; see class KDoc / #1485).
             val browser = devices.getValue(deviceId)
@@ -626,8 +642,19 @@ internal class FakeNwRadio {
         for (d in deliveries) d.browser.emitEndpointFound(d.endpoint)
     }
 
-    fun markStopBrowsing(deviceId: String) {
+    suspend fun markStopBrowsing(deviceId: String) {
         lock.withLock { browsing.remove(deviceId) }
+        hangUpIfOver(deviceId)
+    }
+
+    /** What `RealNwApi` does in both of its stops: with neither role running, the session is over and nobody else can name what is left. */
+    private suspend fun hangUpIfOver(deviceId: String) {
+        val left = lock.withLock {
+            if (deviceId in listening || deviceId in browsing) return
+            ended += deviceId
+            links.values.filter { it.deviceId == deviceId }.map { it.connectionId }.also { _leftToTheBinding += it }
+        }
+        left.forEach { disconnect(deviceId, it) }
     }
 
     /** Whether [deviceId]'s browser is running right now (#4355). */
@@ -658,6 +685,9 @@ internal class FakeNwRadio {
                 else -> resolutionBias(endpoint.id, owners.toList())
             }
             require(accepterId in devices) { "no device for endpoint '${endpoint.id}'" }
+            // Under the lock that [hangUpIfOver] looks under, so that no link can come between the two.
+            if (dialerDeviceId in ended) throw NwConnectFailedException("no session is running, so endpoint '${endpoint.id}' was not dialled")
+            if (accepterId in ended) throw NwConnectFailedException("nobody listens at endpoint '${endpoint.id}'")
             val connIdDialer = nextConnId(dialerDeviceId)
             val connIdAccepter = nextConnId(accepterId)
             val link = Link(dialerDeviceId, connIdDialer, accepterId, connIdAccepter, endpoint.id)
@@ -692,7 +722,7 @@ internal class FakeNwRadio {
      *    `"conn-<device>-<n>"` counters is one renumbering away from silently asserting the mirror
      *    image of what it says it asserts.
      *  - **Nothing is pumped in between.** Both links exist, and neither seam has run a single
-     *    collector, so the caller can install [holdSends] on either end BEFORE any [NwHello] moves.
+     *    collector, so the caller can install [holdSends] on either end BEFORE any greeting moves.
      *    That is what lets arrival order be chosen rather than inherited from dial order — and dial
      *    order is exactly the variable a "dial one, settle, dial the other" setup would confound it
      *    with.
@@ -885,8 +915,8 @@ internal class FakeNwRadio {
      * end's [NwConnectionId] and the 0-based index of the chunk just emitted (#2479).
      *
      * The gap is the only place a test can act on a seam that is holding **half a frame**: inject another
-     * connection's traffic onto the shared `bytesReceivedLoop`, or tear this connection down so its connId
-     * is tombstoned mid-frame. Neither state is reachable while a payload arrives atomically.
+     * connection's traffic onto the shared stream of bytes, or tear this connection down so that it is over
+     * mid-frame. Neither state is reachable while a payload arrives atomically.
      *
      * Fires exactly `chunks - 1` times — never for an unchunked delivery — so its call count is a rig
      * receipt in its own right. It is **not re-entered** from a delivery it provokes itself: a hook that
@@ -928,7 +958,7 @@ internal class FakeNwRadio {
      *
      *  - [send] is asked while its caller is on the stack and the transport has taken nothing
      *    yet — a failure the caller is still there to hear, which MUST throw ([SendFate.Refused]). That throw is
-     *    what drives `NwSeam`'s `removeByConn`, so making it a silent return is exactly the #2455
+     *    what makes `NwSeam` give the link up, so making it a silent return is exactly the #2455
      *    defect the reference used to carry.
      *  - This is reached from [releaseSends], long after [send] returned normally on a link that was
      *    live at the time. The frame was already **taken**, there is no caller left to tell, and

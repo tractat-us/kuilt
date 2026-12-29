@@ -1383,7 +1383,7 @@ internal class RealNwApi(
      * A `ready` transition. On the FIRST ready [emitReadyTransition] emits `connectionOpened` and
      * returns `true`, so we start the receive loop (identical to pre-#1478 behavior). On a LATER
      * ready — a `waiting → ready` recovery (#1478) — the connection is already open and receiving, so
-     * re-emitting `connectionOpened` / re-arming `receiveLoop` would double-arm (duplicate NwHello + a
+     * re-emitting `connectionOpened` / re-arming `receiveLoop` would double-arm (a second greeting + a
      * second concurrent receive loop); [emitReadyTransition] emits viability recovery and returns
      * `false`, so `receiveLoop` is NOT re-armed. (NW may redeliver `ready`; this makes every ready
      * after the first idempotent.)
@@ -1702,7 +1702,7 @@ internal class RealNwApi(
         // self and a real peer sharing one service name (Rendezvous.New) get DISTINCT ids and the loom's
         // pre-dial self-filter can drop self. Backstop: when the TXT record is absent/malformed/missing the
         // key, fall back to the service name (today's behaviour) — the post-connect NwSeam self-guard, which
-        // resolves the PeerId from the NwHello handshake, stays the correctness backstop for that case.
+        // resolves the PeerId from the greeting, stays the correctness backstop for that case.
         val txtPeerId = readPeerIdFromTxt(result)
         val id = txtPeerId ?: name
         // INFO (not debug) on purpose: this is the branch that decides whether the loom's pre-dial

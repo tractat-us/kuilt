@@ -11,8 +11,8 @@ import kotlin.test.assertTrue
  * Pins the **emission** half of #2455: `RealNwApi.send` must report an immediately-known failure by
  * throwing [NwSendFailedException], rather than logging the dead id at debug and returning normally.
  *
- * Before the fix this binding had no failure path at all, so `NwSeam.sendTo`/`broadcast`'s
- * `.onFailure { … removeByConn(connId) }` was unreachable against the real fabric: a frame written onto a
+ * Before the fix this binding had no failure path at all, so what `NwSeam` does about a failed send was
+ * unreachable against the real fabric: a frame written onto a
  * connection the remote had already destroyed was silently discarded, and "no send error in the log" was
  * evidence of nothing. This is the half no fake can prove — `NwSeamTest`'s
  * `aSendOntoALinkTheRemoteAlreadyDestroyedEvictsThePeer` proves the seam's REACTION under virtual time,

@@ -6747,7 +6747,6 @@ val forbidCoroutineLaunchDuringConstruction by tasks.registering {
         "kuilt-cluster/src/commonMain/kotlin/us/tractat/kuilt/cluster/RoutedRaftTransport.kt" to 1,
         "kuilt-cluster/src/commonMain/kotlin/us/tractat/kuilt/cluster/RoutedUnicastRouter.kt" to 1,
         "kuilt-liveness/src/commonMain/kotlin/us/tractat/kuilt/liveness/SoloDeadlineDetector.kt" to 1,
-        "kuilt-nearby/src/commonMain/kotlin/us/tractat/kuilt/nearby/NearbySeam.kt" to 4,
         "kuilt-session/src/commonMain/kotlin/us/tractat/kuilt/session/election/SeamElectionLobby.kt" to 1,
     )
     // The #2482 shape, counted separately for the reason above. Every entry here is an `init { }` whose
@@ -7595,7 +7594,7 @@ val forbidSuspendCallUnderLock by tasks.registering {
 // unserializable `Build_gradle` instance.
 //
 // It needs the INVERSE stripping of every other scanner here. Its subject lives inside a STRING
-// LITERAL (`log.info { "nw.seam.settled self=…" }`), which `KotlinCodeScanner.stripNonCode` blanks by
+// LITERAL (`log.info { "nw.seam.link connId=…" }`), which `KotlinCodeScanner.stripNonCode` blanks by
 // design, and `KdocScanner` keeps only KDoc. So this one blanks COMMENTS and keeps strings — while
 // still tracking string state, because a `//` inside a literal must not open a comment and a `"` inside
 // a comment must not open a string. Blanking comments is not tidiness: the event names appear in
@@ -7694,7 +7693,7 @@ object FieldTrailScanner {
 // store during the #2425 wedge: 664 INFO / 7 WARN / 1 ERROR and **zero** DEBUG records, in a store that
 // had not wrapped (its oldest record was 36 days older than the session). So DEBUG was never CAPTURED,
 // not evicted, and the level of these specific lines is the difference between a one-line read and a
-// two-device forensic exercise. Two of them — `nw.seam.dedup.replace` / `dedup.keep` — were at DEBUG
+// two-device forensic exercise. The two that said which of two links was kept were at DEBUG
 // during that incident, which is why the deciding fact was unavailable.
 //
 // WHY A CURATED LIST AND NOT A HEURISTIC. This is the load-bearing design decision, and the honest
@@ -7719,18 +7718,14 @@ object FieldTrailScanner {
 // sizes is a human assertion, exactly like `verifySeamHarnessCoverage`'s row-to-harness mapping.
 //
 // ONE ATTRIBUTION EDGE worth knowing about, because it is invisible in a green: an event name that is
-// not lexically inside its own logging call — `nw.seam.inbound-silent` is built into a string in
-// `sweepInboundSilence` and logged by a `log.warn { line }` further down — is vouched for via the
-// NEAREST PRECEDING log call, which happens to be that `log.warn`. The verdict is correct today, but a
-// function reorder could silently retarget it to some other call. What actually pins that line's level
-// is a test asserting `Level.WARN` on the emitted event (`NwSeamWedgeDiagnosticsTest`), not this guard;
-// the guard's contribution there is the staleness check. Keeping the trail's lines lexically inside
-// their own `log.*` call is the cheap way to stay clear of this.
+// not lexically inside its own logging call, such as one built into a string and logged further down, is
+// vouched for via the NEAREST PRECEDING log call. A function reorder could silently retarget it to some
+// other call. Keeping the trail's lines lexically inside their own `log.*` call is the cheap way to stay
+// clear of this.
 //
 // The LEVEL SPLIT among the curated lines is a design decision this guard preserves but cannot verify:
-// ERROR for a contract violation (`nw.seam.registry.orphan` — a state `NwSeam`'s own model forbids),
-// WARN for a condition (`nw.seam.inbound-silent` — a quiet link may be a wedge or an idle app). All
-// three levels satisfy the guard; flattening them would pass here and lose the distinction, so it is
+// INFO for what is ordinary (`nw.seam.link`), WARN for a condition (`nw.seam.stalled`: the peer may be
+// asleep), and ERROR for a fault of our own (`nw.seam.bytes.failed`). All three levels satisfy the guard; flattening them would pass here and lose the distinction, so it is
 // stated in the code that emits them, not enforced here.
 //
 // SCOPE: production `*Main/**/*.kt` across every module, the same source set as the sibling guards —
@@ -7779,58 +7774,30 @@ val forbidDemotedFieldTrail by tasks.registering {
         // only to the device it happens to, and nothing was listening for it — in the 2026-08-15 session it
         // was recoverable only from the OTHER phone's capture, 6 s after the dial it invalidated.
         "nw.api.advertised-name",
-        // Which link resolved to whom — and, when a peer was double-dialled, which link SURVIVED. The two
-        // `dedup` lines each report the direction that end kept, so two devices' captures can be compared
-        // directly. In #2425 that comparison had to be reconstructed from both phones' Apple unified logs
-        // instead, because these lines were at DEBUG and so were absent from the kuilt capture entirely.
-        "nw.seam.resolved.first",
-        "nw.seam.dedup.replace",
-        "nw.seam.dedup.keep",
+        // What became of each connection: a link to whom, or why not. When a peer was double-dialled, each end
+        // says which connection it kept, so two devices' captures can be compared directly. In #2425 that had
+        // to be reconstructed from both phones' Apple unified logs, because the lines were at DEBUG.
+        "nw.seam.link",
         "nw.seam.self-connection",
         "nw.seam.dialled-mismatch",
-        "nw.seam.settled",
-        // Did the link then die, and did this seam agree that it had?
+        // Why a connection never became a link (#2425). A peer on another wire version presents as exactly the
+        // silence this trail exists to diagnose: the two discover each other, dial, and never form a session.
+        "nw.seam.link-not-opened",
+        // Did the link then die, on whose word, and did this seam agree that it had?
         "nw.seam.closed",
-        "nw.seam.closed-state",
-        "nw.seam.removeByConn",
-        "nw.seam.grace.expired",
-        "nw.seam.viability.lost",
-        "nw.seam.viability.recovered",
-        "nw.seam.corrupt-inbound",
+        "nw.seam.link-cut",
+        "nw.seam.link-lost",
         "nw.seam.TORN",
-        // Why a link was REFUSED, once the frame body became self-describing (#2425). Added with the
-        // wire flag day, because a version break presents as exactly the silence this trail exists to
-        // diagnose: two peers discover each other, dial, and never form a session, and without these
-        // lines the capture shows a formation that simply never happens. `version-mismatch` is the one a
-        // reader wants first — it is not corruption or hostility but a peer on the other side of the flag
-        // day, and it names both versions. The other four are protocol violations by the remote.
-        "nw.seam.wire.version-mismatch",
-        "nw.seam.wire.unknown-type",
-        "nw.seam.wire.truncated",
-        "nw.seam.wire.hello-on-resolved",
-        "nw.seam.wire.data-before-hello",
-        // The #2420 wedge diagnostics — one contract violation and two conditions.
-        "nw.seam.registry.orphan",
-        "nw.seam.inbound-silent",
-        "nw.seam.publish-swap",
-        // The graceful displacement drain (#2425). `drain-end` is the mechanism's own receipt — `drained=`
-        // says the drain carried something rather than merely ran, and `via=` says which of its three
-        // terminators fired, which is the difference between "the goodbye works" and "the zombie backstop
-        // is carrying every formation". Its ABSENCE from a capture is the report too: a drain that never
-        // ended is the one shape this mechanism can fail in, and it looks like silence from every other
-        // angle. `hold-overflow` is the ordering hold admitting it gave up on send order for a peer;
-        // `goodbye-unmatched` is the two ends' dedups running out of step, which is the only thing that
-        // would explain them disagreeing about which link survived.
+        // The end of a link that another one replaced (#2425), and how it came. Its ABSENCE is a report too: a
+        // drain that never ended looks like silence from every other angle. `hold-overflow` is a receiver that
+        // gave up on the order of a peer's frames.
         "nw.seam.drain-end",
         "nw.seam.drain.hold-overflow",
-        "nw.seam.drain.goodbye-unmatched",
-        "nw.seam.drain.goodbye-refused",
         // A peer dropped because it stopped reading, and for how long it is refused (#4368). Without it a capture
         // shows a peer that left, and redials that come to nothing.
         "nw.seam.stalled",
-        // A replaced link cut off for holding back the new one, whose peer stays (#4368). It explains a link that
-        // closed part-way through a frame with no stall and no error.
-        "nw.seam.drain.overdue",
+        // Frames that a peer was sent and may not have (#2455).
+        "nw.seam.frames-lost",
         // The transport's own account, which is the only place a browse result or a path change appears.
         "nw.api.browse-result",
         "nw.path.update",
@@ -10637,11 +10604,9 @@ val verifyTestResultParity by tasks.registering {
 // population was NINE. `FakeRoom` went next (#3129): its "one writer" stopped being true when
 // `leave` began tearing the seam too, so it became a gate and the population was EIGHT. `NwSeam` left
 // differently (#4395), and the difference is the guard's own blind spot, so it is stated: its lifecycle
-// now lives inside one `MutableStateFlow<NwMembership>` beside the roster, so no `<SeamState>` token
-// remains for this scan to see. It is not a gate either, and its argument did not change: every writer
-// takes the seam's own lock. That argument now sits on `NwSeam._membership`'s KDoc, unchecked by this
-// guard. The population this scan sees is SEVEN. Every remaining member's argument is one of the five
-// below. **Do not read that as a floor to defend.**
+// is the shared mesh's now (#4572), and the mesh works it out from its `RosterGate`, so no
+// `<SeamState>` token is there for this scan to see. The population this scan sees is SEVEN. Every
+// remaining member's argument is one of the five below. **Do not read that as a floor to defend.**
 // The exemptions are individually reviewable claims, not a quota; if another one stops being true,
 // sweep it and drop this number by one.
 //

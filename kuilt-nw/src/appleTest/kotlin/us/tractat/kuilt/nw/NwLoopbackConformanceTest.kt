@@ -1,10 +1,12 @@
 package us.tractat.kuilt.nw
 
 import us.tractat.kuilt.conformance.CapabilityGaps
+import us.tractat.kuilt.conformance.FlushFixture
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-network loopback conformance harness — a real Network.framework socket needs a real IO dispatcher; there is no virtual-time option here
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
+import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -102,6 +104,8 @@ class NwLoopbackConformanceTest : SeamConformanceSuite() {
         )
     }
 
+    override fun pacedRig(): PacedRig = PacedRig(LOOPBACK_STALL_BOUND, Dispatchers.Default)
+
     override fun joinTag(): Tag = InMemoryTag(sessionName = "host", peerKey = "nw-loopback-joiner")
 
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
@@ -118,6 +122,13 @@ class NwLoopbackConformanceTest : SeamConformanceSuite() {
      * exactly the budget arrives as 256+ chunks, which is what the lossy receive path could not survive.
      */
     override fun payloadBudgetGap(): String? = null
+
+    /** The transport cannot tell, so the far end's reports answer (#4908). */
+    override fun flushFixture(): FlushFixture =
+        FlushFixture.CannotHold(
+            "real Network.framework sockets leave no test-side hook between the mesh and the kernel. The burst runs here, over the real " +
+            "close, and NwGoodbyeArrivesTest has a reader that is slow",
+        )
 
     /**
      * Cancel every live `NWConnection` under the pair, so each seam observes a real remote

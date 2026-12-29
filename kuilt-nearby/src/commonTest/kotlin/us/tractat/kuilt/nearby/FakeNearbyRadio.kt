@@ -7,8 +7,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import us.tractat.kuilt.core.FabricAvailability
-import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.PeerIdentityRegistry
 
 /**
  * In-memory Nearby Connections radio supporting a single advertiser↔discoverer pair.
@@ -121,7 +119,7 @@ internal class FakeNearbyRadio {
      *
      * Note the ids: each endpoint id is that side's *own* handle for its remote
      * ([ADVERTISER_SEES_DISCOVERER_AS] belongs to the advertiser, [DISCOVERER_SEES_ADVERTISER_AS] to
-     * the discoverer), and `NearbySeam.disconnectLoop` keys on exactly that, so emitting both is
+     * the discoverer), and [NearbySeam] keys on exactly that, so emitting both is
      * what tells both seams. Unlike [onDisconnect] — which models one side hanging up, so it flips
      * the id to notify the *other* side — nobody hangs up here; the link simply dies under both.
      *
@@ -185,12 +183,14 @@ internal class FakeNearbyApi(radio: FakeNearbyRadio) : NearbyApi {
     private val _connectionInitiated = MutableSharedFlow<ConnectionInitiated>(extraBufferCapacity = 2)
     private val _connectionResult = MutableSharedFlow<ConnectionResult>(extraBufferCapacity = 2)
     private val _payloadReceived = MutableSharedFlow<PayloadReceived>(extraBufferCapacity = 64)
+    private val _payloadLost = MutableSharedFlow<PayloadLost>()
     private val _endpointDisconnected = MutableSharedFlow<EndpointDisconnected>(extraBufferCapacity = 1)
 
     override val endpointFound: Flow<EndpointFound> = _endpointFound.asSharedFlow()
     override val connectionInitiated: Flow<ConnectionInitiated> = _connectionInitiated.asSharedFlow()
     override val connectionResult: Flow<ConnectionResult> = _connectionResult.asSharedFlow()
     override val payloadReceived: Flow<PayloadReceived> = _payloadReceived.asSharedFlow()
+    override val payloadLost: Flow<PayloadLost> = _payloadLost.asSharedFlow()
     override val endpointDisconnected: Flow<EndpointDisconnected> = _endpointDisconnected.asSharedFlow()
 
     // Starts `null` ("no observer has reported"), exactly as a binding with no radio observer does,
@@ -253,22 +253,3 @@ internal class FakeNearbyApi(radio: FakeNearbyRadio) : NearbyApi {
     internal suspend fun emit(event: PayloadReceived) = _payloadReceived.emit(event)
     internal suspend fun emit(event: EndpointDisconnected) = _endpointDisconnected.emit(event)
 }
-
-/**
- * A [PeerIdentityRegistry] pre-bound to match a fixture's pre-populated `endpointPeers` map.
- *
- * [NearbySeam] takes both, and production keeps them in step by construction — nothing writes
- * `endpointPeers` that the registry has not already admitted. A hand-built fixture can break that
- * by populating one and not the other, and the resulting seam would answer the eviction question
- * from an empty registry: `disconnectLoop` would find nothing to unbind and quietly skip the
- * `weavePeers` write, so a test about disconnection would pass or fail for a reason that has
- * nothing to do with the seam. Deriving both from the *same* map at the call site is what keeps a
- * fixture honest.
- */
-internal fun registryOver(
-    selfId: PeerId,
-    endpoints: Map<String, PeerId>,
-): PeerIdentityRegistry<String> =
-    PeerIdentityRegistry<String>(selfId).apply {
-        endpoints.forEach { (endpointId, peerId) -> bind(peerId, endpointId) }
-    }

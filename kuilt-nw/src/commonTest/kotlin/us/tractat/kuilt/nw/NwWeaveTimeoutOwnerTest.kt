@@ -3,10 +3,8 @@ package us.tractat.kuilt.nw
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Rendezvous
@@ -30,7 +28,7 @@ import kotlin.time.Duration.Companion.seconds
 class NwWeaveTimeoutOwnerTest {
 
     @Test
-    fun aCallersShorterTimeoutSurfacesAsTheCallersOwn() = runTest(StandardTestDispatcher()) {
+    fun aCallersShorterTimeoutSurfacesAsTheCallersOwn() = nwTest {
         val outcome = weaveAlone(callerTimeout = 10.seconds, weaveTimeout = 30.seconds)
 
         assertAll(
@@ -40,7 +38,7 @@ class NwWeaveTimeoutOwnerTest {
     }
 
     @Test
-    fun theLoomsShorterTimeoutSurfacesAsUnreachable() = runTest(StandardTestDispatcher()) {
+    fun theLoomsShorterTimeoutSurfacesAsUnreachable() = nwTest {
         val outcome = weaveAlone(callerTimeout = 30.seconds, weaveTimeout = 10.seconds)
 
         assertAll(
@@ -51,7 +49,7 @@ class NwWeaveTimeoutOwnerTest {
 
     /** A browse that fails does not end a weave, and one that fails by timing out is no different. */
     @Test
-    fun aTimeoutInsideTheBindingsBrowseIsNotTheCallers() = runTest(StandardTestDispatcher()) {
+    fun aTimeoutInsideTheBindingsBrowseIsNotTheCallers() = nwTest {
         val outcome = weaveAlone(callerTimeout = 30.seconds, weaveTimeout = 10.seconds) { BrowseTimesOut(it) }
 
         assertAll(

@@ -3,288 +3,150 @@
 package us.tractat.kuilt.nearby
 
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
-import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
- * Verifies [NearbySeam] honours the [us.tractat.kuilt.core.Seam] contract that `incoming`
- * completes once the seam reaches [SeamState.Torn] — including a *self-driven* teardown when
- * the last connected endpoint disconnects on its own (not via a local `close()`).
- *
- * ## The [us.tractat.kuilt.core.Seam.peers] collapse obligation (#1816 / #1850)
- * A `Torn` seam's roster must be exactly `{ selfId }`, published **before, or atomically with**,
- * the terminal `Torn` latch. `SeamConformanceSuite.peersCollapseToSelfIdWhenTorn` (bound here by
- * [NearbyConformanceTest]) asserts the terminal *value*; the two things it structurally cannot see
- * get their own tests below:
- *
- *  - **Ordering.** `peers` is a conflating `StateFlow`, so a collector resumed after `close()`
- *    returns always reads the settled value and would pass against any implementation. The probe in
- *    [theCollapsedRosterIsAlreadyPublishedWhenTornBecomesObservable] collects on an
- *    [UnconfinedTestDispatcher] so it resumes **inline** inside the `_state` write, reading `peers`
- *    at exactly the instant `Torn` became observable.
- *  - **Blast radius.** A seam that "collapses" by writing the roster flow it was handed edits every
- *    other reader of that flow. The TCK drives one loom and can only look at the seam it closed;
- *    [closingOneSeamDoesNotEvictItFromAnotherSeamsRoster] looks at the other one.
- *
- *    Since #1878 [NearbyLoom] mints a roster **per weave**, so it no longer hands one flow to two
- *    seams and the production topology that made this reachable is gone. The test is kept, and
- *    still hands one flow to two seams by hand, because the property it pins is [NearbySeam]'s
- *    own — `close()` collapses [NearbySeam.peers] and writes the roster flow *not at all* — and
- *    that obligation is what a future change would break first. Read it as defence in depth on a
- *    seam-level contract, not as a model of what the loom now builds.
+ * How a [NearbySeam] ends: by [NearbySeam.close], and when the radio says that its peer has gone. What the mesh does then, the order of the
+ * roster and the state among it, is in `:kuilt-core`'s `RosterGateTest` and in [NearbyConformanceTest].
  */
 class NearbySeamTearDownTest {
 
     private val self = PeerId("self")
+    private val remote = PeerId("remote")
 
-    /**
-     * Minimal [NearbyApi] whose only live surface is [endpointDisconnected], which the test
-     * drives directly. Everything else is a no-op — the seam is constructed already-connected.
-     */
-    private class ControllableNearbyApi : NearbyApi {
-        val disconnects = MutableSharedFlow<EndpointDisconnected>(extraBufferCapacity = 4)
-
-        override fun availability(): FabricAvailability = FabricAvailability.Available
-        override suspend fun startAdvertising(displayName: String, serviceId: String) {}
-        override suspend fun stopAdvertising() {}
-        override suspend fun startDiscovery(serviceId: String) {}
-        override suspend fun stopDiscovery() {}
-        override suspend fun requestConnection(displayName: String, endpointId: String) {}
-        override suspend fun acceptConnection(endpointId: String) {}
-        override suspend fun disconnect(endpointId: String) {}
-        override suspend fun sendBytesPayload(endpointId: String, bytes: ByteArray) {}
-
-        override val endpointFound: Flow<EndpointFound> = emptyFlow()
-        override val connectionInitiated: Flow<ConnectionInitiated> = emptyFlow()
-        override val connectionResult: Flow<ConnectionResult> = emptyFlow()
-        override val payloadReceived: Flow<PayloadReceived> = emptyFlow()
-        override val endpointDisconnected: Flow<EndpointDisconnected> = disconnects.asSharedFlow()
-    }
-
-    /**
-     * Build a seam that is already [SeamState.Woven]: [endpoints] are pre-populated and
-     * [weavePeers] already carries a remote peer, so [NearbySeam]'s roster watcher latches
-     * Woven synchronously at construction.
-     *
-     * [weavePeers] is a parameter so a test can hand the *same* flow to two seams — a topology
-     * [NearbyLoom] no longer builds (#1878 made the roster per-weave), kept reachable here because
-     * the seam-level obligation it probes still stands. See the class KDoc.
-     */
-    private fun wovenSeam(
-        api: NearbyApi,
-        scope: CoroutineScope,
-        endpoints: Map<String, PeerId>,
-        selfId: PeerId = self,
-        weavePeers: MutableStateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId) + endpoints.values),
-    ): NearbySeam =
-        NearbySeam(
-            selfId = selfId,
-            endpointPeers = endpoints.toMutableMap(),
-            endpointPeersMutex = Mutex(),
-            // Derived from the SAME map as endpointPeers — see registryOver.
-            registry = registryOver(selfId, endpoints),
-            api = api,
-            weavePeers = weavePeers,
-            scope = scope,
-            msgIdCounter = MsgIdCounter(),
-        )
-
-    @Test
-    fun lastEndpointDisconnectLatchesTornAndCompletesIncoming() = runTest {
-        val api = ControllableNearbyApi()
-        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
-        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
-        val remote = PeerId("remote")
-        val seam = wovenSeam(api, scope, mapOf("ep-remote" to remote))
-        assertIs<SeamState.Woven>(seam.state.value)
-
-        api.disconnects.emit(EndpointDisconnected("ep-remote"))
-
-        // incoming completes (the spool closed) → toList returns immediately.
-        val drained = seam.incoming.toList()
-        assertTrue(drained.isEmpty(), "no frames were delivered")
-        assertIs<SeamState.Torn>(seam.state.value)
-    }
-
-    @Test
-    fun partialDisconnectDoesNotLatchTorn() = runTest {
-        val api = ControllableNearbyApi()
-        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
-        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
-        val a = PeerId("a")
-        val b = PeerId("b")
-        val seam = wovenSeam(api, scope, mapOf("ep-a" to a, "ep-b" to b))
-        assertIs<SeamState.Woven>(seam.state.value)
-
-        api.disconnects.emit(EndpointDisconnected("ep-a"))
-
-        // One of two peers dropped: the session is still live.
-        assertIs<SeamState.Woven>(seam.state.value)
-        assertContains(seam.peers.value, b)
-        // Still open: a send does not throw the closed-seam error.
-        seam.broadcast(byteArrayOf(1))
-
-        scope.coroutineContext[Job]?.cancel()
-    }
-
-    // ── the peers collapse obligation (#1816 / #1850) ─────────────────────────
-
-    @Test
-    fun aTornSeamAdvertisesExactlyItsOwnId() = runTest {
-        val api = ControllableNearbyApi()
-        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
-        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
-        val remote = PeerId("remote")
-        val seam = wovenSeam(api, scope, mapOf("ep-remote" to remote))
-        assertContains(seam.peers.value, remote, "precondition: a roster worth collapsing")
-
-        seam.close()
-
-        val peers = seam.peers.value
-        assertAll(
-            {
-                assertEquals(
-                    emptySet(),
-                    peers - self,
-                    "a Torn seam must advertise NO reachable remote peer (Seam.peers): a torn radio " +
-                        "reaches nobody, and a decorator folding this seam reads what is left here as " +
-                        "still reachable until the member is detached",
-                )
-            },
-            {
-                assertTrue(
-                    self in peers,
-                    "a Torn seam's collapsed roster is { selfId }, not empty — close() dropping selfId " +
-                        "collapses too far (got ${peers.map { it.value }})",
-                )
-            },
-        )
-    }
-
-    @Test
-    fun theCollapsedRosterIsAlreadyPublishedWhenTornBecomesObservable() = runTest {
-        val api = ControllableNearbyApi()
-        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
-        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
-        val seam = wovenSeam(api, scope, mapOf("ep-remote" to PeerId("remote")))
-
-        // Unconfined so the probe resumes INLINE inside the `_state` write — what it reads from
-        // `peers` is the value at exactly the instant Torn became observable, not the settled one.
-        val peersWhenTornBecameVisible = CompletableDeferred<Set<PeerId>>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            seam.state.first { it is SeamState.Torn }
-            peersWhenTornBecameVisible.complete(seam.peers.value)
+    private suspend fun TestScope.woven(advertiserRetired: Job = Job().apply { complete() }): SeamRig =
+        SeamRig(this, self, advertiserRetired = advertiserRetired).also {
+            it.meet(ENDPOINT, remote)
+            assertIs<SeamState.Woven>(it.seam.state.value, "rig: the seam has its peer")
         }
+
+    @Test
+    fun aPeerThatLeavesEndsTheSeamAndCompletesIncoming() = nearbyTest {
+        val rig = woven()
+        val incoming = async { rig.seam.incoming.toList() }
         runCurrent()
 
-        seam.close()
-
-        // Sequential, NOT assertAll — and still so after #2283, for a different reason. The masking
-        // it used to avoid is gone (assertAll now carries the sibling diagnoses along on the throw),
-        // but the first assertion GUARDS the second: `getCompleted()` throws when the probe never
-        // fired, and ordering them makes the named "did not latch it" failure the one you read.
-        assertTrue(
-            peersWhenTornBecameVisible.isCompleted,
-            "the probe must have observed the terminal Torn — close() did not latch it",
-        )
-        assertEquals(
-            setOf(self),
-            peersWhenTornBecameVisible.getCompleted(),
-            "peers must ALREADY be collapsed at the instant Torn becomes observable (Seam.peers): a " +
-                "consumer woken by the terminal state must not read the pre-close roster",
-        )
-    }
-
-    @Test
-    fun closingOneSeamDoesNotEvictItFromAnotherSeamsRoster() = runTest {
-        val api = ControllableNearbyApi()
-        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
-        val closingScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
-        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
-        val otherScope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
-        val remote = PeerId("remote")
-        // ONE roster flow handed to both seams. Since #1878 the loom does not build this — it mints
-        // a flow per weave — so this is constructed by hand to keep the seam-level obligation
-        // reachable: `close()` must collapse its own view and write the flow not at all.
-        val sessionRoster = MutableStateFlow(setOf(self, remote))
-        val closing = wovenSeam(api, closingScope, mapOf("ep-remote" to remote), weavePeers = sessionRoster)
-        val other = wovenSeam(api, otherScope, mapOf("ep-self" to self), selfId = remote, weavePeers = sessionRoster)
-
-        // ControllableNearbyApi.disconnect is a no-op, so `other` learns nothing over the wire:
-        // anything that changes its roster here got there by a direct write to the shared flow.
-        closing.close()
+        rig.api.disconnects.tell(EndpointDisconnected(ENDPOINT))
+        advanceTimeBy(NearbySeam.LAST_PAYLOADS + 1.milliseconds)
 
         assertAll(
-            {
-                assertContains(
-                    other.peers.value,
-                    self,
-                    "closing one seam must not evict its own id from ANOTHER seam's roster — the peer " +
-                        "departure the counterparty is entitled to learn from its own transport",
-                )
-            },
-            {
-                assertContains(other.peers.value, remote, "…nor disturb the other seam's own id")
-            },
-            {
-                assertEquals(
-                    setOf(self, remote),
-                    sessionRoster.value,
-                    "close() must collapse this seam's own peers view, not write the loom-wide roster",
-                )
-            },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), rig.seam.state.value) },
+            { assertEquals(setOf(self), rig.seam.peers.value) },
+            { assertTrue(incoming.isCompleted, "incoming must complete, not go quiet") },
+            { assertFalse(rig.scope.coroutineContext.job.isActive, "and nothing of it listens any more") },
+            { assertEquals(emptyList(), rig.api.disconnected, "nobody hangs up on an endpoint that has gone: its id may be another's by now") },
         )
-
-        otherScope.coroutineContext[Job]?.cancel()
+        incoming.cancel()
     }
 
-    /**
-     * Guard, not a reproducer: the remote-driven tear already collapsed correctly before #1850
-     * (the disconnect path drops the departing peer *before* latching). It is pinned because the
-     * fix reroutes `peers` off the shared flow onto a per-seam view, and this path latches `Torn`
-     * from inside a lock with the roster edit one line above — the shape most likely to end up
-     * publishing a stale mirror.
-     */
+    /** The radio reports the end on another stream than the payloads, so it can be seen first. */
     @Test
-    fun remoteDrivenTearAlsoCollapsesTheRosterToSelfId() = runTest {
-        val api = ControllableNearbyApi()
-        // Safe (#4423): it runs only on this test's scheduler or inline in it, so a throw lands while this test runs and fails it.
-        val scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler) + SupervisorJob())
-        val seam = wovenSeam(api, scope, mapOf("ep-remote" to PeerId("remote")))
+    fun theLastPayloadsOfAPeerThatLeavesAreDelivered() = nearbyTest {
+        val rig = woven()
+        val incoming = async { rig.seam.incoming.toList().map { it.toByteArray().decodeToString() } }
+        rig.phone.isHeld = true
+        val before = rig.phone.said.size
+        rig.phone.say("last words")
+        runCurrent()
+        val lastWords = rig.phone.said.drop(before)
+        assertTrue(lastWords.isNotEmpty(), "rig: they are on their way")
 
-        api.disconnects.emit(EndpointDisconnected("ep-remote"))
+        rig.api.disconnects.tell(EndpointDisconnected(ENDPOINT))
+        runCurrent()
+        lastWords.forEach { rig.api.payloads.tell(PayloadReceived(ENDPOINT, it)) }
+        advanceTimeBy(NearbySeam.LAST_PAYLOADS + 1.milliseconds)
+
+        assertEquals(listOf("last words"), incoming.await())
+    }
+
+    /** One radio serves every session of a process, so each hears of the others' endpoints. */
+    @Test
+    fun anotherEndpointsEndIsNotThisSeams() = nearbyTest {
+        val rig = woven()
+
+        rig.api.disconnects.tell(EndpointDisconnected("ep-other"))
+        advanceTimeBy(1.seconds)
+
+        assertIs<SeamState.Woven>(rig.seam.state.value)
+        rig.seam.close()
+    }
+
+    /** Every refusal of a send is a [SeamTorn] from the moment that the state says so, and there is no moment before that (#3048). */
+    @Test
+    fun aSendAfterCloseIsRefusedAsSeamTorn() = nearbyTest {
+        val rig = woven()
+        rig.api.hangUpGate = CompletableDeferred()
+
+        val closing = launch { rig.seam.close() }
+        runCurrent()
+        assertFalse(closing.isCompleted, "rig: the radio is still hanging up")
+        val state = rig.seam.state.value
 
         assertAll(
-            { assertIs<SeamState.Torn>(seam.state.value, "precondition: the last endpoint leaving tears the seam") },
-            {
-                assertEquals(
-                    setOf(self),
-                    seam.peers.value,
-                    "a self-driven tear collapses the roster to { selfId } exactly as close() does",
-                )
-            },
+            { assertIs<SeamState.Torn>(state) },
+            { assertEquals(setOf(self), rig.seam.peers.value) },
         )
+        assertFailsWith<SeamTorn> { rig.seam.broadcast(byteArrayOf(1)) }
+        assertFailsWith<SeamTorn> { rig.seam.sendTo(remote, byteArrayOf(1)) }
+        rig.api.hangUpGate?.complete(Unit)
+    }
+
+    /** What runs for a seam ends with it. When it does, the seam already says that it is over, so nothing sees one that looks well (#3048). */
+    @Test
+    fun theSeamIsTornBeforeWhatRunsForItEnds() = nearbyTest {
+        val rig = woven()
+        val seen = mutableListOf<SeamState>()
+        Job(rig.scope.coroutineContext.job).invokeOnCompletion { seen += rig.seam.state.value }
+
+        rig.seam.close()
+
+        assertIs<SeamState.Torn>(seen.single())
+    }
+
+    /** A link left up would outlive the session, and so would an advertiser. */
+    @Test
+    fun closeHangsUpAndWaitsForTheAdvertiserEvenIfItsCallerIsCancelled() = nearbyTest {
+        val advertiserRetired = Job()
+        val rig = woven(advertiserRetired)
+        val hangUp = CompletableDeferred<Unit>()
+        rig.api.hangUpGate = hangUp
+
+        val closing = launch { rig.seam.close() }
+        runCurrent()
+        val cancelling = launch { closing.cancelAndJoin() }
+        runCurrent()
+        assertFalse(closing.isCompleted, "it must not return while the radio is still hanging up")
+        hangUp.complete(Unit)
+        runCurrent()
+        assertFalse(closing.isCompleted, "nor while its advertising is still up")
+        advertiserRetired.complete()
+        cancelling.join()
+
+        assertEquals(listOf(ENDPOINT), rig.api.disconnected)
+    }
+
+    private companion object {
+        const val ENDPOINT = "ep-remote"
     }
 }
