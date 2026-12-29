@@ -39,10 +39,10 @@ import kotlin.time.Duration.Companion.seconds
  * @param longest when the wait ends in any case. At least [timeout].
  * @param peers who may give the answer. It is read again at each look.
  * @param arrivedFrom the seam's [arrivedFrom][us.tractat.kuilt.core.Seam.arrivedFrom].
- * @param flush returns once all that is queued at the call has left this device. It is called once for each question, if the
- *   seam can tell what arrives. It covers what
- *   goes to other peers too, so a peer that takes nothing can hold the time for the others. A seam that cannot tell returns at once, as
- *   the host's end of a [MuxServerLoom][us.tractat.kuilt.core.MuxServerLoom] does. There the time runs on while the question waits.
+ * @param flush returns once all that is queued at the call has left this device. It is called once for each question, if the seam can
+ *   tell what arrives. It covers what goes to other peers too, so a peer that takes nothing can hold the time for the others. A seam
+ *   that can't tell what is queued returns at once, as the host's end of a [MuxServerLoom][us.tractat.kuilt.core.MuxServerLoom] does.
+ *   There the time runs on while the question waits.
  */
 @CoreInternalApi
 public class PatientWait(
@@ -60,6 +60,9 @@ public class PatientWait(
     // A sixth of the timeout, so that at the default 30 s it looks as often as the heartbeat does.
     private val look = (timeout / 6).coerceIn(1.milliseconds, 5.seconds)
 
+    /** How many questions have been sent that no flush was started for. */
+    private val unflushed = atomic(0)
+
     /** How many questions are still on this device. */
     private val onItsWay = atomic(0)
 
@@ -67,15 +70,22 @@ public class PatientWait(
     private val waiting = atomic<CoroutineScope?>(null)
 
     /**
-     * Sends a question with [send]. The time stands still until it has left this device. Outside of [orNull] this only sends.
+     * Sends a question with [send]. The time stands still until it has left this device. It may be asked before [orNull] begins, which
+     * then holds the time for it just the same. Once the wait has ended this only sends.
      *
      * Hold no lock while you call it, since it calls [arrivedFrom] and [flush].
      */
     public suspend fun <T> asking(send: suspend () -> T): T = stillHere {
         val sent = send()
-        val canTell = peers().any { arrivedFrom(it) != null }
-        if (canTell) waiting.value?.launch(start = CoroutineStart.UNDISPATCHED) { stillHere { runCatchingCancellable { flush() } } }
+        unflushed.incrementAndGet()
+        waiting.value?.flushQuestions()
         sent
+    }
+
+    /** The question is counted before [waiting] is read, and the other way round in [orNull]. So one of the two sees it, and one takes it. */
+    private fun CoroutineScope.flushQuestions() {
+        if (unflushed.getAndSet(0) == 0 || peers().none { arrivedFrom(it) != null }) return
+        launch(start = CoroutineStart.UNDISPATCHED) { stillHere { runCatchingCancellable { flush() } } }
     }
 
     private suspend fun <T> stillHere(block: suspend () -> T): T {
@@ -96,6 +106,7 @@ public class PatientWait(
         val during = CoroutineScope(coroutineContext + Job(coroutineContext.job))
         waiting.value = during
         try {
+            during.flushQuestions()
             val answered = async(start = CoroutineStart.UNDISPATCHED) { answer() }
             if (runsOut(answered, onMoreTime)) {
                 answered.cancel()
@@ -104,6 +115,7 @@ public class PatientWait(
                 answered.await()
             }
         } finally {
+            waiting.value = null
             during.cancel()
         }
     }
