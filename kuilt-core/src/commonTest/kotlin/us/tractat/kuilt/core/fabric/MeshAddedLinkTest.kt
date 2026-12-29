@@ -106,7 +106,7 @@ class MeshAddedLinkTest {
     @Test
     fun aRefusalNeverSaysToWaitForNothing(): TestResult = test {
         val stalled = StalledPeers(DEFAULT_MESH_STALL_BOUND, testScheduler.timeSource, backgroundScope)
-        repeat(2) { Wakeups().also { stalled.add(a, readOnFor = Duration.ZERO, it) }.run() }
+        repeat(2) { Wakeups().also { stalled.add(a, keptUpFor = Duration.ZERO, it) }.run() }
         runCurrent()
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
         val due = stalled.refusalOf(a)

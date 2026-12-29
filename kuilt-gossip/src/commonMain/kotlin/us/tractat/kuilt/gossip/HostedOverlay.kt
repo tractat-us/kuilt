@@ -173,8 +173,12 @@ public suspend fun CoroutineScope.hostedMesh(
             logger.debug { "hostedMesh: accept-source failure or rejected/torn/slow spoke — ${it.message}" }
         },
         handle = { conn ->
-            val added = hubMesh.addLink(conn)
-            if (added !is AddedLink.Live) logger.debug { "hostedMesh: a spoke's link is not in use — $added" }
+            when (val added = hubMesh.addLink(conn)) {
+                is AddedLink.Live -> Unit
+                // Its user is kept out, perhaps for two minutes, and nothing else here says so.
+                is AddedLink.Refused -> logger.info { "hostedMesh: a spoke that stopped reading more than once is kept out for now: $added" }
+                else -> logger.debug { "hostedMesh: a spoke's link is not in use: $added" }
+            }
         },
     )
     return hubMesh
