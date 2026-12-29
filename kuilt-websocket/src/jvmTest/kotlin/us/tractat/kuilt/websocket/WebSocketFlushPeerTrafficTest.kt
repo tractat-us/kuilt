@@ -22,9 +22,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.Paced
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -36,28 +40,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
 /**
- * The limit of what `Drained` promises, over a real socket: a slow consumer that is still sending can
- * lose the tail of a burst its peer flushed before closing.
+ * What `Drained` promises, over a real socket: a burst that was flushed before the close arrives whole, although the
+ * consumer is slow and still sending (#3111).
  *
- * Its send fails on the link the close ended, that tears its seam, and a torn seam stops reading what it
- * had not got to. Whether a given run loses anything depends on that send landing before the consumer
- * has caught up, which is a race on a real clock, and the TCP sibling of this test has already gone the
- * other way on a CI runner. So **this asserts the promise and reports the loss rather than requiring
- * it.** Whatever arrives is the start of what was sent, in order, and the flush said `Drained`, because
- * it was right about the sender's end. The `arrived` counts are in this test's output, in the results
- * XML, so what a given machine did stays on the record.
+ * Its send fails on the link that the close ended. That ends its sending, and not its reading:
+ * `LinkSeamFlushTest.aSendThatFailsCostsNothingThatHadArrived` has it on one clock.
  *
- * The loss itself is pinned on one clock by `LinkSeamFlushTest.aSendThatFailsThrowsAwayWhatTheSeamHadNotDelivered`,
- * which reds when #3111 fixes the receiver. The control beside this one is the same burst, the same
- * consumer and no frames coming back, and every frame arrives.
+ * On a link that both ends pace, and with an older far end, which knows no pace. The `arrived` counts are in this
+ * test's output, in the results XML.
  */
-class WebSocketFlushPeerTrafficLimitTest {
+class WebSocketFlushPeerTrafficTest {
     private val rigScope = RealThreadTestScope(Dispatchers.Default)
     private lateinit var server: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>
-    private lateinit var serverLoom: KtorServerLoom
+    private lateinit var hosts: Map<LinkSettings, KtorServerLoom>
     private lateinit var httpClient: HttpClient
     private var port = 0
 
@@ -65,7 +64,11 @@ class WebSocketFlushPeerTrafficLimitTest {
     // `CoroutineScope` overload and parent the server to the blocking job.
     @BeforeTest
     fun setUp() {
-        server = embeddedServer(Netty, port = 0, host = LOOPBACK_HOST) { serverLoom = KtorServerLoom(this, PATH) }
+        server = embeddedServer(Netty, port = 0, host = LOOPBACK_HOST) {
+            hosts = PATHS.mapValues { (settings, path) ->
+                KtorServerLoom(this, path, PeerId("host"), Dispatchers.IO, 15.seconds, { null }, UnobservedConnectivity, settings)
+            }
+        }
         server.start(wait = false)
         port = runBlocking { server.engine.resolvedConnectors().first().port }
         httpClient = HttpClient(CIO) { install(ClientWebSockets) }
@@ -80,19 +83,19 @@ class WebSocketFlushPeerTrafficLimitTest {
 
     private class Trial(val outcome: FlushOutcome, val arrived: List<Int>, val peerFramesSent: Int)
 
-    private suspend fun connectedPair(): Pair<Seam, Seam> = coroutineScope {
-        val host = async { serverLoom.host(Pattern("limit")) }
+    private suspend fun connectedPair(settings: LinkSettings): Pair<Seam, Seam> = coroutineScope {
+        val host = async { hosts.getValue(settings).host(Pattern("limit")) }
         val advertisement = WebSocketAdvertisement(
-            url = "ws://$LOOPBACK_HOST:$port$PATH",
-            serverPeerId = serverLoom.selfPeerId,
+            url = "ws://$LOOPBACK_HOST:$port${PATHS.getValue(settings)}",
+            serverPeerId = PeerId("host"),
             sessionName = "limit",
         )
         val joiner = KtorClientLoom(httpClient).join(advertisement)
         host.await() to joiner
     }
 
-    private suspend fun trial(peerTraffic: Boolean, fromHost: Boolean): Trial = coroutineScope {
-        val (host, joiner) = connectedPair()
+    private suspend fun trial(settings: LinkSettings, peerTraffic: Boolean, fromHost: Boolean): Trial = coroutineScope {
+        val (host, joiner) = connectedPair(settings)
         val (sender, receiver) = if (fromHost) host to joiner else joiner to host
         sender.peers.first { receiver.selfId in it }
         val peerFramesSent = AtomicInteger()
@@ -146,33 +149,38 @@ class WebSocketFlushPeerTrafficLimitTest {
         )
     }
 
-    private suspend fun trialsFromBothEnds(peerTraffic: Boolean): List<Trial> =
+    private suspend fun trialsFromBothEnds(settings: LinkSettings, peerTraffic: Boolean): List<Trial> =
         rigScope.async {
-            listOf(true, false).flatMap { fromHost -> List(TRIALS_PER_END) { trial(peerTraffic, fromHost) } }
+            listOf(true, false).flatMap { fromHost -> List(TRIALS_PER_END) { trial(settings, peerTraffic, fromHost) } }
         }.await()
 
-    /** Asserts the promise, and reports the loss: see the class KDoc for why it does not require one. */
     @Test
-    fun aSlowConsumerStillSendingGetsAnInOrderPrefixOfAFlushedBurst(): TestResult =
-        runTest(timeout = TEST_WEDGE_BACKSTOP) {
-            val trials = trialsFromBothEnds(peerTraffic = true)
-            println("peerTraffic=true burst=$BURST arrived=${trials.map { it.arrived.size }}")
-            assertEveryTrialIsHonest(trials)
-            assertTrue(trials.all { it.peerFramesSent > 0 }, "rig: the peer sent nothing in some trial")
-        }
+    fun aSlowConsumerStillSendingGetsAFlushedBurstWhole(): TestResult = burstArrivesWhole(PACES, peerTraffic = true)
 
-    /** The control: the same burst to the same slow consumer, with nothing coming back. */
     @Test
-    fun withNothingComingBackTheSameBurstArrivesWhole(): TestResult =
+    fun soDoesOneOnALinkThatIsNotPaced(): TestResult = burstArrivesWhole(PLAIN, peerTraffic = true)
+
+    /** The same slow consumer, with nothing coming back but its reports. */
+    @Test
+    fun withNothingComingBackTheSameBurstArrivesWhole(): TestResult = burstArrivesWhole(PACES, peerTraffic = false)
+
+    private fun burstArrivesWhole(settings: LinkSettings, peerTraffic: Boolean): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
-            val trials = trialsFromBothEnds(peerTraffic = false)
-            println("peerTraffic=false burst=$BURST arrived=${trials.map { it.arrived.size }}")
+            val trials = trialsFromBothEnds(settings, peerTraffic)
+            println("peerTraffic=$peerTraffic burst=$BURST arrived=${trials.map { it.arrived.size }}")
             assertEveryTrialIsHonest(trials)
             assertEquals(List(trials.size) { BURST }, trials.map { it.arrived.size }, "every frame in every trial")
+            if (peerTraffic) assertTrue(trials.all { it.peerFramesSent > 0 }, "rig: the peer sent nothing in some trial")
         }
 
     private companion object {
-        const val PATH = "/ws/flush-limit"
+        val PACES = LinkSettings()
+
+        @OptIn(CoreInternalApi::class)
+        val PLAIN = PACES.without(Paced)
+
+        /** A server for each. The client offers a pace to both, and has it with the first. */
+        val PATHS = mapOf(PACES to "/ws/paced", PLAIN to "/ws/plain")
         const val TRIALS_PER_END = 2
         const val BURST = 600
         const val FRAME_BYTES = 256

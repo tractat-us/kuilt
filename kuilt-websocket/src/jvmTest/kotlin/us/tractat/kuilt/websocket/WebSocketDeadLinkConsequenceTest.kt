@@ -300,6 +300,8 @@ class WebSocketDeadLinkConsequenceTest {
      * queued below it. It will not see the close, because it will not reach it. A cancellation from
      * `send` would end the write loop silently and leave this seam `Woven` over a dead session for as
      * long as the consumer stays behind, with every later send queueing into an outbox nobody drains.
+     *
+     * The consumer has 10 s to read what had arrived, so the seam ends only then (#3111).
      */
     @Test
     fun aClientSeamWhoseReadLoopIsStuckTearsDownWhenItsWriteLoopFindsTheSessionDead() = realTime {
@@ -364,7 +366,7 @@ class WebSocketDeadLinkConsequenceTest {
         const val FRAMES_PAST_THE_INBOX = 4
         val PAYLOAD = byteArrayOf(1, 2, 3)
         val POLL = 5.milliseconds
-        val TEAR_BOUND = 10.seconds
+        val TEAR_BOUND = 20.seconds
         val TEST_BOUND = 45.seconds
 
         /** Real time, bounded, so a regression fails as an assertion rather than a task timeout. */

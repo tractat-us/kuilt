@@ -360,36 +360,42 @@ class LinkSeamFlushTest {
         )
     }
 
-    /** A link that refuses a send and then says nothing, not even that it has ended, is not waited for for ever. */
+    /** The link refuses a send and then says nothing, not even that it has ended. The far end hears nothing, so not for long. */
     @Test
     fun aSeamWhoseSendFailedEndsOnceNothingMoreComesIn() = runTest {
-        val seam = seamOver(FlushTestConnection(sendWith = { error("refused") }))
+        val conn = FlushTestConnection(sendWith = { error("refused") })
+        val seam = seamOver(conn)
+        backgroundScope.launch { seam.incoming.collect { } }
         seam.broadcast(byteArrayOf(1))
-        advanceTimeBy(9.seconds)
+        advanceTimeBy(900.milliseconds)
+        conn.arrives(byteArrayOf(1))
+        advanceTimeBy(1.seconds)
         val early = seam.state.value
-        seam.broadcast(byteArrayOf(2))
-        advanceTimeBy(2.seconds)
+        advanceTimeBy(1.seconds)
         val torn = assertIs<SeamState.Torn>(seam.state.value)
         assertAll(
-            { assertEquals(SeamState.Woven, early, "what had been sent could still come") },
+            { assertEquals(SeamState.Woven, early, "something still came in") },
             { assertEquals("refused", (torn.reason as? CloseReason.Error)?.throwable?.cause?.message, "$torn") },
         )
     }
 
-    /** Nor is one that refuses a send and goes on sending. The app hears nothing of its own frames being dropped. */
+    /** Nor for one that goes on giving frames. An app that sends all the while waits, and is told. */
     @Test
     fun aSeamWhoseSendFailedEndsThoughTheFarEndNeverStops() = runTest {
         val conn = FlushTestConnection(sendWith = { error("refused") })
         val seam = seamOver(conn)
         backgroundScope.launch { seam.incoming.collect { } }
-        backgroundScope.launch { while (true) { conn.arrives(byteArrayOf(1)); delay(1.seconds) } }
-        seam.broadcast(byteArrayOf(1))
-        advanceTimeBy(59.seconds)
+        backgroundScope.launch { while (true) { conn.arrives(byteArrayOf(1)); delay(500.milliseconds) } }
+        val sending = async { runCatchingCancellable { while (true) seam.broadcast(byteArrayOf(1)) } }
+        advanceTimeBy(9.seconds)
         val early = seam.state.value
+        val waits = sending.isActive
         advanceTimeBy(2.seconds)
         assertAll(
             { assertEquals(SeamState.Woven, early) },
+            { assertTrue(waits, "what the app sends is not dropped behind its back") },
             { assertIs<CloseReason.Error>(assertIs<SeamState.Torn>(seam.state.value).reason) },
+            { assertTrue(sending.isCompleted, "and it hears that the seam is closed") },
         )
     }
 

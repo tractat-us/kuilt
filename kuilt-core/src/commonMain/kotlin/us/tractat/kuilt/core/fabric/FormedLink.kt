@@ -91,8 +91,8 @@ internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
  *   nothing else would say so. A seam waits for [awaitLost], which hears the transport too.
  * @property streamEnded completes when the far end's stream has been read to its end, though the app may not have read
  *   what came before. Never, for an [ungreeted] link: nothing reads ahead of its app.
- * @property stallBound how long a far end may take nothing, and how long nothing may come in for this end's own app once the
- *   far end has left or a send has failed.
+ * @property stallBound how long a far end, or this end's own app once the far end has left, may take nothing, and how long
+ *   a link that failed a send may take to end.
  */
 internal class FormedLink private constructor(
     val connection: Connection,
