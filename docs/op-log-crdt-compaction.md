@@ -158,7 +158,7 @@ The replay determines which op wins for each node: the winning op for node `n` i
 
 **What it costs.** A clean-up waits for the oldest op that is not stable. A peer that is here but slow holds it up.
 
-**A member that has left is not waited for,** since nobody may be able to send its last write any more (#4829). The same goes for a member that only some of the others see. A move from there that arrives late can end in another place than it would have without the clean-up. It ends in the same place for everybody, and no node is lost. In 9,998 random histories with such a late move, 689 ended with a node elsewhere, 905 nodes of 109,176. `applyCompact` works the parents out again, because the log it trims can hold an op that the compacting replica had not seen.
+**A member that has left is not waited for,** since nobody may be able to send its last write any more (#4829). The same goes for a member that only some of the others see. A move from there that arrives late can end in another place than it would have without the clean-up. It ends in the same place for everybody, and no node is lost. In 9,983 random histories with such a late move, 670 ended with a node elsewhere, 921 nodes of 67,864. `applyCompact` works the parents out again, because the log it trims can hold an op that the compacting replica had not seen.
 
 **Creation ops.** The `addNode()` op doubles as the creation record, so it always stays. A tree has no operation that removes a node.
 
