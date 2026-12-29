@@ -99,6 +99,29 @@ class MovableTreeCleanUpsTogetherTest {
         assertTrue(parts > 5_000, "only $parts parts")
     }
 
+    /**
+     * Two builds in one room have to let go by one rule. With two rules each could drop what the other's result rests on,
+     * and both are right alone. So a released vector is never edited. Of the rules that were tried, two others drop
+     * something else here: one that looks at the end of the front only, and the one of #4840.
+     */
+    @Test
+    fun `which moves a clean-up drops`() {
+        // wire vectors: what a clean-up of a tree drops
+        val moves = "A- BA CB DA EC BE C- AE CA EC E- BE CA BC C- AC" // each a node and its new parent, the first five make the nodes
+        val dropped = mapOf(10 to "6 9", 13 to "6 9 10", 16 to "6 8 9 10 12 13") // by how far the front goes
+        // end of wire vectors
+        val names = mutableMapOf('-' to ROOT_ID)
+        val tree = moves.split(" ").foldIndexed(MovableTree.empty<String>()) { n, tree, move ->
+            val (node, parent) = move.toList()
+            if (n >= 5) tree.move(r1, node = names.getValue(node), newParent = names.getValue(parent)).first
+            else tree.addNode(r1, parent = names.getValue(parent), value = "$node").also { names[node] = it.nodeId }.tree
+        }
+        val all = tree.causalDots().size.toLong().let { VersionVector.of(mapOf(r1 to it)) }
+        assertEquals(dropped, dropped.mapValues { (end, _) ->
+            tree.compact(VersionVector.of(mapOf(r1 to end.toLong())), all, all)?.second?.droppedDots.orEmpty().map { it.seq }.sorted().joinToString(" ")
+        })
+    }
+
     @Test
     fun `it stops after so many steps and goes on from there`() {
         val log = randomLog(Random(1), nodes = 40, moves = 2_000)

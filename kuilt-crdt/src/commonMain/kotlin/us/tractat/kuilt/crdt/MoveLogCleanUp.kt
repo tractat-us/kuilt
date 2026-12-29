@@ -17,6 +17,9 @@ package us.tractat.kuilt.crdt
  * and why a front may be cut short anywhere. Letting go of everything that is replaced *in the end* has neither
  * property: a move can be skipped for two reasons, and two members that each drop the other's reason make it count (#4829).
  *
+ * **So the rule is part of what members agree on,** like the wire format. Two builds in one room that let go by different
+ * rules can contradict each other. A vector in `MovableTreeCleanUpsTogetherTest` pins it. [run] may stop anywhere.
+ *
  * An op that has to stay remembers what holds it ([hold]), and is looked at again only once one of those is gone.
  */
 internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
