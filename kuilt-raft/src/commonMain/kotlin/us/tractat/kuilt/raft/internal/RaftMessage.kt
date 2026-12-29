@@ -155,7 +155,8 @@ internal sealed interface RaftMessage {
 
     /**
      * Follower's reply to [InstallSnapshot]: [nextOffset] is how many bytes it has stored, resyncing
-     * the leader after a dropped chunk. [echoedRound] echoes the [InstallSnapshot.round] from the
+     * the leader after a dropped chunk. A follower that needs none of the snapshot, since its commit index covers it, sends an
+     * accepting [AppendEntriesResponse] in place of this. [echoedRound] echoes the [InstallSnapshot.round] from the
      * request (BLOCKER 1a fix — same purpose as [AppendEntriesResponse.echoedRound]).
      *
      * The response names no snapshot, so [echoedRound] is also how the leader tells an ack for the

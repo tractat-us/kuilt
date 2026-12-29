@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Safety regressions for the missing staleness guard in `RaftEngine.finalizeInstalledSnapshot`
+ * Safety regressions for the staleness guard, now in `RaftEngine.onInstallSnapshot`
  * (epic #1218, sub-issues #1219 + #1220). A fully-reassembled snapshot was finalized unconditionally,
  * with no check that it advances the receiver's applied frontier — so a snapshot at or below
  * [RaftNode.commitIndex] regressed state instead of being acked and ignored (Raft Fig 13 rule 5).

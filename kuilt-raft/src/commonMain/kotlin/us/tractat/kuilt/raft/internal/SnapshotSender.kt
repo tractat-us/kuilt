@@ -40,8 +40,12 @@ internal class SnapshotSender(
     /**
      * One in-flight transfer to a peer: the stored snapshot's [meta]/[state] bytes, the next byte
      * offset to send, and the heartbeat round its first chunk was stamped with — see [onAck].
+     *
+     * [onItsWay] is the round of the chunk at [nextOffset] while that chunk, or the answer to it, is on its way.
      */
-    private class SnapshotXfer(val meta: SnapshotMeta, val state: ByteArray, var nextOffset: Long, val startRound: Long)
+    private class SnapshotXfer(val meta: SnapshotMeta, val state: ByteArray, var nextOffset: Long, val startRound: Long) {
+        var onItsWay: Long? = null
+    }
 
     private val snapshotXfer = mutableMapOf<NodeId, SnapshotXfer>()
 
@@ -68,6 +72,9 @@ internal class SnapshotSender(
      * same snapshot is never initiated here — the follower drives that via its `ReAdvertise(0)` ack; the
      * one restart this makes is onto a *newer* snapshot, below. Returns null when no
      * snapshot is stored yet (nothing to send), and when [chunkBytes] refuses the transfer outright.
+     *
+     * **A chunk goes once (#4893).** While one is on its way this returns null, until [onAck] says where the follower
+     * is or [lost] says that the chunk did not arrive.
      *
      * **A refusal does not start a transfer, and does not end one already running** — unless a newer
      * snapshot is stored, below. A budget too small
@@ -99,8 +106,8 @@ internal class SnapshotSender(
      * over it, and there the early check passes and the second one refuses, loading on each refusal.
      *
      * **A fresh transfer waits for a round no earlier chunk to [peer] was stamped with.** An
-     * `InstallSnapshotResponse` names no snapshot, only an offset and the round it answers, and
-     * heartbeats resend the outstanding chunk, so duplicate acks are routine. A transfer started in the
+     * `InstallSnapshotResponse` names no snapshot, only an offset and the round it answers, and a chunk
+     * that was taken for lost can be answered twice. A transfer started in the
      * round that stamped its predecessor's last chunk could not tell that chunk's late ack from its
      * own — and an old ack past the end of a smaller snapshot reads as completion, crediting the
      * follower with a `matchIndex` it does not hold. So a fresh start in that round returns null, and
@@ -118,7 +125,8 @@ internal class SnapshotSender(
      */
     suspend fun nextChunk(peer: NodeId, storedIndex: Long, storedConfig: ConfigPayload?, round: Long): Chunk? {
         snapshotXfer[peer]?.let { inFlight ->
-            chunkBytes(peer, inFlight.meta.config)?.let { budget -> return stamp(peer, round, slice(inFlight, budget)) }
+            if (inFlight.onItsWay != null) return null
+            chunkBytes(peer, inFlight.meta.config)?.let { budget -> return stamp(peer, round, inFlight, budget) }
             // Refused mid-transfer. Keep the acked offset only while the snapshot it carries is still
             // the newest: once a newer one is stored, the old one is a stale target, and the newer one
             // may fit where it does not (#2843). Fall through to the fresh path, which decides afresh.
@@ -131,13 +139,39 @@ internal class SnapshotSender(
         val fresh = SnapshotXfer(stored.meta, stored.state, 0L, startRound = round)
         val budget = chunkBytes(peer, fresh.meta.config) ?: return null  // sized on what the chunk carries
         snapshotXfer[peer] = fresh
-        return stamp(peer, round, slice(fresh, budget))
+        return stamp(peer, round, fresh, budget)
     }
 
-    /** Record that [chunk] goes to [peer] stamped with [round], and hand it back. */
-    private fun stamp(peer: NodeId, round: Long, chunk: Chunk): Chunk {
+    /** The next chunk of [xfer], recorded as on its way to [peer] and stamped with [round]. */
+    private fun stamp(peer: NodeId, round: Long, xfer: SnapshotXfer, budget: Int): Chunk {
         lastStampedRound[peer] = round
-        return chunk
+        xfer.onItsWay = round
+        return slice(xfer, budget)
+    }
+
+    /** The end of the snapshot that is going to [peer], or null if none is. */
+    fun goingTo(peer: NodeId): LogPosition? =
+        snapshotXfer[peer]?.meta?.let { LogPosition(term = it.lastIncludedTerm, index = it.lastIncludedIndex) }
+
+    /**
+     * [peer] answered a heartbeat of [echoedRound], and lacks the snapshot. Returns whether that shows that the chunk on its
+     * way, or the answer to it, is lost: then [nextChunk] gives that chunk again.
+     *
+     * Links keep order, so the answer to a chunk comes before the answer to any heartbeat sent after it. One that does not
+     * keep order can make this wrong each time. Then a chunk goes several times, and [onAck] goes on with the first answer.
+     */
+    fun lost(peer: NodeId, echoedRound: Long): Boolean {
+        val xfer = snapshotXfer[peer] ?: return false
+        val sentIn = xfer.onItsWay ?: return false
+        if (echoedRound <= sentIn) return false
+        xfer.onItsWay = null
+        return true
+    }
+
+    /** [peer] has all through [matchIndex]. Ends its transfer if that is all of the snapshot, with the last answer lost. */
+    fun reached(peer: NodeId, matchIndex: Long) {
+        val xfer = snapshotXfer[peer] ?: return
+        if (matchIndex >= xfer.meta.lastIncludedIndex) snapshotXfer.remove(peer)
     }
 
     /** The chunk of [xfer] starting at its acked offset, at most [budget] raw bytes long. */
@@ -199,17 +233,23 @@ internal class SnapshotSender(
      * [AckOutcome.Complete] for bytes the follower never received. Unlike a clamp, this discriminates:
      * an honest follower echoes the round it was sent (#364's BLOCKER 1a). A forged round is outside
      * the crash-fault model, like the forged offset above.
+     *
+     * **So is an ack for an earlier copy of the chunk that is on its way (#4893)**, unless the follower has more than was
+     * known, or all. The later copy has an answer of its own, and to go by both would send a chunk twice. But if the first
+     * copy was only late, its answer has to count: where each chunk is overtaken by a heartbeat, no other comes in time.
      */
     fun onAck(peer: NodeId, nextOffset: Long, echoedRound: Long): AckOutcome {
         val xfer = snapshotXfer[peer] ?: return AckOutcome.NoTransfer
         if (echoedRound < xfer.startRound) return AckOutcome.Stale       // answers an earlier transfer's chunk
-        xfer.nextOffset = nextOffset.coerceIn(0L, xfer.state.size.toLong())
-        return if (xfer.nextOffset >= xfer.state.size) {          // fully received
+        val held = nextOffset.coerceIn(0L, xfer.state.size.toLong())
+        if (held >= xfer.state.size) {          // fully received
             snapshotXfer.remove(peer)
-            AckOutcome.Complete(xfer.meta.lastIncludedIndex)
-        } else {
-            AckOutcome.SendNext
+            return AckOutcome.Complete(xfer.meta.lastIncludedIndex)
         }
+        if (echoedRound < (xfer.onItsWay ?: 0L) && held <= xfer.nextOffset) return AckOutcome.Stale
+        xfer.nextOffset = held
+        xfer.onItsWay = null
+        return AckOutcome.SendNext
     }
 
     /**
@@ -248,7 +288,7 @@ internal class SnapshotSender(
         /** No transfer in flight for this peer — ignore the ack. */
         data object NoTransfer : AckOutcome
 
-        /** The ack answers a chunk of an **earlier** transfer to this peer — ignore it; see [onAck]. */
+        /** The ack answers an **earlier** transfer to this peer, or an earlier copy of the chunk — ignore it; see [onAck]. */
         data object Stale : AckOutcome
 
         /** More chunks remain — send the next one. */

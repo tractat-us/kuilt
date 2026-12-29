@@ -88,18 +88,38 @@ class EntryStreamTest {
         assertEquals(3, stream.nextIndex, "and not behind the 12 that it had before")
     }
 
+    /** They would be about a stream that is over. */
     @Test
-    fun answersToWhatWentBeforeARestartSayNothing() {
+    fun whatWentBeforeARestartSaysNothingOfALoss() {
         startStreaming()
         stream.sent(lastIndex = 14, bytes = 10, round = 6)
         stream.restart(nextIndex = 13, since = 7)
+        assertFalse(stream.accepted(matchIndex = 12, echoedRound = 6), "and the next batch is a probe after it")
         stream.sent(lastIndex = 14, bytes = 10, round = 7)
         assertAll(
             { assertNull(stream.restartAfter(refusal(conflictIndex = 13, round = 6), log)) },
             { assertFalse(stream.accepted(matchIndex = 12, echoedRound = 6)) },
-            { assertFalse(stream.accepted(matchIndex = 14, echoedRound = 6)) },
             { assertEquals(12, stream.prevLogIndex, "the probe is still on its way") },
             { assertFalse(stream.takes(1)) },
+        )
+    }
+
+    /** What was taken for lost was only late. So the peer has the entries, whichever copy it speaks of. */
+    @Test
+    fun anAnswerFromBeforeARestartCountsIfItCoversTheProbe() {
+        startStreaming()
+        stream.sent(lastIndex = 14, bytes = 10, round = 6)
+        stream.sent(lastIndex = 16, bytes = 10, round = 6)
+        stream.restart(nextIndex = 13, since = 7)
+        stream.sent(lastIndex = 14, bytes = 10, round = 7)
+        stream.accepted(matchIndex = 14, echoedRound = 6)
+        val afterTheFirst = stream.nextIndex to stream.prevLogIndex
+        stream.accepted(matchIndex = 16, echoedRound = 6)
+        assertAll(
+            { assertEquals(15L to 14L, afterTheFirst) },
+            { assertEquals(17L to 16L, stream.nextIndex to stream.prevLogIndex) },
+            { assertEquals(0, stream.bytesOnTheirWay) },
+            { assertTrue(stream.takes(60), "it streams again") },
         )
     }
 

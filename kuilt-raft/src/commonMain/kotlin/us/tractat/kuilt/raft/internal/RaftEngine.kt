@@ -1569,8 +1569,14 @@ internal class RaftEngine(
         return entries
     }
 
-    /** Persist term+vote durably, THEN update in-memory — uniform crash-consistent ordering. */
+    /**
+     * Persist term+vote durably, THEN update in-memory — uniform crash-consistent ordering.
+     *
+     * Every new term comes through here, so here ends what the leader of the old one began to send: another leader can have
+     * other bytes for the same snapshot, and nothing in a chunk says so (#4893).
+     */
     private suspend fun persistTermAndVote(term: Long, vote: NodeId?) {
+        if (term != state.currentTerm) snapshotReceiver.reset()
         storage.saveTermAndVotedFor(term, vote)
         state.currentTerm = term
         state.votedFor = vote
@@ -2321,8 +2327,18 @@ internal class RaftEngine(
 
     /** Tells [peer] that its leader is there, with entries if it lacks some that are not on their way. */
     private suspend fun sendHeartbeat(peer: NodeId) {
+        if (!sendEntries(peer)) sendAppendEntries(peer, endOfWhatWasSent(peer), emptyList())
+    }
+
+    /**
+     * What a heartbeat to [peer] names as the entry before it. That is the end of what was sent there, so the answer shows
+     * whether it arrived. For a peer that gets a snapshot it is the end of the snapshot: the peer refuses it until it has all
+     * of that, and [SnapshotSender.lost] reads the refusal.
+     */
+    private fun endOfWhatWasSent(peer: NodeId): LogPosition {
         val stream = streamTo(peer)
-        if (!sendEntries(peer)) sendAppendEntries(peer, stream.prevLogIndex, emptyList())
+        if (!needsSnapshot(stream)) return positionOf(stream.prevLogIndex)
+        return snapshotSender.goingTo(peer) ?: positionOf(state.snapshotIndex)
     }
 
     /**
@@ -2331,12 +2347,12 @@ internal class RaftEngine(
      */
     private suspend fun sendEntries(peer: NodeId): Boolean {
         val stream = streamTo(peer)
-        if (divertedToSnapshot(peer, stream)) return true
+        if (needsSnapshot(stream)) return sendSnapshotChunk(peer)
         var any = false
         while (stream.takes(1)) {
             val batch = boundedBatch(logSliceFrom(state.log, state.snapshotIndex, stream.prevLogIndex + 1L))
             if (batch.entries.isEmpty() || !stream.takes(batch.bytes)) break
-            sendAppendEntries(peer, stream.prevLogIndex, batch.entries)
+            sendAppendEntries(peer, positionOf(stream.prevLogIndex), batch.entries)
             stream.sent(batch.entries.last().index, batch.bytes, readIndexTracker.round)
             any = true
         }
@@ -2358,37 +2374,29 @@ internal class RaftEngine(
         return readIndexTracker.round
     }
 
-    /** Whether [peer] needs a snapshot before any entry. If so, its next chunk is sent. */
-    private suspend fun divertedToSnapshot(peer: NodeId, stream: EntryStream): Boolean {
-        // §7: the prefix the follower still needs has been compacted away — divert to InstallSnapshot.
-        if (stream.prevLogIndex >= state.snapshotIndex) return false
-        debug { "divertedToSnapshot($peer): prevLogIndex=${stream.prevLogIndex} < snapshotIndex=${state.snapshotIndex} → divert to InstallSnapshot" }
-        // #1222: onHeartbeat diverts here every tick for the whole transfer (nextIndex stays
-        // ≤ snapshotIndex until it completes), so [sendSnapshotChunk] must RESUME an in-flight
-        // transfer from the follower's acked offset — never restart it from offset 0. It loads a
-        // fresh snapshot only when there is no transfer in flight; any rewind is follower-driven
-        // via ReAdvertise(0). (A `restart = true` affordance once lived here and caused the
-        // livelock — it is deliberately gone so it cannot be reintroduced.)
-        sendSnapshotChunk(peer)
-        return true
-    }
+    /** §7: whether what the peer of [stream] needs next is compacted away, so that it gets a snapshot before any entry. */
+    private fun needsSnapshot(stream: EntryStream): Boolean = stream.prevLogIndex < state.snapshotIndex
 
-    private suspend fun sendAppendEntries(peer: NodeId, prevIndex: Long, entries: List<LogEntry>) {
-        val prevTerm = if (prevIndex == state.snapshotIndex) {
+    private fun positionOf(index: Long): LogPosition {
+        val term = if (index == state.snapshotIndex) {
             state.snapshotTerm
         } else {
-            state.entryAt(prevIndex)?.term
-                ?: error("prevTerm for in-window index $prevIndex missing (snapshotIndex=${state.snapshotIndex}, lastLogIndex=${state.lastLogIndex})")
+            state.entryAt(index)?.term
+                ?: error("prevTerm for in-window index $index missing (snapshotIndex=${state.snapshotIndex}, lastLogIndex=${state.lastLogIndex})")
         }
-        debug { "sendAppendEntries($peer): prevIndex=$prevIndex prevTerm=$prevTerm entries=${entries.size} commit=${state.currentCommitIndex}" }
+        return LogPosition(term = term, index = index)
+    }
+
+    private suspend fun sendAppendEntries(peer: NodeId, prev: LogPosition, entries: List<LogEntry>) {
+        debug { "sendAppendEntries($peer): prevIndex=${prev.index} prevTerm=${prev.term} entries=${entries.size} commit=${state.currentCommitIndex}" }
         emitTrace(
             RaftTraceEvent.AppendEntries(
                 clock = nextClock(),
                 from = transport.selfId,
                 to = peer,
                 term = state.currentTerm,
-                prevLogIndex = prevIndex,
-                prevLogTerm = prevTerm,
+                prevLogIndex = prev.index,
+                prevLogTerm = prev.term,
                 entryCount = entries.size,
                 leaderCommit = state.currentCommitIndex,
             )
@@ -2397,8 +2405,8 @@ internal class RaftEngine(
             peer,
             RaftMessage.AppendEntries(
                 term = state.currentTerm,
-                prevLogIndex = prevIndex,
-                prevLogTerm = prevTerm,
+                prevLogIndex = prev.index,
+                prevLogTerm = prev.term,
                 entries = entries,
                 leaderCommit = state.currentCommitIndex,
                 round = readIndexTracker.round,
@@ -2664,15 +2672,15 @@ internal class RaftEngine(
             "transfer to $peer already in flight on the older snapshot (#2720, #2843)."
 
     /**
-     * Sends the next snapshot chunk to [peer], resuming its in-flight transfer from the peer's acked
-     * offset (loading the stored snapshot fresh from offset 0 only when no transfer is in flight). A
-     * rewind of the same snapshot is never initiated here — the follower drives that via its
+     * Sends the next snapshot chunk to [peer], unless one is on its way there (#4893), and returns whether it
+     * did. It resumes the in-flight transfer from the peer's acked offset, and loads the stored snapshot
+     * fresh, from offset 0, only when no transfer is in flight. A rewind of the same snapshot is never initiated here — the follower drives that via its
      * `ReAdvertise(0)` ack; a refused transfer pinned below the stored snapshot restarts on it (#2843).
      * The load/slice/advance arithmetic lives in [snapshotSender]; the engine keeps the trace/send
      * side-effects.
      */
-    private suspend fun sendSnapshotChunk(peer: NodeId) {
-        // null = nothing to send yet, or chunkBytes refused this transfer outright (#2720) — in which
+    private suspend fun sendSnapshotChunk(peer: NodeId): Boolean {
+        // null = a chunk is on its way, nothing to send yet, or chunkBytes refused this transfer outright (#2720) — in which
         // case it has already emitted RaftMetric.SnapshotChunkEnvelopeOverBudget naming why.
         // `state.snapshotIndex` / `state.snapshotConfig` track the stored snapshot (set beside every
         // `saveSnapshot`, and at restore), so a refusal can be decided before the stored snapshot is
@@ -2685,7 +2693,7 @@ internal class RaftEngine(
             storedIndex = state.snapshotIndex,
             storedConfig = state.snapshotConfig,
             round = round,
-        ) ?: return
+        ) ?: return false
         val start = chunk.offset.toInt()
         val end = start + chunk.data.size
         debug { "sendSnapshotChunk($peer): through=${chunk.meta.lastIncludedIndex} offset=$start..$end/${chunk.totalBytes} done=${chunk.done}" }
@@ -2707,6 +2715,7 @@ internal class RaftEngine(
                 round = round,
             )
         )
+        return true
     }
 
     /** Leader: advance or finish a snapshot transfer in response to a follower's ack. */
@@ -2720,7 +2729,7 @@ internal class RaftEngine(
         when (val outcome = snapshotSender.onAck(from, m.nextOffset, m.echoedRound)) {
             SnapshotSender.AckOutcome.NoTransfer -> return
             SnapshotSender.AckOutcome.Stale -> {
-                debug { "onInstallSnapshotResponse($from): STALE ack offset=${m.nextOffset} round=${m.echoedRound} answers an earlier transfer — ignored" }
+                debug { "onInstallSnapshotResponse($from): STALE ack offset=${m.nextOffset} round=${m.echoedRound} answers an earlier chunk — ignored" }
             }
             is SnapshotSender.AckOutcome.Complete -> {            // fully received
                 state.matchIndex[from] = maxOf(state.matchIndex[from] ?: 0L, outcome.lastIncludedIndex)
@@ -2854,11 +2863,11 @@ internal class RaftEngine(
      * [finalizeInstalledSnapshot] and [onCompact] raise commit to the snapshot boundary, restore
      * seeds it the same way — so there is no third case.
      *
-     * **Gated on the snapshot advancing our frontier**, mirroring [finalizeInstalledSnapshot]'s
+     * **Gated on the snapshot advancing our frontier**, mirroring [onInstallSnapshot]'s
      * `lastIncludedIndex <= currentCommitIndex` guard. The soundness argument holds only above `C`:
      * an honest *behind-commit* snapshot (a delayed duplicate, §7's retransmission case) has its
      * boundary at an index at or below `C`, where the sender's term is legitimately *lower* than
-     * `C`'s. Those frames are inert — [finalizeInstalledSnapshot] acks and ignores them (#1219/#1220)
+     * `C`'s. Those frames are inert — [answerThatWeHaveIt] acks and ignores them (#1219/#1220)
      * — and must keep being acked rather than dropped, so they are exempted here rather than
      * laundered through a bound that does not apply to them.
      *
@@ -2928,6 +2937,10 @@ internal class RaftEngine(
         armLeaderLease()
 
         val meta = SnapshotMeta(m.lastIncludedIndex, m.lastIncludedTerm, m.config)
+        if (m.lastIncludedIndex <= state.currentCommitIndex) {
+            answerThatWeHaveIt(from, m, meta)
+            return
+        }
         when (val outcome = snapshotReceiver.onChunk(meta, m.offset, m.data, m.done)) {
             is SnapshotReceiver.ChunkOutcome.ReAdvertise -> {
                 debug { "onInstallSnapshot($from): out-of-order offset=${m.offset} (have=${outcome.haveOffset}) → re-advertise, await resend" }
@@ -3019,34 +3032,27 @@ internal class RaftEngine(
             "the bound containing a peer that would otherwise grow this buffer without limit, and needs no " +
             "action (#1881, #1926)."
 
-    /** Persist + apply a fully-reassembled snapshot, reset the log around it, and emit the install. */
+    /**
+     * A snapshot at or below our commit index is one we have, and to install it could only take state back: wipe the committed
+     * suffix behind it (#1219), or set the state machine back (#1220). A delayed repeat of a chunk brings one (§7).
+     *
+     * So no chunk of it is collected, and the answer is the one to a heartbeat that matched. By Leader Completeness the
+     * leader's log agrees with ours up to our commit index. An answer in bytes would have to say zero after an install, and
+     * a leader that sends chunks without waiting would then send them all again (#4893).
+     */
+    private fun answerThatWeHaveIt(from: NodeId, m: RaftMessage.InstallSnapshot, meta: SnapshotMeta) {
+        debug { "onInstallSnapshot($from): through=${m.lastIncludedIndex} is covered by commit=${state.currentCommitIndex} — not collected" }
+        snapshotReceiver.forget(meta)
+        send(from, RaftMessage.AppendEntriesResponse(state.currentTerm, true, m.lastIncludedIndex, echoedRound = m.round))
+    }
+
+    /** Persist + apply a fully-reassembled snapshot above our commit index, reset the log around it, and emit the install. */
     private suspend fun finalizeInstalledSnapshot(
         from: NodeId,
         m: RaftMessage.InstallSnapshot,
         meta: SnapshotMeta,
         bytes: ByteArray,
     ) {
-        // A snapshot at or below our applied frontier can only regress state — ack and ignore it.
-        // This is the etcd-style `<= committed` restore guard: Raft Fig 13 rule 6 (when our existing
-        // entry already covers the snapshot's last index/term, retain the suffix and *reply* — do NOT
-        // fall through to the rule-8 state-machine reset), plus §7's tolerance of retransmitted /
-        // out-of-order InstallSnapshot chunks (the paper's figure doesn't spell the `<= committed` case
-        // out explicitly). Without it a stale/duplicate snapshot below `snapshotIndex` hits the
-        // discard-whole branch (entryAt is null) and wipes the committed suffix (#1219); this also keeps
-        // the `Committed.Install` emit below reachable only when the snapshot genuinely advances the
-        // frontier, so a behind-commit retain-suffix snapshot never resets the state machine backward
-        // (#1220). `currentCommitIndex` is the strictly stronger bound — it covers both `<= snapshotIndex`
-        // and `<= commitIndex`, since `snapshotIndex <= currentCommitIndex` always holds. The ack is a
-        // safe no-op at the leader: `SnapshotSender.onAck` returns `NoTransfer` when there is no live
-        // transfer for this peer (the common case for a delayed duplicate), and it is byte-identical to
-        // the ack the normal finalize path sends below. `reset()` releases the fully-reassembled buffer
-        // (this path is reached only on `ChunkOutcome.Complete`, so `SnapshotReceiver` is holding the
-        // entire snapshot) — honoring the reset-on-every-Complete contract and avoiding a retained-bytes leak.
-        if (m.lastIncludedIndex <= state.currentCommitIndex) {
-            snapshotReceiver.reset()
-            send(from, RaftMessage.InstallSnapshotResponse(state.currentTerm, bytes.size.toLong(), echoedRound = m.round))
-            return
-        }
         // `meta` is the SnapshotReceiver.Complete outcome's meta — identical to the per-chunk meta the
         // receiver reassembled under (SnapshotMeta(m.lastIncludedIndex, m.lastIncludedTerm, m.config)),
         // so we reuse it here instead of rebuilding it from `m`.
@@ -3460,6 +3466,7 @@ internal class RaftEngine(
             val matched = m.matchIndex.coerceIn(0L, state.lastLogIndex)
             state.matchIndex[from] = maxOf(state.matchIndex[from] ?: 0L, matched)
             val lost = streamTo(from).accepted(matched, m.echoedRound)
+            snapshotSender.reached(from, matched)
             tryAdvanceLeaderCommit()
             // The commit can finish a membership change that removed [from], and [prunePeerState] then
             // drops its matchIndex. A removed peer counts as not caught up (#4662).
@@ -3468,6 +3475,9 @@ internal class RaftEngine(
             if (transfer.isTargetCaughtUp(from, state.matchIndex[from] ?: 0L, state.lastLogIndex)) sendTimeoutNow(from)
             // The commit may have ended this leadership, or this peer's membership.
             if (_role.value is RaftRole.Leader && isReplicationTarget(from)) sendWhatIsNext(from, lost)
+        } else if (needsSnapshot(streamTo(from))) {
+            // Where the peer's log ends says nothing new. It lacks the snapshot, and perhaps the chunk on its way too.
+            if (snapshotSender.lost(from, m.echoedRound)) sendSnapshotChunk(from)
         } else {
             // §5.3 fast backup: jump nextIndex to reduce O(n) recovery to O(#terms)
             val nextIndex = streamTo(from).restartAfter(m, state.log)
@@ -3482,7 +3492,7 @@ internal class RaftEngine(
         when {
             lost -> restartStream(peer, stream.nextIndex)
             // A peer whose next entry is compacted away waits for the heartbeat: a snapshot's own answers bring its chunks.
-            stream.prevLogIndex >= state.snapshotIndex -> sendEntries(peer)
+            !needsSnapshot(stream) -> sendEntries(peer)
         }
     }
 
