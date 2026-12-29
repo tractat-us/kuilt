@@ -21,8 +21,8 @@ import us.tractat.kuilt.webrtc.internal.SdpType
  * Wire up via [PairedFacadeFactory] which returns two factories whose
  * created facades are connected to each other.
  *
- * It behaves as a browser does where a link can tell: a send never waits, a send on a closed channel throws, and a
- * close at either end closes both.
+ * It behaves as a browser does where a link can tell: a send never waits, a send on a closed channel or of a message
+ * over `maxMessageBytes` throws, and a close at either end closes both.
  */
 internal class PairedFacadeFactory private constructor(
     private val side: Side,
@@ -171,6 +171,7 @@ private class FakeFacade(
 
     override suspend fun sendBytes(bytes: ByteArray) {
         check(wire.open) { "the fake data channel is not open" }
+        require(maxMessageBytes == null || bytes.size <= maxMessageBytes) { "${bytes.size} bytes in one message, of $maxMessageBytes at most" }
         outbound.arrived(bytes)
     }
 

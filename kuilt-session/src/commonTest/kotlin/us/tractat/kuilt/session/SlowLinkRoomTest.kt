@@ -113,8 +113,14 @@ class SlowLinkRoomTest {
     }
 
     @Test
-    fun aJoinerGetsALargeFirstStateOverASlowLink() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val (h, j) = links(slowLink(40 * KIB))
+    fun aJoinerGetsALargeFirstStateOverASlowLink() = aLargeFirstStateArrives(messageBytes = null)
+
+    /** As between two browsers, whose messages are far smaller than the state (#3144). */
+    @Test
+    fun soItDoesInSmallMessages() = aLargeFirstStateArrives(messageBytes = 16 * KIB)
+
+    private fun aLargeFirstStateArrives(messageBytes: Int?) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val (h, j) = links(slowLink(40 * KIB, messageBytes))
         val host = room(h, SessionRole.Host)
         val joiner = room(j, SessionRole.Joiner)
         val losses = losses(host, joiner)
@@ -261,10 +267,10 @@ class SlowLinkRoomTest {
 
     private fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
 
-    /** The two ends of one link that carries [bytesPerSecond] each way. */
-    private suspend fun TestScope.slowLink(bytesPerSecond: Int): Pair<Connection, Connection> {
-        val (left, nearLeft) = steppedConnectionPair(KIB * KIB)
-        val (nearRight, right) = steppedConnectionPair(KIB * KIB)
+    /** The two ends of one link that carries [bytesPerSecond] each way, in messages of [messageBytes] at most. */
+    private suspend fun TestScope.slowLink(bytesPerSecond: Int, messageBytes: Int? = null): Pair<Connection, Connection> {
+        val (left, nearLeft) = steppedConnectionPair(KIB * KIB, maxFrameBytes = messageBytes)
+        val (nearRight, right) = steppedConnectionPair(KIB * KIB, maxFrameBytes = messageBytes)
         fun carry(from: Connection, to: Connection) = backgroundScope.launch {
             from.incoming.collect {
                 delay(1.seconds * (it.size.toDouble() / bytesPerSecond))

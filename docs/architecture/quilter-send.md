@@ -53,7 +53,7 @@ added to it since. A digest does the same.
 - **`drainAndClose`** waits for held writes. A plain `close` drops them, as it drops a send still waiting.
 - **`Seam.maxPayloadBytes`.** A write over it is refused with `WriteTooLarge`, and nothing changes. The limit can still fall
   between a write and its send. Then the broadcast is dropped in silence, and `Quilter` logs a warning. A held delta stops growing at the
-  limit, and another is begun. If the state itself is over the limit, the number of held deltas has no bound.
+  limit, and another is begun. It stops at 256 KiB in any case, since everything behind a frame waits for the whole of it. If the state itself is over the limit, the number of held deltas has no bound.
 - **Acks and `Delivered`** have their own limit: one of each waits, and it is the newest. There is an ack for each peer
   and author, and one `Delivered` for everybody. The next `Delivered` waits until `Seam.flush` says that the last one has gone, for
   one anti-entropy interval at most. So a peer that never reads costs the others all but one `Delivered` for each interval.
