@@ -19,8 +19,11 @@ import kotlin.time.Duration.Companion.seconds
  * Waits for an answer over a link that may be slow. The time runs out only while nothing moves (#3620).
  *
  * On a slow link the answer, or the question, can stand behind a large frame for longer than any fixed time. So the [timeout] starts
- * again whenever more bytes have come from one of [peers], and it stands still while what this end has queued still waits on
+ * again whenever bytes come from [peers] fast enough, and it stands still while what this end has queued still waits on
  * this device. A seam that can't tell what arrives gets the plain [timeout].
+ *
+ * **Fast enough is 3 KiB/s on average since the last look,** a few seconds before. A large frame comes faster over any link that is
+ * kept. What other channels say now and then does not, so a joiner still gives up after the plain [timeout] when the host's app has hung.
  *
  * Two limits hold whatever arrives. All that comes counts only up to 32 MiB, for the whole wait and all peers together, and the wait
  * ends after [longest].
@@ -72,7 +75,7 @@ public class PatientWait(
             val step = minOf(look, silence, ahead)
             if (withTimeoutOrNull(step) { answered.join() } != null) return false
             ahead -= step
-            val grew = bytes.grew()
+            val grew = bytes.grew() && bytes.latest >= step.inWholeMilliseconds * LEAST_BYTES_PER_SECOND / 1000
             val ownQueueWaits = flushing?.isActive == true && bytes.canTell
             when {
                 grew -> silence = timeout
@@ -88,6 +91,10 @@ public class PatientWait(
         private val arrived = HashMap<PeerId, Long>()
         private var sum = 0L
 
+        /** How much the last look found. */
+        var latest = 0L
+            private set
+
         /** Whether the seam could tell what arrives from any of the peers at the last look. */
         var canTell = false
             private set
@@ -95,9 +102,9 @@ public class PatientWait(
         fun grew(): Boolean {
             val counts = peers().mapNotNull { peer -> arrivedFrom(peer)?.let { peer to it } }
             canTell = counts.isNotEmpty()
-            val before = sum
-            for ((peer, now) in counts) sum += moreThan(arrived.put(peer, now) ?: 0, now)
-            return sum > before && sum <= MOST_BYTES_WITHOUT_A_FRAME
+            latest = counts.sumOf { (peer, now) -> moreThan(arrived.put(peer, now) ?: 0, now) }
+            sum += latest
+            return latest > 0 && sum <= MOST_BYTES_WITHOUT_A_FRAME
         }
     }
 }

@@ -122,8 +122,9 @@ goes by the delivery, which it can see.
 ### An admission on a slow link
 
 **A large frame on a shared link costs no joiner its admission (#3620).** A `Hello`, its `Challenge` and the proof can each stand behind
-one that another channel sent. So the 30 s of `admitTimeout` start again whenever more bytes come from the other side, and they stand
-still while this end's own queue still waits. The joiner waits like that for its `Welcome`, and the host for the proof. Both use
+one that another channel sent. So the 30 s of `admitTimeout` start again while bytes come from the other side at 3 KiB/s or more, and they
+stand still while this end's own queue still waits. Less than that, such as the heartbeats of another room, says nothing about the
+answer, so a joiner gives up after 30 s when the host's app has hung. The joiner waits like that for its `Welcome`, and the host for the proof. Both use
 `PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't tell what arrives it is the plain 30 s.
 
 **It ends after 5 minutes, whatever arrives,** or after `admitTimeout` if that is longer. Whoever is not admitted yet is a stranger, and

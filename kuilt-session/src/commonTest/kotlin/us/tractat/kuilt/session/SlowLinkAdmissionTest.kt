@@ -92,6 +92,20 @@ class SlowLinkAdmissionTest {
         assertEquals(1, room.roster.value.size, "the joiner is in")
     }
 
+    /** The heartbeats of another room, say. They come from the same device, and they are no answer. */
+    @Test
+    fun aJoinerGivesUpAfter30SecondsWhenTheHostsAppHangsAndAnotherChannelGoesOn() = slowTable(hostAnswers = false) {
+        test.backgroundScope.launch {
+            while (true) {
+                blobOfHost.broadcast(ByteArray(KIB))
+                delay(1.seconds)
+            }
+        }
+        joinerRoom()
+        delay(400.seconds)
+        assertEquals(listOf("30s AdmissionFailed at Joiner"), against())
+    }
+
     /** 16 MB at 40 KiB/s take 400 s. */
     @Test
     fun aJoinerGivesUpAfterFiveMinutesWhateverArrives() = slowTable(kibPerSecond = 40) {
@@ -133,8 +147,8 @@ class SlowLinkAdmissionTest {
         assertEquals(1, host.retainedChallenges, "after 5 minutes only the newest is left")
     }
 
-    private fun slowTable(kibPerSecond: Int = KIB_PER_SECOND, body: suspend Table.() -> Unit) =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { Table(this, kibPerSecond).also { it.open() }.body() }
+    private fun slowTable(kibPerSecond: Int = KIB_PER_SECOND, hostAnswers: Boolean = true, body: suspend Table.() -> Unit) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { Table(this, kibPerSecond).also { it.open(hostAnswers) }.body() }
 
     /** A hub with a room and a second channel, and one joiner that dials it over a slow link. */
     private class Table(val test: TestScope, private val kibPerSecond: Int) {
@@ -161,8 +175,9 @@ class SlowLinkAdmissionTest {
             }
         }
 
-        suspend fun open() {
-            host = room(hub.host(Pattern("table")), SessionRole.Host, SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT)
+        suspend fun open(hostAnswers: Boolean) {
+            val table = hub.host(Pattern("table"))
+            if (hostAnswers) host = room(table, SessionRole.Host, SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) else scope.launch { table.incoming.collect { } }
             blobOfHost = hub.host(Pattern("blob"))
             blobOfJoiner = client.host(Pattern("blob"))
             for (blob in listOf(blobOfHost, blobOfJoiner)) scope.launch { blob.incoming.collect { } }
@@ -172,7 +187,7 @@ class SlowLinkAdmissionTest {
         suspend fun joinerRoom(admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) =
             room(client.host(Pattern("table")), SessionRole.Joiner, admitTimeout)
 
-        /** Says Hello, and then sends a little for ever and answers nothing. */
+        /** Says Hello, and then sends 4 KiB/s for ever and answers nothing. Less would not count. */
         suspend fun stranger(id: String) {
             val table = NamedMux(dial(LinkMemory(PeerId(id))), scope).channel("table")
             scope.launch { table.incoming.collect { } }
@@ -182,7 +197,7 @@ class SlowLinkAdmissionTest {
             scope.launch {
                 while (true) {
                     delay(4.seconds)
-                    table.broadcast(ByteArray(KIB))
+                    table.broadcast(ByteArray(16 * KIB))
                 }
             }
         }
