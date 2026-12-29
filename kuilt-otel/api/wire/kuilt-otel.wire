@@ -32,7 +32,8 @@ growing us.tractat.kuilt.otel.LogSegmentIndex = fields
   lamportHighWater: Long (optional)
   seqHighWater: Long (optional)
 
-fixed us.tractat.kuilt.otel.MetricCatalog = fields
+// Only the metric tap of :kuilt-otel-tap sends it, and that module is outside the floor.
+outside us.tractat.kuilt.otel.MetricCatalog = fields
   sums: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.GCounter> (optional)
   doubleSums: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.GCounterDouble> (optional)
   gauges: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.LWWRegister{timestamp: Long, origin: us.tractat.kuilt.crdt.ReplicaId, value: Double?}> (optional)
