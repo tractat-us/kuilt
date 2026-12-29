@@ -1675,9 +1675,8 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Says so when the frame of write [seq] is over what the seam promises to carry. The limit has fallen since the write was
-     * accepted ([encodeToFit]). [Seam.broadcast] drops such a frame
-     * without a word. No [QuiltMessage.Resend] brings it back, and a whole state holds it, so that is too large as well. Every
-     * later write of this replica then waits behind it, at every peer (#3144).
+     * accepted ([encodeToFit]). [Seam.broadcast] drops such a frame without a word. No [QuiltMessage.Resend] brings it back, and a
+     * whole state holds it, so that is too large as well. Every later write of this replica then waits behind it, at every peer (#3144).
      */
     private fun warnIfTooLarge(seq: Long, bytes: Int) {
         val limit = payloadLimit.value?.bytes ?: return
@@ -1700,7 +1699,7 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Reads [payloadLimit]. A burst can be held before the first read, and is then kept write by write
-     * ([fitTogether]), so the first read joins it. A [hold] that saw no limit had [lock], so this waits
+     * ([fitTogether]), so the first read joins it. A [keep] that saw no limit had [lock], so this waits
      * for it and finds its write.
      */
     private fun notePayloadLimit() = notePayloadLimit(seam.maxPayloadBytes)

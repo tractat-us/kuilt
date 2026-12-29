@@ -50,8 +50,8 @@ import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
-import us.tractat.kuilt.quilter.WriteTooLarge
 import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.WriteTooLarge
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.RaftNode
