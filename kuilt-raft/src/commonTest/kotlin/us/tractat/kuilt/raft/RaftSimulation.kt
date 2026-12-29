@@ -252,9 +252,10 @@ class RaftSimulation(
         term: Long,
         success: Boolean = false,
         matchIndex: Long = 0L,
+        echoedRound: Long = 0L,
     ) {
         val bytes = raftCbor.encodeToByteArray<RaftMessage>(
-            RaftMessage.AppendEntriesResponse(term, success, matchIndex)
+            RaftMessage.AppendEntriesResponse(term, success, matchIndex, echoedRound = echoedRound)
         )
         network.deliver(from = from, to = to, bytes = bytes)
     }

@@ -83,7 +83,7 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
     // ── Leader-side replication indices ───────────────────────────────────────
 
     /**
-     * Raft §5.3 `nextIndex` / `matchIndex`: volatile leader state, keyed only by the current
+     * Raft §5.3 `nextIndex`, in [streams], and `matchIndex`: volatile leader state, keyed only by the current
      * replication targets (#3124). [resetPeerIndices] rebuilds both at election and
      * [retainPeerIndices] prunes them on every membership change. A peer that is absent reads as
      * `nextIndex = 1` and `matchIndex = 0`. Both are safe starting values: `matchIndex = 0` never
@@ -94,11 +94,8 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
      * past the leader's own log (a `nextIndex` with no `prevLogTerm` to send) or credit a peer with
      * entries it never held (a `matchIndex` counted toward a joint quorum).
      */
-    val nextIndex: MutableMap<NodeId, Long> = mutableMapOf()
+    val streams: MutableMap<NodeId, EntryStream> = mutableMapOf()
     val matchIndex: MutableMap<NodeId, Long> = mutableMapOf()
-
-    /** The batch that is on its way to each peer, as far as the leader knows. See [BatchOnItsWay]. Kept as the two above are. */
-    val onItsWay: MutableMap<NodeId, BatchOnItsWay> = mutableMapOf()
 
     /**
      * Start a leadership: forget every peer, then track [targets] from [firstIndex] with
@@ -107,20 +104,18 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
      * was outside the config at election time holding a value from an earlier term (#3124).
      */
     fun resetPeerIndices(targets: Set<NodeId>, firstIndex: Long) {
-        nextIndex.clear()
+        streams.clear()
         matchIndex.clear()
-        onItsWay.clear()
         targets.forEach { p ->
-            nextIndex[p] = firstIndex
+            streams[p] = EntryStream(firstIndex, since = 0L)
             matchIndex[p] = 0L
         }
     }
 
     /** Drop every peer outside [targets]: the union of both sides during a Joint (#3124). */
     fun retainPeerIndices(targets: Set<NodeId>) {
-        nextIndex.keys.retainAll(targets)
+        streams.keys.retainAll(targets)
         matchIndex.keys.retainAll(targets)
-        onItsWay.keys.retainAll(targets)
     }
 
     // ── Derived log helpers (pure functions of the moved fields) ──────────────
@@ -140,18 +135,4 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
         index < snapshotIndex  -> null
         else                   -> entryAt(index)?.term
     }
-}
-
-/**
- * Entries the leader has sent to a peer and has no answer for (#4833). While they are on their way a heartbeat carries no
- * entries, so a slow link is not given the same ones again.
- *
- * @property lastIndex the last entry of the batch.
- * @property round the heartbeat round in which the engine sent it. An answer to a later round that does not reach
- *   [lastIndex] says that the batch is lost: links keep order, so the batch would have come first. Where a link does not
- *   keep order this can be wrong, and then the peer gets a batch twice, which changes nothing in its log.
- */
-internal data class BatchOnItsWay(val lastIndex: Long, val round: Long) {
-    /** Whether an answer that names [matchIndex] and echoes [echoedRound] ends the wait, since the batch arrived or is lost. */
-    fun isOverWith(matchIndex: Long, echoedRound: Long): Boolean = matchIndex >= lastIndex || echoedRound > round
 }

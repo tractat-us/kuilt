@@ -2,6 +2,7 @@ package us.tractat.kuilt.raft
 
 import kotlinx.coroutines.CompletableDeferred
 import us.tractat.kuilt.raft.internal.MembershipState
+import us.tractat.kuilt.raft.internal.EntryStream
 import us.tractat.kuilt.raft.internal.RaftState
 import us.tractat.kuilt.raft.internal.ReadIndexTracker
 import us.tractat.kuilt.raft.internal.SnapshotSender
@@ -30,7 +31,7 @@ internal class PeerStatePruneTest {
     private val new = ClusterConfig(voters = setOf(self, kept))
 
     private fun stateTracking(peers: List<NodeId> = listOf(kept, removed)): RaftState = RaftState(old).apply {
-        peers.forEach { nextIndex[it] = 7L; matchIndex[it] = 6L }
+        peers.forEach { streams[it] = EntryStream(7L, since = 0L); matchIndex[it] = 6L }
     }
 
     @Test
@@ -38,9 +39,9 @@ internal class PeerStatePruneTest {
         val state = stateTracking()
         state.retainPeerIndices(MembershipState.Simple(new).replicationTargets(self))
         assertAll(
-            { assertEquals(setOf(kept), state.nextIndex.keys) },
+            { assertEquals(setOf(kept), state.streams.keys) },
             { assertEquals(setOf(kept), state.matchIndex.keys) },
-            { assertEquals(7L, state.nextIndex[kept]) },
+            { assertEquals(7L, state.streams[kept]?.nextIndex) },
             { assertEquals(6L, state.matchIndex[kept]) },
         )
     }
@@ -50,7 +51,7 @@ internal class PeerStatePruneTest {
         val state = stateTracking()
         state.retainPeerIndices(MembershipState.Joint(old, new).replicationTargets(self))
         assertAll(
-            { assertEquals(setOf(kept, removed), state.nextIndex.keys) },
+            { assertEquals(setOf(kept, removed), state.streams.keys) },
             { assertEquals(setOf(kept, removed), state.matchIndex.keys) },
         )
     }
@@ -60,7 +61,7 @@ internal class PeerStatePruneTest {
         val state = stateTracking()
         state.resetPeerIndices(MembershipState.Simple(new).replicationTargets(self), firstIndex = 3L)
         assertAll(
-            { assertEquals(mapOf(kept to 3L), state.nextIndex.toMap()) },
+            { assertEquals(mapOf(kept to 3L), state.streams.mapValues { it.value.nextIndex }) },
             { assertEquals(mapOf(kept to 0L), state.matchIndex.toMap()) },
         )
     }

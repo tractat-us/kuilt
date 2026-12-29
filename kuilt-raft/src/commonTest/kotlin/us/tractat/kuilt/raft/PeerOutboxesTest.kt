@@ -93,6 +93,37 @@ class PeerOutboxesTest {
         assertEquals(listOf(2L, 3L), last.entries.map { it.index })
     }
 
+    /** Each begins behind the one before it, and the heartbeat behind both. */
+    @Test
+    fun everyBatchWaitsAndAHeartbeatStaysBehindTheBatchesItCameAfter() = raftRunTest {
+        val rig = Rig(this)
+        val go = rig.stop(ALICE)
+        val sent = listOf(heartbeat(1), batch(1, round = 1), heartbeat(2), batch(2, round = 2), heartbeat(3), heartbeat(4))
+        sent.forEach { rig.outboxes.send(ALICE, it) }
+        go.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0L to 1L, 1L to 1L, 1L to 2L, 0L to 4L), rig.sentTo(ALICE).map { it as RaftMessage.AppendEntries; it.entries.size.toLong() to it.round })
+    }
+
+    @Test
+    fun whatIsTakenBackForOnePeerStaysForTheOther() = raftRunTest {
+        val rig = Rig(this)
+        val go = listOf(ALICE, BOB).map { rig.stop(it) }
+        listOf(ALICE, BOB).forEach { peer ->
+            listOf(heartbeat(1), batch(1, round = 1), vote, heartbeat(2)).forEach { rig.outboxes.send(peer, it) }
+        }
+        rig.outboxes.withdrawAppendEntries(ALICE)
+        go.forEach { it.complete(Unit) }
+        runCurrent()
+        assertAll(
+            { assertEquals(listOf(heartbeat(1), vote), rig.sentTo(ALICE)) },
+            { assertEquals(4, rig.sentTo(BOB).size) },
+        )
+    }
+
+    private fun batch(index: Long, round: Long) =
+        heartbeat(round).copy(entries = listOf(LogEntry(index, 1L, byteArrayOf(index.toByte()))))
+
     @Test
     fun whatTheTransportThrowsIsReported() = raftRunTest {
         val broken = IllegalStateException("broken")

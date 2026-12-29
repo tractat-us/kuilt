@@ -48,26 +48,29 @@ class SlowLinkCatchUpTest {
         sim.checkInvariants()
     }
 
-    /** The slowest pace a link promises with both ends sending (`link-stall.md`): 64 KiB in each 10 s. */
+    /**
+     * The slowest pace a link promises with both ends sending (`link-stall.md`) is 64 KiB in each 10 s. Then what is on its
+     * way takes as long as that to arrive, but each end hears the other all the while.
+     */
     @Test
-    fun atTheSlowestPaceALinkPromisesTheVoterHearsItsLeaderInTime() = raftRunTest {
+    fun atTheSlowestPaceALinkPromisesBothEndsKeepHearingEachOther() = raftRunTest {
         val sim = slowGroup(config = patient())
         sim.slowLinkTo(v2)
         fill(sim, entries = 256, bytes = KIB, on = listOf(v1))
         val leaders = leadersOf(sim)
-        val heard = mutableListOf<Long>()
-        sim.network.arrived = { if (it.to == v2) heard += testScheduler.currentTime }
+        val heard = mapOf(v1 to mutableListOf<Long>(), v2 to mutableListOf())
+        sim.network.arrived = { heard.getValue(it.to) += testScheduler.currentTime }
 
         sim.awaitCommit(257, within = 120.seconds)
 
-        val silence = heard.zipWithNext { a, b -> (b - a).milliseconds }.max()
+        val silence = heard.mapValues { (_, times) -> times.zipWithNext { a, b -> (b - a).milliseconds }.max() }
         assertAll(
             { assertEquals(listOf(v1), leaders, "one leader, which stays") },
-            { assertTrue(silence < patient().electionTimeoutMin, "the voter heard nothing for $silence") },
+            { assertTrue(silence.values.max() < patient().electionTimeoutMin, "longest silence at each end: $silence") },
         )
     }
 
-    /** Ten heartbeats and more pass while a batch is on its way. None of them may put the same entries on the link again. */
+    /** Heartbeats pass while entries are on their way. None of them may put the same entries on the link again. */
     @Test
     fun eachEntryGoesOverTheLinkOnce() = raftRunTest {
         val sim = slowGroup(config = patient(heartbeat = 0.2.seconds))
@@ -158,6 +161,8 @@ class SlowLinkCatchUpTest {
 
         val batches = sim.network.sent.filter { it.to == v2 }.map { s -> s.entries().map { it.index } }
         assertTrue(listOf(3L) in batches, "batches: $batches")
+        val atOnce = sim.network.sent.filter { it.to == v2 }.sumOf { s -> s.entries().sumOf { it.command.size } }
+        assertEquals(104 * KIB, atOnce, "and once")
         assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
     }
 
@@ -176,6 +181,117 @@ class SlowLinkCatchUpTest {
             { assertEquals(2, lost, "rig: the batch was lost twice") },
             { assertEquals(listOf(v1), leaders, "one leader, which stays") },
         )
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+    }
+
+    /** Fifteen batches behind the lost one are refused. The leader begins again once, and only what was on its way goes twice. */
+    @Test
+    fun oneLossInAFullWindowIsOneRestart() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        sim.network.setLinkPace(v1, v2, 256 * KIB)
+        sim.network.setLinkPace(v2, v1, 256 * KIB)
+        fill(sim, entries = 256, bytes = KIB, on = listOf(v1))
+        var lost = 0
+        sim.network.loses = { s -> (lost == 0 && s.to == v2 && s.entries().firstOrNull()?.index == 91L).also { if (it) lost++ } }
+        sim.network.recording = true
+
+        sim.awaitCommit(257, within = 30.seconds)
+
+        val sent = sim.network.sent.filter { it.to == v2 }.flatMap { s -> s.entries().map { it.index } }.filter { it <= 256 }
+        val again = sent.size - 256
+        val restarts = sent.zipWithNext().count { (a, b) -> b <= a }
+        assertAll(
+            { assertEquals(1, lost, "rig: a batch was lost") },
+            { assertEquals(1, restarts) },
+            { assertTrue(again in 48..64, "$again KiB went twice, and the window holds 64") },
+        )
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+    }
+
+    /** A link that is replaced can bring a late message out of its place. That may cost a batch more, and nothing else. */
+    @Test
+    fun twoMessagesInTheWrongOrderAreMadeGood() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        fill(sim, entries = 128, bytes = KIB, on = listOf(v1))
+        val leaders = leadersOf(sim)
+        val late = mutableListOf<InMemoryRaftNetwork.Sent>()
+        sim.network.loses = { s ->
+            (late.isEmpty() && s.to == v2 && s.entries().firstOrNull()?.index in 40L..60L).also { if (it) late += s }
+        }
+        backgroundScope.launch {
+            sim.awaitTrue("the later one is there", within = 30.seconds) { late.isNotEmpty() }
+            delay(3.seconds)
+            val m = late.single().message as RaftMessage.AppendEntries
+            sim.deliverAppendEntries(v2, v1, m.term, m.prevLogIndex, m.prevLogTerm, m.entries, m.leaderCommit, m.round)
+        }
+
+        sim.awaitCommit(129, within = 30.seconds)
+        delay(REST_OF_THE_LINK)
+        val more = sim.nodes.getValue(v1).propose(byteArrayOf(1))
+        sim.awaitCommit(more.index, within = 30.seconds)
+
+        assertAll(
+            { assertEquals(1, late.size, "rig: one message came late") },
+            { assertEquals(listOf(v1), leaders, "one leader, which stays") },
+        )
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+    }
+
+    /** The voter has entries of an older term where the leader has others. They go, and none of them is ever committed. */
+    @Test
+    fun aTailOfAnotherTermIsReplaced() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        sim.slowLinkTo(v2)
+        fill(sim, entries = 10, bytes = KIB, on = listOf(v1, v2))
+        sim.storages.getValue(v2).appendEntries((11L..80L).map { LogEntry(it, term = 1L, command = "never".encodeToByteArray()) })
+        sim.storages.getValue(v1).saveTerm(2L)
+        sim.storages.getValue(v1).appendEntries((11L..60L).map { LogEntry(it, term = 2L, command = ByteArray(KIB) { 2 }) })
+
+        sim.awaitCommit(61, within = 120.seconds)
+
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+        sim.checkInvariants()
+    }
+
+    /** A learner may have only a log in memory. The leader still remembers what it once took. */
+    @Test
+    fun aNodeThatComesBackWithoutItsLogIsFilledAgain() = raftRunTest {
+        val config = patient()
+        val stores = mutableListOf<InMemoryRaftStorage>()
+        val sim = RaftSimulation(listOf(v1, v2), this, backgroundScope) { id, transport, storage, scope ->
+            val own = if (id == v2) InMemoryRaftStorage().also { stores += it } else storage
+            scope.raftNode(ClusterConfig(voters = setOf(v1), learners = setOf(v2)), transport, own, config)
+        }
+        fill(sim, entries = 256, bytes = KIB, on = listOf(v1))
+        sim.awaitCommit(257, within = 30.seconds)
+
+        sim.crash(v2)
+        sim.restart(v2)
+        sim.awaitCommit(257, within = 30.seconds)
+
+        assertAll({ assertEquals(2, stores.size, "rig: the second start had a new storage") })
+        assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
+    }
+
+    /** What was on its way in an earlier leadership is forgotten: the same node leads again and fills the voter. */
+    @Test
+    fun aLeaderThatIsElectedAgainBeginsAnew() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        sim.network.setLinkPace(v1, v2, 32 * KIB)
+        sim.network.setLinkPace(v2, v1, 32 * KIB)
+        fill(sim, entries = 256, bytes = KIB, on = listOf(v1))
+        val leaders = leadersOf(sim)
+        sim.awaitTrue("the stream runs", within = 30.seconds) { leaders.size == 1 }
+        delay(3.seconds)
+        sim.partitionOff(v2)
+        sim.awaitTrue("the leader steps down", within = 60.seconds) { sim.leader() == null }
+        sim.heal()
+
+        sim.awaitTrue("all of it is committed", within = 120.seconds) {
+            sim.nodes.values.all { it.commitIndex.value >= 257 }
+        }
+
+        assertAll({ assertEquals(listOf(v1, v1), leaders) })
         assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
     }
 

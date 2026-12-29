@@ -26,8 +26,9 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.raft.PeerOutboxes")
  *
  * **What waits stays small.** Of most kinds only the newest message is kept, in the place of the one before: see
  * [onlyNewestCounts]. To Raft, the one it replaces is a lost message, and Raft sends again. So a peer that does not
- * read costs at most one message of each of those kinds, and every [RaftMessage.Forward] and
- * [RaftMessage.ForwardResponse], which are not sent again.
+ * read costs at most one message of each of those kinds, the batches of entries, and every [RaftMessage.Forward] and
+ * [RaftMessage.ForwardResponse], which are not sent again. The batches together hold at most [WINDOW_BYTES], or one entry
+ * that is larger: the engine sends no more until the peer answers, and takes back what waits when it begins again.
  *
  * **After the engine closes**, what waits is still sent, as it was before the close. Cancelling [scope] ends it all.
  *
@@ -92,43 +93,51 @@ internal class PeerOutboxes(
         lock.withLock { waiting[peer]?.removeAll { it is RaftMessage.TimeoutNow } }
     }
 
+    /**
+     * Take back the entries and heartbeats that still wait for [peer], or for every peer: the leader begins again with other
+     * ones, or leads no more.
+     */
+    fun withdrawAppendEntries(peer: NodeId? = null) {
+        lock.withLock {
+            val queues = if (peer == null) waiting.values else listOfNotNull(waiting[peer])
+            queues.forEach { queue -> queue.removeAll { it is RaftMessage.AppendEntries } }
+        }
+    }
+
     private fun takeNext(peer: NodeId): RaftMessage? = lock.withLock {
         val next = waiting.getValue(peer).removeFirstOrNull()
         if (next == null) waiting.remove(peer)
         next
     }
 
-    /** In place, and not at the end: a kind that is renewed often would otherwise never reach the front. */
+    /**
+     * In place, and not at the end: a kind that is renewed often would otherwise never reach the front. A heartbeat behind
+     * which entries wait goes to the end all the same, since it says what was sent before it ([EntryStream]). Those entries
+     * are as good a sign of life.
+     */
     private fun ArrayDeque<RaftMessage>.put(message: RaftMessage) {
-        val older = if (message.onlyNewestCounts) indexOfFirst { it::class == message::class } else -1
-        if (older >= 0) this[older] = this[older].renewedBy(message) else addLast(message)
+        val older = if (message.onlyNewestCounts) indexOfFirst { it::class == message::class && it.onlyNewestCounts } else -1
+        when {
+            older < 0 -> addLast(message)
+            subList(older, size).any { it is RaftMessage.AppendEntries && it.entries.isNotEmpty() } -> {
+                removeAt(older)
+                addLast(message)
+            }
+            else -> this[older] = message
+        }
     }
 }
 
 /**
- * What waits in place of this message once [newer] comes. That is [newer], except for a heartbeat without entries that
- * comes behind a batch: the batch stays, and takes the heartbeat's round and commit index. It answers for both.
- */
-private fun RaftMessage.renewedBy(newer: RaftMessage): RaftMessage =
-    if (this is RaftMessage.AppendEntries && newer is RaftMessage.AppendEntries && newer.entries.isEmpty() && covers(newer)) {
-        copy(leaderCommit = newer.leaderCommit, round = newer.round)
-    } else {
-        newer
-    }
-
-/** Whether a peer that takes this batch has the entry that [heartbeat] asks for. */
-private fun RaftMessage.AppendEntries.covers(heartbeat: RaftMessage.AppendEntries): Boolean =
-    term == heartbeat.term && heartbeat.prevLogIndex in prevLogIndex..prevLogIndex + entries.size
-
-/**
  * Whether a newer message of this kind says all that matters. Raft sends these again when one is lost, or asks again
- * for the answer. A forwarded proposal and its answer are each sent once, and a caller waits for them.
+ * for the answer. A forwarded proposal and its answer are each sent once, and a caller waits for them. Each batch of
+ * entries begins behind the one before it, so none can stand for another.
  */
 private val RaftMessage.onlyNewestCounts: Boolean
     get() = when (this) {
         is RaftMessage.Forward,
         is RaftMessage.ForwardResponse -> false
-        is RaftMessage.AppendEntries,
+        is RaftMessage.AppendEntries -> entries.isEmpty()
         is RaftMessage.AppendEntriesResponse,
         is RaftMessage.InstallSnapshot,
         is RaftMessage.InstallSnapshotResponse,
