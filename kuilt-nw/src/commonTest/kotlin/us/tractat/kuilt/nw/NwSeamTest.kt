@@ -54,6 +54,10 @@ class NwSeamTest {
 
     private companion object {
         const val TYPE = "_kuilt._tcp"
+
+        /** [DeliveryPolicy.Reliable] has room for 256. */
+        const val MORE_THAN_AN_INBOX = 300
+
         /**
          * Bounded pump until [read] STOPS MOVING for [stableFor] consecutive pumps; returns the
          * settled value. Never hangs (capped at [maxPumps]).
@@ -177,6 +181,30 @@ class NwSeamTest {
             { assertEquals("direct", c.received.single().decodeToString()) },
             { assertEquals(a.peerId, c.received.single().sender, "C sees A as sender") },
             { assertEquals(0, b.received.size, "B does NOT receive a directed A→C frame") },
+        )
+    }
+
+    /** The far end hangs up in good order, and the app here has read none of what it sent. It is gone all the same (#4913). */
+    @Test
+    fun aPeerThatHangsUpLeavesAlthoughTheAppHasNoRoomForItsFrames() = nwTest {
+        val radio = FakeNwRadio()
+        val (here, far) = (0..1).map { i ->
+            val api = FakeNwApi(radio, deviceId = "dev-$i", serviceName = "svc-$i")
+            Device(PeerId("peer-$i"), api, NwSeam(PeerId("peer-$i"), api, seamScope(), Random(i.toLong())))
+        }
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { far.api.connect(endpointFor(0)) }
+        val met = pumpUntil { here.seam.peers.value.size == 2 && far.seam.peers.value.size == 2 }
+        repeat(MORE_THAN_AN_INBOX) { far.seam.broadcast(byteArrayOf(it.toByte())) }
+        pumpUntilStable { radio.liveLinkCount }
+        far.seam.close()
+        pumpUntil { here.seam.peers.value.size == 1 }
+        val after = here.seam.peers.value to here.seam.state.value
+        backgroundScope.launch { here.seam.incoming.collect { here.received += it } }
+        pumpUntil { here.received.size == MORE_THAN_AN_INBOX }
+        assertAll(
+            { assertTrue(met, "rig: they met") },
+            { assertEquals(setOf(here.peerId) to SeamState.Weaving, after) },
+            { assertEquals(List(MORE_THAN_AN_INBOX) { it.toByte() }, here.received.map { it.byteAt(0) }, "and the app gets them all") },
         )
     }
 

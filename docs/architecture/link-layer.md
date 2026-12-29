@@ -146,6 +146,10 @@ With more than the inbox holds, an app that has stopped reading would leave such
 the app has taken nothing for the stall bound, with `CloseReason.Error`, since frames are lost. And once the far end's stream has been read to
 its end, the seam sends nothing more.
 
+**A mesh lets a peer go as soon as its link has ended,** also while the app has no room for what came on it. The link's reader cannot say so then, since it
+waits for the app. So the mesh asks the pacing under it, which goes on reading. The app still gets what had arrived, and the peer may come back meanwhile.
+A `Connection` that no greeting paces is seen to end only once the app has read that far.
+
 **A failed send is not the end of the link** (#3111). It is often the first sign that the far end has said its last and
 closed, and that last may still be unread. So the seam stops sending and reads on, until the link ends. What the app sends
 meanwhile waits, and is not dropped behind its back. A link that has nothing to give for 1 s, or has not ended after 10 s, ends the seam with `CloseReason.Error`.

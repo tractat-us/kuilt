@@ -265,6 +265,12 @@ internal class PacedConnection(
     private var failure: Throwable? = null
     private fun readFailure(): Throwable? = lock.withLock { failure }
 
+    /** Suspends until the far end's stream has ended, and returns why, or `null` for a good end. What has arrived may still wait for the app. */
+    suspend fun awaitEnd(): Throwable? {
+        reader.join()
+        return readFailure()
+    }
+
     private suspend fun read() {
         try {
             delegate.incoming.collect { bytes ->

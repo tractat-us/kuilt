@@ -13,6 +13,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.Mutex
@@ -211,6 +213,19 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
     val farGoodbye = CompletableDeferred<Unit>()
 
     suspend fun awaitLost(): LinkLoss = formed.awaitLost()
+
+    /** Its reader has a frame for which the app has no room yet. */
+    val isHeldUp = MutableStateFlow(false)
+
+    /**
+     * Suspends until the far end's stream has ended and the app keeps this link's reader from finding out. Returns why it ended, or `null`
+     * for a good end. A transport that paces by itself does not say.
+     */
+    suspend fun awaitEndNotSeen(): Throwable? {
+        val why = (conn as? PacedConnection ?: awaitCancellation()).awaitEnd()
+        isHeldUp.first { it }
+        return why
+    }
 
     /** How long the far end gave no cause for complaint here ([PacedConnection.wasGoodFor]). */
     val wasGoodFor: Duration get() = (conn as? PacedConnection)?.wasGoodFor ?: Duration.ZERO
@@ -1091,11 +1106,17 @@ private class MeshSeam(
     /**
      * One link's reader, from when it is taken until the app has the last frame that arrived on it. A link that is lost
      * or cut is read to its end as well. Only then may a newer link's frames follow ([PeerArrivals.leave]).
+     *
+     * The peer does not wait for that. Once its link has ended it leaves [peers], however many of its frames the app has still to take (#4913).
      */
     private suspend fun readLoop(link: Link) {
         val peer = lock.withLock { arrivals[link.remoteId] } ?: return // The seam has ended.
         // The loop itself would not notice a lost link while the app is not collecting.
         val watching = scope.launch {
+            launch {
+                val end = link.awaitEndNotSeen()
+                letGo(link, (end as? PacedLinkException)?.loss, end)
+            }
             letGo(link, link.awaitLost())
             endDrain(link, MeshDisplacement.Outcome.LinkLoss)
         }
@@ -1116,7 +1137,9 @@ private class MeshSeam(
                             link.framesIn++
                             draining[link]?.let { it.frames++ }
                         }
+                        link.isHeldUp.value = true
                         peer.take(link, bytes)
+                        link.isHeldUp.value = false
                     }
                     MeshWireFrame.Goodbye -> {
                         // It comes behind all that the far end wrote here. Whatever this end still writes is read there.

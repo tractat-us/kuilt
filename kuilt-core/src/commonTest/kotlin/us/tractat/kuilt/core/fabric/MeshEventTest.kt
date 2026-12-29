@@ -64,6 +64,27 @@ class MeshEventTest {
         )
     }
 
+    /** The app has no room for what came before the break, so the link's reader is not there yet (#4913). */
+    @Test
+    fun aLinkThatBreaksWhileItsFramesWaitIsToldWithItsReason(): TestResult = test {
+        val hub = testMesh("hub", policy = DeliveryPolicy(capacity = 1), onEvent = { events += it })
+        val why = IllegalStateException("the radio is off")
+        val (mine, theirs) = connectionPair()
+        val link = HandPlayedLink(mine, carries = null, pacesItself = false)
+        backgroundScope.launch { hub.addLink(link) }
+        val far = testMesh("a", connections = listOf(theirs))
+        repeat(3) { far.broadcast(ByteArray(1)) }
+        runCurrent()
+        val before = hub.peers.value
+        link.breakWith(why)
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(hub.selfId, a), before, "rig: it was there") },
+            { assertEquals(setOf(hub.selfId), hub.peers.value) },
+            { assertEquals(listOf(a to why.message), events.map { assertIs<MeshEvent.LinkLost>(it).let { lost -> lost.peer to lost.why.message } }) },
+        )
+    }
+
     @Test
     fun aLinkThatRefusesAFrameIsLostWithIt(): TestResult = test {
         val hub = hub()
@@ -112,7 +133,7 @@ class MeshEventTest {
         )
     }
 
-    /** Its last frames still wait for the app, so it is let go only when a frame for it finds nobody. That frame is what is told. */
+    /** It has gone, and this end has still to see that as a frame for it finds nobody. That frame is what is told. */
     @Test
     fun aSendToAPeerThatHasLeftInGoodOrderDoesNotMakeItALostLink(): TestResult = test {
         val hub = testMesh("hub", policy = DeliveryPolicy(capacity = 1), onEvent = { events += it })
@@ -122,7 +143,7 @@ class MeshEventTest {
         repeat(3) { far.broadcast(ByteArray(1)) }
         far.flush(1.seconds)
         far.close()
-        runCurrent()
+        // Before the hub has seen that.
         val before = hub.peers.value
         hub.broadcast(ByteArray(7))
         runCurrent()
