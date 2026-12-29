@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
 import kotlin.coroutines.ContinuationInterceptor
@@ -346,10 +347,10 @@ public class MuxServerLoom(
                 random = random,
             )
             rawSeam = seam
-            seam.addLink(conn)
-            val connPeerId = seam.peers.first { peers -> peers.any { it != selfId } }.first { it != selfId }
-            // The mesh published the principal with the link, so it is there once the peer is.
-            val record = ConnRecord(connPeerId, seam, seam.attestedPrincipals.value[connPeerId])
+            // A mesh with this one link takes it, unless it leads back to this server or the loom has closed.
+            val connPeerId = (seam.addLink(conn) as? AddedLink.Live)?.peer ?: return
+            // Off the conn and not off the mesh's roster: the link may have ended by now, and a peer that left has no principal there.
+            val record = ConnRecord(connPeerId, seam, (conn as? PrincipalAttested)?.principal)
             lock.withLock {
                 // A link refused the id is read all the same: it is judged again on every frame, and
                 // its Hello, which counts only as its first frame, must not be lost meanwhile.

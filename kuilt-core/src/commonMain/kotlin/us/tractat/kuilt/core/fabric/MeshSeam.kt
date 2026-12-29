@@ -130,10 +130,8 @@ public interface Mesh : Seam, PrincipalRoster {
      * admits many joiners one at a time, an unauthorized joiner cannot disturb the live session or
      * concurrent legitimate ones.
      *
-     * **It can also return normally without taking the link.** Four links are cut or closed so, and none is a fault of
-     * the link: one that leads back to this very peer, one that was still opening when the seam ended, one from before this
-     * mesh let its peer go, and one to a peer in [refused]. The third had said its count too early to outrank the dead
-     * link at the far end, and the peer's next dial says the new one. [peers] says who is there.
+     * **The answer says what became of the link,** and so what to do next. See [AddedLink]. Four of its cases take no link, and are no fault of
+     * the link either.
      *
      * @throws LinkRejectedException if the mesh's [LinkAdmission] policy rejects the link — a
      *   non-fatal per-link signal; the seam and all other links stay intact.
@@ -150,8 +148,20 @@ public interface Mesh : Seam, PrincipalRoster {
      *   reader and drain startup belong to the seam: cancelling this call cannot strand them or
      *   close an adopted connection. Callers must not close [conn] merely because this call was
      *   cancelled; the seam owns disposal of both live links and draining dedup losers.
+     * @param redialOf the peer that you dialled although it is in [peers], because you doubt the link to it. **Name it, or the new link may lose
+     *   to a dead one.** Say a phone comes back to the front, and neither end has noticed that their link died. With
+     *   nothing else to go by, a random draw decides between the two links. With `redialOf` the new one wins at both ends. The peer
+     *   stays in [peers], and the old link is closed once the app has all that arrived on it.
+     *
+     *   **Do it once for each reason to doubt the link,** such as an app that came back or a network that changed. Never do it each time a
+     *   discovery service sights the peer: every such dial replaces the link, a healthy one too, and one that is replaced
+     *   again and again never settles.
+     *
+     *   It costs nothing to name a peer that has left [peers] meanwhile: then this is an ordinary dial. If somebody else answers, that
+     *   is an ordinary link to them, and no error. What counts is a number that belongs to this whole mesh and not to one peer.
+     * @return what became of [conn].
      */
-    public suspend fun addLink(conn: Connection)
+    public suspend fun addLink(conn: Connection, redialOf: PeerId? = null): AddedLink
 }
 
 /** One link of a mesh. Only a [FormedLink] that agreed on [Replaceable] can be one, since a mesh has to rank its links. */
@@ -505,7 +515,8 @@ internal suspend fun buildMesh(
 
 /** The far end stalled a short while ago, more than once, and is kept out for now ([StalledPeers]). */
 @OptIn(CoreInternalApi::class)
-private class KeptOutException(peer: PeerId) : Exception("${peer.forLog()} stalled again and is kept out for now")
+private class KeptOutException(val answer: AddedLink.Refused) :
+    Exception("${answer.peer.forLog()} stalled again and is kept out for ${answer.wait}")
 
 /** What a mesh offers on each of its links, and turns a far end away for lacking. */
 private val MESH_FEATURES: Set<LinkFeature> = setOf(Paced, Replaceable)
@@ -524,14 +535,8 @@ private suspend fun openLink(
     dispatcher: CoroutineContext,
     random: Random,
     scope: CoroutineScope,
-): Link? {
-    val formed = try {
-        FormedLink.greet(conn, memory, settings, admission, dispatcher, random)
-    } catch (_: HelloSelfConnectionException) {
-        return null
-    } catch (_: KeptOutException) {
-        return null
-    }
+): Link {
+    val formed = FormedLink.greet(conn, memory, settings, admission, dispatcher, random)
     formed.agreed[Replaceable]?.let { return Link(formed, it, scope) }
     // [Replaceable] is a rule about two links, so no transport can have it by itself.
     withContext(NonCancellable) { formed.connection.abort() }
@@ -637,7 +642,7 @@ private class MeshSeam(
      */
     private val letGoAt = Recent<PeerId, Long>(cap = 1_024)
 
-    private val stalledPeers = StalledPeers(settings.stallBound, scope)
+    private val stalledPeers = StalledPeers(settings.stallBound, settings.time, scope)
     override val refused: StateFlow<Set<PeerId>> get() = stalledPeers.keptOut
 
     /**
@@ -645,7 +650,7 @@ private class MeshSeam(
      * turned away never lists this one. A link that is past this when its peer stalls is refused by [letGoAt].
      */
     private val mayOpen = LinkAdmission { principal, peer ->
-        admission.admit(principal, peer).also { if (it && peer in refused.value) throw KeptOutException(peer) }
+        admission.admit(principal, peer).also { letIn -> if (letIn) stalledPeers.refusalOf(peer)?.let { throw KeptOutException(it) } }
     }
 
     /**
@@ -758,7 +763,7 @@ private class MeshSeam(
                         try {
                             Result.success(take(conn))
                         } catch (_: LinkRejectedException) {
-                            Result.success(false)
+                            Result.success(null)
                         } catch (failure: HelloFormatException) {
                             Result.failure(failure.also { onLinkNotOpened(conn, it) })
                         } catch (failure: LinkNotOpenedException) {
@@ -767,7 +772,7 @@ private class MeshSeam(
                     }
                 }.awaitAll()
             }
-            val opened = outcomes.any { it.getOrDefault(false) }
+            val opened = outcomes.any { it.getOrNull() is AddedLink.Live || it.getOrNull() is AddedLink.Duplicate }
             if (!opened) outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
             // Whoever asked for peers and has none left would wait on a live, empty seam for ever.
             val alone = lock.withLock { forming = false; links.isEmpty() }
@@ -789,22 +794,33 @@ private class MeshSeam(
         }
     }
 
-    override suspend fun addLink(conn: Connection) {
-        take(conn)
-    }
+    override suspend fun addLink(conn: Connection, redialOf: PeerId?): AddedLink = take(conn, redialOf)
 
-    /** Greet [conn] and make it this seam's. Returns `false` if it opened and is not taken. */
-    private suspend fun take(conn: Connection): Boolean {
+    /**
+     * A dial to a peer that is still listed counts as a drop, so that its link outranks the one that is there (#4572). It has to count
+     * before the greeting begins, which reads the count first.
+     */
+    private fun countRedialOf(peer: PeerId) = lock.withLock { if (peer in links) memory.dropped() }
+
+    /** Greet [conn] and make it this seam's. */
+    private suspend fun take(conn: Connection, redialOf: PeerId? = null): AddedLink {
         var unowned: Connection? = conn
         try {
             if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
             // The greeting cuts the link on every way out without one. From then on this guard has it, until a refusal
             // or the seam does.
             unowned = null
-            val link = openLink(conn, memory, settings, mayOpen, dispatcher, random, scope) ?: return false
+            redialOf?.let(::countRedialOf)
+            val link = try {
+                openLink(conn, memory, settings, mayOpen, dispatcher, random, scope)
+            } catch (_: HelloSelfConnectionException) {
+                return AddedLink.Itself
+            } catch (keptOut: KeptOutException) {
+                return keptOut.answer
+            }
             unowned = link.conn
             val outcome = admitOrReject(link)
-            if (outcome == Admission.Refused) return false // the guard closes the unadopted wrapper.
+            if (outcome is Admission.Refused) return outcome.answer // the guard closes the unadopted wrapper.
             unowned = null // Both a live winner and a registered drain are seam-owned now.
             doubtOlderLinks(link.remoteId)
 
@@ -815,11 +831,11 @@ private class MeshSeam(
                     is Admission.First -> scope.launch { write(link.remoteId, outcome.outbox) }
                     is Admission.Replaced -> outcome.drain.job.start()
                     is Admission.Kept -> outcome.drain.job.start()
-                    Admission.Refused -> error("Refused link cannot be adopted")
+                    is Admission.Refused -> error("Refused link cannot be adopted")
                 }
                 readLoop(link)
             }
-            return true
+            return if (outcome is Admission.Kept) AddedLink.Duplicate(link.remoteId) else AddedLink.Live(link.remoteId)
         } finally {
             unowned?.let { abandoned ->
                 withContext(NonCancellable) {
@@ -845,7 +861,7 @@ private class MeshSeam(
         class Kept(val drain: Drain) : Admission
 
         /** The seam is [SeamState.Torn], or the link is from before the peer was last let go. It is not admitted at all. */
-        data object Refused : Admission
+        class Refused(val answer: AddedLink) : Admission
     }
 
     /**
@@ -860,8 +876,11 @@ private class MeshSeam(
      * [LinkAdmission]'s to make, before this lottery; see [Mesh].
      */
     private fun admitOrReject(link: Link): Admission = lock.withLock {
-        if (state.value is SeamState.Torn) return@withLock Admission.Refused
-        if (link.ownDrops < (letGoAt[link.remoteId] ?: 0)) return@withLock Admission.Refused
+        if (state.value is SeamState.Torn) return@withLock Admission.Refused(AddedLink.SeamOver)
+        if (link.ownDrops < (letGoAt[link.remoteId] ?: 0)) {
+            // It may have been let go for a stall, and then the next dial is no use yet.
+            return@withLock Admission.Refused(stalledPeers.refusalOf(link.remoteId) ?: AddedLink.Stale(link.remoteId))
+        }
         val existing = links[link.remoteId]
         when {
             existing == null -> {

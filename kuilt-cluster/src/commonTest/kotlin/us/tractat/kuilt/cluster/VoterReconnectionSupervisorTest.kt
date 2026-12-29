@@ -28,6 +28,7 @@ import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTraits
@@ -123,6 +124,57 @@ class VoterReconnectionSupervisorTest {
             { assertTrue(p !in mesh.peers.value, "$p never came back") },
         )
 
+        job.cancel()
+    }
+
+    /** Every dial before then would be cut, so it is not made (#4572). */
+    @Test
+    fun aVoterThatIsKeptOutIsDialledOnlyOnceItMayComeBack() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = FakeMesh(self, initialPeers = setOf(p, q))
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p, q),
+            dial = { peer -> FakeConnection(peer) },
+            backoff = backoff(),
+            dialTimeout = 10.seconds,
+        )
+        runCurrent()
+        mesh.dropAndRefuse(p)
+        advanceTimeBy(60.seconds)
+        val whileKeptOut = mesh.addLinkCount
+        mesh.drop(q)
+        advanceTimeBy(1.seconds)
+        val theOther = mesh.peers.value
+        mesh.letBackIn(p)
+        advanceTimeBy(1.seconds)
+        assertAll(
+            { assertEquals(0, whileKeptOut, "no dial in vain") },
+            { assertEquals(setOf(self, q), theOther, "nobody else waits for it") },
+            { assertEquals(setOf(self, p, q), mesh.peers.value) },
+        )
+        job.cancel()
+    }
+
+    /** An address book that names this voter under another's id would otherwise be redialled for ever without a word. */
+    @Test
+    fun aDialThatLeadsBackToThisVoterIsReported() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = FakeMesh(self, initialPeers = setOf(p), republishOnAddLink = false, answer = { AddedLink.Itself })
+        val failures = mutableListOf<Pair<PeerId, Throwable>>()
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p),
+            dial = { peer -> FakeConnection(peer) },
+            backoff = backoff(),
+            dialTimeout = 10.seconds,
+            onDialFailure = { peer, failure -> failures += peer to failure },
+        )
+        runCurrent()
+        mesh.drop(p)
+        advanceTimeBy(1.seconds)
+        assertAll(
+            { assertTrue(failures.isNotEmpty()) },
+            { assertEquals(setOf(p), failures.map { it.first }.toSet()) },
+        )
         job.cancel()
     }
 
@@ -449,6 +501,7 @@ private class FakeMesh(
     initialPeers: Set<PeerId>,
     private val republishOnAddLink: Boolean = true,
     private val addLinkFailure: (() -> Exception)? = null,
+    private val answer: (PeerId) -> AddedLink = { AddedLink.Stale(it) },
 ) : Mesh {
     private val _peers = MutableStateFlow(initialPeers + selfId)
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
@@ -461,17 +514,26 @@ private class FakeMesh(
     override val incoming: Flow<Swatch> = emptyFlow()
     override val attestedPrincipals: StateFlow<Map<PeerId, Principal>> =
         MutableStateFlow<Map<PeerId, Principal>>(emptyMap()).asStateFlow()
-    override val refused: StateFlow<Set<PeerId>> = MutableStateFlow(emptySet<PeerId>()).asStateFlow()
+    private val _refused = MutableStateFlow(emptySet<PeerId>())
+    override val refused: StateFlow<Set<PeerId>> = _refused.asStateFlow()
 
     fun drop(peer: PeerId) = _peers.update { it - peer }
 
-    override suspend fun addLink(conn: Connection) {
+    /** Let [peer] go for its second stall in a row, as a mesh does. */
+    fun dropAndRefuse(peer: PeerId) {
+        _refused.update { it + peer }
+        drop(peer)
+    }
+
+    fun letBackIn(peer: PeerId) = _refused.update { it - peer }
+
+    override suspend fun addLink(conn: Connection, redialOf: PeerId?): AddedLink {
         _addLinkCount.incrementAndGet()
         addLinkFailure?.let { throw it() }
-        if (republishOnAddLink) {
-            val peer = (conn as FakeConnection).peer
-            _peers.update { it + peer }
-        }
+        val peer = (conn as FakeConnection).peer
+        if (!republishOnAddLink) return answer(peer)
+        _peers.update { it + peer }
+        return AddedLink.Live(peer)
     }
 
     override suspend fun broadcast(payload: ByteArray) = Unit

@@ -4,6 +4,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.LinkAdmission
 import us.tractat.kuilt.core.fabric.LinkMemory
@@ -171,7 +172,10 @@ public suspend fun CoroutineScope.hostedMesh(
             // surfaces here. Log the failure and keep accepting — the hub and admitted links stay intact.
             logger.debug { "hostedMesh: accept-source failure or rejected/torn/slow spoke — ${it.message}" }
         },
-        handle = { conn -> hubMesh.addLink(conn) },
+        handle = { conn ->
+            val added = hubMesh.addLink(conn)
+            if (added !is AddedLink.Live) logger.debug { "hostedMesh: a spoke's link is not in use — $added" }
+        },
     )
     return hubMesh
 }

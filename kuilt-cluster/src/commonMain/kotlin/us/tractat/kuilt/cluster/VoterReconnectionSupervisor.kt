@@ -7,10 +7,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.util.ExponentialBackoff
@@ -75,6 +77,8 @@ internal fun CoroutineScope.superviseVoterReconnection(
                             // the redial below could fire once more before collectLatest processes the
                             // post-addLink `true` emission. Cheap re-check avoids that redundant dial.
                             if (peer in mesh.peers.value) break
+                            // A voter that stalled twice is kept out for a while, and every dial before then is cut (#4572).
+                            mesh.refused.first { peer !in it }
                             redial(mesh, peer, dial, dialTimeout) { onDialFailure(peer, it) }
                             delay(backoff.delay(attempt++))
                         }
@@ -101,7 +105,9 @@ private suspend fun redial(
     }
     if (conn == null) return onFailure(DialTimeoutException(peer, dialTimeout))
     try {
-        mesh.addLink(conn)
+        // Not a `redialOf`: this loop dials only a voter that the mesh no longer lists.
+        val added = mesh.addLink(conn)
+        if (added == AddedLink.Itself) onFailure(IllegalStateException("the dial to $peer led back to this voter"))
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         onFailure(failure)
