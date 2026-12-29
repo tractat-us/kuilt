@@ -108,6 +108,28 @@ class HeddleNeedsUpdateTest {
         assertEquals<ControlOutcome>(ControlOutcome.Indeterminate(GateClosed.Reason.NeedsUpdate), governed.mint(SELF, 1L))
     }
 
+    /**
+     * Raft can read its log again and, before this plane has heard it, cannot once more. The plane never hears of that, so it would never release
+     * a call that it let through in between.
+     */
+    @Test
+    fun aCallIsRefusedUntilThisPlaneHasHeardThatTheEntryIsGone() = heddleTest {
+        val raft = FakeRaftNode(initialRole = RaftRole.Leader)
+        val governed = writable(raft)
+        raft.setNeedsUpdate(true)
+        runCurrent()
+        raft.proposeBehavior = { command ->
+            raft.setNeedsUpdate(true)
+            LogEntry(index = 99, term = 1, command = command)
+        }
+
+        raft.setNeedsUpdate(false)
+        val minting = async(start = CoroutineStart.UNDISPATCHED) { governed.mint(SELF, 1L) }
+        runCurrent()
+
+        assertRefusedBeforeTheLog(assertIs<ControlOutcome>(minting.answer(), "it hangs"))
+    }
+
     @Test
     fun everyoneWhoWaitsToReserveIsAnswered() = heddleTest {
         val raft = FakeRaftNode(initialRole = RaftRole.Leader)
