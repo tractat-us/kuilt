@@ -7,7 +7,7 @@ that it is missing (#3126).
 This page is about the document that replaces today's `JsonCrdt`, and about which other maps have the same fault.
 
 > **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The store under the document is built, with values, objects and lists, and a search
-> backs it, in the tests of `:kuilt-crdt` under `recreate`. It has no encoding yet, and `JsonCrdt` does not use it yet.
+> backs it, in the tests of `:kuilt-crdt` under `recreate`. It has its encoding, and `JsonCrdt` does not use it yet.
 
 ## The problem
 
@@ -91,7 +91,7 @@ Two positions can be compared with nothing else at hand, so:
 - a removed element leaves no entry behind, and there is nothing to clean up later;
 - an element that is changed while its list is removed comes back where it was.
 
-It is the way down the tree that a `Fugue` builds, written out in full. Each step has a side, an author, the author's run, and the number of a dot of the element.
+It is the way down the tree that a `Fugue` builds, written out in full. Each *hop* on that way has a side, an author, the author's run, and the number of a dot of the element.
 A run is what one person adds going on from one spot. The dot makes a position unlike any other, and rests on nothing but that dots are never used twice.
 
 **Three rules choose a new position,** and the sort order goes with them:
@@ -103,14 +103,14 @@ A run is what one person adds going on from one spot. The dot makes a position u
 
 If one neighbour is on the way to the other, only the spot beside the lower one is free, and the first rule does not choose.
 
-The age comes last in the order: it counts only between two positions with the same steps, which no device makes unless it used a dot twice. If an age is wrong, no element moves and none is lost: runs may mix, and positions may get longer. The first version of these rules looked at neither age nor height. Two people's runs could mix,
-and 300 people who each added one element made a position of 300 steps.
+The age comes last in the order: it counts only between two positions with the same hops, which no device makes unless it used a dot twice. If an age is wrong, no element moves and none is lost: runs may mix, and positions may get longer. The first version of these rules looked at neither age nor height. Two people's runs could mix,
+and 300 people who each added one element made a position of 300 hops.
 
 **One's own neighbour goes before a newer one,** for people who hear of each other while they type. Bob types, Ann adds something behind it, and Bob types on. Hung beside Ann's, his next
 element would be the start of a new run, and what a third person typed could land inside his. The second version of the rules did that.
 
-**What a removed element does leave is its steps,** inside the positions of elements that were put beside it. They go when those go. They stay few: a list of 100 in which three people made 10,000 moves
-has 16 steps on average.
+**What a removed element does leave is its hops,** inside the positions of elements that were put beside it. They go when those go. They stay few: a list of 100 in which three people made 10,000 moves
+has 16 hops on average.
 
 **A position is never replaced.** It is the element's id. So this version has no *move*: remove and insert do it, and a change made at the same time stays at the old place.
 A real move can come later as a second, replaceable position beside the first. That is a new format number.
@@ -159,7 +159,7 @@ Here everybody gets a change after those that it builds on. In all of them the s
 
 **With gaps,** when a change comes before one that it builds on, the new document keeps the same rule, the order too: all seven sets, 3 people and 4 actions, 2,968,414 readers, none wrong.
 
-**Longer histories are drawn at random:** 20 actions by 4 people, up to five steps deep, 3,000 of them with gaps and 3,000 without. None was wrong.
+**Longer histories are drawn at random:** 20 actions by 4 people, up to five deep, 3,000 of them with gaps and 3,000 without. None was wrong.
 
 **What somebody types stays in one piece.** `RunsStayWhole` lets three people change a list, and then type four elements each at one time. In 180,000 such runs where all had seen the same, 180,000 where each had seen
 another part, and 180,000 with gaps too, none had anything in it that its author had not seen. A `Fugue` passes the same test.
@@ -178,7 +178,7 @@ took away a value that somebody else had just written to `p`.
 - **Elements that hold no value.** Two empty objects in one list look alike to it, so it does not check their order. It knows an element by the values in it.
 - **Lists written whole with more than one element.** A single test covers one.
 - **Runs that mix, and positions that grow.** They break no rule of its own, and have tests of their own.
-- **The real encoding, and a real `Quilter`.** PRs 3 and 4 bring those tests.
+- **A real `Quilter`.** PR 4 brings that test. The encoding has its own: a part of the search runs again with only bytes going from one to the other.
 - **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt, and then two
   readers can differ for good: one sees the old value under that name, and the other the new one. `ReplicaId` says how to avoid that.
 
@@ -189,54 +189,146 @@ code that is built.
 
 CBOR bytes, with device names of 36 characters and values of 8. Today's documents are written the way `JsonCrdt` says to. Measured once with a throwaway program, 2026-12-28.
 
-| | Today | New, as the prototype writes it | New, with its own encoding |
-|---|---|---|---|
-| one value, written by 100 devices | 218,696 | 4,022 | 3,935 |
-| an object of 100 fields, one of them rewritten by a second person | 45,439 | 9,366 | 2,679 |
-| the message for that one field | 22,889 | 345 | 131 |
-| the message that removes the object | 135 | 5,393 | 97 |
-| a list of 300, added at the end | 92,625 | 50,594 | 10,908 |
-| the message for one more element | 92,625 | 446 | 109 |
-| the list with all 300 removed | 114,869 | 141 | 61 |
+| | Today | New |
+|---|---|---|
+| one value, written by 100 devices | 218,696 | 4,036 |
+| an object of 100 fields, one of them rewritten by a second person | 45,439 | 2,508 |
+| the message for that one field | 22,889 | 133 |
+| the message that removes the object | 135 | 138 |
+| a list of 300, added at the end | 92,625 | 6,074 |
+| the message for one more element | 92,625 | 95 |
+| the list with all 300 removed | 114,869 | 70 |
 
-**What is never freed:** one number for each device that ever wrote, about 39 bytes each with these names. A key that one device wrote and removed 300 times leaves 74 bytes, and
+**What is never freed:** one number for each device that ever wrote, about 39 bytes each with these names. A key that one device wrote and removed 300 times leaves 61 bytes, and
 a whole document that it removed leaves no more. Today the history of one value grows with the square of its writers (#4106).
 
-**What a position costs** depends on how the list was made. The bytes are with the own encoding:
+**What a position costs** depends on how the list was made:
 
-| How the list was made | Steps, average / most | Last message | Whole list |
+| How the list was made | Hops, average / most | Last message | Whole list |
 |---|---|---|---|
-| 300 at the end, by one person | 1 / 1 | 109 | 10,908 |
-| 300 at the end, by two in turn | 1 / 1 | 156 | 10,991 |
-| 300 at the front, by two in turn | 2 / 2 | 159 | 10,991 |
-| **a sign-up list: 300 people add one each at the end** | 1 / 1 | 142 | 22,752 |
-| the same, above a last line that stays last | 3 / 3 | 226 | 22,752 |
-| the same, under a first line that stays first | 2 / 2 | 184 | 22,752 |
-| 300 anywhere, by two people | 4.8 / 11 | 166 | 10,347 |
-| a to-do list of 100, after 10,000 moves by three people | 16 / 34 | 187 | 4,846 |
-| **300, always in the exact middle, by one person** | 150 / 300 | **1,788** | 11,550 |
+| 300 at the end, by one person | 1 / 1 | 95 | 6,074 |
+| 300 at the end, by two in turn | 1 / 1 | 141 | 6,116 |
+| 300 at the front, by two in turn | 2 / 2 | 144 | 6,120 |
+| **a sign-up list: 300 people add one each at the end** | 1 / 1 | 132 | 18,809 |
+| the same, above a last line that stays last | 3 / 3 | 218 | 18,811 |
+| the same, under a first line that stays first | 2 / 2 | 175 | 18,813 |
+| 300 anywhere, by two people | 4.8 / 11 | 152 | 6,413 |
+| a to-do list of 100, after 10,000 moves by three people | 16 / 34 | 165 | 2,800 |
+| **300, always in the exact middle, by one person** | 150 / 300 | **996** | 6,394 |
 
-**The exact middle is the worst case, and stays so.** Every element goes between the last two, so each hangs from the one before. A message grows by about 6 bytes for each
-element, and the memory grows with the square: 45,000 steps for 300 elements. The whole list still packs small, as neighbours share their way. It is an unlikely list to make by hand. A program that would should write
-the whole list at once. In a list inside a list, a message carries the position of each element on its way too.
+**The exact middle is the worst case, and stays so.** Every element goes between the last two, so each hangs from the one before. A message grows by about 3 bytes for each
+element. In memory and in the whole list the elements share their way, so there each costs one hop more, not 300. After 512 such elements the spot is full ([below](#three-limits)).
+It is an unlikely list to make by hand. A program that would should write the whole list at once. In a list inside a list, a message carries the position of each element on its way too.
 
-**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 4 ms on a busy laptop, and the 1,000th in the exact middle about 150 ms. Today's documents
+**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 2 ms on a busy laptop, and the 500th in the exact middle about 1 ms. Today's documents
 also walk the whole list. The checks can be narrowed to the path when somebody needs it, with no change to bytes. Reading takes time in proportion to what is there: 2 µs for 40 lists inside each other.
 
 ## What changes on the wire
 
-`JsonCrdt` gets a new encoding, written by hand:
+A document has an encoding of its own, written by hand (`DocumentSerializer`; `PackedDocumentWriter` lists every number):
 
 - a **format number** first;
 - each device's name **once**, in a table. A dot is then two small numbers;
-- the names in the history as **runs, with a step**: "Ann, every second one from 4 to 102". That is what makes a remove small, as each write makes more than one dot;
+- each text once, and after that by its number;
+- the names in the history as **runs**: "Ann, every second one, eight of them". That is what makes a remove small, as each write makes more than one dot;
 - the elements of a list in order, each with its age and only the part of its position that differs from the one before.
 
-The order is fixed, so equal documents have equal bytes. Reading refuses what no document can hold: a name the history does not have, a name in two places, an empty place, a position with no steps.
+The order is fixed, so equal documents have equal bytes. Golden vectors hold them, on every target. Reading refuses what no document can hold: a name the history does not have, a name in two places, an empty place,
+a position with no hops, a wrong order, a number left over. A text or a device name with half a surrogate pair is refused when somebody writes it, since each target would send something else for it.
+Text in a message whose bytes are not UTF-8 would read as another one on each target too. Refusing that is up to the CBOR reader, for all of kuilt (#4812).
 
-**A document is at most 100 steps deep, and that is a rule of the format.** Whoever writes is refused a deeper one, and so is whoever reads one that somebody sent. Without a limit, a device with much stack
-could send a document that a device with little cannot merge, and it would fail again each time that it arrives. On the JVM with 512 KB of stack a write works to a depth of about 970 (measured in the review of the store), so 100
-leaves room. Merging makes nothing deeper. PR 3 brings the check, and measures the other targets first: if one of them needs a lower number, that number is the rule for all.
+**Two things are read in more than one form, and written again in the one form:** runs that are cut in another way, and a field that comes twice. The document is the same, so nothing is lost or doubled.
+Every NaN is written as the usual one.
+
+**Another format is refused by its name.** An old `JsonCrdt` is known by its one field. A newer document is known by its number, which is read before anything else, as the rest may have another shape.
+
+### What can be added later
+
+The format number says what a reader has to know. **Whoever writes takes the lowest number that can hold the document.** So a document that does not use the new thing keeps its bytes, and an older
+reader still reads it. A document that does use it is refused as a whole, and never misread. In a room with older members that is as bad as any unreadable state, so [session.md](session.md) decides when it may be used.
+
+| Change | An older reader | Allowed |
+|---|---|---|
+| **a new kind of value:** a date, bytes, a large integer | keeps it, merges it and passes it on, byte for byte | yes, with the **same** number |
+| a new kind of thing at a place, beside values, object and list, such as a text that several people type in | refuses a document that has one, and reads all others | yes, with the next format number |
+| a second position for an element, so that it can move | the same | yes, with the next number |
+| a higher limit on depth or hops | refuses a document that is past the old one | yes, with the next number, used only for such a document |
+| a lower limit | goes on sending what is now refused | no |
+| a new field beside the four, or a new meaning for a number, in the same format | skips it, or refuses it, as its settings say | no: use the next number |
+| a better packing, another order, or runs cut in another way | the same document has other bytes, so whole states go back and forth for ever | only with a higher `needs`, which stops older members |
+
+**A build can keep a value that it does not know,** because a value stands under its dot and merges by the dot alone. Each later kind is sent as its number, how many numbers and texts follow, and those. An app sees it as
+`JsonValue.Newer`. It can copy it, but not make one or look inside, and `set` replaces it like any other value. Even a counter fits, if each device replaces only its own share and a reader adds them up.
+
+**Who has an old build sees** the document as it was before the first change that needs the new format, and the app learns from the room's `peersAhead` that others are ahead.
+
+### Three limits
+
+**The depth of a place is the number of keys and elements on the path to it, the top-level key included. No place in the state, shown or hidden, is deeper than 100.** Without a limit, a device with much
+stack could send a document that a device with little cannot merge, and it would fail again each time that it arrives. A write is refused if its path and its content together are deeper.
+
+The greatest depth at which all of these worked on one stack: write, merge, remove, read, compare, encode and decode, in objects and in lists.
+
+| | Worked | Failed |
+|---|---|---|
+| **macOS arm64, debug build, 512 KB** | **200** | 250 |
+| JVM, 512 KB | 600 | 800 |
+| JVM, 256 KB | 200 | 300 |
+| wasm, Chrome | 1,000 for objects, 400 for lists | not reached |
+
+So 100 leaves a factor of two. The two JVM rows were measured in a review, before there was an encoder. iOS, Android and release builds were not measured.
+
+**A device's name has 1 to 256 bytes** of UTF-8, wherever it stands: in the history, in a dot or in a hop. A document names each device once, but every sort of a list compares names. A device with a longer name,
+or with none, is refused when it writes.
+
+**A position has at most 512 hops.** Hops cost a message its size, and a list its time to compare. A list gets there only if hundreds of elements each go right beside the last one:
+
+| Habit, 1 to 3 people | Elements until the spot is full |
+|---|---|
+| anywhere in the list | never: 24 hops at most after 20,000 |
+| anywhere within two of the middle | 2,331 to 2,850 |
+| always beside the last one added, before or behind it | 1,017 to 1,162 |
+| the exact middle | 512 |
+
+`insert` first tries the usual place, then any other place on the way of either neighbour that lies between them. The order stays what everybody sees, but the new element may stand inside another's run. So **one element with 512 hops,
+which a hostile device can send, does not close the spot before it or behind it,** and neither the front nor the end of the list. What can still close an end is an element whose numbers are the largest there are, until somebody removes it.
+
+If nothing fits, `insert` refuses, with an exception of its own (`ListSpotFullException`), and changes nothing. In the exact middle no shorter position lies between the two neighbours, and any other place would break the promise that everybody
+sees the element between them. **The way on is that one device `set`s the whole list again.** Each element then has one hop. It must be one device: each element is a new one, so if two do it, the list is there twice.
+What somebody changes meanwhile in an old element stands beside the new one.
+
+**Merging never passes a limit.** Each place and each position in the result is in one of the two documents. That is why there is no limit on a whole document, or on all hops together: two legal ones could then make an illegal one.
+
+### What a hostile message can claim
+
+The most that 1 MB of CBOR held, on the JVM with 512 MB, 2026-12-28. The times are for the JVM too:
+
+| 1 MB of | How many | Memory | To decode | To read |
+|---|---|---|---|---|
+| **dots in the history** | 2,796,128 | **197 MB** | 0.13 s | 0 |
+| elements with 512 hops each | 116,000 | 30 MB | 0.06 s | 0.02 s |
+| elements with 1 hop each | 104,853 | 34 MB | 0.06 s | 0.02 s |
+| fields | 104,854 | 44 MB | 0.07 s | 0.02 s |
+| dots of one object | 524,267 | 38 MB | 0.08 s | 0 |
+| values at one place | 349,511 | 25 MB | 0.06 s | 0.01 s |
+| devices | 149,793 | 16 MB | 0.04 s | 0 |
+
+- **A run has at most 8 dots,** so that three bytes cannot claim a million.
+- **A false count is refused before anything is made for it,** and so are a position that is too long and a place that is too deep.
+- **Elements that are read together share the way that they have in common,** in memory too. Two shared ways are compared by what follows, and a way keeps its hash. Without this the 512 hops took 221 MB, and on macOS far more.
+- **Names can be chosen so that their hashes collide.** Kotlin's own map gets slow then on native and wasm, not on the JVM. That is so for every type in `:kuilt-crdt` (#4809).
+
+A phone may get such a message twice, and merge the two. On macOS arm64, a release build, 2026-12-28:
+
+| 1 MB, received twice and merged | One held | Two and their merge held | Most the process took | Time |
+|---|---|---|---|---|
+| elements with 512 hops each, all but the last alike | 69 MB | 193 MB | 221 MB | 1.0 s |
+| elements with the same 512 hops | 69 MB | 182 MB | 232 MB | 1.1 s |
+| dots in the history | 163 MB | 377 MB | 594 MB | 1.5 s |
+
+**The history costs so much because each dot in it is kept by itself,** not because of its bytes. Keeping ranges in memory would mend it later, with no change to the bytes (#4813). A shorter run would make every honest remove larger, for good.
+
+How large a message may be at all is not decided here. That is for whoever receives it.
 
 `ORMap` and `CausalMap` keep their bytes. `Quilter` does not change.
 
@@ -257,7 +349,7 @@ The PRs, in order. Each has tests first.
 |---|---|---|
 | 1 | The store: values and objects, set and remove by path, over `CausalMap`. Not public yet. | 250 lines |
 | 2 | Lists in it: positions and how they are chosen, insert, change, remove. `RunsStayWhole` moves to it, and stays shared with `Fugue`. | 150 lines |
-| 3 | The encoding, its checks and golden vectors. The limit on depth, in writing and in reading. | 300 lines |
+| 3 | The encoding, its checks and golden vectors. The limits on depth, hops and names, in writing and in reading. | 450 lines |
 | 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
@@ -277,6 +369,8 @@ stores that `:kuilt-crdt` has, and merging does not throw. As in every type here
 - **An element that one person removes while another changes it stays, with only what was changed.** Bob changes the price of a venue that Ann removes: the venue comes back with a price and
   no name. Fields work like that too, and the guide will warn of it. An app that wants all or nothing writes the whole element. @keddie, 2026-12-28.
 - **A removed element is gone at once,** with no way to read it back. @keddie, 2026-12-28.
+- **At most 100 deep, at most 512 hops in a position, and at most 256 bytes in a device's name,** and a writer is refused at each ([why](#three-limits)). None can change without a new format number. Chosen in the work on PR 3 and
+  agreed by its coordinator, 2026-12-28. @keddie has not ruled on them.
 
 Turned down, with the page:
 
