@@ -72,7 +72,7 @@ public interface NearbyApi {
 
     /**
      * Accept an incoming connection from [endpointId].
-     * Called after an [EndpointEvent.ConnectionInitiated] event is received.
+     * Called after a [ConnectionInitiated] event is received.
      */
     public suspend fun acceptConnection(endpointId: String)
 
@@ -103,8 +103,21 @@ public interface NearbyApi {
      */
     public val connectionResult: Flow<ConnectionResult>
 
-    /** Emits when a bytes payload is received from an endpoint. */
+    /**
+     * Emits when a bytes payload is received from an endpoint, in the order in which they came.
+     *
+     * **It must not leave one out.** The far end does not send it again, and nobody would notice. If it has to, let the flow fail: every
+     * session that reads it then ends, and says why. The same goes for [endpointDisconnected].
+     */
     public val payloadReceived: Flow<PayloadReceived>
+
+    /**
+     * Emits when the radio took a payload and then gave it up, in either direction.
+     *
+     * [sendBytesPayload] returns once the radio has a payload, which is before it has gone anywhere. So this is the only sign that one was
+     * lost. Each session gives up its link then, because the far end would join the rest of the message as if it were whole.
+     */
+    public val payloadLost: Flow<PayloadLost>
 
     /** Emits when an endpoint disconnects. */
     public val endpointDisconnected: Flow<EndpointDisconnected>
@@ -173,6 +186,12 @@ public data class PayloadReceived(
         return result
     }
 }
+
+/** The radio gave up a payload to or from [endpointId], for [reason]. */
+public data class PayloadLost(
+    val endpointId: String,
+    val reason: String,
+)
 
 /** The endpoint [endpointId] has disconnected. */
 public data class EndpointDisconnected(val endpointId: String)

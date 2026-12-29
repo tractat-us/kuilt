@@ -28,6 +28,8 @@ abstract interface us.tractat.kuilt.nearby/NearbyApi { // us.tractat.kuilt.nearb
         abstract fun <get-endpointDisconnected>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/EndpointDisconnected> // us.tractat.kuilt.nearby/NearbyApi.endpointDisconnected.<get-endpointDisconnected>|<get-endpointDisconnected>(){}[0]
     abstract val endpointFound // us.tractat.kuilt.nearby/NearbyApi.endpointFound|{}endpointFound[0]
         abstract fun <get-endpointFound>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/EndpointFound> // us.tractat.kuilt.nearby/NearbyApi.endpointFound.<get-endpointFound>|<get-endpointFound>(){}[0]
+    abstract val payloadLost // us.tractat.kuilt.nearby/NearbyApi.payloadLost|{}payloadLost[0]
+        abstract fun <get-payloadLost>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/PayloadLost> // us.tractat.kuilt.nearby/NearbyApi.payloadLost.<get-payloadLost>|<get-payloadLost>(){}[0]
     abstract val payloadReceived // us.tractat.kuilt.nearby/NearbyApi.payloadReceived|{}payloadReceived[0]
         abstract fun <get-payloadReceived>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/PayloadReceived> // us.tractat.kuilt.nearby/NearbyApi.payloadReceived.<get-payloadReceived>|<get-payloadReceived>(){}[0]
     open val radioState // us.tractat.kuilt.nearby/NearbyApi.radioState|{}radioState[0]
@@ -45,7 +47,7 @@ abstract interface us.tractat.kuilt.nearby/NearbyApi { // us.tractat.kuilt.nearb
 }
 
 final class us.tractat.kuilt.nearby/ConnectionFailedException : kotlin/Exception { // us.tractat.kuilt.nearby/ConnectionFailedException|null[0]
-    constructor <init>(kotlin/String, kotlin/String?) // us.tractat.kuilt.nearby/ConnectionFailedException.<init>|<init>(kotlin.String;kotlin.String?){}[0]
+    constructor <init>(kotlin/String, kotlin/String?, kotlin/Throwable? = ...) // us.tractat.kuilt.nearby/ConnectionFailedException.<init>|<init>(kotlin.String;kotlin.String?;kotlin.Throwable?){}[0]
 }
 
 final class us.tractat.kuilt.nearby/ConnectionInitiated { // us.tractat.kuilt.nearby/ConnectionInitiated|null[0]
@@ -83,28 +85,6 @@ final class us.tractat.kuilt.nearby/ConnectionResult { // us.tractat.kuilt.nearb
     final fun toString(): kotlin/String // us.tractat.kuilt.nearby/ConnectionResult.toString|toString(){}[0]
 }
 
-final class us.tractat.kuilt.nearby/DecodedChunk { // us.tractat.kuilt.nearby/DecodedChunk|null[0]
-    constructor <init>(kotlin/Int, kotlin/Int, kotlin/Int, kotlin/ByteArray) // us.tractat.kuilt.nearby/DecodedChunk.<init>|<init>(kotlin.Int;kotlin.Int;kotlin.Int;kotlin.ByteArray){}[0]
-
-    final val chunkCount // us.tractat.kuilt.nearby/DecodedChunk.chunkCount|{}chunkCount[0]
-        final fun <get-chunkCount>(): kotlin/Int // us.tractat.kuilt.nearby/DecodedChunk.chunkCount.<get-chunkCount>|<get-chunkCount>(){}[0]
-    final val chunkIndex // us.tractat.kuilt.nearby/DecodedChunk.chunkIndex|{}chunkIndex[0]
-        final fun <get-chunkIndex>(): kotlin/Int // us.tractat.kuilt.nearby/DecodedChunk.chunkIndex.<get-chunkIndex>|<get-chunkIndex>(){}[0]
-    final val chunkPayload // us.tractat.kuilt.nearby/DecodedChunk.chunkPayload|{}chunkPayload[0]
-        final fun <get-chunkPayload>(): kotlin/ByteArray // us.tractat.kuilt.nearby/DecodedChunk.chunkPayload.<get-chunkPayload>|<get-chunkPayload>(){}[0]
-    final val msgId // us.tractat.kuilt.nearby/DecodedChunk.msgId|{}msgId[0]
-        final fun <get-msgId>(): kotlin/Int // us.tractat.kuilt.nearby/DecodedChunk.msgId.<get-msgId>|<get-msgId>(){}[0]
-
-    final fun component1(): kotlin/Int // us.tractat.kuilt.nearby/DecodedChunk.component1|component1(){}[0]
-    final fun component2(): kotlin/Int // us.tractat.kuilt.nearby/DecodedChunk.component2|component2(){}[0]
-    final fun component3(): kotlin/Int // us.tractat.kuilt.nearby/DecodedChunk.component3|component3(){}[0]
-    final fun component4(): kotlin/ByteArray // us.tractat.kuilt.nearby/DecodedChunk.component4|component4(){}[0]
-    final fun copy(kotlin/Int = ..., kotlin/Int = ..., kotlin/Int = ..., kotlin/ByteArray = ...): us.tractat.kuilt.nearby/DecodedChunk // us.tractat.kuilt.nearby/DecodedChunk.copy|copy(kotlin.Int;kotlin.Int;kotlin.Int;kotlin.ByteArray){}[0]
-    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nearby/DecodedChunk.equals|equals(kotlin.Any?){}[0]
-    final fun hashCode(): kotlin/Int // us.tractat.kuilt.nearby/DecodedChunk.hashCode|hashCode(){}[0]
-    final fun toString(): kotlin/String // us.tractat.kuilt.nearby/DecodedChunk.toString|toString(){}[0]
-}
-
 final class us.tractat.kuilt.nearby/EndpointDisconnected { // us.tractat.kuilt.nearby/EndpointDisconnected|null[0]
     constructor <init>(kotlin/String) // us.tractat.kuilt.nearby/EndpointDisconnected.<init>|<init>(kotlin.String){}[0]
 
@@ -135,7 +115,7 @@ final class us.tractat.kuilt.nearby/EndpointFound { // us.tractat.kuilt.nearby/E
 }
 
 final class us.tractat.kuilt.nearby/NearbyLoom : us.tractat.kuilt.core/Loom { // us.tractat.kuilt.nearby/NearbyLoom|null[0]
-    constructor <init>(us.tractat.kuilt.nearby/NearbyApi, kotlin/String = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.time/Duration = ..., kotlin/Int = ...) // us.tractat.kuilt.nearby/NearbyLoom.<init>|<init>(us.tractat.kuilt.nearby.NearbyApi;kotlin.String;us.tractat.kuilt.core.DeliveryPolicy;kotlin.time.Duration;kotlin.Int){}[0]
+    constructor <init>(us.tractat.kuilt.nearby/NearbyApi, kotlin/String = ..., us.tractat.kuilt.core/DeliveryPolicy = ..., kotlin.time/Duration = ...) // us.tractat.kuilt.nearby/NearbyLoom.<init>|<init>(us.tractat.kuilt.nearby.NearbyApi;kotlin.String;us.tractat.kuilt.core.DeliveryPolicy;kotlin.time.Duration){}[0]
 
     final fun capability(): us.tractat.kuilt.core/TransportCapability // us.tractat.kuilt.nearby/NearbyLoom.capability|capability(){}[0]
     final suspend fun weave(us.tractat.kuilt.core/Rendezvous): us.tractat.kuilt.core/Seam // us.tractat.kuilt.nearby/NearbyLoom.weave|weave(us.tractat.kuilt.core.Rendezvous){}[0]
@@ -181,6 +161,22 @@ final class us.tractat.kuilt.nearby/NearbyTag : us.tractat.kuilt.core/Tag { // u
     final fun toString(): kotlin/String // us.tractat.kuilt.nearby/NearbyTag.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.nearby/PayloadLost { // us.tractat.kuilt.nearby/PayloadLost|null[0]
+    constructor <init>(kotlin/String, kotlin/String) // us.tractat.kuilt.nearby/PayloadLost.<init>|<init>(kotlin.String;kotlin.String){}[0]
+
+    final val endpointId // us.tractat.kuilt.nearby/PayloadLost.endpointId|{}endpointId[0]
+        final fun <get-endpointId>(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.endpointId.<get-endpointId>|<get-endpointId>(){}[0]
+    final val reason // us.tractat.kuilt.nearby/PayloadLost.reason|{}reason[0]
+        final fun <get-reason>(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.reason.<get-reason>|<get-reason>(){}[0]
+
+    final fun component1(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.component1|component1(){}[0]
+    final fun component2(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.component2|component2(){}[0]
+    final fun copy(kotlin/String = ..., kotlin/String = ...): us.tractat.kuilt.nearby/PayloadLost // us.tractat.kuilt.nearby/PayloadLost.copy|copy(kotlin.String;kotlin.String){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nearby/PayloadLost.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.nearby/PayloadLost.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.toString|toString(){}[0]
+}
+
 final class us.tractat.kuilt.nearby/PayloadReceived { // us.tractat.kuilt.nearby/PayloadReceived|null[0]
     constructor <init>(kotlin/String, kotlin/ByteArray) // us.tractat.kuilt.nearby/PayloadReceived.<init>|<init>(kotlin.String;kotlin.ByteArray){}[0]
 
@@ -195,23 +191,4 @@ final class us.tractat.kuilt.nearby/PayloadReceived { // us.tractat.kuilt.nearby
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nearby/PayloadReceived.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.nearby/PayloadReceived.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.nearby/PayloadReceived.toString|toString(){}[0]
-}
-
-final object us.tractat.kuilt.nearby/ChunkCodec { // us.tractat.kuilt.nearby/ChunkCodec|null[0]
-    final const val DEFAULT_MAX_PENDING_MESSAGES // us.tractat.kuilt.nearby/ChunkCodec.DEFAULT_MAX_PENDING_MESSAGES|{}DEFAULT_MAX_PENDING_MESSAGES[0]
-        final fun <get-DEFAULT_MAX_PENDING_MESSAGES>(): kotlin/Int // us.tractat.kuilt.nearby/ChunkCodec.DEFAULT_MAX_PENDING_MESSAGES.<get-DEFAULT_MAX_PENDING_MESSAGES>|<get-DEFAULT_MAX_PENDING_MESSAGES>(){}[0]
-    final const val HEADER_SIZE // us.tractat.kuilt.nearby/ChunkCodec.HEADER_SIZE|{}HEADER_SIZE[0]
-        final fun <get-HEADER_SIZE>(): kotlin/Int // us.tractat.kuilt.nearby/ChunkCodec.HEADER_SIZE.<get-HEADER_SIZE>|<get-HEADER_SIZE>(){}[0]
-    final const val MAX_CHUNK_PAYLOAD // us.tractat.kuilt.nearby/ChunkCodec.MAX_CHUNK_PAYLOAD|{}MAX_CHUNK_PAYLOAD[0]
-        final fun <get-MAX_CHUNK_PAYLOAD>(): kotlin/Int // us.tractat.kuilt.nearby/ChunkCodec.MAX_CHUNK_PAYLOAD.<get-MAX_CHUNK_PAYLOAD>|<get-MAX_CHUNK_PAYLOAD>(){}[0]
-
-    final fun decodeChunk(kotlin/ByteArray): us.tractat.kuilt.nearby/DecodedChunk? // us.tractat.kuilt.nearby/ChunkCodec.decodeChunk|decodeChunk(kotlin.ByteArray){}[0]
-    final fun encode(kotlin/ByteArray, kotlin/Int, kotlin/Int = ...): kotlin.collections/List<kotlin/ByteArray> // us.tractat.kuilt.nearby/ChunkCodec.encode|encode(kotlin.ByteArray;kotlin.Int;kotlin.Int){}[0]
-
-    final class Reassembler { // us.tractat.kuilt.nearby/ChunkCodec.Reassembler|null[0]
-        constructor <init>(kotlin/Int = ...) // us.tractat.kuilt.nearby/ChunkCodec.Reassembler.<init>|<init>(kotlin.Int){}[0]
-
-        final fun feed(us.tractat.kuilt.nearby/DecodedChunk): kotlin/ByteArray? // us.tractat.kuilt.nearby/ChunkCodec.Reassembler.feed|feed(us.tractat.kuilt.nearby.DecodedChunk){}[0]
-        final fun reset() // us.tractat.kuilt.nearby/ChunkCodec.Reassembler.reset|reset(){}[0]
-    }
 }

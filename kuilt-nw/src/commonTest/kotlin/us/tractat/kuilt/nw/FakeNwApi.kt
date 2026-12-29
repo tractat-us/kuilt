@@ -200,9 +200,6 @@ internal class FakeNwApi(
     /** Test-only: collectors currently attached to [connectionStates]. Not part of the fabric contract. */
     internal fun connectionStatesSubscriberCountForTest(): Int = _connectionStates.subscriptionCount.value
 
-    /** Test-only: collectors currently attached to [pathState]. Not part of the fabric contract. */
-    internal fun pathStateSubscriberCountForTest(): Int = _pathState.subscriptionCount.value
-
     /**
      * Test hook for #2420: model mDNS resolving an instance-name collision by renaming **this** device's
      * advertisement (`"alice"` → `"alice (2)"`), which on hardware arrives on
@@ -262,7 +259,7 @@ internal class FakeNwApi(
 
     /**
      * Test hook: when `true`, [send] throws instead of delivering, exercising `NwSeam`'s
-     * send-failure eviction path (`removeByConn`). Toggle it AFTER the mesh has formed so the
+     * way of losing a link whose send fails. Toggle it AFTER the mesh has formed so the
      * identity handshake still succeeds.
      *
      * **A blunt instrument, and not the interesting failure (#2455).** It fails EVERY send regardless of
@@ -292,8 +289,8 @@ internal class FakeNwApi(
      * an implementation that never wires the state callback is a supported one by construction — and for
      * it, every teardown obligation `NwSeam` fulfils through [NwConnState.Closed] must ALSO be fulfilled
      * by [NwApi.connectionClosed]. Without this knob the two paths are indistinguishable in the harness:
-     * `connectionClosedLoop`'s half can be deleted outright and every test stays green, because
-     * `reconcileStates` → `removeByConn` silently covers for it (#2425).
+     * the seam's half that hears the event can be deleted outright and every test stays green, because the
+     * half that reads the state silently covers for it (#2425).
      */
     @Volatile
     var reportsCloseStates: Boolean = true

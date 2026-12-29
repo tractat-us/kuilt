@@ -11,17 +11,17 @@ was used to choose the fixes, and it now has the merged code as a variant. It al
 with one queue for each peer, and there it [found a late frame, which a new rule ends](#one-queue-for-each-peer-4572-2026-12-28).
 
 `NwLinkLoss.tla` is a TLA+ model checked by TLC. Gradle never builds it and CI never runs it. It
-searches everything within the limits below and proves nothing beyond them. The gates stay
-`NwStalledPeerTest`, `NwOutboxConcurrencyTest` and `NwLinkWriteOrderTest`, which run the shipped code.
+searches everything within the limits below and proves nothing beyond them. The gates are
+`MeshPeerQueueTest`, `MeshReplacedLinkTest`, `MeshLinkOrderTest` and `MeshOpeningLinkTest`, which run the shipped code.
 
 It is a sibling of `nw-link-order`, not an extension. That model follows each coroutine through the
 hello and the goodbye, and two links with no failure already cost it three million states. This one
 takes the hello and the writer's turn as given, and spends its states on failure, redial and three
 links.
 
-## The merged code
+## The code from 2026-12-25 until the shared mesh
 
-`main` has this since #4456 (2026-12-25). The variants are `mergedTwo`, `mergedLateTwo` and `mergedBoth`. It is
+`:kuilt-nw` had this from #4456 until it moved onto the shared mesh (#4572), and the test classes named `Nw…` here went with it. The variants are `mergedTwo`, `mergedLateTwo` and `mergedBoth`. It is
 `liveWaits` with F1, the 30 s limit and `RefuseStale`:
 
 - the live link's frames wait for every link that is draining, and the nonce orders only the draining links;
@@ -31,20 +31,20 @@ links.
 **What holds, at two links:** the two ends agree on one live link, every drain ends, every frame is delivered or
 excused, none comes twice, and none is lost without an excuse.
 
-**What fails:** two orders. `main` had both before #4368, and #4481 would end them with a number on every frame.
+**What fails:** two orders. `main` had both before #4368 too, and #4481 would end them with a number on every frame.
 
 - **An eviction only the sender made** (`mergedTwo NoReorder`, 23 steps). It is the sequence under F2, below.
 - **A hello read late** (`mergedLateTwo NoReorder`, 20 steps). No link has to fail for it.
 
 With both left out, the order holds at two links and at three (`mergedBothTwo`, `mergedBoth`).
 
-**The code and the model differ in two places.** The code keeps the place in the order of a live link it has lost,
+**That code and the model differ in two places.** The code keeps the place in the order of a live link it has lost,
 which matters only once there is a fourth link. And after a first stall whose path broke, the code lets the peer back
 at once, where the model refuses it after every stall. `NwReplacedLinkTest` has tests for both.
 
 ## One queue for each peer (#4572, 2026-12-28)
 
-`:kuilt-nw` is to move onto the shared mesh, as [`nw-send.md`](../../../architecture/nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh)
+This is what runs now, as [`nw-send.md`](../../../architecture/nw-send.md#how-a-mesh-sends)
 says. The `peer…` variants are that design, before any code. The queue belongs to the peer (`Queue = "peer"`). One writer
 takes a frame and sends it on the link that is live by then. A replaced link is cut by the new rule. A link is used once
 both `Open`s are through, and they carry what the link's rank is made of. In this model that is the drop count, which the code had at first.

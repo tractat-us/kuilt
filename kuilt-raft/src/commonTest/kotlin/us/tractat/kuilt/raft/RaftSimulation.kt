@@ -78,25 +78,38 @@ class RaftSimulation(
         stateMachines[id] = sm
         nodeScope.launch {
             node.committed.collect { c ->
-                noteUnreadable(id, c)
+                noteUnreadable(id, "committed", c)
                 sm.apply(c)
             }
         }
+        if (knows == null) return
+        nodeScope.launch { node.committedFrom(1L).collect { noteUnreadable(id, "committedFrom", it) } }
+        nodeScope.launch { node.commitIndex.collect { noteUnreadable(id, "commitIndex", it) } }
     }
 
     /** What an app was given that its kuilt cannot read, see [checkInvariants]. */
     private val unreadable = mutableListOf<String>()
 
-    /** It reads the whole stored log only in a test with a newer build. For each entry of a long log that costs too much elsewhere, where nobody writes one. */
-    private suspend fun noteUnreadable(id: NodeId, given: Committed) {
+    private suspend fun noteUnreadable(id: NodeId, how: String, given: Committed) =
+        noteUnreadable(id, how, given.index(), needs = (given as? Committed.Entry)?.entry?.needs ?: 0)
+
+    private suspend fun noteUnreadable(id: NodeId, how: String, index: Long, needs: Int = 0) {
         val known = knows?.invoke(id) ?: 0
-        val needs = when (given) {
-            is Committed.Entry -> given.entry.needs
-            is Committed.Install -> storages.getValue(id).loadSnapshot()?.meta?.needs ?: 0
-            is Committed.Internal -> 0
-        }
-        val missed = if (knows == null) null else storages.getValue(id).entries().firstOrNull { it.needs > known && it.index < given.index() }
-        if (needs > known || missed != null) unreadable += "$id was given index ${given.index()}, needs=$needs, and not ${missed?.index}"
+        val first = firstUnreadable(id, known)
+        if (needs > known || first != null && index >= first) unreadable += "$id was given index $index by $how, needs=$needs, and cannot read $first"
+    }
+
+    /**
+     * Where the stored log of [id] first needs more than [known]. A snapshot does not tell which of its entries it was, so then it is the snapshot's
+     * own index.
+     *
+     * It reads the whole stored log only in a test with a newer build. For each entry of a long log that costs too much elsewhere, where nobody
+     * writes one.
+     */
+    private suspend fun firstUnreadable(id: NodeId, known: Int): Long? {
+        val stored = storages.getValue(id)
+        stored.loadSnapshot()?.meta?.let { if (it.needs > known) return it.lastIncludedIndex }
+        return if (knows == null) null else stored.entries().firstOrNull { it.needs > known }?.index
     }
 
     /** Nodes that were too old for their log, and were shown to somebody as the leader, see [checkInvariants]. */
@@ -609,7 +622,7 @@ class RaftSimulation(
         assertTrue(leaders.size <= 1,
             "Election Safety violated: ${leaders.size} simultaneous leaders (${leaders.map { it.role.value }})")
 
-        // No app is given an entry or a snapshot that its kuilt is too old for, nor anything behind one (#4572)
+        // No app is given an entry or a snapshot that its kuilt is too old for, nor anything behind one, by any of the three ways (#4572)
         assertTrue(unreadable.isEmpty(), "given to an app that cannot read it: $unreadable")
 
         // A node that is too old for its log serves nobody

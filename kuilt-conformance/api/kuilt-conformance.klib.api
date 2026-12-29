@@ -1656,6 +1656,9 @@ abstract class us.tractat.kuilt.conformance/RaftStorageConformanceSuite { // us.
     final fun logEntryInternalFields_roundTripPerEntry() // us.tractat.kuilt.conformance/RaftStorageConformanceSuite.logEntryInternalFields_roundTripPerEntry|logEntryInternalFields_roundTripPerEntry(){}[0]
 
     // Targets: [apple]
+    final fun logEntryInternalFields_surviveACutOfTheLog() // us.tractat.kuilt.conformance/RaftStorageConformanceSuite.logEntryInternalFields_surviveACutOfTheLog|logEntryInternalFields_surviveACutOfTheLog(){}[0]
+
+    // Targets: [apple]
     final fun logEntryInternalFields_surviveAReopen() // us.tractat.kuilt.conformance/RaftStorageConformanceSuite.logEntryInternalFields_surviveAReopen|logEntryInternalFields_surviveAReopen(){}[0]
 
     // Targets: [apple]
@@ -1780,6 +1783,9 @@ abstract class us.tractat.kuilt.conformance/RaftStorageConformanceSuite { // us.
 
     // Targets: [wasmJs]
     final fun logEntryInternalFields_roundTripPerEntry(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RaftStorageConformanceSuite.logEntryInternalFields_roundTripPerEntry|logEntryInternalFields_roundTripPerEntry(){}[0]
+
+    // Targets: [wasmJs]
+    final fun logEntryInternalFields_surviveACutOfTheLog(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RaftStorageConformanceSuite.logEntryInternalFields_surviveACutOfTheLog|logEntryInternalFields_surviveACutOfTheLog(){}[0]
 
     // Targets: [wasmJs]
     final fun logEntryInternalFields_surviveAReopen(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/RaftStorageConformanceSuite.logEntryInternalFields_surviveAReopen|logEntryInternalFields_surviveAReopen(){}[0]

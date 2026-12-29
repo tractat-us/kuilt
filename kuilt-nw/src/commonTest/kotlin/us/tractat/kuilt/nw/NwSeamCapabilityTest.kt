@@ -4,9 +4,7 @@ package us.tractat.kuilt.nw
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.TransportRole
@@ -53,7 +51,7 @@ class NwSeamCapabilityTest {
      */
     @Test
     fun anUnreportedPathYieldsRolesWithUnknownAvailability() =
-        runTest(StandardTestDispatcher()) {
+        nwTest {
             val (_, seam) = newSeam()
             val cap = seam.capability.value
             assertAll(
@@ -74,7 +72,7 @@ class NwSeamCapabilityTest {
         }
 
     @Test
-    fun localNetworkPermissionDenialMakesTheSeamUnavailable() = runTest(StandardTestDispatcher()) {
+    fun localNetworkPermissionDenialMakesTheSeamUnavailable() = nwTest {
         val (api, seam) = newSeam()
         api.emitPathState(
             NwPathState(
@@ -100,7 +98,7 @@ class NwSeamCapabilityTest {
     }
 
     @Test
-    fun capabilityFollowsPathDownThenRecovery() = runTest(StandardTestDispatcher()) {
+    fun capabilityFollowsPathDownThenRecovery() = nwTest {
         val (api, seam) = newSeam()
 
         api.emitPathState(satisfied(NwInterfaceType.WifiLan))

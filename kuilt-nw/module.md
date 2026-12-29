@@ -144,22 +144,22 @@ nothing is logged as an error, because from each device's point of view it is si
 **Start with `nw.loom.formation-stuck`.** A device that can see somebody and has not connected writes
 one `WARN` line carrying its whole formation state. The line says what the device is advertising and
 what the OS renamed that to, which endpoints it has stopped dialling and *why* each one settled, and
-which it is still dialling and how hard. It lists every live link with the endpoint it was dialled on
-and the identity it resolved to, and the network path. It fires halfway to the weave timeout, again on the timeout itself, and thereafter on
+which it is still dialling and how hard. It lists every connection with the endpoint it was dialled on
+and who answered, every link of the mesh, and the network path. It fires halfway to the weave timeout, again on the timeout itself, and thereafter on
 a geometric schedule capped at five minutes for as long as the seam stays unwoven — so a device wedged
 for an hour writes about a dozen of them, and an idle device with nobody around writes none at all.
 That last part is the point: without it a wedged device and an idle one produce identical logs.
 
 ```text
 nw.loom.formation-stuck reason=weave-timeout after=4s self=alice serviceType=_kuilt._tcp
-  advertised=alice→alice renamed=false state=Weaving peers=[alice] visible=[bob(name=bob resolved=false)]
+  advertised=alice→alice renamed=false state=Weaving peers=[alice] refused=[] visible=[bob(name=bob resolved=false)]
   settled=[] redialers=[bob(name=bob backoff=4000ms attempts=4 parked=false)] deferrals=[]
-  name-owners=[alice→alice] links=[nw-1(dialled=bob peer=UNRESOLVED role=unbound state=unknown in=0 out=0)]
+  name-owners=[alice→alice] connections=[nw-1(dialled=bob answer=OPENING state=Viable)] links=[]
   roles=[Data, Discovery] availability=Unknown path=unknown listener=Ready
 ```
 
 (It is one line on the wire; wrapped here to fit.) Read it as: *we can see `bob` and have dialled it
-four times; nothing has settled, so no redialer is starved; a link opened and never handshook.* A
+four times; nothing has settled, so no redialer is starved; a connection opened, and nobody has answered on it.* A
 `settled=[bob(self)]` on an endpoint that is really another device would be the #2416 failure, and a
 `parked=true` redialer next to it says which peer that has starved.
 
@@ -179,10 +179,13 @@ prints both.
 | `nw.api.browse-result` | What discovery actually saw: the advertised `name`, the TXT id (`txt=ABSENT` means identity has not resolved yet), and the id the endpoint was keyed under. |
 | `nw.loom.self-skip` / `nw.loom.discovered` / `nw.loom.identity-deferred` | The verdict per sighting — filtered as self, armed for a dial, or held back until identity resolves. |
 | `nw.api.retain-start` | The dial itself: which connection id (`nw-N`) was minted **for which endpoint**. This is the join key between a dial and every later line about that connection. |
-| `nw.seam.resolved.first` / `nw.seam.self-connection` | Who answered. Compare `dialled=` against `remote=`: equal is healthy, different means the name resolved to another device. |
-| `nw.seam.dialled-mismatch` | Fired when they differ on the success path — a peer's endpoint has been recorded under another peer's id. **Expected, and meaningless, when the dialled peer runs an older macOS-JVM bridge build:** its dylib advertised an id of its own beside the loom's, so every healthy connection to it trips the line. A current build advertises the loom's id. Otherwise it means what it says. |
-| `nw.seam.settled` | The set of endpoints that need no further dial, with `(self)` or `(peer=…)` provenance for each. An endpoint listed `(self)` that is really another device is the failure. |
-| `nw.loom.redial-parked` | This endpoint's dials have stopped. Paired with the `nw.seam.settled` line above it, this says which peer is starved and why. A `redial-parked` with no matching `redial-resumed` is a peer that will never be dialled again for the seam's lifetime. |
+| `nw.seam.link` | What became of each connection, by its `nw-N`: `Live`, or one that lost to another (`Duplicate`), from before the peer was last let go (`Stale`), refused after a stall and for how long (`Refused`), or this very device (`Itself`). |
+| `nw.seam.link-not-opened` | The connection was there, and no link came of it. The far end said nothing for 10 s, or its first frame was not one that this build reads. A kuilt from before `:kuilt-nw` moved onto the shared mesh shows up here, as a **warning**: update that device. |
+| `nw.seam.self-connection` | The dial led back to this device. The endpoint stays to be dialled if its id is another peer's. |
+| `nw.seam.dialled-mismatch` | The dialled endpoint has one peer's id, and another peer answered. The dial goes by a Bonjour name, and that name led to another device (#2416). The endpoint is dialled again as soon as that device has been seen under its own id. |
+| `nw.seam.closed` / `nw.seam.link-lost` / `nw.seam.link-cut` | How a link ended: the connection was closed, the mesh gave the link up, or the far end sent what it must not. |
+| `nw.seam.stalled` / `nw.seam.frames-lost` | A peer was let go because it had stopped reading, and what was sent to it and may not have arrived. |
+| `nw.loom.redial-parked` | This endpoint's dials have stopped. Its `settled=` lists the endpoints that need no dial. The formation-stuck dump says why each is settled, so the two say which peer is starved. A `redial-parked` with no matching `redial-resumed` is a peer that will never be dialled again for the seam's lifetime. |
 | `nw.loom.redial-ceiling` | The opposite failure: this endpoint is being dialled *forever* and never connecting. One line per campaign, carrying the attempt count at which the back-off hit its ceiling. Its absence alongside a live redialer means the campaign is still ramping, not stuck. |
 | `nw.api.advertised-name` | What this device is **actually** called on the network. `renamed=true` means mDNS resolved an instance-name collision by renaming *us*, so a peer dialling the name it discovered earlier now reaches somebody else. The `at=` field is a monotonic in-process stamp, so it orders against the dial even when two records share a write time. |
 

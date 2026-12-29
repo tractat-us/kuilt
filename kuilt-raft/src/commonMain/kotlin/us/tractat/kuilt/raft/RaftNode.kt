@@ -170,8 +170,8 @@ public interface RaftNode {
     public val commitIndex: StateFlow<Long>
 
     /**
-     * `true` while this node's log holds something that its kuilt is too old to read, because a newer one wrote it. Ask the user for an update: nothing
-     * else helps, and nothing is lost. The node keeps all of it, and passes it on to the others.
+     * `true` while this node's log holds something that its kuilt is too old to read, because a newer one wrote it. Ask the user for an update.
+     * Nothing is lost: the node keeps all of it, and passes it on to the others.
      *
      * Until it is updated:
      * - [committed], [committedFrom] and [commitIndex] stop before the first such entry. If a newer kuilt has already made it part of a snapshot,
@@ -180,8 +180,8 @@ public interface RaftNode {
      *   what it decides would leave that out.
      * - [snapshots] that you publish cannot cover such an entry, so the log grows.
      *
-     * It is `false` until the node has read its storage. It can go back to `false` without an update, if the entry was not committed and another leader drops
-     * it.
+     * It is `false` until the node has read its storage. It goes back to `false` without an update only if the entry was never committed
+     * and another leader drops it. Most entries do commit, so ask at once and do not wait for that.
      *
      * @sample us.tractat.kuilt.raft.sampleNeedsUpdate
      */

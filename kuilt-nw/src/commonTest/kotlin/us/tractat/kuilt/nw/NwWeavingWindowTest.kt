@@ -4,9 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.test.assertAll
@@ -45,7 +43,7 @@ class NwWeavingWindowTest {
     }
 
     @Test
-    fun startsWeavingBroadcastDoesNotThrowThenWovenDelivers() = runTest(StandardTestDispatcher()) {
+    fun startsWeavingBroadcastDoesNotThrowThenWovenDelivers() = nwTest {
         val radio = FakeNwRadio()
         val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
         val apiB = FakeNwApi(radio, deviceId = "dev-1", serviceName = "svc-1")

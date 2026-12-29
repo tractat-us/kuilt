@@ -481,10 +481,10 @@ public interface Room {
      * and a `delay` only guesses at how long that takes.
      *
      * **Some rooms answer [us.tractat.kuilt.core.FlushOutcome.Unsupported] today**, having drained their
-     * own queues, because the fabric under them cannot tell: a room on `RoomHubSeam` or `NwSeam` among
+     * own queues, because the fabric under them cannot tell: a room on `RoomHubSeam` among
      * them. Deleting a working `delay` there just loses the frame sooner, so keep it or an
      * acknowledgement until your fabric answers. What confirms a drain, a list that only grows: a `LinkSeam`
-     * or a mesh over WebSockets, TCP or WebRTC, and `InMemoryLoom`. A `LinkSeam` over WebRTC does so only if the far end's kuilt reports what it has read.
+     * or a mesh over WebSockets, TCP or WebRTC, `NwSeam`, and `InMemoryLoom`. A `LinkSeam` over WebRTC does so only if the far end's kuilt reports what it has read.
      *
      * @sample us.tractat.kuilt.session.flushThenLeaveSample
      *

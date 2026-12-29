@@ -4,15 +4,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -50,12 +47,12 @@ class NwSeamPayloadBudgetTest {
      * self-describing body spends on its frame type (#2425). Small enough that an over-budget payload
      * costs bytes; the production frame ceiling is 16 MiB.
      */
-    private val ceiling = FRAME_CEILING - NwWire.TYPE_BYTES
+    private val ceiling = FRAME_CEILING - FRAME_TYPE_BYTES
 
     /**
      * The seam publishes **exactly** the ceiling it enforces — one number, reaching the caller, the
-     * encoder, and every connection's [NwFramer] (#2069), less the [NwWire.TYPE_BYTES] the frame's own
-     * type discriminator occupies (#2425).
+     * encoder, and every connection's [NwFramer] (#2069), less the byte that names
+     * the frame's type (#2425).
      *
      * This was the deliberate tripwire held closed while #2134 was open. Publishing is a promise that a
      * payload of that size will *cross*, not merely that a larger one is refused, and the receive path
@@ -67,7 +64,7 @@ class NwSeamPayloadBudgetTest {
      */
     @Test
     fun theSeamPublishesTheCeilingItEnforces() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val (a, _) = budgetedPair()
 
             assertEquals(
@@ -78,9 +75,16 @@ class NwSeamPayloadBudgetTest {
             )
         }
 
+    /** `null` would read as no limit, and a layer above would take a write that no peer can be sent. */
+    @Test
+    fun theBudgetIsKnownBeforeAnybodyIsThere() = nwTest {
+        val alone = NwSeam(PeerId("alone"), FakeNwApi(FakeNwRadio(), deviceId = "alone", serviceName = "alone"), seamScope(), maxFrameBytes = FRAME_CEILING)
+        assertEquals(ceiling, alone.maxPayloadBytes)
+    }
+
     @Test
     fun anOverBudgetAddressedSendIsRefusedWithoutEvictingTheRecipient() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val (a, b) = budgetedPair()
 
             // Captured rather than `assertFailsWith`-ed, so the two defects red INDEPENDENTLY: the
@@ -110,7 +114,7 @@ class NwSeamPayloadBudgetTest {
                         { assertEquals(ceiling, refusal.budgetBytes, "the refusal names the ceiling the seam enforces") },
                         {
                             assertEquals(
-                                NwWire.TYPE_BYTES,
+                                FRAME_TYPE_BYTES,
                                 refusal.reservedBytes,
                                 "the 4-byte length prefix rides ON TOP of the payload ceiling, but the frame " +
                                     "TYPE byte is carved OUT of it — it lives inside the framed payload, so " +
@@ -131,7 +135,7 @@ class NwSeamPayloadBudgetTest {
 
     @Test
     fun anOverBudgetBroadcastIsDroppedNotReported() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val (a, b) = budgetedPair()
 
             // Best-effort by contract: dropped, never thrown. A throw here kills the timer-driven
@@ -158,7 +162,7 @@ class NwSeamPayloadBudgetTest {
 
     @Test
     fun aPayloadOfExactlyTheBudgetCrossesWhole() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val (a, b) = budgetedPair()
 
             // Non-uniform fill, so a truncate-and-zero-pad cannot pass the content check.
@@ -229,17 +233,11 @@ class NwSeamPayloadBudgetTest {
         /** The test FRAME ceiling. Bytes, not megabytes — the point is the mechanism, not the number. */
         const val FRAME_CEILING = 512
 
+        /** What the mesh takes of each frame, to say its type. */
+        const val FRAME_TYPE_BYTES = 1
+
         /** Non-uniform fill for the at-budget payload, so truncation cannot pass as a zero-fill. */
         const val PAYLOAD_FILL_MODULUS = 251
-
-        /** Bounded pump: run current-virtual-time tasks until [cond] or the cap. Never hangs. */
-        fun TestScope.pumpUntil(maxPumps: Int = 500, cond: () -> Boolean): Boolean {
-            repeat(maxPumps) {
-                if (cond()) return true
-                testScheduler.runCurrent()
-            }
-            return cond()
-        }
 
         /** Fail with the receiver's actual frames rather than a bare `false`. */
         fun assertTrueOrDump(converged: Boolean, receiver: Device) {

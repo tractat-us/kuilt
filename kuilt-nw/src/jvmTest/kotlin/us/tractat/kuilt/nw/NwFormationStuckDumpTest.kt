@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class) // testScheduler.advanceTimeBy drives the dump schedule
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.core.CoreInternalApi::class) // testScheduler.advanceTimeBy drives the dump schedule
 
 package us.tractat.kuilt.nw
 
@@ -6,13 +6,13 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ThreadContextElement
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.slf4j.LoggerFactory
@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -46,7 +47,7 @@ import kotlin.time.Duration.Companion.seconds
  * idle device with nobody around), and a boundedness arm (the schedule is geometric, not a poll).
  *
  * Capture is a Logback [ListAppender] on the `us.tractat.kuilt.nw` logger, as in
- * `NwSeamWedgeDiagnosticsTest` — which makes this a `jvmTest`: Logback is a JVM backend and the subject
+ * `NwSeamLogTest` — which makes this a `jvmTest`: Logback is a JVM backend and the subject
  * ([NwLoom]) is `commonMain`, so nothing platform-specific is lost. Peer ids are prefixed per test so no
  * line can be attributed to a sibling test sharing the JVM.
  */
@@ -57,18 +58,6 @@ class NwFormationStuckDumpTest {
 
         /** The event this whole class is about. */
         const val STUCK = "nw.loom.formation-stuck"
-
-        fun TestScope.pumpUntil(maxPumps: Int = 500, cond: () -> Boolean): Boolean {
-            repeat(maxPumps) {
-                if (cond()) return true
-                testScheduler.runCurrent()
-            }
-            return cond()
-        }
-
-        /** One seam per child scope, so one seam's teardown cannot cancel another's loops. */
-        fun TestScope.seamScope(): CoroutineScope =
-            CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
     }
 
     /**
@@ -92,7 +81,8 @@ class NwFormationStuckDumpTest {
      */
     private fun loomTest(body: suspend TestScope.() -> Unit) {
         val roots = RootJobs()
-        runTest(StandardTestDispatcher() + roots, timeout = TEST_WEDGE_BACKSTOP) {
+        val scheduler = TestCoroutineScheduler()
+        runTest(StandardTestDispatcher(scheduler) + LinkTime(scheduler.timeSource) + roots, timeout = TEST_WEDGE_BACKSTOP) {
             var leftRunning = emptyList<Job>()
             try {
                 body()
@@ -145,7 +135,7 @@ class NwFormationStuckDumpTest {
                 val radio = FakeNwRadio()
                 val loomApi = FakeNwApi(radio, deviceId = "$tag-dev-a", serviceName = "$tag-peer-a")
                 // A bare advertiser: discoverable and dialable, but with no seam behind it, so it never
-                // answers the NwHello and the dialled endpoint never settles.
+                // answers the greeting and the dialled endpoint never settles.
                 val peerApi = FakeNwApi(radio, deviceId = "$tag-dev-b", serviceName = "$tag-ep-b")
                 peerApi.startListening("$tag-ep-b", TYPE)
                 val loom = NwLoom(
@@ -204,7 +194,7 @@ class NwFormationStuckDumpTest {
                     },
                     {
                         assertTrue(
-                            atFirst.single().contains("UNRESOLVED"),
+                            atFirst.single().contains("OPENING"),
                             "a link that opened and never handshook must be named as such, not omitted: " +
                                 atFirst.single(),
                         )
@@ -525,6 +515,7 @@ class NwFormationStuckDumpTest {
                 // timers) run on. See [endWeave] for why that is mandatory rather than tidy.
                 assertTrue(weaveJob.isCompleted, "rig: the weave must have returned a seam, not still be running")
                 seam.close(CloseReason.Normal)
+                peerSeam.close()
                 pumpUntil { false }
 
                 assertAll(
@@ -683,11 +674,12 @@ class NwFormationStuckDumpTest {
                 val early = appender.lines(Level.WARN, "nw.loom.redial-ceiling", tag)
                 val earlyDials = loomApi.connectCalls
 
-                advance(20.seconds)
+                // A dial that connects and is never answered holds up the next one until the greeting's limit of 10 s.
+                advance(60.seconds)
                 val atCeiling = appender.lines(Level.WARN, "nw.loom.redial-ceiling", tag)
 
-                // BOUND: a further minute at the ceiling is a dozen more dials and no more lines.
-                advance(60.seconds)
+                // BOUND: two more minutes at the ceiling are several more dials and no more lines.
+                advance(120.seconds)
                 val later = appender.lines(Level.WARN, "nw.loom.redial-ceiling", tag)
                 val laterDials = loomApi.connectCalls
 
@@ -700,13 +692,13 @@ class NwFormationStuckDumpTest {
                         assertEquals(
                             1,
                             later.size,
-                            "one line per CAMPAIGN, not per dial — a minute at the ceiling adds nothing: $later",
+                            "one line per CAMPAIGN, not per dial — two minutes at the ceiling add nothing: $later",
                         )
                     },
                     {
                         assertTrue(
                             laterDials > earlyDials + 5,
-                            "rig receipt — the loop really did keep dialling through the quiet minute " +
+                            "rig receipt — the loop really did keep dialling through the quiet minutes " +
                                 "($earlyDials → $laterDials), so the single line above is boundedness and " +
                                 "not a stopped campaign",
                         )
@@ -793,7 +785,7 @@ class NwFormationStuckDumpTest {
             )
         }
 
-    // ── capture plumbing (mirrors NwSeamWedgeDiagnosticsTest) ────────────────────
+    // ── capture plumbing ────────────────────
 
     /** Lines at [level] whose message contains [event] and this test's [scope] prefix. */
     private fun ListAppender<ILoggingEvent>.lines(level: Level, event: String, scope: String): List<String> =
@@ -832,9 +824,12 @@ private class RootJobs : ThreadContextElement<Unit> {
 
     override fun restoreThreadContext(context: CoroutineContext, oldState: Unit) = Unit
 
-    /** Cancels those still active, apart from [own], and returns them. */
+    /**
+     * Cancels those that still have something to run, apart from [own], and returns them. A mesh that is over keeps an
+     * active `Job` for the links that it closes, with nothing on it: that one re-arms no timer.
+     */
     fun cancelAllExcept(own: Set<Job>): List<Job> =
-        seen.filter { it !in own && it.isActive }.onEach { it.cancel() }
+        seen.filter { it !in own && it.isActive && it.children.any() }.onEach { it.cancel() }
 
     companion object Key : CoroutineContext.Key<RootJobs>
 }

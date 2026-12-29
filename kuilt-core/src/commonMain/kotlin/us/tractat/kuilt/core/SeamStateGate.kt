@@ -55,7 +55,7 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * Stated rather than left to inference, because this type spent its first year `internal` and the
  * cost is measured. Every `Seam` implementation publishes a `SeamState`, and the ones that own their
- * own state flow rather than composing a core seam live *outside* this module: `:kuilt-nearby`,
+ * own state flow rather than composing a core seam lived *outside* this module: `:kuilt-nearby`,
  * `:kuilt-nw`, `:kuilt-webrtc`, plus any out-of-tree fabric (and, until #4187 removed it,
  * `:kuilt-multipeer`, twice).
  * (`:kuilt-websocket` is not among them — it composes `LinkSeam`/`MeshSeam`, which is why it never
@@ -83,7 +83,7 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * Two shapes are already safe and should not be churned onto the gate:
  *  - **One shared mutual-exclusion primitive** covering *every* write to the state flow, terminal
- *    and derived alike (`NwSeam` takes both under its own `lock`). The gate would be redundant.
+ *    and derived alike. The gate would be redundant.
  *  - **A single-threaded target**, where a check-then-act has no window because nothing can run
  *    between the read and the write (a seam that exists on `wasmJs` only).
  *

@@ -921,8 +921,9 @@ public fun fabricMesh(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     limits: MeshLimits = MeshLimits(),
+    largestFrame: Int? = null,
     onEvent: (MeshEvent) -> Unit = {},
-): Mesh = buildFabricMesh(selfId, fabric, whenEmpty, dispatcher, random, policy, admission, limits, onEvent)
+): Mesh = buildFabricMesh(selfId, fabric, whenEmpty, dispatcher, random, policy, admission, limits, largestFrame, onEvent)
 ```
 
 Two things are yours to say:
@@ -931,6 +932,9 @@ Two things are yours to say:
   whenever the last one has left. With `EmptyRoster.WaitsThenEnds(reason)` it waits for the first one, and is over when the last one leaves.
 - **What the fabric is, and whether it can be used now** (`fabric`). Change its value when the radio goes off or the permission is taken
   away, and `Seam.capability` follows. The mesh does not close by itself then.
+
+If your links have a largest frame, name it as `largestFrame`. `Seam.maxPayloadBytes` then has a number while nobody is there, and not only from the first
+link on.
 
 `send` has to suspend, not block the caller's thread, or one full socket holds up the links
 after it. Run a blocking write on an IO dispatcher.

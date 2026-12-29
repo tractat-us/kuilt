@@ -30,11 +30,11 @@ import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.PeerIdentityRegistry
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.time.Duration
@@ -64,20 +64,10 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbyLoom")
  * a "one loom, one host, one joiner" scenario.
  *
  * ## The roster belongs to the WEAVE, not to the loom (#1878)
- * Each [weave] mints its own peer-set [MutableStateFlow], seeded with that weave's
- * [us.tractat.kuilt.core.freshPeerId] and thereafter written only by that weave's own handshake
- * and departures. A single loom-wide flow — what this loom used to keep — is never pruned of a
- * finished weave's ids: [NearbySeam.close] must not write it (that write was the #1850 cross-peer
- * edit) and `disconnectLoop`, the only eviction, is cancelled by the very tear that would need it
- * to run. So a closed weave's id lingered forever and seeded the *next* weave, whose fresh seam
- * reported a roster containing a peer it had never met and latched
- * [us.tractat.kuilt.core.SeamState.Woven] with zero connections.
- *
- * Both ends of one session still converge, because each learns the other from the handshake it
- * already completed ([ConnectedLink.remotePeerId]) rather than by reading a flow the counterparty
- * wrote. That was always the honest channel — the loom-wide flow was a single-process convenience
- * of the fake harness, and on real hardware the two peers are on different devices with different
- * looms and have never shared one.
+ * Each [weave] makes its own [NearbySeam], over a mesh of its own. So a closed weave leaves nothing
+ * behind for the next one, and neither end of a session writes the other's roster: each learns the
+ * other from the greeting on its own end of the link. On real hardware the two are on different
+ * devices, with different looms.
  *
  * ## No loom-level `selfId` — identity is minted per weave
  * Because one loom weaves *both* ends of a session (above), a loom-level identity would
@@ -91,8 +81,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbyLoom")
  *
  * A weave whose [Rendezvous.selfId] names an id presents that one instead of minting (#3954). It is
  * the id the handshake announces, so the far end admits the joiner, and stamps its frames, under the
- * chosen id. Two weaves on one loom that choose the same id cannot both link: each end's
- * [PeerIdentityRegistry] refuses a remote announcing its own id, and the handshake fails.
+ * chosen id. Two weaves on one loom that choose the same id cannot link to each other: each end
+ * refuses a far end that says this end's own id, and the handshake fails.
  *
  * ## A host accepts for exactly as long as it advertises (#2811)
  * One coroutine owns both: it takes the first joiner whose handshake succeeds, and advertising stops
@@ -127,19 +117,20 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbyLoom")
  * leaving it and joining somebody else's left the `join` waiting forever.
  *
  * @param api               [NearbyApi] to use (real GMS or fake for tests).
- * @param serviceId         Nearby Connections service ID. Must match on both devices.
- * @param policy            Delivery policy for every woven seam's inbound buffer.
+ * @param serviceId         Names the app. Must match on both devices. Nearby gets [radioServiceId] of it.
+ * @param policy            Delivery policy for every woven seam's inbound buffer. With
+ *                          [us.tractat.kuilt.core.Overflow.FAIL], a frame that finds the buffer full ends
+ *                          the session, and the log has a warning.
  * @param handshakeTimeout  Ceiling on ONE connection's handshake, forwarded to
  *                          [ConnectStateMachine]. **Not** a weave timeout — endpoint
- *                          discovery sits outside it (see [DEFAULT_HANDSHAKE_TIMEOUT]).
- * @param maxChunkPayload   Per-chunk payload cap forwarded to [ChunkCodec].
+ *                          discovery sits outside it (see [DEFAULT_HANDSHAKE_TIMEOUT]). kuilt's greeting, which comes last, has 10 s of its own
+ *                          as well, so a longer ceiling is only for the radio's part.
  */
 public class NearbyLoom(
     private val api: NearbyApi,
     private val serviceId: String = DEFAULT_SERVICE_ID,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val handshakeTimeout: Duration = DEFAULT_HANDSHAKE_TIMEOUT,
-    private val maxChunkPayload: Int = ChunkCodec.MAX_CHUNK_PAYLOAD,
 ) : Loom {
 
     // No loom-level peer set: each weave owns its own (#1878) — see the class KDoc.
@@ -185,20 +176,6 @@ public class NearbyLoom(
      * inherits the test dispatcher and is cleaned up when the seam is closed.
      */
     private suspend fun openSession(config: Pattern, peerId: PeerId): Seam {
-        val endpointPeers = mutableMapOf<String, PeerId>()
-        // The weave's peer-identity authority (#1821), keyed by Nearby endpoint ID and shared with
-        // the handshake that admits an id and the seam that evicts one, so both answer from the
-        // same bindings. `endpointPeers` remains the reassembly/send index and is written only
-        // where the registry has already said yes.
-        val registry = PeerIdentityRegistry<String>(peerId)
-        // Single mutex shared with the seam — all endpointPeers access on both sides
-        // serialises on this one lock, eliminating the two-mutex race.
-        val endpointPeersMutex = Mutex()
-        // This weave's roster (#1878), seeded with its own id so the seam starts at { selfId } and
-        // Weaving no matter what earlier weaves on this loom did. Seeding BEFORE construction (the
-        // loom used to add the id after) also removes a transient in which the seam existed while
-        // its own roster did not yet contain it.
-        val weavePeers = MutableStateFlow(setOf(peerId))
         // Derive from caller so background work runs on the test dispatcher.
         val seamScope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
         val advertiserRetired = Job()
@@ -206,30 +183,18 @@ public class NearbyLoom(
         // it, and only those: the advertiser waits on it, and `close` waits on the advertiser.
         val startedAdvertising = CompletableDeferred<Boolean>()
 
-        val seam = NearbySeam(
-            selfId = peerId,
-            endpointPeers = endpointPeers,
-            endpointPeersMutex = endpointPeersMutex,
-            registry = registry,
-            api = api,
-            weavePeers = weavePeers,
-            scope = seamScope,
-            maxChunkPayload = maxChunkPayload,
-            msgIdCounter = MsgIdCounter(),
-            policy = policy,
-            advertiserRetired = advertiserRetired,
-        )
+        val seam = NearbySeam(selfId = peerId, api = api, scope = seamScope, policy = policy, advertiserRetired = advertiserRetired)
 
         // UNDISPATCHED so the host's handshake collectors subscribe synchronously during open(),
         // before advertising starts and before any joiner's requestConnection emits events.
         seamScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val lost = advertiseUntilLinked(peerId, registry, seam, startedAdvertising, advertiserRetired)
+            val lost = advertiseUntilLinked(peerId, seam, startedAdvertising, advertiserRetired)
             // Outside the above, because close() waits for the advertiser that has only now retired.
             if (lost != null) seam.close(CloseReason.Error(lost))
         }
 
         try {
-            api.startAdvertising(config.sessionName, serviceId)
+            api.startAdvertising(config.sessionName, radioServiceId(serviceId))
             startedAdvertising.complete(true)
         } catch (failure: Throwable) {
             // Before the discard, whose close waits on the advertiser, which waits on this.
@@ -251,13 +216,12 @@ public class NearbyLoom(
      */
     private suspend fun CoroutineScope.advertiseUntilLinked(
         peerId: PeerId,
-        registry: PeerIdentityRegistry<String>,
         seam: NearbySeam,
         startedAdvertising: CompletableDeferred<Boolean>,
         advertiserRetired: CompletableJob,
     ): NearbyEventStreamLostException? =
         try {
-            acceptUntilLinked(peerId, registry, seam)
+            acceptUntilLinked(peerId, seam)
             null
         } catch (lost: NearbyEventStreamLostException) {
             log.error(lost) { "nearby.host.accept-lost self=${peerId.value} — tearing the seam" }
@@ -287,55 +251,28 @@ public class NearbyLoom(
      */
     private suspend fun CoroutineScope.acceptUntilLinked(
         peerId: PeerId,
-        registry: PeerIdentityRegistry<String>,
         seam: NearbySeam,
     ) {
         while (true) {
             val attempt = handshakes.incomingAttempt()
             try {
-                val link = ConnectStateMachine(
+                ConnectStateMachine(
                     selfId = peerId,
                     api = api,
                     endpointId = null,
-                    serviceId = serviceId,
                     handshakeTimeout = handshakeTimeout,
-                    registry = registry,
-                    mayClaim = { endpoint -> attempt.tryClaim(endpoint).also { if (it) seam.handshakeStarted(endpoint) } },
-                ).run(this) {} // already advertising, so no kickoff
-                admitOrRelease(seam, link)
+                    connect = seam::connecting,
+                    mayClaim = attempt::tryClaim,
+                ).run(this, trigger = {}, greet = seam::open) // already advertising, so no kickoff
                 return
             } catch (lost: NearbyEventStreamLostException) {
                 throw lost
             } catch (failure: Exception) {
                 currentCoroutineContext().ensureActive()
-                seam.handshakeFailed()
                 log.info { "nearby.host.attempt-failed self=${peerId.value} failure=$failure — still accepting" }
             } finally {
                 attempt.finish()
             }
-        }
-    }
-
-    /**
-     * Hand a completed handshake's link to [seam], or take it down if the seam closed first or will not
-     * have it. Shielded: the link exists whether or not this coroutine is cancelled, and it is either on
-     * the seam or disconnected by the time this returns.
-     *
-     * @throws ConnectionFailedException if the seam refused the link, which fails that attempt alone.
-     */
-    private suspend fun admitOrRelease(seam: NearbySeam, link: ConnectedLink) {
-        val admission = withContext(NonCancellable) {
-            seam.admitEndpoint(link).also { if (it != Admission.Admitted) releaseLateLink(link) }
-        }
-        if (admission is Admission.Refused) throw ConnectionFailedException(link.endpointId, admission.reason)
-    }
-
-    /** Runs only inside a shield, so any cancellation here is one the radio minted. */
-    private suspend fun releaseLateLink(link: ConnectedLink) {
-        try {
-            api.disconnect(link.endpointId)
-        } catch (failure: Throwable) {
-            log.debug { "nearby.loom.late-link-release-failed endpoint=${link.endpointId} failure=$failure" }
         }
     }
 
@@ -347,35 +284,17 @@ public class NearbyLoom(
      * to avoid the emit-before-subscribe race with the fake's [MutableSharedFlow].
      */
     private suspend fun joinSession(advertisement: Tag, joinerPeerId: PeerId): Seam {
-        val endpointPeers = mutableMapOf<String, PeerId>()
-        // See openSession — one registry per weave, shared with the handshake and the seam.
-        val registry = PeerIdentityRegistry<String>(joinerPeerId)
-        // Single mutex shared with the seam — same pattern as openSession.
-        val endpointPeersMutex = Mutex()
-        // This weave's roster — see openSession.
-        val weavePeers = MutableStateFlow(setOf(joinerPeerId))
         val seamScope = CoroutineScope(currentCoroutineContext() + SupervisorJob())
         var ownsDiscovery = false
 
-        val seam = NearbySeam(
-            selfId = joinerPeerId,
-            endpointPeers = endpointPeers,
-            endpointPeersMutex = endpointPeersMutex,
-            registry = registry,
-            api = api,
-            weavePeers = weavePeers,
-            scope = seamScope,
-            maxChunkPayload = maxChunkPayload,
-            msgIdCounter = MsgIdCounter(),
-            policy = policy,
-        )
+        val seam = NearbySeam(selfId = joinerPeerId, api = api, scope = seamScope, policy = policy)
 
         try {
             // Subscribe BEFORE starting discovery to avoid the emit-before-subscribe race.
             // (The fake emits EndpointFound synchronously from startDiscovery on shared flow.)
             val hostEndpointId = awaitFirstEndpointFoundThen {
                 try {
-                    api.startDiscovery(serviceId)
+                    api.startDiscovery(radioServiceId(serviceId))
                     ownsDiscovery = true
                 } catch (failure: Throwable) {
                     ownsDiscovery = failure.radioCallMayStillBeRunning()
@@ -387,19 +306,14 @@ public class NearbyLoom(
                 selfId = joinerPeerId,
                 api = api,
                 endpointId = hostEndpointId,
-                serviceId = serviceId,
                 handshakeTimeout = handshakeTimeout,
-                registry = registry,
+                connect = seam::connecting,
             )
 
-            seam.handshakeStarted(hostEndpointId)
             // run() subscribes the handshake collectors before triggering requestConnection.
-            val joinLink = handshakes.dialling(hostEndpointId) {
-                machine.run(seamScope) {
-                    api.requestConnection(advertisement.sessionName, hostEndpointId)
-                }
+            handshakes.dialling(hostEndpointId) {
+                machine.run(seamScope, trigger = { api.requestConnection(advertisement.sessionName, hostEndpointId) }, greet = seam::open)
             }
-            admitOrRelease(seam, joinLink)
 
             // If this loom's own host has a handshake in flight, it may be the other end of this one.
             handshakes.awaitIncomingSettled()
@@ -484,7 +398,7 @@ public class NearbyLoom(
         internal val NEARBY_ROLES: Set<TransportRole> =
             NEARBY_BASE_ROLES + setOf(TransportRole.Bluetooth, TransportRole.WifiDirect)
 
-        /** Default Nearby Connections service ID. */
+        /** The service id of an app that names none. */
         public const val DEFAULT_SERVICE_ID: String = "us.tractat.kuilt.nearby"
 
         /**
@@ -500,6 +414,8 @@ public class NearbyLoom(
          * Naming it `weaveTimeout` would promise a bound on `weave` that no path delivers
          * (#1430). It belongs with the `handshakeTimeout` family — a ceiling on a single
          * connection — and moves independently of the shared rendezvous default.
+         *
+         * Of these 30 s the greeting gets 10 at most: the mesh gives up a far end that has not greeted by then.
          */
         public val DEFAULT_HANDSHAKE_TIMEOUT: Duration = 30.seconds
     }
@@ -564,7 +480,13 @@ private class LocalHandshakes {
     }
 }
 
-/** What every seam and loom of this fabric says, whatever its binding. */
+/**
+ * What Nearby is told to look for. It is not the app's own [serviceId], which kuilt 0.7 looks for. The two cannot talk to each other, and a phone
+ * with 0.7 that is dialled by this build would end its session over it.
+ */
+internal fun radioServiceId(serviceId: String): String = "$serviceId.mesh"
+
+/** What this fabric can do, before there is a session. A session says it of its link. */
 internal fun nearbyCapability(
     roles: Set<TransportRole>,
     availability: FabricAvailability,
@@ -572,10 +494,9 @@ internal fun nearbyCapability(
 ): TransportCapability = TransportCapability(
     roles = roles,
     availability = availability,
-    // A listener hears nothing useful, but kuilt accepts every connection without comparing its token.
-    encrypted = Claim.No("Nearby encrypts, but nothing here checks who is at the far end"),
-    confirmsFlush = Claim.No("Nearby does not say whether a disconnect throws away what it has taken"),
+    encrypted = Claim.No(NEARBY_NOT_ENCRYPTED),
+    confirmsFlush = Claim.Yes,
     watchesPath = watchesPath,
     reach = Reach.DIRECT,
-    features = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
+    features = LinkFeatures.of { FeatureSupport.Shared },
 )
