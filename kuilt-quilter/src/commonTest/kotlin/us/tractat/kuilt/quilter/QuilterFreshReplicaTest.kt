@@ -11,6 +11,10 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.crdt.JsonCrdt
+import us.tractat.kuilt.crdt.JsonNode
+import us.tractat.kuilt.crdt.JsonValue
+import us.tractat.kuilt.crdt.MVRegister
 import us.tractat.kuilt.crdt.ORSet
 import us.tractat.kuilt.crdt.VersionVector
 import us.tractat.kuilt.test.assertAll
@@ -32,7 +36,7 @@ class QuilterFreshReplicaTest {
         val ids = List(1_000) { freshReplicaId(restarting).value }
         assertAll(
             { assertEquals(1_000, ids.toSet().size, "each is new") },
-            { assertEquals(emptyList(), ids.filterNot { Regex("phone#[0-9a-z]{10}").matches(it) }, "in one form") },
+            { assertEquals(emptyList(), ids.filterNot { Regex("phone#[0-9a-z]{14}").matches(it) }, "in one form") },
         )
     }
 
@@ -41,6 +45,23 @@ class QuilterFreshReplicaTest {
         val peers = listOf("p", "p-1", "p1", "p10", "p2", "pa", "q").map(::PeerId)
         val ids = peers.map(::freshReplicaId)
         assertEquals(ids, ids.sorted())
+    }
+
+    /** A room takes a peer id of any length, and a [JsonCrdt] no replica id over 256 bytes. */
+    @Test
+    fun `an id for a peer with a very long one can still write a document`() {
+        val names = listOf("p".repeat(60_000), "é".repeat(200), "x" + "é".repeat(200), "xx" + "\uD83D\uDE00".repeat(100), "xyz" + "語".repeat(100), "p".repeat(127) + "\uD83D\uDE00")
+        val ids = names.map { freshReplicaId(PeerId(it)) }
+        assertAll(
+            { ids.forEach { JsonCrdt.empty(it).set("title", JsonNode.Leaf(MVRegister.empty<JsonValue>().set(it, JsonValue.Str("a")))) } },
+            { assertEquals(List(names.size) { true }, names.zip(ids) { name, id -> name.startsWith(id.value.substringBeforeLast('#')) }, "begins with the peer's") },
+            { assertEquals(listOf(143, 143, 142, 141, 141, 142), ids.map { it.value.encodeToByteArray().size }, "bytes") },
+        )
+    }
+
+    @Test
+    fun `an id for a peer of 128 bytes holds the whole of it`() {
+        assertEquals("p".repeat(128), freshReplicaId(PeerId("p".repeat(128))).value.substringBeforeLast('#'))
     }
 
     @Test

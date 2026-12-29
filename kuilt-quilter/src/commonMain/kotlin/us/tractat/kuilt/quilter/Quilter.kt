@@ -2808,29 +2808,44 @@ private data class StatePair(val theirs: Long, val ours: Long)
 private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVector, val expiry: Job)
 
 /**
- * An id for one [Quilter] of [peer] to write under, a new one at each call: the peer's own id, a `#`, and random digits.
+ * An id for one [Quilter] of [peer] to write under, a new one at each call: the peer's own id, a `#`, and 14 random letters and digits.
  *
  * It is new so that a peer that restarts with nothing stored does not name its first writes as it named the first ones of its
  * last run. The merge takes two writes with one name for the same one, and drops both or counts one (#4821). The id of a peer
  * is often the same in each run. One that acts as a persona always has the same.
  *
  * It starts with the peer's id so that a log can be read, and so that two peers that write at once are ordered by their own
- * ids and not by chance.
+ * ids and not by chance. So the peer that wrote as an id is what stands before its last `#`. That is no proof, since a peer can
+ * write under any id. A peer id of more than 128 bytes is cut there, because a [us.tractat.kuilt.crdt.JsonCrdt] takes no
+ * replica id of more than 256. An app that has to match the two for sure sends the pair itself.
  *
  * Every id that has written stays in the data for good, at about the length of the id. So a peer that starts often, in a room
  * whose data lives for years, is better off with one id of its own, if it stores the data. [ReplicaId] says when that is safe.
  */
 @OptIn(ExperimentalUuidApi::class)
 public fun freshReplicaId(peer: PeerId): ReplicaId {
-    val digits = Uuid.random().toLongs { high, _ -> (high.toULong() % FRESH_ID_LIMIT).toString(FRESH_ID_RADIX) }
-    return ReplicaId("${peer.value}#${digits.padStart(FRESH_ID_DIGITS, '0')}")
+    val digits = Uuid.random().toULongs { high, low -> listOf(high, low) }
+        .joinToString("") { (it % FRESH_ID_LIMIT).toString(FRESH_ID_RADIX).padStart(FRESH_ID_DIGITS, '0') }
+    return ReplicaId("${peer.value.cutTo(FRESH_ID_PEER_BYTES)}#$digits")
 }
 
+/** As much of the front of this text as fits in [bytes] bytes of UTF-8, with no character cut in two. */
+private fun String.cutTo(bytes: Int): String {
+    if (length <= bytes && encodeToByteArray().size <= bytes) return this
+    // Of the first [bytes] characters none that stays can lie beyond [bytes] bytes, so a long text is not encoded whole.
+    val front = take(bytes).let { if (it.last().isHighSurrogate()) it.dropLast(1) else it }
+    val encoded = front.encodeToByteArray()
+    var end = minOf(bytes, encoded.size)
+    while (end in 1..<encoded.size && encoded[end].toInt() and 0xC0 == 0x80) end--
+    return encoded.decodeToString(0, end)
+}
+
+private const val FRESH_ID_PEER_BYTES = 128
 private const val FRESH_ID_RADIX = 36
 
-/** Random digits, about 51 bits. They only have to tell the runs of one peer apart: ten thousand of them meet by a chance of one in 70 million. */
-private const val FRESH_ID_DIGITS = 10
-private const val FRESH_ID_LIMIT = 3_656_158_440_062_976UL // 36^10
+/** The random digits taken from each half of a UUID. The two halves give 72 bits together. */
+private const val FRESH_ID_DIGITS = 7
+private const val FRESH_ID_LIMIT = 78_364_164_096UL // 36^7
 
 /**
  * Convenience factory for [Quilter] that gives it a new [replica] id ([freshReplicaId]).
