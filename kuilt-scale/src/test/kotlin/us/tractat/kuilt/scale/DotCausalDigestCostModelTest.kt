@@ -66,7 +66,7 @@ import kotlin.time.Instant
  *    the same gap defeats the *diff* as well as the *gate*.
  * 3. *"`Delivered.vector` is already on the wire, so this may be closer to using existing state
  *    than adding any."* — **False for these types.** `Quilted.causalDots()` defaults to the empty
- *    set and only `Rga`/`Fugue`/`MovableTree`/`JsonCrdt` override it; `ORSet`, `ORMap` and
+ *    set and only `Rga`/`Fugue`/`MovableTree` override it; `ORSet`, `ORMap` and
  *    `MVRegister` do not. Their `Delivered.vector` is `VersionVector.EMPTY`, so the vector #1986
  *    proposes to reuse does not exist yet.
  *
@@ -112,7 +112,7 @@ class DotCausalDigestCostModelTest {
     /** Virtual-time steps used to settle handshakes and first-contact traffic before metering. */
     private val flushSteps = 32
 
-    /** [buildInMemoryMesh] names peers `peer-N`, and [Quilter] defaults its replica to the peer id. */
+    /** [buildInMemoryMesh] names peers `peer-N`, and each [Quilter] here writes under its peer's id. */
     private val meshSender = ReplicaId("peer-0")
 
     private val replica = ReplicaId("replica-0")
@@ -537,6 +537,7 @@ class DotCausalDigestCostModelTest {
         val quilters = gossips.map { gossip ->
             Quilter(
                 seam = gossip,
+                replica = ReplicaId(gossip.selfId.value),
                 initial = state,
                 valueSerializer = ORSet.serializer(string),
                 scope = backgroundScope,

@@ -5,16 +5,17 @@ description: Use BEFORE writing networking, sync, telemetry or scheduling code o
 
 # kuilt primitives — check before you build
 
-kuilt very likely ships the thing you are about to write. The four below are the ones
+kuilt very likely ships the thing you are about to write. The five below are the ones
 written by hand most often, so they route from here. For anything else, open the one
 reference file your family names: it lists every route, row by row.
 
-## The four everyone hand-rolls
+## The five everyone hand-rolls
 
 |You're about to write…|Use instead|Jump to|
 |---|---|---|
 |a rejoin/reconnect loop, a resume token, a grace window|nothing to call: the room says Hello again; `DeviceKeyStore` on the factory|`session.md#rejoin--reconnect`|
-|a last-write-wins register, a set, a shared JSON document; replicating a CRDT by hand|`LWWRegister`/`LWWMap`, `GSet`, `ORSet`/`ORMap`, `JsonCrdt`; `Quilter`|`replication.md#replicated-data`|
+|a last-write-wins register, a set; replicating a CRDT by hand|`LWWRegister`/`LWWMap`, `GSet`, `ORSet`/`ORMap`; `Quilter`|`replication.md#replicated-data`|
+|a shared JSON document|`JsonCrdt.edit`|`replication.md#a-shared-document-people-edit`|
 |a `try` inside `onEach { … }.launchIn(scope)`, a pump that dies silently|`Flow.pumpIn` (`PumpFailure.ITEM`/`UPSTREAM`)|`fabrics.md#long-lived-pumps`|
 |a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`/`WriteTooLarge`|`fabrics.md#payload-limits`|
 

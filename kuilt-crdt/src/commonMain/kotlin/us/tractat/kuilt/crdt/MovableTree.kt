@@ -278,6 +278,10 @@ public class MovableTree<V> private constructor(
      * see. A move from there that arrives late can end somewhere else than it would have without the
      * clean-up. It ends at the same place for everybody, and no node is lost.
      *
+     * **In a room where not everybody is linked to everybody that is always so,** as in a star or a partial mesh. The
+     * [stableCut] of a member leaves out those that it has no link to. There, only a member that is linked to all others
+     * should clean up: in a star, the hub (#4871).
+     *
      * A front that takes long is done in part, and a further call goes on from there.
      *
      * @param stableCut `S` — elementwise min over live peers' delivered VVs.
@@ -422,7 +426,10 @@ public class MovableTree<V> private constructor(
         /** The reserved id of the tree's root node. The root has no parent. */
         public const val ROOT_ID: String = "__root__"
 
-        /** How much of the front one [compact] looks at: some tens of milliseconds' worth on a JVM. */
+        /**
+         * How much of the front one [compact] looks at. That takes some tens of milliseconds on a JVM for a plain log, and up
+         * to half a second for a long one that is built to be slow (#4872).
+         */
         internal const val CLEAN_UP_STEPS: Long = 20_000_000
 
         /** The time of the first op of a tree, unless the app gives a later one. */

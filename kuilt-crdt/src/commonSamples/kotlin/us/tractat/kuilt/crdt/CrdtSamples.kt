@@ -340,43 +340,96 @@ internal fun sampleJsonCrdt() {
         JsonContent.Object("name" to JsonContent.Value(name), "price" to JsonContent.Value(price))
 
     // Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
-    var byAnn = JsonCrdt.empty().piece { it.set(ann, venues, JsonContent.List(venue("Café", 25))) }
-    byAnn = byAnn.piece { it.insert(ann, venues, after = it.elements(venues).lastOrNull(), venue("Park", 0)) }
+    var byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(venues, JsonContent.List(venue("Café", 25))) } }
+    byAnn = byAnn.piece { it.edit(ann) { insert(venues, after = elements(venues).lastOrNull(), venue("Park", 0)) } }
     var byBob = byAnn
 
     // Bob changes one price. Only that price travels, however long the list is.
     val cafe = byBob.elements(venues).first()
     val price = venues / cafe / "price"
-    val cheaper = byBob.set(bob, price, JsonContent.Value(20))
+    val cheaper = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
     check(cheaper.delta.content == JsonContent.Object("venues" to JsonContent.List(JsonContent.Object("price" to JsonContent.Value(20)))))
     byAnn = byAnn.piece(cheaper)
     byBob = byBob.piece(cheaper)
     check(byAnn[venues / cafe] == venue("Café", 20))
 
     // Both change it at once. Neither had seen the other's price, so both are there.
-    val annsPrice = byAnn.set(ann, price, JsonContent.Value(22))
-    val bobsPrice = byBob.set(bob, price, JsonContent.Value(18))
+    val annsPrice = byAnn.edit(ann) { set(price, JsonContent.Value(22)) }
+    val bobsPrice = byBob.edit(bob) { set(price, JsonContent.Value(18)) }
     byAnn = byAnn.piece(annsPrice).piece(bobsPrice)
     byBob = byBob.piece(bobsPrice).piece(annsPrice)
     check(byAnn == byBob)
     check((byAnn[price] as JsonContent.Value).candidates == setOf(JsonValue.Num(22.0), JsonValue.Num(18.0)))
 
     // Whoever sees both settles it by writing once more.
-    val settled = byBob.set(bob, price, JsonContent.Value(20))
+    val settled = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
     byAnn = byAnn.piece(settled)
     byBob = byBob.piece(settled)
     check(byAnn[price] == JsonContent.Value(20))
 
     // Ann removes the café, and Bob taps on it before that reaches him. It arrives, and then he taps again.
-    val removed = byAnn.remove(ann, venues / cafe)
+    val removed = byAnn.edit(ann) { remove(venues / cafe) }
     byBob = byBob.piece(removed)
     val refused = try {
-        byBob.set(bob, price, JsonContent.Value(19))
+        byBob.edit(bob) { set(price, JsonContent.Value(19)) }
         false
     } catch (gone: ElementGoneException) {
         true // tell Bob that the café is gone
     }
     check(refused)
+}
+
+/** A shared checklist, read as an app shows it: a text and a tick for each row. */
+@Suppress("unused")
+internal fun sampleJsonCrdtRead() {
+    val ann = ReplicaId("Ann")
+    val bob = ReplicaId("Bob")
+    val items = JsonPath("items")
+    fun item(text: String) = JsonContent.Object("text" to JsonContent.Value(text), "done" to JsonContent.Value(false))
+    val start = JsonCrdt.empty().piece { it.edit(ann) { set(items, JsonContent.List(item("milk"), item("bread"))) } }
+    val (milk, bread) = start.elements(items)
+    val removed = start.edit(ann) { remove(items / bread) }
+    val ticked = start.edit(bob) {
+        set(items / milk / "done", JsonContent.Value(true))
+        set(items / bread / "done", JsonContent.Value(true))
+    }
+    val doc = start.piece(removed).piece(ticked)
+
+    // The text at a place. If two people wrote one at the same time, all phones take the same of the two.
+    fun JsonContent?.text(): String? =
+        (this as? JsonContent.Value)?.candidates?.firstNotNullOfOrNull { (it as? JsonValue.Str)?.value }
+
+    // Ticked, if at least one of them ticked it.
+    fun JsonContent?.isTicked(): Boolean =
+        (this as? JsonContent.Value)?.candidates.orEmpty().contains(JsonValue.Bool(true))
+
+    // Somebody ticked the bread while somebody else removed it, so it is there without its text.
+    val rows = doc.elements(items).map { id -> (doc[items / id / "text"].text() ?: "?") to doc[items / id / "done"].isTicked() }
+    check(rows == listOf("milk" to true, "?" to true))
+}
+
+/** What two people get who write at the same place at the same time: a list each, a list and an object, a tick and an untick. */
+@Suppress("unused")
+internal fun sampleJsonCrdtAtOnce() {
+    val ann = ReplicaId("Ann")
+    val bob = ReplicaId("Bob")
+    val items = JsonPath("items")
+    val list = JsonContent.List(JsonContent.Value("milk"), JsonContent.Value("bread"))
+
+    // Each phone starts with a list of its own. Then everything is there twice.
+    val byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(items, list) } }
+    val byBob = JsonCrdt.empty().piece { it.edit(bob) { set(items, list) } }
+    check(byAnn.piece(byBob)[items] == JsonContent.List(list.elements + list.elements))
+
+    // One writes an object where the other writes a list. Everybody sees the object, and the list is hidden.
+    val asObject = JsonCrdt.empty().piece { it.edit(bob) { set(items / "milk", JsonContent.Value(true)) } }
+    check(byAnn.piece(asObject)[items] == JsonContent.Object("milk" to JsonContent.Value(true)))
+
+    // Two ticks are one tick. A tick and an untick are both there, and the app decides what it shows.
+    val done = JsonPath("done")
+    fun tick(who: ReplicaId, on: Boolean) = JsonCrdt.empty().piece { it.edit(who) { set(done, JsonContent.Value(on)) } }
+    check(tick(ann, true).piece(tick(bob, true))[done] == JsonContent.Value(true))
+    check(tick(ann, true).piece(tick(bob, false))[done] == JsonContent.Value(setOf(JsonValue.Bool(true), JsonValue.Bool(false))))
 }
 
 // ── BoundedCounter ────────────────────────────────────────────────────────────

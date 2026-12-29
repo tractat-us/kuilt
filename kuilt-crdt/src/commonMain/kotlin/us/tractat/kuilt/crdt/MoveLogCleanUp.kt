@@ -10,7 +10,8 @@ package us.tractat.kuilt.crdt
  * longer needs *at this point*:
  * - an op that is skipped, since it changed nothing;
  * - an op that a later one on the same node has replaced, if every op between the two is still applied without it.
- *   Those are the only ones that can tell the difference: after the later one, the tree is the same.
+ *   Those are the only ones that can tell the difference: after the later one, the tree is the same. And none of them
+ *   may be a skipped op that made a node: it stays in the log for its value, and without the replaced op it might count.
  *
  * So what is gone after an op depends on nothing that comes later. A member whose front is longer has let go of all
  * that one with a shorter front has, and more. That is why the clean-ups of two members never contradict each other,
@@ -44,6 +45,9 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
     /** Whether some op has put a node under this one. */
     private val isParent = BooleanArray(ids.size)
 
+    /** The ops that make a node and were skipped, in log order. An app can cause one by moving a node before it is made. */
+    private val skippedMakers = mutableListOf<Int>()
+
     /** The replaced ops that an op holds. */
     private val holds = HashMap<Int, MutableSet<Int>>()
 
@@ -65,17 +69,18 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
      */
     fun run(maxSteps: Long): Set<Dot> {
         var end = Long.MAX_VALUE
+        val rootMoves = gone.size // One of them can be the last of the front, which stays. So they start no count.
         for (op in ops.indices) {
             if (steps > end) break
             take(op)
-            if (end == Long.MAX_VALUE && gone.isNotEmpty()) end = steps + minOf(maxSteps, Long.MAX_VALUE - 1 - steps)
+            if (end == Long.MAX_VALUE && gone.size > rootMoves) end = steps + minOf(maxSteps, Long.MAX_VALUE - 1 - steps)
         }
         return gone
     }
 
     private fun take(op: Int) {
         if (wouldCycle(op)) {
-            if (ops[op].value == null) gone += ops[op].dot
+            if (ops[op].value == null) gone += ops[op].dot else skippedMakers += op
             return
         }
         append(op)
@@ -100,9 +105,12 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
      * Whether some op between [op] and the next one on its node would be skipped without [op]. The tree is then the
      * same but for this node, which is still where it was before. So only an op that moves a node above that old
      * place can make a cycle, and only if it moves it to somewhere below this node.
+     *
+     * A skipped op that made a node holds it for good, so that needs no note.
      */
     private fun isHeld(op: Int): Boolean {
         val replacedBy = placedAfter[op]
+        if (isMakerSkippedBetween(op, replacedBy)) return true
         treeBefore(op)
         markAbove(node[op], NONE, true)
         var held = false
@@ -127,6 +135,12 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
         }
         markAbove(node[op], NONE, false)
         return held
+    }
+
+    /** A search, so that a log with many of them costs no steps that [run] does not count. */
+    private fun isMakerSkippedBetween(op: Int, replacedBy: Int): Boolean {
+        val next = skippedMakers.binarySearch(op).inv() // [op] itself is not among them
+        return next < skippedMakers.size && skippedMakers[next] < replacedBy
     }
 
     /**

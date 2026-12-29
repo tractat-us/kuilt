@@ -6,6 +6,21 @@
 
 { src="../../kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt" include-symbol="sampleQuilterSetup" }
 
+## The id a replica writes under
+
+A CRDT names each write by who made it and by a count. The count starts from what the replica holds, so two
+replicas that start empty under one id give their first writes the same names. Merging them then keeps one write
+of the two, or neither, and nothing reports it.
+
+So `Quilter` writes under a new id each time you make one, `freshReplicaId(seam.selfId)`. Don't pass
+`ReplicaId(seam.selfId.value)`: a peer often has the same id each time its app starts, and one that acts as a
+persona always does. Read the id from `replicator.replica` when a write asks for one.
+
+Pass an id of your own only if the app stores the state and restores it before it writes. That is worth doing
+where a peer starts often and the data lives for years, because every id that has written stays in the data. For a
+set, a counter or an `Rga` that is about 64 bytes for each start that wrote. An `ORMap` keeps one whole value for each
+key and each start that wrote it, so for a map store the state and pass one id.
+
 ## Two-peer GCounter convergence
 
 { src="../../kuilt-quilter/src/commonTest/kotlin/us/tractat/kuilt/quilter/QuilterTest.kt" include-symbol="twoPeerGCounterConverges" }
