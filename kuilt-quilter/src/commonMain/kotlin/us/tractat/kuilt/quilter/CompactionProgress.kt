@@ -1,6 +1,9 @@
 package us.tractat.kuilt.quilter
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.StateFlow
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.CompactionProgress")
 
 internal const val STALLED_CALLBACK: String =
     "applyCompaction did not update state; wire it to the Quilter.apply that publishes state"
@@ -23,4 +26,24 @@ internal const val STALLED_CALLBACK: String =
  */
 internal fun <S> checkCompactionApplied(state: StateFlow<S>, before: S) {
     check(state.value != before) { STALLED_CALLBACK }
+}
+
+/**
+ * Applies a compaction of [items] with [apply], in halves where the whole is more than the connection carries in one
+ * message ([WriteTooLarge]). Each item is droppable by itself, so any part of a compaction is one too.
+ *
+ * Returns `false` when not even one item fits. What was not applied then stays for a later evaluation.
+ */
+internal fun <T> compactInParts(items: List<T>, apply: (List<T>) -> Unit): Boolean {
+    try {
+        apply(items)
+        return true
+    } catch (tooLarge: WriteTooLarge) {
+        if (items.size == 1) {
+            logger.warn { "a compaction stops, since not one element of it fits: ${tooLarge.message}" }
+            return false
+        }
+    }
+    val half = items.size / 2
+    return compactInParts(items.take(half), apply) && compactInParts(items.drop(half), apply)
 }

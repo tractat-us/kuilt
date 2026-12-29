@@ -267,9 +267,18 @@ public fun interface MonotonicMillis {
  *   than the encoded state (#4452): a peer that far behind catches up faster from a snapshot.
  *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed, and
  *   so they are for a requester that could not read our last whole state.
- * - A write whose frame is over [Seam.maxPayloadBytes] is not carried, and later writes of this replica
- *   wait behind it at every peer. So does a peer that needs a whole state over that limit. Both are
- *   logged as warnings, with the size and the limit (#3144).
+ *
+ * ## A write that is too large
+ * A write goes to the peers as one message, and a connection has a limit for those ([Seam.maxPayloadBytes]).
+ * A write over it throws [WriteTooLarge], and nothing has changed then. Its message has this class's own
+ * header in it, so a value a little under the limit can be too large as well.
+ *
+ * **The limit can fall when somebody joins**, since the newcomer's link may carry less. A write just before that
+ * may be accepted and then not reach them, or not reach anybody. Every later write of this replica waits
+ * behind it at each peer that did not get it. The same goes for a whole state that has grown over the limit: a peer that needs
+ * it to catch up stays behind. Both are logged as warnings, with the size and the limit (#3144).
+ *
+ * The limit used is the last one read: as peers come and go, with each send, and after a refusal.
  *
  * ## Peers on another build
  * Members of a room need not run the same version. A field or a kind of message this build does not
@@ -595,10 +604,11 @@ public class Quilter<S : Quilted<S>>(
     internal val heldForTest: List<S> get() = lock.section { held.map { it.delta } }
 
     /**
-     * [Seam.maxPayloadBytes] as last read, or `null` before the first read. A send reads it, holding no
-     * lock, because a mesh takes its own lock to answer ([sendFullStateOrReplay]).
+     * [Seam.maxPayloadBytes] as last read, or `null` before the first read. A write never reads it itself,
+     * because a mesh takes its own lock to answer ([sendFullStateOrReplay]), and the writer may hold one of its
+     * own. It is read here, as [Seam.peers] changes, with each send, and after a refusal ([notePayloadLimit]).
      */
-    private val payloadLimit = atomic<PayloadLimit?>(null)
+    private val payloadLimit = atomic(seam.maxPayloadBytes?.let(::PayloadLimit))
     private val knownPeers: MutableSet<PeerId> = mutableSetOf()
 
     /** Per-peer acked-through-seq for MY deltas: ackedThrough[peer] = highest seq B has acked. */
@@ -890,7 +900,10 @@ public class Quilter<S : Quilted<S>>(
             .launchIn(this.scope)
 
         val peersJob = seam.peers
-            .onEach { currentPeers -> onPeersChanged(currentPeers) }
+            .onEach { currentPeers ->
+                learnPayloadLimit()
+                onPeersChanged(currentPeers)
+            }
             .launchIn(this.scope)
 
         val antiEntropyJob = this.scope.launch { runAntiEntropy() }
@@ -931,6 +944,7 @@ public class Quilter<S : Quilted<S>>(
      * Returning therefore says nothing about the frame: a [close] straight after this call cancels
      * it. Use [drainAndClose] to tear down without losing it.
      *
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
      * @throws IllegalStateException if this replicator has been [close]d, or if this is called from the transform of a
      *   [mutate] or [mutateOrSkip] on this same replicator.
      */
@@ -947,6 +961,7 @@ public class Quilter<S : Quilted<S>>(
      * asked once, and a `true` means the patch is in [state]. As with [apply], a close that lands
      * during the call can still cancel the frame.
      *
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
      * @throws IllegalStateException if this is called from the transform of a [mutate] or [mutateOrSkip] on this same
      *   replicator.
      */
@@ -954,10 +969,11 @@ public class Quilter<S : Quilted<S>>(
     public fun applyIfOpen(patch: Patch<S>): Boolean = lock.section {
         refuseInTransform()
         if (closed) return@section false
+        val frame = encodeToFit(patch.delta)
         truth.state = truth.state.piece(patch)
         lastLocalWriteAt = clock.now()
         recomputeDeliveredLocal()
-        if (held.isNotEmpty() || outweighsState(waitingBytes)) hold(patch.delta) else sendDelta(patch.delta)
+        if (held.isNotEmpty() || outweighsState(waitingBytes)) keep(HeldDelta(patch.delta, frame.size.toLong())) else sendDelta(patch.delta, frame)
         // Last, after the broadcast: [deltaTargets] is the consumer's selector, and a throw from
         // it must not leave a write applied but never sent.
         collectIfUntargeted(deltaTargets(knownPeers))
@@ -985,6 +1001,7 @@ public class Quilter<S : Quilted<S>>(
      * ```
      *
      * @sample us.tractat.kuilt.quilter.sampleQuilterConvenience
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
      * @throws IllegalStateException if this replicator has been [close]d, or if this is called from the transform of
      *   another [mutate] or [mutateOrSkip] on this same replicator.
      */
@@ -1052,6 +1069,7 @@ public class Quilter<S : Quilted<S>>(
      * @return `true` if [transform] returned a patch and it was applied and broadcast; `false` if
      *   [transform] declined, in which case nothing changed and no frame was sent.
      * @sample us.tractat.kuilt.quilter.sampleQuilterMutateOrSkip
+     * @throws WriteTooLarge if the connection cannot carry this write. Nothing has changed then ([Quilter], *A write that is too large*).
      * @throws IllegalStateException if this replicator has been [close]d — checked **before**
      *   [transform] runs, so it fires on the declining path as well as the publishing one. Also if this is called from the
      *   transform of another [mutate] or [mutateOrSkip] on this same replicator.
@@ -1620,12 +1638,24 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Numbers [delta] and sends it. Its frame counts in [waitingBytes] until [Seam.broadcast] has
-     * ended, however it ends, and what is held is looked at again then. Under [lock].
+     * The frame of a new local write, or [WriteTooLarge] when the seam does not carry it. Before the write has changed
+     * anything, and with the highest seq it can get: each write held before it takes one at most. Under [lock].
      */
-    private fun sendDelta(delta: S) {
+    private fun encodeToFit(delta: S): ByteArray {
+        val frame = encodeDelta(nextSeq + held.size + 1, delta)
+        val limit = payloadLimit.value?.bytes ?: return frame
+        if (frame.size <= limit) return frame
+        // The limit may have risen with no peer coming or going. Then the next try is judged by the new one.
+        launchAfterRelease { notePayloadLimit() }
+        throw WriteTooLarge(frame.size, limit)
+    }
+
+    /**
+     * Numbers [delta] and sends it as [frame], which has the next seq in it. The frame counts in [waitingBytes] until
+     * [Seam.broadcast] has ended, however it ends, and what is held is looked at again then. Under [lock].
+     */
+    private fun sendDelta(delta: S, frame: ByteArray = encodeDelta(nextSeq + 1, delta)) {
         val seq = ++nextSeq
-        val frame = encodeDelta(seq, delta)
         pendingDeltas[seq] = PendingDelta(delta, encodedBytes = frame.size)
         waitingBytes += frame.size
         launchAfterRelease(writeSends) {
@@ -1644,7 +1674,8 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Says so when the frame of write [seq] is over what the seam promises to carry. [Seam.broadcast] drops such a frame
+     * Says so when the frame of write [seq] is over what the seam promises to carry. The limit has fallen since the write was
+     * accepted ([encodeToFit]). [Seam.broadcast] drops such a frame
      * without a word. No [QuiltMessage.Resend] brings it back, and a whole state holds it, so that is too large as well. Every
      * later write of this replica then waits behind it, at every peer (#3144).
      */
@@ -1672,8 +1703,16 @@ public class Quilter<S : Quilted<S>>(
      * ([fitTogether]), so the first read joins it. A [hold] that saw no limit had [lock], so this waits
      * for it and finds its write.
      */
-    private fun notePayloadLimit() {
-        if (payloadLimit.getAndSet(PayloadLimit(seam.maxPayloadBytes)) != null) return
+    private fun notePayloadLimit() = notePayloadLimit(seam.maxPayloadBytes)
+
+    /** [notePayloadLimit] as peers come and go. A seam with nobody on it may have no limit yet, and that is not a first read. */
+    private fun learnPayloadLimit() {
+        val bytes = seam.maxPayloadBytes
+        if (bytes != null || payloadLimit.value != null) notePayloadLimit(bytes)
+    }
+
+    private fun notePayloadLimit(bytes: Int?) {
+        if (payloadLimit.getAndSet(PayloadLimit(bytes)) != null) return
         lock.section {
             val separate = held.toList()
             held.clear()
@@ -1682,19 +1721,14 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Keeps a local write back while the sends already waiting outweigh the state (#4452), joined to
-     * the ones held before it where they fit one frame together.
+     * Keeps a local [write] back while the sends already waiting outweigh the state (#4452), joined to
+     * the last one held before it where they fit one frame together.
      *
      * It gets no seq, so no message can name it: a [QuiltMessage.FullState] or a digest sent
      * meanwhile carries [nextSeq], below the seq it will have, though the state in it has the write.
      * Naming a higher one would make the recipient drop the delta as a duplicate when it comes.
      * Under [lock].
      */
-    private fun hold(delta: S) {
-        keep(HeldDelta(delta, encodeDelta(nextSeq + 1, delta).size.toLong()))
-    }
-
-    /** Adds [write] to [held], in the last delta there if it fits. Under [lock]. */
     private fun keep(write: HeldDelta<S>) {
         val last = held.lastOrNull()
         if (last != null && fitTogether(last, write)) last.join(write) else held.addLast(write)

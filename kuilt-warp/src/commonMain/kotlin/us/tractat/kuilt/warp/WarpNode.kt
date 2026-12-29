@@ -50,6 +50,7 @@ import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.WriteTooLarge
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.Committed
@@ -674,6 +675,8 @@ public class WarpNode(
      * Idempotent at the ORMap level: a concurrent enqueue of the same [taskId] on
      * another peer survives merge (add-wins on the key; LWW picks one descriptor if
      * two concurrent enqueues race on the same ID).
+     *
+     * @throws WriteTooLarge if the task with its arguments is more than the connection carries. It is not queued then.
      */
     public fun enqueue(taskId: TaskId, descriptor: TaskDescriptor) {
         lock.withLock {
@@ -1714,14 +1717,25 @@ public class WarpNode(
             if (resultsQuilter.current[taskId] != null) {
                 _duplicates = _duplicates.piece(_duplicates.inc(replica).delta)
             }
-            val ts = ++timestampCounter
-            lock.mutate(resultsQuilter) { board ->
-                board.put(
-                    replica = replica,
-                    key = taskId,
-                    value = LWWRegister.empty<OpResult>().set(replica, ts, opResult),
-                )
+            try {
+                writeResult(taskId, opResult)
+            } catch (tooLarge: WriteTooLarge) {
+                // The task ran, and would only run again to the same end. So it is over, and everybody can read why.
+                logger.warn { "WarpNode($selfId): the result of $taskId reaches nobody: ${tooLarge.message}" }
+                writeResult(taskId, OpResult.failure("the result is too large to share: ${tooLarge.message}"))
             }
+        }
+    }
+
+    /** Under [lock]. */
+    private fun writeResult(taskId: TaskId, opResult: OpResult) {
+        val ts = ++timestampCounter
+        lock.mutate(resultsQuilter) { board ->
+            board.put(
+                replica = replica,
+                key = taskId,
+                value = LWWRegister.empty<OpResult>().set(replica, ts, opResult),
+            )
         }
     }
 

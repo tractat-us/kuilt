@@ -7,8 +7,6 @@ import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.core.PayloadTooLarge
-import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.test.assertAll
@@ -21,15 +19,19 @@ import kotlin.time.Duration.Companion.minutes
 /** What a connection does not carry because of its size is a warning with both numbers, since no peer hears of it (#3144). */
 class TooLargeFrameLogTest {
 
+    /** Cy's link carries less than Bob's did. Ann's write was accepted before she knew of it. */
     @Test
-    fun `a write over the limit is a warning that names its size and the limit`() = runTest {
+    fun `a write that a fallen limit left behind is a warning that names its size and the limit`() = runTest {
         val loom = InMemoryLoom()
-        val ann = quilterOn(NarrowSeam(loom.host(Pattern("notes")), LIMIT), 1)
-        val bob = quilterOn(NarrowSeam(loom.join(InMemoryTag("bob")), LIMIT), 2)
+        val narrow = LimitedSeam(loom.host(Pattern("notes")), 2 * LIMIT)
+        val ann = quilterOn(narrow, 1)
+        val bob = quilterOn(LimitedSeam(loom.join(InMemoryTag("bob")), 2 * LIMIT), 2)
         testScheduler.advanceTimeBy(1.minutes)
 
         val warnings = warnings {
             ann.mutate { it.add("small") }
+            testScheduler.runCurrent()
+            narrow.maxPayloadBytes = LIMIT
             ann.mutate { it.add("x".repeat(LIMIT)) }
             ann.mutate { it.add("later") }
             testScheduler.advanceTimeBy(1.minutes)
@@ -46,13 +48,13 @@ class TooLargeFrameLogTest {
     @Test
     fun `a whole state over the limit is one warning for each peer`() = runTest {
         val loom = InMemoryLoom()
-        val ann = quilterOn(NarrowSeam(loom.host(Pattern("notes")), LIMIT), 1)
+        val ann = quilterOn(LimitedSeam(loom.host(Pattern("notes")), LIMIT), 1)
         repeat(20) { n -> ann.mutate { it.add("note-$n-".padEnd(100, 'x')) } }
         testScheduler.advanceTimeBy(1.minutes)
 
         val warnings = warnings {
-            quilterOn(NarrowSeam(loom.join(InMemoryTag("bob")), LIMIT), 2)
-            quilterOn(NarrowSeam(loom.join(InMemoryTag("cy")), LIMIT), 3)
+            quilterOn(LimitedSeam(loom.join(InMemoryTag("bob")), LIMIT), 2)
+            quilterOn(LimitedSeam(loom.join(InMemoryTag("cy")), LIMIT), 3)
             testScheduler.advanceTimeBy(20.minutes)
         }.filter { "whole state" in it }
 
@@ -66,9 +68,9 @@ class TooLargeFrameLogTest {
     @Test
     fun `nothing is said while all fits`() = runTest {
         val loom = InMemoryLoom()
-        val ann = quilterOn(NarrowSeam(loom.host(Pattern("notes")), LIMIT), 1)
+        val ann = quilterOn(LimitedSeam(loom.host(Pattern("notes")), LIMIT), 1)
         val warnings = warnings {
-            val bob = quilterOn(NarrowSeam(loom.join(InMemoryTag("bob")), LIMIT), 2)
+            val bob = quilterOn(LimitedSeam(loom.join(InMemoryTag("bob")), LIMIT), 2)
             repeat(5) { n -> ann.mutate { it.add("note-$n") } }
             testScheduler.advanceTimeBy(1.minutes)
             assertEquals(5, bob.state.value.elements.size, "rig: all arrived")
@@ -88,18 +90,6 @@ class TooLargeFrameLogTest {
         clock = MonotonicMillis { testScheduler.currentTime },
         random = Random(seed),
     )
-
-    /** Carries no payload over [maxPayloadBytes], as [Seam.maxPayloadBytes] asks of a seam. */
-    private class NarrowSeam(private val delegate: Seam, override val maxPayloadBytes: Int) : Seam by delegate {
-        override suspend fun broadcast(payload: ByteArray) {
-            if (payload.size <= maxPayloadBytes) delegate.broadcast(payload)
-        }
-
-        override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-            if (payload.size > maxPayloadBytes) throw PayloadTooLarge(payload.size, maxPayloadBytes, reservedBytes = 0)
-            delegate.sendTo(peer, payload)
-        }
-    }
 
     private companion object {
         const val LIMIT = 1_000

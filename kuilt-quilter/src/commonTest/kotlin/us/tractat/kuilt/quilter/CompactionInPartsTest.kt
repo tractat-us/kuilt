@@ -1,0 +1,98 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package us.tractat.kuilt.quilter
+
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.crdt.Fugue
+import us.tractat.kuilt.crdt.MovableTree
+import us.tractat.kuilt.crdt.Patch
+import us.tractat.kuilt.crdt.Quilted
+import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.crdt.Rga
+import us.tractat.kuilt.crdt.RgaId
+import us.tractat.kuilt.crdt.VersionVector
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * A compaction that is too large for one message goes in several, and drops the same (#3144). One where nothing fits leaves
+ * the state as it is, and does not end the app's scope.
+ */
+class CompactionInPartsTest {
+    private val author = ReplicaId("author")
+    private val vv = VersionVector.of(mapOf(author to 1_000L))
+    private val covered = MutableStateFlow(CutFrontier(vv, vv))
+
+    @Test
+    fun rga() {
+        val typed = (1..REMOVED).fold(Rga.empty<String>()) { list, n -> list.insertAfter(author, RgaId.HEAD, "$n").first }
+        compacts(
+            state = (1..REMOVED).fold(typed) { list, _ -> checkNotNull(list.removeAt(0)).first },
+            whole = { it.compact(vv, vv, vv)?.first },
+            sizeOf = { it.causalDots().size },
+        ) { state, scope, apply -> RgaGcCoordinator(state, covered, MutableStateFlow(vv), apply, scope = scope) }
+    }
+
+    @Test
+    fun fugue() {
+        val typed = (1..REMOVED).fold(Fugue.empty<String>()) { list, n -> list.insertAt(author, 0, "$n").first }
+        compacts(
+            state = (1..REMOVED).fold(typed) { list, _ -> checkNotNull(list.removeAt(0)).first },
+            whole = { it.compact(vv, vv, vv)?.first },
+            sizeOf = { it.causalDots().size },
+        ) { state, scope, apply -> FugueGcCoordinator(state, covered, MutableStateFlow(vv), apply, scope = scope) }
+    }
+
+    @Test
+    fun movableTree() {
+        val (tree, id) = MovableTree.empty<String>().addNode(author, 1L, MovableTree.ROOT_ID, "a")
+        compacts(
+            state = (2L..REMOVED + 2L).fold(tree) { moved, time -> moved.move(author, time, id, MovableTree.ROOT_ID).first },
+            whole = { it.compact(vv, vv, vv)?.first },
+            sizeOf = { it.causalDots().size },
+        ) { state, scope, apply -> MovableTreeGcCoordinator(state, covered, MutableStateFlow(vv), apply, scope = scope) }
+    }
+
+    private fun <S : Quilted<S>> compacts(
+        state: S,
+        whole: (S) -> S?,
+        sizeOf: (S) -> Int,
+        coordinator: (StateFlow<S>, CoroutineScope, (Patch<S>) -> Unit) -> AutoCloseable,
+    ): TestResult = runTest {
+        val uncaught = mutableListOf<Throwable>()
+        val scope = CoroutineScope(backgroundScope.coroutineContext + CoroutineExceptionHandler { _, e -> uncaught += e })
+        suspend fun under(limit: Int): Pair<S, List<Int>> {
+            val flow = MutableStateFlow(state)
+            val sizes = mutableListOf<Int>()
+            coordinator(flow, scope) { patch ->
+                val size = sizeOf(patch.delta)
+                if (size > limit) throw WriteTooLarge(size, limit)
+                sizes += size
+                flow.value = flow.value.piece(patch.delta)
+            }.use { runCurrent() }
+            return flow.value to sizes
+        }
+        val inOne = under(REMOVED + 2)
+        val inParts = under(3)
+        val notAtAll = under(0)
+        assertAll(
+            { assertEquals(1, inOne.second.size, "rig: one compaction with no limit, of ${inOne.second}") },
+            { assertEquals(whole(state), inOne.first) },
+            { assertEquals(inOne.first, inParts.first, "the same state") },
+            { assertEquals(inOne.second.sum(), inParts.second.sum(), "each once: ${inParts.second}") },
+            { assertEquals(state, notAtAll.first) },
+            { assertEquals(emptyList(), uncaught) },
+        )
+    }
+
+    private companion object {
+        const val REMOVED = 10
+    }
+}

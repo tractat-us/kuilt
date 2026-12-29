@@ -109,7 +109,10 @@ public class MovableTreeGcCoordinator<V>(
                 "[movabletree-gc] compacting ${compactOp.droppedDots.size} op(s) at " +
                     "stableCut=${cut.stableCut} frontierMax=${cut.frontierMax}"
             }
-            applyCompaction(compactDelta(compactOp))
+            val allFit = compactInParts(compactOp.droppedDots.toList()) { part ->
+                applyCompaction(compactDelta(MoveTreeCompact(part.toSet())))
+            }
+            if (!allFit) return
             checkCompactionApplied(state, current)
         }
     }
