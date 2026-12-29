@@ -28,6 +28,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
@@ -121,9 +122,9 @@ internal class LinkSeam(
     private val remoteId: PeerId = link.remoteId
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
-    private val _peers = MutableStateFlow(setOf(selfId, remoteId))
+    private val _peers = MutableStateFlow(Roster(selfId, setOf(remoteId)))
     override val capability: StateFlow<TransportCapability> = link.asCapability(roles)
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    override val peers: StateFlow<Roster> = _peers.asStateFlow()
 
     private val stateGate = SeamStateGate(SeamState.Woven)
     override val state: StateFlow<SeamState> = stateGate.state
@@ -464,7 +465,7 @@ internal class LinkSeam(
     // A path that loses the latch returns from here and closes `conn` straight away, while the winner may
     // not have run another line. That is safe because the latch's return is what `flush` reads: see there.
     private fun tearDown(reason: CloseReason) {
-        _peers.update { setOf(selfId) }
+        _peers.value = Roster(selfId)
         if (!stateGate.tear(reason)) return
         torn.complete(Unit)
         withOutbox { end(it) }

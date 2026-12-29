@@ -42,6 +42,7 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Reach
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.RosterGate
 import us.tractat.kuilt.core.RosterUpdate
 import us.tractat.kuilt.core.Seam
@@ -653,7 +654,7 @@ private class MeshSeam(
      * there yet: another may be about to open. Guarded by [lock].
      */
     private var forming = false
-    override val peers: StateFlow<Set<PeerId>> = roster.peers
+    override val peers: StateFlow<Roster> = roster.peers
     override val state: StateFlow<SeamState> = roster.state
 
     // Written with [roster], under [lock]: a link that comes or goes can change the least that the links claim.

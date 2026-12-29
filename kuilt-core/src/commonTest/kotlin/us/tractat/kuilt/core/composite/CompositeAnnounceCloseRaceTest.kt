@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.TransportCapability
@@ -57,7 +58,7 @@ class CompositeAnnounceCloseRaceTest {
     private class TornOnBroadcastSeam : Seam {
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val selfId: PeerId = PeerId("torn-self")
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId, PeerId("other"))).asStateFlow()
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId, setOf(PeerId("other")))).asStateFlow()
         override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
         override val incoming: Flow<Swatch> = emptyFlow()
 

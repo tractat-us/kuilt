@@ -864,6 +864,8 @@ A cancellation is an `IllegalStateException` as well, which is one more reason t
 
 A flag beside a `MutableStateFlow<Set<PeerId>>` does not fix it unless both are read and written in one step. An atomic update of the set alone does not either: the callback often comes after the close is done, and then there is nothing to collide with. The gate keeps the roster and "it has ended" in one value, so `peers` is this peer alone by the time anybody sees `Torn`.
 
+`peers` holds a `Roster`: a `Set<PeerId>` that always has your own id in it. `Roster(me, others)` makes one without the gate, for a seam whose roster changes only when it closes. Do not write `others + me` by hand, since the place that forgets it is a seam that does not list itself.
+
 You say what it means that nobody else is there: nothing for a hub (`EmptyRoster.SaysNothing`), `Weaving` for a room that waits (`Waits`), or the end for a session between peers (`Ends`). `update` answers `ENDED` to the one caller that took the last peer away, and that caller cleans up. If your seam's state follows something else than who is there, keep a `SeamStateGate` for the state and tear the roster first.
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/RosterGateSamples.kt#sampleRosterGate -->

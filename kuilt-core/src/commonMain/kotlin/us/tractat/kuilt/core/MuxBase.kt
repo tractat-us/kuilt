@@ -380,8 +380,8 @@ internal class MuxBase<K>(
         }
 
         /** [roster] with the far side listed as the id it presents as here, if it presents as one. */
-        private fun presentedRoster(roster: Set<PeerId>, word: Presented?): Set<PeerId> =
-            if (word == null) roster else roster.mapTo(mutableSetOf()) { if (it == word.farSide) word.id else it }
+        private fun presentedRoster(roster: Set<PeerId>, word: Presented?): Roster =
+            Roster(delegate.selfId, if (word == null) roster else roster.mapTo(mutableSetOf()) { if (it == word.farSide) word.id else it })
 
         /**
          * The base's one far side, or `null` when it has none or several. A hub link has exactly one,
@@ -464,7 +464,7 @@ internal class MuxBase<K>(
             val won = viewLock.withLock {
                 if (torn) return@withLock false
                 torn = true
-                _peers.value = setOf(delegate.selfId)
+                _peers.value = Roster(delegate.selfId)
                 gate.tear(reason)
                 true
             }
@@ -476,7 +476,7 @@ internal class MuxBase<K>(
         }
 
         override val selfId: PeerId get() = delegate.selfId
-        override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+        override val peers: StateFlow<Roster> = _peers.asStateFlow()
         override val state: StateFlow<SeamState> = gate.state
 
         /**

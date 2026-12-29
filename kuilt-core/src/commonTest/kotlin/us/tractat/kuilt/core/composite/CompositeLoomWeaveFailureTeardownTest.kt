@@ -15,6 +15,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PlyId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
@@ -106,7 +107,7 @@ class CompositeLoomWeaveFailureTeardownTest {
         var closed: Boolean = false
             private set
 
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(selfId))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(selfId))
         override val state: StateFlow<SeamState> = MutableStateFlow(SeamState.Woven)
         override val plies: StateFlow<Map<PlyId, SeamState>> = MutableStateFlow(emptyMap())
         override val capability: StateFlow<TransportCapability> =
