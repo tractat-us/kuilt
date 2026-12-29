@@ -66,7 +66,7 @@ import kotlin.time.Instant
  *    the same gap defeats the *diff* as well as the *gate*.
  * 3. *"`Delivered.vector` is already on the wire, so this may be closer to using existing state
  *    than adding any."* — **False for these types.** `Quilted.causalDots()` defaults to the empty
- *    set and only `Rga`/`Fugue`/`MovableTree`/`JsonCrdt` override it; `ORSet`, `ORMap` and
+ *    set and only `Rga`/`Fugue`/`MovableTree` override it; `ORSet`, `ORMap` and
  *    `MVRegister` do not. Their `Delivered.vector` is `VersionVector.EMPTY`, so the vector #1986
  *    proposes to reuse does not exist yet.
  *

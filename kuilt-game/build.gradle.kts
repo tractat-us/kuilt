@@ -42,7 +42,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         jvmTest.dependencies {
-            runtimeOnly(libs.logback)
+            // Compile scope: PresenceWallClockWarningTest reads what is logged through a Logback ListAppender.
+            implementation(libs.logback)
         }
         androidUnitTest.dependencies {
             runtimeOnly(libs.logback)

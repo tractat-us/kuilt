@@ -165,6 +165,7 @@ class VoterReturnsToWatchTest {
                     raftConfig = fastRaftConfig(seed = 7L),
                     presenceClock = monotonic(),
                     presenceRandom = Random(7L),
+                    presenceWallClock = virtualWallClock(),
                 )
             } catch (_: SpectatorsClosedException) {
                 t.turnedAway = true

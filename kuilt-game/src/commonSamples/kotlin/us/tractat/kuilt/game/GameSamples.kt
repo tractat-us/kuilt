@@ -44,6 +44,7 @@ import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryRoomFabric
 import kotlin.random.Random
 import kotlin.test.assertEquals
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 /**
@@ -85,9 +86,10 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             hostSeam,
             peerCount = 2,
             raftConfig = RaftConfig(expectVirtualTime = true),
-            // clock is required (no wall-clock default) and read only for heartbeat liveness,
-            // which this game leaves off. Production passes { Clock.System.now() }; a test never
-            // reads the real clock, so it passes a fixed or virtual instant.
+            // clock is the time of day, required with no default. Heartbeat liveness reads it, and so
+            // does presence, so that a restarted host replaces its old entry. Production passes
+            // { Clock.System.now() }; a test never reads the real clock, so it passes a fixed or virtual
+            // instant.
             clock = { Instant.fromEpochMilliseconds(0) },
             // Presence times eviction on a monotonic clock and draws its anti-entropy peer from a
             // random. Production leaves both defaults. Under runTest gameHost throws while either
@@ -103,6 +105,9 @@ internal fun sampleGameHostJoin() = runTest(StandardTestDispatcher(), timeout = 
             raftConfig = RaftConfig(expectVirtualTime = true),
             presenceClock = MonotonicMillis { testScheduler.currentTime },
             presenceRandom = Random(seed = 2),
+            presenceWallClock = object : Clock {
+                override fun now() = Instant.fromEpochMilliseconds(testScheduler.currentTime)
+            },
         )
     }
 
@@ -178,6 +183,9 @@ internal fun sampleGameHostQuorum() = runTest(StandardTestDispatcher(), timeout 
             raftConfig = RaftConfig(expectVirtualTime = true),
             presenceClock = MonotonicMillis { testScheduler.currentTime },
             presenceRandom = Random(seed = 2),
+            presenceWallClock = object : Clock {
+                override fun now() = Instant.fromEpochMilliseconds(testScheduler.currentTime)
+            },
         )
     }
 

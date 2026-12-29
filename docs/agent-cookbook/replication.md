@@ -190,21 +190,21 @@ check(settings["theme"] == "sepia")
 **Intent:** a shared **JSON document** — nested objects, arrays and scalars — edited concurrently by several peers and converging without a merge step.
 **Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`).
 
-Write by path. `set`, `insert` and `remove` return a `Patch` that holds what was written and the way to it, so a new price in a list
-of a thousand venues sends that price. A list element is named by its `ElementId`, never by an index. Catch
+Write by path, in `edit(replica) { … }`. It returns one `Patch` for all that the block wrote, so a new price in a list of a thousand
+venues sends that price. Make each `edit` on the document that has the last one in it, as `quilter.mutate { it.edit(replica) { … } }` does. A list element is named by its `ElementId`, never by an index. Catch
 `ElementGoneException` around a `set` or `insert` through an element: somebody can remove it just before.
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
 ```kotlin
 // Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
-var byAnn = JsonCrdt.empty().piece { it.set(ann, venues, JsonContent.List(venue("Café", 25))) }
-byAnn = byAnn.piece { it.insert(ann, venues, after = it.elements(venues).lastOrNull(), venue("Park", 0)) }
+var byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(venues, JsonContent.List(venue("Café", 25))) } }
+byAnn = byAnn.piece { it.edit(ann) { insert(venues, after = elements(venues).lastOrNull(), venue("Park", 0)) } }
 var byBob = byAnn
 
 // Bob changes one price. Only that price travels, however long the list is.
 val cafe = byBob.elements(venues).first()
 val price = venues / cafe / "price"
-val cheaper = byBob.set(bob, price, JsonContent.Value(20))
+val cheaper = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
 ```
 
 **Intent:** a **nested** map where one peer removes a key and recreates it while another is still
