@@ -23,6 +23,7 @@ import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import java.io.DataInputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
@@ -235,6 +236,56 @@ class TcpCloseTest {
         val input = DataInputStream(farEnd.getInputStream())
         val got = runCatchingCancellable { repeat(sent) { input.readFrame() } }
         assertAll({ assertTrue(waited, "rig: something was left to send") }, { assertEquals(Result.success(Unit), got) })
+    }
+
+    /** And while it reads it reports, as a paced one does. It is a silence that is waited out, not the whole of it. */
+    @Test
+    fun aFarEndThatReadsSlowlyAndReportsGetsEverything() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 500.milliseconds))
+        val sent = link.leaveSomethingUnsent()
+        link.close()
+        val input = DataInputStream(farEnd.getInputStream())
+        var got = 0
+        val end = runCatchingCancellable {
+            repeat(sent) {
+                input.readFrame()
+                got++
+                farEnd.getOutputStream().write(ByteArray(13))
+                delay(100.milliseconds)
+            }
+        }
+        assertAll({ assertEquals(sent, got) }, { assertEquals(Result.success(Unit), end) })
+    }
+
+    /** A link's reader holds a thread while it waits, so with a link for each thread the drain has none to start on. */
+    @Test
+    fun aCloseFreesTheSocketThoughItsOwnReaderHoldsTheOnlyThread() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO.limitedParallelism(1), Lateness(time = 500.milliseconds))
+        val reading = async { runCatchingCancellable { link.incoming.collect { } } }
+        delay(200.milliseconds)
+        link.close()
+        val closed = closesWithin(BOUND)
+        farEnd.close()
+        val read = reading.await()
+        assertAll({ assertTrue(closed) }, { assertEquals(Result.success(Unit), read) })
+    }
+
+    /** The thread that this link's reader gives back may go to a link that was waiting for one. */
+    @Test
+    fun aCloseFreesTheSocketThoughOtherLinksHoldEveryThread() = real {
+        val io = Dispatchers.IO.limitedParallelism(1)
+        val held = CountDownLatch(1)
+        val holding = CompletableDeferred<Unit>()
+        launch(io) {
+            holding.complete(Unit)
+            held.await()
+        }
+        holding.await()
+        val link = tcpConnection(dialed, io, Lateness(time = 500.milliseconds))
+        link.close()
+        val closed = closesWithin(BOUND)
+        held.countDown()
+        assertTrue(closed)
     }
 
     /** The dispatcher was shut down before the link, so nothing can wait for the far end. The socket is still closed. */
