@@ -294,7 +294,8 @@ internal fun tcpConnection(
     lateness: Lateness = Lateness(),
 ): Connection {
     val reading = socket.openReadChannel()
-    val writing = socket.openWriteChannel(autoFlush = true)
+    val writing = ByteChannel(autoFlush = true)
+    val sending = socket.attachForWriting(writing)
     val appReads = AppReads(reading)
     val draining = AtomicBoolean(false)
     val source = appReads.asSource().buffered()
@@ -340,17 +341,19 @@ internal fun tcpConnection(
                     // A reset ends the wait as well as the end of the stream does.
                     runCatchingCancellable { reading.discard(lateness.bytes) }
                 }
+                socket.close()
+                if (withTimeoutOrNull(lateness.unsent) { sending.job.join() } == null) socket.cut()
             }.invokeOnCompletion { socket.close() } // Not in the coroutine: a dispatcher that is shut down never runs it.
         }
 
         // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
-        // and the reader, with an ordinary exception, where cancelling the socket's job would give them a
-        // cancellation nobody asked for.
+        // and the reader, with an ordinary exception, where cancelling the socket's job first would give them a
+        // cancellation nobody asked for. After a close the write channel has ended and cannot fail.
         override suspend fun abort() {
             val cause = IOException("the TCP link was aborted")
             writing.cancel(cause)
             reading.cancel(cause)
-            socket.close()
+            socket.cut()
         }
     }
 }

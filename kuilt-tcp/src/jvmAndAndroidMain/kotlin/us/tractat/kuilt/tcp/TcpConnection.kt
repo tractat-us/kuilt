@@ -1,8 +1,9 @@
 package us.tractat.kuilt.tcp
 
+import io.ktor.network.selector.Selectable
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
-import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.discard
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -50,7 +52,7 @@ import kotlin.time.Duration.Companion.seconds
  * until the far end's stream has ended too, and what still comes in is read and thrown away. Closing it sooner would
  * reset the connection as soon as the far end sent anything, and a paced far end sends a report for what it reads. Ktor's
  * read channel drops what its app has not read when a reset arrives, so the far end would lose our last frames.
- * [lateness] ends the wait for a far end that does not close.
+ * [lateness] ends the wait for a far end that does not close, or does not read.
  */
 internal fun tcpConnection(
     socket: Socket,
@@ -58,7 +60,8 @@ internal fun tcpConnection(
     lateness: Lateness = Lateness(),
 ): Connection {
     val reading = socket.openReadChannel()
-    val writing = socket.openWriteChannel(autoFlush = true)
+    val writing = ByteChannel(autoFlush = true)
+    val sending = socket.attachForWriting(writing)
     val appReads = AppReads(reading)
     val draining = AtomicBoolean(false)
     val source = appReads.asSource().buffered()
@@ -104,28 +107,44 @@ internal fun tcpConnection(
                     // A reset ends the wait as well as the end of the stream does.
                     runCatchingCancellable { reading.discard(lateness.bytes) }
                 }
+                socket.close()
+                if (withTimeoutOrNull(lateness.unsent) { sending.job.join() } == null) socket.cut()
             }.invokeOnCompletion { socket.close() } // Not in the coroutine: a dispatcher that is shut down never runs it.
         }
 
         // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
-        // and the reader, with an ordinary exception, where cancelling the socket's job would give them a
-        // cancellation nobody asked for.
+        // and the reader, with an ordinary exception, where cancelling the socket's job first would give them a
+        // cancellation nobody asked for. After a close the write channel has ended and cannot fail.
         override suspend fun abort() {
             val cause = IOException("the TCP link was aborted")
             writing.cancel(cause)
             reading.cancel(cause)
-            socket.close()
+            socket.cut()
         }
     }
 }
 
 /**
+ * Closes the socket though some bytes are not out. `Socket.close` alone waits for the far end to take them, for ever.
+ *
+ * Cancelling the job ends a writer that is suspended. On a full socket Ktor's writer has been seen to try again and
+ * again without suspending, which keeps a core busy and never sees the cancellation: only closing the channel under it
+ * ends that.
+ */
+private fun Socket.cut() {
+    close()
+    socketContext.cancel()
+    (this as? Selectable)?.channel?.close()
+}
+
+/**
  * How long a closed link waits for its far end to close too, and for how much from it. Whichever is reached first
- * closes the socket.
+ * closes the socket, once our last byte is out.
  *
  * @property time for the far end to read up to our end of the stream. A kuilt sends nothing once it has, so closing the
  *   socket after that harms nobody, whenever its app has finished.
  * @property bytes one frame of the largest size, which the far end may be in the middle of.
+ * @property unsent for our last bytes to go out after that, to a far end that has not read them. Then they are dropped.
  */
 internal class Lateness(
     val time: Duration = 10.seconds,

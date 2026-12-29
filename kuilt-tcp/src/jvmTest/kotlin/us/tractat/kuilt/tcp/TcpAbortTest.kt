@@ -64,11 +64,13 @@ class TcpAbortTest {
         val aborted = withTimeoutOrNull(BOUND) { scope.async { link.abort() }.await() }
         val failure = withTimeoutOrNull(BOUND) { sending.await() }?.exceptionOrNull()
         val read = withTimeoutOrNull(BOUND) { reader.await() }
+        val freed = withTimeoutOrNull(BOUND) { dialed.socketContext.join() }
         assertAll(
             { assertNotNull(aborted, "abort waits for nothing") },
             { assertNotNull(failure, "the stuck send ends in a failure") },
             { assertFalse(failure is CancellationException, "and not in a cancellation nobody asked for: $failure") },
             { assertNotNull(read, "`incoming` ends") },
+            { assertNotNull(freed, "the socket is closed, and nothing writes to it any more") },
         )
     }
 
