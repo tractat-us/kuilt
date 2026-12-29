@@ -88,8 +88,8 @@ Beyond fixing #701 this buys, for free:
 
 ### The `Spool` primitive
 
-One blessed type owns per-receiver inbound delivery; it is the *only* sanctioned way to wire
-frame delivery, so `Channel.UNLIMITED`-for-delivery disappears from the codebase. It is **public**
+One blessed type owns per-receiver inbound delivery. A fabric wires its frame delivery through it, and has no reason to build a
+bounded channel of its own. The mesh and the session of two are the exception since #4897: their inbox counts bytes too. So `Channel.UNLIMITED`-for-delivery disappears from the codebase. It is **public**
 in `:kuilt-core` — alongside the already-public `DeliveryPolicy`/`Overflow`/`FrameOverflow` — so
 every kuilt module *and* third-party fabric implementors (the headline extension point) share the
 one primitive rather than each re-deriving a bounded channel. It is **generic in the frame type**

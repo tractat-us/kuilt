@@ -187,15 +187,13 @@ the app. A frozen app is still noticed, because the last piece of each frame is 
 The reading loop joins no piece of the next frame while a whole frame waits for the inbox. So there is
 never a second frame being rebuilt. A far end that sends pieces past `maxFrameBytes` with no end is cut.
 
-**What has been read and is not with the app yet** is limited too, to 4 MiB or 256 frames, whichever comes first (#4897). A mesh keeps that much
-in the app's inbox, which all its links share, and as much again in [each peer's hold](nw-send.md#what-had-arrived-on-an-older-link-comes-first).
-A link of two has the inbox only. One larger frame goes in when nothing else is there. An app that sets another limit names
-`MeshLimits.maxUnreadBytes`. Until #4897 only the frames were counted, so an app that read nothing could have 4 GiB there.
+**What has been read and is not with the app yet** is limited too, in frames and in bytes (#4897). With the defaults that is 256 frames or 4 MiB, whichever comes
+first. A mesh keeps that much in the app's inbox, which all its links share, and as much again in [each peer's
+hold](nw-send.md#what-had-arrived-on-an-older-link-comes-first). A link of two has the inbox only. One larger frame goes in when nothing else is there. Until #4897
+only the frames were counted, so an app that read nothing could have 4 GiB there.
 
-**A full inbox lets one more frame in now and then.** Say 200 small frames wait for a slow app, and then one of 16 MiB comes. It would wait until the app
-has read all 200. Its link would show no progress for so long, and the far end would cut it. So a frame that has waited for a third of
-the `stallBound` goes in, if the app has taken a frame since the last went in. The number of frames never grows by
-that, but the bytes can. If all 200 go to an app that takes one frame every 4 s, and 200 of 16 MiB come instead, they are 3 GiB (calculated, not run).
+**The bytes follow from the frames:** 16 KiB for each frame that the app's `DeliveryPolicy` allows, and at least 4 MiB. So an app that asks for more frames has
+room for more bytes, and there is one setting and not two.
 
 **Why the window, when the ruling asked only for the report.** A report travels on the same link as
 data, in the other direction. Suppose both ends send more than the other reads. Then each end's report
@@ -220,7 +218,7 @@ twice as fast as when only one of them sends: about 13 KB a second each way, and
 
 | What is slow | Kept down to | Why |
 |---|---|---|
-| the far app, with frames of 64 KiB or less | one frame in each 10 s, on each link that has frames waiting | each frame that enters the inbox is reported |
+| the far app | one frame in each 10 s, from whichever peer | each frame that enters the inbox is reported, and while a frame waits, its sender hears that the app goes on |
 | the network, while one end sends | 64 KiB in each 10 s, about 6.5 KB a second | one piece must cross and be reported inside a bound |
 | the network, while both ends send | 128 KiB in each 10 s, half of it each way: about 13 KB a second | the report can wait behind one piece of the far end's own, so one piece must cross each way inside a bound |
 
@@ -254,21 +252,20 @@ frames, that keeps less than it says. With frames just under 64 KiB, almost 128 
 two restarts, so data that keeps arriving had to come at up to 13 KB a second. Buying time by the byte makes that 6.5 KB a second for
 frames of any size. The model's pieces are all one size, so it shows the shape and not this number.
 
-**"One frame in 10 s" is for each link.** Suppose five peers flood one phone whose inbox is full. Each
-frame the app takes frees one place, and the links take turns for it. Each link then sees one report for
-every five frames the app takes. The app must take five frames in 10 s to keep all five. An app that
-takes one frame in 10 s keeps one flooding peer, not five.
+**"One frame in 10 s" is for the whole seam.** Suppose five peers flood one phone whose inbox is full. Each frame the app takes frees one place, and the
+links take turns for it. So each link sees a higher count for every fifth frame only. In between, each of the five hears that the app goes on. A test
+has twenty that flood an app which takes one frame in 8 s, and all twenty are kept.
 
 **What counts as read.** A frame counts when the seam has taken it off the link and put it in the inbox
 that the app collects from. It does not wait for the app to collect it. A frame that the seam is holding
 back to keep order, as `:kuilt-nw` does while a link is replaced, counts when the hold takes it. A full hold
-takes few: [`nw-send.md`](nw-send.md#what-had-arrived-on-an-older-link-comes-first) has the rule.
+takes none: [`nw-send.md`](nw-send.md#what-had-arrived-on-an-older-link-comes-first) has the rule.
 
 | The far app | What happens |
 |---|---|
-| reads slowly but steadily | Reports keep coming. It is kept, at any pace down to one frame in 10 s for each link. |
+| reads slowly but steadily | Reports keep coming. It is kept, at any pace down to one frame in 10 s. |
 | pauses, with room in its inbox | Frames go into the inbox and are reported. Nothing happens. |
-| pauses for good, and the inbox fills (256 frames or 4 MiB by default) | The next frame is not reported. 10 s later the peer is let go. |
+| pauses for good, and the inbox fills (256 frames or 4 MiB by default) | The next frame is not reported. 10 s later the peer is let go. It takes 13.3 s at most if frames were waiting as the app stopped. |
 | is frozen with its whole process | The same, from the first piece it does not take. |
 
 So an app that pauses for more than 10 s on a healthy device is kept for as long as its inbox has room.
@@ -296,7 +293,7 @@ For Bob the same count starts the clock again while he has something unreported,
 A lower count changes nothing, as before.
 
 **A build may rely on this from 0.8 on.** Every kuilt from 0.8 takes the same count as a sign, and no release before it sends reports at all. The rule changes
-no byte, so `ProtocolVersion` stays. Nothing in kuilt repeats a report yet: #4898 will.
+no byte, so `ProtocolVersion` stays. A mesh and a session of two both send it (#4897). `:kuilt-nw` does not yet.
 
 **The reader never writes.** The loop that reads a link notes that a report is owed. The link's one
 writer sends it, ahead of any data that is waiting, and between two pieces of a frame. If the reader
@@ -543,7 +540,7 @@ worker building from this page puts each one where this table says.
 | `pending`, `left`: a frame in hand, and its pieces still to go | the head of the queue in `PacedConnection`, which one coroutine writes from (the writer's current work on `:kuilt-nw`) | `send` is called; a piece is handed over |
 | `sent`: pieces given to the transport | `LinkPace` | just before the raw `Connection.send`, or `handOver`, is called. The clock runs from then. The model hands over in one step, so it cannot show the difference. |
 | `reported`: the far end's last count | `LinkPace` | the reading loop reads a `Report` |
-| `took`: pieces this end has counted | `LinkPace` | the reading loop joins a piece; or `Spool.deliver` returns for a frame (a mesh's `stageInbound`, the stage on `:kuilt-nw`) |
+| `took`: pieces this end has counted | `LinkPace` | the reading loop joins a piece; or the app's inbox takes a frame (`AppInbox.deliver`, and `Spool.deliver` on `:kuilt-nw`) |
 | `told`: the count last sent | `LinkPace` | the writer's hand-over of a `Report` returns |
 | `stage`, `stageQ`: pieces read and not counted | the room in `PacedConnection`, one window in bytes; one for each link on `:kuilt-nw` | the reading loop reads the link; a piece is counted |
 | `pipe`, `open`, `Cap`, `Step`: the transport | both kernels' buffers and the network | `Connection.send` suspends while the model says the pipe has no room |
@@ -912,8 +909,7 @@ Rejected:
 - **The reader writes its own report.** Two full links wait for each other.
 - **A clock that runs only while a sender waits.** A frozen peer with one frame unreported is never let
   go, so a composite waits for that frame until its own limit.
-- **Counting a frame when the app collects it.** It needs a hook in `Spool`, and it is the same once the
-  inbox is full.
+- **Counting a frame when the app collects it.** It is the same once the inbox is full.
 - **The sender asks for a report.** A sender that needs one is the sender whose link is full.
 - **Small, fixed socket buffers** (option 2 of #4546). Slower on a fast path with a long delay, and no
   help on `:kuilt-nw`.

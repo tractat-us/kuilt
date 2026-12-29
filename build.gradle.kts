@@ -1234,7 +1234,8 @@ object RunTestWrapperTimeoutScanner {
 }
 
 // Guard: forbid unbounded Swatch delivery channels (fabric-backpressure epic, #701/#741).
-// Every in-process fabric must deliver inbound frames through the bounded `Spool` primitive;
+// Every in-process fabric must deliver inbound frames through a bounded buffer, which is the `Spool` primitive
+// or the `AppInbox` of a mesh, which counts bytes too;
 // a raw `Channel<Swatch>(... UNLIMITED ...)` reintroduces the unbounded inbound backlog that
 // caused the #655 OOM. The single sanctioned exception is `FaultySeam` (deterministic loss
 // injection — a test fixture, not a capacity policy). Type-scoped to `Channel<Swatch>` so it

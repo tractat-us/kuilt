@@ -10,6 +10,11 @@ public enum class Overflow { SUSPEND, DROP_OLDEST, DROP_LATEST, FAIL }
  * [overflow] strategy. There is deliberately no UNLIMITED option — unbounded delivery is the
  * defect this type exists to make unrepresentable (#701).
  *
+ * **A mesh and a session of two also count bytes** ([us.tractat.kuilt.core.fabric.fabricMesh], [us.tractat.kuilt.core.fabric.identified]): 16 KiB for each frame of [capacity], and never less than 4 MiB.
+ * So 256 frames of 16 KiB may wait there, or four of 1 MiB. One larger frame goes in when nothing else waits. [overflow] is for this limit too:
+ * with large frames, `SUSPEND` makes the sender wait sooner, both `DROP`s drop sooner, and `FAIL` throws sooner. Ask for more frames
+ * if your app needs more bytes.
+ *
  * @param capacity frames buffered per receiver, from 1 up to `Int.MAX_VALUE - 1`. `Int.MAX_VALUE`
  *   is refused because it is `Channel.UNLIMITED`: a channel built with it has no bound and ignores
  *   [overflow], so asking for a very large buffer would quietly ask for an unbounded one.

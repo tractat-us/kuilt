@@ -44,7 +44,6 @@ import us.tractat.kuilt.core.RosterGate
 import us.tractat.kuilt.core.RosterUpdate
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushBelow
@@ -373,8 +372,10 @@ public val DEFAULT_MESH_DRAIN_BOUND: Duration = 2.seconds
 /**
  * How many frames of a peer's newer link are held while the app has still to read what arrived on an older one: 256.
  *
- * When that many wait, the newer link's far end has to wait too, and the order stays. So that it is not taken for a stall, one more
- * frame is held every so often while the app goes on. `docs/architecture/nw-send.md` has the figures (#4572).
+ * Their bytes are limited too: 16 KiB for each, and never less than 4 MiB. One larger frame is held if nothing else is.
+ *
+ * When no more has room, the newer link's far end has to wait too, and the order stays. So that it does not take this for a stall, it is told
+ * now and then that the app goes on. `docs/architecture/nw-send.md` has the rule (#4572).
  */
 public const val DEFAULT_MESH_ORDERING_HOLD_CAPACITY: Int = DeliveryPolicy.DEFAULT_CAPACITY
 

@@ -1031,7 +1031,7 @@ final class us.tractat.kuilt.core.fabric/LinkTraits { // us.tractat.kuilt.core.f
 }
 
 final class us.tractat.kuilt.core.fabric/MeshLimits { // us.tractat.kuilt.core.fabric/MeshLimits|null[0]
-    constructor <init>(kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ..., kotlin/Int = ...) // us.tractat.kuilt.core.fabric/MeshLimits.<init>|<init>(kotlin.time.Duration;kotlin.Int;kotlin.time.Duration;kotlin.Int;kotlin.time.Duration;kotlin.time.Duration;kotlin.Int){}[0]
+    constructor <init>(kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/Duration = ..., kotlin/Int = ..., kotlin.time/Duration = ..., kotlin.time/Duration = ...) // us.tractat.kuilt.core.fabric/MeshLimits.<init>|<init>(kotlin.time.Duration;kotlin.Int;kotlin.time.Duration;kotlin.Int;kotlin.time.Duration;kotlin.time.Duration){}[0]
 
     final val drainBound // us.tractat.kuilt.core.fabric/MeshLimits.drainBound|{}drainBound[0]
         final fun <get-drainBound>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/MeshLimits.drainBound.<get-drainBound>|<get-drainBound>(){}[0]
@@ -1039,8 +1039,6 @@ final class us.tractat.kuilt.core.fabric/MeshLimits { // us.tractat.kuilt.core.f
         final fun <get-drainLimit>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/MeshLimits.drainLimit.<get-drainLimit>|<get-drainLimit>(){}[0]
     final val maxQueuedBytes // us.tractat.kuilt.core.fabric/MeshLimits.maxQueuedBytes|{}maxQueuedBytes[0]
         final fun <get-maxQueuedBytes>(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshLimits.maxQueuedBytes.<get-maxQueuedBytes>|<get-maxQueuedBytes>(){}[0]
-    final val maxUnreadBytes // us.tractat.kuilt.core.fabric/MeshLimits.maxUnreadBytes|{}maxUnreadBytes[0]
-        final fun <get-maxUnreadBytes>(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshLimits.maxUnreadBytes.<get-maxUnreadBytes>|<get-maxUnreadBytes>(){}[0]
     final val orderingHoldCapacity // us.tractat.kuilt.core.fabric/MeshLimits.orderingHoldCapacity|{}orderingHoldCapacity[0]
         final fun <get-orderingHoldCapacity>(): kotlin/Int // us.tractat.kuilt.core.fabric/MeshLimits.orderingHoldCapacity.<get-orderingHoldCapacity>|<get-orderingHoldCapacity>(){}[0]
     final val pathBound // us.tractat.kuilt.core.fabric/MeshLimits.pathBound|{}pathBound[0]
@@ -1461,8 +1459,6 @@ final object us.tractat.kuilt.core/LoomDefaults { // us.tractat.kuilt.core/LoomD
 
 final const val us.tractat.kuilt.core.fabric/DEFAULT_MESH_MAX_QUEUED_BYTES // us.tractat.kuilt.core.fabric/DEFAULT_MESH_MAX_QUEUED_BYTES|{}DEFAULT_MESH_MAX_QUEUED_BYTES[0]
     final fun <get-DEFAULT_MESH_MAX_QUEUED_BYTES>(): kotlin/Int // us.tractat.kuilt.core.fabric/DEFAULT_MESH_MAX_QUEUED_BYTES.<get-DEFAULT_MESH_MAX_QUEUED_BYTES>|<get-DEFAULT_MESH_MAX_QUEUED_BYTES>(){}[0]
-final const val us.tractat.kuilt.core.fabric/DEFAULT_MESH_MAX_UNREAD_BYTES // us.tractat.kuilt.core.fabric/DEFAULT_MESH_MAX_UNREAD_BYTES|{}DEFAULT_MESH_MAX_UNREAD_BYTES[0]
-    final fun <get-DEFAULT_MESH_MAX_UNREAD_BYTES>(): kotlin/Int // us.tractat.kuilt.core.fabric/DEFAULT_MESH_MAX_UNREAD_BYTES.<get-DEFAULT_MESH_MAX_UNREAD_BYTES>|<get-DEFAULT_MESH_MAX_UNREAD_BYTES>(){}[0]
 final const val us.tractat.kuilt.core.fabric/DEFAULT_MESH_ORDERING_HOLD_CAPACITY // us.tractat.kuilt.core.fabric/DEFAULT_MESH_ORDERING_HOLD_CAPACITY|{}DEFAULT_MESH_ORDERING_HOLD_CAPACITY[0]
     final fun <get-DEFAULT_MESH_ORDERING_HOLD_CAPACITY>(): kotlin/Int // us.tractat.kuilt.core.fabric/DEFAULT_MESH_ORDERING_HOLD_CAPACITY.<get-DEFAULT_MESH_ORDERING_HOLD_CAPACITY>|<get-DEFAULT_MESH_ORDERING_HOLD_CAPACITY>(){}[0]
 

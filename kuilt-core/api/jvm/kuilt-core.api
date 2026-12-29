@@ -1357,13 +1357,12 @@ public final class us/tractat/kuilt/core/fabric/MeshEvent$Stalled : us/tractat/k
 
 public final class us/tractat/kuilt/core/fabric/MeshLimits {
 	public fun <init> ()V
-	public synthetic fun <init> (JIJIJJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (JIJIJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JIJIJJLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDrainBound-UwyO8pc ()J
 	public final fun getDrainLimit-UwyO8pc ()J
 	public final fun getMaxQueuedBytes ()I
-	public final fun getMaxUnreadBytes ()I
 	public final fun getOrderingHoldCapacity ()I
 	public final fun getPathBound-UwyO8pc ()J
 	public final fun getStallBound-UwyO8pc ()J
@@ -1373,7 +1372,6 @@ public final class us/tractat/kuilt/core/fabric/MeshLimits {
 
 public final class us/tractat/kuilt/core/fabric/MeshSeamKt {
 	public static final field DEFAULT_MESH_MAX_QUEUED_BYTES I
-	public static final field DEFAULT_MESH_MAX_UNREAD_BYTES I
 	public static final field DEFAULT_MESH_ORDERING_HOLD_CAPACITY I
 	public static final fun getDEFAULT_MESH_DRAIN_BOUND ()J
 	public static final fun getDEFAULT_MESH_STALL_BOUND ()J
