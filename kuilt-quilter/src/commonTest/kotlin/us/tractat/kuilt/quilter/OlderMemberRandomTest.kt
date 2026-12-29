@@ -36,14 +36,7 @@ import kotlin.test.assertTrue
  * and finds it gone. A delta that was lost or late is no excuse, and nor is an absence in which
  * nothing was missed.
  */
-open class OlderMemberRandomTest {
-
-    /**
-     * The last five are sessions that fail if an evicted author's place is forgotten (34, 36, 43), or if
-     * a sender ignores [QuiltMessage.Resend.deltasOnly] (119, 138). Some of the first eight fail if an
-     * unreadable whole state always stops its author or never does, and if replays have no pause.
-     */
-    protected open val seeds: List<Int> = (1..8) + listOf(34, 36, 43, 119, 138)
+abstract class OlderMemberSessions {
 
     private val envelope = QuiltCodec(Entries.Serializer())
 
@@ -219,8 +212,8 @@ open class OlderMemberRandomTest {
     private fun VersionRoom<Entries>.lostOfOlder(): Boolean =
         older.state.notes.keys.filter { it.replica == older.quilter.replica }.any { dot -> newer.any { dot !in it.state.notes } }
 
-    @Test
-    fun theOlderMemberHoldsEveryDeltaItCanReadWhateverTheNetworkDoes() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    /** One session for each of [seeds]. A slow CI runner does four a second, so keep to about thirty in one test. */
+    protected fun holdsInSessions(seeds: List<Int>) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val outcomes = seeds.map { session(it) }
 
         assertAll(
@@ -262,4 +255,15 @@ open class OlderMemberRandomTest {
         /** New ones and replays. Three of ten frames can be lost for a long time, and a replay is lost as easily. */
         const val MOST_DELTAS = 7.0
     }
+}
+
+class OlderMemberRandomTest : OlderMemberSessions() {
+
+    /**
+     * The last five are sessions that fail if an evicted author's place is forgotten (34, 36, 43), or if
+     * a sender ignores [QuiltMessage.Resend.deltasOnly] (119, 138). Some of the first eight fail if an
+     * unreadable whole state always stops its author or never does, and if replays have no pause.
+     */
+    @Test
+    fun theOlderMemberHoldsEveryDeltaItCanReadWhateverTheNetworkDoes() = holdsInSessions((1..8) + listOf(34, 36, 43, 119, 138))
 }
