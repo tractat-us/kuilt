@@ -125,7 +125,7 @@ class MovableTreeCleanUpsTogetherTest {
     @Test
     fun `no node moves in a random room and all copies agree`() {
         var cleanUps = 0
-        repeat(2_000) { seed ->
+        repeat(12_000) { seed ->
             val room = Room(Random(seed), agree = seed % 2 == 0)
             room.run(steps = 80)
             cleanUps += room.cleanUps
@@ -134,7 +134,7 @@ class MovableTreeCleanUpsTogetherTest {
             assertTrue(room.trees[0].let { tree -> room.nodes.all(tree::hasPathToRoot) }, "seed $seed: every node hangs from the root")
             if (room.agree) assertEquals(room.never.effectiveParentsForTest(), room.trees[0].effectiveParentsForTest(), "seed $seed")
         }
-        assertTrue(cleanUps > 1_000, "only $cleanUps clean-ups")
+        assertTrue(cleanUps > 3_000, "only $cleanUps clean-ups")
     }
 
     private class Room(private val random: Random, val agree: Boolean) {

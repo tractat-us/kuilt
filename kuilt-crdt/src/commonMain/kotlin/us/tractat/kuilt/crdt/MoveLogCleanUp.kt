@@ -38,6 +38,9 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
     /** The kept op that placed each node last. */
     private val placement = IntArray(ids.size) { NONE }
 
+    /** Whether some op has put a node under this one. */
+    private val isParent = BooleanArray(ids.size)
+
     /** The replaced ops that an op holds. */
     private val holds = HashMap<Int, MutableSet<Int>>()
 
@@ -53,13 +56,15 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
     private var steps = 0L
 
     /**
-     * What can go. It stops after about [maxSteps] steps, but not before something can go, so that calls
-     * one after the other get through the whole front.
+     * What can go. It stops about [maxSteps] steps after the first op that can. So calls one after the other
+     * get through the whole front, though each goes once more through what the ones before have left.
      */
     fun run(maxSteps: Long): Set<Dot> {
+        var end = Long.MAX_VALUE
         for (op in ops.indices) {
-            if (steps > maxSteps && gone.isNotEmpty()) break
+            if (steps > end) break
             take(op)
+            if (end == Long.MAX_VALUE && gone.isNotEmpty()) end = steps + minOf(maxSteps, Long.MAX_VALUE - 1 - steps)
         }
         return gone
     }
@@ -95,24 +100,28 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
     private fun isHeld(op: Int): Boolean {
         val replacedBy = placedAfter[op]
         treeBefore(op)
-        markAbove(node[op], true)
+        markAbove(node[op], NONE, true)
         var held = false
         var next = later[op]
         while (next != replacedBy && !held) {
             steps++
             if (!isAbove[node[next]]) {
                 placementThen[node[next]] = next
-            } else if (isBelowThen(parent[next], node[op])) {
-                hold(op, next)
-                held = true
             } else {
-                markAbove(node[op], false)
-                placementThen[node[next]] = next
-                markAbove(node[op], true)
+                val meets = firstAbove(parent[next], node[op])
+                if (meets == node[op]) {
+                    hold(op, next)
+                    held = true
+                } else {
+                    // Above where the old and the new way up meet, nothing changes.
+                    markAbove(node[next], meets, false)
+                    placementThen[node[next]] = next
+                    markAbove(node[next], meets, true)
+                }
             }
             next = later[next]
         }
-        markAbove(node[op], false)
+        markAbove(node[op], NONE, false)
         return held
     }
 
@@ -141,23 +150,33 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
         }
     }
 
-    private fun markAbove(below: Int, mark: Boolean) {
+    /** Sets [isAbove] for the nodes above [below], up to [end] and without it. */
+    private fun markAbove(below: Int, end: Int, mark: Boolean) {
         var placed = placementThen[below]
-        while (placed != NONE) {
+        while (placed != NONE && parent[placed] != end) {
             steps++
             isAbove[parent[placed]] = mark
             placed = placementThen[parent[placed]]
         }
     }
 
-    private fun isBelowThen(start: Int, above: Int): Boolean = reaches(start, above, placementThen)
-
-    private fun wouldCycle(op: Int): Boolean = reaches(parent[op], node[op], placement)
-
-    /** Whether [above] is [start] or on the way from there to the root. */
-    private fun reaches(start: Int, above: Int, placement: IntArray): Boolean {
+    /** The first on the way from [start] up that is [checked] or above it, or [NONE] if the way ends before. */
+    private fun firstAbove(start: Int, checked: Int): Int {
         var at = start
-        while (at != above) {
+        while (at != checked && !isAbove[at]) {
+            steps++
+            val placed = placementThen[at]
+            if (placed == NONE) return NONE
+            at = parent[placed]
+        }
+        return at
+    }
+
+    /** Whether [op] would put its node below itself. */
+    private fun wouldCycle(op: Int): Boolean {
+        if (!isParent[node[op]]) return parent[op] == node[op]
+        var at = parent[op]
+        while (at != node[op]) {
             steps++
             val placed = placement[at]
             if (placed == NONE) return false
@@ -174,6 +193,7 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
         placedBefore[op] = replaced
         if (replaced != NONE) placedAfter[replaced] = op
         placement[node[op]] = op
+        isParent[parent[op]] = true
     }
 
     /** Takes [op] out of the kept ones. It is not the last one on its node. */
