@@ -143,6 +143,28 @@ class SlowLinkAdmissionTest {
         assertEquals(1, room.roster.value.size, "the joiner is in")
     }
 
+    @Test
+    fun aJoinerComesBackBehindALargeFrameOfTheHost() = aReturn { blobOfHost }
+
+    @Test
+    fun aJoinerComesBackBehindALargeFrameOfItsOwn() = aReturn { blobOfJoiner }
+
+    /** The link dies, and the first thing on the new one is a large frame of 80 s. */
+    private fun aReturn(sender: Table.() -> Seam) = slowTable {
+        val room = joinerRoom()
+        room.roster.first { it.isNotEmpty() }
+        delay(1.seconds)
+        val lostAt = test.currentTime
+        val from = sender()
+        link.abort()
+        from.peers.first { it.size == 1 }
+        launchLarge(from)
+        delay(150.seconds)
+        assertEquals(emptyList(), against(), "nobody is given up: $events")
+        val back = events.first { "Resumed" in it }
+        assertTrue(back.substringBefore("s ").toLong() - lostAt / 1000 > 70, "the answer waited for the large frame: $events")
+    }
+
     /** The heartbeats of another room, say. They come from the same device, and they are no answer. */
     @Test
     fun aJoinerGivesUpAfter30SecondsWhenTheHostsAppHangsAndAnotherChannelGoesOn() = slowTable(hostAnswers = false) {
@@ -255,12 +277,14 @@ class SlowLinkAdmissionTest {
         val joinerId = PeerId("b")
         val events = mutableListOf<String>()
         lateinit var host: SeamRoom
+        lateinit var link: Connection
         lateinit var blobOfHost: Seam
         lateinit var blobOfJoiner: Seam
         private val scope = test.backgroundScope
         private val source = InMemoryConnectionSource()
         private val hub = MuxServerLoom(source, scope, PeerId("a"), RoomAuthorizer.AllowAll, dispatcher(), random = Random(0))
         private val memory = LinkMemory(joinerId)
+        private var dials = 0
         private val dialer = object : Loom {
             override fun capability(): TransportCapability = testCapability()
 
@@ -301,7 +325,7 @@ class SlowLinkAdmissionTest {
         private suspend fun joinerSeam(name: String): Seam = joinerOfMesh?.channel(name) ?: client.host(Pattern(name))
 
         suspend fun joinerRoom(admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) =
-            room(joinerSeam("table"), SessionRole.Joiner, admitTimeout)
+            room(joinerSeam("table"), SessionRole.Joiner, admitTimeout) { joinerSeam("table") }
 
         /** Says Hello and answers nothing. With [thenSends] it goes on to send 4 KiB/s for ever. Less would not count. */
         suspend fun stranger(id: String, thenSends: Boolean = true) {
@@ -321,8 +345,9 @@ class SlowLinkAdmissionTest {
 
         private suspend fun dial(from: LinkMemory): Seam {
             val (left, right) = slowLink()
+            link = right
             source.offer(left)
-            return peerMesh(from, listOf(right), dispatcher(), Random(0))
+            return peerMesh(from, listOf(right), dispatcher(), Random(++dials))
         }
 
         /** A hub lists a client in a room once it has heard it there. */
@@ -341,7 +366,7 @@ class SlowLinkAdmissionTest {
 
         fun against() = events.filter { "Left" in it || "Lost" in it || "Failed" in it }
 
-        suspend fun room(seam: Seam, role: SessionRole, admitTimeout: Duration): SeamRoom {
+        suspend fun room(seam: Seam, role: SessionRole, admitTimeout: Duration, reweave: (suspend () -> Seam)? = null): SeamRoom {
             val hosts = role == SessionRole.Host
             val room = SeamRoom(
                 seam = seam,
@@ -354,6 +379,7 @@ class SlowLinkAdmissionTest {
                 roomId = if (hosts) RoomId("room-1") else null,
                 admission = if (hosts) HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()) else null,
                 admitTimeout = admitTimeout,
+                reweave = reweave,
             )
             scope.launch { room.events.collect { events += "${test.currentTime / 1000}s ${it::class.simpleName} at ${role.name}" } }
             room.start()
