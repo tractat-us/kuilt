@@ -4,10 +4,10 @@ Some friends plan a dinner in one shared document. Ann deletes the poll and star
 same moment Bob votes in the old poll. Later their phones meet, and Ann's vote is gone. Nobody removed it, and nothing says
 that it is missing (#3126).
 
-This page is about the document that replaces today's `JsonCrdt`, and about which other maps have the same fault.
+This page is about the document that `JsonCrdt` is now, and about which other maps had the same fault. **"Today" on this page is the `JsonCrdt` before it.**
 
-> **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The store under the document is built, with values, objects and lists, and a search
-> backs it, in the tests of `:kuilt-crdt` under `recreate`. It has its encoding, and `JsonCrdt` does not use it yet.
+> **Status.** Accepted by @keddie on 2026-12-28, and built (#3126). `ORMap` is narrowed, and `JsonCrdt` is this document. A search backs it, in the tests of `:kuilt-crdt` under
+> `recreate`. The guide still has to say more about it (PR 6).
 
 ## The problem
 
@@ -15,7 +15,7 @@ This page is about the document that replaces today's `JsonCrdt`, and about whic
 knows the change. Today each value in a document counts its own changes. Delete the value, and its count goes too. The next
 value starts at `(Ann, 1)` again, and Bob's phone, which knows `(Ann, 1)`, takes the new vote for the old one.
 
-The three cases of #3126 are tests now, `RecreatedKeyProbesTest`: a value, a field and an element of a list. All three still fail on `main`.
+The three cases of #3126 are tests, `RecreatedKeyProbesTest`: a value, a field and an element of a list. They run on `JsonCrdt`, and on a small document that has the fault on purpose and has to show it.
 
 **There is a second fault, and it happens more often.** Removed things come back. Bob changes one field while Ann removes the object. That should
 bring back Bob's field. Today it can bring back fields that he never touched, since each write carries along all that
@@ -50,11 +50,11 @@ An element can be changed in place, which today it cannot, and its fields can be
 **A caller writes values, and never a piece of the document's inside:**
 
 ```
-doc.set(path, json)            doc.remove(path)
-doc.insert(path, after, json)  doc[path]
+doc.set(replica, path, content)            doc.remove(replica, path)
+doc.insert(replica, path, after, content)  doc[path]   doc.elements(path)   doc.content
 ```
 
-`path` is made of keys and element ids. `JsonNode` goes, and with it the way to build a value with a count of its own. That also ends the false conflicts of
+`path` is made of keys and element ids, and `after` is an element id, or `null` for the front. `JsonNode` goes, and with it the way to build a value with a count of its own. That also ends the false conflicts of
 #3119 and #4113, and a nested write sends only itself (#2469).
 
 **Many documents are one document.** #3126 says that a map of documents, `ORMap<String, JsonCrdt>`, is in use. Its keys become the top-level keys of one document,
@@ -79,8 +79,19 @@ A nested map or set goes in a `CausalMap`.
 from it with the map. The stored map cannot give that back, since a removed key took its timestamps along. `RestartableTest` leaves out the second and the third, and loses a
 write each time.
 
-**`JsonNode` carries the marker too, and is not safe.** Today's document keeps its fields in an `ORMap`, so the compiler asks for it. The exception goes when `JsonCrdt` becomes the new document.
-Until then an `ORMap` of `JsonNode`s compiles and can lose writes. One of `JsonCrdt`s no longer compiles.
+### When a tap comes too late
+
+An app holds the id of an element from what it last showed. Somebody else's remove arrives, and then the user taps.
+
+- **`insert` after an element that is gone works.** The id holds the position, so the place is known.
+- **`set` below it, or of it, is refused with `ElementGoneException`,** which has a name of its own so that an app can tell it from a fault. Making the element again would
+  bring back something that the user did not see go, with one field in it.
+- **`remove` does nothing,** as the user has what they wanted.
+
+**What was read can be written elsewhere as it is,** a conflict too: a value with two candidates is written with two, and stays open between them.
+
+**An element id has no text or byte form,** on purpose. An app that wants to send "Ann is editing this item" will ask for one. It would be a format of its own, to be kept like that
+of the document, so it waits until somebody asks.
 
 ## Where an element stands
 
@@ -178,7 +189,7 @@ took away a value that somebody else had just written to `p`.
 - **Elements that hold no value.** Two empty objects in one list look alike to it, so it does not check their order. It knows an element by the values in it.
 - **Lists written whole with more than one element.** A single test covers one.
 - **Runs that mix, and positions that grow.** They break no rule of its own, and have tests of their own.
-- **A real `Quilter`.** PR 4 brings that test. The encoding has its own: a part of the search runs again with only bytes going from one to the other.
+- **A real `Quilter`.** `QuilterJsonCrdtTest` has that: messages lost, doubled and mixed up, two people who join late, and one who goes away and comes back with what they had stored. The encoding has its own test: a part of the search runs again with only bytes going from one to the other.
 - **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt, and then two
   readers can differ for good: one sees the old value under that name, and the other the new one. `ReplicaId` says how to avoid that.
 
@@ -325,7 +336,7 @@ The PRs, in order. Each has tests first.
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
-**0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` stays outside until 4 has landed ([session.md](session.md)), as @keddie ruled.
+**0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.
 
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.
 That design put the removal and the content in one payload, whose merge could fail and stop a replica. Here the list is made of the

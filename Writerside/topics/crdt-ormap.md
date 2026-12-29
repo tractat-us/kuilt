@@ -77,10 +77,8 @@ comes back. To rule that out:
 **What you removed with a key can come back**, when somebody writes to the old value at the same moment.
 That can be the members of a `GSet`, or the fields of an `LWWMap`, even one that was removed inside it.
 
-**One type compiles and is not safe: `JsonNode`**, the inside of a [JsonCrdt](crdt-jsoncrdt.md). Don't put one
-in an `ORMap` yourself.
-
-Keep a counter or an [ORSet](crdt-orset.md) outside the map, or under a key that is never used twice.
+Keep a counter or an [ORSet](crdt-orset.md) outside the map, or under a key that is never used twice. A map of documents is
+best kept as one [JsonCrdt](crdt-jsoncrdt.md), with a top-level key for each.
 
 ## When to use
 

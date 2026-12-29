@@ -473,35 +473,22 @@ propagates any `Quilted<S>` over a `Seam` with no application-level merge
 calls. For collaborative JSON documents, use `JsonCrdt`:
 
 ```kotlin
-// A leaf write starts from the register just read, so it replaces what this peer has seen.
-// Only a key nobody has written yet starts from an empty register.
-fun JsonCrdt.text(key: String, value: String): JsonNode.Leaf {
-    val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
-    return JsonNode.Leaf(current.set(replica, JsonValue.Str(value)))
+// Write by path. What goes on the wire is the change, whatever else the document holds.
+val venues = JsonPath("venues")
+quilter.mutate {
+    it.insert(replica, venues, after = it.elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value("Café")))
 }
 
-// set/remove return a Patch carrying the one key they touched — that is what goes
-// on the wire, whatever else the document holds.
-quilter.mutate { it.set("title", it.text("title", "Hello")) }
+// Outside a replicator, absorb the change to hold the resulting document:
+val doc = JsonCrdt.empty().piece { it.set(replica, JsonPath("title"), JsonContent.Value("Hello")) }
 
-// Outside a replicator, absorb the patch to hold the resulting document:
-val doc = JsonCrdt.empty(replica).piece { it.set("title", it.text("title", "Hello")) }
-
-// After deserialization, set the replica id before mutating. Reuse an earlier id only
-// if `bytes` holds every write ever made under it and nobody else is writing as it
-// (the `ReplicaId` KDoc states the rule); otherwise use a fresh one.
+// Each write says who makes it. Reuse an earlier id only if `bytes` holds every write ever made
+// under it and nobody else is writing as it (the `ReplicaId` KDoc states the rule).
 val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
-    .withReplica(ReplicaId("my-peer"))
 ```
 
-A leaf built from `MVRegister.empty()` on a key that already has a value can be hidden for good
-behind a peer that saw this writer's earlier value, and cannot resolve a conflict
-([#4113](https://github.com/tractat-us/kuilt/issues/4113)); write from the register just read.
-See the `JsonCrdt` and `JsonNode` KDoc for conflict-resolution semantics and
-the cross-type precedence rule (`Object > Array > Leaf`). A write nested inside an
-existing object still rebuilds that object, so its frame is the size of the
-subtree — [#2469](https://github.com/tractat-us/kuilt/issues/2469) tracks a
-path-addressed edit.
+Two values written to one place at once are both kept, until one more write settles it. `set` throws `ElementGoneException`
+if somebody has removed the list element on its path. The `JsonCrdt` KDoc has the rest.
 
 For live presence and awareness (cursors, typing indicators, per-peer ephemeral
 state), use `EphemeralMap` with `EphemeralMapTracker`. For who is nearby in a lobby, where

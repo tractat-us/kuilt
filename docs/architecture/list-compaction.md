@@ -26,7 +26,7 @@ Issue #4750 says this of `Fugue` only. Both were run on the JVM on 2026-12-28, w
 | `Fugue` | `[2, 3, 1]` | `2`, not having seen `3` | `[1, 3]` |
 
 An `Rga` already keeps the whole place in `RgaOp.Compact`, since the predecessor is all that places an element there. So only the reading has to change.
-A log or a room that uses an `Rga` has this fault today, and so has an array in a `JsonCrdt`.
+A log or a room that uses an `Rga` has this fault today. A list in a `JsonCrdt` no longer has it, as it is not an `Rga` any more ([`json-document.md`](json-document.md)).
 
 ## How it was tested
 
@@ -120,7 +120,7 @@ type at once, and none of the typos.
    other elements to name, and something would still have to keep the old id out.
 2. **The packed form, or field names as today?** *Recommended: packed, for both types.* It is more code, and its bytes are fixed from 0.8 on. With field names
    a place costs more than today's record.
-3. **`Rga` too, before 0.8?** *Recommended: yes.* Logs and `JsonCrdt` use it, and the floor would keep its fault for good.
+3. **`Rga` too, before 0.8?** *Recommended: yes.* Logs use it, and the floor would keep its fault for good.
 4. **Refuse a compacted `Fugue` log?** *Recommended: yes,* as above.
 
 ## Open
