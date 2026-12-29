@@ -1143,8 +1143,9 @@ private suspend fun nextVoterPeer(
     // Combine peers, declared spectators and the admitted rosters so the exclusion set refreshes whenever
     // any of them changes: a spectator that declares just before connecting is still excluded, one that
     // comes back to play is not (#4828), and a peer another admission loop has just admitted is not picked again.
-    return combine(seam.peers, presence.spectating, membership.voters, membership.spectators) { peerSet, declared, voters, spectators ->
-        val allExcluded = voters + spectators + excluded() + declared.map { NodeId(it.value) }
+    return combine(seam.peers, presence.spectating, membership.voters, membership.spectators) { peerSet, _, voters, spectators ->
+        // Read here: what `spectating` delivers can be older than the peer that `peers` shows.
+        val allExcluded = voters + spectators + excluded() + presence.spectators().map { NodeId(it.value) }
         val full = voters.size >= target
         NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it !in allExcluded })
     }

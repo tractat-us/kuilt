@@ -58,7 +58,7 @@ private const val SPECTATE_DECLARED = "spectate"
  * [RaftNode.changeMembership] without waiting the [HeartbeatConfig.reconnectWindow] — the
  * vacate signal is the explicit path; the dead-man's-switch timeout is the crash-only fallback.
  */
-private const val VACATE_DECLARED = "vacate"
+internal const val VACATE_DECLARED = "vacate"
 
 /**
  * Prefix for the value stored under the host's slot when admission is closed.
@@ -79,6 +79,9 @@ private const val ADMISSION_CLOSED_PREFIX = "admission-closed:"
  */
 private const val SPECTATORS_CLOSED_SUFFIX = ":sc"
 
+/** No device's clock is right and earlier than this. */
+private val START_OF_2020 = Instant.fromEpochSeconds(1_577_836_800)
+
 /** Serializer for the admission-closed voter list — CBOR bytes, hex-encoded into the slot string. */
 private val VOTER_LIST_SERIALIZER = ListSerializer(String.serializer())
 
@@ -94,15 +97,21 @@ internal fun decodeVoterList(hex: String): List<String> =
  * [gameJoin] can throw [RosterFullException] when the roster is already full.
  *
  * **A returning peer replaces its own old entry.** The others still hold what an earlier instance under the
- * same peer id declared, and the higher clock wins. So a declaration's clock is one more than the slot's, or
- * the wall clock in microseconds when that is higher: a new instance comes back above the old one with nothing
- * stored (#4828). If the device's wall clock was set back meanwhile, the old entry still wins at first. When it
- * reaches this board, with a clock that is in the future here, this instance declares once more, above it. Until
- * then the others go by the old entry. An older build counts from 1 instead, and reads either clock the same way.
- * Two live instances can still write one clock with different values: in the same microsecond, or when both
- * answer one old entry at the same moment. Then each board keeps the one it met first, until one declares again.
+ * same peer id declared, and the higher clock wins. So a declaration's clock is the wall clock in microseconds: a
+ * new instance comes back above the old one with nothing stored (#4828). If the slot's clock is not behind the wall
+ * clock, it is a random step above the slot's, up to a second.
  *
- * **It takes back a vacate it did not declare**, whatever the clocks say (#3684).
+ * **If the device's wall clock was set back meanwhile, the old entry wins at first.** When it reaches this board, this
+ * instance declares again, above it. Until then the others go by the old entry. It does so for the first four such
+ * entries. A fifth would stay until this peer declares something new, and so does an entry that arrives after this peer has
+ * left: then the others see it as still here until its heartbeats are missed.
+ *
+ * **Two instances can still write one clock with different values,** in the same microsecond, or, one time in a million,
+ * when both meet one old entry on boards that are apart. Then each board keeps the one it met first, until one declares again.
+ *
+ * An older build counts from 1 instead, and reads either clock the same way.
+ *
+ * **It takes back a vacate it did not declare**, every time (#3684).
  *
  * **Dedicated seam required.** Pass a [us.tractat.kuilt.core.MuxSeam] channel, not the
  * Raft seam — [Seam.incoming] is single-collection (ADR-034). Task 6 wires this to
@@ -124,8 +133,8 @@ internal fun decodeVoterList(hex: String): List<String> =
  *   leaves the default, [Random.Default]. Under a `TestDispatcher` construction throws
  *   while this is still the default, so a test must pass a seeded `Random(seed)`.
  * @param wallClock the time of day, for the count on each declaration: not [clock], which starts again with each
- *   run. Production leaves the default, [Clock.System]. Under a `TestDispatcher` construction throws while this is
- *   still the default, so a test must pass one that reads virtual time, or stands still.
+ *   run. It has to move from one run to the next, or an old entry stays. Production leaves the default, [Clock.System]. Under a
+ *   `TestDispatcher` construction throws while this is still the default, so a test must pass one that reads virtual time, or stands still.
  */
 public class GamePresence(
     seam: Seam,
@@ -243,17 +252,10 @@ public class GamePresence(
 
     private val left = atomic(false)
 
-    /**
-     * What this instance last declared, a vacate aside, or `null` before it has declared anything.
-     * Read and written only inside the Quilter's locked section, by [declareIf].
-     */
-    private var standing: String? = null
+    /** What this instance has declared. Used only inside the Quilter's locked section, by [declareIf] and [answerOldEntry]. */
+    private val own = OwnSlot(quilter.replica, Random(random.nextLong()))
 
-    /** The last entry this instance wrote, a vacate included. Read and written like [standing]. */
-    private var last: EphemeralEntry<String>? = null
-
-    /** Whether this instance has used its one answer to an entry from the future. Read and written like [standing]. */
-    private var passedFuture = false
+    private val oldClockSaid = atomic(false)
 
     /**
      * `true` once this peer has called [declareVacate]. A local fact, never read off the board: the
@@ -297,8 +299,8 @@ public class GamePresence(
      */
     public fun declareSpectatorsClosed() {
         declareIf { board ->
-            val closed = (last?.value ?: HOST_DECLARED).removeSuffix(SPECTATORS_CLOSED_SUFFIX) + SPECTATORS_CLOSED_SUFFIX
-            closed.takeIf { it != board.entries[quilter.replica]?.value }
+            val closed = (own.lastValue ?: HOST_DECLARED).removeSuffix(SPECTATORS_CLOSED_SUFFIX) + SPECTATORS_CLOSED_SUFFIX
+            closed.takeUnless { own.says(board, it) }
         }
     }
 
@@ -349,22 +351,22 @@ public class GamePresence(
      * [gameSpectate] waiting out its backstop instead of being refused. The mark is read
      * inside the same critical section as the write, as [declareAdmissionClosed] does.
      *
-     * This is safe to call multiple times — it publishes nothing if the host slot already
-     * holds the value it would write.
+     * This is safe to call multiple times — it publishes nothing if this instance has already
+     * written that value and it still stands.
      */
     public fun declareAdmissionOpen() {
         declareIf { board ->
             val open = HOST_DECLARED + spectatorsMark()
-            if (board.entries[quilter.replica]?.value == open) null else open
+            open.takeUnless { own.says(board, it) }
         }
     }
 
     /**
      * The spectators-closed mark if this instance has published it, else nothing. Read inside [declareIf] only. It comes
-     * from [last] and not from the board, where an earlier instance's mark may still stand.
+     * from this instance's own last entry and not from the board, where an earlier instance's mark may still stand.
      */
     private fun spectatorsMark(): String =
-        if (last?.value?.endsWith(SPECTATORS_CLOSED_SUFFIX) == true) SPECTATORS_CLOSED_SUFFIX else ""
+        if (own.lastValue?.endsWith(SPECTATORS_CLOSED_SUFFIX) == true) SPECTATORS_CLOSED_SUFFIX else ""
 
     /** Publish [value] under this peer's slot at the next clock. */
     private fun declare(value: String): Unit = declareIf { value }
@@ -387,7 +389,9 @@ public class GamePresence(
      * signal that is documented never to be retracted. Guarding only the write leaves that intact.
      *
      * [next] runs in the Quilter's locked section, so it must stay pure and cheap: derive the
-     * value from [board] and this peer's own state, and do any encoding before the call.
+     * value from [board] and this peer's own state, and do any encoding before the call. The wall
+     * clock is the app's, so it is read before the lock is taken: one that waits for a lock of its own holds up nobody
+     * else. A reading that is old by the time of the write does no harm, since the count goes above the slot's anyway.
      *
      * A `null` decision publishes nothing at all — [Quilter.mutateOrSkip] returns without touching
      * the board or the wire, and the refusal decision itself stays inside the critical section. The
@@ -398,45 +402,34 @@ public class GamePresence(
      * one empty delta frame per refusal; `mutateOrSkip` keeps the guarantee and drops the frame.
      */
     private fun declareIf(next: (EphemeralMap<String>) -> String?) {
-        quilter.mutateOrSkip { board ->
-            next(board)?.let { value ->
-                if (value != VACATE_DECLARED) standing = value
-                val held = board.entries[quilter.replica]?.clock ?: 0L
-                // Any peer can write any slot (#3080). Nothing goes above the highest count, and one more would wrap.
-                if (held == Long.MAX_VALUE) return@let null
-                val entry = EphemeralEntry(value, maxOf(held + 1, now())).also { last = it }
-                Patch(board.put(quilter.replica, value, entry.clock))
-            }
-        }
+        val now = now()
+        quilter.mutateOrSkip { board -> own.declare(board, now) { next(board) } }
     }
 
     /**
-     * Declares [standing] again if this peer's slot holds what this instance did not say, and it is one of two things:
-     * - **A vacate, and this instance has not left** (#3684). It is an earlier instance's, or one another peer wrote.
-     * - **An entry from the future** (#4828): an earlier instance's, from before the wall clock was set back.
+     * Declares again what this instance last declared, if this peer's slot holds what it did not say. [OwnSlot.answer] has the rule.
      *
      * [left] is read inside the locked section, and [declareVacate] sets it before it takes that section, so a leave
-     * on its way always lands after this and stands.
-     *
-     * Nothing else is answered. Two live instances under one id would otherwise overwrite each other for ever. The one
-     * that declared later has the higher count, and it is not in the future, so the other leaves it alone. On two
-     * devices whose wall clocks disagree it can be, so an instance answers the future once in its life, however
-     * often it declares. So the two come to rest, and every board holds the last answer. An instance that has
-     * left answers nothing, so one vacate draws at most one answer from each instance that is still here. That
-     * includes an earlier instance that never left, so a second instance's leave does not free the seat
-     * while the first is still connected.
+     * on its way always lands after this and stands. An instance that has left answers nothing, so one vacate draws at most one
+     * answer from each instance that is still here. That includes an earlier instance that never left, so a second instance's
+     * leave does not free the seat while the first is still connected.
      */
-    private fun answerOldEntry(): Unit = declareIf { board ->
-        val slot = board.entries[quilter.replica]
-        when {
-            slot == null || slot == last || left.value -> null
-            slot.value == VACATE_DECLARED -> standing
-            slot.value == standing || passedFuture || slot.clock <= now() -> null
-            else -> standing?.also { passedFuture = true }
-        }
+    private fun answerOldEntry() {
+        val now = now()
+        quilter.mutateOrSkip { board -> if (left.value) null else own.answer(board, now) }
     }
 
-    private fun now(): Long = wallClock.now().let { it.epochSeconds * 1_000_000 + it.nanosecondsOfSecond / 1_000 }
+    /** The wall clock in microseconds, which is what a count is made of. */
+    private fun now(): Long {
+        val now = wallClock.now()
+        if (now < START_OF_2020 && oldClockSaid.compareAndSet(expect = false, update = true)) {
+            logger.warn {
+                "presence.wall-clock-not-set replica=${quilter.replica.value} now=$now: if this clock does not move from one run to the " +
+                    "next, a player that restarts is still seen as what the run before said"
+            }
+        }
+        return now.epochSeconds * 1_000_000 + now.nanosecondsOfSecond / 1_000
+    }
 
     /**
      * This peer's own presence slot — the value it last declared and the clock that
@@ -445,7 +438,7 @@ public class GamePresence(
      *
      * Test observability only. The two properties module tests need are exactly the two the
      * public [StateFlow]s cannot give them: the raw [EphemeralEntry.clock] (which, while
-     * the wall clock stands at 0, counts this replica's declarations, so `clock < declarations` *is* a lost update), and a slot read
+     * the wall clock stands still, goes up by one random step for each declaration, so a sum that is too low *is* a lost update), and a slot read
      * that does not go through a `stateIn` collector — under a virtual-time dispatcher those
      * collectors have not run, so [admissionClosed] / [spectatorsClosed] still hold their
      * construction-time seed (#2083).
@@ -484,7 +477,7 @@ public class GamePresence(
     private fun spectatorsClosedFrom(map: EphemeralMap<String>): Boolean =
         map.entries.values.any { entry -> entry.value?.endsWith(SPECTATORS_CLOSED_SUFFIX) == true }
 
-    // Last in the class body: the pump reads [left], [standing] and the like, and may run before this returns.
+    // Last in the class body: the pump reads [left], [own] and the like, and may run before this returns.
     init {
         quilter.state.pumpIn(
             scope = presenceScope,
