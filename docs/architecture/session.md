@@ -288,7 +288,8 @@ So a later kuilt writes such an entry only once every voter knows it, if it can 
 and an optional field can say more.
 
 **The model** is [`raft-needs/`](../superpowers/formal/raft-needs/README.md). The rule above holds there with two to three builds in one group, with crashes, lost and early messages,
-snapshots, learners and a change of voters. Each part of the rule is also left out once, and something breaks. The accepted design fails as in the example.
+snapshots, learners and a change of voters. Groups of three and four are searched in full, within bounds, and groups of five at random. Each part of the rule is also left out once, and
+something breaks, except for the empty entry. The accepted design fails as in the example.
 
 **What a change to `Quilter` may be, from the floor on.** In both tables, a field that is absent means exactly what the floor release did. A newer build reads an
 older one's frames so.
