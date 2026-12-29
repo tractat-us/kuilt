@@ -416,11 +416,21 @@ public const val DEFAULT_MESH_ORDERING_HOLD_CAPACITY: Int = DeliveryPolicy.DEFAU
 public val DEFAULT_MESH_STALL_BOUND: Duration = 10.seconds
 
 /**
- * How many bytes a mesh queues for one peer: 4 MiB, as `:kuilt-nw` does.
+ * How many bytes a mesh queues for one peer: 4 MiB, as `:kuilt-nw` does. Each frame counts for 128 bytes more than its own, about what it
+ * costs in memory, so that many tiny frames have a limit too.
  *
  * While there is room, [Seam.broadcast] returns at once. Once the queue of one peer is full, a broadcast waits for that peer: until it has read
  * on, or for [DEFAULT_MESH_STALL_BOUND] if it has stopped. A server may hold this much for each of its clients. A frame larger than
  * the whole limit waits until the queue is empty, and then goes in alone.
+ *
+ * **A small frame waits behind all that is queued ahead of it.** With a full queue that is about 4 s on a link of 1 MB/s, and 0.4 s on one of
+ * 10 MB/s. So if you send in bulk over a slow link:
+ *
+ * - **A heartbeat's answer can come too late.** At 200 KB/s, and with the default `HeartbeatConfig`, a healthy peer that only listens is
+ *   reported unresponsive after 15 s. If both ends send heartbeats, it is not.
+ * - **Raft on the same mesh could hold needless elections.** 0.4 s is over its default election timeout of 150 to 300 ms.
+ *
+ * A smaller limit makes both less likely, and a broadcast then waits sooner for the slowest peer.
  */
 public const val DEFAULT_MESH_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
 
@@ -1261,9 +1271,7 @@ private class MeshSeam(
         wakes.run()
         barriers.awaitAll()
         val held = lock.withLock { links.values + draining.filterValues { it.outcome == null }.keys }
-        val answer = leastCertain(held.map { link -> { flushed(link) } }) ?: FlushOutcome.Drained
-        // The tear ends every wait above, and may do so before [flushBelow] sees it.
-        if (state.value is SeamState.Torn) FlushOutcome.Failed(SeamTorn(closedMessage)) else answer
+        leastCertain(held.map { link -> { flushed(link) } }) ?: FlushOutcome.Drained
     }
 
     /** What [link]'s transport says. One that ended meanwhile is no longer this seam's to close. */

@@ -113,11 +113,13 @@ public suspend fun flushWithin(timeout: Duration, drain: suspend () -> FlushOutc
 internal suspend fun Seam.flushBelow(timeout: Duration, drain: suspend () -> FlushOutcome): FlushOutcome =
     flushWithin(timeout) {
         coroutineScope {
+            val closed = FlushOutcome.Failed(SeamTorn("Seam for $selfId is closed"))
             val torn = async { state.first { it is SeamState.Torn } }
             val answer = async { drain() }
             select<FlushOutcome> {
-                torn.onAwait { FlushOutcome.Failed(SeamTorn("Seam for $selfId is closed")) }
-                answer.onAwait { it }
+                torn.onAwait { closed }
+                // What tears the seam can also be what ends the wait below it.
+                answer.onAwait { if (state.value is SeamState.Torn) closed else it }
             }.also {
                 torn.cancel()
                 answer.cancel()

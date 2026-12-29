@@ -281,7 +281,8 @@ before this part.
   for the older one's tail too. The mesh does all of this since #4572, step 2, and nw had the last part before.
 - **`close` throws the queues away, and `flush` waits for them.** `Seam.close` must not wait. So an app that
   broadcasts and closes has to call `flush` in between, as on nw today. A mesh's `flush` says `Drained` where every link's transport can
-  tell, as TCP can. A peer that goes meanwhile is not waited for: it took its frames with it, and a close after that loses none.
+  tell, as TCP can. A peer that goes meanwhile does not count against the answer (ruled 2026-12-28): it took its frames with it, and a close after
+  that loses none. So a hub with nobody left says `Drained`. A torn seam says `Failed`. nw follows when it moves.
 - **A frame too large for the link that is live when its turn comes** is skipped, and `sendTo` throws `PayloadTooLarge`. The peer stays.
 
 **When a replaced link is cut.** A mesh used to cut it 2 s after the swap, whatever it was doing, and so cut slow links in the middle of a frame.
@@ -319,7 +320,12 @@ arrive. In neither case is it sent again when the peer comes back.
 **What part 1 costs.** A broadcast frame can now be lost while it is queued, where a TCP or WebSocket mesh had already given it to the
 transport. `broadcast` never reported a lost frame, so no exception goes away. A server may hold up to 4 MiB for each client: for 10 s if it has
 stopped, and for as long as it is slow if it is slow. Once a slow peer's queue is full, it sets the pace of every
-broadcast, as it does today. The size is a setting on every factory.
+broadcast, as it does today. The size is a setting of `peerMesh` and `hubMesh`. `KtorMeshClientLoom`, `MuxServerLoom`, `hostedMesh`
+and `hostedOverlay` do not pass it on yet. Each frame counts for 128 bytes more than its own, which is about what it costs in memory. Without
+that, 4 MiB of 20-byte frames took 25 MiB of heap.
+
+**A small frame waits behind what is queued ahead of it.** On a link of 1 MB/s, 4 MiB take about 4 s. So with a full queue a heartbeat's answer or a
+Raft message comes that late. `DEFAULT_MESH_MAX_QUEUED_BYTES` says what follows.
 
 **Part 2: a way in for a fabric that has many links,** beside `greeted` for two peers. Nearby takes it too.
 
