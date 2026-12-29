@@ -30,17 +30,17 @@ private const val LARGE = 5 * 1024 * 1024
 class HubReadsOnBehindAFullLinkTest {
     @Test
     fun whatThePhoneSaysInAnotherRoomIsRead(): TestResult = table {
-        fillLink()
-        say("new", "hello")
-        say("old", "still here")
+        phone.fillLink()
+        phone.say("new", "hello")
+        phone.say("old", "still here")
         runCurrent()
         assertEquals(listOf("still here"), old.read)
     }
 
     @Test
     fun theNewRoomHearsItAndListsItAtOnce(): TestResult = table {
-        fillLink()
-        say("new", "hello")
+        phone.fillLink()
+        phone.say("new", "hello")
         runCurrent()
         assertAll(
             { assertEquals(listOf("hello"), new.read) },
@@ -51,30 +51,47 @@ class HubReadsOnBehindAFullLinkTest {
     /** The phone reads the room's frames by its id, so the id has to come first. */
     @Test
     fun theRoomsIdStillComesBeforeEveryFrameOfTheRoom(): TestResult = table {
-        fillLink()
-        say("new", "hello")
+        phone.fillLink()
+        phone.say("new", "hello")
+        runCurrent()
         backgroundScope.launch { new.seam.sendTo(PHONE, "one".encodeToByteArray()) }
         backgroundScope.launch { new.seam.broadcast("two".encodeToByteArray()) }
         runCurrent()
-        val before = got.toList()
-        link.releaseAll()
+        val before = phone.got.toList()
+        phone.link.releaseAll()
         runCurrent()
         assertAll(
             { assertEquals(emptyList(), before, "rig: the link was still full") },
-            { assertEquals(listOf("large", "id of new", "one", "two"), got) },
+            { assertEquals(listOf("large", "id of new", "one", "two"), phone.got) },
         )
     }
 
     @Test
     fun aPhoneWhoseLinkDiesBehindTheLargeFrameLeavesTheNewRoomToo(): TestResult = table {
-        fillLink()
-        say("new", "hello")
+        phone.fillLink()
+        phone.say("new", "hello")
         runCurrent()
-        phone.close()
+        phone.seam.close()
         runCurrent()
         assertAll(
             { assertEquals(setOf(SERVER), new.seam.peers.value) },
             { assertEquals(setOf(SERVER), old.seam.peers.value) },
+        )
+    }
+
+    /** A phone with two links says a word on each in turn, and reads neither. Each time the room changes to the other link. */
+    @Test
+    fun aRoomsIdWaitsOnceOnALinkHoweverOftenThePhoneChangesLinks(): TestResult = table {
+        val other = dial()
+        for (phone in listOf(phone, other)) phone.fillLink()
+        repeat(100) { for (phone in listOf(phone, other)) phone.say("new", "word $it") }
+        runCurrent()
+        for (phone in listOf(phone, other)) phone.link.releaseAll()
+        runCurrent()
+        assertAll(
+            { assertEquals(200, new.read.size) },
+            { assertEquals(listOf("large", "id of new"), phone.got) },
+            { assertEquals(listOf("large", "id of new"), other.got) },
         )
     }
 
@@ -86,55 +103,68 @@ class HubReadsOnBehindAFullLinkTest {
         }
     }
 
-    private class Table(val test: TestScope, val link: HoldableConnection, val phone: Seam, val old: Room, val new: Room) {
+    private class Table(val test: TestScope) {
         val backgroundScope get() = test.backgroundScope
+        private val dispatcher = StandardTestDispatcher(test.testScheduler) + LinkTime(test.testScheduler.timeSource)
+        private val source = InMemoryConnectionSource()
+        private val loom = MuxServerLoom(source, backgroundScope, SERVER, RoomAuthorizer.AllowAll, dispatcher, random = Random(0))
+        lateinit var old: Room
+        lateinit var new: Room
+        lateinit var phone: Phone
 
-        /** What the phone gets on its link, from now on. */
-        val got = mutableListOf<String>()
+        suspend fun open() {
+            old = Room(loom.host(Pattern("old")), test)
+            new = Room(loom.host(Pattern("new")), test)
+            phone = dial()
+        }
 
-        suspend fun say(room: String, what: String) = phone.broadcast(NamedFrame.encode(room.encodeToByteArray(), what.encodeToByteArray()))
+        suspend fun dial(): Phone {
+            val (hubs, mine) = connectionPair()
+            val link = HoldableConnection(hubs)
+            source.offer(link)
+            return Phone(link, peerMesh(LinkMemory(PHONE), listOf(mine), dispatcher, Random(1))).also { it.greet() }
+        }
 
         fun runCurrent() = test.runCurrent()
 
-        /** The large frame is on its way to the phone, and the link takes nothing more. */
-        suspend fun fillLink() {
-            say("old", "here")
-            runCurrent()
-            check(old.read == listOf("here"))
-            old.read.clear()
-            got.clear()
-            link.hold()
-            // A hub's send returns once the link has the frame.
-            backgroundScope.launch { old.seam.broadcast(ByteArray(LARGE)) }
-            runCurrent()
-            check(link.parkedSends == 1) { "${link.parkedSends} sends are on the link, and the phone is in ${old.seam.peers.value}" }
+        inner class Phone(val link: HoldableConnection, val seam: Seam) {
+            /** What it gets on its link, from the large frame on. */
+            val got = mutableListOf<String>()
+
+            suspend fun greet() {
+                backgroundScope.launch { seam.incoming.collect { got += it.named() } }
+                seam.broadcast(HubControl.encode(HubControl.Hello.THIS_BUILD))
+            }
+
+            suspend fun say(room: String, what: String) = seam.broadcast(NamedFrame.encode(room.encodeToByteArray(), what.encodeToByteArray()))
+
+            /** The large frame is on its way to the phone, and the link takes nothing more. */
+            suspend fun fillLink() {
+                say("old", "here")
+                runCurrent()
+                check(old.read == listOf("here"))
+                old.read.clear()
+                got.clear()
+                link.hold()
+                // A hub's send returns once the link has the frame.
+                backgroundScope.launch { old.seam.broadcast(ByteArray(LARGE)) }
+                runCurrent()
+                check(link.parkedSends == 1) { "${link.parkedSends} sends are on the link, and the phone is in ${old.seam.peers.value}" }
+            }
         }
     }
 
-    private fun table(body: suspend Table.() -> Unit): TestResult = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val dispatcher = StandardTestDispatcher(testScheduler) + LinkTime(testScheduler.timeSource)
-        val source = InMemoryConnectionSource()
-        val loom = MuxServerLoom(source, backgroundScope, SERVER, RoomAuthorizer.AllowAll, dispatcher, random = Random(0))
-        val old = Room(loom.host(Pattern("old")), this)
-        val new = Room(loom.host(Pattern("new")), this)
-        val (hubs, mine) = connectionPair()
-        val link = HoldableConnection(hubs)
-        source.offer(link)
-        val phone = peerMesh(LinkMemory(PHONE), listOf(mine), dispatcher, Random(1))
-        val table = Table(this, link, phone, old, new)
-        backgroundScope.launch { phone.incoming.collect { table.got += it.named() } }
-        phone.broadcast(HubControl.encode(HubControl.Hello.THIS_BUILD))
-        table.body()
-    }
-
-    private fun Swatch.named(): String = when {
-        HubControl.isControl(this) -> (HubControl.decode(this) as? HubControl.RoomId)?.let { "id of ${it.room}" } ?: "hello"
-        toByteArray().size > LARGE -> "large"
-        else -> NamedFrame.strip(this).decodeToString()
-    }
+    private fun table(body: suspend Table.() -> Unit): TestResult =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { Table(this).also { it.open() }.body() }
 
     private companion object {
         val SERVER = PeerId("server")
         val PHONE = PeerId("phone")
+
+        fun Swatch.named(): String = when {
+            HubControl.isControl(this) -> (HubControl.decode(this) as? HubControl.RoomId)?.let { "id of ${it.room}" } ?: "hello"
+            toByteArray().size > LARGE -> "large"
+            else -> NamedFrame.strip(this).decodeToString()
+        }
     }
 }

@@ -246,6 +246,31 @@ public class MuxServerLoom(
             runCatchingCancellable { rawSeam.broadcast(HubControl.encode(HubControl.Hello.THIS_BUILD)) }
         }
 
+        /**
+         * Tells this link the id of one room. Used by the [readLoop] only.
+         *
+         * The mesh gives a frame its place in the queue before its `broadcast` first suspends, and a sender that finds no room keeps its
+         * place too. So starting the send undispatched is enough for the order.
+         */
+        private inner class RoomIds : SpokeWire.Announce {
+            private var last: HubControl.RoomId? = null
+            private var sending: Job? = null
+
+            override fun announce(word: HubControl.RoomId, onOver: () -> Unit): Boolean {
+                // The same word is on its way still, ahead of whatever the room sends now. A client that goes to and fro between two
+                // links that it does not read would otherwise add one each time.
+                if (word == last && sending?.isActive == true) return true
+                val taken = atomic(false)
+                val sending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    if (runCatchingCancellable { rawSeam.broadcast(HubControl.encode(word)) }.isSuccess) taken.value = true
+                    onOver()
+                }
+                last = word
+                this.sending = sending
+                return sending.isActive || taken.value
+            }
+        }
+
         /** Idempotent: the outbound sender for [channelName] on this connection. */
         fun senderFor(channelName: String): OutboundSender = senderLock.withLock {
             senders.getOrPut(channelName) {
@@ -279,13 +304,11 @@ public class MuxServerLoom(
                         get() = rawSeam.maxPayloadBytes
                             ?.let { (it - headerBytes).coerceAtLeast(0) }
 
+                    private val announcing = RoomIds()
+
                     /** On this link, not the room's channel: a [HubControl.RoomId] naming the room. */
                     override val wire: SpokeWire
-                        get() = if (readsRoomIds.value) {
-                            SpokeWire.ReadsRoomIds { word -> rawSeam.broadcast(HubControl.encode(word)) }
-                        } else {
-                            SpokeWire.Legacy
-                        }
+                        get() = if (readsRoomIds.value) SpokeWire.ReadsRoomIds(announcing) else SpokeWire.Legacy
 
                     /** The link's mesh has one link, so a peer it no longer lists does not come back to it. */
                     override val lost: Boolean get() = connPeerId !in rawSeam.peers.value
