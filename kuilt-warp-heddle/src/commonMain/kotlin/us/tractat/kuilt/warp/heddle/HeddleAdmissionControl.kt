@@ -62,7 +62,7 @@ import us.tractat.kuilt.warp.WarpNode
  *   governed node must have enrolled **itself** before it will author any entitlement — until
  *   `enroll(self)` applies, its write gate is closed, so `reserve` and `schedule` answer
  *   [GateClosed] and this adapter admits no gated task (#1693, design §13.2). The same goes for a
- *   node that has departed,, or whose control log has stopped (#1738).
+ *   node that has departed, or whose control log has stopped (#1738).
  * @param costPerTask service units reserved and charged per **execution**. Defaults to `1` — the
  *   §14.4 one-unit-per-execution costing; a caller with variable-cost work supplies a
  *   per-descriptor cost via [costOf].
