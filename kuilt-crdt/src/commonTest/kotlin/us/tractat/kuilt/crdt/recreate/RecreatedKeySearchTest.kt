@@ -10,7 +10,8 @@ import kotlin.test.assertTrue
  * Every short history of a shared document in which things are removed and written again (#3126), and
  * long ones drawn at random, against the plain [Rule]. `docs/architecture/json-document.md` rests on it.
  *
- * More of the same is in `RecreatedKeyDeepSearchTest`, on the JVM alone.
+ * These are kept small, as Kotlin/Native needs over ten times as long as the JVM. `RecreatedKeyDeepSearchTest` has
+ * four actions and more seeds, on the JVM alone.
  */
 class RecreatedKeySearchTest {
     private val whatTodaysDocumentCanDo = listOf(Alphabets.fields, Alphabets.list)
@@ -43,7 +44,7 @@ class RecreatedKeySearchTest {
     @Test
     fun everyShortHistoryKeepsThePlainRule() {
         for ((name, alphabet) in Alphabets.all) {
-            clean(name, HistorySearch(ProposedDocument, alphabet, people = 2, length = 4, gaps = false).run())
+            clean(name, HistorySearch(ProposedDocument, alphabet, people = 3, length = 3, gaps = false).run())
         }
     }
 
@@ -57,11 +58,19 @@ class RecreatedKeySearchTest {
 
     @Test
     fun longRandomHistoriesKeepThePlainRule() {
-        for (gaps in listOf(false, true)) clean("gaps=$gaps", RandomHistories(ProposedDocument, people = 3, actions = 14, gaps).run(1..400))
+        for (gaps in listOf(false, true)) {
+            cleanAndLong("gaps=$gaps", RandomHistories(ProposedDocument, people = 3, actions = 14, gaps).run(1..60), runs = 60, actions = 14)
+        }
     }
 }
 
 internal fun clean(name: String, found: Findings) = assertAll(
     { assertTrue(found.recreations > 0, "$name: nothing was recreated: $found") },
     { assertEquals(listOf(0, 0, 0, 0, 0), found.faults, "$name: $found") },
+)
+
+/** Long histories say little if most of their draws came to nothing. */
+internal fun cleanAndLong(name: String, found: Findings, runs: Int, actions: Int) = assertAll(
+    { clean(name, found) },
+    { assertTrue(found.histories > runs * (actions - 1), "$name: only ${found.histories} actions in $runs histories") },
 )
