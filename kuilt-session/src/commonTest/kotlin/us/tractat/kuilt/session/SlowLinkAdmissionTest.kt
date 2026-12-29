@@ -5,12 +5,14 @@ package us.tractat.kuilt.session
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.ChosenHostId
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -37,6 +39,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
+import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.steppedConnectionPair
@@ -45,6 +48,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -121,7 +125,13 @@ class SlowLinkAdmissionTest {
 
     /** The same on a hub. It can't be flushed, but a send of its own returns only once the link has taken the frame. */
     @Test
-    fun aHubKeepsItsChallengeOpenWhileItStandsBehindItsOwnFrame() = slowTable {
+    fun aHubKeepsItsChallengeOpenWhileItStandsBehindItsOwnFrame() = aJoinerThatLeftIsLetInBehindALargeFrameOfTheHost(hostId = null)
+
+    /** The hub has said on this channel that it is `table-host`, and the joiner still finds what comes on the hub's link. */
+    @Test
+    fun soItDoesInARoomWithAnIdOfItsOwn() = aJoinerThatLeftIsLetInBehindALargeFrameOfTheHost(hostId = PeerId("table-host"))
+
+    private fun aJoinerThatLeftIsLetInBehindALargeFrameOfTheHost(hostId: PeerId?) = slowTable(hostId = hostId) {
         joinerRoom().leave()
         delay(1.seconds)
         events.clear()
@@ -188,15 +198,60 @@ class SlowLinkAdmissionTest {
         assertEquals(1, host.retainedChallenges, "after 5 minutes only the newest is left")
     }
 
+    /** What a member sends is no sign of life from the stranger that has been asked. */
+    @Test
+    fun aSilentStrangersChallengeEndsAfter30SecondsThoughAMemberSendsMuch() = slowTable {
+        joinerRoom()
+        delay(1.seconds)
+        stranger("silent", thenSends = false)
+        launchLarge(from = blobOfJoiner)
+        delay(40.seconds)
+        stranger("last", thenSends = false)
+        delay(1.seconds)
+        assertEquals(1, host.retainedChallenges, "the first one's has ended")
+    }
+
+    /** The host shows up after the joiner's first Hello, and the copy for it takes a minute to leave this device. */
+    @Test
+    fun aHelloToAHostThatCameLaterHoldsTheTimeToo() = slowTable {
+        val under = FakeSeam(joinerId, setOf(joinerId))
+        val link = HoldsSends(under)
+        val began = test.currentTime / 1_000
+        room(link, SessionRole.Joiner, SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT)
+        delay(1.seconds)
+        under.addPeer(PeerId("a"))
+        under.setArrived(PeerId("a"), 1)
+        delay(59.seconds)
+        assertEquals(emptyList(), against(), "the Hello is still here")
+        link.open.value = true
+        delay(60.seconds)
+        assertEquals(1, against().size, "$events")
+        assertTrue(against().single().substringBefore('s').toLong() - began in 85..95, "30 s from the minute, give or take a look: $events")
+    }
+
+    /** Takes no frame for one peer until it is [open]. */
+    private class HoldsSends(private val under: FakeSeam) : Seam by under {
+        val open = MutableStateFlow(false)
+
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+            open.first { it }
+            under.sendTo(peer, payload)
+        }
+    }
+
     private fun slowTable(
         kibPerSecond: Int = KIB_PER_SECOND,
         hostAnswers: Boolean = true,
         mesh: Boolean = false,
+        hostId: PeerId? = null,
         body: suspend Table.() -> Unit,
-    ) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { Table(this, kibPerSecond, mesh).also { it.open(hostAnswers) }.body() }
+    ) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { Table(this, kibPerSecond, mesh, hostId).also { it.open(hostAnswers) }.body() }
 
-    /** A host with a room and a second channel, and one joiner that dials it over a slow link. The host is a hub, or with [mesh] a mesh. */
-    private class Table(val test: TestScope, var kibPerSecond: Int, private val mesh: Boolean) {
+    /**
+     * A host with a room and a second channel, and one joiner that dials it over a slow link. The host is a hub, whose room can have a
+     * [hostId] of its own, or with [mesh] a mesh.
+     */
+    private class Table(val test: TestScope, var kibPerSecond: Int, private val mesh: Boolean, private val hostId: PeerId?) {
         val joinerId = PeerId("b")
         val events = mutableListOf<String>()
         lateinit var host: SeamRoom
@@ -225,13 +280,15 @@ class SlowLinkAdmissionTest {
 
         suspend fun open(hostAnswers: Boolean) {
             val hostOfMesh = if (mesh) openMesh() else null
-            val table = hostOfMesh?.channel("table") ?: hub.host(Pattern("table"))
+            val table = hostOfMesh?.channel("table") ?: hub.weave(table())
             if (hostAnswers) host = room(table, SessionRole.Host, SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) else scope.launch { table.incoming.collect { } }
             blobOfHost = hostOfMesh?.channel("blob") ?: hub.host(Pattern("blob"))
             blobOfJoiner = joinerSeam("blob")
             for (blob in listOf(blobOfHost, blobOfJoiner)) scope.launch { blob.incoming.collect { } }
             sayHereOnBlob()
         }
+
+        private fun table() = Rendezvous.New(Pattern("table"), hostId?.let { ChosenHostId(it, ChosenHostId.OldClients.TellNothing) })
 
         /** Opens the two ends, and returns the host's. */
         private suspend fun openMesh(): NamedMux {
@@ -246,13 +303,14 @@ class SlowLinkAdmissionTest {
         suspend fun joinerRoom(admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) =
             room(joinerSeam("table"), SessionRole.Joiner, admitTimeout)
 
-        /** Says Hello, and then sends 4 KiB/s for ever and answers nothing. Less would not count. */
-        suspend fun stranger(id: String) {
+        /** Says Hello and answers nothing. With [thenSends] it goes on to send 4 KiB/s for ever. Less would not count. */
+        suspend fun stranger(id: String, thenSends: Boolean = true) {
             val table = NamedMux(dial(LinkMemory(PeerId(id))), scope).channel("table")
             scope.launch { table.incoming.collect { } }
             table.peers.first { it.size == 2 }
             val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE)
             table.broadcast(AdmitMessage.encode(AdmitMessage.Hello(displayName = id, sessionId = id, key = TEST_KEY_A, joinerNonce = nonce)))
+            if (!thenSends) return
             scope.launch {
                 while (true) {
                     delay(4.seconds)
@@ -283,7 +341,7 @@ class SlowLinkAdmissionTest {
 
         fun against() = events.filter { "Left" in it || "Lost" in it || "Failed" in it }
 
-        private suspend fun room(seam: Seam, role: SessionRole, admitTimeout: Duration): SeamRoom {
+        suspend fun room(seam: Seam, role: SessionRole, admitTimeout: Duration): SeamRoom {
             val hosts = role == SessionRole.Host
             val room = SeamRoom(
                 seam = seam,

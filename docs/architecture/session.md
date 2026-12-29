@@ -123,8 +123,8 @@ goes by the delivery, which it can see.
 
 **A large frame on a shared link costs no joiner its admission (#3620).** A `Hello`, its `Challenge` and the proof can each stand behind
 one that another channel sent. So the 30 s of `admitTimeout` start again while bytes come from one peer at 3 KiB/s or more, and they
-stand still until this end's own message has left the device. What this end sends after it is no excuse. The joiner waits like that for its
-`Welcome`, and the host for the proof. Both use `PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't
+stand still until this end's own message has left the device, and on a mesh also what was queued before it for any other peer. What this
+end sends after it is no excuse. The joiner waits like that for its `Welcome`, and the host for the proof. Both use `PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't
 tell what arrives it is the plain 30 s.
 
 **A joiner whose host's app has hung gives up after 30 s if little else comes from that device.** The heartbeats of another room are
