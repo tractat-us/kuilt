@@ -98,6 +98,21 @@ internal fun Document.remove(replica: ReplicaId, path: List<PathStep>): Patch<Do
 internal fun Document.read(path: List<PathStep>): JsonContent? =
     path.drop(1).fold(this[topKey(path)]) { node, step -> node?.at(step) }?.read()
 
+/**
+ * The most bytes that the name of an author has in UTF-8. It is part of the format, as [MAX_DEPTH] is.
+ *
+ * Names are compared over and over, so a long one makes a small message slow for whoever reads it.
+ */
+internal const val MAX_AUTHOR_BYTES: Int = 256
+
+/** Refuses a name that others could not read back as it is, or that is longer than [MAX_AUTHOR_BYTES]. */
+internal fun requireAuthor(author: ReplicaId) {
+    // Each character takes a byte at least. So a very long name is refused before it is turned into bytes.
+    val bytes = if (author.value.length > MAX_AUTHOR_BYTES) author.value.length else author.value.encodeToByteArray().size
+    require(bytes <= MAX_AUTHOR_BYTES) { "the name of a device has at least $bytes bytes, where $MAX_AUTHOR_BYTES is the most in a document" }
+    requireText(author.value)
+}
+
 private fun topKey(path: List<PathStep>): String {
     require(path.isNotEmpty()) { "a path needs at least one step" }
     return when (val first = path.first()) {
@@ -111,6 +126,7 @@ private fun Document.change(
     path: List<PathStep>,
     edit: Slot<DocumentNode>.() -> Change<DocumentNode>,
 ): Patch<Document> {
+    requireAuthor(replica)
     requireDepth(path.size)
     path.forEach { if (it is PathStep.Key) requireText(it.name) }
     return apply(replica, topKey(path), DocumentNode()) { slot -> slot.within(path.drop(1), edit) }
@@ -158,8 +174,12 @@ private fun Slot<DocumentNode>.build(content: JsonContent, depth: Int): Document
 
 private fun Slot<DocumentNode>.value(content: JsonContent.Value): DocumentNode {
     content.candidates.forEach { if (it is JsonValue.Str) requireText(it.value) }
-    return DocumentNode(values = DotFun(content.candidates.associateBy { mint() }))
+    return DocumentNode(values = DotFun(content.candidates.mapTo(LinkedHashSet(), ::usual).associateBy { mint() }))
 }
+
+/** There are many NaNs, and only one of them has a written form. On native they are not equal to each other. */
+private fun usual(value: JsonValue): JsonValue =
+    if (value is JsonValue.Num && value.value.isNaN()) JsonValue.Num(Double.NaN) else value
 
 private fun Slot<DocumentNode>.objectOf(content: JsonContent.Object, depth: Int): DocumentNode {
     val here = DotSet(setOf(mint()))

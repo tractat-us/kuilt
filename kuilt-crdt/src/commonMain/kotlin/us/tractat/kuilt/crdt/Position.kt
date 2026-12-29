@@ -6,40 +6,28 @@ package us.tractat.kuilt.crdt
  * Two positions can be compared with nothing else at hand. So no element's place depends on another
  * that somebody may remove, or that has not arrived yet, and two elements never change places.
  *
- * It is a way down a tree. Each [Hop] goes to the left or to the right of where the hops before it
+ * It is a [way] down a tree. Each [Hop] goes to the left or to the right of where the hops before it
  * lead, as in a [Fugue]. What a tree of its own would find by looking up a parent, this writes out.
  *
  * [age] is one more than that of the newer element beside it when it was made. It tells the newer of two
  * neighbours. In the order it comes last, and counts only between positions with the same hops. No device makes
  * two of those, but one that used a dot twice can send them, and then all still have to read one order.
  */
-internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Position> {
+internal data class Position(val way: Way, val age: Long) : Comparable<Position> {
 
     init {
-        require(hops.isNotEmpty()) { "a position needs at least one hop" }
-        requireHops(hops.size.toLong())
         require(age >= 1) { "the age of a position starts at 1, and was $age" }
     }
 
     override fun compareTo(other: Position): Int {
-        for (index in 0 until minOf(hops.size, other.hops.size)) {
-            // Positions that were read together share their hops, and there may be very many.
-            if (hops[index] === other.hops[index]) continue
-            val byHop = hops[index].compareTo(other.hops[index])
-            if (byHop != 0) return byHop
-        }
-        // One is on the way to the other, or they are the same.
-        return when {
-            hops.size < other.hops.size -> if (other.hops[hops.size].left) 1 else -1
-            hops.size > other.hops.size -> if (hops[other.hops.size].left) -1 else 1
-            else -> age.compareTo(other.age)
-        }
+        val byWay = way.compareTo(other.way)
+        return if (byWay != 0) byWay else age.compareTo(other.age)
     }
 
     private fun leadsTo(other: Position): Boolean =
-        hops.size < other.hops.size && other.hops.subList(0, hops.size) == hops
+        way.size < other.way.size && way.sharedWith(other.way) == way.size
 
-    private fun isBy(author: ReplicaId): Boolean = hops.last().author == author
+    private fun isBy(author: ReplicaId): Boolean = way.last.author == author
 
     internal companion object {
         /**
@@ -55,20 +43,33 @@ internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Po
          * as it fits. If its author has a run of elements there, it goes on with that run, and else it
          * starts one.
          *
-         * @throws ListSpotFullException if the only spot between the two is more than [MAX_HOPS] hops down.
+         * *One element with a long way does not close the spot beside it.* If there is no room there, any other place
+         * between the two will do.
+         *
+         * @throws ListSpotFullException if every spot between the two is more than [MAX_HOPS] hops down.
          */
         fun between(before: Position?, after: Position?, dot: Dot): Position {
             val newest = maxOf(before?.age ?: 0, after?.age ?: 0)
             val age = if (newest == Long.MAX_VALUE) newest else newest + 1
+            fun fits(way: Way) = Position(way, age).let { (before == null || before < it) && (after == null || it < after) }
+            fun start(left: Boolean) = Hop(left, dot.replica, run = age, dot.seq)
+
             val left = after != null && (before == null || goesWithAfter(before, after, dot.replica))
-            val hops = (if (left) after else before)?.hops.orEmpty()
-            val start = Hop(left, dot.replica, run = age, dot.seq)
-            return hops.indices.asSequence()
-                .filter { hops[it].left == left }
-                .map { Position(hops.subList(0, it) + if (hops[it].author == dot.replica) hops[it].copy(seq = dot.seq) else start, age) }
-                .firstOrNull { (before == null || before < it) && (after == null || it < after) }
-                ?: if (hops.size < MAX_HOPS) Position(hops + start, age) else throw ListSpotFullException()
+            val beside = (if (left) after else before)?.way
+            val way = beside?.fromTheTop().orEmpty().asSequence()
+                .filter { it.last.left == left }
+                .map { Way(it.before, if (it.last.author == dot.replica) it.last.copy(seq = dot.seq) else start(left)) }
+                .firstOrNull(::fits)
+                ?: if (beside == null || beside.size < MAX_HOPS) Way(beside, start(left)) else elsewhere(before, after, ::start).firstOrNull(::fits)
+            return Position(way ?: throw ListSpotFullException(), age)
         }
+
+        /** Every place where a way that [start]s a run can hang on the way to [before] or [after], or right below one of them. */
+        private fun elsewhere(before: Position?, after: Position?, start: (Boolean) -> Hop): Sequence<Way> =
+            listOfNotNull(before, after).asSequence()
+                .flatMap { place -> place.way.fromTheTop().map { it.before } + place.way }
+                .filter { it == null || it.size < MAX_HOPS }
+                .flatMap { above -> listOf(Way(above, start(false)), Way(above, start(true))) }
 
         /** Where one neighbour is on the way to the other, only the spot beside the lower one is free. */
         private fun goesWithAfter(before: Position, after: Position, author: ReplicaId): Boolean = when {
@@ -78,6 +79,64 @@ internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Po
             else -> after.age > before.age
         }
     }
+}
+
+/**
+ * The hops down to a [Position]: the way to the hop [before], and one more.
+ *
+ * It is a chain, so that ways with a beginning in common can hold it only once. Those that are read together do. Without that, a
+ * message of 1 MB can fill hundreds of megabytes. Where two ways come to the same object, comparing them stops.
+ */
+internal class Way(val before: Way?, val last: Hop) : Comparable<Way> {
+    val size: Int = (before?.size ?: 0) + 1
+    private val hash: Int = 31 * before.hashCode() + last.hashCode()
+
+    init {
+        requireHops(size.toLong())
+    }
+
+    /** The part of this way that has [hops] hops. */
+    fun first(hops: Int): Way? {
+        var way: Way? = this
+        while (way != null && way.size > hops) way = way.before
+        return way
+    }
+
+    /** Every way on this one, the shortest first, and itself last. */
+    fun fromTheTop(): List<Way> = generateSequence(this) { it.before }.toList().asReversed()
+
+    /** How many hops this way and [other] have in common, from the top. */
+    fun sharedWith(other: Way): Int {
+        var mine = first(other.size)
+        var theirs = other.first(size)
+        var shared = minOf(size, other.size)
+        while (mine != null && theirs != null && mine !== theirs) {
+            if (mine.last != theirs.last) shared = mine.size - 1
+            mine = mine.before
+            theirs = theirs.before
+        }
+        return shared
+    }
+
+    override fun compareTo(other: Way): Int {
+        if (this === other) return 0
+        val shared = sharedWith(other)
+        // With no hop left, one is on the way to the other, or they are the same.
+        val mine = if (size > shared) first(shared + 1)?.last else null
+        val theirs = if (other.size > shared) other.first(shared + 1)?.last else null
+        return when {
+            mine != null && theirs != null -> mine.compareTo(theirs)
+            mine != null -> if (mine.left) -1 else 1
+            theirs != null -> if (theirs.left) 1 else -1
+            else -> 0
+        }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || other is Way && size == other.size && hash == other.hash && sharedWith(other) == size
+
+    override fun hashCode(): Int = hash
+    override fun toString(): String = fromTheTop().joinToString(" ") { "${it.last}" }
 }
 
 /**
@@ -100,8 +159,8 @@ internal data class Hop(val left: Boolean, val author: ReplicaId, val run: Long,
 /**
  * The most hops in one [Position]. It is part of the format of a [Document], so it can only change with the format's number.
  *
- * Elements that share their way cost a sender little and a receiver much, so a small message could otherwise fill
- * the memory of whoever reads it.
+ * Elements that share their way cost a sender little and a receiver much, so a small message could otherwise keep
+ * whoever reads it busy for long.
  */
 internal const val MAX_HOPS: Int = 512
 
@@ -113,10 +172,12 @@ internal fun requireHops(hops: Long) {
  * There is no room left at the spot in a list where an element was to go. It takes hundreds of elements that were each put right
  * beside the last one. Nothing was changed.
  *
- * To go on, [set] the whole list again. That gives each element a short position. It also makes each a new element, so
- * what somebody else changes meanwhile in an old one will stand beside the new one.
+ * To go on, *one* device [set]s the whole list again. That gives each element a short position. It also makes each a new element, so
+ * what somebody else changes meanwhile in an old one will stand beside the new one. The spot is full for everybody, so if two
+ * devices do it at once, each element is there twice. An app should so let a person do it, or one device that all agree on.
  */
 internal class ListSpotFullException : IllegalStateException(
-    "no room for another element at this spot of the list: its position would have more than $MAX_HOPS hops. Set the whole list again " +
-        "to make room. Its elements are new ones then, and what others change meanwhile in the old ones stands beside them",
+    "no room for another element at this spot of the list: its position would have more than $MAX_HOPS hops. Let one device set the whole " +
+        "list again to make room. If two do it at once, each element is there twice. The elements are new ones then, and what others " +
+        "change meanwhile in the old ones stands beside them",
 )
