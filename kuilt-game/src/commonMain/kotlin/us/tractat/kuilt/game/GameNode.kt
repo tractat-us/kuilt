@@ -1129,7 +1129,7 @@ internal suspend fun admitVotersUntil(
  * an admitted spectator, nor in [excluded], then returns that peer's [NodeId]. Returns null if the
  * roster reaches [target] voters first.
  *
- * Spectator NodeIds are excluded: they are identified by checking [presence.spectators] and
+ * Spectator NodeIds are excluded: they are identified by checking [presence.spectating] and
  * mapping to [NodeId]. This ensures a spectator peer connecting to the mesh never consumes
  * a voter seat — the voter loop simply waits past it for the next non-spectator peer.
  */
@@ -1140,12 +1140,11 @@ private suspend fun nextVoterPeer(
     excluded: () -> Set<NodeId>,
     presence: GamePresence,
 ): NodeId? {
-    // Combine peers, announced and the admitted rosters so the exclusion set refreshes whenever
-    // any of them changes: a spectator that declares just before connecting is still excluded, and
-    // a peer another admission loop has just admitted is not picked again.
-    return combine(seam.peers, presence.announced, membership.voters, membership.spectators) { peerSet, _, voters, spectators ->
-        val currentSpectators = presence.spectators().map { NodeId(it.value) }.toSet()
-        val allExcluded = voters + spectators + excluded() + currentSpectators
+    // Combine peers, declared spectators and the admitted rosters so the exclusion set refreshes whenever
+    // any of them changes: a spectator that declares just before connecting is still excluded, one that
+    // comes back to play is not (#4828), and a peer another admission loop has just admitted is not picked again.
+    return combine(seam.peers, presence.spectating, membership.voters, membership.spectators) { peerSet, declared, voters, spectators ->
+        val allExcluded = voters + spectators + excluded() + declared.map { NodeId(it.value) }
         val full = voters.size >= target
         NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it !in allExcluded })
     }

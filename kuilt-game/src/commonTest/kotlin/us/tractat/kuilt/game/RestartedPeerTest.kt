@@ -22,6 +22,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -51,6 +52,25 @@ class RestartedPeerTest {
         assertAll(
             { assertEquals(IN_GAME, xavier.outcome()) },
             { assertEquals(IN_GAME, yan.outcome()) },
+            { assertEquals(setOf("host", "yan", "xavier"), host.voters()) },
+        )
+    }
+
+    /** The host is there, and has already passed him over. His new entry has to make it look again. */
+    @Test
+    fun `a peer turned away from the gallery gets a seat when it returns to play`() = withEitherWallClock { back ->
+        start("yan", join())
+        val old = start("xavier", watch())
+        advance(1.seconds)
+        val host = start("host", host(peerCount = 3))
+        advance(1.seconds)
+        assertTrue("SpectatorsClosed" in old.outcome(), "rig: the host has read his old entry: ${old.outcome()}")
+        old.dies()
+        val xavier = start("xavier", join(), clockSetBack = back)
+        advance(SETTLED)
+
+        assertAll(
+            { assertEquals(IN_GAME, xavier.outcome()) },
             { assertEquals(setOf("host", "yan", "xavier"), host.voters()) },
         )
     }
