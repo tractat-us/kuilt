@@ -77,6 +77,7 @@ import kotlin.time.Instant
  *   never share one unsynchronised instance. Production leaves the default, [Random.Default].
  *   Under a `TestDispatcher` this call throws while this is still the
  *   default, so a test must pass a seeded `Random(seed)`.
+ * @throws us.tractat.kuilt.raft.LogNeedsUpdateException as [gameHost] does. The links to the players are closed then.
  */
 public suspend fun CoroutineScope.gameHosted(
     selfId: PeerId,
@@ -105,18 +106,20 @@ public suspend fun CoroutineScope.gameHosted(
         randomParameter = "presenceRandom",
         random = presenceRandom,
     )
-    return gameHost(
-        seam = hostedMesh(selfId, source, dispatcher, admission),
-        peerCount = peerCount,
-        returnAt = returnAt,
-        storage = storage,
-        raftConfig = raftConfig,
-        livenessConfig = livenessConfig,
-        clock = clock,
-        identity = identity,
-        placement = placement,
-        presenceClock = presenceClock,
-        presenceRandom = presenceRandom,
-        overlay = { starOverlay(it, random, clock) },
-    )
+    return closedIfTooOld(hostedMesh(selfId, source, dispatcher, admission)) { seam ->
+        gameHost(
+            seam = seam,
+            peerCount = peerCount,
+            returnAt = returnAt,
+            storage = storage,
+            raftConfig = raftConfig,
+            livenessConfig = livenessConfig,
+            clock = clock,
+            identity = identity,
+            placement = placement,
+            presenceClock = presenceClock,
+            presenceRandom = presenceRandom,
+            overlay = { starOverlay(it, random, clock) },
+        )
+    }
 }

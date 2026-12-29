@@ -5,6 +5,7 @@ package us.tractat.kuilt.game
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
@@ -496,7 +498,9 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  * @throws DuplicateHostException if another peer on the same session already declared host.
  * @throws LogNeedsUpdateException if [storage] holds a game that this kuilt is too old to read, because a newer one wrote part of it. That can
  *   happen to a host who comes back. Ask the user for an update, and keep [storage]: the updated app calls this again with it and the game
- *   goes on, with nothing lost.
+ *   goes on, with nothing lost. The part may be one that the group never agreed on, so a later try can succeed without an update.
+ *   Nothing uses [storage] any more, and this peer is no longer declared as the host. Close [seam] yourself: it cannot be used for another try.
+ *   This device takes no part in the game until the update. Its vote is missing too, and nobody is seated or evicted meanwhile.
  * @throws us.tractat.kuilt.core.PayloadTooLarge if seating a voter needs a membership entry larger
  *   than [seam] can carry. Thrown only before this returns. A player or spectator who does not fit
  *   later is logged and tried again, and the game goes on without them.
@@ -555,7 +559,12 @@ public suspend fun CoroutineScope.gameHost(
             channels = mux::channel,
         ),
     )
-    node.awaitLeadershipUnlessTooOld()
+    if (!node.leadsUnlessTooOld()) {
+        // The caller gets no session to close these with.
+        withContext(NonCancellable) { node.close() }
+        presence.declareVacate()
+        throw LogNeedsUpdateException()
+    }
 
     // The one membership writer the admission, spectator and eviction loops share (#3135).
     val membership = HostMembership(node, self)
@@ -910,12 +919,18 @@ private suspend fun awaitSpectatorAdmissionOrThrow(
  */
 private fun RaftNode.aLeaderSpeaks(): Flow<Boolean> = combine(leader, groupWaitsForUpdate) { leader, waits -> leader != null || waits }
 
-/** [RaftNode.awaitLeadership], which would wait for good on a node that is too old for its log. */
-private suspend fun RaftNode.awaitLeadershipUnlessTooOld() {
-    val leads = combine(role, needsUpdate) { role, tooOld -> if (tooOld) false else if (role is RaftRole.Leader) true else null }
-        .filterNotNull().first()
-    if (!leads) throw LogNeedsUpdateException()
-}
+/** [RaftNode.awaitLeadership], which would wait for good on a node that is too old for its log. Returns `false` on such a node. */
+private suspend fun RaftNode.leadsUnlessTooOld(): Boolean =
+    combine(role, needsUpdate) { role, tooOld -> if (tooOld) false else if (role is RaftRole.Leader) true else null }.filterNotNull().first()
+
+/** Runs [host] on a [seam] that the caller of the entry point never sees, and closes it if nobody can host there because this app is too old. */
+internal suspend fun closedIfTooOld(seam: Seam, host: suspend (Seam) -> GameSession): GameSession =
+    try {
+        host(seam)
+    } catch (e: LogNeedsUpdateException) {
+        withContext(NonCancellable) { seam.close() }
+        throw e
+    }
 
 /** What the host has said to a spectator so far. */
 private enum class SpectatorAnswer { None, Admitted, Closed }
