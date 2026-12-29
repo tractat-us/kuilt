@@ -44,10 +44,11 @@ private val OVER_BUDGET_RETRY_PAUSE: Duration = 5.seconds
  * voter admitted after a spectator committed a config with no learners at all, and the spectator
  * stopped receiving the log (#3135). Here every change is a transform of
  * [RaftNode.membership] read under one [Mutex], and the [voters] and [spectators] snapshots the
- * loops read are updated under the same lock. A change that commits updates them once it has. After
- * one that failed they are left as they were until this host leads again, and then [voters] is taken
- * from the node. That config may not be committed yet, but only this host, as leader, can replace it,
- * and if it stops leading first the voters are taken again when it next leads.
+ * loops read are updated under the same lock. A change that commits updates them once it has. One
+ * that failed with the leadership may have landed, so once this host leads again [voters] is taken
+ * from the node, and [spectators] loses whoever is no learner there. That config may not be committed
+ * yet, but only this host, as leader, can replace it, and if it stops leading first both are done
+ * again when it next leads.
  *
  * ## Why resending a target on retry is safe here
  *
@@ -81,12 +82,24 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
 
     private val _spectators = MutableStateFlow(emptySet<NodeId>())
 
-    /** The spectators this host has admitted as permanent learners. */
+    /**
+     * The spectators this host has admitted as permanent learners, each with a place in the gallery. One leaves when
+     * [admitVoter] seats him or [dismissSpectator] takes him out.
+     *
+     * After a change that failed because this host lost its leadership, he is in here if he may be a learner: his
+     * admission may have landed, and his removal may not have. Once the host leads again [followWhileLeading] and
+     * [keepAdmitting] take him out if the node says that he is none. They add nobody: a learner who is not in here is a
+     * joiner on his way to a seat.
+     */
     val spectators: StateFlow<Set<NodeId>> = _spectators.asStateFlow()
 
     /**
      * Admit [joiner] as a learner, then promote it to voter, unless all [seats] are taken by then. Every
      * other member is kept.
+     *
+     * A joiner who was a spectator gives his place in the gallery up for the seat, and keeps it if every seat is taken.
+     * He is taken out of the config first: he comes back with an empty log, and what the node remembers of the old
+     * one must not count for a voter.
      *
      * A joiner that is already a voter is left alone, so a voter is never added to the learner set as
      * well. The seats are counted under the lock and on the node, not in [voters], which can still show
@@ -102,6 +115,7 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
             return@withLock
         }
         if (joiner !in seated) {
+            if (joiner in _spectators.value) dismiss(joiner)
             commit { it.copy(learners = it.learners + joiner) }
             commit { it.copy(voters = it.voters + joiner, learners = it.learners - joiner) }
         }
@@ -123,8 +137,28 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
             _voters.value = seated
             return@withLock
         }
-        commit { it.copy(learners = it.learners + spectator) }
+        try {
+            commit { it.copy(learners = it.learners + spectator) }
+        } catch (e: LeadershipLostException) {
+            // It may have landed, and then he holds a place that has to be freed one day.
+            _spectators.update { it + spectator }
+            throw e
+        }
         _spectators.update { it + spectator }
+    }
+
+    /**
+     * Remove [spectator] from the learners, and free his place, if he [isGone]. That is asked under the lock, since he can
+     * be back by the time the change before this one is through. Every other member is kept, and so is he if he has a
+     * seat by now.
+     */
+    suspend fun dismissSpectator(spectator: NodeId, isGone: () -> Boolean): Unit = lock.withLock {
+        if (isGone()) dismiss(spectator)
+    }
+
+    private suspend fun dismiss(spectator: NodeId) {
+        commit { it.copy(learners = it.learners - spectator) }
+        _spectators.update { it - spectator }
     }
 
     /**
@@ -136,8 +170,9 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
      * may fit later. Nobody is left to catch the refusal, and letting it out would end the game for every
      * seated player over one who does not fit. It warns once, then logs at debug.
      *
-     * A change that failed may have landed all the same, so [voters] is taken from the node before each
-     * new run: a peer that was seated and has gone since will not be picked again.
+     * A change that failed may have landed all the same, so [voters] and [spectators] are brought up to the
+     * node's config before each new run: a peer that was seated and has gone since will not be picked again,
+     * and a spectator who was taken out and is back will be.
      */
     suspend fun keepAdmitting(admit: suspend () -> Unit) {
         var warnedOverBudget = false
@@ -161,7 +196,7 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
                 delay(ADMISSION_RETRY_PAUSE)
             }
             node.role.first { it is RaftRole.Leader }
-            takeVotersWhileLeading()
+            takeMembersWhileLeading()
         }
     }
 
@@ -172,19 +207,23 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     }
 
     /**
-     * Take [voters] from the node each time its role or its config changes while it leads, until
-     * cancelled (#4636).
+     * Take [voters] from the node, and whoever is no learner there out of [spectators], each time its role
+     * or its config changes while it leads, until cancelled (#4636).
      *
      * A change that failed with the leadership may have landed, and a later leader may keep it or undo
-     * it. While this host does not lead, its node's config can be one that will be undone, so [voters]
-     * holds what it last knew. Once the host leads again its own log decides, and so does its config.
+     * it. While this host does not lead, its node's config can be one that will be undone, so both
+     * hold what they last knew. Once the host leads again its own log decides, and so does its config.
      */
     suspend fun followWhileLeading() {
-        combine(node.role, node.membership) { _, _ -> }.collect { takeVotersWhileLeading() }
+        combine(node.role, node.membership) { _, _ -> }.collect { takeMembersWhileLeading() }
     }
 
-    private suspend fun takeVotersWhileLeading() = lock.withLock {
-        if (node.role.value is RaftRole.Leader) _voters.value = node.membership.value.voters
+    private suspend fun takeMembersWhileLeading() = lock.withLock {
+        if (node.role.value is RaftRole.Leader) {
+            val config = node.membership.value
+            _voters.value = config.voters
+            _spectators.update { it intersect config.learners }
+        }
     }
 
     /** Commit [delta] applied to the current membership; a delta that changes nothing commits nothing. */
