@@ -885,7 +885,8 @@ or a process that replaced the platform random source, fails with `IllegalStateE
 ## A peer's CBOR
 
 **Intent:** decode a frame another device sent, when a list in it states how many items follow. The
-plain format makes room for that many before it reads one, so a few false bytes can use up all the memory.
+plain format makes room for that many before it reads one, so a few false bytes can use up all the memory. It
+also reads text that is not valid UTF-8, and gives another string for it on each platform. Both are refused here.
 **Primitive:** `BoundedCbor` (`us.tractat.kuilt.core`).
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/BoundedCborSamples.kt#sampleBoundedCbor -->

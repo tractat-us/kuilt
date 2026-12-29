@@ -1131,6 +1131,14 @@ public final class us/tractat/kuilt/core/fabric/LinkSettings {
 	public final fun without (Lus/tractat/kuilt/core/fabric/LinkFeature;)Lus/tractat/kuilt/core/fabric/LinkSettings;
 }
 
+public final class us/tractat/kuilt/core/fabric/LinkTime : kotlin/coroutines/AbstractCoroutineContextElement {
+	public static final field Key Lus/tractat/kuilt/core/fabric/LinkTime$Key;
+	public fun <init> (Lkotlin/time/TimeSource;)V
+}
+
+public final class us/tractat/kuilt/core/fabric/LinkTime$Key : kotlin/coroutines/CoroutineContext$Key {
+}
+
 public final class us/tractat/kuilt/core/fabric/LinkTraits {
 	public fun <init> (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;Ljava/util/Set;)V
 	public final fun copy (Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/FrameLimit;Lus/tractat/kuilt/core/fabric/Claim;Lus/tractat/kuilt/core/fabric/Flush;Lus/tractat/kuilt/core/fabric/Path;Ljava/util/Set;)Lus/tractat/kuilt/core/fabric/LinkTraits;
@@ -1150,6 +1158,7 @@ public abstract interface class us/tractat/kuilt/core/fabric/LossSignalled {
 
 public abstract interface class us/tractat/kuilt/core/fabric/Mesh : us/tractat/kuilt/core/PrincipalRoster, us/tractat/kuilt/core/Seam {
 	public abstract fun addLink (Lus/tractat/kuilt/core/fabric/Connection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getRefused ()Lkotlinx/coroutines/flow/StateFlow;
 }
 
 public final class us/tractat/kuilt/core/fabric/Mesh$DefaultImpls {

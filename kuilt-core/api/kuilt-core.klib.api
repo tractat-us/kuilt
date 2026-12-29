@@ -132,6 +132,9 @@ abstract interface us.tractat.kuilt.core.fabric/LossSignalled { // us.tractat.ku
 }
 
 abstract interface us.tractat.kuilt.core.fabric/Mesh : us.tractat.kuilt.core/PrincipalRoster, us.tractat.kuilt.core/Seam { // us.tractat.kuilt.core.fabric/Mesh|null[0]
+    abstract val refused // us.tractat.kuilt.core.fabric/Mesh.refused|{}refused[0]
+        abstract fun <get-refused>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core.fabric/Mesh.refused.<get-refused>|<get-refused>(){}[0]
+
     abstract suspend fun addLink(us.tractat.kuilt.core.fabric/Connection) // us.tractat.kuilt.core.fabric/Mesh.addLink|addLink(us.tractat.kuilt.core.fabric.Connection){}[0]
 }
 
@@ -846,6 +849,12 @@ final class us.tractat.kuilt.core.fabric/LinkSettings { // us.tractat.kuilt.core
 
     final fun withStallBound(kotlin.time/Duration): us.tractat.kuilt.core.fabric/LinkSettings // us.tractat.kuilt.core.fabric/LinkSettings.withStallBound|withStallBound(kotlin.time.Duration){}[0]
     final fun without(us.tractat.kuilt.core.fabric/LinkFeature): us.tractat.kuilt.core.fabric/LinkSettings // us.tractat.kuilt.core.fabric/LinkSettings.without|without(us.tractat.kuilt.core.fabric.LinkFeature){}[0]
+}
+
+final class us.tractat.kuilt.core.fabric/LinkTime : kotlin.coroutines/AbstractCoroutineContextElement { // us.tractat.kuilt.core.fabric/LinkTime|null[0]
+    constructor <init>(kotlin.time/TimeSource) // us.tractat.kuilt.core.fabric/LinkTime.<init>|<init>(kotlin.time.TimeSource){}[0]
+
+    final object Key : kotlin.coroutines/CoroutineContext.Key<us.tractat.kuilt.core.fabric/LinkTime> // us.tractat.kuilt.core.fabric/LinkTime.Key|null[0]
 }
 
 final class us.tractat.kuilt.core.fabric/LinkTraits { // us.tractat.kuilt.core.fabric/LinkTraits|null[0]
