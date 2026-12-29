@@ -191,6 +191,25 @@ class SeatTakenWhileAwayTest {
         assertEquals(setOf("h", "a", "b"), h.voters)
     }
 
+    /** a waits as a learner, and learners read the game. With the last seat gone it has nothing to wait for. */
+    @Test
+    fun aPlayerThatIsAwayUntilTheLastSeatIsGoneReadsNoGame() = table {
+        fun ids(vararg names: String) = names.map(::NodeId).toSet()
+        val h = host("h", seats = 3)
+        val b = join("b")
+        test.advance(1.seconds)
+        join("a").link.partition()
+        test.advance(1.seconds)
+        val waiting = h.node.membership.value
+        val c = join("c")
+        test.advance(3.seconds)
+        assertAMoveReaches(by = h, on = listOf(h, b, c))
+        assertAll(
+            { assertEquals(ClusterConfig(ids("h", "b"), ids("a")), waiting, "a waits for a seat") },
+            { assertEquals(ClusterConfig(ids("h", "b", "c")), h.node.membership.value) },
+        )
+    }
+
     private companion object {
         val LIVENESS = HeartbeatConfig(interval = 500.milliseconds, timeout = 2.seconds, reconnectWindow = 60.seconds)
     }

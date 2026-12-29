@@ -2,7 +2,9 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.test.assertAll
@@ -48,6 +50,8 @@ class VoterAnswersFirstTest {
 
     /** As an app asks, and unlike [RaftSimulation.changeMembershipOnLeader], which adds a new voter as a learner first. */
     private suspend fun RaftSimulation.change(target: ClusterConfig) = withTimeout(5.seconds) { awaitLeader().changeMembership(target) }
+
+    private suspend fun now(): Long = checkNotNull(currentCoroutineContext()[TestCoroutineScheduler]).currentTime
 
     private fun RaftSimulation.cutOff(id: NodeId) = partition(setOf(id), everyone.toSet() - id)
 
@@ -129,6 +133,32 @@ class VoterAnswersFirstTest {
         change(ClusterConfig(setOf(a, b, d, e)))
         change(ClusterConfig(setOf(a, b, e)))
         assertEquals(setOf(a, b, e), awaitLeader().membership.value.voters)
+    }
+
+    /** Nobody sends e anything, so there is nothing to wait for. */
+    @Test
+    fun aRetryDoesNotWaitForANodeThatIsNoLearner() = group {
+        change(ClusterConfig(setOf(a, b, c)))
+        val leader = awaitLeader()
+        val began = now()
+        val refusal = assertFailsWith<VoterHasNotAnsweredException> { leader.changeMembershipWithRetry(ClusterConfig(setOf(a, b, c, e))) }
+        val took = now() - began
+        assertAll(
+            { assertEquals(setOf(e), refusal.nodes) },
+            { assertEquals(0L, took, "ms") },
+        )
+    }
+
+    @Test
+    fun aRetryWaitsForALearnerThatIsAwayButNotForEver() = group {
+        lead(a)
+        cutOff(d)
+        val leader = lead(b)
+        val target = ClusterConfig(setOf(a, b, c, d), setOf(e))
+        assertFailsWith<VoterHasNotAnsweredException> { leader.changeMembershipWithRetry(target, maxAttempts = 3) }
+        heal()
+        leader.changeMembershipWithRetry(target)
+        assertEquals(target, leader.membership.value)
     }
 
     private companion object {
