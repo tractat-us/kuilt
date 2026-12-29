@@ -117,14 +117,26 @@ class PatientWaitTest {
         runsOutAt(50.seconds, asksAt = listOf(0.seconds, 21.seconds))
     }
 
+    /** On real threads the coroutine that asks can be ahead of the one that waits. */
     @Test
-    fun aQuestionThatIsSentWhileNobodyWaitsIsOnlySent() = runTest {
-        flush = { awaitCancellation() }
+    fun aQuestionAskedBeforeTheWaitBeginsHoldsTheTimeToo() = runTest {
+        arrived[a] = 0
+        flush = { delay(42.seconds) }
         val wait = wait()
-        assertEquals("before", wait.asking { "before" })
+        assertEquals("sent", wait.asking { "sent" })
+        assertEquals(0, currentTime, "asking does not wait for the flush")
+        runsOutAt(70.seconds, wait = wait)
+    }
+
+    @Test
+    fun aQuestionAskedAfterTheWaitIsOnlySent() = runTest {
+        arrived[a] = 0
+        var flushes = 0
+        flush = { flushes++ }
+        val wait = wait()
         assertEquals("yes", wait.orNull { "yes" })
-        assertEquals("after", wait.asking { "after" })
-        assertEquals(0, currentTime)
+        assertEquals("sent", wait.asking { "sent" })
+        assertEquals(0, flushes)
     }
 
     @Test
