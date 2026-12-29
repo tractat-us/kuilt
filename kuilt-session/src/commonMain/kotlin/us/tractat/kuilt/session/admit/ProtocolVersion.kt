@@ -432,6 +432,16 @@ import us.tractat.kuilt.identity.VersionRange
  * moves up to 30, and a v29 joiner is refused with [RejectCode.ProtocolMismatch]. Between two servers there is no room and nothing
  * checks this number, so the servers of a cluster upgrade together.
  *
+ * ## Version 31 — a `ByteArray` in shared data is a byte string (#2747)
+ *
+ * Nothing in the handshake above changes. What changes is the default format of a `Quilter`: a `ByteArray` in the state is a byte
+ * string, where it used to be a list of numbers. Of kuilt's own types a `HyperLogLog` holds one, and an app's value may. The default
+ * format of `:kuilt-game`'s `TurnSequencer` changes in the same way, for a `ByteArray` in an action.
+ *
+ * An older member joins the room, and the two refuse each other's sketches for as long as both are there. An action that one of them
+ * cannot read ends its game. So [MIN_SUPPORTED] moves up
+ * to 31, and a v30 joiner is refused with [RejectCode.ProtocolMismatch].
+ *
  * ## Version 32 — a room's heartbeats get through a gossip overlay (#4853)
  *
  * Nothing in the handshake above changes. What changes is a frame that goes to one member over a `GossipSeam` and starts like one of the

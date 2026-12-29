@@ -10,12 +10,12 @@ import us.tractat.kuilt.crdt.VersionVector
 import us.tractat.kuilt.quilter.QuiltMessage
 
 /**
- * The frames a `Quilter` writes for states of one type: the state in [stateFormat], as a byte string
+ * The frames a `Quilter` writes for states of one type: the state in [stateFormat], by default the `Quilter`'s own, as a byte string
  * in a message that is always kuilt's own CBOR.
  */
 internal class StateFrames<S>(
     private val stateSerializer: KSerializer<S>,
-    private val stateFormat: BinaryFormat = Cbor,
+    private val stateFormat: BinaryFormat = Cbor { alwaysUseByteString = true },
 ) {
     fun fullState(sender: ReplicaId, state: S): ByteArray =
         frameOf(QuiltMessage.FullState(sender, stateFormat.encodeToByteArray(stateSerializer, state)))

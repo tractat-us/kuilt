@@ -23,7 +23,7 @@ internal const val KNOWN_NEEDS: Int = 0
  * The two are read apart because a frame says how to treat a state that cannot be read: who wrote
  * it, under which number, and which version it needs.
  */
-internal class QuiltCodec<S>(val stateSerializer: KSerializer<S>, stateFormat: BinaryFormat = Cbor) {
+internal class QuiltCodec<S>(val stateSerializer: KSerializer<S>, stateFormat: BinaryFormat = STATE_FORMAT) {
     private val stateFormat: BinaryFormat = if (stateFormat is Cbor) BoundedCbor(stateFormat) else stateFormat
 
     fun encode(message: QuiltMessage): ByteArray = ENVELOPE.encodeToByteArray(QuiltMessage.serializer(), message)
@@ -46,6 +46,16 @@ internal class QuiltCodec<S>(val stateSerializer: KSerializer<S>, stateFormat: B
     fun stateReply(sender: ReplicaId, state: S, upThrough: Long, collectedThrough: Long = 0L): QuiltMessage.StateReply =
         QuiltMessage.StateReply(sender, encodeState(state), upThrough, collectedThrough = collectedThrough)
 }
+
+/**
+ * What a [Quilter] writes its state with unless the app gives a format of its own.
+ *
+ * `alwaysUseByteString`, or a `ByteArray` in the state would be a list of numbers, where every byte outside `-24..23` costs two. That
+ * nearly doubled a `HyperLogLog`. Nothing else in a state is written another way because of it.
+ *
+ * A build from before this setting refuses a `ByteArray` written like this, and this one refuses its.
+ */
+internal val STATE_FORMAT: BinaryFormat = Cbor { alwaysUseByteString = true }
 
 /**
  * How this module's own messages are read and written: the one around a state, and those of
