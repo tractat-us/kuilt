@@ -1237,9 +1237,7 @@ internal suspend fun admitVotersUntil(
                 withTimeoutOrNull(ASK_AGAIN_PAUSE) { membership.voters.first { it.size >= target } }
                 emptySet()
             }
-            // A new one gets many tries, and then each that waits gets its one, or new ones that keep coming would starve them.
-            asked.add(joiner) -> if (membership.seat(joiner, target, CATCH_UP_TRIES)) emptySet() else setOf(joiner)
-            membership.seat(joiner, target, tries = 1) -> skipped
+            membership.seat(joiner, target, tries = if (asked.add(joiner)) CATCH_UP_TRIES else 1) -> skipped
             else -> skipped + joiner
         }
     }
