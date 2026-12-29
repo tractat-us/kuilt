@@ -252,8 +252,8 @@ public class MovableTree<V> private constructor(
      *    the replay actually keeps; this op is not the winning placement for its node.
      * 3. **Not a creation op that is still referenced** — creation ops (`value != null`) that
      *    any live op still references as `node` or `newParent` must be retained.
-     * 4. **Frontier-complete** — `delivered.dominates(frontierMax)`: self has delivered every
-     *    op known to exist (guards against a concurrent move that would make an op non-superseded).
+     * 4. **Nothing is on its way** — `delivered.dominates(frontierMax)`: this replica has every op
+     *    that a live peer has told of. A move that it has not got could depend on the dropped one.
      *
      * An eligible op is kept while another op depends on it. A superseded move still decides which
      * later moves would have made a cycle, so dropping it could make a skipped move take effect, or
@@ -264,7 +264,11 @@ public class MovableTree<V> private constructor(
      * no op can go. Every node of the compacted tree has the parent that it had before.
      *
      * @param stableCut `S` — elementwise min over live peers' delivered VVs.
-     * @param frontierMax `F` — elementwise max of live and retained-evicted peer frontiers.
+     * **After a member has left for good,** nothing waits for it. A move of its that arrives late can
+     * end somewhere else than it would have without the clean-up. It ends at the same place for
+     * everybody, and no node is lost.
+     *
+     * @param frontierMax `F` — elementwise max over live peers' delivered VVs: what they have told of.
      * @param delivered this replica's own contiguous delivered VV.
      */
     public fun compact(
@@ -272,13 +276,12 @@ public class MovableTree<V> private constructor(
         frontierMax: VersionVector,
         delivered: VersionVector,
     ): Pair<MovableTree<V>, MoveTreeCompact>? {
-        if (!delivered.dominates(frontierMax)) return null // condition 4 — frontier-complete
+        if (!delivered.dominates(frontierMax)) return null // condition 4
 
-        val effective = opsTakingEffect(log)
-        val winningOps = effective.associateBy { it.node } // the last one for each node
+        val winningOps = winningOpPerNode()
         val referencedNodes = referencedNodeIds()
         val superseded = log.filter { op -> isDroppable(op, stableCut, winningOps, referencedNodes) }
-        val droppedDots = withoutChangingEffect(superseded.map { it.dot }, effective)
+        val droppedDots = droppableTogether(superseded.mapTo(mutableSetOf()) { it.dot })
         if (droppedDots.isEmpty()) return null
 
         val newLog = log.filter { op -> op.dot !in droppedDots }
@@ -381,35 +384,64 @@ public class MovableTree<V> private constructor(
         return if (newLog.size < log.size) newLog.size else log.size
     }
 
-    /** The ops of [ops] that the replay applies, in order: all but those that would make a cycle. */
-    private fun opsTakingEffect(ops: List<MoveOp<V>>): List<MoveOp<V>> {
+    /** The op that decides where each node ends: the last one that the replay applies to it. */
+    private fun winningOpPerNode(): Map<String, MoveOp<V>> {
+        val winners = mutableMapOf<String, MoveOp<V>>()
         val parents = mutableMapOf<String, String>()
-        return ops.filter { op ->
-            val applies = op.node != ROOT_ID && !wouldCycle(op.node, op.newParent, parents)
-            if (applies) parents[op.node] = op.newParent
-            applies
+        for (op in log) {
+            if (op.node == ROOT_ID || wouldCycle(op.node, op.newParent, parents)) continue
+            parents[op.node] = op.newParent
+            winners[op.node] = op
         }
+        return winners
     }
 
     /**
-     * Those of [candidates] that can go, on top of [dropped], while every op that stays does what it
-     * did before: takes effect if it is in [effective], and is skipped if it is not.
+     * Those of [candidates] that can go while every op that stays does what it did before: takes effect,
+     * or is skipped.
      *
-     * Nearly always that is all of them, at the cost of one replay. Otherwise it halves the list to
-     * find the ones that must stay.
+     * An op that is kept for another can need one itself, so it looks again until nothing more is needed.
+     * Nearly always the first look is enough, and five were the most in random logs. A log can be built to need
+     * thousands, each a replay. After [MAX_LOOKS] nothing goes: to keep too much is always right.
      */
-    private fun withoutChangingEffect(
-        candidates: List<Dot>,
-        effective: List<MoveOp<V>>,
-        dropped: Set<Dot> = emptySet(),
-    ): Set<Dot> {
-        if (candidates.isEmpty()) return dropped
-        val all = dropped + candidates
-        if (opsTakingEffect(log.filter { it.dot !in all }) == effective.filter { it.dot !in all }) return all
-        if (candidates.size == 1) return dropped
-        val half = candidates.size / 2
-        val older = withoutChangingEffect(candidates.take(half), effective, dropped)
-        return withoutChangingEffect(candidates.drop(half), effective, older)
+    private fun droppableTogether(candidates: Set<Dot>): Set<Dot> {
+        var dropped = candidates
+        repeat(MAX_LOOKS) {
+            val needed = neededByTheRest(dropped)
+            if (needed.isEmpty()) return dropped
+            dropped = dropped - needed
+        }
+        return emptySet()
+    }
+
+    /**
+     * The ops of [dropped] without which an op that stays would do something else.
+     *
+     * One replay with all ops and one without [dropped], side by side. Where they differ over an op, the ones
+     * that placed the ancestors of its new parent at that moment are needed. With those the two agree.
+     */
+    private fun neededByTheRest(dropped: Set<Dot>): Set<Dot> {
+        val needed = mutableSetOf<Dot>()
+        val placedBy = mutableMapOf<String, MoveOp<V>>()
+        val parents = mutableMapOf<String, String>()
+        val parentsWithout = mutableMapOf<String, String>()
+        for (op in log) {
+            if (op.node == ROOT_ID) continue
+            val applies = !wouldCycle(op.node, op.newParent, parents)
+            if (op.dot !in dropped) {
+                if (applies == wouldCycle(op.node, op.newParent, parentsWithout)) {
+                    generateSequence(placedBy[op.newParent]) { placedBy[it.newParent] }
+                        .takeWhile { it.node != op.node }
+                        .mapNotNullTo(needed) { placement -> placement.dot.takeIf { it in dropped } }
+                }
+                if (applies) parentsWithout[op.node] = op.newParent
+            }
+            if (applies) {
+                parents[op.node] = op.newParent
+                placedBy[op.node] = op
+            }
+        }
+        return needed
     }
 
     /**
@@ -465,6 +497,9 @@ public class MovableTree<V> private constructor(
     public companion object {
         /** The reserved id of the tree's root node. The root has no parent. */
         public const val ROOT_ID: String = "__root__"
+
+        /** How often [droppableTogether] looks again before it lets nothing go. */
+        internal const val MAX_LOOKS: Int = 50
 
         /** An empty tree containing only [ROOT_ID]. */
         public fun <V> empty(): MovableTree<V> = MovableTree(emptyList(), emptyMap(), emptySet())

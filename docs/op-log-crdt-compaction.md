@@ -25,7 +25,7 @@ Three types in `:kuilt-crdt` accumulate ops this way: `Rga`, `Fugue`, and `Movab
 A distributed system has no central clock. "Has everyone seen op X?" is answered by the `Quilter` replicator, which gossips each peer's **delivered version vector** — the highest contiguous sequence number each peer has applied per author. From these, two quantities are derived:
 
 - **Stable cut `S`** — the elementwise minimum over all live peers' delivered VVs. An op with dot `(author, seq)` is **causally stable** once `seq ≤ S[author]`: every live peer has applied it. No peer can ever produce a concurrent op that predates it.
-- **Frontier max `F`** — the elementwise maximum of known-to-exist dots (including a retained floor for recently-evicted peers, per ADR-003 addendum v3). This tells the compactor "is there any op out there I haven't delivered yet?"
+- **Frontier max `F`** — the elementwise maximum of the dots told of by live peers and self. This tells the compactor "is there any op that I may still get from somebody here?" Only `MovableTree` asks.
 
 ### The `causalDots()` hook
 
@@ -49,9 +49,7 @@ A tombstoned `Insert(id)` is eligible to be dropped when ALL of:
 
 1. **Tombstoned** — a `Remove(id)` is in the log. Its `Insert` is held too: a `Remove` may arrive first, or name an `Insert` that never comes.
 2. **Causally stable** — `id.seq ≤ S[id.author]`.
-3. **Frontier-complete** — self has delivered every op below every known frontier (`delivered[x] ≥ F[x]` for all x). This rules out the existence of a concurrent `Insert(J, after=id)` anywhere in the system.
-
-Others may stand after `id`. Its predecessor stays in the `Compact` record, so the order is still built from every element there ever was, and none that is left moves (#4750). Why the place has to stay, and what it costs, is in [`list-compaction.md`](architecture/list-compaction.md).
+Nothing is asked of writes that are still on their way (#4829). Others may stand after `id`. Its predecessor stays in the `Compact` record, so the order is still built from every element there ever was, and none that is left moves (#4750). Why the place has to stay, and what it costs, is in [`list-compaction.md`](architecture/list-compaction.md).
 
 The compacted ids are broadcast as a `RgaOp.Compact` delta so peers can trim their own logs. Compacted ids are re-emitted in `causalDots()` so the contiguous frontier does not develop holes after GC.
 
@@ -93,7 +91,6 @@ A `FugueOp.Insert(id, ...)` paired with a `FugueOp.Remove(id)` is a candidate on
 
 1. **Tombstoned** — `Remove(id)` is in the log. Its `Insert` is held too: a `Remove` may arrive first, or name an `Insert` that never comes.
 2. **Causally stable** — `id.seq ≤ S[id.replicaId]`.
-3. **Frontier-complete** — `delivered[x] ≥ F[x]` for all authors `x`. (Same as `Rga`: rules out a concurrent `Insert` anywhere in the system that references this node as its tree parent.)
 
 The `parent` field plays the same structural role in Fugue that `after` plays in Rga: it is the positional anchor. The side and the `rightOrigin` place an element among its siblings. So a `Compact` op carries `positions: Map<FugueId, FuguePlace>`, a place being all three, and `buildTree` builds from the inserts and the places alike. Other elements may still hang from the one that goes (#4750, [`list-compaction.md`](architecture/list-compaction.md)).
 
@@ -149,9 +146,9 @@ The replay determines which op wins for each node: the winning op for node `n` i
 
 **Why the fourth condition is needed.** A superseded op does not decide where its own node ends, but it can decide where another one does. Say C is under B. C moves to the root, B moves under C, and C moves on to another place. The move of C to the root is superseded. Without it, though, C is still under B when B moves under C, so that move is skipped, and B jumps back. This note once argued that a superseded op cannot matter. In random histories of three members, 17 of 11,386 clean-ups moved a node that nobody had moved.
 
-`MovableTree.compact` replays the log without the ops it wants to drop, and compares which of the others take effect. If one differs, it halves the list to find the ops that must stay. Such an op goes later, once the move that depends on it is superseded too.
+`MovableTree.compact` replays the log with the ops it wants to drop and without them, side by side. Where the two differ over an op that stays, the ops that had placed the ancestors of its new parent are needed, and stay too. It repeats that until nothing differs, 50 times at the most, and then drops nothing. An op that is kept goes later, once the move that depends on it is superseded too. With 1,000 such ops in a log of 10,000 this takes about 8 ms on a laptop's JVM.
 
-**What it cannot check** is an op that this replica has not got. The caller sees to that: it waits until this replica has delivered all that the others have told of. `applyCompact` works the parents out again, because the log it trims can hold an op that the compacting replica had not seen.
+**What it cannot check** is an op that this replica has not got. So `compact` waits until this replica has delivered all that a live peer has told of (`delivered[x] ≥ F[x]` for all x). It does not wait for a peer that was evicted, since nobody may be able to send that write any more (#4829). A move that such a peer made, and that arrives late after all, can end in another place than it would have without the clean-up. It ends in the same place for everybody, and no node is lost. In 9,998 random histories with such a late move, 689 ended with a node elsewhere, 905 nodes of 109,176. `applyCompact` works the parents out again, because the log it trims can hold an op that the compacting replica had not seen.
 
 **Creation ops.** The `addNode()` op doubles as the creation record. It must be retained as long as any live op — in the remaining log — references `node` as either the moved node or a `newParent`. Once a node is orphaned (no remaining op references it), the creation op is safe to drop.
 
@@ -184,9 +181,9 @@ The precise rule for when a creation op is safe to drop is: no op in the remaini
 
 `MovableTree.piece()` triggers a full `replayLog` on every merge. `replayLog` is O(n × depth) — O(n²) for a deep tree. This is a correctness-independent performance problem that matters under eager-flood gossip. It is tracked separately at #728 but is worth coordinating: the compaction design should not foreclose the incremental-parent-map fix that #728 proposes.
 
-### 4. `retainedFrontier` applicability
+### 4. Writes of an evicted peer — answered (#4829)
 
-The v3 causal-stability barrier includes a `retainedFrontier` to prevent a compactor from discarding ops that a just-evicted peer had minted but not yet propagated. This machinery exists in the `RgaGcCoordinator`. A `FugueGcCoordinator` and `MovableTreeGcCoordinator` would consume the same `Quilter.stableCut` / `frontierMax` / `deliveredLocal` signals. **No new Quilter changes are needed** — the v3 signals are already there.
+The v3 barrier kept what an evicted peer had told of (`retainedFrontier`), and waited for it. That could stop the clean-up for good. It is gone: nothing waits for a peer that has left.
 
 ### 5. `Compact` op as a sealed variant vs. a side-channel
 
@@ -196,7 +193,7 @@ The v3 causal-stability barrier includes a `retainedFrontier` to prevent a compa
 
 ## Suggested implementation order
 
-1. **#714 — `Fugue`:** wire-format break first (add `seq` to `FugueId`), then `causalDots()` override, then `compact(stableCut, frontierMax, delivered)` + `FugueOp.Compact`, then a `FugueGcCoordinator` mirroring `RgaGcCoordinator`.
+1. **#714 — `Fugue`:** wire-format break first (add `seq` to `FugueId`), then `causalDots()` override, then `compact(stableCut)` + `FugueOp.Compact`, then a `FugueGcCoordinator` mirroring `RgaGcCoordinator`.
 2. **#725 — `MovableTree`:** wire-format break first (add `seq` to `MoveOp`), then `causalDots()`, then `compact()` with the creation-op retention rule, then a coordinator.
 3. **#728 — `MovableTree` replay perf:** independent of compaction but should be reviewed alongside #725 so the two designs stay compatible.
 
@@ -209,9 +206,9 @@ Each of #714 and #725 is a separate PR chain (wire break → causalDots → comp
 For implementors using `Rga` as a template:
 
 ```
-Quilter.stableCutFlow / frontierMaxFlow / deliveredFlow
-    └─ RgaGcCoordinator.observeStability()
-           └─ rga.compact(stableCut, frontierMax, delivered)
+Quilter.cutFrontier
+    └─ RgaGcCoordinator
+           └─ rga.compact(stableCut)
                   ├─ emits Pair<Rga<V>, RgaOp.Compact>?
                   └─ coordinator calls quilter.apply(patch)
                          └─ quilter broadcasts RgaOp.Compact as delta

@@ -91,7 +91,7 @@ public final class us/tractat/kuilt/quilter/CutFrontier$Companion {
 }
 
 public final class us/tractat/kuilt/quilter/FugueGcCoordinator : us/tractat/kuilt/core/ScopedCloseable {
-	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lkotlinx/coroutines/CoroutineScope;)V
+	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lkotlinx/coroutines/CoroutineScope;)V
 }
 
 public abstract interface class us/tractat/kuilt/quilter/MonotonicMillis {
@@ -380,8 +380,8 @@ public final class us/tractat/kuilt/quilter/ReplicationTimeGuardKt {
 }
 
 public final class us/tractat/kuilt/quilter/RgaGcCoordinator : us/tractat/kuilt/core/ScopedCloseable {
-	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;)V
-	public synthetic fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;)V
+	public synthetic fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
 public abstract interface class us/tractat/kuilt/quilter/WindowPolicy {
