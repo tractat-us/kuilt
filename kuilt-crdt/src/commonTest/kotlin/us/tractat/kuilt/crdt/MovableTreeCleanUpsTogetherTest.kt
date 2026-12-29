@@ -101,25 +101,50 @@ class MovableTreeCleanUpsTogetherTest {
 
     /**
      * Two builds in one room have to let go by one rule. With two rules each could drop what the other's result rests on,
-     * and both are right alone. So a released vector is never edited. Of the rules that were tried, two others drop
-     * something else here: one that looks at the end of the front only, and the one of #4840.
+     * and both are right alone. So a released vector is never edited. Each tells this rule from others that were tried:
+     * - the first, from one that looks at the end of the front only, and from the one of #4840;
+     * - the second, from one that forgets a part of what holds an op;
+     * - the third, from one that does not let the oldest go first;
+     * - the fourth, from one that heeds no skipped op that made a node, and from one that heeds it only if it would count at once.
      */
     @Test
     fun `which moves a clean-up drops`() {
         // wire vectors: what a clean-up of a tree drops
-        val moves = "A- BA CB DA EC BE C- AE CA EC E- BE CA BC C- AC" // each a node and its new parent, the first five make the nodes
-        val dropped = mapOf(10 to "6 9", 13 to "6 9 10", 16 to "6 8 9 10 12 13") // by how far the front goes
+        // Each move is a node and its new parent. The first so many make the nodes, or those with a plus.
+        val vectors = listOf(
+            CleanUpVector("A- BA CB DA EC BE C- AE CA EC E- BE CA BC C- AC", makers = 5, dropped = mapOf(10 to "6 9", 13 to "6 9 10", 16 to "6 8 9 10 12 13")),
+            CleanUpVector("A- B- CA DC EA FD D- CF AC EE C- DA DB BD FC D- CD DA AD EE BB DB AE", makers = 6, dropped = mapOf(23 to "7 8 9 10 11 12 13 14 18 20 21")),
+            CleanUpVector("A- B- CB DC E- FA FD AF DE FD DD BB CA BF EE BB D- FA AF FD EE CA AC DE AB DF", makers = 6, dropped = mapOf(26 to "7 8 9 10 11 12 13 15 16 18 19 21 23")),
+            CleanUpVector("DC AD A- +CA B- +AD D- BD +DC AB A- +BA", dropped = mapOf(12 to "2 7 8 10")),
+        )
         // end of wire vectors
-        val names = mutableMapOf('-' to ROOT_ID)
-        val tree = moves.split(" ").foldIndexed(MovableTree.empty<String>()) { n, tree, move ->
-            val (node, parent) = move.toList()
-            if (n >= 5) tree.move(r1, node = names.getValue(node), newParent = names.getValue(parent)).first
-            else tree.addNode(r1, parent = names.getValue(parent), value = "$node").also { names[node] = it.nodeId }.tree
+        assertAll(*vectors.map { { check(it) } }.toTypedArray())
+    }
+
+    /** [dropped] is by how far the front goes, each op by its place. */
+    private class CleanUpVector(moves: String, val makers: Int = 0, val dropped: Map<Int, String>) {
+        val moves = moves.split(" ")
+    }
+
+    private fun check(vector: CleanUpVector) {
+        val isMaker = vector.moves.mapIndexed { n, move -> n < vector.makers || move[0] == '+' }
+        // The time of each op is its place, so the id of a node is known before it is made.
+        val names = vector.moves.indices.filter { isMaker[it] }.associate { n -> vector.moves[n].takeLast(2)[0].let { it to "$it:${r1.value}:${n + 1}" } } + ('-' to ROOT_ID)
+        val tree = vector.moves.foldIndexed(MovableTree.empty<String>()) { n, tree, move ->
+            val (node, parent) = move.takeLast(2).toList()
+            if (!isMaker[n]) tree.move(r1, node = names.getValue(node), newParent = names.getValue(parent)).first
+            else tree.addNode(r1, parent = names.getValue(parent), value = "$node").also { assertEquals(names[node], it.nodeId) }.tree
         }
-        val all = tree.causalDots().size.toLong().let { VersionVector.of(mapOf(r1 to it)) }
-        assertEquals(dropped, dropped.mapValues { (end, _) ->
-            tree.compact(VersionVector.of(mapOf(r1 to end.toLong())), all, all)?.second?.droppedDots.orEmpty().map { it.seq }.sorted().joinToString(" ")
-        })
+        fun Set<Dot>.places() = map { it.seq }.sorted().joinToString(" ")
+        val all = VersionVector.of(mapOf(r1 to vector.moves.size.toLong()))
+        assertAll(
+            { assertEquals(vector.dropped, vector.dropped.mapValues { (end, _) ->
+                tree.compact(VersionVector.of(mapOf(r1 to end.toLong())), all, all)?.second?.droppedDots.orEmpty().places()
+            }) },
+            { assertEquals(vector.dropped, vector.dropped.mapValues { (end, _) -> // the last op of the front stays
+                tree.logForTest().take(end).let { front -> droppedByTheRule(front) - front.last().dot }.places()
+            }, "the rule in its plain form") },
+        )
     }
 
     @Test
