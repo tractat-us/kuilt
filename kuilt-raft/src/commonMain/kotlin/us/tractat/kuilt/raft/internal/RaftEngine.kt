@@ -3652,7 +3652,7 @@ internal class RaftEngine(
                     _committed.emit(Committed.Entry(entry))
                     // Best-effort leader cache: record on the leader only (a follower would accumulate
                     // entries it never serves; the cache is leader-scoped and cleared on step-down).
-                    if (serves) dedupCache.record(entry.dedupKey, entry)
+                    if (leads) dedupCache.record(entry.dedupKey, entry)
                 }
             }
             _commitIndex.value = idx
