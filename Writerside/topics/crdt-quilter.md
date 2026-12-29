@@ -83,7 +83,9 @@ It waits until every write has been handed to the connection, then closes. Keep 
 
 ## Wire protocol
 
-`Quilter` serialises messages with CBOR by default (via `Cbor` from `kotlinx-serialization`). Messages are `QuiltMessage`:
+`Quilter` writes its messages as CBOR. The state in a message is written by your `binaryFormat`. The default is `Cbor { alwaysUseByteString = true }`, so a `ByteArray` in the state takes its own size and a few bytes. Give a `Cbor` of your own the same setting: without it, such an array takes up to twice the space. All peers need the same settings.
+
+A message is a `QuiltMessage`:
 
 - `Delta(seq, patch)` — an incremental update.
 - `FullState(state)` — the complete current state, sent to new peers, as a retry on gap

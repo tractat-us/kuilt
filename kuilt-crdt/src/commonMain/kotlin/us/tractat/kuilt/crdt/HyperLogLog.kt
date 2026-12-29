@@ -27,7 +27,9 @@ import us.tractat.kuilt.crdt.internal.Murmur3
  *
  * **Wire format.** The packed register array is serialized directly. This is a
  * **wire-breaking change** vs the previous 1-byte-per-register format (pre-1.0,
- * intentional). Old-format data is not compatible.
+ * intentional). Old-format data is not compatible. A `Quilter` writes the array as a byte string.
+ * When you store a sketch yourself, use `Cbor { alwaysUseByteString = true }`: plain `Cbor` writes a
+ * list of numbers, at up to twice the size, and neither of the two reads what the other wrote.
  *
  * Decoding refuses a sketch that no call here could have built: a [precision] out of range,
  * registers of the wrong size, a register higher than [add] can write, or a delta marked as

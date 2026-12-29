@@ -67,7 +67,7 @@ class StateGoldenVectorTest {
     }
 
     /**
-     * The registers are a list of numbers in plain `Cbor`, and a byte string in the one `:kuilt-otel` stores and sends with.
+     * The registers are a list of numbers in plain `Cbor`, and a byte string in the one that `Quilter` and `:kuilt-otel` write with.
      *
      * The delta of an add also writes `sparseIndex`: the one register it sets, or -2 when it sets
      * none. [HyperLogLog.piece] trusts that field and skips the other registers, and equality ignores it.

@@ -432,6 +432,16 @@ import us.tractat.kuilt.identity.VersionRange
  * moves up to 30, and a v29 joiner is refused with [RejectCode.ProtocolMismatch]. Between two servers there is no room and nothing
  * checks this number, so the servers of a cluster upgrade together.
  *
+ * ## Version 31 — a `ByteArray` in shared data is a byte string (#2747)
+ *
+ * Nothing in the handshake above changes. What changes is the default format of a `Quilter`: a `ByteArray` in the state is a byte
+ * string, where it used to be a list of numbers. Of kuilt's own types a `HyperLogLog` holds one, and an app's value may. The default
+ * format of `:kuilt-game`'s `TurnSequencer` changes in the same way, for a `ByteArray` in an action.
+ *
+ * An older member joins the room, and the two refuse each other's sketches for as long as both are there. An action that one of them
+ * cannot read ends its game. So [MIN_SUPPORTED] moves up
+ * to 31, and a v30 joiner is refused with [RejectCode.ProtocolMismatch].
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -443,10 +453,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 30
+    public const val CURRENT: Int = 31
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 30
+    public const val MIN_SUPPORTED: Int = 31
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
