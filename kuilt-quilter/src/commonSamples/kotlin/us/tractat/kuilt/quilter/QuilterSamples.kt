@@ -40,7 +40,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Convenience [Quilter] factory + [Quilter.mutate]:
  * pass the serializer of the state.
- * Replica id defaults to `ReplicaId(seam.selfId.value)`.
+ * The replica id defaults to a new one, `freshReplicaId(seam.selfId)`.
  */
 @Suppress("unused")
 internal fun sampleQuilterConvenience() = runTest(
@@ -212,7 +212,7 @@ internal fun sampleQuilterSetup() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val replicator = Quilter(
-        replica = ReplicaId(seam.selfId.value),
+        replica = freshReplicaId(seam.selfId),
         seam = seam,
         initial = GCounter.ZERO,
         stateSerializer = GCounter.serializer(),
@@ -253,7 +253,7 @@ internal fun sampleQuilterSessionMetadata() = runTest(
     val msgSer = QuiltCodec(LWWMap.serializer(PeerId.serializer(), serializer<String>()))
 
     val aliceRep = Quilter(
-        replica = ReplicaId(seamAlice.selfId.value),
+        replica = freshReplicaId(seamAlice.selfId),
         seam = seamAlice,
         initial = LWWMap.empty<PeerId, String>(),
         stateSerializer = msgSer.stateSerializer,
@@ -263,7 +263,7 @@ internal fun sampleQuilterSessionMetadata() = runTest(
         random = Random(seed = 1),
     )
     val bobRep = Quilter(
-        replica = ReplicaId(seamBob.selfId.value),
+        replica = freshReplicaId(seamBob.selfId),
         seam = seamBob,
         initial = LWWMap.empty<PeerId, String>(),
         stateSerializer = msgSer.stateSerializer,
@@ -310,8 +310,8 @@ internal fun sampleRgaChatReplicator() = runTest(
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
     val msgSer = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 
-    val alice = ReplicaId(seamAlice.selfId.value)
-    val bob = ReplicaId(seamBob.selfId.value)
+    val alice = freshReplicaId(seamAlice.selfId)
+    val bob = freshReplicaId(seamBob.selfId)
 
     val aliceChat = Quilter(
         replica = alice,

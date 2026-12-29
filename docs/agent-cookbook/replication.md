@@ -247,7 +247,7 @@ internal fun sampleQuilterSetup() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val replicator = Quilter(
-        replica = ReplicaId(seam.selfId.value),
+        replica = freshReplicaId(seam.selfId),
         seam = seam,
         initial = GCounter.ZERO,
         stateSerializer = GCounter.serializer(),
@@ -265,6 +265,12 @@ internal fun sampleQuilterSetup() = runTest(
     assertEquals(1L, replicator.state.value.value)
 }
 ```
+
+Leave `replica` at its default, or pass `freshReplicaId(seam.selfId)`. `ReplicaId(seam.selfId.value)` is the trap: a peer
+can have the same id each time its app starts, and one that acts as a persona always does. If it comes back with nothing
+stored, its first writes carry the names of old ones, and the merge drops both or counts one, with no error. Pass a fixed id
+only if the state is stored and restored before the first write, or if peers look each other up by it, as
+`BoundedCounterTransferCoordinator` does.
 
 See [`crdt-quilter.md`](../../Writerside/topics/crdt-quilter.md) for `Quilter`'s wire protocol,
 late-joiner full-state sync, and [Scaling to many peers](#scaling-to-many-peers) below for the
@@ -342,7 +348,7 @@ A live room refuses raw payloads that match a reserved protocol prefix with `Res
 <!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/StarQuilterConvergenceTest.kt#setReplicator -->
 ```kotlin
 private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
-    replica = ReplicaId(room.selfId.value),
+    replica = freshReplicaId(room.selfId),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
     stateSerializer = GSet.serializer(String.serializer()),

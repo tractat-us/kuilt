@@ -93,6 +93,7 @@ private suspend fun TestScope.realTable(seatCount: Int): RealTable {
                 raftConfig = fastRaftConfig(seed = 2L + i),
                 presenceClock = monotonic(),
                 presenceRandom = Random(2L + i),
+                presenceWallClock = virtualWallClock(),
             )
         }
     }

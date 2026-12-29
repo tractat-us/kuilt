@@ -1859,8 +1859,8 @@ public abstract class SeamConformanceSuite {
      * Send, flush, close, and the peer has every frame, in order. The whole point of `flush`, and the
      * one property a real socket can run.
      *
-     * The burst outruns the outbox a `LinkSeam` keeps, so a tail is still queued when the last send
-     * returns. That tail is what a close without a wait loses.
+     * A send returns once its frame is queued, so many of them are still queued when the last send
+     * returns. Those are what a close without a wait loses.
      *
      * This is the easy case, a peer that keeps up and sends nothing back.
      * [hostBurstToASlowConsumerStillSendingArrivesWhole] is the hard one.
@@ -3552,7 +3552,7 @@ public abstract class SeamConformanceSuite {
          * have no refutation to pair with it. Same shape as [JoinerRosterOrigin]'s: a sentence naming
          * a mechanism a reviewer can go and read, not a conclusion asserted.
          */
-        /** More frames than `LinkSeam`'s outbox holds, so a tail is still queued when the last send returns. */
+        /** Enough that many are still queued when the last send returns. */
         const val FLUSH_BURST = 600
 
         /** Virtual time for everything runnable to run. Only a virtual-time harness feels it. */
