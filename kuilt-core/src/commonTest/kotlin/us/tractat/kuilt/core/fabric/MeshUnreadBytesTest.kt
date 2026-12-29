@@ -126,6 +126,18 @@ class MeshUnreadBytesTest {
         )
     }
 
+    /** The app reads at once, so all that is held waits in the hold for the other link. */
+    @Test
+    fun aHoldForMoreFramesHasRoomForMoreBytes(): TestResult = test {
+        val table = Table(this, testMesh("hub", limits = MeshLimits(orderingHoldCapacity = 768)))
+        table.appTakes(Duration.ZERO)
+        table.opensNoLink("large")
+        table.floods("large", MIB)
+        delay(1_900.milliseconds)
+        val held = table.unread()
+        assertTrue(held in 12L * MIB..13L * MIB + WINDOW, "$held bytes are held")
+    }
+
     /** A session of two has the same limit. */
     @Test
     fun aLinkOfTwoIsLimitedToo(): TestResult = test {
