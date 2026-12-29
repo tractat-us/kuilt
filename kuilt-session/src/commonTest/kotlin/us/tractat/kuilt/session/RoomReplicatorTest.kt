@@ -93,7 +93,7 @@ class RoomReplicatorTest {
 
     /** An app that stores its state passes the id it wrote under before (#4821). */
     @Test
-    fun `a replicator writes under the id it is given, and under a new one if it is given none`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a replicator writes under the id it is given and under a new one if it is given none`() = runTest(UnconfinedTestDispatcher()) {
         val factory = SeamRoomFactory(InMemoryLoom(), backgroundScope, { kotlin.time.Instant.fromEpochMilliseconds(0L) }, fakeKeyStore(0), actAs = { ActAs.Device }, deviceId = { "device-0" })
         val room = factory.host(Pattern("Alice"), admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()))
         val clock = MonotonicMillis { testScheduler.currentTime }
