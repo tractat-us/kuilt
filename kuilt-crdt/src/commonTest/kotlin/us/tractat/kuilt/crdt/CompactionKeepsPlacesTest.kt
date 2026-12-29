@@ -157,7 +157,7 @@ abstract class CompactionKeepsPlacesTest<S : Quilted<S>, Op : Any> {
     protected abstract fun assertEnoughNamed(named: Int)
 
     @Test
-    fun `the lattice laws hold over compacted lists, in equality, reading and bytes`() {
+    fun `the lattice laws hold over compacted lists in equality and reading and bytes`() {
         repeat(HISTORIES) { seed ->
             val random = Random(seed)
             var shared = empty

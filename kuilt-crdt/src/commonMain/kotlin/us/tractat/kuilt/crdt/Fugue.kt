@@ -825,6 +825,7 @@ public class Fugue<V> private constructor(
      *
      * A compacted element is in it at the place it had, and [isVisible] leaves it out of the list (#4750). So the tree is the
      * one that there would be if nothing had been thrown away. An element whose parent is nowhere here hangs from HEAD.
+     * A right origin that is nowhere here, or higher than the element, which no honest author writes, counts as HEAD.
      */
     private fun placeNodes(): MutableMap<FugueId, FugueNode> {
         val compacted = compactPositions
@@ -843,8 +844,7 @@ public class Fugue<V> private constructor(
         placed.sortBy { it.first }
         for ((id, place) in placed) {
             val parentNode = nodes[place.parent] ?: headNode
-            // One that is here but higher than this element has no node yet, and counts as none.
-            val rightOriginNode = place.rightOrigin?.let { nodes[it] ?: if (it in insertsById || it in compacted) null else headNode }
+            val rightOriginNode = place.rightOrigin?.let { nodes[it] ?: headNode }
             val node = FugueNode(id = id, parent = parentNode, side = place.side, rightOrigin = rightOriginNode)
             nodes[id] = node
             when (place.side) {

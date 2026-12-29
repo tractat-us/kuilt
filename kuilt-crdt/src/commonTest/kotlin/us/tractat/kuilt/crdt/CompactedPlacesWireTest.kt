@@ -133,7 +133,7 @@ class CompactedPlacesWireTest {
 
     /** From #4750's list `[2, 1, 3]`, and one more. A build before 0.8 kept two records and wrote each as a map. */
     @Test
-    fun `an Rga log that an older build compacted is read, and its records are joined`() {
+    fun `an Rga log that an older build compacted is read and its records are joined`() {
         val old = json.decodeFromString(rgas, OLD_RGA)
         val places = mapOf(rga(1, a, 1) to RgaId.HEAD, rga(3, a, 3) to rga(1, a, 1))
         val now = Rga.fromOps<String>(
@@ -165,7 +165,7 @@ class CompactedPlacesWireTest {
             val random = Random(seed)
             val rgaPlaces = anyIds(random).map { (l, r, s) -> rga(l, r, s) }.withAnyPlace(random, RgaId.HEAD) { it }
             val fuguePlaces = anyIds(random).map { (l, r, s) -> fugue(l, r, s) }.withAnyPlace(random, FugueId.HEAD) { parent ->
-                FuguePlace(parent, FugueSide.entries.random(random), listOf(null, FugueId.HEAD, parent).random(random))
+                FuguePlace(parent, if (random.nextBoolean()) FugueSide.Left else FugueSide.Right, listOf(null, FugueId.HEAD, parent).random(random))
             }
             assertRoundTrip("seed $seed", RgaPlacesSerializer, rgaPlaces)
             assertRoundTrip("seed $seed", FuguePlacesSerializer, fuguePlaces)

@@ -137,7 +137,7 @@ class OneIdTwoOpsTest {
         val older = listOf(FugueId.HEAD) + ids.take(minOf(at, if (at == 2) 1 else at))
         return when (random.nextInt(8)) {
             0 -> FugueOp.Remove(ids[at])
-            1 -> FugueOp.Compact(mapOf(ids[at] to FuguePlace(older.random(random), FugueSide.entries.random(random), (older + null).random(random))))
+            1 -> FugueOp.Compact(mapOf(ids[at] to FuguePlace(older.random(random), if (random.nextBoolean()) FugueSide.Left else FugueSide.Right, (older + null).random(random))))
             else -> {
                 val side = listOf(FugueSide.Left, FugueSide.Right).random(random)
                 val rightOrigin = if (side == FugueSide.Right) (older + null).random(random) else null
