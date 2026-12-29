@@ -1247,9 +1247,10 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 }
 
 public final class us/tractat/kuilt/conformance/StallRig {
-	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JLkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getMemberTakes ()I
 	public final fun getPatience-UwyO8pc ()J
 	public final fun getRelease ()Lkotlin/jvm/functions/Function1;
 	public final fun getSendsHeld ()Lkotlin/jvm/functions/Function0;

@@ -73,7 +73,7 @@ seam.close()
 ```
 
 > **Flush before you close.** A send that has returned may still be queued on this device, and `close`
-> throws the queue away. Call `seam.flush(timeout)` between a last `sendTo` and `close`.
+> throws the queue away. Call `seam.flush(timeout)` between a last `broadcast` or `sendTo` and `close`.
 
 > **Keep collecting `incoming`.** To the other peers, an app that stops looks like one that has gone
 > away. On `:kuilt-nw` they drop it after about 10 seconds.
