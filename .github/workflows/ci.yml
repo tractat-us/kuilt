@@ -820,6 +820,10 @@ jobs:
       - name: Prove the compile-rate report warns on a slow compile (#4152)
         run: python3 .github/scripts/test_compile_rate.py
 
+      # Nobody sees this check fail before a release does, so its controls run here.
+      - name: Prove that no release after the floor goes out untested beside it (#4572)
+        run: python3 .github/scripts/test_release_check.py
+
       - name: Install Vale 3.22.0
         run: |
           mkdir -p "$RUNNER_TEMP/vale"
