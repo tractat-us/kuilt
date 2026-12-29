@@ -579,6 +579,14 @@ class MeshLinkGreetingTest {
         )
     }
 
+    /** While that link is in use its number is said as it is. With another, a later link could not even tie with it. */
+    @Test
+    fun aLinkInUseKeepsItsNumberHoweverHigh(): TestResult = test {
+        val hub = hub()
+        join(hub, a, WINS, standing = LinkStanding(Long.MAX_VALUE, trustsNoLink = true))
+        assertEquals(LinkStanding(Long.MAX_VALUE, trustsNoLink = false), join(hub, a, LOSES).told)
+    }
+
     /** What keeps a stranger from a peer's place is the admission. One that is turned away moves neither the link nor the number. */
     @Test
     fun aStrangerWhoIsTurnedAwayMovesNothing(): TestResult = test {
