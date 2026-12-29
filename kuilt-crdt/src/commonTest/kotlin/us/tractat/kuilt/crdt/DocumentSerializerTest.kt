@@ -1,0 +1,350 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
+package us.tractat.kuilt.crdt
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.json.Json
+import us.tractat.kuilt.crdt.recreate.Alphabets
+import us.tractat.kuilt.crdt.recreate.DocumentUnderTest
+import us.tractat.kuilt.crdt.recreate.Edit
+import us.tractat.kuilt.crdt.recreate.HistorySearch
+import us.tractat.kuilt.crdt.recreate.RandomHistories
+import us.tractat.kuilt.crdt.recreate.StoredDocument
+import us.tractat.kuilt.crdt.recreate.clean
+import us.tractat.kuilt.crdt.recreate.cleanAndLong
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/** What a [Document] is written as, and what is refused when somebody sends it (#3126). */
+class DocumentSerializerTest {
+    private val ann = ReplicaId("Ann")
+    private val bob = ReplicaId("Bob")
+    private val start: Document = CausalMap.empty()
+
+    private fun path(vararg keys: String): List<PathStep> = keys.map(PathStep::Key)
+    private fun value(value: JsonValue): JsonContent = JsonContent.Value(value)
+    private fun text(value: String): JsonContent = value(JsonValue.Str(value))
+    private fun written(document: Document): ByteArray = Cbor.encodeToByteArray(DocumentSerializer, document)
+    private fun read(bytes: ByteArray): Document = Cbor.decodeFromByteArray(DocumentSerializer, bytes)
+
+    /** The four fields as they are, to write what no document would. */
+    @Serializable
+    private class Raw(val f: Int = 1, val by: List<String>, val n: LongArray, val s: List<String> = emptyList())
+
+    private fun raw(vararg numbers: Long, by: List<String> = listOf("Ann"), texts: List<String> = listOf("p")): ByteArray =
+        Cbor.encodeToByteArray(Raw.serializer(), Raw(by = by, n = numbers, s = texts))
+
+    private fun refusal(bytes: ByteArray): String = assertFailsWith<IllegalArgumentException> { read(bytes) }.message.orEmpty()
+
+    // ---- The bytes ----
+
+    /** Every kind of value, an object, a list with changed and removed elements, two authors, and a conflict. */
+    private fun dinner(): Document {
+        val scalars = listOf(
+            JsonValue.Null, JsonValue.Bool(true), JsonValue.Bool(false), JsonValue.Num(3.0), JsonValue.Num(-2.5), JsonValue.Str("Café"),
+        )
+        val byAnn = start.piece { it.set(ann, path("poll"), JsonContent.Object(mapOf("open" to value(JsonValue.Bool(true)), "votes" to JsonContent.Object()))) }
+            .piece { it.set(ann, path("venues"), JsonContent.List(scalars.map(::value))) }
+        val third = PathStep.Element(checkNotNull(byAnn["venues"]).order()[2])
+        val byBob = byAnn.piece { it.insert(bob, path("venues"), third.position, text("Café")) }
+            .piece { it.insert(bob, path("venues"), null, JsonContent.List()) }
+            .piece { it.set(bob, path("poll", "votes", "Bob"), text("Park")) }
+        return byAnn.piece { it.remove(ann, path("venues") + third) }.piece { it.set(ann, path("poll", "votes", "Bob"), text("Café")) }.piece(byBob)
+    }
+
+    @Test
+    fun aDocumentIsItsCommittedBytes() {
+        val whole = dinner()
+        val change = whole.set(bob, path("poll", "open"), value(JsonValue.Bool(false))).delta
+        val removal = whole.remove(bob, path("venues")).delta
+        assertAll(
+            { assertBothWays("", start) },
+            { assertBothWays("", whole) },
+            { assertBothWays("", change) },
+            { assertBothWays("", removal) },
+        )
+    }
+
+    private fun assertBothWays(hex: String, document: Document) = assertAll(
+        { assertEquals(hex, written(document).toHexString()) },
+        { assertEquals(document, read(hex.hexToByteArray())) },
+        { assertEquals(hex, written(read(hex.hexToByteArray())).toHexString(), "written again") },
+    )
+
+    @Test
+    fun everyNumberComesBackAsItWas() {
+        val numbers = listOf(
+            0.0, -0.0, 1.0, -1.0, 0.1, 9007199254740992.0, -9007199254740992.0, 9007199254740994.0, 1e300,
+            Double.MIN_VALUE, Double.MAX_VALUE, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN,
+        )
+        val document = start.piece { it.set(ann, path("p"), JsonContent.List(numbers.map { value(JsonValue.Num(it)) })) }
+        assertAll(
+            { assertEquals(document, read(written(document))) },
+            { assertEquals(document.read(path("p")), read(written(document)).read(path("p"))) },
+        )
+    }
+
+    /** Another format than CBOR has the same four fields. */
+    @Test
+    fun aDocumentCanBeWrittenAsJson() {
+        val text = Json.encodeToString(DocumentSerializer, dinner())
+        assertEquals(dinner(), Json.decodeFromString(DocumentSerializer, text))
+    }
+
+    // ---- Histories, over the bytes ----
+
+    /** A [StoredDocument] of which only bytes travel. It checks each document that passes: what is read is what was written. */
+    private object WrittenDocument : DocumentUnderTest<Document> by StoredDocument {
+        var passed = 0
+
+        override fun act(state: Document, replica: ReplicaId, edit: Edit): Document = sent(StoredDocument.act(state, replica, edit))
+        override fun join(left: Document, right: Document): Document = sent(StoredDocument.join(left, right)).also {
+            assertEquals(hex(it), hex(StoredDocument.join(right, left)), "equal documents have equal bytes")
+        }
+
+        private fun hex(document: Document): String = Cbor.encodeToByteArray(DocumentSerializer, document).toHexString()
+        private fun sent(document: Document): Document {
+            passed++
+            return Cbor.decodeFromByteArray(DocumentSerializer, hex(document).hexToByteArray()).also {
+                assertEquals(document, it)
+                // The reader makes these checks on its own way. Here they are made again as CausalMap does.
+                CausalMap.decoded(it.causal)
+            }
+        }
+    }
+
+    @Test
+    fun historiesKeepThePlainRuleOverTheBytes() {
+        for ((name, alphabet) in Alphabets.all) {
+            clean(name, HistorySearch(WrittenDocument, alphabet, people = 2, length = 3, gaps = true).run())
+        }
+        cleanAndLong("random", RandomHistories(WrittenDocument, people = 3, actions = 14, gaps = true).run(1..20), runs = 20, actions = 14)
+        assertTrue(WrittenDocument.passed > 1000, "only ${WrittenDocument.passed} documents passed")
+    }
+
+    // ---- The limits ----
+
+    private fun nested(levels: Int, shape: (JsonContent) -> JsonContent): JsonContent =
+        (1..levels).fold(value(JsonValue.Null)) { inner, _ -> shape(inner) }
+
+    /** A place [depth] deep, in objects. The dots are 1, 2, 3 on the way down. */
+    private fun rawPlace(depth: Int): ByteArray {
+        val objects = (1 until depth).flatMap { listOf(if (it == 1) 0L else 1L, 3, 0, 1, 1) }
+        return raw(depth.toLong(), 0, 1, *objects.toLongArray(), if (depth == 1) 0 else 1, 1, 0, 1, 0)
+    }
+
+    @Test
+    fun aHundredLevelsAreWrittenAndReadAndOneMoreIsRefused() {
+        val shapes = listOf<(JsonContent) -> JsonContent>({ JsonContent.Object(mapOf("k" to it)) }, { JsonContent.List(listOf(it)) })
+        for (shape in shapes) {
+            val most = start.piece { it.set(ann, path("p"), nested(MAX_DEPTH - 1, shape)) }
+            assertAll(
+                { assertEquals(most, read(written(most))) },
+                { assertFailsWith<IllegalArgumentException> { start.set(ann, path("p"), nested(MAX_DEPTH, shape)) } },
+                { assertFailsWith<IllegalArgumentException> { start.set(ann, path("p", "q"), nested(MAX_DEPTH - 1, shape)) } },
+                { assertFailsWith<IllegalArgumentException> { start.insert(ann, path("p"), null, nested(MAX_DEPTH - 1, shape)) } },
+                { start.insert(ann, path("p"), null, nested(MAX_DEPTH - 2, shape)) },
+            )
+        }
+        val long = path(*Array(MAX_DEPTH) { "k" })
+        assertAll(
+            { assertEquals(text("x"), read(written(start.set(ann, long, text("x")).delta)).read(long)) },
+            { assertFailsWith<IllegalArgumentException> { start.set(ann, long + PathStep.Key("k"), text("x")) } },
+            { read(rawPlace(MAX_DEPTH)) },
+            { assertTrue("101 deep" in refusal(rawPlace(MAX_DEPTH + 1)), refusal(rawPlace(MAX_DEPTH + 1))) },
+        )
+    }
+
+    /** One element in the list `p`, whose position has [hops] hops. */
+    private fun rawPosition(hops: Int): ByteArray {
+        val way = (1..hops).flatMap { listOf(0L, if (it == 1) 1L else 0L, 1L) }
+        return raw(hops + 1L, 0, 1, 0, 9, 0, 1, 1, 0, hops.toLong(), 1, *way.toLongArray(), 1, 0, 0, 0)
+    }
+
+    /** Two elements, of which the second is as far down as [hops] says, on the way right from the first. */
+    private fun twoElements(hops: Int): Document {
+        val way = (1..hops).map { Hop(left = false, ann, run = 1, seq = it.toLong()) }
+        fun element(at: List<Hop>) = Position(at, age = 1) to DocumentNode(values = DotFun(mapOf(Dot(ann, at.last().seq) to JsonValue.Null)))
+        val list = DocumentNode(elements = DotMap(mapOf(element(way.dropLast(1)), element(way))))
+        return CausalMap.decoded(Causal(DotMap(mapOf("p" to list)), DotContext.fromParts(mapOf(ann to hops.toLong()), emptySet())))
+    }
+
+    @Test
+    fun aPositionOf512HopsIsWrittenAndReadAndOneMoreIsRefused() {
+        fun Document.between(): Document = piece { insert(bob, path("p"), checkNotNull(this["p"]).order().first(), text("new")) }
+        val most = twoElements(MAX_HOPS - 1).between()
+        val full = twoElements(MAX_HOPS)
+        val refused = assertFailsWith<ListSpotFullException> { full.between() }
+        assertAll(
+            { assertEquals(MAX_HOPS, checkNotNull(most["p"]).order().maxOf { it.hops.size }) },
+            { assertEquals(most, read(written(most))) },
+            { assertEquals(full, read(written(full))) },
+            { assertTrue("512" in refused.message.orEmpty() && "Set the whole list again" in refused.message.orEmpty(), refused.message) },
+            { read(rawPosition(MAX_HOPS)) },
+            { assertTrue("513 hops" in refusal(rawPosition(MAX_HOPS + 1)), refusal(rawPosition(MAX_HOPS + 1))) },
+        )
+    }
+
+    /** What the exception says is true: a list that is set again has room. */
+    @Test
+    fun aListThatIsSetAgainHasRoom() {
+        val again = twoElements(MAX_HOPS).let { full -> full.piece { it.set(bob, path("p"), checkNotNull(full.read(path("p")))) } }
+        assertEquals(1, checkNotNull(again["p"]).order().maxOf { it.hops.size })
+    }
+
+    /** Ann's document is as deep as can be, and Bob's has the longest position at its lowest place. */
+    @Test
+    fun mergingTwoDocumentsAtTheLimitsGivesOneThatCanBeSent() {
+        val way = path("p", *Array(MAX_DEPTH - 2) { "k" })
+        val byAnn = start.piece { it.set(ann, way, JsonContent.List(listOf(text("a")))) }.piece { it.set(ann, way.dropLast(1) + PathStep.Key("z"), JsonContent.Object(mapOf("y" to text("a")))) }
+        val lists = twoElements(MAX_HOPS)
+        val deep = way.drop(1).foldRight(checkNotNull(lists["p"])) { _, inner -> DocumentNode(fields = DotMap(mapOf("k" to inner))) }
+        val carol = ReplicaId("Carol")
+        val byBob = CausalMap.decoded(Causal(DotMap(mapOf("p" to deep.byAnother(carol))), DotContext.fromParts(mapOf(carol to MAX_HOPS.toLong()), emptySet())))
+        val both = read(written(byAnn)).piece(read(written(byBob)))
+        assertAll(
+            { assertEquals(both, byBob.piece(byAnn)) },
+            { assertEquals(both, read(written(both))) },
+            { assertEquals(3, (both.read(way) as JsonContent.List).elements.size) },
+        )
+    }
+
+    /** This place as if [author] had written it. */
+    private fun DocumentNode.byAnother(author: ReplicaId): DocumentNode = DocumentNode(
+        values = DotFun(values.values.mapKeys { Dot(author, it.key.seq) }),
+        fields = DotMap(fields.entries.mapValues { it.value.byAnother(author) }),
+        elements = DotMap(elements.entries.entries.associate { (at, node) -> Position(at.hops.map { it.copy(author = author) }, at.age) to node.byAnother(author) }),
+    )
+
+    // ---- Other formats ----
+
+    @Test
+    fun anOldJsonCrdtIsRefusedByName() {
+        val old = JsonCrdt.empty(ann).let { it.piece(it.set("poll", JsonNode.Leaf(MVRegister.empty<JsonValue>().let { r -> r.piece(r.set(ann, JsonValue.Str("x"))) }))) }
+        val bytes = Cbor.encodeToByteArray(JsonCrdt.serializer(), old)
+        val lenient = Cbor { ignoreUnknownKeys = true }
+        assertAll(
+            { assertTrue("JsonCrdt in the format before" in refusal(bytes), refusal(bytes)) },
+            { assertTrue("JsonCrdt in the format before" in assertFailsWith<IllegalArgumentException> { lenient.decodeFromByteArray(DocumentSerializer, bytes) }.message.orEmpty()) },
+        )
+    }
+
+    /** Its other fields may have another shape, so it is refused before they are read. */
+    @Test
+    fun aNewerFormatIsRefusedByName() {
+        @Serializable class Newer(val f: Int = 2, val by: Int = 7)
+        val bytes = Cbor.encodeToByteArray(Newer.serializer(), Newer(f = 2))
+        assertTrue("format 2, from a newer kuilt" in refusal(bytes), refusal(bytes))
+    }
+
+    @Test
+    fun aDocumentStartsWithItsFormat() {
+        @Serializable class NoFormat(val by: List<String> = listOf("Ann"))
+        assertTrue("does not start with a format" in refusal(Cbor.encodeToByteArray(NoFormat.serializer(), NoFormat(listOf("Ann")))))
+    }
+
+    @Test
+    fun halfACharacterIsRefused() {
+        val half = "a\uD83D"
+        assertAll(
+            { assertFailsWith<IllegalArgumentException> { start.set(ann, path("p"), text(half)) } },
+            { assertFailsWith<IllegalArgumentException> { start.set(ann, path(half), text("x")) } },
+            { assertFailsWith<IllegalArgumentException> { start.set(ann, path("p"), JsonContent.Object(mapOf("\uDE00b" to text("x")))) } },
+            { assertFailsWith<IllegalArgumentException> { start.insert(ann, path("p"), null, text(half)) } },
+            // CBOR cannot carry it, but JSON can.
+            { assertFailsWith<IllegalArgumentException> { Json.decodeFromString(DocumentSerializer, "{\"f\":1,\"by\":[\"Ann\"],\"n\":[1,0,1,0,1,0,1,0],\"s\":[\"\\uD83D\"]}") } },
+            { start.set(ann, path("\uD83D\uDE00"), text("\uD83D\uDE00")).delta.let { assertEquals(it, read(written(it))) } },
+        )
+    }
+
+    // ---- What no document can hold ----
+
+    /** One value under the key `p`: the smallest document. The others below are this one with one thing wrong. */
+    @Test
+    fun theSmallestDocumentIsRead() =
+        assertEquals(start.set(ann, path("p"), value(JsonValue.Null)).delta, read(raw(1, 0, 1, 0, 1, 0, 1, 0)))
+
+    @Test
+    fun whatNoDocumentCanHoldIsRefused() {
+        val max = Long.MAX_VALUE
+        val wrong = mapOf(
+            "holds only dots of its history" to raw(1, 0, 1, 0, 1, 0, 2, 0),
+            "each dot once" to raw(1, 0, 2, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0, texts = listOf("p", "q")),
+            "keys of an object are not in order" to raw(2, 0, 2, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, texts = listOf("q", "p")),
+            "keys of an object are not in order " to raw(2, 0, 2, 0, 1, 0, 1, 0, 1, 1, 0, 1, 0),
+            "dots of a place are not in order" to raw(2, 0, 1, 0, 2, 2, 0, 2, 0, 0, -1, 0),
+            "elements of a list are not in order" to raw(3, 0, 1, 0, 9, 0, 1, 2, 0, 1, 1, 0, 1, 2, 1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 1, 0, 0, 0),
+            "shares more hops than it says" to raw(3, 0, 1, 0, 9, 0, 1, 2, 0, 1, 1, 0, 1, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0),
+            "shares 1 hops with one of 0" to raw(3, 0, 1, 0, 9, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0, 0),
+            "needs at least one hop" to raw(3, 0, 1, 0, 9, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0),
+            "an empty place" to raw(1, 0, 1, 0, 0),
+            "unknown kind 27" to raw(1, 0, 1, 0, 27),
+            "an object that nobody wrote" to raw(1, 0, 1, 0, 6, 0, 0),
+            "a list that nobody wrote" to raw(1, 0, 1, 0, 18, 0, 0),
+            "a count of values, and there are none" to raw(1, 0, 1, 0, 2, 0),
+            "single dot is written without a count" to raw(1, 0, 1, 0, 6, 1, 0, 1, 0),
+            "value of unknown kind 6" to raw(1, 0, 1, 0, 1, 0, 1, 6),
+            "written as the whole" to raw(1, 0, 1, 0, 1, 0, 1, 4, max),
+            "written as the bits" to raw(1, 0, 1, 0, 1, 0, 1, 5, 1.0.toBits()),
+            "written as the bits " to raw(1, 0, 1, 0, 1, 0, 1, 5, Double.NaN.toRawBits() or 1),
+            "no text 0" to raw(1, 0, 1, 0, 1, 0, 1, 0, texts = emptyList()),
+            "no text 4" to raw(1, 0, 1, 5, 1, 0, 1, 0),
+            "names each text once" to raw(1, 0, 1, 0, 1, 0, 1, 0, texts = listOf("p", "p")),
+            "1 texts that it does not use" to raw(1, 0, 1, 0, 1, 0, 1, 0, texts = listOf("p", "q")),
+            "1 numbers too many" to raw(1, 0, 1, 0, 1, 0, 1, 0, 0),
+            "cut short" to raw(1, 0, 1, 0, 1, 0, 1),
+            "no author 1" to raw(1, 0, 1, 0, 1, 1, 1, 0),
+            "Bob, who has no part" to raw(1, 0, 0, 0, 1, 0, 1, 0, 1, 0, by = listOf("Ann", "Bob")),
+            "authors are not in order" to raw(1, 0, 1, 0, 1, 0, 1, 0, 1, 0, by = listOf("Bob", "Ann")),
+            "a negative number" to raw(-1, 0, 1, 0, 1, 0, 1, 0),
+            "$max announced" to raw(1, 0, max, 0, 1, 0, 1, 0),
+            "$max announced " to raw(1, max, 1, 0, 1, 0, 1, 0),
+            "a run of 9 dots, where 8" to raw(0, 1, 0, 8, 0, 0, texts = emptyList()),
+            "past the highest one" to raw(max, 1, 0, 0, 0, texts = emptyList()),
+            "past the highest one " to raw(0, 1, 0, 7, max - 1, 0, texts = emptyList()),
+        )
+        assertAll(
+            *wrong.map { (why, bytes) ->
+                {
+                    val said = refusal(bytes)
+                    assertTrue(why.trim() in said, "expected '$why', and it said '$said'")
+                }
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * Numbers changed at random. Whatever is still read is a document by the checks of [CausalMap] too, has none of what is
+     * forbidden, and can be written and read again.
+     */
+    @Test
+    fun aDamagedDocumentIsRefusedOrIsStillADocument() {
+        val whole = PackedDocumentWriter(dinner()).packed
+        val random = Random(1)
+        var refused = 0
+        var stillRead = 0
+        repeat(4000) {
+            val numbers = whole.numbers.copyOf()
+            repeat(random.nextInt(1, 3)) {
+                val at = random.nextInt(numbers.size)
+                numbers[at] = if (random.nextInt(10) == 0) random.nextLong() else numbers[at] + random.nextInt(-2, 3)
+            }
+            val document = try {
+                PackedDocumentReader(PackedDocument(whole.authors, numbers, whole.texts)).document
+            } catch (_: IllegalArgumentException) {
+                refused++
+                return@repeat
+            }
+            stillRead++
+            CausalMap.decoded(document.causal)
+            assertEquals(document, read(written(document)))
+        }
+        assertAll({ assertTrue(refused > 1000, "refused $refused") }, { assertTrue(stillRead > 100, "read $stillRead") })
+    }
+}
