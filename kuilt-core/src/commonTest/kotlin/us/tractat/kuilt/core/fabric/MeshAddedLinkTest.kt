@@ -384,6 +384,63 @@ class MeshAddedLinkTest {
         override suspend fun abort() = delegate.close()
     }
 
+    /**
+     * Someone names the highest number under the id of [a], and leaves. Then the real one comes, its link dies unnoticed, and its app starts
+     * again and dials. With that number still in use the two links would tie, and the draw is against the new one here.
+     */
+    @Test
+    fun aNumberThatNoHonestEndNamesGoesWithItsLink(): TestResult = test {
+        val hub = testMesh("hub", Always(meshNonce(0x20)))
+        val (mine, theirs) = connectionPair()
+        theirs.greetMesh(a, meshNonce(LOW), LinkStanding(Long.MAX_VALUE, trustsNoLink = true))
+        hub.addLink(mine)
+        theirs.close()
+        runCurrent()
+        assertEquals(setOf(me), hub.peers.value, "rig: it has gone")
+
+        val old = connectionPair().let { (near, far) -> OneSidedLink(near, far) }
+        meet(hub to old.awake, testMesh("a", Always(meshNonce(LOW))) to old.asleep)
+        advanceTimeBy(60.seconds)
+        old.dieUnnoticed()
+        val (near, far) = connectionPair()
+        val atHub = async { hub.addLink(far) }
+        val answers = testMesh("a", Always(meshNonce(HIGH))).addLink(near) to atHub.await()
+        assertEquals<Pair<AddedLink, AddedLink>>(AddedLink.Live(me) to AddedLink.Live(a), answers)
+    }
+
+    /** The hub has a healthy link to [b], and dials [a], whom it doubts. The one who answers is [b], and that is no doubt about [b]. */
+    @Test
+    fun aRedialThatAnotherPeerAnswersDoesNotReplaceThatPeersLink(): TestResult = test {
+        val hub = Hub(this)
+        hub.dial(a)
+        hub.dial(b, nonce = LOW)
+        assertEquals(AddedLink.Duplicate(b), hub.dial(b, nonce = HIGH, redialOf = a))
+    }
+
+    /** The peer was let go while this link opened, and is back on another by now. So nothing refuses this one, and what is on it is read. */
+    @Test
+    fun aLinkFromBeforeALossIsADuplicateIfThePeerIsBack(): TestResult = test {
+        val hub = testMesh("hub", Always(meshNonce(0x20)))
+        suspend fun dial(standing: LinkStanding): Connection {
+            val (mine, theirs) = connectionPair()
+            theirs.greetMesh(a, meshNonce(LOW), standing)
+            hub.addLink(mine)
+            return theirs
+        }
+        val first = dial(TRUSTING)
+        val (mine, theirs) = connectionPair()
+        val (hello, open) = meshGreeting(a, meshNonce(HIGH))
+        val opening = async { hub.addLink(mine) }
+        theirs.send(hello)
+        runCurrent()
+        first.close()
+        runCurrent()
+        assertEquals(setOf(me), hub.peers.value, "rig: it was let go")
+        dial(LinkStanding.NEW)
+        theirs.send(open)
+        assertEquals<AddedLink>(AddedLink.Duplicate(a), opening.await())
+    }
+
     private suspend fun TestScope.meet(vararg ends: Pair<Mesh, Connection>) {
         ends.map { (mesh, link) -> async { mesh.addLink(link) } }.forEach { assertTrue(it.await() is AddedLink.Live, "rig: they met") }
     }

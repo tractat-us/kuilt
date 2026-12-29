@@ -560,8 +560,8 @@ class MeshLinkGreetingTest {
     // ── a far end that names any number it likes ──
 
     /**
-     * It is let in, and goes. The real peer comes back over a link that begins after that, so the two are not compared. At the top a new
-     * link could not outrank the old one.
+     * It is let in, and goes, and its number goes with it. The real peer comes back over a link that begins after that, so the two are not
+     * compared.
      */
     @Test
     fun nobodyCanKeepAPeerOutWithTheHighestNumber(): TestResult = test {
@@ -573,7 +573,7 @@ class MeshLinkGreetingTest {
         val real = join(hub, a, LOSES)
         assertAll(
             { assertEquals(setOf(me), between, "rig: it has gone") },
-            { assertEquals(LinkStanding(Long.MAX_VALUE, trustsNoLink = true), real.told, "it stops at the top") },
+            { assertEquals(LinkStanding.NEW, real.told, "the hub does not say that number again") },
             { assertEquals(AddedLink.Live(a), real.answer) },
             { assertEquals(setOf(me, a), hub.peers.value) },
         )
