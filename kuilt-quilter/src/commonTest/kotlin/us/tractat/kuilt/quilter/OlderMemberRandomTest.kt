@@ -33,7 +33,10 @@ import kotlin.test.assertTrue
  * deltas before the older one joined, and then none of its whole states came through while they
  * could still be read. A delta that was lost or late is no excuse.
  */
-class OlderMemberRandomTest {
+open class OlderMemberRandomTest {
+
+    /** The last five are sessions that fail if an unreadable whole state always stops its author, or never does. */
+    protected open val seeds: List<Int> = (1..12) + listOf(16, 18, 46, 52, 56)
 
     private val envelope = QuiltCodec(Entries.Serializer())
 
@@ -137,31 +140,28 @@ class OlderMemberRandomTest {
 
     @Test
     fun theOlderMemberHoldsEveryDeltaItCanReadWhateverTheNetworkDoes() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val outcomes = (1..SESSIONS).map { session(it) }
+        val outcomes = seeds.map { session(it) }
 
         assertAll(
             { assertEquals(emptyList(), outcomes.filter { it.faults.isNotEmpty() }.map { "seed ${it.seed}: ${it.faults}" }) },
             { assertEquals(emptyList(), outcomes.filter { it.statesPerRound > MOST_STATES }.map { "seed ${it.seed}: ${it.statesPerRound} whole states a round" }) },
-            { assertTrue(outcomes.count { it.lost > 20 } > SESSIONS / 2, "rig: frames are lost") },
-            { assertTrue(outcomes.count { it.joinedLate } > SESSIONS / 5, "rig: some join when deltas are gone") },
+            { assertTrue(outcomes.count { it.lost > 20 } > seeds.size / 2, "rig: frames are lost") },
+            { assertTrue(outcomes.count { it.joinedLate } > seeds.size / 5, "rig: some join when deltas are gone") },
             { assertTrue(outcomes.all { it.stopped }, "rig: something new is written") },
         )
     }
 
-    /** A build whose states with a [NEW] note need a newer reader, and say so. */
+    /** A build whose states with a [NEW] note need a newer reader, and say so. Most frames hold none, and pass as they are. */
     private fun needingBuild() = Entries.build(
-        sends = { frame ->
-            val message = envelope.decode(frame)
-            listOf(envelope.encode(message.withState(change = { it }, needs = { if (isNew(it)) KNOWN_NEEDS + 1 else 0 })))
-        },
-        reads = { frame -> envelope.encode(envelope.decode(frame).withState(change = { it }, needs = { 0 })) },
+        sends = { frame -> listOf(if (NEW in frame.decodeToString()) needing(frame, KNOWN_NEEDS + 1) else frame) },
+        reads = { frame -> if (NEW in frame.decodeToString()) needing(frame, 0) else frame },
     )
 
-    private fun isNew(state: ByteArray): Boolean = envelope.decodeState(state).notes.values.any { it.startsWith(NEW) }
+    private fun needing(frame: ByteArray, needs: Int): ByteArray =
+        envelope.encode(envelope.decode(frame).withState(change = { it }, needs = { needs }))
 
     private companion object {
         const val NEW = "new:"
-        const val SESSIONS = 100
         const val QUIET = 20
 
         /** In a session as a whole. One a round is what a busy room costs ([Quilter] asks when a digest shows it). */
