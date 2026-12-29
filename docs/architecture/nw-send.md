@@ -294,7 +294,7 @@ Now it has nw's rule, told by `PACED`'s reports:
    app has still to read what arrived there, since the far end may have no room for the rest.
 2. After that it has 2 s for the far end's goodbye. Whole frames do not extend this: they say that the far end has not heard of
    the swap, and the close is what tells it.
-3. After 30 s in all it is cut.
+3. After 30 s in all it is cut (`MeshLimits.drainLimit`).
 
 **A link that is probably dead has 2 s and not 10.** Say a phone wakes. Its peer has let it go and dialled again, and the phone has just sent
 something on the old link, which is dead. Step 1 alone would keep that link for 10 s, and the phone would hear nothing on the new one until then. But each
@@ -330,14 +330,14 @@ that, 4 MiB of 20-byte frames took 25 MiB of heap.
 **A small frame waits behind what is queued ahead of it.** On a link of 1 MB/s, 4 MiB take about 4 s. So with a full queue a heartbeat's answer or a
 Raft message comes that late. `DEFAULT_MESH_MAX_QUEUED_BYTES` says what follows.
 
-**Part 2: a way in for a fabric that has many links,** beside `greeted` for two peers. Nearby takes it too.
+**Part 2: a way in for a fabric that has many links,** beside `greeted` for two peers. Built, as `fabricMesh`. Nearby takes it too.
 
 | The fabric gives | The mesh gives back |
 |---|---|
 | each `Connection`, as it opens | what became of it: live, a duplicate, this very peer, from before the peer was let go, refused after a stall and until when, or not opened and why |
-| `EmptyRoster.Waits`: the session is `Weaving` while nobody is there | `peers` and `state` |
+| `EmptyRoster.Waits`: the session is `Weaving` while nobody is there. Nearby gives `WaitsThenEnds`, and is over when its last peer leaves. | `peers` and `state` |
 | its roles and its availability, which change while it lives | `capability`, with the rest worked out from the links |
-| its limits: the stall, one path outage (10 s for nw), the queue | an event for each stall, swap, dropped frame and failed link, for the fabric to log, and a snapshot of each link for `dumpFormationState` |
+| its limits: the stall, one path outage (10 s for nw), the queue | an event for each stall, swap, dropped frame and failed link, for the fabric to log, and a snapshot of each link (`Mesh.links`) for `dumpFormationState` |
 
 **Part 3: what `:kuilt-nw` keeps.**
 

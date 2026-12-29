@@ -8,6 +8,9 @@ import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+/** How long one outage of the path under a link may last, where nobody says otherwise: 30 seconds. See [LinkPace.pathBound]. */
+internal val DEFAULT_PATH_BOUND: Duration = 30.seconds
+
 /**
  * How much a sender may have on one link that the far end has not reported, in [pieceWeight].
  *
@@ -90,7 +93,7 @@ internal class LinkPace(
     private val farWindow: LinkWindow,
     private val ownWindow: LinkWindow,
     private val stallBound: Duration,
-    val pathBound: Duration = 30.seconds,
+    val pathBound: Duration = DEFAULT_PATH_BOUND,
 ) {
     private val slice = stallBound / SLICES
 

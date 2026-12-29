@@ -895,7 +895,38 @@ closed under the link does, as when an app is killed or a proxy restarts. So wat
 
 `KtorMeshClientLoom`, `KtorHubLinkLoom` and `MuxServerLoom` take `limits` and have no `onEvent` yet. Nor have `hostedMesh` and `hostedOverlay`, which log
 each event at debug. A server that expects many slow clients may want a smaller queue, since it can hold
-`maxQueuedBytes` for each of them.
+`maxQueuedBytes` for each of them. If your transport watches its path, `pathBound` is how long one outage may last.
+
+For a dump when something is wrong, `Mesh.links()` says of each link who is at the far end, how many frames went each way, whether another
+link has replaced it, and whether its path is there.
+
+### A radio that finds its peers by itself: `fabricMesh()`
+
+Some transports have many links and make them on their own: phones in one room that discover and dial each other. Use `fabricMesh()` for
+one. You keep the discovery and the dialling, and hand each `Connection` to `addLink` as it opens. The mesh does the rest, as
+`peerMesh()` does.
+
+<!-- verbatim from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/FabricMesh.kt#fabricMesh -->
+```kotlin
+public fun fabricMesh(
+    selfId: PeerId,
+    fabric: StateFlow<FabricStanding>,
+    whenEmpty: EmptyRoster,
+    dispatcher: CoroutineContext,
+    random: Random = Random.Default,
+    policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    admission: LinkAdmission = LinkAdmission.AcceptAll,
+    limits: MeshLimits = MeshLimits(),
+    onEvent: (MeshEvent) -> Unit = {},
+): Mesh = buildFabricMesh(selfId, fabric, whenEmpty, dispatcher, random, policy, admission, limits, onEvent)
+```
+
+Two things are yours to say:
+
+- **What it means that nobody is there** (`whenEmpty`). With `EmptyRoster.Waits` the session is `Weaving` until somebody comes, and again
+  whenever the last one has left. With `EmptyRoster.WaitsThenEnds(reason)` it waits for the first one, and is over when the last one leaves.
+- **What the fabric is, and whether it can be used now** (`fabric`). Change its value when the radio goes off or the permission is taken
+  away, and `Seam.capability` follows. The mesh does not close by itself then.
 
 `send` has to suspend, not block the caller's thread, or one full socket holds up the links
 after it. Run a blocking write on an IO dispatcher.

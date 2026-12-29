@@ -23,7 +23,7 @@ import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.assertNull
 
 /** Our end of a link, which takes frames or does not, and the far end, which reads and reports all that came. */
-internal class HandPlayedLink(private val ours: Connection, carries: Int?, pacesItself: Boolean) : Connection by ours {
+internal class HandPlayedLink(private val ours: Connection, carries: Int?, pacesItself: Boolean, path: Path = ours.traits.path) : Connection by ours {
     /** What the transport says to a flush. */
     var flush = CompletableDeferred<FlushOutcome>(FlushOutcome.Drained)
 
@@ -31,7 +31,7 @@ internal class HandPlayedLink(private val ours: Connection, carries: Int?, paces
         sends = if (carries == null) ours.traits.sends else FrameLimit.AtMost(carries),
         flush = Flush.Confirms { flush.await() },
         native = if (pacesItself) setOf(Paced) else emptySet(),
-    )
+    ).copy(path = path)
 
     /** The first byte of each payload. */
     val heard = mutableListOf<Int>()
@@ -118,9 +118,9 @@ internal class HandPlayedLink(private val ours: Connection, carries: Int?, paces
 }
 
 /** Links [peer] to [hub]. Of two links the one with the lower [nonce] wins. */
-internal suspend fun TestScope.joinByHand(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null, pacesItself: Boolean = false): HandPlayedLink {
+internal suspend fun TestScope.joinByHand(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null, pacesItself: Boolean = false, path: Path? = null): HandPlayedLink {
     val (mine, theirs) = connectionPair()
-    val far = HandPlayedLink(mine, carries, pacesItself)
+    val far = HandPlayedLink(mine, carries, pacesItself, path ?: mine.traits.path)
     val theirEnd = HandPlayedLink(theirs, carries = null, pacesItself)
     val link = async {
         val wanted = if (pacesItself) setOf(Replaceable) else setOf(Paced, Replaceable)

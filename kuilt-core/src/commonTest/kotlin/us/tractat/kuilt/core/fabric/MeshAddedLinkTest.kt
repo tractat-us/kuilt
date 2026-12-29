@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -303,7 +304,7 @@ class MeshAddedLinkTest {
                 buildMesh(
                     me, emptyList(), StandardTestDispatcher(testScheduler), Always(ByteArray(16) { MIDDLE }),
                     DeliveryPolicy.Reliable, { _, _ -> if (held) letGo.await(); true },
-                    latchTornWhenDrained = false, MeshLimits(), onEvent = {}, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
+                    EmptyRoster.SaysNothing, MeshLimits(), onEvent = {}, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
                 )
             }
             runCurrent()

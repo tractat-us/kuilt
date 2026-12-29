@@ -955,6 +955,21 @@ val mesh = hubMesh(
 that was closed without an error. `KtorMeshClientLoom`, `KtorHubLinkLoom`, `MuxServerLoom`, `hostedMesh` and `hostedOverlay` take `limits` and no `onEvent`.
 [Tuning a mesh](../extending-fabrics.md#tuning-a-mesh-and-logging-what-it-does) has the events.
 
+## A radio that finds its peers by itself
+
+**Intent:** write a fabric for a transport that discovers its peers and has a link to each of them.
+**Primitive:** `fabricMesh` (`:kuilt-core`). Keep the discovery and the dialling, and give the mesh each `Connection` as it opens. Do not keep a map of links,
+a choice between two dials, a roster or a queue for each peer: the mesh has them.
+
+<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/FabricMesh.kt#fabricMesh -->
+```kotlin
+val mesh = fabricMesh(selfId, standing, whenEmpty = EmptyRoster.Waits, dispatcher) // standing: StateFlow<FabricStanding>
+radio.connections.collect { conn -> launch { mesh.addLink(conn) } }                // and its AddedLink says whether to dial again
+```
+
+`whenEmpty` says what a session with nobody in it means: `Waits` for the next one, or `WaitsThenEnds(reason)` once the last one has left.
+[The guide](../extending-fabrics.md#a-radio-that-finds-its-peers-by-itself-fabricmesh) has the rest. `Mesh.links()` lists the open links for a dump.
+
 ## Durable storage
 
 **Intent:** keep a blob of bytes under a name so it is still there after a restart or a crash — "save this to disk", "persist it across launches", "write it somewhere it won't be lost". Don't hand-roll a write-temp-then-`fsync`-then-atomic-rename dance, an `expect`/`actual` file helper per platform, or an IndexedDB wrapper.

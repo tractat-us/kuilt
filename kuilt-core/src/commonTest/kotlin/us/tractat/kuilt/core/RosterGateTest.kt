@@ -87,6 +87,30 @@ class RosterGateTest {
         assertFalse(roster.tear(CloseReason.Normal))
     }
 
+    /** The roster can be emptied without an end, by a mesh whose app has frames left to read. The session was not over, and is not waiting. */
+    @Test
+    fun aSeamThatWaitsAndThenEndsWaitsOnlyForItsFirstPeer() {
+        val waitsThenEnds = EmptyRoster.WaitsThenEnds(CloseReason.Unreachable)
+        val roster = RosterGate(me, waitsThenEnds)
+        val seen = mutableListOf(roster.state.value)
+        roster.update { emptySet() }
+        seen += roster.state.value
+        listOf(setOf(ann), setOf(ann, bob)).forEach { now ->
+            roster.update { now }
+            seen += roster.state.value
+        }
+        assertEquals(RosterUpdate.TAKEN, roster.update(EmptyRoster.SaysNothing) { emptySet() })
+        seen += roster.state.value
+        roster.update { setOf(ann) }
+        assertEquals(RosterUpdate.ENDED, roster.update { emptySet() })
+        seen += roster.state.value
+        assertEquals(
+            listOf(SeamState.Weaving, SeamState.Weaving, SeamState.Woven, SeamState.Woven, SeamState.Woven, SeamState.Torn(CloseReason.Unreachable)),
+            seen,
+        )
+        assertIs<SeamState.Woven>(RosterGate(me, waitsThenEnds, setOf(ann)).state.value, "it starts with somebody there")
+    }
+
     @Test
     fun aSeamThatNobodyHasJoinedIsNotOver() {
         val roster = RosterGate(me, ends)

@@ -46,6 +46,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Who a seam can reach](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#who-a-seam-can-reach)
 - [A peer that comes back](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-peer-that-comes-back)
 - [How long a mesh waits, and what it did](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#how-long-a-mesh-waits-and-what-it-did)
+- [A radio that finds its peers by itself](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-radio-that-finds-its-peers-by-itself)
 - [Durable storage](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#durable-storage)
 - [A host-minted certificate](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#a-host-minted-certificate)
 - [Heddle](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/heddle.md)

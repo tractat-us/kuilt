@@ -50,6 +50,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushBelow
 import us.tractat.kuilt.core.internal.least
 import us.tractat.kuilt.core.leastCertain
+import us.tractat.kuilt.core.reasonToEnd
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -171,6 +172,12 @@ public interface Mesh : Seam, PrincipalRoster {
      * @sample us.tractat.kuilt.core.fabric.sampleRedial
      */
     public suspend fun addLink(conn: Connection, redialOf: PeerId? = null): AddedLink
+
+    /**
+     * How each link is doing right now: those to [peers], and those that another has replaced and that are still open. For a log line or a
+     * dump when something is wrong. Nothing in it is of any payload.
+     */
+    public fun links(): List<LinkReport>
 }
 
 /** One link of a mesh. Only a [FormedLink] that agreed on [Replaceable] can be one, since a mesh has to rank its links. */
@@ -183,6 +190,19 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
 
     /** The far end said here that it had no link to this end that it trusts. */
     val farTrustsNoLink: Boolean get() = farSettings.standing.trustsNoLink
+
+    /** How many of the app's frames this link was given to send, and how many came on it. Both are guarded by the seam's lock. */
+    private var framesOut = 0L
+    var framesIn = 0L
+
+    /** Called under the seam's lock. */
+    fun report(isLive: Boolean): LinkReport = LinkReport(
+        remoteId, isLive, framesOut, framesIn,
+        path = when (val path = conn.traits.path) {
+            is Path.Watched -> path.availability.value
+            is Path.No -> FabricAvailability.Unknown(path.why)
+        },
+    )
 
     /** Which link of its seam it is, in the order in which they opened. Set as the seam takes it, and guarded by the seam's lock. */
     var place: Long = 0
@@ -207,10 +227,12 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
     /**
      * Give [frame] its place here ([GivenFrame]). Called under the seam's lock.
      *
-     * @param last this end sends nothing here after it.
+     * @param last it is this end's goodbye, and this end sends nothing here after it.
      */
-    fun give(frame: ByteArray, last: Boolean = false): GivenFrame =
-        oneByOne?.give(frame) ?: (conn as PacedConnection).give(frame, last)
+    fun give(frame: ByteArray, last: Boolean = false): GivenFrame {
+        if (!last) framesOut++
+        return oneByOne?.give(frame) ?: (conn as PacedConnection).give(frame, last)
+    }
 
     /** Why a payload of [bytes] cannot go here, or `null`. */
     fun oversizeOrNull(bytes: Int): PayloadTooLarge? = conn.oversizeOrNull(bytes, reservedBytes = MeshWire.TYPE_BYTES)
@@ -303,7 +325,7 @@ public suspend fun peerMesh(
     onEvent: (MeshEvent) -> Unit = {},
     onLinkNotOpened: (link: Connection, why: Exception) -> Unit = { _, _ -> },
 ): Mesh = buildMesh(
-    selfId, connections, dispatcher, random, policy, admission, latchTornWhenDrained = true, limits, onEvent, onLinkNotOpened,
+    selfId, connections, dispatcher, random, policy, admission, EmptyRoster.Ends(CloseReason.RemoteRequested), limits, onEvent, onLinkNotOpened,
 )
 
 /**
@@ -323,14 +345,14 @@ public suspend fun hubMesh(
     onEvent: (MeshEvent) -> Unit = {},
     onLinkNotOpened: (link: Connection, why: Exception) -> Unit = { _, _ -> },
 ): Mesh = buildMesh(
-    selfId, connections, dispatcher, random, policy, admission, latchTornWhenDrained = false, limits, onEvent, onLinkNotOpened,
+    selfId, connections, dispatcher, random, policy, admission, EmptyRoster.SaysNothing, limits, onEvent, onLinkNotOpened,
 )
 
 /**
  * How long a link that another has replaced waits for the far end's goodbye: 2 seconds.
  *
  * It starts once nothing is under way there: the far end has read all that was sent to it and is not in the middle of a frame,
- * and the app here has read what arrived. So a slow link is not cut in the middle of a frame, for 30 seconds at most
+ * and the app here has read what arrived. So a slow link is not cut in the middle of a frame, for [MeshLimits.drainLimit] at most
  * (#4572). A goodbye mostly comes at once, and this is for a link that is dead.
  *
  * It has a second use. If the far end says on a newer link that it has none it trusts, the old one may well be dead, and it has this long to
@@ -378,17 +400,12 @@ public val DEFAULT_MESH_STALL_BOUND: Duration = 10.seconds
  */
 public const val DEFAULT_MESH_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
 
-/** How long a link that another has replaced may take in all, however much is still under way on it. */
-private val DRAIN_LIMIT: Duration = 30.seconds
-
 /** How often within one stall bound a full hold takes one more frame, so that the far end hears of progress in good time. */
 private const val EXTRAS_PER_STALL_BOUND = 3
 
 /**
  * Shared construction for the mesh factories: a [MeshSeam] with no links, which then takes [connections] as
- * [Mesh.addLink] would, all at once. [latchTornWhenDrained] carries the
- * role (peer-mesh `true`, hub `false`) into the seam — the ONLY behavioural difference between the
- * public factories.
+ * [Mesh.addLink] would, all at once. [whenEmpty] is all that differs between a [peerMesh] and a [hubMesh].
  *
  * @param time what the links read the time from ([LinkSettings.time]). Only a test names one, here or as a [LinkTime].
  */
@@ -399,21 +416,42 @@ internal suspend fun buildMesh(
     random: Random,
     policy: DeliveryPolicy,
     admission: LinkAdmission,
-    latchTornWhenDrained: Boolean,
+    whenEmpty: EmptyRoster,
     limits: MeshLimits,
     onEvent: (MeshEvent) -> Unit,
     onLinkNotOpened: (Connection, Exception) -> Unit,
-    @OptIn(CoreInternalApi::class) time: TimeSource = dispatcher[LinkTime]?.source ?: TimeSource.Monotonic,
-): Mesh {
-    val settings = LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = limits.stallBound).withTime(time)
-    return MeshSeam(selfId, dispatcher, random, policy, admission, latchTornWhenDrained, limits, onEvent, settings)
-        .also { it.takeAll(connections, onLinkNotOpened) }
-}
+    time: TimeSource = linkTimeOf(dispatcher),
+): Mesh = MeshSeam(selfId, dispatcher, random, policy, admission, whenEmpty, fabric = null, limits, onEvent, time)
+    .also { it.takeAll(connections, onLinkNotOpened) }
+
+/** The mesh of a [fabricMesh]. */
+internal fun buildFabricMesh(
+    selfId: PeerId,
+    fabric: StateFlow<FabricStanding>,
+    whenEmpty: EmptyRoster,
+    dispatcher: CoroutineContext,
+    random: Random,
+    policy: DeliveryPolicy,
+    admission: LinkAdmission,
+    limits: MeshLimits,
+    onEvent: (MeshEvent) -> Unit,
+    time: TimeSource = linkTimeOf(dispatcher),
+): Mesh = MeshSeam(selfId, dispatcher, random, policy, admission, whenEmpty, fabric, limits, onEvent, time).also { it.followFabric() }
+
+@OptIn(CoreInternalApi::class)
+private fun linkTimeOf(dispatcher: CoroutineContext): TimeSource = dispatcher[LinkTime]?.source ?: TimeSource.Monotonic
 
 /** The far end stalled a short while ago, more than once, and is kept out for now ([StalledPeers]). */
 @OptIn(CoreInternalApi::class)
 private class KeptOutException(val answer: AddedLink.Refused) :
     Exception("${answer.peer.forLog()} stalled again and is kept out for ${answer.wait}")
+
+/** What a mesh says of a fabric that it knows nothing about. */
+private val NO_FABRIC = FabricStanding(
+    roles = emptySet(),
+    availability = FabricAvailability.Unknown("no live path observer on this fabric"),
+    watchesPath = Claim.No("a mesh does not follow its links' paths"),
+)
 
 /** What a mesh offers on each of its links, and turns a far end away for lacking. */
 private val MESH_FEATURES: Set<LinkFeature> = setOf(Paced, Replaceable)
@@ -508,13 +546,19 @@ private class MeshSeam(
     private val random: Random,
     policy: DeliveryPolicy,
     admission: LinkAdmission,
-    // Role signal (peerMesh true, hubMesh false). When true, draining to an empty link set latches
-    // Torn; when false, the seam sits at an empty link set (the hub pattern) until close().
-    private val latchTornWhenDrained: Boolean,
+    whenEmpty: EmptyRoster,
+    /** What the fabric says of itself, for a [fabricMesh]. */
+    private val fabric: StateFlow<FabricStanding>?,
     private val limits: MeshLimits,
     private val onEvent: (MeshEvent) -> Unit,
-    private val settings: LinkSettings,
+    time: TimeSource,
 ) : Mesh {
+    private val settings =
+        LinkSettings(offers = MESH_FEATURES, needs = MESH_FEATURES, stallBound = limits.stallBound, pathBound = limits.pathBound).withTime(time)
+
+    /** Why this seam is over once its last peer has left, or `null` if it goes on without. */
+    private val overWhenEmpty: CloseReason? = whenEmpty.reasonToEnd
+
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /** Where links that are over are closed. Not [scope], which ends with the seam. */
@@ -571,10 +615,7 @@ private class MeshSeam(
     private val arrivals = mutableMapOf<PeerId, PeerArrivals<Link>>()
 
     /** Its others are the keys of [links]. Both change in one critical section, so neither can lag the other. */
-    private val roster = RosterGate(
-        selfId,
-        whenEmpty = if (latchTornWhenDrained) EmptyRoster.Ends(CloseReason.RemoteRequested) else EmptyRoster.SaysNothing,
-    )
+    private val roster = RosterGate(selfId, whenEmpty)
 
     /**
      * [takeAll] still waits for a link. A peer that leaves meanwhile does not end a peer mesh, though nobody else is
@@ -588,17 +629,26 @@ private class MeshSeam(
     private val _capability = MutableStateFlow(leastOf(emptyList()))
     override val capability: StateFlow<TransportCapability> = _capability.asStateFlow()
 
-    private fun leastOf(live: Collection<Link>): TransportCapability = TransportCapability(
-        roles = emptySet(),
-        availability = FabricAvailability.Unknown("no live path observer on this fabric"),
+    /** What the links claim, and what the fabric says of itself right now. */
+    private fun leastOf(live: Collection<Link>): TransportCapability = (fabric?.value ?: NO_FABRIC).with(live)
+
+    private fun FabricStanding.with(live: Collection<Link>): TransportCapability = TransportCapability(
+        roles = roles,
+        availability = availability,
         encrypted = live.map { it.conn.traits.encrypted }.least(none = "there is no link"),
         confirmsFlush = live.map { it.conn.traits.flush.claim }.least(none = "there is no link"),
-        watchesPath = Claim.No("a mesh does not follow its links' paths"),
+        watchesPath = watchesPath,
         reach = Reach.DIRECT,
         features = LinkFeatures.of { feature ->
             if (live.isNotEmpty() && live.all { feature in it.conn.traits.native }) FeatureSupport.Native else FeatureSupport.Shared
         },
     )
+
+    /** Say again what the fabric says, whenever it changes. */
+    fun followFabric() {
+        val changes = fabric ?: return
+        scope.launch { changes.collect { lock.withLock { publishClaims() } } }
+    }
 
     /** [close] was called. A peer mesh that lost its last peer is [SeamState.Torn] without it. */
     private val closedHere = atomic(false)
@@ -678,7 +728,7 @@ private class MeshSeam(
             if (!opened) outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
             // Whoever asked for peers and has none left would wait on a live, empty seam for ever.
             val alone = lock.withLock { forming = false; links.isEmpty() }
-            if (alone && latchTornWhenDrained && !endIfOver(if (opened) CloseReason.RemoteRequested else CloseReason.Unreachable)) {
+            if (alone && overWhenEmpty != null && !endIfOver(if (opened) overWhenEmpty else CloseReason.Unreachable)) {
                 scope.launch { endIfTheAppHasStopped() }
             }
         } catch (failure: Throwable) {
@@ -854,7 +904,7 @@ private class MeshSeam(
             onRefused = { link, why -> letGo(link, loss = null, why) },
             onEmpty = {
                 lock.withLock { if (arrivals[peer]?.isEmpty == true) arrivals.remove(peer) }
-                if (latchTornWhenDrained) endIfOver(CloseReason.RemoteRequested)
+                overWhenEmpty?.let(::endIfOver)
             },
         )
     }
@@ -1077,7 +1127,10 @@ private class MeshSeam(
                 // A frame this build cannot read is a fault of this link and nothing else: it ends this loop.
                 when (MeshWire.decode(bytes)) {
                     MeshWireFrame.Data -> {
-                        lock.withLock { draining[link]?.let { it.frames++ } }
+                        lock.withLock {
+                            link.framesIn++
+                            draining[link]?.let { it.frames++ }
+                        }
                         peer.take(link, bytes)
                     }
                     MeshWireFrame.Goodbye -> {
@@ -1115,7 +1168,7 @@ private class MeshSeam(
      *     Where the far end has said since that it trusts no link to this end, that clock has only [MeshLimits.drainBound] left ([doubtOlderLinks]).
      *  2. **Then the far end has [MeshLimits.drainBound] to say goodbye.** Whole frames that go on coming do not extend that: they say
      *     that the far end has not heard of the other link, and the end of this one is what tells it.
-     *  3. **After [DRAIN_LIMIT] in all** it is cut whatever goes on.
+     *  3. **After [MeshLimits.drainLimit] in all** it is cut whatever goes on.
      *
      * A link with both goodbyes through waits in step 1 too, since a close may drop what is still on its way.
      */
@@ -1127,7 +1180,7 @@ private class MeshSeam(
         val goodbye = scope.launch {
             if (given.await() is Handover.Failed) endDrain(link, MeshDisplacement.Outcome.LinkLoss)
         }
-        withTimeoutOrNull(DRAIN_LIMIT) {
+        withTimeoutOrNull(limits.drainLimit) {
             link.awaitQuiet()
             withTimeoutOrNull(limits.drainBound) {
                 link.farGoodbye.await()
@@ -1260,7 +1313,7 @@ private class MeshSeam(
             if (loss == null) arrivals[link.remoteId]?.oweWhatIsInLine()
             // What this peer had sent before it was lost is waited for only if it had left in good order in between.
             val goesOn = forming || arrivals.any { (peer, its) -> if (peer == link.remoteId) its.owes else !its.isEmpty }
-            endsLater = goesOn && latchTornWhenDrained && !forming && links.isEmpty()
+            endsLater = goesOn && overWhenEmpty != null && !forming && links.isEmpty()
             val whenEmpty = if (goesOn) EmptyRoster.SaysNothing else roster.whenEmpty
             ended = roster.update(whenEmpty) { it - link.remoteId } == RosterUpdate.ENDED
             if (ended) letGoLocked(wakes) else emptyList()
@@ -1287,6 +1340,10 @@ private class MeshSeam(
         buildMap {
             links.values.forEach { link -> link.principal?.let { put(link.remoteId, it) } }
         }
+
+    override fun links(): List<LinkReport> = lock.withLock {
+        links.values.map { it.report(isLive = true) } + draining.filterValues { it.outcome == null }.keys.map { it.report(isLive = false) }
+    }
 
     /**
      * Wait until every queue has passed the frames that it holds now, and then until each link's transport says that a close

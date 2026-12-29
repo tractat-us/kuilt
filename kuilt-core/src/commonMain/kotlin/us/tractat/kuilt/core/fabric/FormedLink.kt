@@ -43,6 +43,7 @@ public class LinkSettings internal constructor(
     internal val window: LinkWindow = LinkWindow.DEFAULT,
     internal val stallBound: Duration = 10.seconds,
     public val greetingBound: Duration = 10.seconds,
+    internal val pathBound: Duration = DEFAULT_PATH_BOUND,
 ) {
     /** What the features on a link read the time from. A test under virtual time gives its own ([withTime]). */
     internal var time: TimeSource = TimeSource.Monotonic
@@ -53,7 +54,7 @@ public class LinkSettings internal constructor(
 
     init {
         require(offers.containsAll(needs)) { "a feature that is needed has to be offered: ${needs - offers}" }
-        require(stallBound.isPositive() && greetingBound.isPositive()) { "a limit has to be longer than nothing" }
+        require(stallBound.isPositive() && greetingBound.isPositive() && pathBound.isPositive()) { "a limit has to be longer than nothing" }
     }
 
     /**
@@ -62,16 +63,16 @@ public class LinkSettings internal constructor(
      */
     @CoreInternalApi
     public fun without(feature: LinkFeature): LinkSettings =
-        LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound).withTime(time)
+        LinkSettings(offers - feature, needs - feature, window, stallBound, greetingBound, pathBound).withTime(time)
 
     /** These settings with another limit on a far end that takes nothing. For a test over a real transport, which would wait out all 10 s. */
     @CoreInternalApi
     public fun withStallBound(stallBound: Duration): LinkSettings =
-        LinkSettings(offers, needs, window, stallBound, greetingBound).withTime(time)
+        LinkSettings(offers, needs, window, stallBound, greetingBound, pathBound).withTime(time)
 
     // No constructor parameter: that would show in the public API, as the constructor's defaults do.
     internal fun withTime(time: TimeSource): LinkSettings =
-        LinkSettings(offers, needs, window, stallBound, greetingBound).also { it.time = time }
+        LinkSettings(offers, needs, window, stallBound, greetingBound, pathBound).also { it.time = time }
 }
 
 /** What the two ends said about one feature that is on. */
@@ -165,7 +166,7 @@ internal class FormedLink private constructor(
                 val greeted = greeting.runWithin(settings.greetingBound)
                 // Nothing suspends from here on, so nobody can be cancelled with the wrappers half made.
                 val lost = CompletableDeferred<LinkLoss>()
-                val run = LinkRun(dispatcher, settings.stallBound, settings.time) { lost.complete(it) }
+                val run = LinkRun(dispatcher, settings.stallBound, settings.pathBound, settings.time) { lost.complete(it) }
                 val featured = greeted.agreed.entries.fold<_, Connection>(single) { link, (feature, said) ->
                     when (feature) {
                         is OnOneLink -> feature.over(link, said.mine, said.theirs, run)

@@ -18,14 +18,18 @@ class MeshLimitsTest {
         { assertFailsWith<IllegalArgumentException> { MeshLimits(maxQueuedBytes = 0) } },
         { assertFailsWith<IllegalArgumentException> { MeshLimits(drainBound = Duration.ZERO) } },
         { assertFailsWith<IllegalArgumentException> { MeshLimits(orderingHoldCapacity = 0) } },
+        { assertFailsWith<IllegalArgumentException> { MeshLimits(drainLimit = Duration.ZERO) } },
+        { assertFailsWith<IllegalArgumentException> { MeshLimits(pathBound = Duration.ZERO) } },
     )
 
-    /** A link's clock could not run on either. A drain with no end is stopped by the 30 s for all of it. */
+    /** A link's clock could not run on some of them. A `drainBound` with no end is stopped by the `drainLimit`. */
     @Test
     fun aPeerMayNotHaveForeverNorLessThanAMillisecond() {
         assertAll(
             { assertFailsWith<IllegalArgumentException> { MeshLimits(stallBound = Duration.INFINITE) } },
             { assertFailsWith<IllegalArgumentException> { MeshLimits(stallBound = 999.microseconds) } },
+            { assertFailsWith<IllegalArgumentException> { MeshLimits(drainLimit = Duration.INFINITE) } },
+            { assertFailsWith<IllegalArgumentException> { MeshLimits(pathBound = Duration.INFINITE) } },
         )
         MeshLimits(stallBound = 1.milliseconds, drainBound = Duration.INFINITE)
     }
@@ -39,5 +43,7 @@ class MeshLimitsTest {
         { assertNotEquals(MeshLimits(), MeshLimits(maxQueuedBytes = 1)) },
         { assertNotEquals(MeshLimits(), MeshLimits(drainBound = 1.seconds)) },
         { assertNotEquals(MeshLimits(), MeshLimits(orderingHoldCapacity = 1)) },
+        { assertNotEquals(MeshLimits(), MeshLimits(drainLimit = 1.seconds)) },
+        { assertNotEquals(MeshLimits(), MeshLimits(pathBound = 1.seconds)) },
     )
 }

@@ -112,6 +112,7 @@ internal class PacedConnection(
     own: PacedSettings,
     dispatcher: CoroutineContext,
     stallBound: Duration,
+    pathBound: Duration = DEFAULT_PATH_BOUND,
     source: TimeSource = TimeSource.Monotonic,
     private val onLost: (LinkLoss) -> Unit,
 ) : Connection {
@@ -164,7 +165,7 @@ internal class PacedConnection(
 
     private val lock = reentrantLock()
     private val outbox = ArrayDeque<Outgoing>()
-    private val pace = LinkPace(far.window, own.window, stallBound)
+    private val pace = LinkPace(far.window, own.window, stallBound, pathBound = pathBound)
 
     /** Why nothing more can be sent, once that is so. */
     private var sendsOver: PacedLinkException? = null
