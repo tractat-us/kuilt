@@ -3,9 +3,10 @@ package us.tractat.kuilt.raft
 /**
  * The role a node holds at a given instant in Raft's state machine.
  *
- * Only voters ever hold [Leader], [Follower], or [Candidate]. A node listed
- * in [ClusterConfig.learners] is permanently [Learner] — it receives log
- * replication from the leader but never votes and never stands for election.
+ * A node listed in [ClusterConfig.learners] is a [Learner]: it receives log
+ * replication from the leader, counts toward no quorum, and does not stand for election.
+ * A voter that is made a learner keeps its role until that change is committed,
+ * and may be elected until then, since the group can need it to finish the change.
  * A learner can still call [RaftNode.propose]; the call forwards to the current
  * leader like any non-leader role, and the committed entry replicates back.
  */

@@ -1614,15 +1614,14 @@ internal class RaftEngine(
     // ── Role helper ───────────────────────────────────────────────────────────
 
     /**
-     * The non-leader role for this node: [RaftRole.Learner] if the effective membershipState
-     * classifies self as a learner, [RaftRole.Follower] otherwise. Learners replicate the log
-     * but never vote, so they must never be promoted to Follower.
+     * The non-leader role for this node: [RaftRole.Learner] if its configuration makes it a learner and it may not stand for
+     * election, [RaftRole.Follower] otherwise. A learner has no election timer.
      *
-     * Consults [membershipState] (not the static bootstrapConfig) so a node whose role changed
-     * via a config log entry correctly reflects its new classification.
+     * A voter that is made a learner stays a follower until that is committed (#3405), as a voter that is removed does: the
+     * group may need it to finish the change. See [promotable].
      */
     private val followerRole: RaftRole
-        get() = if (state.membershipState.isLearner(transport.selfId)) RaftRole.Learner else RaftRole.Follower
+        get() = if (state.membershipState.isLearner(transport.selfId) && !promotable) RaftRole.Learner else RaftRole.Follower
 
     /**
      * Whether this node may start an election or keep leading (#3123): false exactly when a configuration
@@ -1648,6 +1647,8 @@ internal class RaftEngine(
      * that names this node is a change involving it that may still need it, so it stays promotable until the
      * node learns that suffix is committed. A win in that window commits the suffix on its own term, and the
      * leader-side check in [advanceCommit] then steps it down.
+     *
+     * **A voter that is made a learner** is in the same place as one that is removed (#3405), and [followerRole] reads this too.
      *
      * A joint configuration counts both sides (§4.3). Votes and appends are answered whatever this says (§4.1).
      */
@@ -3645,7 +3646,10 @@ internal class RaftEngine(
         // any readIndex() requests that were parked waiting for it.
         readIndexTracker.onNoOpCommitted(state.currentCommitIndex).forEach { it() }
         // Config-commit side effects AFTER commitIndex is bumped — safe to call appendConfigEntry.
-        committedConfigEntry?.let { onConfigCommitted(it) }
+        committedConfigEntry?.let {
+            onConfigCommitted(it)
+            reevaluateSelfRole()
+        }
         // §4.2.2 / §6.4.1: a leader steps down once a configuration excluding it as a voter is committed. This
         // is the ONE step-down site for that condition (#3123). [onConfigCommitted] used to carry a second copy
         // keyed on the window's last config entry; this one reads the condition from live state, so a leader
@@ -4163,11 +4167,11 @@ internal class RaftEngine(
     }
 
     /**
-     * After recomputing [membershipState], re-evaluate this node's resting role.
+     * After recomputing [membershipState], or committing a configuration, re-evaluate this node's resting role.
      *
      * A previously-learner node whose new config makes it a voter should leave [RaftRole.Learner]
      * and become election-eligible. A voter node whose new config makes it a learner should enter
-     * [RaftRole.Learner]. Only adjusts the follower/learner resting role — does not disturb an
+     * [RaftRole.Learner] once that config is committed, see [followerRole]. Only adjusts the follower/learner resting role — does not disturb an
      * active [RaftRole.Candidate] or [RaftRole.Leader].
      */
     private fun reevaluateSelfRole() {
@@ -4178,9 +4182,7 @@ internal class RaftEngine(
             debug { "reevaluateSelfRole: $current → $desired" }
             _role.value = desired
             if (desired is RaftRole.Learner) {
-                // Learners do not participate in elections. This fires on APPEND, before the demotion
-                // commits, so a leader demoted rather than dropped cannot unwedge §4.2.2's Figure 4.6 the
-                // way [promotable] lets a dropped one: tracked by #3405.
+                // Learners do not stand for election.
                 electionJob?.cancel()
                 electionJob = null
             } else {
