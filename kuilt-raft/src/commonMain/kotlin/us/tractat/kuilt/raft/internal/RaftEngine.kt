@@ -1180,6 +1180,7 @@ internal class RaftEngine(
                 heartbeatJob?.cancel()
                 quorumCheckJob?.cancel()
                 leaderLeaseJob?.cancel()
+                successors.stopWaiting()
                 // Complete any in-flight (already-registered) proposals, config changes, reads, and
                 // transfers so their callers don't hang.
                 val cause = LeadershipLostException("node scope cancelled")

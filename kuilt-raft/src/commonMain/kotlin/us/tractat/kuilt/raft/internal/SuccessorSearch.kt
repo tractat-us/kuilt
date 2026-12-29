@@ -23,7 +23,7 @@ import kotlin.time.Duration
  *
  * The turns and the wait are remembered from one term of this node to the next, until [forget].
  *
- * Like the rest of the engine's state it belongs to the actor alone. The coroutine that it starts in [scope] only waits.
+ * Like the rest of the engine's state it belongs to the actor alone. The coroutines that it starts in [scope] only wait, until [stopWaiting].
  */
 internal class SuccessorSearch(private val scope: CoroutineScope, private val shortestWait: Duration) {
     /** Those that had a turn, and how many of its turns each has had in vain. The one that was asked longest ago comes first. */
@@ -36,6 +36,9 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
 
     /** Runs while nobody may have another turn. */
     private var waiting: Job? = null
+
+    /** Runs for the first moments of a term, and nobody may have another turn in that time either. */
+    private var termIsNew: Job? = null
 
     /** For each voter that has said it with all of the log in hand, whether it can read it. That stays true, since a caretaker writes only what everybody can read. */
     private val readsTheLog = mutableMapOf<NodeId, Boolean>()
@@ -50,11 +53,8 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
     fun begin(voters: Set<NodeId>) {
         readsTheLog.clear()
         heardBefore = voters
-        val longer = waiting
-        waiting = scope.launch {
-            delay(shortestWait)
-            longer?.join()
-        }
+        termIsNew?.cancel()
+        termIsNew = scope.launch { delay(shortestWait) }
     }
 
     /** [voter] has all of the log, and says whether it is too old for it. */
@@ -76,7 +76,7 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
     fun isNext(voter: NodeId, upToDate: Set<NodeId>, heardSince: Set<NodeId>): Boolean {
         if (readsTheLog[voter] != true) return false
         if (voter !in inVain) return true
-        if (waiting?.isActive == true) return false
+        if (waiting?.isActive == true || termIsNew?.isActive == true) return false
         val before = inVain.keys.takeWhile { it != voter }
         return upToDate.none { readsTheLog[it] == true && isThere(it, heardSince) && (it !in inVain || it in before) }
     }
@@ -111,6 +111,13 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
         inVain.clear()
         asked = null
         wait = shortestWait
+        stopWaiting()
+    }
+
+    /** Ends what runs in [scope]. For a node that is closed: the scope is the app's, and goes on. */
+    fun stopWaiting() {
+        waiting?.cancel()
+        termIsNew?.cancel()
     }
 
     private fun isThere(voter: NodeId, heardSince: Set<NodeId>) = voter in heardBefore || voter in heardSince
