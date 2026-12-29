@@ -270,7 +270,7 @@ ticket-in-query is the honest ceiling there.
 A client of a hub (`KtorMeshClientLoom`, or `KtorHubLinkLoom` for a persona) gets a new `Seam` with each `join`.
 Say your phone sleeps and its socket dies. The hub may not have noticed, and still
 holds the dead link when you dial. You are back in at the first dial all the same, also with a new loom or after your app has started again.
-In [two rare cases](extending-fabrics.md#n-peer-cluster-meshseam) a hub with one mesh for everybody takes a second dial:
+In [two rare cases](extending-fabrics.md#n-peer-cluster-meshseam) a hub with one mesh for everybody takes a second dial.
 
 - **`MuxServerLoom` writes to the link it last heard you on,** so your new one takes over as soon as your room says its
   first word there. It holds an id only
