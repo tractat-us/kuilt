@@ -301,6 +301,19 @@ internal class RaftEngine(
     private val outboxes = PeerOutboxes(transport, scope) { cmd.trySend(EngineCommand.SendFailed(it)) }
 
     private val _role = MutableStateFlow<RaftRole>(RaftRole.Follower)
+
+    /** What this node does. The engine asks only this, and [_role] shows it to the app. */
+    private var office: Office = Office.Follower
+        set(value) {
+            field = value
+            _role.value = value.shown
+        }
+
+    /** It has won its term: it copies its log to the others, counts their answers, and commits. */
+    private val leads: Boolean get() = office is Office.Leader
+
+    /** It takes proposals, reads and changes of the voters, its own app's and those that others forward. */
+    private val serves: Boolean get() = (office as? Office.Leader)?.serves == true
     override val role: StateFlow<RaftRole> = _role.asStateFlow()
 
     private val _leader = MutableStateFlow<NodeId?>(null)
@@ -986,7 +999,7 @@ internal class RaftEngine(
             // the config its durable log justifies — no special restart path needed.
             recomputeMembership()
             // Set initial role (consults membershipState.isLearner, so must run after recomputeMembership)
-            _role.value = followerRole
+            office = restingOffice
             // Start actor and message subscription
             startActor()
             resetElectionTimeout()
@@ -1620,8 +1633,8 @@ internal class RaftEngine(
      * A voter that is made a learner stays a follower until that is committed (#3405), as a voter that is removed does: the
      * group may need it to finish the change. See [promotable].
      */
-    private val followerRole: RaftRole
-        get() = if (state.membershipState.isLearner(transport.selfId) && !promotable) RaftRole.Learner else RaftRole.Follower
+    private val restingOffice: Office
+        get() = if (state.membershipState.isLearner(transport.selfId) && !promotable) Office.Learner else Office.Follower
 
     /**
      * Whether this node may start an election or keep leading (#3123): false exactly when a configuration
@@ -1745,7 +1758,7 @@ internal class RaftEngine(
 
     private fun resetElectionTimeout() {
         electionJob?.cancel()
-        if (_role.value is RaftRole.Learner) return
+        if (office is Office.Learner) return
         electionJob = scope.launch {
             delay(randomElectionTimeoutMillis())
             cmd.trySend(EngineCommand.ElectionTimeout)
@@ -1881,10 +1894,10 @@ internal class RaftEngine(
     }
 
     private suspend fun onElectionTimeout() {
-        if (_role.value is RaftRole.Leader) return
+        if (leads) return
         // A re-timing-out Candidate (probe didn't gather quorum) drops back to follower role
         // for the probe phase so the role accurately reflects "not yet a candidate".
-        _role.value = followerRole
+        office = restingOffice
         // #1886/#1897: the PreVote below would carry `currentTerm + 1`, above the ceiling. Peers no
         // longer refuse that term — #1897 made adoption bound the JUMP, so a peer at our term admits a
         // step of one — but this node must still not reach it: `checkedRestoredTerm` refuses a durable
@@ -1969,7 +1982,7 @@ internal class RaftEngine(
         persistTermAndVote(state.currentTerm + 1, transport.selfId)
         votesGranted.clear()
         votesGranted += transport.selfId
-        _role.value = RaftRole.Candidate
+        office = Office.Candidate
         _leader.value = null
         resetElectionTimeout()
         // Record the election start time and emit the metric.
@@ -2001,7 +2014,7 @@ internal class RaftEngine(
         // believes a leader is alive — otherwise at n>=4 the target loses its first election to
         // lease-holding voters. The flag ONLY bypasses this stickiness deny; term / §5.4.1 log / already-
         // voted checks below still run.
-        val isTransferCandidate = _role.value is RaftRole.Leader && transfer.inFlightTarget == from
+        val isTransferCandidate = leads && transfer.inFlightTarget == from
         if (!isTransferCandidate && !m.leadershipTransfer && leaderAlive && m.term > state.currentTerm) {
             // Sole reason by construction: this is an early return taken BEFORE any other conjunct is
             // evaluated, so no other clause has an opinion yet.
@@ -2047,7 +2060,7 @@ internal class RaftEngine(
 
     private suspend fun onRequestVoteResponse(from: NodeId, m: RaftMessage.RequestVoteResponse) {
         if (m.term > state.currentTerm) { stepDown(m.term, StepDownReason.HigherTermObserved); return }
-        if (_role.value !is RaftRole.Candidate || m.term != state.currentTerm) return
+        if (office !is Office.Candidate || m.term != state.currentTerm) return
         if (m.voteGranted) {
             votesGranted += from
             if (state.membershipState.voterQuorumReached(votesGranted - transport.selfId, transport.selfId)) becomeLeader()
@@ -2151,7 +2164,7 @@ internal class RaftEngine(
         emitMetric(RaftMetric.ElectionWon(state.currentTerm, elapsed))
         logger.debug { "[raft:${transport.selfId}] won election for term ${state.currentTerm} in ${elapsed.inWholeMilliseconds}ms" }
 
-        _role.value = RaftRole.Leader
+        office = Office.Leader
         _leader.value = transport.selfId
         // Winning the term IS the establishing event for it (#1906), and it cannot collide with an
         // earlier pin: becomeLeader is reachable only from Candidate, and becoming a Candidate bumps
@@ -2280,10 +2293,10 @@ internal class RaftEngine(
      * observes Leader in the same-term, Election-Safety-violating case.)
      */
     private suspend fun demoteToFollowerOnLeaderContact() {
-        if (_role.value is RaftRole.Leader) {
+        if (leads) {
             stepDownToFollower(StepDownReason.AppendEntriesFromLeader)
         } else {
-            _role.value = followerRole
+            office = restingOffice
         }
     }
 
@@ -2301,7 +2314,7 @@ internal class RaftEngine(
      * ([becomeLeader] → `transfer.onSelfElected`).
      */
     private suspend fun relinquishToFollower(reason: StepDownReason) {
-        if (_role.value is RaftRole.Leader) {
+        if (leads) {
             heartbeatJob?.cancel()
             quorumCheckJob?.cancel()
             val cause = LeadershipLostException()
@@ -2318,11 +2331,11 @@ internal class RaftEngine(
         leaderLeaseJob?.cancel()
         preVoteTerm = null          // discard any in-flight pre-vote probe when stepping down
         // If we were a candidate, the election for the prior term implicitly timed out.
-        if (_role.value is RaftRole.Candidate && electionStartTime != null) {
+        if (office is Office.Candidate && electionStartTime != null) {
             emitMetric(RaftMetric.ElectionTimedOut(electionStartTerm))
             electionStartTime = null
         }
-        _role.value = followerRole
+        office = restingOffice
         _leader.value = null
         emitTrace(RaftTraceEvent.BecomeFollower(nextClock(), transport.selfId, state.currentTerm, reason))
         resetElectionTimeout()
@@ -2334,7 +2347,7 @@ internal class RaftEngine(
      * at the same term (no term bump).
      */
     private suspend fun onQuorumCheck() {
-        if (_role.value !is RaftRole.Leader) return
+        if (!leads) return
         val contacted = recentVoterContacts.toSet()
         recentVoterContacts.clear()
         // membershipState.quorumOfContacts credits self per voter set (only when self ∈ that set).
@@ -2358,7 +2371,7 @@ internal class RaftEngine(
      * redelivered from [advanceCommit] via [ReadIndexTracker.onNoOpCommitted] once the no-op commits.
      */
     private fun onRequestReadIndex(deferred: CompletableDeferred<Long>) {
-        if (_role.value !is RaftRole.Leader) {
+        if (!serves) {
             deferred.completeExceptionally(NotLeaderException("readIndex: not the current leader"))
             return
         }
@@ -2380,7 +2393,7 @@ internal class RaftEngine(
     // ── Log replication ───────────────────────────────────────────────────────
 
     private suspend fun onHeartbeat() {
-        if (_role.value !is RaftRole.Leader) return
+        if (!leads) return
         readIndexTracker.bumpRound()   // bump the round counter before sending so ACKs that arrive back reference a round > any pre-send sinceRound
         otherMembers.forEach {
             streamTo(it).heartbeat()
@@ -2784,7 +2797,7 @@ internal class RaftEngine(
     /** Leader: advance or finish a snapshot transfer in response to a follower's ack. */
     private suspend fun onInstallSnapshotResponse(from: NodeId, m: RaftMessage.InstallSnapshotResponse) {
         if (m.term > state.currentTerm) { stepDown(m.term, StepDownReason.HigherTermObserved); return }
-        if (_role.value !is RaftRole.Leader || m.term != state.currentTerm) return
+        if (!leads || m.term != state.currentTerm) return
         if (!isReplicationTarget(from)) return
         recentVoterContacts += from                // reachability signal for CheckQuorum
         readIndexTracker.recordAck(from, m.echoedRound)   // credit ACK to the round it actually responded to (BLOCKER 1a)
@@ -3517,7 +3530,7 @@ internal class RaftEngine(
     private suspend fun onAppendEntriesResponse(from: NodeId, m: RaftMessage.AppendEntriesResponse) {
         // stale-term peer response: step down and discard
         if (m.term > state.currentTerm) { stepDown(m.term, StepDownReason.HigherTermObserved); return }
-        if (_role.value !is RaftRole.Leader || m.term != state.currentTerm) return
+        if (!leads || m.term != state.currentTerm) return
         if (!isReplicationTarget(from)) return
         recentVoterContacts += from                 // reachability signal for CheckQuorum (success or failure)
         readIndexTracker.recordAck(from, m.echoedRound)   // credit ACK to the round it actually responded to (BLOCKER 1a)
@@ -3537,7 +3550,7 @@ internal class RaftEngine(
             // (matchIndex == lastLogIndex, not merely commitIndex), send TimeoutNow.
             if (transfer.isTargetCaughtUp(from, state.matchIndex[from] ?: 0L, state.lastLogIndex)) sendTimeoutNow(from)
             // The commit may have ended this leadership, or this peer's membership.
-            if (_role.value is RaftRole.Leader && isReplicationTarget(from)) sendWhatIsNext(from, lost)
+            if (leads && isReplicationTarget(from)) sendWhatIsNext(from, lost)
         } else if (needsSnapshot(streamTo(from))) {
             // Where the peer's log ends says nothing new. It lacks the snapshot, and perhaps the chunk on its way too.
             if (snapshotSender.lost(from, m.echoedRound)) sendSnapshotChunk(from)
@@ -3632,7 +3645,7 @@ internal class RaftEngine(
                     _committed.emit(Committed.Entry(entry))
                     // Best-effort leader cache: record on the leader only (a follower would accumulate
                     // entries it never serves; the cache is leader-scoped and cleared on step-down).
-                    if (_role.value is RaftRole.Leader) dedupCache.record(entry.dedupKey, entry)
+                    if (serves) dedupCache.record(entry.dedupKey, entry)
                 }
             }
             _commitIndex.value = idx
@@ -3658,7 +3671,7 @@ internal class RaftEngine(
         // C_new to commit before it steps down. It runs after [onConfigCommitted], so a changeMembership caller
         // is completed before the leader relinquishes. Pinned by the self-removal tests
         // (`MembershipTest.removeLeader_stepsDownRemovedFromConfig_survivorsElect` and siblings).
-        if (_role.value is RaftRole.Leader && !promotable) {
+        if (leads && !promotable) {
             debug { "advanceCommit: leader not promotable (removal committed) — stepping down (RemovedFromConfig)" }
             stepDownToFollower(StepDownReason.RemovedFromConfig)
         }
@@ -3775,7 +3788,7 @@ internal class RaftEngine(
     }
 
     private suspend fun onPropose(command: ByteArray, dedupKey: DedupKey?, response: CompletableDeferred<LogEntry>) {
-        if (_role.value is RaftRole.Leader) {
+        if (serves) {
             // §3.10: a transfer still rejects proposals while the target catches up.
             val transferInFlight = transfer.inFlightTarget
             if (transferInFlight != null) {
@@ -3805,7 +3818,7 @@ internal class RaftEngine(
             response.completeExceptionally(refusal)
             return
         }
-        if (_role.value !is RaftRole.Leader) {
+        if (!serves) {
             // Follower/Candidate/Learner: forward to the leader (Raft §8). Wait, cancellably,
             // if none is known yet. Cleanup of cancelled entries is handled on the actor loop:
             // EngineCommand.ReapCancelledForwards, which proposeWithRequestId enqueues on cancel.
@@ -4175,13 +4188,13 @@ internal class RaftEngine(
      * active [RaftRole.Candidate] or [RaftRole.Leader].
      */
     private fun reevaluateSelfRole() {
-        val current = _role.value
-        if (current is RaftRole.Leader || current is RaftRole.Candidate) return
-        val desired = followerRole
+        val current = office
+        if (leads || current is Office.Candidate) return
+        val desired = restingOffice
         if (current != desired) {
             debug { "reevaluateSelfRole: $current → $desired" }
-            _role.value = desired
-            if (desired is RaftRole.Learner) {
+            office = desired
+            if (desired is Office.Learner) {
                 // Learners do not stand for election.
                 electionJob?.cancel()
                 electionJob = null
@@ -4227,8 +4240,8 @@ internal class RaftEngine(
      * config entry cannot fit the transport ([configRefusal]).
      */
     private suspend fun onChangeMembership(target: ClusterConfig, deferred: CompletableDeferred<ClusterConfig>) {
-        if (_role.value !is RaftRole.Leader) {
-            debug { "onChangeMembership: rejected — not leader (role=${_role.value})" }
+        if (!serves) {
+            debug { "onChangeMembership: rejected — not leader (office=$office)" }
             deferred.completeExceptionally(NotLeaderException())
             return
         }
@@ -4361,8 +4374,8 @@ internal class RaftEngine(
             // one window, of which [advanceCommit] passes on only the last. It stays because a second C_new
             // would be wrong whoever wrote it.
             when {
-                _role.value !is RaftRole.Leader ->
-                    debug { "onConfigCommitted: Joint committed — C_new is the leader's to append (role=${_role.value})" }
+                !leads ->
+                    debug { "onConfigCommitted: Joint committed — C_new is the leader's to append (office=$office)" }
                 state.membershipState is MembershipState.Joint -> {
                     debug { "onConfigCommitted: Joint committed — appending Simple(C_new=${payload.new})" }
                     appendConfigEntry(ConfigPayload(old = null, new = payload.new))
@@ -4401,7 +4414,7 @@ internal class RaftEngine(
      * and arms a one-election-timeout timer after which the transfer is auto-abandoned.
      */
     private suspend fun onTransferLeadership(target: NodeId, response: CompletableDeferred<Unit>) {
-        if (_role.value !is RaftRole.Leader) {
+        if (!serves) {
             response.completeExceptionally(NotLeaderException("transferLeadership: not the current leader"))
             return
         }
@@ -4430,6 +4443,11 @@ internal class RaftEngine(
             )
             return
         }
+        handOver(target, response)
+    }
+
+    /** Give the office to [target], a voter: bring its log up to date, then tell it to stand. Whether that may be is the caller's to ask. */
+    private suspend fun handOver(target: NodeId, response: CompletableDeferred<Unit>) {
         // A second concurrent call while one is already in flight: reject the second. `start` arms the
         // auto-timeout timer (one election-timeout window) and parks `response`, returning false iff a
         // transfer is already in flight — in which case `inFlightTarget` is the existing target.
@@ -4438,7 +4456,7 @@ internal class RaftEngine(
             return
         }
         emitTrace(RaftTraceEvent.LeadershipTransferStarted(nextClock(), transport.selfId, target))
-        debug { "onTransferLeadership: transfer started to ${target.value}" }
+        debug { "handOver: transfer started to ${target.value}" }
 
         // Sync target's log; send TimeoutNow now iff it is already fully caught up (matchIndex >= lastLogIndex,
         // §3.10 step 2). Otherwise the AppendEntries ACK path (onAppendEntriesResponse → transfer.isTargetCaughtUp)
@@ -4521,8 +4539,8 @@ internal class RaftEngine(
         // here (#1965, #1886): a guard that holds regardless outlives the invariants it would otherwise
         // lean on, at the cost of one `is` check on a path that already refuses the frame. If any of
         // the three moves, this arm becomes live — rather than becoming a bug found the hard way.
-        if (_role.value is RaftRole.Leader || _role.value is RaftRole.Candidate) {
-            debug { "onTimeoutNow: already ${_role.value} — ignoring" }
+        if (leads || office is Office.Candidate) {
+            debug { "onTimeoutNow: already $office — ignoring" }
             refuseFrame(from, m, RefusalGate.TimeoutNowSelfLeaderOrCandidate)
             return
         }
@@ -4603,7 +4621,7 @@ internal class RaftEngine(
             return
         }
         // A learner never votes and must never start an election.
-        if (_role.value is RaftRole.Learner) {
+        if (office is Office.Learner) {
             debug { "onTimeoutNow: self is a learner — ignoring" }
             refuseFrame(from, m, RefusalGate.TimeoutNowSelfLearner)
             return
@@ -4623,7 +4641,7 @@ internal class RaftEngine(
 
     /** Leader handles a forwarded proposal: run the normal propose path, reply with its fate. */
     private suspend fun onForward(from: NodeId, m: RaftMessage.Forward) {
-        if (_role.value !is RaftRole.Leader) {
+        if (!serves) {
             // We are not the leader (stepped down, or stale Forward arrived). Reply NotLeader so
             // the originator's onForwardResponse fails with LeadershipLostException and the caller
             // can retry. Do NOT re-forward or queue — that would create a silent second hop and
@@ -4718,7 +4736,7 @@ internal class RaftEngine(
      * keeps the propose/send side-effects here.
      */
     private suspend fun flushWaitingForLeader() {
-        val actions = forwarder.flush(_leader.value, transport.selfId, _role.value is RaftRole.Leader)
+        val actions = forwarder.flush(_leader.value, transport.selfId, serves)
         for (action in actions) {
             when (action) {
                 is ProposalForwarder.FlushAction.ReProposeLocally -> {
