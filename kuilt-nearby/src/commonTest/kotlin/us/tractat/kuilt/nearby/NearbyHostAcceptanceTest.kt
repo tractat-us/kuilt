@@ -1270,6 +1270,32 @@ class NearbyHostAcceptanceTest {
             assertEquals(1, api.advertisingStops, "and a later close does not stop some newer host's advertiser")
         }
 
+    /**
+     * What [NearbyConformanceTest] says to #4543: no two links of this fabric join the same two peers. The peer here has lost its
+     * link and comes back, and this end has not noticed. It is not let in beside the old link. The session ends with that link.
+     */
+    @Test
+    fun aHostNeverHasTwoLinksToAPeerThatComesBack() =
+        nearbyTest {
+            val api = ScriptedNearbyApi(backgroundScope)
+            val host = NearbyLoom(api, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            val joiner = PeerId("joiner")
+            admitJoiner(api, FIRST_ENDPOINT, joiner)
+            assertEquals(setOf(host.selfId, joiner), host.peers.value, "rig: the peer is in, on its first link")
+
+            admitJoiner(api, SECOND_ENDPOINT, joiner)
+            val acceptedBesideTheOldLink = api.accepted.toList()
+            val stateBesideTheOldLink = host.state.value
+            api.disconnects.emit(EndpointDisconnected(FIRST_ENDPOINT))
+            advanceTimeBy(NearbySeam.LAST_PAYLOADS + 1.milliseconds)
+
+            assertAll(
+                { assertEquals(listOf(FIRST_ENDPOINT), acceptedBesideTheOldLink, "only the first link was ever accepted") },
+                { assertIs<SeamState.Woven>(stateBesideTheOldLink, "and asking for another costs the first nothing") },
+                { assertIs<SeamState.Torn>(host.state.value, "the session ends with its one link") },
+            )
+        }
+
     @Test
     fun aHostThatCannotStartAdvertisingFailsAndLeavesNothingBehind() =
         nearbyTest {

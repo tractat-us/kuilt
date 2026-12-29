@@ -802,33 +802,6 @@ abstract class us.tractat.kuilt.core/ScopedCloseable : kotlin/AutoCloseable { //
     open fun onClose() // us.tractat.kuilt.core/ScopedCloseable.onClose|onClose(){}[0]
 }
 
-final class <#A: kotlin/Any> us.tractat.kuilt.core/PeerIdentityRegistry { // us.tractat.kuilt.core/PeerIdentityRegistry|null[0]
-    constructor <init>(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.core/PeerIdentityRegistry.<init>|<init>(us.tractat.kuilt.core.PeerId){}[0]
-
-    final val peers // us.tractat.kuilt.core/PeerIdentityRegistry.peers|{}peers[0]
-        final fun <get-peers>(): kotlin.collections/Set<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.core/PeerIdentityRegistry.peers.<get-peers>|<get-peers>(){}[0]
-
-    final fun bind(us.tractat.kuilt.core/PeerId, #A): us.tractat.kuilt.core/PeerIdentityRegistry.BindResult // us.tractat.kuilt.core/PeerIdentityRegistry.bind|bind(us.tractat.kuilt.core.PeerId;1:0){}[0]
-    final fun clear() // us.tractat.kuilt.core/PeerIdentityRegistry.clear|clear(){}[0]
-    final fun holderOf(us.tractat.kuilt.core/PeerId): #A? // us.tractat.kuilt.core/PeerIdentityRegistry.holderOf|holderOf(us.tractat.kuilt.core.PeerId){}[0]
-    final fun idHeldBy(#A): us.tractat.kuilt.core/PeerId? // us.tractat.kuilt.core/PeerIdentityRegistry.idHeldBy|idHeldBy(1:0){}[0]
-    final fun unbind(us.tractat.kuilt.core/PeerId, #A): kotlin/Boolean // us.tractat.kuilt.core/PeerIdentityRegistry.unbind|unbind(us.tractat.kuilt.core.PeerId;1:0){}[0]
-
-    final enum class BindResult : kotlin/Enum<us.tractat.kuilt.core/PeerIdentityRegistry.BindResult> { // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult|null[0]
-        enum entry ALREADY_BOUND // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.ALREADY_BOUND|null[0]
-        enum entry BOUND // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.BOUND|null[0]
-        enum entry COLLISION // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.COLLISION|null[0]
-        enum entry REFUSED_BLANK // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.REFUSED_BLANK|null[0]
-        enum entry REFUSED_SELF // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.REFUSED_SELF|null[0]
-
-        final val entries // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.entries|#static{}entries[0]
-            final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.core/PeerIdentityRegistry.BindResult> // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.entries.<get-entries>|<get-entries>#static(){}[0]
-
-        final fun valueOf(kotlin/String): us.tractat.kuilt.core/PeerIdentityRegistry.BindResult // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.valueOf|valueOf#static(kotlin.String){}[0]
-        final fun values(): kotlin/Array<us.tractat.kuilt.core/PeerIdentityRegistry.BindResult> // us.tractat.kuilt.core/PeerIdentityRegistry.BindResult.values|values#static(){}[0]
-    }
-}
-
 final class <#A: kotlin/Any?> us.tractat.kuilt.core/Spool { // us.tractat.kuilt.core/Spool|null[0]
     constructor <init>(us.tractat.kuilt.core/DeliveryPolicy) // us.tractat.kuilt.core/Spool.<init>|<init>(us.tractat.kuilt.core.DeliveryPolicy){}[0]
 
@@ -1240,15 +1213,6 @@ final class us.tractat.kuilt.core/PayloadTooLarge : kotlin/IllegalArgumentExcept
     final fun lessFraming(kotlin/Int): us.tractat.kuilt.core/PayloadTooLarge // us.tractat.kuilt.core/PayloadTooLarge.lessFraming|lessFraming(kotlin.Int){}[0]
 }
 
-final class us.tractat.kuilt.core/PeerIdentityRejectedException : kotlin/Exception { // us.tractat.kuilt.core/PeerIdentityRejectedException|null[0]
-    constructor <init>(kotlin/String, kotlin/String) // us.tractat.kuilt.core/PeerIdentityRejectedException.<init>|<init>(kotlin.String;kotlin.String){}[0]
-
-    final val endpoint // us.tractat.kuilt.core/PeerIdentityRejectedException.endpoint|{}endpoint[0]
-        final fun <get-endpoint>(): kotlin/String // us.tractat.kuilt.core/PeerIdentityRejectedException.endpoint.<get-endpoint>|<get-endpoint>(){}[0]
-    final val reason // us.tractat.kuilt.core/PeerIdentityRejectedException.reason|{}reason[0]
-        final fun <get-reason>(): kotlin/String // us.tractat.kuilt.core/PeerIdentityRejectedException.reason.<get-reason>|<get-reason>(){}[0]
-}
-
 final class us.tractat.kuilt.core/PeerNotConnected : kotlin/IllegalStateException { // us.tractat.kuilt.core/PeerNotConnected|null[0]
     constructor <init>(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.core/PeerNotConnected.<init>|<init>(us.tractat.kuilt.core.PeerId){}[0]
 
@@ -1268,7 +1232,7 @@ final class us.tractat.kuilt.core/RoomHubSeam : us.tractat.kuilt.core/PrincipalR
     final val maxPayloadBytes // us.tractat.kuilt.core/RoomHubSeam.maxPayloadBytes|{}maxPayloadBytes[0]
         final fun <get-maxPayloadBytes>(): kotlin/Int? // us.tractat.kuilt.core/RoomHubSeam.maxPayloadBytes.<get-maxPayloadBytes>|<get-maxPayloadBytes>(){}[0]
     final val peers // us.tractat.kuilt.core/RoomHubSeam.peers|{}peers[0]
-        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core/RoomHubSeam.peers.<get-peers>|<get-peers>(){}[0]
+        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/Roster> // us.tractat.kuilt.core/RoomHubSeam.peers.<get-peers>|<get-peers>(){}[0]
     final val selfId // us.tractat.kuilt.core/RoomHubSeam.selfId|{}selfId[0]
         final fun <get-selfId>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/RoomHubSeam.selfId.<get-selfId>|<get-selfId>(){}[0]
     final val state // us.tractat.kuilt.core/RoomHubSeam.state|{}state[0]
@@ -1281,11 +1245,25 @@ final class us.tractat.kuilt.core/RoomHubSeam : us.tractat.kuilt.core/PrincipalR
     final suspend fun sendTo(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.core/RoomHubSeam.sendTo|sendTo(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
 }
 
+final class us.tractat.kuilt.core/Roster : kotlin.collections/AbstractSet<us.tractat.kuilt.core/PeerId> { // us.tractat.kuilt.core/Roster|null[0]
+    constructor <init>(us.tractat.kuilt.core/PeerId, kotlin.collections/Set<us.tractat.kuilt.core/PeerId> = ...) // us.tractat.kuilt.core/Roster.<init>|<init>(us.tractat.kuilt.core.PeerId;kotlin.collections.Set<us.tractat.kuilt.core.PeerId>){}[0]
+
+    final val others // us.tractat.kuilt.core/Roster.others|{}others[0]
+        final fun <get-others>(): kotlin.collections/Set<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.core/Roster.others.<get-others>|<get-others>(){}[0]
+    final val self // us.tractat.kuilt.core/Roster.self|{}self[0]
+        final fun <get-self>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core/Roster.self.<get-self>|<get-self>(){}[0]
+    final val size // us.tractat.kuilt.core/Roster.size|{}size[0]
+        final fun <get-size>(): kotlin/Int // us.tractat.kuilt.core/Roster.size.<get-size>|<get-size>(){}[0]
+
+    final fun contains(us.tractat.kuilt.core/PeerId): kotlin/Boolean // us.tractat.kuilt.core/Roster.contains|contains(us.tractat.kuilt.core.PeerId){}[0]
+    final fun iterator(): kotlin.collections/Iterator<us.tractat.kuilt.core/PeerId> // us.tractat.kuilt.core/Roster.iterator|iterator(){}[0]
+}
+
 final class us.tractat.kuilt.core/RosterGate { // us.tractat.kuilt.core/RosterGate|null[0]
     constructor <init>(us.tractat.kuilt.core/PeerId, us.tractat.kuilt.core/EmptyRoster, kotlin.collections/Set<us.tractat.kuilt.core/PeerId> = ...) // us.tractat.kuilt.core/RosterGate.<init>|<init>(us.tractat.kuilt.core.PeerId;us.tractat.kuilt.core.EmptyRoster;kotlin.collections.Set<us.tractat.kuilt.core.PeerId>){}[0]
 
     final val peers // us.tractat.kuilt.core/RosterGate.peers|{}peers[0]
-        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core/RosterGate.peers.<get-peers>|<get-peers>(){}[0]
+        final fun <get-peers>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/Roster> // us.tractat.kuilt.core/RosterGate.peers.<get-peers>|<get-peers>(){}[0]
     final val state // us.tractat.kuilt.core/RosterGate.state|{}state[0]
         final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.core/RosterGate.state.<get-state>|<get-state>(){}[0]
 
@@ -1470,6 +1448,7 @@ final val us.tractat.kuilt.core.fabric/DEFAULT_MESH_STALL_BOUND // us.tractat.ku
 final fun (kotlin/String).us.tractat.kuilt.core/describeForLog(): kotlin/String // us.tractat.kuilt.core/describeForLog|describeForLog@kotlin.String(){}[0]
 final fun (kotlin/Throwable).us.tractat.kuilt.core/describeForLog(): kotlin/String // us.tractat.kuilt.core/describeForLog|describeForLog@kotlin.Throwable(){}[0]
 final fun (kotlin/Throwable).us.tractat.kuilt.core/describeTraceForLog(): kotlin/String // us.tractat.kuilt.core/describeTraceForLog|describeTraceForLog@kotlin.Throwable(){}[0]
+final fun (kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>>).us.tractat.kuilt.core/asRosterOf(us.tractat.kuilt.core/PeerId): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/Roster> // us.tractat.kuilt.core/asRosterOf|asRosterOf@kotlinx.coroutines.flow.StateFlow<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>(us.tractat.kuilt.core.PeerId){}[0]
 final fun (kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability>).us.tractat.kuilt.core/mapCapability(kotlin/Function1<us.tractat.kuilt.core/TransportCapability, us.tractat.kuilt.core/TransportCapability>): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/TransportCapability> // us.tractat.kuilt.core/mapCapability|mapCapability@kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.core.TransportCapability>(kotlin.Function1<us.tractat.kuilt.core.TransportCapability,us.tractat.kuilt.core.TransportCapability>){}[0]
 final fun (kotlinx.coroutines/CoroutineScope).us.tractat.kuilt.core.fabric/acceptPump(us.tractat.kuilt.core.fabric/ConnectionSource, kotlin.time/Duration, kotlin/Function1<kotlin/Throwable, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.core.fabric/Connection, kotlin/Unit>): kotlinx.coroutines/Job // us.tractat.kuilt.core.fabric/acceptPump|acceptPump@kotlinx.coroutines.CoroutineScope(us.tractat.kuilt.core.fabric.ConnectionSource;kotlin.time.Duration;kotlin.Function1<kotlin.Throwable,kotlin.Unit>;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.core.fabric.Connection,kotlin.Unit>){}[0]
 final fun (us.tractat.kuilt.core.fabric/Connection).us.tractat.kuilt.core/withPrincipal(us.tractat.kuilt.core/Principal?): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.core/withPrincipal|withPrincipal@us.tractat.kuilt.core.fabric.Connection(us.tractat.kuilt.core.Principal?){}[0]

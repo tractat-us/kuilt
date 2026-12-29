@@ -179,6 +179,9 @@ project(":demo-workspace-state").projectDir = file("demo/workspace-state")
 // Enable with `-PincludeSpike`.
 if (providers.gradleProperty("includeSpike").isPresent) {
     include(":spike")
+    // The Android app of spike/PHONE-CHECKS.md.
+    include(":spike-nearby")
+    project(":spike-nearby").projectDir = file("spike/nearby")
 }
 
 // Mutation-receipt probe module (#2272) — opt-in via `-PguardProbeModule=:kuilt-zzz-probe`.

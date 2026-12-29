@@ -318,7 +318,7 @@ public class RoomHubSeam internal constructor(
 
     // The hub is a peer in its own room (#1506), and it is as good between joiners as with them.
     private val roster = RosterGate(selfId, EmptyRoster.SaysNothing)
-    override val peers: StateFlow<Set<PeerId>> = roster.peers
+    override val peers: StateFlow<Roster> = roster.peers
     override val state: StateFlow<SeamState> = roster.state
 
     private val _attestedPrincipals = MutableStateFlow<Map<PeerId, Principal>>(emptyMap())
