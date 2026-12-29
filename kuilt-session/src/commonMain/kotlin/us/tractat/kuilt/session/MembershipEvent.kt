@@ -310,6 +310,9 @@ public sealed interface AdmissionFailure {
      * not a refusal, so a later retry may succeed. It may also be the joiner's own refusal: a joiner
      * whose tag names a room refuses a host that declares none (#4086), and retrying that host
      * changes nothing.
+     *
+     * It can come only after 5 minutes instead of after the deadline, while much else arrives over the same link (#3620). An app that shows
+     * a spinner until then should let its user cancel.
      */
     public data object TimedOut : AdmissionFailure
 }

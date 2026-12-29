@@ -122,10 +122,16 @@ goes by the delivery, which it can see.
 ### An admission on a slow link
 
 **A large frame on a shared link costs no joiner its admission (#3620).** A `Hello`, its `Challenge` and the proof can each stand behind
-one that another channel sent. So the 30 s of `admitTimeout` start again while bytes come from the other side at 3 KiB/s or more, and they
-stand still while this end's own queue still waits. Less than that, such as the heartbeats of another room, says nothing about the
-answer, so a joiner gives up after 30 s when the host's app has hung. The joiner waits like that for its `Welcome`, and the host for the proof. Both use
-`PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't tell what arrives it is the plain 30 s.
+one that another channel sent. So the 30 s of `admitTimeout` start again while bytes come from one peer at 3 KiB/s or more, and they
+stand still until this end's own message has left the device. What this end sends after it is no excuse. The joiner waits like that for its
+`Welcome`, and the host for the proof. Both use `PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't
+tell what arrives it is the plain 30 s.
+
+**The host's end of a `MuxServerLoom` can't tell yet what still waits on its device,** since `flush` is `Unsupported` there. A challenge
+that stands behind 30 s of the host's own frames is dropped, and the joiner has to try again.
+
+**A joiner whose host's app has hung gives up after 30 s if little else comes from that device.** The heartbeats of another room are
+little. A voice call is not, nor is a large frame, and there it can take the 5 minutes. The same goes for a room that nobody hosts.
 
 **It ends after 5 minutes, whatever arrives,** or after `admitTimeout` if that is longer. Whoever is not admitted yet is a stranger, and
 can send bytes for ever. 32 MiB of them count at most. In 5 minutes a frame of 16 MiB gets through at 55 KiB/s, and on a slower link
@@ -133,7 +139,8 @@ the joiner has to try again.
 
 **A stranger who never proves its key keeps nobody else out.** The host has one open challenge for each sender, with no limit on how
 many senders there are. What a stranger can hold for 5 minutes, where it was 30 s, is its own entry in that table. Once the proof is
-there, the deadline stands. So the app's `AdmissionPolicy` has 30 s at most to decide, as before.
+there, the deadline stands. So the app's `AdmissionPolicy` has 30 s at most
+to decide, as before. The host flushes the seam once for each challenge, so N strangers on a mesh of N links cost N × N small waits.
 Enforcer: tests, `SlowLinkAdmissionTest`.
 
 ### The version range at admission

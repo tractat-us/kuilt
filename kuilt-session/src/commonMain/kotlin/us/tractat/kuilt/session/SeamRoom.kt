@@ -275,8 +275,9 @@ public typealias JoinerReconnectControllerFactory =
  * connection takes to come up included, the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
  * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). A host uses it too, as how long
  * a challenge it sent stays open for the joiner's proof (#3211). On a slow link both can stand behind a large
- * frame, so the time starts again while bytes come at 3 KiB/s or more, and stands still while this end's own queue waits. It ends after
- * 5 minutes in any case, or after [admitTimeout] if that is longer (#3620).
+ * frame, so the time starts again while bytes come from one peer at 3 KiB/s or more, and stands still until this end's own message has
+ * left the device. A host on a [MuxServerLoom][us.tractat.kuilt.core.MuxServerLoom] can't tell the latter yet. It ends after 5 minutes
+ * in any case, or after [admitTimeout] if that is longer (#3620).
  *
  * To host and join rooms on channels of a seam the device has already woven, such as a table's room
  * beside a lobby, build the factory over [us.tractat.kuilt.core.NamedMux.loom].
