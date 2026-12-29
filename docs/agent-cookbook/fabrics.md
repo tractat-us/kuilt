@@ -669,7 +669,7 @@ seam.peers.value.filter { it != seam.selfId }.forEach { seam.sendTo(it, frame) }
 seam.broadcast(frame)
 ```
 
-Order matters if you are catching: the `Torn` check runs first, so a self-send on a closed seam is an `IllegalStateException`, not this. Pinned for every fabric by `SeamConformanceSuite.sendToSelfIsRefused`.
+Order matters if you are catching: the `Torn` check runs first, so a self-send on a closed seam is a `SeamTorn`, not this. Pinned for every fabric by `SeamConformanceSuite.sendToSelfIsRefused`.
 
 ## Payload limits
 
@@ -856,6 +856,23 @@ assertIs<SeamState.Torn>(gate.state.value)
 ```
 
 **Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow (`NwSeam`'s two writers, the live one and the terminal latch, both take its own lock), and a single-threaded target, where nothing can run between the read and the write (a seam that exists on wasmJs only).
+
+### A send that a torn seam refused
+
+**Intent:** drop a send because the seam is over, and still let a programming error reach you.
+**Primitive:** `SeamTorn` (`:kuilt-core`).
+
+Every kuilt seam refuses `broadcast` and `sendTo` after its tear with `SeamTorn`, a subclass of `IllegalStateException`. Catch that type:
+
+```text
+try { seam.sendTo(peer, bytes) } catch (torn: SeamTorn) { /* the link is over; drop it */ }
+```
+
+**Don't catch `IllegalStateException` and read `state` to learn which it was.** The two can disagree. A seam that sits over others, such as a tiered or a resumable one, passes on the refusal of the link it sent on. By the time you look, it can be `Woven` again on another link, and the tear looks like a bug (#3048). So the type says why this send failed, and `state` says whether your own seam is over.
+
+A cancellation is an `IllegalStateException` as well, which is one more reason to catch the narrow type.
+
+**Writing a seam?** Throw `SeamTorn` yourself. `SeamConformanceSuite.sendOnTornSeamThrows` asks for it, and `SingleSeamConformanceSuite` asks a wrapper to keep it. A fabric built on a `Connection` has it from the kit.
 
 ## Who a seam can reach
 

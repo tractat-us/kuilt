@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.Swatch
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -272,10 +273,10 @@ class FakeSeamTest {
     // ── broadcast send semantics ──────────────────────────────────────────────
 
     @Test
-    fun `broadcast while Torn throws IllegalStateException`() = runTest {
+    fun `broadcast while Torn throws SeamTorn`() = runTest {
         val seam = FakeSeam()
         seam.close()
-        assertFailsWith<IllegalStateException> { seam.broadcast(byteArrayOf(1)) }
+        assertFailsWith<SeamTorn> { seam.broadcast(byteArrayOf(1)) }
     }
 
     @Test
@@ -313,11 +314,11 @@ class FakeSeamTest {
     }
 
     @Test
-    fun `sendTo while Torn throws IllegalStateException`() = runTest {
+    fun `sendTo while Torn throws SeamTorn`() = runTest {
         val bob = PeerId("bob")
         val seam = FakeSeam(initialPeers = setOf(PeerId("self"), bob))
         seam.close()
-        assertFailsWith<IllegalStateException> { seam.sendTo(bob, byteArrayOf(1)) }
+        assertFailsWith<SeamTorn> { seam.sendTo(bob, byteArrayOf(1)) }
     }
 
     @Test

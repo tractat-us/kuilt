@@ -57,6 +57,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.core.SeamTorn
 
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.NwSeam")
 
@@ -2876,7 +2877,7 @@ internal class NwSeam(
         }
 
     override suspend fun broadcast(payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // Best-effort by contract: an over-budget payload is DROPPED, not reported. Every link under
         // this seam shares one ceiling, so — unlike a mesh of independently-framed links — there is no
         // subset that could still carry it, and the drop is whole rather than per link.
@@ -2898,7 +2899,7 @@ internal class NwSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // `registry` keys remotes only, so without this a self-send fell out as PeerNotConnected —
         // false for an id this seam's own `peers` names (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
@@ -2916,7 +2917,7 @@ internal class NwSeam(
             link.cs.outbox.offer(frame, wakes)
         }
         if (!awaitRoom(listOfNotNull(waiter))) {
-            check(!closed.value) { closedMessage }
+            if (closed.value) throw SeamTorn(closedMessage)
             throw PeerNotConnected(peer)
         }
     }
@@ -2931,7 +2932,7 @@ internal class NwSeam(
         val barriers = lockedThenWake { wakes -> registry.values.map { it.cs.outbox.barrier(wakes) } }
         val passed = barriers.map { it.reached.await() }.all { it }
         when {
-            closed.value -> FlushOutcome.Failed(IllegalStateException(closedMessage))
+            closed.value -> FlushOutcome.Failed(SeamTorn(closedMessage))
             !passed -> FlushOutcome.Failed(IllegalStateException("a link was lost with frames still queued for it"))
             else -> FlushOutcome.Unsupported
         }

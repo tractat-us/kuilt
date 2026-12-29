@@ -248,7 +248,7 @@ internal class MuxBase<K>(
      * ## Consequence: a torn view refuses sends rather than swallowing them
      *
      * Publishing `Torn` subscribes this view to the rest of what `Torn` means. [Seam]'s contract is
-     * explicit — *"Either call when `Torn`: throws [IllegalStateException]"* — so [broadcast] and
+     * explicit — *"Either call when `Torn`: throws [SeamTorn]"* — so [broadcast] and
      * [sendTo] now refuse instead of silently dropping. The old swallow was defensible only while the
      * view also claimed to be `Woven`: a seam that has told its holder it is torn owes that holder the
      * failure rather than the appearance of a delivery.
@@ -551,10 +551,12 @@ internal class MuxBase<K>(
          * holds the check against the very id this view publishes.
          */
         private fun checkLive() {
-            check(state.value !is SeamState.Torn) {
-                "this channel view is closed — its own close() latched Torn. The base seam may well " +
-                    "still be live for its other channels (per-channel close), but this view cannot " +
-                    "deliver: open a fresh channel rather than sending on a closed one."
+            if (state.value is SeamState.Torn) {
+                throw SeamTorn(
+                    "this channel view is closed — its own close() latched Torn. The base seam may well " +
+                        "still be live for its other channels (per-channel close), but this view cannot " +
+                        "deliver: open a fresh channel rather than sending on a closed one.",
+                )
             }
         }
 
@@ -563,8 +565,8 @@ internal class MuxBase<K>(
          * caller the base's refusal while still reading `Woven`.
          *
          * A pump only mirrors the base once it is next scheduled. Until then a send passes [checkLive]
-         * and the base refuses it, and a caller reading [state] to tell a tear from a programming error
-         * would conclude the wrong one: `SeamRaftTransport` does exactly that, and the wrong answer
+         * and the base refuses it. [SeamTorn] says that it is a tear, but a base outside kuilt may still throw
+         * a plain [IllegalStateException]. Then `SeamRaftTransport` goes by [state], and the wrong answer
          * fails its whole node (#3022). A `finally` rather than a `catch`, because nothing about the
          * outcome changes this: if the base has torn, this view has too.
          */

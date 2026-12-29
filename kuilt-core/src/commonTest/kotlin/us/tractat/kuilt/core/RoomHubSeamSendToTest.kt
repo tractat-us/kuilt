@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -29,7 +30,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -297,8 +297,7 @@ class RoomHubSeamSendToTest {
         hub.close()
         cut.complete(Unit)
         runCurrent()
-        val failure = assertIs<IllegalStateException>(sending.ended)
-        assertFalse(failure is PeerNotConnected, "said the member was gone: $failure")
+        assertIs<SeamTorn>(sending.ended, "or it says the member was gone")
     }
 
     /** She may have had the frame on her old link, so it is not sent again on the new one. */

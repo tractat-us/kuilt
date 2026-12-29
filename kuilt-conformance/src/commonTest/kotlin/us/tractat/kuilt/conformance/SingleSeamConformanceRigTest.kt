@@ -20,6 +20,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import us.tractat.kuilt.core.SeamTorn
 
 /** Each case of [SingleSeamConformanceSuite] fails on a wrapper that breaks it, and passes on one that adds nothing. */
 class SingleSeamConformanceRigTest {
@@ -34,6 +35,7 @@ class SingleSeamConformanceRigTest {
         override fun closeDeclaration() = declared
         override fun incomingEndDeclaration() = declared
         override fun tearDeclaration() = declared
+        override fun tornSendDeclaration() = declared
         override fun absentPeerDeclaration() = declared
         override fun oversizeDeclaration() = declared
     }
@@ -63,6 +65,7 @@ class SingleSeamConformanceRigTest {
         suite.runCloseEndsTheSeam(this)
         suite.runIncomingCompletesAfterClose(this)
         suite.runATearUnderneathGoesThrough(this)
+        suite.runASendAfterATearIsRefusedAsOne(this)
     }
 
     @Test
@@ -154,6 +157,17 @@ class SingleSeamConformanceRigTest {
     fun aTearThatIsKeptQuietIsCaught() = reds("a tear underneath", { runATearUnderneathGoesThrough(it) }) { under, _ ->
         object : Seam by under {
             override val state = MutableStateFlow<SeamState>(SeamState.Woven)
+        }
+    }
+
+    @Test
+    fun aRefusalThatLosesItsTypeIsCaught() = reds("throws SeamTorn", { runASendAfterATearIsRefusedAsOne(it) }) { under, _ ->
+        object : Seam by under {
+            override suspend fun sendTo(peer: PeerId, payload: ByteArray) = try {
+                under.sendTo(peer, payload)
+            } catch (torn: SeamTorn) {
+                throw IllegalStateException("could not send", torn)
+            }
         }
     }
 

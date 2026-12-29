@@ -16,6 +16,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.internal.SelfContainingRoster
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * A test double for [Seam] with test-driver helpers for state mutation, frame
@@ -37,7 +38,7 @@ import kotlin.time.Duration
  * - [broadcast] while [SeamState.Weaving] or [SeamState.Woven] with no other peers:
  *   no-op, but the payload is still recorded in [broadcasts].
  * - [sendTo] to a peer not in [peers]: throws [PeerNotConnected].
- * - Either send while [SeamState.Torn]: throws [IllegalStateException].
+ * - Either send while [SeamState.Torn]: throws [SeamTorn].
  *
  * The inbound buffer is bounded via [policy] (default [DeliveryPolicy.Reliable]).
  * Unbounded delivery is structurally unrepresentable — pass a custom policy to
@@ -257,7 +258,7 @@ public class FakeSeam(
     internal fun nextSequence(): Long = ++sequenceCounter
 
     private fun checkNotTorn() {
-        check(_state.value !is SeamState.Torn) { "Seam for $selfId is torn" }
+        if (_state.value is SeamState.Torn) throw SeamTorn("Seam for $selfId is torn")
     }
 
     // A fake records sends and delivers none. A test that needs an answer wraps it.
