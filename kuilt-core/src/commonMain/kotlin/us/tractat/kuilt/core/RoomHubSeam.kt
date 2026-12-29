@@ -89,7 +89,9 @@ internal sealed interface SpokeWire {
          * Puts [word] behind what is queued for the link now and returns without waiting for it to go, so the caller can read on (#3620).
          * What is sent on the link after this returns comes after it.
          *
-         * @param onOver called once the wait for the link is over, however it ended. It may be before this returns.
+         * @param onOver called once [word] waits for room in the link's queue no longer, because it has some or because the link has gone.
+         *   That may be before this returns. It says nothing about a link that dies later, while the word is in the queue. Of several calls
+         *   for one word that still waits, only the last one's is called.
          * @return `false` if the link refused it at once, or is closed.
          */
         fun announce(word: HubControl.RoomId, onOver: () -> Unit): Boolean
@@ -451,6 +453,8 @@ public class RoomHubSeam internal constructor(
                 true
             }
             if (!mayDeliver) return
+            // It can have died since it was asked, and then the end of the announcement found nobody to let go.
+            if (!deadButReadable) letGoIfLost(connPeerId, sender)
         }
         inboundSpool.deliver(frame)
     }
@@ -559,7 +563,8 @@ public class RoomHubSeam internal constructor(
     }
 
     /**
-     * Let [connPeerId]'s link go after a send to it failed, if it is [OutboundSender.lost]. A member who has come back on
+     * Let [connPeerId]'s link go if it is [OutboundSender.lost]. Asked after a send to it failed, once the room's id waits for it no
+     * longer, and once it is registered. A member who has come back on
      * another link meanwhile stays, and one with a later link that is alive moves to it. The link is marked in either case,
      * since it may be about to speak again ([deliver]). The loom's [deregister] follows, and finds nobody to remove.
      */

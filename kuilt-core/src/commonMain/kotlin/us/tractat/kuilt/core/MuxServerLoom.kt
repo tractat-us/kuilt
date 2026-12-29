@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -123,6 +124,8 @@ import kotlin.time.Duration.Companion.seconds
  * registered per-connection mesh seams: those have independent lifecycles owned by their consumers
  * and by the [source]/connection provider respectively. A temporary mesh that admission abandons
  * before registration is closed by the loom, including when admission is cancelled.
+ * A room's id that waits for room on a link at that moment still goes, since the room's frames behind it do. Neither [close] nor whoever
+ * joins [scope] waits for it.
  *
  * A hosted room's own `close` takes it out of this loom, so the next [host] of that name opens a
  * fresh room (#3041). **Caller contract:** finish closing the old room before re-hosting its name.
@@ -236,7 +239,7 @@ public class MuxServerLoom(
          * Take the client's [hello], the link's first frame, and answer it with this hub's, inline on
          * the [readLoop] so the answer is on the link ahead of every [HubControl.RoomId] and room frame.
          *
-         * The answer's send is guarded as [RoomHubSeam]'s `introduce` is: a link tearing as it is
+         * The answer's send is guarded as that of a room's id is ([RoomIds]): a link tearing as it is
          * answered is the loom's to deregister, and a throw here would end the read loop instead, which
          * on Kotlin/Native ends the process. `runCatchingCancellable` rethrows this coroutine's own
          * cancellation, and a link's send is not one that mints one.
@@ -247,23 +250,40 @@ public class MuxServerLoom(
         }
 
         /**
+         * Where an id waits for room in the link's queue. Beside the loom's scope and not in it, as the mesh's own scope is: the link
+         * outlives the loom, and so do the room's frames behind the id. If a [close] took the id back, they would come without it. Nothing
+         * waits for this scope. What runs in it ends once the id has room or the link has gone.
+         */
+        private val linkScope = CoroutineScope(SupervisorJob() + dispatcher)
+
+        /**
          * Tells this link the id of one room. Used by the [readLoop] only.
          *
          * The mesh gives a frame its place in the queue before its `broadcast` first suspends, and a sender that finds no room keeps its
          * place too. So starting the send undispatched is enough for the order.
+         *
+         * A link that tears as it is told is the loom's to deregister, so a failed send ends here.
          */
         private inner class RoomIds : SpokeWire.Announce {
             private var last: HubControl.RoomId? = null
             private var sending: Job? = null
 
+            /** The newest caller's. The room can have closed and been hosted again since the wait began, and a closed room needs no word. */
+            private val whenOver = atomic({})
+
             override fun announce(word: HubControl.RoomId, onOver: () -> Unit): Boolean {
-                // The same word is on its way still, ahead of whatever the room sends now. A client that goes to and fro between two
-                // links that it does not read would otherwise add one each time.
+                whenOver.value = onOver
+                // The same word still waits for room, ahead of whatever the room sends now. Without this, a client that goes to and fro
+                // between two links that it does not read would add one each time. Once the word has room it is told again:
+                // what the queue holds bounds those.
                 if (word == last && sending?.isActive == true) return true
                 val taken = atomic(false)
-                val sending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    if (runCatchingCancellable { rawSeam.broadcast(HubControl.encode(word)) }.isSuccess) taken.value = true
-                    onOver()
+                val sending = linkScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        if (runCatchingCancellable { rawSeam.broadcast(HubControl.encode(word)) }.isSuccess) taken.value = true
+                    } finally {
+                        whenOver.value()
+                    }
                 }
                 last = word
                 this.sending = sending
