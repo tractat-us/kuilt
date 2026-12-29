@@ -7,7 +7,7 @@ that it is missing (#3126).
 This page is about the document that `JsonCrdt` is now, and about which other maps had the same fault. **"Today" on this page is the `JsonCrdt` before it.**
 
 > **Status.** Accepted by @keddie on 2026-12-28, and built (#3126). `ORMap` is narrowed, and `JsonCrdt` is this document. A search backs it, in the tests of `:kuilt-crdt` under
-> `recreate`. The guide still has to say more about it (PR 6).
+> `recreate`. [The guide](../../Writerside/topics/crdt-jsoncrdt.md) says how to use it.
 
 ## The problem
 
@@ -385,7 +385,7 @@ The PRs, in order. Each has tests first.
 **0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.
 
 **The last PR before the tag of that release** takes `JsonCrdt` into the floor. In `kuilt-crdt.wire` its mark becomes `fixed`. In `DocumentSerializerTest` the golden vectors get a `// wire vectors:` name.
-In `MergeCases.kt` the set `OUTSIDE_THE_FLOOR` becomes empty, and `updateMergeVectors` then writes its vector among the fixed ones. The sentences here, in [session.md](session.md) and in [usage.md](../usage.md) that say it is outside go.
+In `MergeCases.kt` the set `OUTSIDE_THE_FLOOR` becomes empty, and `updateMergeVectors` then writes its vector among the fixed ones. The sentences that say it is outside go: here, in [session.md](session.md), in [usage.md](../usage.md) and in [the guide](../../Writerside/topics/crdt-jsoncrdt-storing.md).
 From then on none of these bytes can change, and neither can what two documents merge to.
 
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.

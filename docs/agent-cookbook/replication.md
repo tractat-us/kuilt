@@ -187,26 +187,6 @@ settings = settings.piece { it.set(me, afterRestart.next(), "theme", "sepia") }
 check(settings["theme"] == "sepia")
 ```
 
-**Intent:** a shared **JSON document** — nested objects, arrays and scalars — edited concurrently by several peers and converging without a merge step.
-**Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`).
-
-Write by path, in `edit(replica) { … }`. It returns one `Patch` for all that the block wrote, so a new price in a list of a thousand
-venues sends that price. Make each `edit` on the document that has the last one in it, as `quilter.mutate { it.edit(replica) { … } }` does. A list element is named by its `ElementId`, never by an index. Catch
-`ElementGoneException` around a `set` or `insert` through an element: somebody can remove it just before.
-
-<!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
-```kotlin
-// Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
-var byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(venues, JsonContent.List(venue("Café", 25))) } }
-byAnn = byAnn.piece { it.edit(ann) { insert(venues, after = elements(venues).lastOrNull(), venue("Park", 0)) } }
-var byBob = byAnn
-
-// Bob changes one price. Only that price travels, however long the list is.
-val cafe = byBob.elements(venues).first()
-val price = venues / cafe / "price"
-val cheaper = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
-```
-
 **Intent:** a **nested** map where one peer removes a key and recreates it while another is still
 writing under the old one, and both writes must land. The symptom is a concurrent write that
 vanishes after a remove-and-recreate, because the recreated value started its own history and
@@ -571,6 +551,56 @@ compiler-generated serializer: the generated one writes a different wire format 
 polymorphic element type under CBOR, putting your bytes outside the golden vectors that pin the
 format across versions. It is on the interface, and on the `Rga`/`Fugue` companions for a decoder
 that has bytes but no replica.
+
+## A shared document people edit
+
+**Intent:** a shared **JSON document** — nested objects, lists and plain values — that several people edit at once, online or not, and that converges without a merge step. You are about to
+write a tree of `LWWMap`s, a map of documents, or a list whose rows are named by an index.
+**Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`), with `Quilter`.
+
+`edit(replica) { … }` is the one way to write. All that a block writes travels as one `Patch`, so a new price in a list of a thousand venues sends that price, and nobody sees half a
+change. `insert` returns the `ElementId` of the new element. Name an element by that, never by its index.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterSharedDocument -->
+```kotlin
+// Ann adds a venue at the end of the list, and keeps its id to find it again.
+fun addVenue(name: String): ElementId {
+    lateinit var added: ElementId
+    ann.mutate { doc ->
+        doc.edit(ann.replica) {
+            added = insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value(name)))
+        }
+    }
+    return added
+}
+```
+
+**Expect `ElementGoneException` around a `set` or `insert`:** somebody can remove the element just before the tap. It passes out of `mutate`, and nothing is changed or sent. Catch this type,
+not its parent `IllegalStateException`, which a closed `Quilter` throws.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterSharedDocument -->
+```kotlin
+// Bob taps a new price. Says whether the café was still there. Nothing is changed or sent if not.
+fun tapPrice(price: Int): Boolean =
+    try {
+        bob.mutate { doc -> doc.edit(bob.replica) { set(cafe / "price", JsonContent.Value(price)) } }
+        true
+    } catch (gone: ElementGoneException) {
+        false // tell Bob that somebody removed the café
+    }
+```
+
+**Traps:**
+
+- Two edits made from one and the same document delete each other's writes, without an error. Take the document that `mutate` hands you, and do not call `mutate` inside an `edit`, which throws: give a helper the `JsonEditor`.
+- A value that two people wrote at once has more than one of `JsonContent.Value.candidates`. They come in the same order everywhere, so showing the first is safe.
+- An element that one person removes while another changes it comes back with only the changed fields. Write the whole element if your app wants all or nothing.
+- Write under `quilter.replica`, which is new at each start. The connection's id is not, for a persona, and an id used again can lose writes everywhere. To keep one id, store each write before you send it: `sampleQuilterStoreThenSend`.
+- One `edit` is one message. Larger than `Seam.maxPayloadBytes`, it does not arrive, and it holds up what you write after it. `Quilter` logs a warning.
+- Two phones that each write a default list get every element twice. Let the one that opens the room write it.
+- Keep many small documents as one, with a top-level key for each. `ORMap` does not take a `JsonCrdt`.
+
+The guide is `Writerside/topics/crdt-jsoncrdt.md`, with a page each on sharing (`crdt-jsoncrdt-sharing.md`) and on storing (`crdt-jsoncrdt-storing.md`).
 
 ## Scaling to many peers
 
