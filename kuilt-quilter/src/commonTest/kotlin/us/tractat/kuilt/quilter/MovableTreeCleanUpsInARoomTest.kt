@@ -74,25 +74,41 @@ class MovableTreeCleanUpsInARoomTest {
     /** Whole [Quilter]s. Each hears the others late, and each differently late, so each cleans up at its own cut. */
     @Test
     fun `no node moves in a room whose members all clean up`() = runTest {
-        var together = 0
-        repeat(ROOMS) { seed ->
-            val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
-            if (room(scope, Random(seed), "seed $seed")) together++
-            scope.cancel()
-        }
+        val rooms = rooms { scope, seed -> room(scope, Random(seed), "seed $seed") }
+        val together = rooms.count { cleanUps -> cleanUps.count { it > 0 } > 1 }
         assertTrue(together > ROOMS / 2, "only $together rooms where more than one member cleaned up")
     }
 
-    /** Returns whether more than one member cleaned up. */
-    private suspend fun TestScope.room(scope: CoroutineScope, random: Random, name: String): Boolean {
+    /**
+     * The links carry little, so each clean-up goes in parts (#3144). The members begin one after the other, when some of
+     * the parts of the others are there and some are not.
+     */
+    @Test
+    fun `no node moves in a room where a clean-up goes in parts`() = runTest {
+        val rooms = rooms { scope, seed -> room(scope, Random(seed), "seed $seed", limit = 500, cleanUpLate = true) }
+        val inParts = rooms.count { it.max() > 2 }
+        assertTrue(inParts > ROOMS / 2, "only $inParts rooms where a clean-up went in parts")
+    }
+
+    /** Each room has a scope of its own, which ends with it. */
+    private suspend fun TestScope.rooms(room: suspend (CoroutineScope, Int) -> List<Int>): List<List<Int>> = List(ROOMS) { seed ->
+        val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+        room(scope, seed).also { scope.cancel() }
+    }
+
+    /** Returns how many clean-ups each member sent, or parts of one. */
+    private suspend fun TestScope.room(scope: CoroutineScope, random: Random, name: String, limit: Int? = null, cleanUpLate: Boolean = false): List<Int> {
         val loom = InMemoryLoom()
         val cleanUps = IntArray(MEMBERS)
         val members = List(MEMBERS) { n ->
             val seam = if (n == 0) loom.host(Pattern("room")) else loom.join(InMemoryTag("m$n"))
-            quilter(LateLink(seam, Random(random.nextInt())), n, Random(random.nextInt()), scope).also { q ->
-                MovableTreeGcCoordinator(q.state, q.cutFrontier, q.deliveredLocal, { cleanUps[n]++; q.apply(it) }, scope)
-            }
+            quilter(LateLink(LimitedSeam(seam, limit), Random(random.nextInt())), n, Random(random.nextInt()), scope)
         }
+        fun cleanUp(n: Int) {
+            val q = members[n]
+            MovableTreeGcCoordinator(q.state, q.cutFrontier, q.deliveredLocal, { q.apply(it); cleanUps[n]++ }, scope)
+        }
+        if (!cleanUpLate) members.indices.forEach(::cleanUp)
         var never = MovableTree.empty<String>() // hears every write and no clean-up
         val nodes = mutableListOf<String>()
         repeat(NODES) { n ->
@@ -104,12 +120,18 @@ class MovableTreeCleanUpsInARoomTest {
             member.mutate { tree -> tree.move(member.replica, node = nodes.random(random), newParent = (nodes + ROOT_ID).random(random)).second.also { never = never.piece(it.delta) } }
             testScheduler.advanceTimeBy(random.nextInt(400).milliseconds)
         }
+        if (cleanUpLate) {
+            for (n in members.indices) {
+                testScheduler.advanceTimeBy(random.nextInt(1_000).milliseconds)
+                cleanUp(n)
+            }
+        }
         testScheduler.advanceTimeBy(2.minutes)
 
         val expected = nodes.associateWith(never::parentOf)
         for (member in members) assertEquals(expected, nodes.associateWith(member.state.value::parentOf), "$name, ${member.replica}")
         assertEquals(1, members.map { it.state.value }.toSet().size, "$name: one state")
-        return cleanUps.count { it > 0 } > 1
+        return cleanUps.toList()
     }
 
     /**

@@ -179,6 +179,15 @@ final class us.tractat.kuilt.quilter/QuilterConfig { // us.tractat.kuilt.quilter
     final fun toString(): kotlin/String // us.tractat.kuilt.quilter/QuilterConfig.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.quilter/WriteTooLarge : kotlin/IllegalArgumentException { // us.tractat.kuilt.quilter/WriteTooLarge|null[0]
+    constructor <init>(kotlin/Int, kotlin/Int) // us.tractat.kuilt.quilter/WriteTooLarge.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
+
+    final val frameBytes // us.tractat.kuilt.quilter/WriteTooLarge.frameBytes|{}frameBytes[0]
+        final fun <get-frameBytes>(): kotlin/Int // us.tractat.kuilt.quilter/WriteTooLarge.frameBytes.<get-frameBytes>|<get-frameBytes>(){}[0]
+    final val limitBytes // us.tractat.kuilt.quilter/WriteTooLarge.limitBytes|{}limitBytes[0]
+        final fun <get-limitBytes>(): kotlin/Int // us.tractat.kuilt.quilter/WriteTooLarge.limitBytes.<get-limitBytes>|<get-limitBytes>(){}[0]
+}
+
 sealed class us.tractat.kuilt.quilter/BoundedCounterCoordMessage { // us.tractat.kuilt.quilter/BoundedCounterCoordMessage|null[0]
     final class TransferRequest : us.tractat.kuilt.quilter/BoundedCounterCoordMessage { // us.tractat.kuilt.quilter/BoundedCounterCoordMessage.TransferRequest|null[0]
         constructor <init>(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long) // us.tractat.kuilt.quilter/BoundedCounterCoordMessage.TransferRequest.<init>|<init>(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long){}[0]

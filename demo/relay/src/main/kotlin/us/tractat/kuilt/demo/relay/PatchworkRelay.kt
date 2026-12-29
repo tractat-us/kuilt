@@ -17,6 +17,7 @@ import us.tractat.kuilt.gossip.hostedOverlay
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.WriteTooLarge
 import us.tractat.kuilt.websocket.KtorConnectionSource
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
@@ -128,7 +129,12 @@ class PatchworkRelay private constructor(
                 quilter.state.collect { merged ->
                     if (merged == echoed) return@collect
                     echoed = merged
-                    quilter.mutate { Patch(merged) }
+                    try {
+                        quilter.mutate { Patch(merged) }
+                    } catch (tooLarge: WriteTooLarge) {
+                        // The board has outgrown a message. Its peers still get each other's strokes, but not the echo.
+                        appLog.warn { "no echo of the whole board: ${tooLarge.message}" }
+                    }
                 }
             }
 

@@ -31,6 +31,16 @@ When a peer joins after others have accumulated state, `Quilter` sends a `FullSt
 
 { src="../../kuilt-quilter/src/commonTest/kotlin/us/tractat/kuilt/quilter/QuilterTest.kt" include-symbol="lateJoinerReceivesFullState" }
 
+## When a write is too large
+
+Each write goes out as one message, and a connection limits how large a message may be. A write over that limit throws `WriteTooLarge`, with the size and the limit in it. Nothing has changed then: your copy is as it was, and the next write goes out as usual. Make the change in smaller writes, or keep a photo or a file somewhere else and share only its name.
+
+The limit can fall when somebody joins over a connection that carries less. A write from just before can then miss a peer, and that peer gets none of your later writes either. The same happens to a newcomer when the whole shared state has grown over the limit. `Quilter` logs a warning for both. So keep the state well under the limit of the smallest connection you expect.
+
+While nobody is connected, `Quilter` keeps the last limit it knew. A write that is too large for it is refused offline too. Before the first peer has joined there is no limit yet.
+
+The last limit also stays when the peers that are left have none to tell, as over a WebSocket. Suppose the guest with the smallest limit leaves. Writes over that limit are still refused, until a connection tells a new one or you make a new `Quilter`.
+
 ## Multiplexing multiple replicators over one Seam
 
 `Seam.incoming` is single-collection per the kuilt contract. If two replicators tried to collect the same `Seam` independently, one would starve. `MuxSeam` (`kuilt-core`) solves this: it wraps the underlying seam, owns the single collection via `shareIn`, and prefixes frames with a 1-byte channel tag:

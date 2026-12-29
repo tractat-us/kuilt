@@ -56,10 +56,10 @@ internal class FakeNwNativeLib(
         const val SERVICE_NAME: String = "fake-host"
 
         /** Connection id the joiner sees for the dialled link. */
-        const val JOINER_CONN: String = "conn-joiner"
+        const val JOINER_CONN: String = "nw-1"
 
         /** Connection id the host sees for the accepted (inbound) link. */
-        const val HOST_CONN: String = "conn-host"
+        const val HOST_CONN: String = "nw-2"
 
         private val RUNTIME: Pointer = Pointer(0x01L)
         private val RENDEZVOUS: Pointer = Pointer(0x02L)
@@ -175,7 +175,7 @@ internal class FakeNwNativeLib(
         // endpoint; the host's accept is inbound (empty endpoint strings).
         connectionOpenedCbs[JOINER]?.invoke(JOINER_CONN, endpointId, SERVICE_NAME)
         connectionOpenedCbs[HOST]?.invoke(HOST_CONN, "", "")
-        return 0
+        return 1 // as in JOINER_CONN
     }
 
     override fun nw_disconnect(handle: Pointer?, connectionId: String): Int {

@@ -51,6 +51,7 @@ import us.tractat.kuilt.liveness.PartitionEvent
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.WriteTooLarge
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.quilter.freshReplicaId
 import us.tractat.kuilt.raft.Committed
@@ -683,6 +684,8 @@ public class WarpNode(
      * Idempotent at the ORMap level: a concurrent enqueue of the same [taskId] on
      * another peer survives merge (add-wins on the key; LWW picks one descriptor if
      * two concurrent enqueues race on the same ID).
+     *
+     * @throws WriteTooLarge if the task with its arguments is more than the connection carries. It is not queued then.
      */
     public fun enqueue(taskId: TaskId, descriptor: TaskDescriptor) {
         lock.withLock {
@@ -1253,9 +1256,18 @@ public class WarpNode(
         // delta ships only this peer's own singleton — every other claimant reached the receiver
         // through that peer's own announcement, so nothing is uniquely carried by the sender's
         // merged set. See the #2086 note on [removeFromQueue] for the one race where that differs.
-        lock.withLock {
-            lock.mutate(intentQuilter) { intents -> intents.put(writer, taskId, GSet.of(selfId)) }
+        val announced = lock.withLock {
+            try {
+                lock.mutate(intentQuilter) { intents -> intents.put(writer, taskId, GSet.of(selfId)) }
+                true
+            } catch (tooLarge: WriteTooLarge) {
+                // Whoever queued it has a connection that carries more. This runs in the collector of the queue, which has to go on.
+                logger.warn { "WarpNode($selfId): not claiming $taskId, since nobody could be told: ${tooLarge.message}" }
+                inFlight.remove(taskId)
+                false
+            }
         }
+        if (!announced) return
 
         val mustSettle = lock.withLock {
             val sinceChange = clock() - lastRingChangeAt
@@ -1726,14 +1738,30 @@ public class WarpNode(
             if (resultsQuilter.current[taskId] != null) {
                 _duplicates = _duplicates.piece(_duplicates.inc(replica).delta)
             }
-            val ts = ++timestampCounter
-            lock.mutate(resultsQuilter) { board ->
-                board.put(
-                    replica = writer,
-                    key = taskId,
-                    value = LWWRegister.empty<OpResult>().set(writer, ts, opResult),
-                )
+            try {
+                writeResult(taskId, opResult)
+            } catch (tooLarge: WriteTooLarge) {
+                // The task ran, and would only run again to the same end. So it is over, and everybody can read why.
+                logger.warn { "WarpNode($selfId): the result of $taskId reaches nobody: ${tooLarge.message}" }
+                try {
+                    writeResult(taskId, OpResult.failure(RESULT_TOO_LARGE))
+                } catch (stillTooLarge: WriteTooLarge) {
+                    // The id alone is too long. The caller takes the task out of the queue all the same.
+                    logger.warn { "WarpNode($selfId): nor can anybody be told that $taskId is over: ${stillTooLarge.message}" }
+                }
             }
+        }
+    }
+
+    /** Under [lock]. */
+    private fun writeResult(taskId: TaskId, opResult: OpResult) {
+        val ts = ++timestampCounter
+        lock.mutate(resultsQuilter) { board ->
+            board.put(
+                replica = writer,
+                key = taskId,
+                value = LWWRegister.empty<OpResult>().set(writer, ts, opResult),
+            )
         }
     }
 
@@ -1781,6 +1809,9 @@ public class WarpNode(
 
         /** Mux-channel for the [CoordinationKind.Coordinated] task queue. */
         const val CHANNEL_COORD_QUEUE: Byte = 0x05
+
+        /** Short, since it has to fit where a result did not. */
+        const val RESULT_TOO_LARGE = "the result is too large to share"
 
         /** Mux-channel reserved for the node-owned [BobbinExchange] (lazy fetch-and-run). */
         const val CHANNEL_BOBBIN: Byte = 0x06

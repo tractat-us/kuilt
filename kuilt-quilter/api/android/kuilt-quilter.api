@@ -395,3 +395,9 @@ public final class us/tractat/kuilt/quilter/WindowPolicy$Companion {
 	public final fun never ()Lus/tractat/kuilt/quilter/WindowPolicy;
 }
 
+public final class us/tractat/kuilt/quilter/WriteTooLarge : java/lang/IllegalArgumentException {
+	public fun <init> (II)V
+	public final fun getFrameBytes ()I
+	public final fun getLimitBytes ()I
+}
+
