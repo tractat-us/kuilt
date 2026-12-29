@@ -22,6 +22,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * A node that restores a snapshot starts with the snapshot's index as its commit index. [gameSpectate] took a commit
  * index above zero for the host's answer, so Wendy was let in by her own store.
+ *
+ * She can still have her place while the gallery is marked closed, since the mark is for everybody. So the mark counts
+ * only once no leader has spoken to her for an election timeout.
  */
 class SpectatorReturnsWithSnapshotTest {
 
@@ -71,6 +74,20 @@ class SpectatorReturnsWithSnapshotTest {
         assertLetIn(table, wendy.comesBack(InMemoryRaftStorage()))
     }
 
+    /** The host still speaks to him, as to every voter. That is no place in the gallery. */
+    @Test
+    fun `a player who comes back to watch is turned away from a closed gallery while he is seated`() = returning { table, _ ->
+        assertEquals("SpectatorsClosedException", table.watcher("zed").outcome(), "rig: the gallery is marked closed")
+        table.ada.dies()
+
+        val ada = table.watcher(ADA)
+
+        assertAll(
+            { assertTrue(ADA in table.host.voters(), "rig: he is still seated") },
+            { assertEquals("SpectatorsClosedException", ada.outcome()) },
+        )
+    }
+
     private fun assertLetIn(table: Table, back: Life) {
         assertEquals(IN_GAME, back.outcome(), "she is let in")
         assertAll(
@@ -97,10 +114,11 @@ class SpectatorReturnsWithSnapshotTest {
     private class Table(test: TestScope) {
         val peers = PeerTable(test)
         lateinit var host: Life
+        lateinit var ada: Life
 
         suspend fun fill() {
             host = peers.start(HOST, peers.host(peerCount = 2, spectators = 1))
-            val ada = peers.start("ada", peers.join())
+            ada = peers.start(ADA, peers.join())
             peers.advance(1.seconds)
             assertEquals(listOf(IN_GAME, IN_GAME), listOf(host.outcome(), ada.outcome()), "rig: the game runs")
         }
@@ -116,6 +134,7 @@ class SpectatorReturnsWithSnapshotTest {
 
     private companion object {
         const val HOST = "host"
+        const val ADA = "ada"
         const val WENDY = "wendy"
         val LONGER_THAN_THE_CALL_WAITS = 11.seconds
     }
