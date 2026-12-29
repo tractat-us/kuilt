@@ -467,6 +467,9 @@ public interface Room {
      * The goodbye is given one heartbeat interval, and never more than 5 seconds, so a peer that has stopped
      * reading does not hold a leave up for longer. That works by cancelling the send, so a transport whose
      * send ignores cancellation can still take longer. The transport's own close has no bound at all.
+     *
+     * **One member whose app has stopped can cost a leaver all of that time.** Some transports cannot tell what they still hold, and there the
+     * leave waits until each linked member's kuilt has read what this one sent it, the host's or not.
      */
     public suspend fun leave(reason: LeaveReason = LeaveReason.Normal)
 
@@ -481,7 +484,7 @@ public interface Room {
      * own queues, because the fabric under them cannot tell: a room on `RoomHubSeam` or `NwSeam` among
      * them. Deleting a working `delay` there just loses the frame sooner, so keep it or an
      * acknowledgement until your fabric answers. What confirms a drain, a list that only grows: a `LinkSeam`
-     * or a mesh over WebSockets, TCP or WebRTC, and `InMemoryLoom`.
+     * or a mesh over WebSockets, TCP or WebRTC, and `InMemoryLoom`. A `LinkSeam` over WebRTC does so only if the far end's kuilt reports what it has read.
      *
      * @sample us.tractat.kuilt.session.flushThenLeaveSample
      *
