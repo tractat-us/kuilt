@@ -187,10 +187,20 @@ the app. A frozen app is still noticed, because the last piece of each frame is 
 The reading loop joins no piece of the next frame while a whole frame waits for the inbox. So there is
 never a second frame being rebuilt. A far end that sends pieces past `maxFrameBytes` with no end is cut.
 
-**What has been read and is not with the app yet** is limited too, in frames and in bytes (#4897). With the defaults that is 256 frames or 4 MiB, whichever comes
-first. A mesh keeps that much in the app's inbox, which all its links share, and as much again in [each peer's
-hold](nw-send.md#what-had-arrived-on-an-older-link-comes-first). A link of two has the inbox only. One larger frame goes in when nothing else is there. Until #4897
+**The app's inbox and each peer's [hold](nw-send.md#what-had-arrived-on-an-older-link-comes-first)** have a limit in bytes too, since #4897. With the defaults each takes
+256 frames or 4 MiB, whichever comes first. All links of a mesh share one inbox. A link of two has the inbox only. One larger frame goes in when nothing else is there. Until #4897
 only the frames were counted, so an app that read nothing could have 4 GiB there.
+
+**The most that can be there for an app that reads nothing** comes with frames of 16 MiB: one in the inbox, one in each hold, and one on each link with its window.
+These numbers are calculated, not measured:
+
+| | One link for each peer | Two links for each peer, and the holds in use |
+|---|---|---|
+| 1 peer | 32 MiB | 65 MiB |
+| 20 peers | 341 MiB | 986 MiB |
+
+**Links that have ended come on top.** A frame that waits as its link ends goes on waiting, and nothing limits how many such links there are. So a peer that comes back
+again and again to an app that reads nothing leaves one frame there for each visit ([#4914](https://github.com/tractat-us/kuilt/issues/4914)).
 
 **The bytes follow from the frames:** 16 KiB for each frame that the app's `DeliveryPolicy` allows, and at least 4 MiB. So an app that asks for more frames has
 room for more bytes, and there is one setting and not two.
@@ -218,7 +228,7 @@ twice as fast as when only one of them sends: about 13 KB a second each way, and
 
 | What is slow | Kept down to | Why |
 |---|---|---|
-| the far app | one frame in each 10 s, from whichever peer | each frame that enters the inbox is reported, and while a frame waits, its sender hears that the app goes on |
+| the far app | one frame in each 9.8 s, from whichever peer | each frame that enters the inbox is reported, and while a frame waits, its sender hears that the app goes on. Each of the two can be up to 0.1 s late |
 | the network, while one end sends | 64 KiB in each 10 s, about 6.5 KB a second | one piece must cross and be reported inside a bound |
 | the network, while both ends send | 128 KiB in each 10 s, half of it each way: about 13 KB a second | the report can wait behind one piece of the far end's own, so one piece must cross each way inside a bound |
 
@@ -252,9 +262,9 @@ frames, that keeps less than it says. With frames just under 64 KiB, almost 128 
 two restarts, so data that keeps arriving had to come at up to 13 KB a second. Buying time by the byte makes that 6.5 KB a second for
 frames of any size. The model's pieces are all one size, so it shows the shape and not this number.
 
-**"One frame in 10 s" is for the whole seam.** Suppose five peers flood one phone whose inbox is full. Each frame the app takes frees one place, and the
+**One frame in 9.8 s is for the whole seam.** Suppose five peers flood one phone whose inbox is full. Each frame the app takes frees one place, and the
 links take turns for it. So each link sees a higher count for every fifth frame only. In between, each of the five hears that the app goes on. A test
-has twenty that flood an app which takes one frame in 8 s, and all twenty are kept.
+has twenty that flood an app which takes one frame in 8 s, and all twenty are kept. At one frame in 9.9 s peers are let go.
 
 **A frame may be 16 MiB, on WebRTC too.** An app whose inbox is full still has to free a place in 10 s, so an app that
 needs longer than that for one large frame is let go. Chunks of 64 KiB avoid it.
@@ -266,7 +276,7 @@ takes none: [`nw-send.md`](nw-send.md#what-had-arrived-on-an-older-link-comes-fi
 
 | The far app | What happens |
 |---|---|
-| reads slowly but steadily | Reports keep coming. It is kept, at any pace down to one frame in 10 s. |
+| reads slowly but steadily | Reports keep coming. It is kept, at any pace down to one frame in 9.8 s. |
 | pauses, with room in its inbox | Frames go into the inbox and are reported. Nothing happens. |
 | pauses for good, and the inbox fills (256 frames or 4 MiB by default) | The next frame is not reported. 10 s later the peer is let go. It takes 13.3 s at most if frames were waiting as the app stopped. |
 | is frozen with its whole process | The same, from the first piece it does not take. |
@@ -280,7 +290,7 @@ frames, and her app takes one every second. Bob's frame has come, and waits behi
 so for 20 s Ann has no higher count to name, and Bob would let a healthy Ann go. So Ann may repeat her last report while a frame of his waits:
 
 - **only if her app has taken something since the last one.** An app that has stopped gives no sign, and Bob finds out;
-- **at most once in a third of the `stallBound`.** On a slow network more of them would hold up Ann's own data, and Bob's reports for it. The
+- **at most once in a third of the `stallBound`,** and of 10 s if that is less. Ann does not know Bob's bound, and with a longer one of her own she would repeat too late. On a slow network more of them would hold up Ann's own data, and Bob's reports for it. The
   model shows that this can cost a link (`piecesRepeatOften behindSlow`).
 
 For Bob the same count starts the clock again while he has something unreported, and else it changes nothing.
@@ -296,7 +306,7 @@ For Bob the same count starts the clock again while he has something unreported,
 A lower count changes nothing, as before.
 
 **A build may rely on this from 0.8 on.** Every kuilt from 0.8 takes the same count as a sign, and no release before it sends reports at all. The rule changes
-no byte, so `ProtocolVersion` stays. A mesh and a session of two both send it (#4897). `:kuilt-nw` does not yet.
+no byte, so `ProtocolVersion` stays. A mesh sends it, and so does a link that `identified` or `greeted` wove (#4897). `:kuilt-nw` does not yet.
 
 **The reader never writes.** The loop that reads a link notes that a report is owed. The link's one
 writer sends it, ahead of any data that is waiting, and between two pieces of a frame. If the reader

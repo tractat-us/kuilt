@@ -10,10 +10,14 @@ public enum class Overflow { SUSPEND, DROP_OLDEST, DROP_LATEST, FAIL }
  * [overflow] strategy. There is deliberately no UNLIMITED option — unbounded delivery is the
  * defect this type exists to make unrepresentable (#701).
  *
- * **A mesh and a session of two also count bytes** ([us.tractat.kuilt.core.fabric.fabricMesh], [us.tractat.kuilt.core.fabric.identified]): 16 KiB for each frame of [capacity], and never less than 4 MiB.
- * So 256 frames of 16 KiB may wait there, or four of 1 MiB. One larger frame goes in when nothing else waits. [overflow] is for this limit too:
- * with large frames, `SUSPEND` makes the sender wait sooner, both `DROP`s drop sooner, and `FAIL` throws sooner. Ask for more frames
- * if your app needs more bytes.
+ * **Some seams count bytes as well:** a mesh ([us.tractat.kuilt.core.fabric.fabricMesh]) and a session over one link
+ * ([us.tractat.kuilt.core.fabric.identified], [us.tractat.kuilt.core.fabric.greeted]), so TCP, WebSocket and WebRTC. There the limit is 16 KiB for each frame
+ * of [capacity], and never less than 4 MiB: 256 frames of 16 KiB, or four of 1 MiB. Ask for more frames if your app needs more bytes. One frame
+ * that is larger than the whole limit goes in when nothing else waits.
+ *
+ * [overflow] is for both limits. `SUSPEND` makes the sender wait, and `FAIL` throws. **With a `DROP`, one large frame can cost many small ones, or be lost itself.**
+ * `DROP_OLDEST` drops from the front until the new frame fits, so a frame over the whole limit empties the buffer. `DROP_LATEST` drops the
+ * new frame if it does not fit, so one over the whole limit is lost whenever anything at all is unread.
  *
  * @param capacity frames buffered per receiver, from 1 up to `Int.MAX_VALUE - 1`. `Int.MAX_VALUE`
  *   is refused because it is `Channel.UNLIMITED`: a channel built with it has no bound and ignores

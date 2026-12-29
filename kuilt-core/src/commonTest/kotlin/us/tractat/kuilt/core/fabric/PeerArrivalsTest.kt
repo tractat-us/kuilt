@@ -114,7 +114,7 @@ class PeerArrivalsTest {
         val rig = rig(capacity = 256, maxBytes = 10)
         rig.appTakesOneEvery(Duration.ZERO)
         val held = List(3) { round -> rig.fillsBehindAnOlderLink(round, bytesEach = 3).also { rig.arrivals.leave("old$round") } }
-        assertEquals(listOf(3, 3, 3), held)
+        assertAll({ assertEquals(listOf(3, 3, 3), held) }, { assertEquals(listOf(3, 3, 3), rig.full, "it is told each time that the hold is full") })
     }
 
     /** The app's own policy refuses the first, and the rest goes with it. */

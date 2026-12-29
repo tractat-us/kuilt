@@ -75,7 +75,7 @@ import kotlin.random.Random
  *   stable identity across reconnects.
  * @param random Source of the per-connection mesh nonce. Production defaults to [Random.Default];
  *   tests pass a seeded [Random] so the dedup tiebreak is deterministic.
- * @param policy Delivery policy for the spoke seam's inbound spool. Defaults to
+ * @param policy How much may wait for the app on the spoke seam, in frames and in bytes. Defaults to
  *   [DeliveryPolicy.Reliable].
  * @param weft Supplies a [WebSocketDialContext] fresh on every dial: its query params join the
  *   `?peer=` one, which a `peer` key in them never overrides, and its headers go on the upgrade.

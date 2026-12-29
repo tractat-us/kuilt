@@ -617,7 +617,7 @@ private class MeshSeam(
         var frames: Int = 0
     }
 
-    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), AppProgress(scope, settings.stallBound / SIGNS_PER_STALL_BOUND), MeshWire.TYPE_BYTES)
+    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), AppProgress(scope, signEvery(settings.stallBound)), MeshWire.TYPE_BYTES)
 
     /** For each peer, its links that still have something for the app or may get it, in order. Guarded by [lock]. */
     private val arrivals = mutableMapOf<PeerId, PeerArrivals<Link>>()

@@ -141,7 +141,7 @@ internal class LinkSeam(
 
     override fun arrivedFrom(peer: PeerId): Long? = if (peer == remoteId && peer in _peers.value) link.arrived else null
 
-    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), AppProgress(scope, link.stallBound / SIGNS_PER_STALL_BOUND))
+    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), AppProgress(scope, signEvery(link.stallBound)))
     override val incoming: Flow<Swatch> = inbox.incoming
 
     /** Guards [outbox]. */

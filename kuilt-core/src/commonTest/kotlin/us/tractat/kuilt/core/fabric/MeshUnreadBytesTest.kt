@@ -173,6 +173,18 @@ class MeshUnreadBytesTest {
     @Test
     fun wordsBehindAPhotoWithAnAppThatTakesOneEveryTwoSeconds(): TestResult = test { photoBetweenWords(others = 10) { appTakes(2.seconds) } }
 
+    /** This end waits 2 minutes for a peer that has stopped, and the far end 10 s. The photos wait for 20 s. */
+    @Test
+    fun anEndWithMorePatienceThanItsPeersKeepsThem(): TestResult = test {
+        val table = Table(this, testMesh("hub", limits = MeshLimits(stallBound = 2.minutes)))
+        table.says("small", every = Duration.ZERO, words = 100)
+        delay(1.seconds)
+        table.appTakes(200.milliseconds)
+        val photos = table.floods("photos", 5 * MIB, frames = 2)
+        delay(1.minutes)
+        assertAll({ assertTrue(photos.hears(), "${photos.events}") }, { assertEquals(listOf(0, 1), table.got["photos"]) })
+    }
+
     /** It takes ten frames at once, and then works for 8 s. */
     @Test
     fun wordsBehindAPhotoWithAnAppThatTakesTenEveryEightSeconds(): TestResult = test { photoBetweenWords(others = 3) { appTakes(8.seconds, atOnce = 10) } }

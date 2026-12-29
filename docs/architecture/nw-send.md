@@ -413,7 +413,7 @@ is sent is good too.** Two followers of one Raft leader have such a link. When o
 on. `MeshAfterOutagesTest` has voters and a client of a host, and `VoterMeshOutagesTest` runs a real voter mesh with Raft.
 
 With less than 10 s of good network between, outages still add up. So do the two slow cases of
-[`link-stall.md`](link-stall.md) that are not kept: a network under about 6.5 KB a second, or 13 while both ends send, and an app that takes less than one frame in 10 s.
+[`link-stall.md`](link-stall.md) that are not kept: a network under about 6.5 KB a second, or 13 while both ends send, and an app that takes less than one frame in 9.8 s.
 
 **How well that tells an app that hangs.** A report says what the far end's mesh has taken in, not what its app has read, and that mesh
 takes in 256 frames or 4 MiB before it waits for the app. Under virtual time (`MeshHungAppTest`):
@@ -476,7 +476,7 @@ link's own room and does not count. The far end then sees no progress, and cuts 
 it does when full decide whether a healthy link lives.
 
 - **It empties one frame at a time.** What arrives meanwhile goes behind. No lock of the whole seam is held while a frame waits for the app.
-- **Full, it takes nothing, and the far end hears that the app goes on:** every third of this seam's own `stallBound` at most, about 3 s. It says so by
+- **Full, it takes nothing, and the far end hears that the app goes on:** every third of this seam's own `stallBound` at most, and of 10 s if that is less: about 3 s. It says so by
   [the same report once more](link-stall.md#4546-the-far-end-says-what-it-has-taken), and the far end keeps the link.
 - **But not when the app has stopped.** The far end hears it only if the app has taken a frame since the last time, or none was waiting for it. So an app
   that has stopped is found out 10 s after the last report, as on any link.

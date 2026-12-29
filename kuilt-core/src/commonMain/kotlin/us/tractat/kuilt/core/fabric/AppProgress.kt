@@ -12,7 +12,13 @@ import kotlinx.coroutines.launch
 import kotlin.time.Duration
 
 /** How often within one stall bound a far end whose frame waits hears that the app goes on, at most. */
-internal const val SIGNS_PER_STALL_BOUND = 3
+private const val SIGNS_PER_STALL_BOUND = 3
+
+/**
+ * How long this end leaves between two signs. The far end lets go by its own bound, which this end does not know. So a [stallBound] over the default
+ * counts as the default: an app that asks for more patience must not lose peers by it.
+ */
+internal fun signEvery(stallBound: Duration): Duration = minOf(stallBound, DEFAULT_MESH_STALL_BOUND) / SIGNS_PER_STALL_BOUND
 
 /**
  * Whether the app goes on taking frames, and who has to hear of it (#4903).
