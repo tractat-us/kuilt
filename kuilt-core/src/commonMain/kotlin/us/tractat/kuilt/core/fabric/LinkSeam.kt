@@ -454,8 +454,8 @@ internal class LinkSeam(
     }
 }
 
-/** The parts in which [LinkSeam] counts how long the app has taken nothing. */
-private const val APP_SLICES = 10
+/** The parts in which a seam whose far end has left counts how long the app has taken nothing. */
+internal const val APP_SLICES = 10
 
 /** Why a seam ends with its link. A send that merely failed, with no loss or a refused piece, is a far end that went. */
 private fun LinkLoss?.asCloseReason(): CloseReason = when (this) {

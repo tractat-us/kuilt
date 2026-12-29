@@ -129,6 +129,10 @@ is excused as `lastLink`, and may still arrive.
 
 - **Which clock cut a link.** Time is abstract, so 2 s, 10 s and 30 s are steps that may happen whenever their condition
   holds. That a slow link is not cut in the middle of a frame needs a test on virtual time.
+- **The 2 s for a link that is probably dead** (`nw-send.md`, *When a replaced link is cut*). It needs no variant of its own. In `CutLate`, `a` may
+  cut a replaced link at any moment while something on it is unreported, and nothing there asks how long that has been or what the drop count
+  says. So every cut that the rule makes is one that these rows have already tried. `MeshReplacedLinkTest` has the 2 s, and what a cut
+  can lose when the count rose because of somebody else.
 - **How much a cut loses.** `window` excuses any frame not yet read. That it is 256 KiB at most is `PACED`'s to keep.
 - **`sendTo` beside `broadcast`:** the wait for the transport, the cancelled frame that leaves the queue, and the turns of
   senders that wait for room. Nor `flush`, `close` and the 4 MiB.

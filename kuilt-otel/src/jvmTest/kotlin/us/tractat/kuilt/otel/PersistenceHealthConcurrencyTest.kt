@@ -54,7 +54,7 @@ class PersistenceHealthConcurrencyTest {
                     { assertEquals(turns, outcomes.count { it.second == MetricExportResult.Success }) },
                     { assertEquals(turns, outcomes.count { it.third is MetricExportResult.Partial }) },
                     { assertEquals(turns, refusals.get(), "the refusal rig fired on every double sum") },
-                    { assertEquals(turns * 4, writes.get(), "clock, span and both sum writes ran") },
+                    { assertEquals(turns * 4 + 1, writes.get(), "clock, span and both sum writes ran, and one for the spans' author") },
                     { assertEquals(turns.toLong(), health.spans.acknowledged) },
                     { assertEquals(turns.toLong(), health.metrics.acknowledged) },
                     { assertEquals(turns.toLong(), health.metrics.failed) },

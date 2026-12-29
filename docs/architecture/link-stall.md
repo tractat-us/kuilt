@@ -368,13 +368,12 @@ so today too, with the hello. Read in `MeshSeam`, and not run:
 
 - *Order.* Say Ann takes the new link first. She sends new frames on it, and on the old link what she had
   begun and then her goodbye. Bob has not taken the new link yet, so its frames wait in the link's room,
-  uncounted. When Bob reads Ann's `Open` he takes the link, arms the hold on the old one
-  (`armOrderingHold`), and only then starts to read the new one. So the new link's frames go into the
+  uncounted. When Bob reads Ann's `Open` he takes the link, gives it its place behind the old one
+  (`PeerArrivals`), and only then starts to read it. So the new link's frames go into the
   hold, behind the old link's last frames. The other way round is the same. Data may sit right behind
   the far `Open`: it is in the room until the reader starts, and the reader starts after the hold.
 - *A goodbye that comes before our own choice.* Bob may read Ann's goodbye on the old link before he has
-  taken the new one. Today he ignores it, and his drain later ends when Ann closes the link. That stays
-  right. It would be cleaner to remember it, so that the drain ends as "goodbye" and not as "link lost".
+  taken the new one. He remembers it, so his drain ends as "goodbye" once he has taken the new link.
 - *Who owns the link.* `addLink` keeps "no caller suspension after adoption". The wait for the far `Open`
   is before adoption, so a caller that is cancelled there, or an accept pump that times out, closes the
   link.
@@ -448,9 +447,8 @@ link closes. Pacing changes two things about that.
   data from this end", and after it an end still reads, counts and reports until the link closes.
 - **A link closes when both goodbyes are through, not on the first one read.** Built. With a window our
   last frames may still be waiting for the transport, with our goodbye behind them, so a close on the far goodbye would
-  lose whole frames (`piecesCloseOnBye goodbye`). So on reading it, `MeshSeam` first waits until our own goodbye
-  has gone to the transport. `drainBound` limits that wait. What is left to lose is what it was before. `:kuilt-nw` closes this way
-  already.
+  lose whole frames (`piecesCloseOnBye goodbye`). Since #4572 `MeshSeam` waits until those frames are reported as well.
+  [`nw-send.md`](nw-send.md) has the limits. `:kuilt-nw` waits until our own goodbye has gone to the transport.
 
 An earlier draft of this page said that a mesh link has no goodbye. It has: `MeshFrameType.Goodbye`.
 

@@ -88,7 +88,7 @@ class WarpSpanExporterLateCommitTest {
     private suspend fun failThenLandLate(failing: List<Int>): Outcome {
         val backing = InMemoryDurableStore()
         val store = LateCommitStore(backing, spansKey)
-        val writer = WarpSpanExporter(replica, store).apply { recover() }
+        val writer = spanExporterWritingAs(replica, store).apply { recover() }
         repeat(5) { assertEquals(ExportResult.Success, writer.export(span(it)), "the rig: export $it") }
         store.refusing = failing.size
         val failed = failing.map { writer.export(span(it)) }
@@ -96,7 +96,7 @@ class WarpSpanExporterLateCommitTest {
         val gossiped = writer.snapshot()
         store.commitFirstHeld()
 
-        val restarted = WarpSpanExporter(replica, backing).apply { recover() }
+        val restarted = spanExporterWritingAs(replica, backing).apply { recover() }
         val heldAfterRestart = ids(restarted.snapshot())
         val merged = restarted.merge(gossiped)
         return Outcome(failed, landed, store.held.size, ids(gossiped), heldAfterRestart, merged, ids(restarted.snapshot()))
@@ -165,7 +165,7 @@ class WarpSpanExporterLateCommitTest {
     @Test
     fun aFailedExportOfAHeldValueLeavesTheHeldCopyInPlace() = runTest {
         val store = LateCommitStore(InMemoryDurableStore(), spansKey)
-        val writer = WarpSpanExporter(replica, store).apply { recover() }
+        val writer = spanExporterWritingAs(replica, store).apply { recover() }
         val first = writer.export(span(1))
         store.refusing = 1
         val again = writer.export(span(1))
@@ -189,7 +189,7 @@ class WarpSpanExporterLateCommitTest {
     @Test
     fun whatFailedTurnsKeepStaysTheSameSizeHoweverManyFail() = runTest {
         val store = LateCommitStore(InMemoryDurableStore(), spansKey)
-        val writer = WarpSpanExporter(replica, store).apply { recover() }
+        val writer = spanExporterWritingAs(replica, store).apply { recover() }
         repeat(5) { assertEquals(ExportResult.Success, writer.export(span(it)), "the rig: export $it") }
         store.refusing = LONG_OUTAGE
         val early = (0 until SHORT_OUTAGE).map { writer.export(span(1_000 + it)) }
@@ -217,14 +217,14 @@ class WarpSpanExporterLateCommitTest {
     fun aClearAfterAFailedTurnStaysClearedWhenTheNextExportLands() = runTest {
         val backing = InMemoryDurableStore()
         val store = LateCommitStore(backing, spansKey)
-        val writer = WarpSpanExporter(replica, store).apply { recover() }
+        val writer = spanExporterWritingAs(replica, store).apply { recover() }
         repeat(5) { assertEquals(ExportResult.Success, writer.export(span(it)), "the rig: export $it") }
         store.refusing = 1
         val failed = writer.export(span(100))
         val keptBeforeClear = ids(writer.unpublishedForTest())
         val cleared = writer.clear()
         val next = writer.export(span(200))
-        val durable = ids(WarpSpanExporter(replica, backing).apply { recover() }.snapshot())
+        val durable = ids(spanExporterWritingAs(replica, backing).apply { recover() }.snapshot())
         assertAll(
             { assertTrue(failed is ExportResult.Failure, "the rig: the armed export landed: $failed") },
             { assertEquals((0 until 5).map { span(it).spanId }.toSet(), keptBeforeClear, "the rig: the failed turn kept no spans to bring back") },
@@ -243,7 +243,7 @@ class WarpSpanExporterLateCommitTest {
     @Test
     fun aFailedTurnAtTheCapDropsNoSpanItNeverEvicted() = runTest {
         val store = LateCommitStore(InMemoryDurableStore(), spansKey)
-        val writer = WarpSpanExporter(replica, store, maxSpans = 3).apply { recover() }
+        val writer = spanExporterWritingAs(replica, store, maxSpans = 3).apply { recover() }
         repeat(3) { assertEquals(ExportResult.Success, writer.export(span(it + 10)), "the rig: export ${it + 10}") }
         store.refusing = 1
         val failed = writer.export(span(100))
@@ -269,7 +269,7 @@ class WarpSpanExporterLateCommitTest {
     @Test
     fun aMergeAfterAFailedTurnIsKeptWhenTheNextExportLands() = runTest {
         val store = LateCommitStore(InMemoryDurableStore(), spansKey)
-        val writer = WarpSpanExporter(replica, store).apply { recover() }
+        val writer = spanExporterWritingAs(replica, store).apply { recover() }
         repeat(5) { assertEquals(ExportResult.Success, writer.export(span(it)), "the rig: export $it") }
         store.refusing = 1
         val failed = writer.export(span(100))
@@ -308,7 +308,7 @@ class WarpSpanExporterLateCommitTest {
     fun aCancelledExportWhoseWriteCommitsLateSharesNoSetDotWithTheNextSpan() = runTest {
         val backing = InMemoryDurableStore()
         val store = LateCommitStore(backing, spansKey)
-        val writer = WarpSpanExporter(replica, store).apply { recover() }
+        val writer = spanExporterWritingAs(replica, store).apply { recover() }
         repeat(5) { assertEquals(ExportResult.Success, writer.export(span(it)), "the rig: export $it") }
         store.parking = 1
         val abandoned = withTimeoutOrNull(1_000L) { writer.export(span(100)) }
@@ -316,7 +316,7 @@ class WarpSpanExporterLateCommitTest {
         val gossiped = writer.snapshot()
         store.commitFirstHeld()
 
-        val restarted = WarpSpanExporter(replica, backing).apply { recover() }
+        val restarted = spanExporterWritingAs(replica, backing).apply { recover() }
         val heldAfterRestart = ids(restarted.snapshot())
         val merged = restarted.merge(gossiped)
         val afterMerge = ids(restarted.snapshot())

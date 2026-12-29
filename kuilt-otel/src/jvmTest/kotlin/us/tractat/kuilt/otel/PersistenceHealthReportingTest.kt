@@ -14,7 +14,7 @@ class PersistenceHealthReportingTest {
     fun recoveryHealthDoesNotPreemptOrRearmSpanWriteReporting() = runTest {
         val store = HealthStore()
         val key = StoreKey("otel.spans")
-        val exporter = WarpSpanExporter(ReplicaId("report"), store)
+        val exporter = spanExporterWritingAs(ReplicaId("report"), store)
         capturingLogsOf("us.tractat.kuilt.otel.WarpSpanExporter") { lines ->
             store.refusedReads = setOf(key)
             exporter.recover()

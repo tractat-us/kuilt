@@ -176,12 +176,11 @@ class MeshDisplacementDrainTest {
     }
 
     /**
-     * The hold is bounded, and at the bound it **releases early and accepts the reorder** rather than
-     * backpressuring — because suspending there is the one option that would wedge the seam (see
-     * `MeshSeam.stageInbound`). The trade is reported, never silent.
+     * The hold is bounded. Once it is full the live link's reader waits, the order stays, and the event says so. The
+     * drained link's own reader is not held up, so its goodbye still releases them all.
      */
     @Test
-    fun anOverflowingHoldReleasesEarlyAndSaysSo() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun aFullHoldKeepsTheOrderAndSaysSo() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val capacity = 2
         val rig = rig(orderingHoldCapacity = capacity)
         val received = rig.collectIncoming()
@@ -192,23 +191,20 @@ class MeshDisplacementDrainTest {
         // One more than the hold can take, while the drained link has sent nothing at all.
         repeat(capacity + 1) { i -> rig.linkB.farEnd.send(meshData(byteArrayOf(0x50, i.toByte()))) }
         runCurrent()
+        val early = received.toList()
+        rig.linkA.farEnd.send(meshData(TAIL_1))
+        rig.linkA.farEnd.send(meshGoodbye())
+        runCurrent()
 
         assertAll(
+            { assertTrue(early.isEmpty(), "nothing overtakes the drained link's tail: $early") },
+            { assertEquals(listOf(MeshDisplacement.OrderingHoldOverflowed(PEER, capacity, capacity)), rig.overflows) },
             {
                 assertEquals(
-                    (0..capacity).map { listOf(0x50.toByte(), it.toByte()) },
+                    listOf(TAIL_1.toList()) + (0..capacity).map { listOf(0x50.toByte(), it.toByte()) },
                     received.map { it.toByteArray().toList() },
-                    "at the bound the hold must let everything through rather than stall the read loop",
                 )
             },
-            {
-                assertEquals(
-                    listOf(MeshDisplacement.OrderingHoldOverflowed(PEER, capacity, capacity)),
-                    rig.overflows,
-                    "trading the send-order promise for liveness is a reportable condition, not a silent one",
-                )
-            },
-            { assertTrue(rig.drained.isEmpty(), "the drain itself is untouched by the hold giving up") },
         )
     }
 
@@ -267,8 +263,7 @@ class MeshDisplacementDrainTest {
      * report. Keying each claim on the link that armed it makes that unrepresentable, and this is
      * what says so: with two drains in flight, releasing the first delivers nothing at all.
      *
-     * Mutation receipt: deleting the `waitingOn` check from `MeshSeam.releaseOrderingHold` — i.e.
-     * restoring the peer-keyed release — reds THIS property and nothing else in the class (1 of 9).
+     * Since #4572 each link has a place of its own in `PeerArrivals`.
      */
     @Test
     fun endingOneDrainDoesNotReleaseASiblingDrainsHold() = runTest(timeout = TEST_WEDGE_BACKSTOP) {

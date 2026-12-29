@@ -242,6 +242,86 @@ class LinkPaceTest {
         assertEquals(11, asked)
     }
 
+    // ── a link that is being replaced ──
+
+    /** On any other link nobody waits for the rest of a frame. */
+    @Test
+    fun theRestOfAFrameIsWaitedForOnlyOnALinkThatIsBeingReplaced() {
+        pace.pieceArrived(FULL, now, more = true)
+        pace.pieceCounted(now)
+        val before = pace.clock(now)
+        now += 1.hours
+        pace.retire(now)
+        val quiet = pace.isQuiet()
+        val left = timeToRunOut()
+        assertAll({ assertEquals(StallClock.Still, before) }, { assertEquals(false, quiet) }, { assertEquals(10.seconds, left) })
+    }
+
+    /** What has arrived and is not counted may be all that the far end has room for. */
+    @Test
+    fun theFarEndHasItsFullBoundFromWhenAllThatArrivedIsCounted() {
+        pace.retire(now)
+        pace.pieceArrived(FULL, now, more = true)
+        pass(9.seconds)
+        val uncounted = pace.clock(now)
+        pace.pieceCounted(now)
+        assertAll({ assertEquals(StallClock.Still, uncounted) }, { assertEquals(10.seconds, timeToRunOut()) })
+    }
+
+    @Test
+    fun aLinkIsQuietOnceAllButALastPieceIsReported() {
+        send(1)
+        pace.offer(1, now, last = true)
+        pace.retire(now)
+        val before = pace.isQuiet()
+        pace.reportArrived(1, now)
+        assertAll({ assertEquals(false, before) }, { assertTrue(pace.isQuiet()) })
+    }
+
+    /** The far end's goodbye may be behind it, with no room to come in. */
+    @Test
+    fun aLinkIsNotQuietWhileWhatArrivedIsNotCounted() {
+        assertNull(pace.pieceArrived(1, now), "rig: the piece was within the window")
+        val before = pace.isQuiet()
+        pace.pieceCounted(now)
+        assertAll({ assertEquals(false, before) }, { assertTrue(pace.isQuiet()) })
+    }
+
+    @Test
+    fun aLinkInDoubtHasLittleTimeLeftUntilAReport() {
+        send(1)
+        send(1)
+        pace.doubt(2.seconds, now)
+        pass(1.seconds)
+        pace.doubt(2.seconds, now)
+        val stillInDoubt = pace.clock(now)
+        pace.reportArrived(1, now)
+        assertAll({ assertEquals(StallClock.Running(1.seconds), stillInDoubt) }, { assertEquals(10.seconds, timeToRunOut()) })
+    }
+
+    /** The far end owes no report. It is in the middle of a frame. */
+    @Test
+    fun aLinkInDoubtIsAsGoodAsAnyOtherOnceTheNextPieceComes() {
+        pace.pieceArrived(FULL, now, more = true)
+        pace.retire(now)
+        pace.doubt(2.seconds, now)
+        pace.pieceCounted(now)
+        pass(1.seconds)
+        pace.pieceArrived(FULL, now, more = true)
+        pace.pieceCounted(now)
+        assertEquals(10.seconds, timeToRunOut())
+    }
+
+    /** What had arrived before says nothing of now. */
+    @Test
+    fun aLinkInDoubtHasLittleTimeForTheRestOfAFrame() {
+        pace.pieceArrived(FULL, now, more = true)
+        pace.retire(now)
+        pace.doubt(2.seconds, now)
+        pace.pieceCounted(now)
+        assertEquals(2.seconds, timeToRunOut())
+    }
+
     @Test
     fun oneHandOverAtATime() {
         assertTrue(pace.offer(1, now))
