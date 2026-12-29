@@ -63,13 +63,13 @@ internal class DocumentNode(
             else -> null
         }
 
-    /** What a reader sees here. */
+    /** What a reader sees here. Fields and candidates are in one order on every device, so that `first()` is the same for all. */
     fun read(): JsonContent? = when (shows) {
         Kind.OBJECT ->
-            JsonContent.Object(fields.entries.mapValues { (key, node) -> checkNotNull(node.read()) { "an empty place at $key" } })
+            JsonContent.Object(fields.entries.keys.sorted().associateWith { checkNotNull(fields.entries[it]?.read()) { "an empty place at $it" } })
         Kind.LIST ->
             JsonContent.List(order().map { checkNotNull(elements.entries[it]?.read()) { "an empty place at $it" } })
-        Kind.VALUE -> JsonContent.Value(values.values.values.toSet())
+        Kind.VALUE -> JsonContent.Value(values.values.entries.sortedBy { it.key }.mapTo(LinkedHashSet()) { it.value })
         null -> null
     }
 

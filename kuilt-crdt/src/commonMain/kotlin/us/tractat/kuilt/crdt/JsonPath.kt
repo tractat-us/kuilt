@@ -37,7 +37,8 @@ public class JsonPath private constructor(internal val steps: List<PathStep>) {
  * and whatever happens around it, and all devices have the same one. [JsonCrdt.elements] gives the ids of a list.
  *
  * It also holds where the element stands. So something can still be put right after an element that is gone by now, as
- * [JsonCrdt.insert] says. An id means something only for the list that it came from.
+ * [JsonCrdt.insert] says. An id means something only for the list that it came from. With that of another list, `insert` gives no
+ * error, and the element lands somewhere.
  *
  * **It has no text or byte form.** An app that tells other devices which element somebody is looking at would need one. It
  * would be a format of its own, to be kept like that of the document, so it is left out until somebody asks for it.
@@ -47,5 +48,5 @@ public class ElementId internal constructor(internal val position: Position) {
     override fun hashCode(): Int = position.hashCode()
 
     /** Who added the element, and a number. For logs and messages only: nothing can be made from it. */
-    override fun toString(): String = position.hops.last().let { "[${it.author.value}#${it.seq}]" }
+    override fun toString(): String = position.way.last.let { "[${it.author.value}#${it.seq}]" }
 }

@@ -21,7 +21,6 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -59,7 +58,7 @@ class TwoCrdtChannelIsolationTest {
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("counter"),
             initial = GCounter.ZERO,
-            messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+            stateSerializer = GCounter.serializer(),
             scope = scope,
             config = replicatorConfig,
             clock = clock,
@@ -71,7 +70,7 @@ class TwoCrdtChannelIsolationTest {
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("map"),
             initial = LWWMap.empty(),
-            messageSerializer = QuiltMessage.serializer(LWWMap.serializer(String.serializer(), String.serializer())),
+            stateSerializer = LWWMap.serializer(String.serializer(), String.serializer()),
             scope = scope,
             config = replicatorConfig,
             clock = clock,

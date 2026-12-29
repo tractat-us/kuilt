@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.core.fabric
 
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.testLinkTraits
@@ -54,11 +56,13 @@ class LinkSeamParkedSendTest {
         runCurrent()
         val after = parked.count { it.isActive }
         parked.filter { it.isActive }.forEach { it.cancel() }
-        val threw = parked.filterNot { it.isCancelled }.map { it.await().exceptionOrNull()?.message }.distinct()
+        val threw = parked.filterNot { it.isCancelled }.map { it.await().exceptionOrNull() }
+        val messages = threw.map { it?.message }.distinct()
         assertAll(
             { assertEquals(43, before, "rig: they wait") },
             { assertEquals(0, after) },
-            { assertEquals(listOf<String?>("Seam for ${PeerId("self")} is closed"), threw, "a frame that was not sent is not reported as sent") },
+            { assertEquals(listOf<String?>("Seam for ${PeerId("self")} is closed"), messages, "a frame that was not sent is not reported as sent") },
+            { assertTrue(threw.all { it is SeamTorn }, "and it says that the seam is torn: ${threw.distinctBy { it?.let { e -> e::class } }}") },
         )
     }
 

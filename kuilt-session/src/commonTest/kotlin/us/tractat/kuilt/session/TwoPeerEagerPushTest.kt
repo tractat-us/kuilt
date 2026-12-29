@@ -19,7 +19,6 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.session.admit.AdmissionPolicy
@@ -73,7 +72,7 @@ class TwoPeerEagerPushTest {
         replica = ReplicaId(room.selfId.value),
         seam = room.channel("two-peer-set"),
         initial = GSet.empty(),
-        messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
+        stateSerializer = GSet.serializer(String.serializer()),
         scope = scope,
         config = QuilterConfig(expectVirtualTime = true),
         clock = clock,

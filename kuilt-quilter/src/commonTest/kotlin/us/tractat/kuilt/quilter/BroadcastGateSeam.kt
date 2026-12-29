@@ -9,7 +9,7 @@ import us.tractat.kuilt.core.Seam
  *
  * This is the scalpel that [ChaosSeam] is not. `ChaosSeam(dropProbability = 1.0)` also
  * silences the delta path, but its `partitioned` gate black-holes *both* directions
- * including `sendTo`, which is the very channel anti-entropy runs on (`RootDigest` →
+ * including `sendTo`, which is the very channel anti-entropy runs on (`VectorDigest` →
  * `FullStateRequest` → `FullState`). A test that wants "the delta path is dead, the
  * anti-entropy path is alive" — and wants to toggle that mid-run — needs exactly this.
  *

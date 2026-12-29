@@ -12,7 +12,6 @@ import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.test.assertAll
@@ -48,7 +47,7 @@ class StarQuilterConvergenceTest {
         replica = ReplicaId(room.selfId.value),
         seam = room.channel("star-set"),
         initial = GSet.empty(),
-        messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
+        stateSerializer = GSet.serializer(String.serializer()),
         scope = scope,
         config = quilterConfig,
         clock = clock,

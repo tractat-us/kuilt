@@ -4,6 +4,7 @@ import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.BITS
 import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.FALSE
 import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.KINDS
 import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.LONGEST_RUN
+import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.NEWER
 import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.NONE
 import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.NULL
 import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.SEVERAL
@@ -13,8 +14,11 @@ import us.tractat.kuilt.crdt.PackedDocumentWriter.Companion.WHOLE
 import us.tractat.kuilt.math.plusOrNull
 
 /**
- * Reads what [PackedDocumentWriter] wrote, which may come from anybody. Every rule of a document is checked on the way, in one
- * pass, before what breaks it is built. The rules that [CausalMap.decoded] checks are among them.
+ * Reads what [PackedDocumentWriter] wrote, which may come from anybody. Every rule of a document is checked, and those that
+ * [CausalMap.decoded] checks are among them. What could cost much is refused before it is built.
+ *
+ * One rule of the *writing* is not checked: runs that are cut in another way than the writer does are read, and the document is
+ * written again in the one form.
  */
 internal class PackedDocumentReader(private val packed: PackedDocument) {
     private val numbers = packed.numbers
@@ -23,14 +27,14 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
     private var newTexts = 0
     private val last = LongArray(authors.size)
     private val named = BooleanArray(authors.size)
-    private val seen = HashSet<Dot>()
+    private val held = ArrayList<Dot>()
 
     private val history: DotContext
 
     val document: Document
 
     init {
-        Rising<ReplicaId>("the authors").let { rising -> authors.forEach(rising::next) }
+        Rising<ReplicaId>("the authors").let { rising -> authors.forEach { rising.next(it).also(::requireAuthor) } }
         require(packed.texts.size == packed.texts.toSet().size) { "a document names each text once" }
         packed.texts.forEach(::requireText)
         history = history()
@@ -38,6 +42,13 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
         require(at == numbers.size) { "a document with ${numbers.size - at} numbers too many" }
         require(newTexts == packed.texts.size) { "a document with ${packed.texts.size - newTexts} texts that it does not use" }
         named.forEachIndexed { index, used -> require(used) { "a document names ${authors[index].value}, who has no part in it" } }
+        requireEachOnce()
+    }
+
+    /** Sorted, and not put in a set: a sender can choose dots that a set is slow with (#4809). */
+    private fun requireEachOnce() {
+        held.sort()
+        for (index in 1 until held.size) require(held[index - 1] != held[index]) { "a document holds each dot once, and ${held[index]} twice" }
     }
 
     private fun history(): DotContext {
@@ -100,10 +111,8 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
     private fun values(kind: Int): Map<Dot, JsonValue> {
         val count = howMany(kind)
         require(kind != SEVERAL || count > 1) { "a count of values, and there are none" }
-        val values = LinkedHashMap<Dot, JsonValue>()
         val rising = Rising<Dot>("the dots of a place")
-        repeat(count) { values[rising.next(dot())] = value() }
-        return values
+        return List(count) { rising.next(dot()) to value() }.toMap()
     }
 
     private fun dots(kind: Int): Set<Dot> {
@@ -128,17 +137,22 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
         private var run = 0L
 
         fun next(): Position {
-            val known = before?.hops.orEmpty()
+            val known = before?.way
             val same = amount()
             val more = amount()
-            require(same <= known.size) { "a position shares $same hops with one of ${known.size}" }
+            require(same <= (known?.size ?: 0)) { "a position shares $same hops with one of ${known?.size ?: 0}" }
             requireHops(sum(same, more))
             val age = sum(before?.age ?: 0, number())
-            // The hops that two positions share are the same objects, so comparing them later is quick.
-            val hops = ArrayList<Hop>((same + more).toInt()).apply { addAll(known.subList(0, same.toInt())) }
-            repeat(more.toInt()) { hops += hop() }
-            require(more == 0L || same.toInt() == known.size || known[same.toInt()] != hops[same.toInt()]) { "a position shares more hops than it says" }
-            return rising.next(Position(hops, age)).also { before = it }
+            // What two positions share is the same object, so they take little memory and comparing them later is quick.
+            val shared = known?.first(same.toInt())
+            val turn = known?.first(same.toInt() + 1)?.takeIf { it !== shared }?.last
+            var way = shared
+            repeat(more.toInt()) { index ->
+                val hop = hop()
+                require(index > 0 || hop != turn) { "a position shares more hops than it says" }
+                way = Way(way, hop)
+            }
+            return rising.next(Position(requireNotNull(way) { "a position needs at least one hop" }, age)).also { before = it }
         }
 
         private fun hop(): Hop {
@@ -153,7 +167,7 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
         val (author, seq) = numbered(number())
         val dot = Dot(author, seq)
         require(history.contains(dot)) { "a document holds only dots of its history, and not $dot" }
-        require(seen.add(dot)) { "a document holds each dot once, and $dot twice" }
+        held += dot
         return dot
     }
 
@@ -165,7 +179,7 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
         return authors[index] to last[index]
     }
 
-    private fun value(): JsonValue = when (val kind = amount().coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) {
+    private fun value(): JsonValue = when (val kind = amount()) {
         NULL -> JsonValue.Null
         FALSE -> JsonValue.Bool(false)
         TRUE -> JsonValue.Bool(true)
@@ -176,7 +190,15 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
         BITS -> number().let { bits ->
             JsonValue.Num(Double.fromBits(bits)).also { require(it.value.wholeOrNull() == null && it.value.toBits() == bits) { "no number is written as the bits $bits" } }
         }
-        else -> throw IllegalArgumentException("a value of unknown kind $kind")
+        else -> newer(kind)
+    }
+
+    /** A value of a [kind] that this build does not know. It can be kept and written again, as it says itself how long it is. */
+    private fun newer(kind: Long): JsonValue {
+        require(kind >= NEWER) { "a value of kind $kind" }
+        val numbers = count()
+        val texts = count()
+        return JsonValue.Newer(kind, List(numbers) { number() }, List(texts) { text() })
     }
 
     private fun text(): String {

@@ -11,12 +11,12 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -459,8 +459,7 @@ class CompositeStalledPlyTest {
         val refusal = sendTo.getCompleted().exceptionOrNull()
         assertAll(
             { assertTrue(broadcast.isCompleted) },
-            { assertIs<IllegalStateException>(refusal) },
-            { assertFalse(refusal is PeerNotConnected, "the seam closed, and the peer did not leave") },
+            { assertIs<SeamTorn>(refusal, "the seam closed, and the peer did not leave") },
         )
     }
 }

@@ -21,6 +21,8 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.test.FakeSeam
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,7 +32,7 @@ import kotlin.time.Duration.Companion.minutes
 
 class QuilterEvictionTest {
 
-    private val msgSer = QuiltMessage.serializer(GCounter.serializer())
+    private val msgSer = QuiltCodec(GCounter.serializer())
 
     /**
      * A controllable [MonotonicMillis] for tests: call [advanceBy] to simulate
@@ -50,7 +52,7 @@ class QuilterEvictionTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = scope,
         config = config,
         clock = clock,
@@ -109,6 +111,39 @@ class QuilterEvictionTest {
         assertFalse(
             repA.knownPeersForTest.contains(bId),
             "B must be evicted after TTL and anti-entropy tick",
+        )
+    }
+
+    /** A peer on a newer kuilt is named until it is evicted, and again if it comes back. */
+    @Test
+    fun anEvictedPeerIsNoLongerNamedAsAhead() = runTest(UnconfinedTestDispatcher()) {
+        val self = PeerId("a")
+        val newer = PeerId("b")
+        val seam = FakeSeam(selfId = self, initialPeers = setOf(self, newer))
+        val clock = FakeClock()
+        val config = QuilterConfig(evictionAfter = 100.milliseconds, antiEntropyInterval = 50.milliseconds, expectVirtualTime = true)
+        val quilter = replicatorFor(seam, backgroundScope, config, clock)
+        suspend fun hearsNewerState() = seam.deliver(
+            newer,
+            msgSer.encode(QuiltMessage.FullState(ReplicaId(newer.value), msgSer.encodeState(GCounter.ZERO), upThrough = 1L, needs = KNOWN_NEEDS + 1)),
+        )
+        hearsNewerState()
+        val named = quilter.peersAhead.value
+
+        seam.removePeer(newer)
+        testScheduler.advanceTimeBy(config.antiEntropyInterval.inWholeMilliseconds + 1)
+        val whenItLeft = quilter.peersAhead.value
+        clock.advanceBy(150L)
+        testScheduler.advanceTimeBy(config.antiEntropyInterval.inWholeMilliseconds + 1)
+        val whenEvicted = quilter.peersAhead.value
+        seam.addPeer(newer)
+        hearsNewerState()
+
+        assertAll(
+            { assertEquals(setOf(newer), named, "rig: it is named") },
+            { assertEquals(setOf(newer), whenItLeft, "and stays so while it may come back") },
+            { assertEquals(emptySet(), whenEvicted, "until it is evicted") },
+            { assertEquals(setOf(newer), quilter.peersAhead.value, "and it is named anew after that") },
         )
     }
 

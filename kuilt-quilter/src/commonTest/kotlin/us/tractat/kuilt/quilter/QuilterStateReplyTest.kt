@@ -25,13 +25,13 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
-private typealias RMsg = QuiltMessage<GSet<String>>
+private typealias RMsg = QuiltMessage
 
-private val R_MSG_SER = QuiltMessage.serializer(GSet.serializer(String.serializer()))
+private val R_MSG_SER = QuiltCodec(GSet.serializer(String.serializer()))
 
-private fun rEncode(msg: RMsg): ByteArray = Cbor.encodeToByteArray(R_MSG_SER, msg)
+private fun rEncode(msg: RMsg): ByteArray = R_MSG_SER.encode(msg)
 
-private fun rDecode(bytes: ByteArray): RMsg = Cbor.decodeFromByteArray(R_MSG_SER, bytes)
+private fun rDecode(bytes: ByteArray): RMsg = R_MSG_SER.decode(bytes)
 
 /**
  * [QuiltMessage.StateReply], the whole state a [Quilter] pushes back when a [QuiltMessage.FullState]
@@ -39,10 +39,8 @@ private fun rDecode(bytes: ByteArray): RMsg = Cbor.decodeFromByteArray(R_MSG_SER
  *
  * Before it, every such push-back was a plain [QuiltMessage.FullState], which its receiver treats
  * the same way: two lagged peers that both write bounced whole states until one landed equal. A
- * [QuiltMessage.StateReply] that lands behind draws digests instead, so the chain ends. It goes only
- * to a peer that has sent us a [QuiltMessage.VectorDigest], since a build that predates it drops the
- * variant whole; any other peer still gets the plain [QuiltMessage.FullState], and #828's rejoin heal
- * is the same whole state either way.
+ * [QuiltMessage.StateReply] that lands behind draws a digest instead, so the chain ends. #828's
+ * rejoin heal is the same whole state either way.
  */
 class QuilterStateReplyTest {
 
@@ -66,7 +64,7 @@ class QuilterStateReplyTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = initial,
-            messageSerializer = R_MSG_SER,
+            stateSerializer = R_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = quiet,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -78,25 +76,10 @@ class QuilterStateReplyTest {
 
     private fun FakeSeam.requests(): Int = directed.count { rDecode(it.second) is QuiltMessage.FullStateRequest }
 
-    private fun List<RMsg>.plain(): List<QuiltMessage.FullState<GSet<String>>> = filterIsInstance<QuiltMessage.FullState<GSet<String>>>()
+    private fun List<RMsg>.plain(): List<QuiltMessage.FullState> = filterIsInstance<QuiltMessage.FullState>()
 
-    private fun List<RMsg>.replies(): List<QuiltMessage.StateReply<GSet<String>>> =
-        filterIsInstance<QuiltMessage.StateReply<GSet<String>>>()
-
-    /** The peer proves it reads vector digests by sending one, whose root matches ours so it asks nothing. */
-    private suspend fun TestScope.peerSendsAVectorDigest(seam: FakeSeam, quilter: Quilter<GSet<String>>) {
-        seam.deliver(
-            peer,
-            rEncode(QuiltMessage.VectorDigest(sender = peerReplica, root = quilter.stateRootForTest(), seen = VersionVector.of(mapOf(peerReplica to 0L)))),
-        )
-        testScheduler.runCurrent()
-    }
-
-    /** The peer sends root digests only, as a build that predates #3622 (v0.7.6) does. */
-    private suspend fun TestScope.peerSendsARootDigest(seam: FakeSeam, quilter: Quilter<GSet<String>>) {
-        seam.deliver(peer, rEncode(QuiltMessage.RootDigest(sender = peerReplica, root = quilter.stateRootForTest(), upThrough = 0L)))
-        testScheduler.runCurrent()
-    }
+    private fun List<RMsg>.replies(): List<QuiltMessage.StateReply> =
+        filterIsInstance<QuiltMessage.StateReply>()
 
     private suspend fun TestScope.write(quilter: Quilter<GSet<String>>, element: String) {
         quilter.apply(Patch(GSet.of(element)))
@@ -104,24 +87,22 @@ class QuilterStateReplyTest {
     }
 
     private fun behindFullState(): ByteArray =
-        rEncode(QuiltMessage.FullState(sender = peerReplica, state = GSet.of("x"), upThrough = 0L))
+        rEncode(R_MSG_SER.fullState(sender = peerReplica, state = GSet.of("x"), upThrough = 0L))
 
     private fun behindStateReply(): ByteArray =
-        rEncode(QuiltMessage.StateReply(sender = peerReplica, state = GSet.of("x"), upThrough = 0L))
+        rEncode(R_MSG_SER.stateReply(sender = peerReplica, state = GSet.of("x"), upThrough = 0L))
 
     /**
-     * The push-back to a current peer. It sent us a vector digest, so it reads a
-     * [QuiltMessage.StateReply]: its unasked behind state draws one, carrying our whole state, and no
-     * plain [QuiltMessage.FullState].
+     * The push-back. An unasked state that lands behind ours draws one [QuiltMessage.StateReply]
+     * carrying our whole state, and no plain [QuiltMessage.FullState].
      */
     @Test
-    fun aBehindStateFromAPeerThatSendsVectorDigestsDrawsAStateReply() =
+    fun aBehindStateNobodyAskedForDrawsAStateReply() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
             val quilter = quilterOn(seam)
             testScheduler.runCurrent()
-            peerSendsAVectorDigest(seam, quilter)
-            write(quilter, "a")
+                write(quilter, "a")
             val mark = seam.directed.size
 
             seam.deliver(peer, behindFullState())
@@ -131,33 +112,7 @@ class QuilterStateReplyTest {
             assertAll(
                 { assertEquals(0, seam.requests(), "rig: no request may be in flight, or the state is asked for") },
                 { assertEquals(0, answer.plain().size, "no plain whole state goes back") },
-                { assertEquals(listOf(setOf("x", "a")), answer.replies().map { it.state.elements }, "one state reply does") },
-            )
-        }
-
-    /**
-     * The latch. A peer that has only ever sent root digests runs a build that may predate
-     * [QuiltMessage.StateReply] and would drop it, so it is never sent one: its first contact, the
-     * push-back on its behind state, and the push-back again after it writes, are all plain.
-     */
-    @Test
-    fun aPeerThatHasSentOnlyRootDigestsIsNeverSentAStateReply() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
-            val quilter = quilterOn(seam)
-            testScheduler.runCurrent()
-            peerSendsARootDigest(seam, quilter)
-            write(quilter, "a")
-            seam.deliver(peer, behindFullState())
-            testScheduler.runCurrent()
-            write(quilter, "b")
-            seam.deliver(peer, behindFullState())
-            testScheduler.runCurrent()
-            val sent = seam.framesTo(peer)
-
-            assertAll(
-                { assertEquals(3, sent.plain().size, "first contact and both push-backs are plain whole states") },
-                { assertEquals(0, sent.replies().size, "and none is a state reply") },
+                { assertEquals(listOf(setOf("x", "a")), answer.replies().map { R_MSG_SER.decodeState(it.state).elements }, "one state reply does") },
             )
         }
 
@@ -171,7 +126,6 @@ class QuilterStateReplyTest {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
         val quilter = quilterOn(seam)
         testScheduler.runCurrent()
-        peerSendsAVectorDigest(seam, quilter)
         write(quilter, "a")
         val mark = seam.directed.size
 
@@ -188,7 +142,7 @@ class QuilterStateReplyTest {
             { assertEquals(setOf("x", "a"), quilter.state.value.elements, "the behind state changes nothing") },
             { assertEquals(0, answer.plain().size + answer.replies().size, "no whole state goes back") },
             { assertEquals(1, answer.count { it is QuiltMessage.VectorDigest }, "one vector digest does") },
-            { assertEquals(listOf(setOf("x", "a")), granted.plain().map { it.state.elements }, "the digest armed the grant") },
+            { assertEquals(listOf(setOf("x", "a")), granted.plain().map { R_MSG_SER.decodeState(it.state).elements }, "the digest armed the grant") },
         )
     }
 
@@ -202,14 +156,13 @@ class QuilterStateReplyTest {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
         val quilter = quilterOn(seam)
         testScheduler.runCurrent()
-        peerSendsAVectorDigest(seam, quilter)
         write(quilter, "a")
         val mark = seam.directed.size
 
-        seam.deliver(peer, rEncode(QuiltMessage.StateReply(sender = peerReplica, state = GSet.of("x", "p"), upThrough = 1L)))
+        seam.deliver(peer, rEncode(R_MSG_SER.stateReply(sender = peerReplica, state = GSet.of("x", "p"), upThrough = 1L)))
         testScheduler.runCurrent()
         val answer = seam.framesTo(peer, from = mark)
-        val acks = answer.filterIsInstance<QuiltMessage.Ack<GSet<String>>>()
+        val acks = answer.filterIsInstance<QuiltMessage.Ack>()
 
         assertAll(
             { assertEquals(setOf("x", "a", "p"), quilter.state.value.elements, "what we lacked is merged") },
@@ -231,7 +184,6 @@ class QuilterStateReplyTest {
             val seam = WholeStateGateSeam(fake)
             val quilter = quilterOn(seam)
             testScheduler.runCurrent()
-            peerSendsAVectorDigest(fake, quilter)
             write(quilter, "a")
             val mark = fake.directed.size
             seam.hold.value = true
@@ -258,7 +210,7 @@ class QuilterStateReplyTest {
                 {
                     assertEquals(
                         setOf("x", "a", "b"),
-                        (sent.lastOrNull() as? QuiltMessage.FullState)?.state?.elements,
+                        R_MSG_SER.stateIn(sent.lastOrNull())?.elements,
                         "carrying the state as it is then",
                     )
                 },
@@ -266,9 +218,9 @@ class QuilterStateReplyTest {
         }
 
     /**
-     * #828's rejoin heal, with a peer proven current. It drops and comes back inside `evictionAfter`,
+     * #828's rejoin heal. A peer drops and comes back inside `evictionAfter`,
      * restarted and empty, so we still know it and send it no first contact; its own first contact
-     * lands behind us, and our push-back, now a [QuiltMessage.StateReply], is what heals it. The
+     * lands behind us, and our push-back, a [QuiltMessage.StateReply], is what heals it. The
      * rejoined peer is a real [Quilter], so the heal is its state, not our frame.
      */
     @Test
@@ -276,7 +228,6 @@ class QuilterStateReplyTest {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
         val quilter = quilterOn(seam)
         testScheduler.runCurrent()
-        peerSendsAVectorDigest(seam, quilter)
         write(quilter, "a")
         write(quilter, "b")
 
@@ -300,7 +251,7 @@ class QuilterStateReplyTest {
         assertAll(
             { assertTrue(stillKnown, "rig: the rejoin must not be first contact, or the push-back is not on trial") },
             { assertTrue(firstContact.map(::rDecode).any { it is QuiltMessage.FullState }, "rig: the rejoined peer announces its state") },
-            { assertEquals(0, pushedBack.plain().size, "the push-back to a proven peer is not plain") },
+            { assertEquals(0, pushedBack.plain().size, "the push-back is not plain") },
             { assertEquals(1, pushedBack.replies().size, "it is one state reply") },
             { assertEquals(setOf("x", "a", "b"), rejoined.state.value.elements, "and the rejoined peer heals to our state") },
         )

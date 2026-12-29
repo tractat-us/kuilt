@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.withPrincipal
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -163,8 +164,7 @@ class MeshSeamStallTest {
         runCurrent()
         rig.mesh.close()
         runCurrent()
-        val failure = assertIs<IllegalStateException>(sending.await())
-        assertFalse(failure is PeerNotConnected, "said the peer was gone: $failure")
+        assertIs<SeamTorn>(sending.await(), "or it says the peer was gone")
     }
 
     /** Whether the write can be withdrawn, or outlives the caller's cancellation until the limit cuts the link. */

@@ -212,7 +212,7 @@ internal class TieredSeam(
     }
 
     override suspend fun broadcast(payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { "TieredSeam is Torn" }
+        if (state.value is SeamState.Torn) throw SeamTorn("TieredSeam is Torn")
         // Tee to BOTH tiers, independently. Best-effort per side: the point of bonding two tiers
         // is that one failing must not stop the other from carrying the broadcast. kuilt-core is
         // logger-free by contract, so a failed side is swallowed here (surfaced by the enclosing
@@ -222,7 +222,7 @@ internal class TieredSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { "TieredSeam is Torn" }
+        if (state.value is SeamState.Torn) throw SeamTorn("TieredSeam is Torn")
         // Route to the owning tier — NEVER fan to both (that would breach the single-addressee
         // leak boundary, ADR-005). Local is checked first, so a shared/overlapping id resolves
         // there.

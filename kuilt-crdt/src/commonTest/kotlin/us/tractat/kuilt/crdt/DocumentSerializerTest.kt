@@ -74,6 +74,62 @@ class DocumentSerializerTest {
         )
     }
 
+    /** Which numbers are written as whole ones, and which by their bits. The border is where a `Double` stops holding every whole number. */
+    @Test
+    fun numbersAreTheirCommittedBytes() {
+        val numbers = listOf(9007199254740992.0, 9007199254740994.0, -9007199254740992.0, -9007199254740994.0, 0.0, -0.0, Double.NaN, 1e300)
+        assertBothWays(NUMBERS, start.set(ann, path("p"), JsonContent.List(numbers.map { value(JsonValue.Num(it)) })).delta)
+    }
+
+    /** Where a run is cut: a step of 1 and a step of 3, each longer than a run may be, a pair, and one alone. */
+    @Test
+    fun runsAreTheirCommittedBytes() {
+        val seqs = (1L..3L) + (5L..24L) + (30L..60L step 3) + listOf(70L, 75L, 100L)
+        assertBothWays(RUNS, CausalMap.decoded(Causal(DotMap(), DotContext.witnessing(seqs.map { Dot(ann, it) }))))
+    }
+
+    /** The same dots in runs of 3 and 5, which no build writes. They are read, and written again in the one form. */
+    @Test
+    fun runsThatAreCutInAnotherWayAreReadAndWrittenInTheOneForm() {
+        val eight = CausalMap.decoded(Causal(DotMap<String, DocumentNode>(), DotContext.witnessing((2L..9L).map { Dot(ann, it) })))
+        val cut = raw(0, 2, 0, 2, 0, 0, 4, 0, 0, texts = emptyList())
+        assertAll({ assertEquals(eight, read(cut)) }, { assertEquals(written(eight).toHexString(), written(read(cut)).toHexString()) })
+    }
+
+    // ---- A kind of value from a later version ----
+
+    /** Kind 6, with two numbers and two texts. One of them is the key too, and the other is new. */
+    private fun fromALaterVersion() = raw(1, 0, 1, 0, 1, 0, 1, 6, 2, 2, Long.MIN_VALUE, 7, 1, 0, texts = listOf("p", "x"))
+
+    @Test
+    fun aValueOfALaterKindIsItsCommittedBytes() {
+        val document = read(fromALaterVersion())
+        assertAll(
+            { assertBothWays(NEWER, document) },
+            { assertEquals(JsonContent.Value(JsonValue.Newer(6, listOf(Long.MIN_VALUE, 7), listOf("p", "x"))), document.read(path("p"))) },
+        )
+    }
+
+    /** An old build in a room with newer ones keeps it, merges it, copies it and replaces it, as any other value. */
+    @Test
+    fun aValueOfALaterKindIsKeptMergedCopiedAndReplaced() {
+        val theirs = read(fromALaterVersion())
+        val later = checkNotNull(theirs.read(path("p")))
+        val beside = start.set(bob, path("p"), text("mine")).delta
+        val both = theirs.piece(beside)
+        val copied = both.piece { it.set(bob, path("q"), checkNotNull(it.read(path("p")))) }
+        val replaced = both.piece { it.set(bob, path("p"), text("ours")) }
+        val removed = theirs.piece { it.remove(bob, path("p")) }
+        assertAll(
+            { assertEquals(both, beside.piece(theirs)) },
+            { assertEquals((later as JsonContent.Value).candidates + JsonValue.Str("mine"), (both.read(path("p")) as JsonContent.Value).candidates) },
+            { assertEquals(both.read(path("p")), read(written(copied)).read(path("q"))) },
+            { listOf(both, copied, replaced, removed).forEach { assertEquals(it, read(written(it))) } },
+            { assertEquals(text("ours"), replaced.read(path("p"))) },
+            { assertEquals(null, removed.read(path("p"))) },
+        )
+    }
+
     private fun assertBothWays(hex: String, document: Document) = assertAll(
         { assertEquals(hex, written(document).toHexString()) },
         { assertEquals(document, read(hex.hexToByteArray())) },
@@ -102,6 +158,17 @@ class DocumentSerializerTest {
         assertAll(
             { assertEquals(document, read(written(document))) },
             { assertEquals(document.read(path("p")), read(written(document)).read(path("p"))) },
+        )
+    }
+
+    /** There are many NaNs. On native they are not equal to each other, so a document would not be equal to its own copy. */
+    @Test
+    fun everyNaNIsTheUsualOne() {
+        val other = Double.fromBits(Double.NaN.toRawBits() or 1)
+        val document = start.set(ann, path("p"), value(JsonValue.Num(other))).delta
+        assertAll(
+            { assertEquals(start.set(ann, path("p"), value(JsonValue.Num(Double.NaN))).delta, document) },
+            { assertEquals(document, read(written(document))) },
         )
     }
 
@@ -181,7 +248,7 @@ class DocumentSerializerTest {
             { assertEquals(MAX_HOPS, checkNotNull(most["p"]).order().maxOf { it.hops.size }) },
             { assertEquals(most, read(written(most))) },
             { assertEquals(full, read(written(full))) },
-            { assertTrue("512" in refused.message.orEmpty() && "Set the whole list again" in refused.message.orEmpty(), refused.message) },
+            { assertTrue("512" in refused.message.orEmpty() && "Let one device set the whole list again" in refused.message.orEmpty(), refused.message) },
             { read(rawPosition(MAX_HOPS)) },
             { assertTrue("513 hops" in refusal(rawPosition(MAX_HOPS + 1)), refusal(rawPosition(MAX_HOPS + 1))) },
         )
@@ -191,7 +258,9 @@ class DocumentSerializerTest {
     @Test
     fun elementsReadTogetherShareTheirHopsInMemory() {
         val (above, below) = checkNotNull(read(written(twoElements(3)))["p"]).order()
-        assertAll({ assertSame(above.hops[0], below.hops[0]) }, { assertSame(above.hops[1], below.hops[1]) })
+        // Two elements at one place, which differ only in their age.
+        val (young, old) = checkNotNull(read(raw(3, 0, 1, 0, 9, 0, 1, 2, 0, 1, 1, 0, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 0))["p"]).order()
+        assertAll({ assertSame(above.way, below.way.before) }, { assertSame(young.way, old.way) }, { assertEquals(young.age + 1, old.age) })
     }
 
     /** What the exception says is true: a list that is set again has room. */
@@ -250,6 +319,12 @@ class DocumentSerializerTest {
     }
 
     @Test
+    fun thereIsNoFormatBeforeTheFirst() {
+        val bytes = Cbor.encodeToByteArray(Raw.serializer(), Raw(f = 0, listOf("Ann"), longArrayOf(1, 0, 1, 0, 1, 0, 1, 0), listOf("p")))
+        assertTrue("format 0, which never existed" in refusal(bytes), refusal(bytes))
+    }
+
+    @Test
     fun aDocumentStartsWithItsFormat() {
         @Serializable class NoFormat(val by: List<String>)
         assertTrue("does not start with a format" in refusal(Cbor.encodeToByteArray(NoFormat.serializer(), NoFormat(listOf("Ann")))))
@@ -266,6 +341,27 @@ class DocumentSerializerTest {
             // CBOR cannot carry it, but JSON can.
             { assertFailsWith<IllegalArgumentException> { Json.decodeFromString(DocumentSerializer, "{\"f\":1,\"by\":[\"Ann\"],\"n\":[1,0,1,0,1,0,1,0],\"s\":[\"\\uD83D\"]}") } },
             { start.set(ann, path("\uD83D\uDE00"), text("\uD83D\uDE00")).delta.let { assertEquals(it, read(written(it))) } },
+        )
+    }
+
+    /** Half a character in a name would come back as another name, and two such names as one. An empty name is no name, and a long one makes a message slow to read. */
+    @Test
+    fun aNameThatIsEmptyOrNoTextOrTooLongIsRefusedInWritingAndInReading() {
+        fun refusedToWrite(name: String) {
+            val who = ReplicaId(name)
+            val list = start.piece { it.set(ann, path("p"), JsonContent.List(listOf(text("a")))) }
+            assertFailsWith<IllegalArgumentException> { list.set(who, path("p"), text("x")) }
+            assertFailsWith<IllegalArgumentException> { list.insert(who, path("p"), null, text("x")) }
+            assertFailsWith<IllegalArgumentException> { list.remove(who, path("p")) }
+        }
+        fun json(name: String) = "{\"f\":1,\"by\":[\"$name\"],\"n\":[1,0,1,0,1,0,1,0],\"s\":[\"p\"]}"
+        fun refusedToRead(name: String) = assertFailsWith<IllegalArgumentException> { Json.decodeFromString(DocumentSerializer, json(name)) }
+        val most = "é".repeat(MAX_AUTHOR_BYTES / 2)
+        assertAll(
+            { listOf("", "a\uD83D", "\uDE00", most + "x", "x".repeat(MAX_AUTHOR_BYTES + 1), "é".repeat(MAX_AUTHOR_BYTES)).forEach(::refusedToWrite) },
+            { listOf("", "a\\uD83D", "\\uDE00", most + "x", "x".repeat(MAX_AUTHOR_BYTES + 1), "é".repeat(MAX_AUTHOR_BYTES)).forEach(::refusedToRead) },
+            { start.set(ReplicaId(most), path("p"), text("x")).delta.let { assertEquals(it, read(written(it))) } },
+            { start.set(ReplicaId("\uD83D\uDE00"), path("p"), text("x")).delta.let { assertEquals(it, read(written(it))) } },
         )
     }
 
@@ -295,7 +391,9 @@ class DocumentSerializerTest {
             "a list that nobody wrote" to raw(1, 0, 1, 0, 18, 0, 0),
             "a count of values, and there are none" to raw(1, 0, 1, 0, 2, 0),
             "single dot is written without a count" to raw(1, 0, 1, 0, 6, 1, 0, 1, 0),
-            "value of unknown kind 6" to raw(1, 0, 1, 0, 1, 0, 1, 6),
+            "9 announced, and only 1 numbers follow" to raw(1, 0, 1, 0, 1, 0, 1, 6, 9, 0),
+            "$max announced, and only 2 numbers follow" to raw(1, 0, 1, 0, 1, 0, 1, max, 0, max, 0, 0),
+            "no text 1" to raw(1, 0, 1, 0, 1, 0, 1, 6, 0, 1, 0),
             "written as the whole" to raw(1, 0, 1, 0, 1, 0, 1, 4, max),
             "written as the bits" to raw(1, 0, 1, 0, 1, 0, 1, 5, 1.0.toBits()),
             "written as the bits " to raw(1, 0, 1, 0, 1, 0, 1, 5, Double.NaN.toRawBits() or 1),
@@ -370,6 +468,15 @@ class DocumentSerializerTest {
                 "6442656c6f77bfffffffffff67636f6e74657874bf627676bf63616e6e01ff65636c6f75649fffffffffffffff67636f6e74" +
                 "657874bf627676bf63616e6e02ff65636c6f75649fffffffff"
 
+        const val NUMBERS =
+            "bf6166016262799f63416e6eff616e9f0900010009000908000101000127010000041b002000000000000000010100000101" +
+                "0000051b4340000000000001000101000001010000043b001fffffffffffff000101000001010000053b3cbffffffffffffe" +
+                "0001010000010100000400000101000001010000053b7fffffffffffffff000101000001010000051b7ff800000000000000" +
+                "0101000001010000051b7e37e43c8800759cff61739f6170ffff"
+        const val RUNS =
+            "bf6166016262799f63416e6eff616e9f030700070000070000030005070202020209010418180000ff61739fffff"
+        const val NEWER =
+            "bf6166016262799f63416e6eff616e9f010001000100010602023b7fffffffffffffff070100ff61739f61706178ffff"
         const val EMPTY =
             "bf6166016262799fff616e9f00ff61739fffff"
         const val WHOLE =

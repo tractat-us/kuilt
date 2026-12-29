@@ -44,6 +44,8 @@ public class FrameTooLargeException(size: Int, max: Int) :
  *   [incoming] normally. A stream that ends anywhere else — inside a length prefix as well as
  *   inside a body — is a truncated stream and propagates as [EOFException]. A close at a frame
  *   boundary is the wire's only graceful leave, so a cut stream must never read as one.
+ * - **Our own close is an end, not a failure:** after [Connection.close] or [Connection.abort] here, [incoming] ends
+ *   normally, also inside a frame. No frame comes after it.
  * - **A dead transport is a failure, not a cancellation:** a [sink] that throws a
  *   [CancellationException] at a caller nobody cancelled reaches that caller as an [IOException] (see
  *   [Connection.send]). A Ktor socket's write channel does this once the socket's job is cancelled.
@@ -96,21 +98,35 @@ private class FramedConnection(
     }
 
     override val incoming: Flow<ByteArray> = flow {
-        while (true) {
-            // Clean EOF is decided BEFORE the prefix is read, and only here: `exhausted()` is true
-            // exactly when no byte of a next frame exists. Once one has arrived, `readInt` throws
-            // EOFException on a stream cut inside the prefix, and that propagates as a truncation.
-            // Catching `readInt`'s EOFException instead would also swallow a 1–3 byte prefix.
-            if (source.exhausted()) break
-            val len = source.readInt()
-            if (len < 0 || len > maxFrameSize) throw FrameTooLargeException(len, maxFrameSize)
-            // readByteArray throws EOFException if the stream ends mid-frame — surface it loudly.
-            emit(source.readByteArray(len))
-        }
+        while (true) emit(nextFrame() ?: break)
+    }
+
+    /**
+     * The next frame, or null at the end of the stream. Our own [close] is that end, whatever the read came to: closing
+     * [source] drops what it holds, so a reader inside a frame gets a failure, or bytes that are no frame.
+     */
+    private fun nextFrame(): ByteArray? = try {
+        readFrame().takeUnless { closed }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        if (closed) null else throw failure
+    }
+
+    private fun readFrame(): ByteArray? {
+        // Clean EOF is decided BEFORE the prefix is read, and only here: `exhausted()` is true
+        // exactly when no byte of a next frame exists. Once one has arrived, `readInt` throws
+        // EOFException on a stream cut inside the prefix, and that propagates as a truncation.
+        // Catching `readInt`'s EOFException instead would also swallow a 1–3 byte prefix.
+        if (source.exhausted()) return null
+        val len = source.readInt()
+        if (len < 0 || len > maxFrameSize) throw FrameTooLargeException(len, maxFrameSize)
+        // readByteArray throws EOFException if the stream ends mid-frame — surface it loudly.
+        return source.readByteArray(len)
     }
 
     override suspend fun close() {
-        closed = true
+        closed = true // Before the source closes, so that a reader which finds it closed knows by whom.
         sink.close()
         source.close()
     }

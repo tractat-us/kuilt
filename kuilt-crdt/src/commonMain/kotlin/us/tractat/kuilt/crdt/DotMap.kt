@@ -28,6 +28,8 @@ public class DotMap<K, S : DotStore<S>>(
         context: DotContext,
         otherContext: DotContext,
     ): DotMap<K, S> {
+        // A place in a document has five stores, and most of them are empty.
+        if (entries.isEmpty() && other.entries.isEmpty()) return this
         val merged = LinkedHashMap<K, S>()
         for (key in entries.keys + other.entries.keys) {
             val mine = entries[key]

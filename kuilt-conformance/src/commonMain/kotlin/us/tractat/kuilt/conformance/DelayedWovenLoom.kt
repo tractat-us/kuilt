@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.test.testCapability
 import us.tractat.kuilt.test.testCapabilityFlow
 
@@ -165,7 +166,7 @@ public class DelayedWovenSeam internal constructor(
     }
 
     private fun checkNotClosed() {
-        check(_state.value !is SeamState.Torn) { "DelayedWovenSeam for $selfId is closed" }
+        if (_state.value is SeamState.Torn) throw SeamTorn("DelayedWovenSeam for $selfId is closed")
     }
 
     // A test seam for the Weaving state, with nothing to say about sends.
