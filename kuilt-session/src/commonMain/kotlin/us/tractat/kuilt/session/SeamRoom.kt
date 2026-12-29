@@ -2060,6 +2060,9 @@ internal class SeamRoom(
                         emitEvent(MembershipEvent.WindowOpened(hostId, windowDeadline))
                     }
 
+                    override fun onWindowMoved(hostId: PeerId, windowDeadline: Instant) =
+                        refineWindow(hostId, windowDeadline, WindowEpisode.Unidentified)
+
                     override fun claimHostLost(): Boolean = this@SeamRoom.claimHostLost()
 
                     override suspend fun onReconnectFailed(at: Instant, reason: FailureReason) =

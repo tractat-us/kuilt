@@ -20,15 +20,20 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatConfig
+import us.tractat.kuilt.liveness.PatientWait
 import us.tractat.kuilt.session.FailureReason
 import us.tractat.kuilt.session.RoomLock
 import us.tractat.kuilt.session.SendOnlySeam
 import us.tractat.kuilt.session.admit.AdmitMessage
 import us.tractat.kuilt.session.admit.RejectCode
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.session.partition.JoinerResumeMachine")
+
+/** When a return ends at the latest, on both sides and whatever arrives (#3620). A frame of 16 MiB at 40 KiB/s takes 6.8 minutes. */
+internal val LONGEST_RETURN: Duration = 10.minutes
 
 /**
  * The room-side operations [JoinerResumeMachine] needs but cannot own: they touch state
@@ -102,6 +107,9 @@ internal interface JoinerResumeHost {
      * (the same pair the host emits when it opens a window for a dropped joiner).
      */
     fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant)
+
+    /** The link still moves, so the reconnect now ends at [windowDeadline] at the earliest. Nothing happens if the host is back already. */
+    fun onWindowMoved(hostId: PeerId, windowDeadline: Instant)
 
     /**
      * Mark the room host-lost now, and return whether this call did it (`false` when it already
@@ -466,6 +474,11 @@ internal class JoinerResumeMachine(
      * exception to the timeout rule: a `Welcome` that closed the episode after the window's timer
      * fired but before the episode was decided closes it all the same ([takeFlightForWelcome], #3094).
      *
+     * **On a slow link the window moves (#3620).** The host's answer, or the Hello, can stand behind a large frame for longer than any
+     * fixed time. So the window starts again while bytes come from the host fast enough, and stands still while a Hello still waits on
+     * this device ([PatientWait]), up to 32 MiB and [LONGEST_RETURN] for the whole return. Each move is told
+     * ([JoinerResumeHost.onWindowMoved]). One attempt waits for its answer by the same rule, with [HeartbeatConfig.resumeTimeout].
+     *
      * **No dwell any more.** A `Resume` to a host that never saw the blip (#1637) was refused
      * `ResumeWindowNotYetOpen` until a dwell gave up on it. A Hello needs none: the host restores a
      * seat it still holds as connected without consulting a window, and reads `WindowNotYetOpen`
@@ -529,10 +542,10 @@ internal class JoinerResumeMachine(
 
         // Default: a window that elapses without a Welcome is WindowExpired. Only the
         // non-conforming-loom branch below reclassifies to Unrecoverable. This is a plain local,
-        // read/written solely on this reconnect coroutine (the withTimeoutOrNull block runs inline
-        // on it), so it needs no lock.
+        // written by the block below, and read only once that has ended, so it needs no lock.
         var failureReason: FailureReason = FailureReason.WindowExpired
-        val resumed = withTimeoutOrNull(heartbeatConfig.reconnectWindow) {
+        val whole = patientWait(heartbeatConfig.reconnectWindow)
+        val resumed = whole.orNull(onMoreTime = { left -> host.onWindowMoved(hostId, clock() + left) }) {
             var ok = false
             // The last refusal this loop has already reported, by its per-episode index. [refusal] is
             // sticky, so without this a single reject would be re-reported on every later iteration.
@@ -545,7 +558,7 @@ internal class JoinerResumeMachine(
                 // even if the cancellation of this job hasn't propagated yet — so we never re-weave
                 // (which for a resumable loom would REOPEN the channel leave() just closed) after
                 // teardown begins.
-                if (host.isTerminal()) return@withTimeoutOrNull false
+                if (host.isTerminal()) return@orNull false
                 // The host's Welcome may have closed the episode between attempts: after a retryable
                 // refusal settled the last flight, and before this one (Amendment C).
                 if (lock.withLock { ackResumed }) {
@@ -583,7 +596,7 @@ internal class JoinerResumeMachine(
                     // The throwaway's failure to close must not cancel the terminal bookkeeping
                     // below (#1834/#2286). A seam whose close() is withTimeout-bounded throws
                     // TimeoutCancellationException to its caller WITHOUT cancelling that caller;
-                    // re-throwing it escapes withTimeoutOrNull and cancels this reconnect outright,
+                    // re-throwing it escapes the wait and cancels this reconnect outright,
                     // so `failureReason` is never set and onReconnectFailed never runs — the machine
                     // just stops, and the room waits on a resume that will never complete. Type
                     // cannot separate that from our own cancellation; ensureActive can.
@@ -594,7 +607,7 @@ internal class JoinerResumeMachine(
                         logger.debug { "resume.throwaway-close-failed host=$hostId failure=$failure" }
                     }
                     failureReason = FailureReason.Unrecoverable
-                    return@withTimeoutOrNull false
+                    return@orNull false
                 }
                 // #3151: wait for Woven OR Torn. A resumable loom can hand back a generation that is
                 // draining but not yet Torn, and when that generation then tears nothing re-points the
@@ -604,7 +617,7 @@ internal class JoinerResumeMachine(
                     if (seam.state.first { it is SeamState.Woven || it is SeamState.Torn } is SeamState.Torn) {
                         null
                     } else {
-                        host.readingHealedStream { resume() }
+                        host.readingHealedStream { resume(whole::asking) }
                     }
                 }.getOrNull()
                 // A fresh admission settles its flight as WindowClosed — the seat was gone — and still
@@ -652,7 +665,7 @@ internal class JoinerResumeMachine(
                     // (#1572, #3215). Everything else — an unrecognised code,
                     // a host too old to send one, a host that could not consult its window — says
                     // Hello again until the deadline.
-                    if (code?.retryable == false) return@withTimeoutOrNull false
+                    if (code?.retryable == false) return@orNull false
 
                     // #3151: the generation this attempt said Hello on tore under it, so no reply can
                     // come and the next weave will dial a fresh base. Waiting an interval first only
@@ -752,7 +765,7 @@ internal class JoinerResumeMachine(
      * `leave()` resolves any still-pending attempt the same way (via [takePendingFlight]), so no
      * caller's `await` outlives the room.
      */
-    suspend fun resume(): JoinerOutcome {
+    suspend fun resume(sending: suspend (send: suspend () -> Unit) -> Unit = { send -> send() }): JoinerOutcome {
         // Install (or join) the deferred under lock; check terminal flags first.
         val (deferred, sent, ownsFlight) = lock.withLock {
             if (host.isTerminal()) return ResumeResult.WindowClosed
@@ -782,7 +795,7 @@ internal class JoinerResumeMachine(
         // A host that is not addressable is TimedOut, exactly what an unanswered frame would have
         // become; any other send failure becomes WindowClosed for every caller of this flight.
         val sendResult = try {
-            runCatchingCancellable { sendToHost(deferred).also { if (it) sent.complete(Unit) } }
+            runCatchingCancellable { sendToHost(deferred, sending).also { if (it) sent.complete(Unit) } }
         } catch (e: CancellationException) {
             abandonFlight(deferred)
             throw e
@@ -815,7 +828,7 @@ internal class JoinerResumeMachine(
      * it was superseded after that section and before the send still sends this one Hello; the
      * host answers it with a superseded `Reject`, which a room already ending ignores.
      */
-    private suspend fun sendToHost(flight: CompletableDeferred<JoinerOutcome>): Boolean {
+    private suspend fun sendToHost(flight: CompletableDeferred<JoinerOutcome>, sending: suspend (send: suspend () -> Unit) -> Unit): Boolean {
         val hostId = host.hostPeer() ?: return false
         // true: the host is addressable; false: the seam tore first; null: the bound elapsed.
         val addressable: Boolean? = withTimeoutOrNull(heartbeatConfig.resumeTimeout) {
@@ -831,7 +844,7 @@ internal class JoinerResumeMachine(
         // The flight may have been settled while this waited — `leave()` took it, say. Sending then
         // would have the host decide an exchange nobody is waiting for.
         val hello = lock.withLock { if (pendingResume !== flight) null else host.prepareReHello() } ?: return false
-        seam.sendTo(hostId, hello)
+        sending { seam.sendTo(hostId, hello) }
         return true
     }
 
@@ -870,7 +883,7 @@ internal class JoinerResumeMachine(
      * one it closes nothing, as there is nothing to close. A `Welcome` or `Reject` naming any other
      * Hello is not taken at all.
      *
-     * Only [withTimeoutOrNull]'s own deadline yields null here; an *external* cancellation (e.g.
+     * Only the wait's own deadline yields null here; an *external* cancellation (e.g.
      * the auto-reconnect window elapsing around an internal [resume]) propagates through
      * unchanged, preserving cancellation discipline.
      *
@@ -881,9 +894,18 @@ internal class JoinerResumeMachine(
      */
     private suspend fun awaitFlightBounded(
         deferred: CompletableDeferred<JoinerOutcome>,
-    ): JoinerOutcome =
-        withTimeoutOrNull(heartbeatConfig.resumeTimeout) { awaitVerdictOrTear(deferred) }
-            ?: settleOrAwait(deferred, JoinerOutcome.TimedOut)
+    ): JoinerOutcome {
+        val wait = patientWait(heartbeatConfig.resumeTimeout)
+        // The Hello has been sent, and may still be queued on this device. With this the wait looks whether it is.
+        wait.asking { }
+        return wait.orNull { awaitVerdictOrTear(deferred) } ?: settleOrAwait(deferred, JoinerOutcome.TimedOut)
+    }
+
+    /** Waits for the host, and longer while a slow link still moves (#3620). The time between two attempts counts like any other. */
+    private fun patientWait(timeout: Duration) =
+        PatientWait(timeout, longest = maxOf(LONGEST_RETURN, timeout), peers = { setOfNotNull(host.hostPeer()) }, seam::arrivedFrom) {
+            seam.flush(Duration.INFINITE)
+        }
 
     /**
      * Settle [deferred] as [result] if it still holds the slot, then return whatever it finally
