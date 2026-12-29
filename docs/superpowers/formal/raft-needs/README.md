@@ -76,7 +76,7 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 | `promotesNew` | voters: 1 new, 2 old; 1 new learner | * | 1 | the learner takes the place of an old voter | 1,044,073 |
 | `removesNew` | voters: 2 new, 1 old; 1 old learner | * | 1 | the learner takes the place of a new voter | 1,084,775 |
 | `addsNew` | voters: 3; 1 learner; all of one build | * | 1 | the learner becomes the fourth voter | 217,438 |
-| `replaces` | voters: 3; 1 learner; all of one build | * | 1 | the learner takes the place of a voter | 616,302 |
+| `replaces` | voters: 3; 1 learner; all of one build | * | 1 | the learner takes the place of a voter | 585,721 |
 
 \* These six begin with a new leader that has already written an entry which only the new nodes know, and nobody has it yet. Nobody writes after that. From an empty log and with one move more, an earlier form of `promotesNew` and
 `removesNew` passed 1.1 million states without an end, and that is no result.
