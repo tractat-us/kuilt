@@ -345,6 +345,16 @@ public class GamePresence(
             .keys
 
     /**
+     * [vacaters] as it changes, each with the count of his leave. [announced] does not stand in for it: a leave adds no
+     * replica (#4843). The count tells a second leave from the first, also when he took the first one back so soon that
+     * the collector never saw it.
+     */
+    internal val vacating: Flow<Map<ReplicaId, Long>> =
+        quilter.state.map { board ->
+            board.entries.filterValues { it.value == VACATE_DECLARED }.mapValues { (_, entry) -> entry.clock }
+        }.distinctUntilChanged()
+
+    /**
      * Whether [replica]'s slot says it wants no seat: it is leaving, or it has come back to watch. A
      * voter whose slot says either has given his seat up. Declaring present takes that back; declaring
      * a spectator does not (#3684).
