@@ -12,3 +12,4 @@ Rows pair `;`-separated groups in order.
 |a Raft term/vote/log surviving a restart, an `expect`/`actual` `RaftStorage`|`DurableStoreRaftStorage.open(store)` + `RaftStorageConformanceSuite`|`consensus.md#durable-consensus-state`|
 |a one-voter Raft node, a `RaftTransport` with no peers, a node id that must survive a restart|`NoPeerRaftTransport(selfId)`|`consensus.md#a-raft-group-of-one`|
 |one more voter for a running Raft group, `VoterNotCaughtUpException`, waiting until a learner has caught up|`RaftNode.changeMembershipWithRetry`: as a learner first, then as a voter|`consensus.md#adding-a-voter-to-a-running-raft-group`|
+|`committed` that goes quiet after others updated, `LogNeedsUpdateException`, asking the user for an update|`RaftNode.needsUpdate`|`consensus.md#a-log-from-a-newer-kuilt`|

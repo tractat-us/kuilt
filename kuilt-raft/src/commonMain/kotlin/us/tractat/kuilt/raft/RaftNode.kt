@@ -158,12 +158,31 @@ public interface RaftNode {
     public val membership: StateFlow<ClusterConfig>
 
     /**
-     * The index of the highest log entry known to be committed by a quorum.
+     * The index of the highest log entry known to be committed by a quorum. While [needsUpdate] is `true`, only the entries
+     * before the first one that this node cannot read count here.
      *
      * Advances monotonically. An entry at index `i` is safe to apply to a
      * state machine once `commitIndex >= i`.
      */
     public val commitIndex: StateFlow<Long>
+
+    /**
+     * `true` while this node's log holds something that its kuilt is too old to read, because a newer one wrote it. Ask the user for an update.
+     * Nothing is lost: the node keeps all of it, and passes it on to the others.
+     *
+     * Until it is updated:
+     * - [committed], [committedFrom] and [commitIndex] stop before the first such entry. If a newer kuilt has already made it part of a snapshot,
+     *   [committedFrom] has nothing to give at all, not even what this app was given before.
+     * - [propose] fails at once with [LogNeedsUpdateException], whoever leads. Your app cannot see what the others have done since, so
+     *   what it decides would leave that out.
+     * - [snapshots] that you publish cannot cover such an entry, so the log grows.
+     *
+     * It is `false` until the node has read its storage. It goes back to `false` without an update only if the entry was never committed
+     * and another leader drops it. Most entries do commit, so ask at once and do not wait for that.
+     *
+     * @sample us.tractat.kuilt.raft.sampleNeedsUpdate
+     */
+    public val needsUpdate: StateFlow<Boolean>
 
     /**
      * A hot [Flow] of committed instructions in index order, delivered as [Committed] values.
@@ -228,7 +247,10 @@ public interface RaftNode {
      */
     public val snapshots: MutableStateFlow<Snapshot?>
 
-    /** The `lastIncludedIndex` of the most recent compaction, or `0` if nothing has been compacted. */
+    /**
+     * The `lastIncludedIndex` of the most recent compaction, or `0` if nothing has been compacted. It is above [commitIndex] while the
+     * node holds a snapshot that it is too old to read. See [needsUpdate].
+     */
     public val compactionFloor: StateFlow<Long>
 
     /**
@@ -285,8 +307,11 @@ public interface RaftNode {
      * @throws LeadershipLostException if a forwarded proposal is rejected by the target leader
      *   (e.g. the leader stepped down); the caller may retry on the new leader.
      * @throws ForwardedProposalFailedException if the leader a proposal was forwarded to reports it
-     *   failed for a non-retryable reason. Do not retry the same command. No leader in this release
-     *   reports one (#2922).
+     *   failed for a non-retryable reason. Do not retry the same command. A leader whose kuilt is too old
+     *   to read the command reports one.
+     * @throws LogNeedsUpdateException while [needsUpdate] is `true`, and if it becomes `true` while the
+     *   call still waits for a leader. The command was not sent. A call whose command is already with a
+     *   leader goes on waiting for the answer.
      * @throws NotLeaderException only in terminal cases: the node is [close]d, or the leader
      *   is rejecting proposals because a leadership transfer is in flight. A torn transport seam
      *   is not one of them: the call suspends instead (see above, #3053).

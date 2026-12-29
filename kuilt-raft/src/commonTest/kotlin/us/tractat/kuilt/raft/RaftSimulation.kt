@@ -48,6 +48,8 @@ class RaftSimulation(
      * A tiny value forces InstallSnapshot to span many chunks (see [InMemoryRaftNetwork]).
      */
     maxPayloadBytes: Int? = null,
+    /** The highest [LogEntry.needs] that a node reads, for [checkInvariants]. Given only where a test plays a newer build, and 0 elsewhere. */
+    private val knows: ((NodeId) -> Int)? = null,
     private val nodeFactory: (NodeId, RaftTransport, RaftStorage, CoroutineScope) -> RaftNode,
 ) {
     val network = InMemoryRaftNetwork(maxPayloadBytes, deliveryScope = nodeScope)
@@ -74,7 +76,46 @@ class RaftSimulation(
     private fun collectStateMachine(id: NodeId, node: RaftNode) {
         val sm = AppliedStateMachine()
         stateMachines[id] = sm
-        nodeScope.launch { node.committed.collect(sm::apply) }
+        nodeScope.launch {
+            node.committed.collect { c ->
+                noteUnreadable(id, "committed", c)
+                sm.apply(c)
+            }
+        }
+        if (knows == null) return
+        nodeScope.launch { node.committedFrom(1L).collect { noteUnreadable(id, "committedFrom", it) } }
+        nodeScope.launch { node.commitIndex.collect { noteUnreadable(id, "commitIndex", it) } }
+    }
+
+    /** What an app was given that its kuilt cannot read, see [checkInvariants]. */
+    private val unreadable = mutableListOf<String>()
+
+    private suspend fun noteUnreadable(id: NodeId, how: String, given: Committed) =
+        noteUnreadable(id, how, given.index(), needs = (given as? Committed.Entry)?.entry?.needs ?: 0)
+
+    private suspend fun noteUnreadable(id: NodeId, how: String, index: Long, needs: Int = 0) {
+        val known = knows?.invoke(id) ?: 0
+        val first = firstUnreadable(id, known)
+        if (needs > known || first != null && index >= first) unreadable += "$id was given index $index by $how, needs=$needs, and cannot read $first"
+    }
+
+    /**
+     * Where the stored log of [id] first needs more than [known]. A snapshot does not tell which of its entries it was, so then it is the snapshot's
+     * own index.
+     *
+     * It reads the whole stored log only in a test with a newer build. For each entry of a long log that costs too much elsewhere, where nobody
+     * writes one.
+     */
+    private suspend fun firstUnreadable(id: NodeId, known: Int): Long? {
+        val stored = storages.getValue(id)
+        stored.loadSnapshot()?.meta?.let { if (it.needs > known) return it.lastIncludedIndex }
+        return if (knows == null) null else stored.entries().firstOrNull { it.needs > known }?.index
+    }
+
+    private fun Committed.index(): Long = when (this) {
+        is Committed.Entry -> entry.index
+        is Committed.Internal -> index
+        is Committed.Install -> snapshot.throughIndex
     }
 
     /**
@@ -284,6 +325,7 @@ class RaftSimulation(
         done: Boolean = true,
         round: Long = 0L,
         config: ConfigPayload? = null,
+        needs: Int = 0,
     ) {
         val bytes = raftCbor.encodeToByteArray<RaftMessage>(
             RaftMessage.InstallSnapshot(
@@ -295,6 +337,7 @@ class RaftSimulation(
                 done = done,
                 round = round,
                 config = config,
+                needs = needs,
             )
         )
         network.deliver(from = from, to = to, bytes = bytes)
@@ -562,6 +605,9 @@ class RaftSimulation(
         val leaders = nodes.values.filter { it.role.value is RaftRole.Leader }
         assertTrue(leaders.size <= 1,
             "Election Safety violated: ${leaders.size} simultaneous leaders (${leaders.map { it.role.value }})")
+
+        // No app is given an entry or a snapshot that its kuilt is too old for, nor anything behind one, by any of the three ways (#4572)
+        assertTrue(unreadable.isEmpty(), "given to an app that cannot read it: $unreadable")
 
         // 2. State Machine Safety: no two nodes committed different commands at same index
         val minCommit = nodes.values.minOfOrNull { it.commitIndex.value } ?: 0L

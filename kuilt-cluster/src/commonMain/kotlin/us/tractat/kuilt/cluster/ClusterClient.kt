@@ -112,6 +112,12 @@ public class ClusterClient internal constructor(
     public val role: StateFlow<RaftRole> get() = raftNode.role
 
     /**
+     * `true` while the cluster's log holds something that this client's kuilt is too old to read. [committed] stops before it, and
+     * [propose] fails. Ask the user for an update: see [RaftNode.needsUpdate].
+     */
+    public val needsUpdate: StateFlow<Boolean> get() = raftNode.needsUpdate
+
+    /**
      * Proposes [command] with an auto-minted, monotonic `requestId`.
      *
      * Suspends until a quorum commits the entry. On transport tear the Raft engine
@@ -126,6 +132,7 @@ public class ClusterClient internal constructor(
      * @throws us.tractat.kuilt.raft.AutoSerialRefusedException if this client was built with
      *   [ClientIdentity.Durable], whose floor could not cover a serial the node drew for itself. Use
      *   the overload with a `requestId`.
+     * @throws us.tractat.kuilt.raft.LogNeedsUpdateException while [needsUpdate] is `true`.
      */
     public suspend fun propose(command: ByteArray): LogEntry =
         raftNode.propose(command)
@@ -143,6 +150,7 @@ public class ClusterClient internal constructor(
      * @throws us.tractat.kuilt.raft.RequestIdConflictException if the leader still holds a
      *   committed result for [requestId] and [command] differs from it. Nothing was appended; do
      *   not retry under the same [requestId].
+     * @throws us.tractat.kuilt.raft.LogNeedsUpdateException while [needsUpdate] is `true`.
      */
     public suspend fun propose(command: ByteArray, requestId: Long): LogEntry =
         raftNode.propose(command, requestId)

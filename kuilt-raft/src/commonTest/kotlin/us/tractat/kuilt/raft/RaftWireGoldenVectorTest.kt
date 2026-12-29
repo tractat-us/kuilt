@@ -279,17 +279,17 @@ class RaftWireGoldenVectorTest {
     @Test
     fun everyFrameTypeCarriesItsDocumentedTag() {
         val frames: List<Pair<String, RaftMessage>> = listOf(
-            "rv" to RaftMessage.RequestVote(1, 0, 0),
-            "rvr" to RaftMessage.RequestVoteResponse(1, true),
-            "ae" to RaftMessage.AppendEntries(1, 0, 0, emptyList(), 0),
-            "aer" to RaftMessage.AppendEntriesResponse(1, true),
-            "is" to RaftMessage.InstallSnapshot(1, 1, 1, 0, ByteArray(0), true),
-            "isr" to RaftMessage.InstallSnapshotResponse(1, 0),
-            "pv" to RaftMessage.PreVote(1, 0, 0, 1),
-            "pvr" to RaftMessage.PreVoteResponse(1, true, 1, 1),
-            "tn" to RaftMessage.TimeoutNow(1),
-            "fw" to RaftMessage.Forward(1, ByteArray(0)),
-            "fwr" to RaftMessage.ForwardResponse(1, ForwardOutcome.NotLeader),
+            "RV" to RaftMessage.RequestVote(1, 0, 0),
+            "RVR" to RaftMessage.RequestVoteResponse(1, true),
+            "AE" to RaftMessage.AppendEntries(1, 0, 0, emptyList(), 0),
+            "AER" to RaftMessage.AppendEntriesResponse(1, true),
+            "IS" to RaftMessage.InstallSnapshot(1, 1, 1, 0, ByteArray(0), true),
+            "ISR" to RaftMessage.InstallSnapshotResponse(1, 0),
+            "PV" to RaftMessage.PreVote(1, 0, 0, 1),
+            "PVR" to RaftMessage.PreVoteResponse(1, true, 1, 1),
+            "TN" to RaftMessage.TimeoutNow(1),
+            "FW" to RaftMessage.Forward(1, ByteArray(0)),
+            "FWR" to RaftMessage.ForwardResponse(1, ForwardOutcome.NotLeader),
         )
         val outcomes: List<Triple<String, String, ForwardOutcome>> = listOf(
             Triple("cm", "Committed", ForwardOutcome.Committed(1, 1)),
@@ -404,7 +404,7 @@ class RaftWireGoldenVectorTest {
             {
                 assertEquals(
                     REQUEST_VOTE,
-                    PRE_2160_REQUEST_VOTE.replace(tag("us.tractat.kuilt.raft.internal.RaftMessage.RequestVote"), tag("rv")),
+                    PRE_2160_REQUEST_VOTE.replace(tag("us.tractat.kuilt.raft.internal.RaftMessage.RequestVote"), tag("RV")),
                     "a payload-free frame must differ across the break in its tag and nowhere else",
                 )
             },
@@ -449,14 +449,14 @@ class RaftWireGoldenVectorTest {
                 "63312d6e6f6465372d30313233343536373839616263646566697265717565737449641b0000000218711a00ffff"
 
         const val REQUEST_VOTE =
-            "9f627276bf647465726d076c6c6173744c6f67496e64657818296b6c6173744c6f675465726d06ffff"
+            "9f625256bf647465726d076c6c6173744c6f67496e64657818296b6c6173744c6f675465726d06ffff"
 
         const val HEARTBEAT =
-            "9f626165bf647465726d076c707265764c6f67496e64657818296b707265764c6f675465726d0667656e74726965" +
+            "9f624145bf647465726d076c707265764c6f67496e64657818296b707265764c6f675465726d0667656e74726965" +
                 "739fff6c6c6561646572436f6d6d6974182965726f756e6403ffff"
 
         const val APPEND_ENTRIES =
-            "9f626165bf647465726d076c707265764c6f67496e64657818296b707265764c6f675465726d0667656e74726965" +
+            "9f624145bf647465726d076c707265764c6f67496e64657818296b707265764c6f675465726d0667656e74726965" +
                 "739fbf65696e646578182a647465726d0767636f6d6d616e645828000102030405060708090a0b0c0d0e0f101112" +
                 "137475767778797a7b7c7d7e7f80818283848586876864656475704b6579bf68636c69656e744964781f6175746f" +
                 "3a6463312d6e6f6465372d30313233343536373839616263646566697265717565737449641b0000000218711a00" +
@@ -465,13 +465,13 @@ class RaftWireGoldenVectorTest {
                 "74182965726f756e6403ffff"
 
         const val INSTALL_SNAPSHOT =
-            "9f626973bf647465726d07716c617374496e636c75646564496e6465781828706c617374496e636c756465645465" +
+            "9f624953bf647465726d07716c617374496e636c75646564496e6465781828706c617374496e636c756465645465" +
                 "726d06666f6666736574186064646174615830404142434445464748494a4b4c4d4e4f505152535455565758595a" +
                 "5b5c5d5e5f606162636465666768696a6b6c6d6e6f64646f6e65f566636f6e666967bf636f6c64a0636e6577bf66" +
                 "766f746572739f627631627632627633ff686c6561726e6572739f626c31ffffff65726f756e6403ffff"
 
         const val FORWARD =
-            "9f626677bf6f636c69656e745265717565737449640b67636f6d6d616e645828000102030405060708090a0b0c0d" +
+            "9f624657bf6f636c69656e745265717565737449640b67636f6d6d616e645828000102030405060708090a0b0c0d" +
                 "0e0f101112137475767778797a7b7c7d7e7f80818283848586876864656475704b6579bf68636c69656e74496478" +
                 "1f6175746f3a6463312d6e6f6465372d30313233343536373839616263646566697265717565737449641b000000" +
                 "0218711a00ffffff"

@@ -315,7 +315,7 @@ The floor build is the one that will be old, so it has to know this rule from th
   An absence in which nobody wrote costs nothing. The app sees the other one in `peersAhead`, as it does each member whose state it could not read, and
   its data stands still. The others still get what it writes. Once it has updated, it reads the next whole state and has everything.
 - **In Raft,** `LogEntry` has the same number. What is new in such an entry goes in its `command`, so an older node stores it and passes it on whole. It applies nothing
-  from there on and tells the app, but still stores, acks and votes. Today it would hand the entry to the app as a move. It can be elected too, and then
+  from there on and tells the app, but still stores, acks and votes. A build before 0.8 would hand the entry to the app as a move. It can be elected too, and then
   only keeps the log for the others: see [the caretaker](#raft-a-leader-that-is-too-old-for-its-own-log).
   A snapshot and a forwarded proposal have the number as well.
   The bytes of an entry without it do not change. The stored log gets a new format version, which also reads the old one.
@@ -325,7 +325,7 @@ The floor build is the one that will be old, so it has to know this rule from th
 **If the phone that wrote something new leaves, and no phone still in the room can read it, the game pauses. It goes on when that phone comes back, or when one of the others
 updates, and nothing is lost.** As long as somebody there can read it, and most of the phones are there, the game goes on by itself. The rest of this section says how.
 
-**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included. There is no code yet.** It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
+**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included.** The fields and the stop are in the code, the caretaker is not yet. Until it is, a node that is too old for its log and wins an election leads in full, and gives its own app nothing. It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
 holds an entry that it cannot read.
 
 *The words.* The members of a Raft group keep one *log*, a list of entries in one order. *Voters* elect one *leader*, which adds the entries, and an entry is *committed* once a majority
@@ -363,7 +363,7 @@ the entries from the first unreadable one on, and will not until it updates. A m
 
 **Its log grows.** It gives its app nothing from that entry on, so its app cannot take a snapshot that covers more. It keeps every entry from there on until it updates.
 
-**What the messages say.** Each is an optional field, and absent it means what the floor release did. The old build writes or reads each of them, so they are in the floor or never:
+**What the messages say.** Each is an optional field, and absent it means what the floor release did. All but the last row are in the code. The old build writes or reads each of them, so they are in the floor or never:
 
 | Where | What it says | Why |
 |---|---|---|
@@ -374,7 +374,7 @@ the entries from the first unreadable one on, and will not until it updates. A m
 | the answers to `AppendEntries` and `InstallSnapshot` | "I am too old for my log" | It is how a caretaker knows that nobody who is up can take over. A later leader can also keep such a node a learner, or hold back a new entry. |
 | `AppendEntries` and `InstallSnapshot` | "I am a caretaker", and "nobody here can take over" | The others then show no leader, and can say that the group waits for an update. |
 
-An app with a `RaftStorage` of its own has to store `needs`, in each entry and with the snapshot. The storage conformance suite will check it.
+An app with a `RaftStorage` of its own has to store `needs`, in each entry and with the snapshot. `RaftStorageConformanceSuite` checks it.
 
 **Every message of Raft gets a new tag in the floor release.** A build before 0.8 skips a field that it does not know. It would store X without its `needs`, hand it to its app, never say that it is too old, and lead in full. A room refuses
 such a build by name, but a cluster checks no version. With new tags neither end reads any message of the other. `module.md` already asks for a group to be updated all at once when that happens, as in #2160. A stored log has no tags
@@ -420,7 +420,7 @@ the example. What it cannot show:
 - *A caretaker that writes nothing.* It is as safe. But then a leader that writes no empty entry is a second kind of leader, in the code that has the most to lose from one. The empty entry commits only what a majority already
   has, and a node does not have to understand an entry to count its copies.
 
-**It is built in this order.**
+**It is built in this order.** The first two are done.
 
 1. *A refactor with no change of behaviour.* `RaftEngine` asks "am I the leader?" in 20 places. They are split into "copies the log" (heartbeats, answers, the check for a majority, snapshots, the empty entry, commits and the end of a change of voters) and "serves
    clients" (proposals, reads, a new change of voters, `transferLeadership`, the memory of request ids, and the proposals that waited).
@@ -429,8 +429,8 @@ the example. What it cannot show:
 
 Its tests all run through `RaftSimulation`, with a newer build made up for them: the example; a crash in the middle of a hand-over; a lost `TimeoutNow`; two voters to choose from among four; the five voters above; a target with an old tail in
 its log; a target that is too old and ignores `TimeoutNow`; a change of voters that becomes committed during a hand-over; a caretaker whose removal is in its log; a restart of a too-old node, which has to work it out again from disk; a snapshot with `needs` that a caretaker sends on; a refused `Forward`; the group that waits, with no new
-moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. That a too-old node gives its app nothing and serves nobody becomes an invariant with a
-check of its own when the code lands.
+moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. That a too-old node gives its app nothing is an invariant of `RaftSimulation`. That it serves nobody becomes one
+with the caretaker.
 
 **What a change to `Quilter` may be, from the floor on.** In both tables, a field that is absent means exactly what the floor release did. A newer build reads an
 older one's frames so.

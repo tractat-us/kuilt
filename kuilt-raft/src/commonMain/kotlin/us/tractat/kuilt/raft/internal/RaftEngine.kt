@@ -45,6 +45,7 @@ import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.LeadershipTransferAbandonReason
 import us.tractat.kuilt.raft.LeadershipTransferException
 import us.tractat.kuilt.raft.LogEntry
+import us.tractat.kuilt.raft.LogNeedsUpdateException
 import us.tractat.kuilt.raft.MembershipChangeInProgressException
 import us.tractat.kuilt.raft.MembershipRefusal
 import us.tractat.kuilt.raft.VoterNotCaughtUpException
@@ -212,6 +213,12 @@ internal fun snapshotSliceBytes(wireCap: Int, reserve: Int): Int {
  */
 internal const val WEDGE_SUSPECTED_RUN: Int = 64
 
+/**
+ * The highest [LogEntry.needs] this build reads. A later kuilt that writes what an older one must not give to its app raises it, and writes that number
+ * with it. What an older one can read goes on being written with the number it had.
+ */
+internal const val KNOWN_NEEDS: Int = 0
+
 internal class RaftEngine(
     private val bootstrapConfig: ClusterConfig,
     private val transport: RaftTransport,
@@ -220,6 +227,8 @@ internal class RaftEngine(
     private val scope: CoroutineScope,
     private val onMetric: ((RaftMetric) -> Unit)?,
     identity: ClientIdentity = ClientIdentity.Auto,
+    /** The highest [LogEntry.needs] that this build reads. Only a test gives another, to play a newer build. */
+    internal val knows: Int = KNOWN_NEEDS,
 ) : RaftNode {
 
     // ── Bootstrap shape (#2676) ───────────────────────────────────────────────
@@ -326,6 +335,9 @@ internal class RaftEngine(
 
     private val _commitIndex = MutableStateFlow(0L)
     override val commitIndex: StateFlow<Long> = _commitIndex.asStateFlow()
+
+    private val _needsUpdate = MutableStateFlow(false)
+    override val needsUpdate: StateFlow<Boolean> = _needsUpdate.asStateFlow()
 
     private val _membership = MutableStateFlow(bootstrapConfig)
     override val membership: StateFlow<ClusterConfig> = _membership.asStateFlow()
@@ -559,6 +571,9 @@ internal class RaftEngine(
      * likely to produce one.
      */
     private var snapshotEnvelopeOverBudgetWarnLogged: Boolean = false
+
+    /** Whether [noteWhetherTooOld] has warned. Once per node, as with [ceilingWarnLogged]. */
+    private var needsUpdateWarnLogged: Boolean = false
 
     // ── Wedge detection (#1898) ───────────────────────────────────────────────
     /**
@@ -909,6 +924,7 @@ internal class RaftEngine(
         bootstrapConfig,
         // Half the shortest election timeout, in heartbeats. Rounded down, an answer would often be late by the phase alone.
         patience = ceil(raftConfig.electionTimeoutMin / 2 / raftConfig.heartbeatInterval).toInt(),
+        knows = knows,
     )
 
     init {
@@ -986,11 +1002,12 @@ internal class RaftEngine(
                 // Seed the membershipState baseline from the snapshot so a node that crashed after compacting
                 // past a config change recovers under that change (the config entry is gone from the log).
                 state.snapshotConfig = meta.config
+                state.snapshotNeeds = meta.needs
                 state.snapshotVotersSince = meta.lastIncludedIndex
                 _compactionFloor.value = state.snapshotIndex
                 if (state.currentCommitIndex < state.snapshotIndex) {
                     state.currentCommitIndex = state.snapshotIndex
-                    _commitIndex.value = state.snapshotIndex
+                    if (state.snapshotIndex <= state.lastReadable) _commitIndex.value = state.snapshotIndex
                 }
             }
             // Load only entries ABOVE the snapshot floor. `saveSnapshot` is durable-before-discardLogPrefix
@@ -999,11 +1016,12 @@ internal class RaftEngine(
             // prefix into the in-memory log, and the positional log math (RaftLogMath: log[index - snapshotIndex
             // - 1], which assumes the list begins at snapshotIndex + 1) would then silently return the wrong
             // entry for every lookup. Filtering here restores the invariant regardless of the crash window.
-            state.log.addAll(checkedRestoredEntries(storage.entries(state.snapshotIndex + 1)))
+            state.append(checkedRestoredEntries(storage.entries(state.snapshotIndex + 1)))
             // Recompute effective membershipState from the recovered log + snapshot (restart recovery).
             // This is load-bearing: a node that crashed mid-transition comes back under exactly
             // the config its durable log justifies — no special restart path needed.
             recomputeMembership()
+            noteWhetherTooOld()
             // Set initial role (consults membershipState.isLearner, so must run after recomputeMembership)
             office = restingOffice()
             // Start actor and message subscription
@@ -1097,6 +1115,24 @@ internal class RaftEngine(
         emitTrace(RaftTraceEvent.FrameUndecodable(nextClock(), transport.selfId, from, byteCount))
     }
 
+    /**
+     * Tells the app when this build has become too old for the log, or no longer is, and fails the proposals that still wait for a leader. It runs
+     * after each command, so nothing that changes the log can forget it, and before [flushWaitingForLeader] sends such a proposal. One that is
+     * with a leader waits for the answer.
+     */
+    private fun noteWhetherTooOld() {
+        if (state.tooOld == _needsUpdate.value) return
+        _needsUpdate.value = state.tooOld
+        if (!state.tooOld) return
+        forwarder.failWaiting(LogNeedsUpdateException())
+        if (needsUpdateWarnLogged) return
+        needsUpdateWarnLogged = true
+        logger.warn {
+            "[raft:${transport.selfId}] the log holds an entry or a snapshot from a newer kuilt, and this one reads only up to needs=$knows. The app is given " +
+                "nothing from there on, and its proposals fail, until this app is updated. Nothing is lost."
+        }
+    }
+
     private fun startActor() {
         scope.launch {
             try {
@@ -1105,7 +1141,7 @@ internal class RaftEngine(
                     when (c) {
                         is EngineCommand.IncomingMessage  -> onMessage(c.from, c.message)
                         is EngineCommand.UndecodableMessage -> onUndecodableMessage(c.from, c.byteCount)
-                        is EngineCommand.Propose          -> onLocalPropose(c.command, c.requestId, c.response)
+                        is EngineCommand.Propose          -> onLocalPropose(c.command, c.requestId, c.needs, c.response)
                         is EngineCommand.ChangeMembership -> onChangeMembership(c.target, c.response)
                         is EngineCommand.ElectionTimeout  -> onElectionTimeout()
                         is EngineCommand.HeartbeatTick    -> onHeartbeat()
@@ -1122,6 +1158,7 @@ internal class RaftEngine(
                         is EngineCommand.SendFailed       -> throw c.cause
                         is EngineCommand.Close            -> { cmd.close(); break }
                     }
+                    noteWhetherTooOld()
                     if (!closing) flushWaitingForLeader()
                 }
             } finally {
@@ -2266,7 +2303,7 @@ internal class RaftEngine(
         val noOpIndex = state.lastLogIndex + 1L
         readIndexTracker.onNoOpAppended(noOpIndex)   // gate for readIndex(): must not return before this commits
         val noOp = LogEntry(noOpIndex, state.currentTerm, byteArrayOf(), isNoOp = true)
-        state.log += noOp
+        state.append(noOp)
         storage.appendEntries(listOf(noOp))
         otherMembers.forEach { sendEntries(it) }
         // Single-voter: no peers will ACK — check for immediate commit.
@@ -2680,8 +2717,10 @@ internal class RaftEngine(
      * conservatism [proposeEnvelopeBytes] takes and for the same reason; the cost is ~40 B of
      * over-reserve early in a transfer, and it is the direction that fails safe.
      *
-     * **Why it is not cached.** The result is a pure function of the snapshot's `config`, which
-     * changes only at a compaction; a cache keyed on it would be sound. But this runs once per chunk
+     * **Why `needs` is that of the stored snapshot.** A transfer in flight can carry an older one, and that one needs no more.
+     *
+     * **Why it is not cached.** The result is a pure function of the snapshot's `config` and `needs`, which
+     * change only at a compaction; a cache keyed on them would be sound. But this runs once per chunk
      * (twice on a transfer's first, see `SnapshotSender.nextChunk`) on the actor loop against a
      * `copyOfRange` of up to `snapshotChunkCeiling` bytes taken in the same call, and it encodes only
      * the config — the copy dominates it by orders of magnitude. On a refusal there is no copy and no
@@ -2697,6 +2736,7 @@ internal class RaftEngine(
             done = false,
             config = config,
             round = Long.MAX_VALUE,
+            needs = state.snapshotNeeds,
         )
         return raftCbor.encodeToByteArray(probe).size
     }
@@ -2795,6 +2835,7 @@ internal class RaftEngine(
                 done = chunk.done,
                 config = chunk.meta.config,
                 round = round,
+                needs = chunk.meta.needs,
             )
         )
         return true
@@ -2990,11 +3031,23 @@ internal class RaftEngine(
         return null
     }
 
+    /** Every answer to a leader is made here or in the function below, so that each says whether this node is too old for its log. */
+    private fun installSnapshotResponse(nextOffset: Long, echoedRound: Long = 0L) =
+        RaftMessage.InstallSnapshotResponse(state.currentTerm, nextOffset, echoedRound, tooOld = state.tooOld)
+
+    private fun appendEntriesResponse(
+        success: Boolean,
+        matchIndex: Long = 0L,
+        conflictIndex: Long? = null,
+        conflictTerm: Long? = null,
+        echoedRound: Long,
+    ) = RaftMessage.AppendEntriesResponse(state.currentTerm, success, matchIndex, conflictIndex, conflictTerm, echoedRound, tooOld = state.tooOld)
+
     /** Follower: reassemble chunks in order, then install the snapshot once the final chunk arrives. */
     private suspend fun onInstallSnapshot(from: NodeId, m: RaftMessage.InstallSnapshot) {
         val malformed = snapshotChunkRefusal(from, m)
         if (malformed != null) { refuseFrame(from, m, malformed); return }
-        if (m.term < state.currentTerm) { send(from, RaftMessage.InstallSnapshotResponse(state.currentTerm, 0L)); return }
+        if (m.term < state.currentTerm) { send(from, installSnapshotResponse(0L)); return }
         val belowFloor = committedTermFloorRefusal(from, m)
         if (belowFloor != null) { refuseFrame(from, m, belowFloor); return }
         if (m.term > state.currentTerm) stepDown(m.term, StepDownReason.HigherTermObserved)
@@ -3018,7 +3071,7 @@ internal class RaftEngine(
         resetElectionTimeout()
         armLeaderLease()
 
-        val meta = SnapshotMeta(m.lastIncludedIndex, m.lastIncludedTerm, m.config)
+        val meta = SnapshotMeta(m.lastIncludedIndex, m.lastIncludedTerm, m.config, m.needs)
         if (m.lastIncludedIndex <= state.currentCommitIndex) {
             answerThatWeHaveIt(from, m, meta)
             return
@@ -3026,7 +3079,7 @@ internal class RaftEngine(
         when (val outcome = snapshotReceiver.onChunk(meta, m.offset, m.data, m.done)) {
             is SnapshotReceiver.ChunkOutcome.ReAdvertise -> {
                 debug { "onInstallSnapshot($from): out-of-order offset=${m.offset} (have=${outcome.haveOffset}) → re-advertise, await resend" }
-                send(from, RaftMessage.InstallSnapshotResponse(state.currentTerm, outcome.haveOffset, echoedRound = m.round))
+                send(from, installSnapshotResponse(outcome.haveOffset, echoedRound = m.round))
             }
             is SnapshotReceiver.ChunkOutcome.TooLarge -> {
                 // The reassembly was discarded before the append, so we hold nothing: re-advertise 0,
@@ -3039,11 +3092,11 @@ internal class RaftEngine(
                 // whole signal was one `debug` line, so an operator saw a follower that never caught
                 // up with nothing naming the knob that would fix it.
                 reportSnapshotRejectedSizeCeiling(from, meta, outcome)
-                send(from, RaftMessage.InstallSnapshotResponse(state.currentTerm, 0L, echoedRound = m.round))
+                send(from, installSnapshotResponse(0L, echoedRound = m.round))
             }
             is SnapshotReceiver.ChunkOutcome.AwaitMore -> {
                 debug { "onInstallSnapshot($from): chunk offset=${m.offset} accepted (have=${outcome.haveOffset}), await more" }
-                send(from, RaftMessage.InstallSnapshotResponse(state.currentTerm, outcome.haveOffset, echoedRound = m.round))
+                send(from, installSnapshotResponse(outcome.haveOffset, echoedRound = m.round))
             }
             is SnapshotReceiver.ChunkOutcome.Complete -> finalizeInstalledSnapshot(from, m, outcome.meta, outcome.bytes)
         }
@@ -3125,7 +3178,7 @@ internal class RaftEngine(
     private fun answerThatWeHaveIt(from: NodeId, m: RaftMessage.InstallSnapshot, meta: SnapshotMeta) {
         debug { "onInstallSnapshot($from): through=${m.lastIncludedIndex} is covered by commit=${state.currentCommitIndex} — not collected" }
         snapshotReceiver.forget(meta)
-        send(from, RaftMessage.AppendEntriesResponse(state.currentTerm, true, m.lastIncludedIndex, echoedRound = m.round))
+        send(from, appendEntriesResponse(true, m.lastIncludedIndex, echoedRound = m.round))
     }
 
     /** Persist + apply a fully-reassembled snapshot above our commit index, reset the log around it, and emit the install. */
@@ -3136,23 +3189,25 @@ internal class RaftEngine(
         bytes: ByteArray,
     ) {
         // `meta` is the SnapshotReceiver.Complete outcome's meta — identical to the per-chunk meta the
-        // receiver reassembled under (SnapshotMeta(m.lastIncludedIndex, m.lastIncludedTerm, m.config)),
+        // receiver reassembled under (made in [onInstallSnapshot]),
         // so we reuse it here instead of rebuilding it from `m`.
         storage.saveSnapshot(meta, bytes)
         // Keep the suffix only if our entry at the boundary matches the snapshot's term (Log Matching);
         // otherwise the whole local log is suspect — discard it and rebuild from the snapshot.
         if (state.entryAt(m.lastIncludedIndex)?.term == m.lastIncludedTerm) {
             storage.discardLogPrefix(m.lastIncludedIndex)
-            state.log.removeAll { it.index <= m.lastIncludedIndex }
+            state.discardThrough(m.lastIncludedIndex)
         } else {
             storage.truncateFrom(0L)
-            state.log.clear()
+            state.clearLog()
         }
         state.snapshotIndex = m.lastIncludedIndex
         state.snapshotTerm = m.lastIncludedTerm
+        state.snapshotNeeds = m.needs
+        val readable = m.lastIncludedIndex <= state.lastReadable
         if (state.currentCommitIndex < m.lastIncludedIndex) {
             state.currentCommitIndex = m.lastIncludedIndex
-            _commitIndex.value = m.lastIncludedIndex
+            if (readable) _commitIndex.value = m.lastIncludedIndex
         }
         _compactionFloor.value = state.snapshotIndex
         // Adopt the snapshot's effective config as the recompute baseline, then recompute membershipState:
@@ -3163,11 +3218,11 @@ internal class RaftEngine(
         state.snapshotVotersSince = m.lastIncludedIndex
         recomputeMembership()
         reevaluateSelfRole()
-        _committed.emit(Committed.Install(Snapshot(m.lastIncludedIndex, bytes)))
+        if (readable) _committed.emit(Committed.Install(Snapshot(m.lastIncludedIndex, bytes)))
         snapshotReceiver.reset()
         debug { "finalizeInstalledSnapshot($from): INSTALLED through=${m.lastIncludedIndex} term=${m.lastIncludedTerm} commit=${state.currentCommitIndex} logTail=${state.log.firstOrNull()?.index}..${state.log.lastOrNull()?.index} membershipState=${state.membershipState}" }
         emitTrace(RaftTraceEvent.InstallSnapshotAccepted(nextClock(), from, transport.selfId, m.lastIncludedIndex))
-        send(from, RaftMessage.InstallSnapshotResponse(state.currentTerm, bytes.size.toLong(), echoedRound = m.round))
+        send(from, installSnapshotResponse(bytes.size.toLong(), echoedRound = m.round))
     }
 
     /**
@@ -3326,7 +3381,7 @@ internal class RaftEngine(
             //
             // Matches the sibling InstallSnapshot stale-term rejection, which already replies with
             // the `echoedRound = 0L` default.
-            send(from, RaftMessage.AppendEntriesResponse(state.currentTerm, false, echoedRound = 0L))
+            send(from, appendEntriesResponse(false, echoedRound = 0L))
             return
         }
         if (m.term > state.currentTerm) stepDown(m.term, StepDownReason.HigherTermObserved)
@@ -3409,8 +3464,7 @@ internal class RaftEngine(
                 )
                 send(
                     from,
-                    RaftMessage.AppendEntriesResponse(
-                        term = state.currentTerm,
+                    appendEntriesResponse(
                         success = false,
                         conflictIndex = resolvedConflictIndex,
                         conflictTerm = conflictTerm,
@@ -3450,7 +3504,7 @@ internal class RaftEngine(
                 if (existing == null) { appendFrom = i; break }         // first index past our tail
                 if (existing.term != entry.term) {                      // term conflict — truncate from here
                     storage.truncateFrom(entry.index)
-                    state.log.removeAll { it.index >= entry.index }
+                    state.truncateFrom(entry.index)
                     // Adopt-on-append: recompute membershipState after rollback so a truncated config entry
                     // is immediately uneffected (§6 rollback safety).
                     recomputeMembership()
@@ -3464,7 +3518,7 @@ internal class RaftEngine(
                 // at index <= snapshotIndex can only precede `appendFrom`; the guard is a defensive no-op.
                 val toAdd = m.entries.subList(appendFrom, m.entries.size).filter { it.index > state.snapshotIndex }
                 if (toAdd.isNotEmpty()) {
-                    state.log.addAll(toAdd)
+                    state.append(toAdd)
                     storage.appendEntries(toAdd)
                     // Adopt-on-append: recompute membershipState after adding entries — a config entry
                     // in toAdd takes effect immediately on the follower.
@@ -3517,7 +3571,7 @@ internal class RaftEngine(
                 matchIndex = acceptedMatchIndex,
             )
         )
-        send(from, RaftMessage.AppendEntriesResponse(state.currentTerm, true, acceptedMatchIndex, echoedRound = m.round))
+        send(from, appendEntriesResponse(true, acceptedMatchIndex, echoedRound = m.round))
     }
 
     /**
@@ -3638,28 +3692,8 @@ internal class RaftEngine(
         var committedConfigEntry: LogEntry? = null
         for (idx in (state.currentCommitIndex + 1)..newCommit) {
             val entry = state.entryAt(idx) ?: continue
-            when {
-                entry.config != null -> {
-                    // Config entry: withhold the payload, but mark the index so a folding consumer's
-                    // applied prefix can still cross it (#1718).
-                    _committed.emit(Committed.Internal(idx))
-                    committedConfigEntry = entry
-                }
-                entry.isNoOp -> {
-                    // §5.4.2 no-op: same — the index is marked, the entry never surfaces.
-                    _committed.emit(Committed.Internal(idx))
-                }
-                else -> {
-                    detectCollision(entry)
-                    emitProposeCommittedAndApplied(entry)
-                    _committed.emit(Committed.Entry(entry))
-                    // Best-effort leader cache: record on the leader only (a follower would accumulate
-                    // entries it never serves; the cache is leader-scoped and cleared on step-down). A leader that
-                    // serves has served for its whole term, so it has remembered all of them, see [Office].
-                    if (serves) dedupCache.record(entry.dedupKey, entry)
-                }
-            }
-            _commitIndex.value = idx
+            if (entry.config != null) committedConfigEntry = entry
+            if (idx <= state.lastReadable) giveToTheApp(entry)
             val matches = pending.filter { (i, _) -> i == idx }
             pending.removeAll(matches)
             matches.forEach { (_, d) -> d.complete(entry) }
@@ -3686,6 +3720,24 @@ internal class RaftEngine(
             debug { "advanceCommit: leader not promotable (removal committed) — stepping down (RemovedFromConfig)" }
             stepDownToFollower(StepDownReason.RemovedFromConfig)
         }
+    }
+
+    /** A committed [entry], in the order of the log. [advanceCommit] calls it for nothing that this build is too old for, see [RaftState.lastReadable]. */
+    private suspend fun giveToTheApp(entry: LogEntry) {
+        if (entry.config != null || entry.isNoOp) {
+            // A config entry or a §5.4.2 no-op: withhold the payload, but mark the index so a folding consumer's
+            // applied prefix can still cross it (#1718).
+            _committed.emit(Committed.Internal(entry.index))
+        } else {
+            detectCollision(entry)
+            emitProposeCommittedAndApplied(entry)
+            _committed.emit(Committed.Entry(entry))
+            // Best-effort leader cache: record on the leader only (a follower would accumulate
+            // entries it never serves; the cache is leader-scoped and cleared on step-down). A leader that
+            // serves has served for its whole term, so it has remembered all of them, see [Office].
+            if (serves) dedupCache.record(entry.dedupKey, entry)
+        }
+        _commitIndex.value = entry.index
     }
 
     /**
@@ -3750,13 +3802,17 @@ internal class RaftEngine(
      *
      * When [fromIndex] falls at or below [snapshotIndex], loads the stored snapshot and
      * prepends a [Committed.Install] so the subscriber can reset its state machine.
+     *
+     * Of what lies past [RaftState.lastReadable] it hands out nothing, and the cut is still the whole commit index: an entry that the subscriber's
+     * buffer holds from before a snapshot that this build cannot read has lost what came before it.
      */
     private suspend fun onCommitCut(c: EngineCommand.CommitCut) {
-        val install = if (c.fromIndex <= state.snapshotIndex && state.snapshotIndex > 0L)
+        val upTo = minOf(state.currentCommitIndex, state.lastReadable)
+        val install = if (c.fromIndex <= state.snapshotIndex && state.snapshotIndex in 1L..upTo)
             storage.loadSnapshot()?.let { Snapshot(it.meta.lastIncludedIndex, it.state) } else null
         val from = maxOf(c.fromIndex, state.snapshotIndex + 1)
         val replay = logSliceFrom(state.log, state.snapshotIndex, from)
-            .filter { it.index <= state.currentCommitIndex }
+            .filter { it.index <= upTo }
             .map { it.asCommitted() }
         c.response.complete(CommitCutResult(replay, state.currentCommitIndex, install))
     }
@@ -3764,6 +3820,7 @@ internal class RaftEngine(
     private suspend fun onCompact() {
         val s = snapshots.value ?: return
         if (s.throughIndex <= state.snapshotIndex || s.throughIndex > state.currentCommitIndex) return
+        if (s.throughIndex > state.lastReadable) return     // the app was not given all of it
         val term = state.termAt(s.throughIndex) ?: return   // must be a live, committed entry
         // The membershipState the snapshot must carry is the config as of `throughIndex` — the highest-index
         // config entry at or below the cut, else the config the prior snapshot already recorded. It must
@@ -3772,14 +3829,17 @@ internal class RaftEngine(
         val configAsOfCut = state.log.lastOrNull { it.config != null && it.index <= s.throughIndex }?.config
             ?: state.snapshotConfig
         val votersSince = configAsOfCut?.let { firstIndexThatNames(it.new.voters, upTo = s.throughIndex) } ?: 0L
-        storage.saveSnapshot(SnapshotMeta(s.throughIndex, term, configAsOfCut), s.state)   // durable FIRST
+        val needs = state.log.filter { it.index <= s.throughIndex }.maxOfOrNull { it.needs } ?: 0
+        val meta = SnapshotMeta(s.throughIndex, term, configAsOfCut, maxOf(needs, state.snapshotNeeds))
+        storage.saveSnapshot(meta, s.state)                                  // durable FIRST
         storage.discardLogPrefix(s.throughIndex)                             // then drop prefix
-        state.log.removeAll { it.index <= s.throughIndex }
+        state.discardThrough(s.throughIndex)
         state.snapshotIndex = s.throughIndex
         state.snapshotTerm = term
         // Retain the compacted config as the snapshot baseline so a subsequent recompute (or restart)
         // still resolves membershipState correctly once the config entry is gone from the live log.
         state.snapshotConfig = configAsOfCut
+        state.snapshotNeeds = meta.needs
         state.snapshotVotersSince = votersSince
         _compactionFloor.value = state.snapshotIndex
         emitTrace(RaftTraceEvent.Compacted(nextClock(), transport.selfId, state.snapshotIndex, state.snapshotTerm))
@@ -3794,13 +3854,17 @@ internal class RaftEngine(
      * [onPropose]) is deliberate: forwarded proposals reach [onPropose] via [onForward] carrying the
      * *originator's* key, which must NOT be re-stamped and must NOT count as a serial this node issued.
      */
-    private suspend fun onLocalPropose(command: ByteArray, requestId: Long?, response: CompletableDeferred<LogEntry>) {
+    private suspend fun onLocalPropose(command: ByteArray, requestId: Long?, needs: Int, response: CompletableDeferred<LogEntry>) {
+        if (state.tooOld) {
+            response.completeExceptionally(LogNeedsUpdateException())
+            return
+        }
         val reqId = requestId ?: ++serial
         collisions.issued(reqId)
-        onPropose(command, DedupKey(myClientId, reqId), response)
+        onPropose(command, DedupKey(myClientId, reqId), needs, response)
     }
 
-    private suspend fun onPropose(command: ByteArray, dedupKey: DedupKey?, response: CompletableDeferred<LogEntry>) {
+    private suspend fun onPropose(command: ByteArray, dedupKey: DedupKey?, needs: Int, response: CompletableDeferred<LogEntry>) {
         if (serves) {
             // §3.10: a transfer still rejects proposals while the target catches up.
             val transferInFlight = transfer.inFlightTarget
@@ -3827,7 +3891,7 @@ internal class RaftEngine(
         }
         // Cache misses must fit before append; non-leaders must fit before queueing/forwarding.
         // Measure around the originator's id, which is preserved in the appended entry.
-        proposeRefusal(command, dedupKey?.clientId ?: clientIdProbe)?.let { refusal ->
+        proposeRefusal(command, dedupKey?.clientId ?: clientIdProbe, needs)?.let { refusal ->
             response.completeExceptionally(refusal)
             return
         }
@@ -3837,16 +3901,16 @@ internal class RaftEngine(
             // EngineCommand.ReapCancelledForwards, which proposeWithRequestId enqueues on cancel.
             // Do NOT use invokeOnCompletion to mutate the forwarder maps — that runs on the
             // caller's thread and races the actor loop, which is the sole owner of the maps.
-            when (val d = forwarder.forward(response, command, dedupKey, office.leader, transport.selfId)) {
+            when (val d = forwarder.forward(response, command, dedupKey, office.leader, transport.selfId, needs)) {
                 is ProposalForwarder.ForwardDecision.SendToLeader ->
-                    send(d.leaderId, RaftMessage.Forward(d.id, d.command, d.dedupKey))
+                    send(d.leaderId, RaftMessage.Forward(d.id, d.command, d.dedupKey, d.needs))
                 ProposalForwarder.ForwardDecision.Queued -> Unit
             }
             return
         }
         val index = state.lastLogIndex + 1L
-        val entry = LogEntry(index, state.currentTerm, command, dedupKey = dedupKey)
-        state.log += entry
+        val entry = LogEntry(index, state.currentTerm, command, dedupKey = dedupKey, needs = needs)
+        state.append(entry)
         storage.appendEntries(listOf(entry))
         emitTrace(RaftTraceEvent.ClientRequest(nextClock(), transport.selfId, index, state.currentTerm))
         proposeStartTimes[index] = TimeSource.Monotonic.markNow()
@@ -3879,6 +3943,12 @@ internal class RaftEngine(
 
     override suspend fun propose(command: ByteArray, requestId: Long): LogEntry =
         proposeWithRequestId(command, requestId)
+
+    /** [propose] for a command whose reader has to know [needs]. Nothing in this build writes one. Its tests do, in the part of a newer build. */
+    internal suspend fun proposeNeeding(needs: Int, command: ByteArray): LogEntry {
+        require(needs <= knows) { "this build reads up to $knows, and cannot write what needs $needs" }
+        return proposeWithRequestId(command, requestId = null, needs)
+    }
 
     override fun mayHaveProposed(entry: LogEntry): Boolean {
         val key = entry.dedupKey ?: return true
@@ -3975,8 +4045,8 @@ internal class RaftEngine(
      * gate's shape for itself in [chunkBytes] / [snapshotChunkReserve] (#2720); note the reserve
      * differs there by the payload array's own header, for the reason [snapshotChunkReserve] gives.
      */
-    private fun checkProposeFitsTransport(command: ByteArray) {
-        proposeRefusal(command, clientIdProbe)?.let { throw it }
+    private fun checkProposeFitsTransport(command: ByteArray, needs: Int) {
+        proposeRefusal(command, clientIdProbe, needs)?.let { throw it }
     }
 
     /**
@@ -3989,9 +4059,9 @@ internal class RaftEngine(
      * the proposer's [DedupKey] unchanged, so measuring the envelope around its own id would
      * under-reserve for every forwarder whose id is wider (#2155).
      */
-    private fun proposeRefusal(command: ByteArray, clientId: ClientId): PayloadTooLarge? {
+    private fun proposeRefusal(command: ByteArray, clientId: ClientId, needs: Int): PayloadTooLarge? {
         val budget = transport.maxPayloadBytes ?: return null
-        val reserved = maxOf(HEADER_BUDGET, proposeEnvelopeBytes(clientId))
+        val reserved = maxOf(HEADER_BUDGET, proposeEnvelopeBytes(clientId, needs))
         val limit = (budget - reserved).coerceAtLeast(0)
         val wireBytes = raftCbor.encodeToByteArray(ByteArraySerializer(), command).size
         return if (wireBytes > limit) PayloadTooLarge(wireBytes, limit, reserved) else null
@@ -4042,7 +4112,7 @@ internal class RaftEngine(
      * [clientId] is the id the entry will carry: this node's [clientIdProbe] for a local propose, the
      * originator's for a forwarded one (see [proposeRefusal]).
      */
-    private fun proposeEnvelopeBytes(clientId: ClientId): Int {
+    private fun proposeEnvelopeBytes(clientId: ClientId, needs: Int): Int {
         val empty = ByteArray(0)
         val probe: RaftMessage = RaftMessage.AppendEntries(
             term = MAX_PLAUSIBLE_TERM,
@@ -4054,6 +4124,7 @@ internal class RaftEngine(
                     term = MAX_PLAUSIBLE_TERM,
                     command = empty,
                     dedupKey = DedupKey(clientId, Long.MAX_VALUE),
+                    needs = needs,
                 ),
             ),
             leaderCommit = MAX_PLAUSIBLE_INDEX,
@@ -4063,13 +4134,13 @@ internal class RaftEngine(
             raftCbor.encodeToByteArray(ByteArraySerializer(), empty).size
     }
 
-    private suspend fun proposeWithRequestId(command: ByteArray, requestId: Long?): LogEntry {
+    private suspend fun proposeWithRequestId(command: ByteArray, requestId: Long?, needs: Int = 0): LogEntry {
         // Auto-serial calls cannot be committed retries; keep their refusal before serial allocation.
         // Pinned requests must reach the actor so a leader can consult its committed-result cache.
-        if (requestId == null) checkProposeFitsTransport(command)
+        if (requestId == null) checkProposeFitsTransport(command, needs)
         val d = CompletableDeferred<LogEntry>()
         try {
-            cmd.send(EngineCommand.Propose(command, requestId, d))
+            cmd.send(EngineCommand.Propose(command, requestId, needs, d))
         } catch (_: ClosedSendChannelException) {
             throw NotLeaderException("node is closed")
         }
@@ -4233,7 +4304,7 @@ internal class RaftEngine(
     private suspend fun appendConfigEntry(payload: ConfigPayload) {
         val index = state.lastLogIndex + 1L
         val entry = LogEntry(index, state.currentTerm, byteArrayOf(), config = payload)
-        state.log += entry
+        state.append(entry)
         storage.appendEntries(listOf(entry))
         // recomputeMembership() emits the ConfigChange trace event (unified leader+follower path),
         // so we do not emit it here — doing so would double-emit on the leader.
@@ -4709,10 +4780,15 @@ internal class RaftEngine(
             send(from, RaftMessage.ForwardResponse(m.clientRequestId, ForwardOutcome.NotLeader))
             return
         }
+        if (m.needs > knows) {
+            // We would write an entry that says what it needs and that we give no app of our own. Whoever leads next may know enough, but we would refuse it again.
+            send(from, RaftMessage.ForwardResponse(m.clientRequestId, ForwardOutcome.Failed, knows = knows))
+            return
+        }
         val d = CompletableDeferred<LogEntry>()
         // Append under the proposer's own dedupKey UNCHANGED — the leader must not re-stamp it (that
         // would defeat exactly-once) and does not count it among the serials it issued itself.
-        onPropose(m.command, m.dedupKey, d)
+        onPropose(m.command, m.dedupKey, m.needs, d)
         scope.launch {
             val outcome = try {
                 val e = d.await()
@@ -4769,7 +4845,8 @@ internal class RaftEngine(
         }
         when (val o = m.outcome) {
             // Re-wrap with the proposer's own dedupKey so the returned entry matches what the leader appended.
-            is ForwardOutcome.Committed -> pf.deferred.complete(LogEntry(o.index, o.term, pf.command, dedupKey = pf.dedupKey))
+            is ForwardOutcome.Committed ->
+                pf.deferred.complete(LogEntry(o.index, o.term, pf.command, dedupKey = pf.dedupKey, needs = pf.needs))
             // Not retryable: the leader refused it before appending, and would refuse it again (#2155).
             // The same exception, with the same numbers, as a local propose over the budget throws.
             is ForwardOutcome.PayloadTooLarge ->
@@ -4779,7 +4856,10 @@ internal class RaftEngine(
             // Not retryable, so deliberately not a LeadershipLostException: a retry loop catching that
             // type must not resend a command the leader judged permanently failed (#2922).
             ForwardOutcome.Failed ->
-                pf.deferred.completeExceptionally(ForwardedProposalFailedException())
+                pf.deferred.completeExceptionally(
+                    m.knows?.let { ForwardedProposalFailedException("the leader runs an older kuilt, which reads up to $it, and this command needs ${pf.needs}") }
+                        ?: ForwardedProposalFailedException(),
+                )
             // The leader-local type, not ForwardedProposalFailedException: one catch must cover a
             // caller whose node leads and one whose node forwards (#2923).
             ForwardOutcome.RequestIdConflict ->
@@ -4803,11 +4883,11 @@ internal class RaftEngine(
                     // The forward stays in the forwarder's map across this suspendable onPropose so teardown
                     // (forwarder.failAll) still owns the deferred until it lands in `pending`; evict it only
                     // AFTER onPropose returns (deferred now in `pending`).
-                    onPropose(action.pf.command, action.pf.dedupKey, action.pf.deferred)
+                    onPropose(action.pf.command, action.pf.dedupKey, action.pf.needs, action.pf.deferred)
                     forwarder.reProposed(action.id)
                 }
                 is ProposalForwarder.FlushAction.SendToLeader ->
-                    send(action.leaderId, RaftMessage.Forward(action.id, action.command, action.dedupKey))
+                    send(action.leaderId, RaftMessage.Forward(action.id, action.command, action.dedupKey, action.needs))
             }
         }
     }
@@ -5042,7 +5122,7 @@ internal class RaftEngine(
      * - **Our commit index standing still.** A node that is committing is making progress, whatever it
      *   is refusing — most concretely a wedged voter that campaigned and won inside its own stale set,
      *   which is a split-brain rather than the silence this reports. The run restarts whenever
-     *   [_commitIndex] moves.
+     *   [RaftState.currentCommitIndex] moves. (The app's own one stops while this node is too old for its log.)
      * - **Nothing accepted in between.** [onMessage] zeroes the run on any leader→peer frame that
      *   passes both gates. Without that, a sustained forged stream arriving alongside honest traffic
      *   would report a healthy node as jammed.
@@ -5070,7 +5150,7 @@ internal class RaftEngine(
         if (!m.isLeaderToPeer) return
         if (senderTerm == null || senderTerm < state.currentTerm) return
 
-        val commit = _commitIndex.value
+        val commit = state.currentCommitIndex
         if (commit != refusedLeaderFrameRunCommitIndex) {
             refusedLeaderFrameRunCommitIndex = commit
             refusedLeaderFrameRun = 0
@@ -5111,7 +5191,7 @@ internal class RaftEngine(
         return "WEDGE SUSPECTED — refused $refusedLeaderFrameRun leader→peer frames in a row at or above our " +
             "own term (threshold $WEDGE_SUSPECTED_RUN), accepting none and committing nothing in " +
             "between (latest: ${m::class.simpleName} from $from at term=$senderTerm; " +
-            "currentTerm=${state.currentTerm}, commitIndex=${_commitIndex.value}, voters=$voters, " +
+            "currentTerm=${state.currentTerm}, commitIndex=${state.currentCommitIndex}, voters=$voters, " +
             "gate=$gate). $cause cannot be caught up in place. Bring it back as a NEW member — a fresh NodeId over EMPTY storage — admitted by an " +
             "ordinary single-server membership change. Do NOT wipe storage under the same NodeId: it " +
             "returns having forgotten a term it already voted in and votes again, which is a §5.2 " +

@@ -27,6 +27,9 @@ import kotlinx.serialization.Serializable
  *   proposer. Non-null for stamped application entries; `null` for internal
  *   no-op/config entries and for legacy entries decoded before this field
  *   existed.
+ * @param needs What a reader of [command] has to know: 0 for what kuilt 0.8 can read, and more for what
+ *   a later kuilt adds. A node that knows less keeps the entry and passes it on, and gives its app nothing
+ *   from there on. See [RaftNode.needsUpdate].
  */
 @Serializable
 public data class LogEntry(
@@ -36,18 +39,19 @@ public data class LogEntry(
     val isNoOp: Boolean = false,
     val config: ConfigPayload? = null,
     val dedupKey: DedupKey? = null,
+    val needs: Int = 0,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is LogEntry) return false
         return index == other.index && term == other.term &&
             command.contentEquals(other.command) && isNoOp == other.isNoOp &&
-            config == other.config && dedupKey == other.dedupKey
+            config == other.config && dedupKey == other.dedupKey && needs == other.needs
     }
     override fun hashCode(): Int {
         var r = index.hashCode(); r = 31 * r + term.hashCode()
         r = 31 * r + command.contentHashCode(); r = 31 * r + isNoOp.hashCode()
-        r = 31 * r + config.hashCode(); r = 31 * r + dedupKey.hashCode(); return r
+        r = 31 * r + config.hashCode(); r = 31 * r + dedupKey.hashCode(); r = 31 * r + needs; return r
     }
 }
 

@@ -1,6 +1,7 @@
 package us.tractat.kuilt.raft
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
@@ -93,4 +94,11 @@ internal suspend fun sampleAddAVoter(leader: RaftNode, joiner: NodeId) {
     } catch (e: VoterNotCaughtUpException) {
         // It is away, or still reading a long log. The group goes on without its vote. Try again later.
     }
+}
+
+/** @suppress — sample only */
+internal suspend fun sampleNeedsUpdate(node: RaftNode, askForUpdate: () -> Unit) {
+    // Beside the loop that applies `committed`, which goes quiet at the first entry this kuilt cannot read.
+    node.needsUpdate.first { it }
+    askForUpdate()
 }

@@ -27,12 +27,23 @@ public class LeadershipLostException(message: String = "leadership lost while pr
  * not catch this one: the leader judged the failure permanent, and sending the same command again
  * would fail the same way. Surface it to the caller instead of retrying.
  *
- * No leader in this release reports such a failure. A reused request id with changed command bytes
- * is reported as [RequestIdConflictException] instead, on the leader and the forwarder alike. This
- * type exists so that the receiving side already honours the wire's meaning when a leader does.
+ * A leader reports it when its kuilt is too old to read the command, which a newer kuilt wrote. The message
+ * then says so, and helps nobody but a developer: the leader's device needs the update, or another leader.
+ * A reused request id with changed command bytes is reported as [RequestIdConflictException] instead, on
+ * the leader and the forwarder alike.
  */
 public class ForwardedProposalFailedException(
     message: String = "the leader reported the forwarded proposal failed for a non-retryable reason",
+) : Exception(message)
+
+/**
+ * Thrown by [RaftNode.propose] on a node whose log holds something that its kuilt is too old to read. See [RaftNode.needsUpdate].
+ *
+ * This call sent nothing. An earlier try with the same request id can have committed all the same. The call goes on failing while
+ * [RaftNode.needsUpdate] is `true`, so do not retry it in a loop: ask for the update.
+ */
+public class LogNeedsUpdateException(
+    message: String = "the log holds an entry from a newer kuilt that this one cannot read: update this app",
 ) : Exception(message)
 
 /**

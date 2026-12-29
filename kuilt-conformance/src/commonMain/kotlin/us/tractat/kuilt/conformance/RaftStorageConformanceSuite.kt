@@ -951,14 +951,14 @@ public abstract class RaftStorageConformanceSuite {
     // ── Fields the records carry beyond the obvious ones (#2302) ─────────────
 
     /**
-     * [LogEntry] has six fields; every property above constructs entries from three.
+     * [LogEntry] has seven fields; every property above constructs entries from three.
      *
      * That is not an omission with a cosmetic cost. [LogEntry.isNoOp] left unset is `false`,
-     * [LogEntry.config] is `null` and [LogEntry.dedupKey] is `null` — **exactly the values a dropped
-     * field decodes to**. So a storage with the obvious `(index, term, command)` schema, which
-     * silently defaults the other three, is green on every property above; the suite writes the
+     * [LogEntry.config] is `null`, [LogEntry.dedupKey] is `null` and [LogEntry.needs] is 0 — **exactly
+     * the values a dropped field decodes to**. So a storage with the obvious `(index, term, command)` schema, which
+     * silently defaults the other four, is green on every property above; the suite writes the
      * defaults and reads the defaults back and cannot tell the two apart. `assertEquals(written,
-     * read)` was already a full six-field check ([LogEntry.equals] is hand-written and compares all
+     * read)` was already a full check of every field ([LogEntry.equals] is hand-written and compares all
      * of them) — what was missing was a single entry whose internal fields were not their defaults.
      *
      * What each dropped field costs the node that restarts on it:
@@ -970,11 +970,13 @@ public abstract class RaftStorageConformanceSuite {
      *   membership. This one is consensus-critical: the restored voter set decides quorum.
      * - **[LogEntry.dedupKey]** — §8 client-serial dedup is lost, and a client command that already
      *   committed is applied a second time after the restart.
+     * - **[LogEntry.needs]** — the node no longer knows that a newer kuilt wrote the entry, and hands
+     *   its application bytes that this kuilt is too old to read.
      *
-     * **Three entries rather than one**, each field non-default in **exactly one** of them and
-     * default in the other two, mirroring the three shapes `RaftEngine` actually writes: the no-op
+     * **Four entries rather than one**, each field non-default in **exactly one** of them and
+     * default in the others, mirroring the shapes `RaftEngine` actually writes: the no-op
      * it appends on winning an election, the config entry `appendConfigEntry` writes, the
-     * `dedupKey`-stamped application entry `propose` writes.
+     * `dedupKey`-stamped application entry `propose` writes, and an entry from a newer build.
      *
      * **The measured reason for that arrangement is narrower than the obvious one, and the obvious
      * one is wrong.** It is tempting to say the single-entry version would be passed by a storage
@@ -1027,6 +1029,8 @@ public abstract class RaftStorageConformanceSuite {
      * | `saveSnapshot` drops `meta.config` | [snapshotConfig_roundTrips], [theSnapshotConfigSurvivesAReopen], [snapshotWithEmptyState_isStillASnapshot] | **none** |
      * | `saveSnapshot` keeps the FIRST snapshot | [saveSnapshot_overwritesThePriorSnapshotWhole] — 5 arms, same-handle and restart | **none** |
      * | `saveSnapshot` stores nothing when `state` is empty | [snapshotWithEmptyState_isStillASnapshot] | **none** |
+     * | `appendEntries` drops `needs` (#4572) | the same two log properties | **none** |
+     * | `saveSnapshot` drops `meta.needs` (#4572) | [snapshotConfig_roundTrips], [theSnapshotConfigSurvivesAReopen] | **none** |
      * | `reopen` drops the entries' internal fields | [logEntryInternalFields_surviveAReopen] **only** | **none** |
      * | `reopen` drops `meta.config` | [theSnapshotConfigSurvivesAReopen] **only** | **none** |
      * | write-through cache whose restart-side read has no `ORDER BY … DESC` | [saveSnapshot_overwritesThePriorSnapshotWhole] — the **2 restart arms only** | **none** |
@@ -1077,20 +1081,21 @@ public abstract class RaftStorageConformanceSuite {
         val read = storage.entries()
         assertAll(
             { assertInternalFieldsAreNonDefault(written) },
-            { assertEquals(3, read.size, "all three entries must be readable") },
-            { assertEquals(written, read, "every entry whole — all six fields, in order") },
-            { assertEquals(listOf(true, false, false), read.map { it.isNoOp }, "isNoOp must be per-entry, not a constant") },
-            { assertEquals(listOf(null, JOINT_CONFIG, null), read.map { it.config }, "config must be per-entry, not a constant") },
-            { assertEquals(listOf(null, null, DEDUP_KEY), read.map { it.dedupKey }, "dedupKey must be per-entry, not a constant") },
+            { assertEquals(4, read.size, "all four entries must be readable") },
+            { assertEquals(written, read, "every entry whole — all its fields, in order") },
+            { assertEquals(listOf(true, false, false, false), read.map { it.isNoOp }, "isNoOp must be per-entry, not a constant") },
+            { assertEquals(listOf(null, JOINT_CONFIG, null, null), read.map { it.config }, "config must be per-entry, not a constant") },
+            { assertEquals(listOf(null, null, DEDUP_KEY, null), read.map { it.dedupKey }, "dedupKey must be per-entry, not a constant") },
+            { assertEquals(listOf(0, 0, 0, NEEDS), read.map { it.needs }, "needs must be per-entry, not a constant") },
         )
     }
 
     /**
      * [logEntryInternalFields_roundTripPerEntry] on the far side of a restart — the boundary these
-     * three fields are actually lost at.
+     * fields are actually lost at.
      *
      * The two are not one property counted twice: they fail for **different adapters**. A storage
-     * whose schema has no column for `is_no_op` / `config` / `dedup_key` fails both. A storage that
+     * whose schema has no column for `is_no_op` / `config` / `dedup_key` / `needs` fails both. A storage that
      * appends the `LogEntry` objects to a live list and serves `entries()` from it while persisting
      * only three columns — the write-through cache, an entirely ordinary shape — passes the
      * same-handle property and fails only here. And the restart is where the cost lands: the
@@ -1104,16 +1109,48 @@ public abstract class RaftStorageConformanceSuite {
         val restored = reopened(storage).entries()
         assertAll(
             { assertInternalFieldsAreNonDefault(written) },
-            { assertEquals(3, restored.size, "every appended entry must survive the restart") },
+            { assertEquals(4, restored.size, "every appended entry must survive the restart") },
             { assertEquals(written, restored, "whole and in order — the internal fields with the rest") },
-            { assertEquals(listOf(true, false, false), restored.map { it.isNoOp }, "the §5.4.2 no-op flag must survive, and only on the no-op") },
-            { assertEquals(listOf(null, JOINT_CONFIG, null), restored.map { it.config }, "the §6 membership payload must survive, and only on the config entry") },
-            { assertEquals(listOf(null, null, DEDUP_KEY), restored.map { it.dedupKey }, "the §8 dedup identity must survive, and only on the stamped entry") },
+            { assertEquals(listOf(true, false, false, false), restored.map { it.isNoOp }, "the §5.4.2 no-op flag must survive, and only on the no-op") },
+            { assertEquals(listOf(null, JOINT_CONFIG, null, null), restored.map { it.config }, "the §6 membership payload must survive, and only on the config entry") },
+            { assertEquals(listOf(null, null, DEDUP_KEY, null), restored.map { it.dedupKey }, "the §8 dedup identity must survive, and only on the stamped entry") },
+            { assertEquals(listOf(0, 0, 0, NEEDS), restored.map { it.needs }, "what an entry needs must survive, and only on that entry") },
         )
     }
 
     /**
-     * [SnapshotMeta] has three fields and the suite asserted two — and the third is the one the
+     * As [logEntryInternalFields_roundTripPerEntry], for the entries that *stay* when a part of the log is thrown away (#4572).
+     *
+     * A storage that keeps the whole log in one record writes the rest anew at [RaftStorage.truncateFrom] and [RaftStorage.discardLogPrefix].
+     * One that leaves a field out there passes every property above, which read the log as `appendEntries` wrote it. So each entry here
+     * stays through one such cut at least, and is then read from a new handle.
+     *
+     * Measured with a decorator over `InMemoryRaftStorage` that leaves out one of the four fields as it writes the rest anew: each of the eight,
+     * four fields in two functions, reds this property and nothing else.
+     */
+    @Test
+    public fun logEntryInternalFields_surviveACutOfTheLog(): TestResult = runTest {
+        val written = internalFieldEntries()
+        val tail = LogEntry(index = 5L, term = 2L, command = byteArrayOf(5))
+        val kept = mapOf(
+            "truncateFrom" to newStorage().apply { appendEntries(written + tail); truncateFrom(5L) },
+            "discardLogPrefix" to newStorage().apply {
+                appendEntries(listOf(tail.copy(index = 1L)) + written.map { it.copy(index = it.index + 1L) })
+                saveSnapshot(SnapshotMeta(lastIncludedIndex = 1L, lastIncludedTerm = 2L), byteArrayOf(1))
+                discardLogPrefix(1L)
+            },
+        ).mapValues { (_, storage) -> reopened(storage).entries() }
+        assertAll(
+            { assertInternalFieldsAreNonDefault(written) },
+            { assertEquals(written, kept["truncateFrom"], "whole, all fields of each, after truncateFrom") },
+            { assertEquals(written.map { it.copy(index = it.index + 1L) }, kept["discardLogPrefix"], "whole, all fields of each, after discardLogPrefix") },
+        )
+    }
+
+    /**
+     * [SnapshotMeta.config], and [SnapshotMeta.needs] beside it.
+     *
+     * The suite once asserted two fields of a snapshot's metadata, and the third is the one the
      * suite's own KDoc already named as the failure.
      * [snapshotAtZeroBaseline_roundTrips] argues that an adapter with nullable-with-default metadata
      * columns *"loses that config and comes back under the wrong cluster configuration"*, and then
@@ -1126,6 +1163,9 @@ public abstract class RaftStorageConformanceSuite {
      * produced it — so a node that compacted past a membership change has nothing else to recover
      * the voter set from. A dropped config there is not a lost optimisation; it is a node rejoining
      * under a cluster membership that no longer exists.
+     *
+     * [SnapshotMeta.needs] is lost the same way. A node that restores a newer build's snapshot without
+     * it hands its application a state that this kuilt is too old to read.
      *
      * **Joint (`old != null`), with a learner in the `new` half — both are knob settings that would
      * switch detection off if taken the comfortable way.** A *simple* payload leaves `old` at `null`,
@@ -1142,15 +1182,16 @@ public abstract class RaftStorageConformanceSuite {
     @Test
     public fun snapshotConfig_roundTrips(): TestResult = runTest {
         val storage = newStorage()
-        val meta = SnapshotMeta(lastIncludedIndex = 4L, lastIncludedTerm = 2L, config = JOINT_CONFIG)
+        val meta = SnapshotMeta(lastIncludedIndex = 4L, lastIncludedTerm = 2L, config = JOINT_CONFIG, needs = NEEDS)
         storage.saveSnapshot(meta, byteArrayOf(7, 8, 9))
         val stored = storage.loadSnapshot()
         assertAll(
             { assertJointConfigFixture() },
             { assertNotNull(stored, "the snapshot must be present") },
-            { assertEquals(meta, stored?.meta, "the metadata must round-trip whole — all THREE fields") },
+            { assertEquals(meta, stored?.meta, "the metadata must round-trip whole") },
             { assertEquals(JOINT_CONFIG.old, stored?.meta?.config?.old, "the OLD half of a joint config must survive") },
             { assertEquals(JOINT_CONFIG.new, stored?.meta?.config?.new, "and the NEW half, learners included") },
+            { assertEquals(NEEDS, stored?.meta?.needs, "and what the state needs of its reader") },
         )
     }
 
@@ -1170,7 +1211,7 @@ public abstract class RaftStorageConformanceSuite {
     @Test
     public fun theSnapshotConfigSurvivesAReopen(): TestResult = runTest {
         val storage = newStorage()
-        val meta = SnapshotMeta(lastIncludedIndex = 4L, lastIncludedTerm = 2L, config = JOINT_CONFIG)
+        val meta = SnapshotMeta(lastIncludedIndex = 4L, lastIncludedTerm = 2L, config = JOINT_CONFIG, needs = NEEDS)
         storage.saveSnapshot(meta, byteArrayOf(7, 8, 9))
         val stored = reopened(storage).loadSnapshot()
         assertAll(
@@ -1178,6 +1219,7 @@ public abstract class RaftStorageConformanceSuite {
             { assertNotNull(stored, "a saved snapshot must still be there after a restart") },
             { assertEquals(meta, stored?.meta, "and its metadata whole — the membership baseline included") },
             { assertEquals(JOINT_CONFIG, stored?.meta?.config, "the config a compacted node has no other way to recover") },
+            { assertEquals(NEEDS, stored?.meta?.needs, "and what the state needs of its reader") },
         )
     }
 
@@ -1289,9 +1331,9 @@ public abstract class RaftStorageConformanceSuite {
     }
 
     /**
-     * The three entry shapes `RaftEngine` writes, one per internal field, each field non-default in
+     * The entry shapes `RaftEngine` writes, one per internal field, each field non-default in
      * exactly one of them. [logEntryInternalFields_roundTripPerEntry] argues why that arrangement
-     * rather than a single entry carrying all three.
+     * rather than a single entry carrying them all.
      *
      * Fresh arrays on every call: a shared `ByteArray` in a companion constant would be a mutable
      * value handed to a storage under test, and an adapter that retains and mutates it would corrupt
@@ -1301,28 +1343,30 @@ public abstract class RaftStorageConformanceSuite {
         LogEntry(index = 1L, term = 1L, command = byteArrayOf(), isNoOp = true),
         LogEntry(index = 2L, term = 1L, command = byteArrayOf(), config = JOINT_CONFIG),
         LogEntry(index = 3L, term = 2L, command = byteArrayOf(9), dedupKey = DEDUP_KEY),
+        LogEntry(index = 4L, term = 2L, command = byteArrayOf(9), needs = NEEDS),
     )
 
     /**
-     * Asserts the rig fired: the fixture really does carry non-default values in all three internal
-     * fields.
+     * Asserts the rig fired: the fixture really does carry non-default values in every internal
+     * field.
      *
      * Without this the two log properties would still be *green* against a correct storage while
-     * asserting nothing at all — `isNoOp = false`, `config = null` and `dedupKey = null` round-trip
+     * asserting nothing at all — `isNoOp = false`, `config = null`, `dedupKey = null` and `needs = 0` round-trip
      * through a storage that has never heard of any of them. This is the assertion that fails, loudly
      * and by name, if a later edit "simplifies" the fixture back toward the defaults; it is checked
      * inside each property rather than at construction so it appears in that property's failure.
      */
     private fun assertInternalFieldsAreNonDefault(entries: List<LogEntry>) {
         assertAll(
-            { assertEquals(3, entries.size, "fixture: three entries, one per internal field") },
+            { assertEquals(4, entries.size, "fixture: four entries, one per internal field") },
             { assertTrue(entries[0].isNoOp, "fixture: entry 1 must carry isNoOp = TRUE — false is what a dropped field decodes to") },
             { assertNotNull(entries[1].config?.old, "fixture: entry 2's config must be JOINT (old != null), or only its new half is probed") },
             { assertTrue(entries[1].config?.new?.learners?.isNotEmpty() == true, "fixture: the new half must carry a learner — emptySet() is ClusterConfig's default") },
             { assertNotNull(entries[2].dedupKey, "fixture: entry 3 must carry a dedupKey — null is what a dropped field decodes to") },
-            { assertEquals(listOf(false, false), entries.drop(1).map { it.isNoOp }, "fixture: isNoOp must be non-default on exactly ONE entry, or a constant passes") },
-            { assertEquals(listOf(null, null), listOf(entries[0].config, entries[2].config), "fixture: config non-default on exactly ONE entry") },
-            { assertEquals(listOf(null, null), listOf(entries[0].dedupKey, entries[1].dedupKey), "fixture: dedupKey non-default on exactly ONE entry") },
+            { assertEquals(listOf(false, false, false), entries.drop(1).map { it.isNoOp }, "fixture: isNoOp must be non-default on exactly ONE entry, or a constant passes") },
+            { assertEquals(listOf(null, null, null), (entries - entries[1]).map { it.config }, "fixture: config non-default on exactly ONE entry") },
+            { assertEquals(listOf(null, null, null), (entries - entries[2]).map { it.dedupKey }, "fixture: dedupKey non-default on exactly ONE entry") },
+            { assertEquals(listOf(false, false, false, true), entries.map { it.needs > 0 }, "fixture: needs non-default on exactly ONE entry — 0 is what a dropped field decodes to") },
         )
     }
 
@@ -1424,8 +1468,11 @@ public abstract class RaftStorageConformanceSuite {
          */
         val DEDUP_KEY = DedupKey(ClientId("client-durable-7"), requestId = 42L)
 
+        /** What a newer build may ask of a reader. Not 1, which is what a flag kept in its place reads back as. */
+        const val NEEDS = 2
+
         /** The snapshot [saveSnapshot_overwritesThePriorSnapshotWhole] expects to be gone. */
-        val SUPERSEDED_META = SnapshotMeta(lastIncludedIndex = 4L, lastIncludedTerm = 2L, config = JOINT_CONFIG)
+        val SUPERSEDED_META = SnapshotMeta(lastIncludedIndex = 4L, lastIncludedTerm = 2L, config = JOINT_CONFIG, needs = NEEDS)
 
         /**
          * The snapshot that replaces [SUPERSEDED_META] — every field different, and `config = null`

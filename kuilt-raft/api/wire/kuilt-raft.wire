@@ -31,6 +31,7 @@ fixed us.tractat.kuilt.raft.LogEntry = fields
   isNoOp: Boolean (optional)
   config: us.tractat.kuilt.raft.ConfigPayload? (optional)
   dedupKey: us.tractat.kuilt.raft.DedupKey? (optional)
+  needs: Int (optional)
 
 fixed us.tractat.kuilt.raft.NodeId = String
 
@@ -51,6 +52,7 @@ growing us.tractat.kuilt.raft.StoredEntry = fields
   isNoOp: Boolean
   config: us.tractat.kuilt.raft.StoredConfig? (optional)
   dedupKey: us.tractat.kuilt.raft.StoredDedupKey? (optional)
+  needs: Int (optional)
 
 growing us.tractat.kuilt.raft.StoredLeader = fields
   term: Long
@@ -72,6 +74,7 @@ growing us.tractat.kuilt.raft.StoredSnapshotRecord = fields
   lastIncludedTerm: Long
   config: us.tractat.kuilt.raft.StoredConfig? (optional)
   state: list<Byte>
+  needs: Int (optional)
 
 fixed us.tractat.kuilt.raft.StoredVersion = fields
   version: Int
@@ -89,28 +92,31 @@ growing us.tractat.kuilt.raft.internal.ForwardOutcome = one of
   ric = fields
 
 open us.tractat.kuilt.raft.internal.RaftMessage = one of
-  ae = fields
+  AE = fields
     term: Long
     prevLogIndex: Long
     prevLogTerm: Long
     entries: list<us.tractat.kuilt.raft.LogEntry>
     leaderCommit: Long
     round: Long (optional)
-  aer = fields
+  AER = fields
     term: Long
     success: Boolean
     matchIndex: Long (optional)
     conflictIndex: Long? (optional)
     conflictTerm: Long? (optional)
     echoedRound: Long (optional)
-  fw = fields
+    tooOld: Boolean (optional)
+  FW = fields
     clientRequestId: Long
     command: list<Byte>
     dedupKey: us.tractat.kuilt.raft.DedupKey? (optional)
-  fwr = fields
+    needs: Int (optional)
+  FWR = fields
     clientRequestId: Long
     outcome: us.tractat.kuilt.raft.internal.ForwardOutcome
-  is = fields
+    knows: Int? (optional)
+  IS = fields
     term: Long
     lastIncludedIndex: Long
     lastIncludedTerm: Long
@@ -119,28 +125,30 @@ open us.tractat.kuilt.raft.internal.RaftMessage = one of
     done: Boolean
     config: us.tractat.kuilt.raft.ConfigPayload? (optional)
     round: Long (optional)
-  isr = fields
+    needs: Int (optional)
+  ISR = fields
     term: Long
     nextOffset: Long
     echoedRound: Long (optional)
-  pv = fields
+    tooOld: Boolean (optional)
+  PV = fields
     term: Long
     lastLogIndex: Long
     lastLogTerm: Long
     round: Long
-  pvr = fields
+  PVR = fields
     term: Long
     voteGranted: Boolean
     proposedTerm: Long
     round: Long
     follows: us.tractat.kuilt.raft.NodeId? (optional)
-  rv = fields
+  RV = fields
     term: Long
     lastLogIndex: Long
     lastLogTerm: Long
     leadershipTransfer: Boolean (optional)
-  rvr = fields
+  RVR = fields
     term: Long
     voteGranted: Boolean
-  tn = fields
+  TN = fields
     term: Long
