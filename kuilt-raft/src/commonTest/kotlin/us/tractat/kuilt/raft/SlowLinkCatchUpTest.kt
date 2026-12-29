@@ -295,6 +295,94 @@ class SlowLinkCatchUpTest {
         assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
     }
 
+    /** The first message is held by the link, so the others wait with the leader. A restart takes them back. */
+    @Test
+    fun whatStillWaitsWhenTheStreamBeginsAgainIsNotSent() = raftRunTest {
+        val sim = slowGroup(config = patient(), n = 3)
+        val leader = sim.awaitLeader(within = 30.seconds)
+        val leaderId = sim.idOf(leader)
+        val held = sim.nodeIds.first { it != leaderId }
+        sim.awaitCommit(1, within = 10.seconds)
+        sim.network.recording = true
+        sim.network.stopReading(leaderId, held)
+        repeat(20) { leader.propose(ByteArray(KIB) { _ -> it.toByte() }) }
+
+        val term = sim.storages.getValue(leaderId).term()
+        sim.deliverAppendEntriesResponse(to = leaderId, from = held, term = term, echoedRound = sim.network.lastRound())
+        sim.settle()
+        sim.network.resume(leaderId, held)
+        sim.awaitCommit(21, on = listOf(held), within = 30.seconds)
+
+        val sent = sim.network.sent.filter { it.to == held }.flatMap { s -> s.entries().map { it.index } }
+        assertEquals(listOf(2L) + (2L..21L), sent, "only the one that the link held goes twice")
+    }
+
+    @Test
+    fun whatStillWaitsWhenTheLeaderStepsDownIsNotSent() = raftRunTest {
+        val sim = slowGroup(config = patient(), n = 3)
+        val leader = sim.awaitLeader(within = 30.seconds)
+        val leaderId = sim.idOf(leader)
+        val held = sim.nodeIds.first { it != leaderId }
+        sim.awaitCommit(1, within = 10.seconds)
+        sim.network.recording = true
+        sim.network.stopReading(leaderId, held)
+        repeat(20) { leader.propose(ByteArray(KIB)) }
+
+        val term = sim.storages.getValue(leaderId).term()
+        sim.deliverAppendEntriesResponse(to = leaderId, from = held, term = term + 1)
+        sim.awaitTrue("the leader steps down") { leader.role.value !is RaftRole.Leader }
+        sim.network.resume(leaderId, held)
+        sim.settle()
+
+        val sent = sim.network.sent.filter { it.from == leaderId && it.to == held && it.message is RaftMessage.AppendEntries }
+        assertEquals(1, sent.size, "only the one that the link held")
+    }
+
+    /** Answers to entries that were on their way before the read say nothing about the leader's standing after it. */
+    @Test
+    fun aReadIsAnsweredOnlyByWhatWasSentAfterIt() = raftRunTest {
+        val sim = slowGroup(config = patient())
+        sim.slowLinkTo(v2)
+        fill(sim, entries = 10, bytes = KIB, on = listOf(v1))
+        val leader = sim.awaitLeader(within = 30.seconds)
+        sim.awaitCommit(11, within = 60.seconds)
+        sim.network.recording = true
+        var arrived = 0L
+        sim.network.arrived = { s -> (s.message as? RaftMessage.AppendEntries)?.let { if (s.to == v2) arrived = maxOf(arrived, it.round) } }
+        repeat(100) { backgroundScope.launch { leader.propose(ByteArray(KIB)) } }
+        delay(1.seconds)
+        val before = sim.network.lastRound()
+
+        leader.readIndex()
+
+        assertTrue(arrived > before, "the newest round that arrived is $arrived, and $before was sent before the read")
+    }
+
+    /** The leader drops a prefix of its log while that is on its way, and then a part of it is lost. */
+    @Test
+    fun aSnapshotTakesOverWhenWhatWasLostIsCompactedAway() = raftRunTest {
+        val sim = slowGroup(config = patient(), n = 3)
+        sim.slowLinkTo(v3, pace = 32 * KIB)
+        fill(sim, entries = 100, bytes = KIB, on = listOf(v1, v2))
+        val leader = sim.awaitLeader(within = 30.seconds)
+        val leaderId = sim.idOf(leader)
+        var lost = 0
+        sim.network.loses = { s -> (lost == 0 && s.to == v3 && s.entries().any { it.index == 50L }).also { if (it) lost++ } }
+        sim.awaitTrue("a batch is lost", within = 60.seconds) { lost == 1 }
+        val installs = sim.collectInstalls(v3)
+        val through = 90L
+        leader.snapshots.value = Snapshot(through, sim.stateBytes(leaderId, through))
+        sim.awaitTrue("the prefix is gone") { leader.compactionFloor.value == through }
+
+        val last = leader.propose(byteArrayOf(9))
+        sim.awaitCommit(last.index, within = 120.seconds)
+
+        assertAll(
+            { assertEquals(listOf(through), installs.map { it.snapshot.throughIndex }) },
+            { assertContentEquals(sim.appliedState(leaderId), sim.appliedState(v3)) },
+        )
+    }
+
     /** Timings for a slow link: two heartbeats and more within the shortest election timeout. */
     private fun patient(heartbeat: Duration = 2.seconds) = RaftConfig(
         electionTimeoutMin = 5.seconds,
@@ -309,10 +397,10 @@ class SlowLinkCatchUpTest {
 
     private fun RaftSimulation.idOf(node: RaftNode) = nodes.entries.first { it.value === node }.key
 
-    /** Every link to and from [node] at the slowest pace a link promises. */
-    private fun RaftSimulation.slowLinkTo(node: NodeId) = nodeIds.filter { it != node }.forEach {
-        network.setLinkPace(it, node, SLOWEST)
-        network.setLinkPace(node, it, SLOWEST)
+    /** Every link to and from [node] at [pace], by default the slowest that a link promises. */
+    private fun RaftSimulation.slowLinkTo(node: NodeId, pace: Int = SLOWEST) = nodeIds.filter { it != node }.forEach {
+        network.setLinkPace(it, node, pace)
+        network.setLinkPace(node, it, pace)
     }
 
     /** The index of each entry that comes out of a link to [node], in order, each as often as it comes. */
@@ -321,6 +409,9 @@ class SlowLinkCatchUpTest {
         network.arrived = { s -> if (s.to == node) indices += s.entries().map { it.index } }
         return indices
     }
+
+    /** The newest heartbeat round that a leader has sent. Needs `recording`. */
+    private fun InMemoryRaftNetwork.lastRound(): Long = sent.mapNotNull { it.message as? RaftMessage.AppendEntries }.maxOf { it.round }
 
     private fun InMemoryRaftNetwork.Sent.entries(): List<LogEntry> = (message as? RaftMessage.AppendEntries)?.entries.orEmpty()
 

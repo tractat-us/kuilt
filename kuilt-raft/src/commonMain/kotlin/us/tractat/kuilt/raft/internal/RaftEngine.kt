@@ -2399,7 +2399,8 @@ internal class RaftEngine(
     }
 
     /**
-     * The entries [logSliceFrom] produced, truncated to what the transport can actually carry (#2150).
+     * The entries [logSliceFrom] produced, truncated to [BATCH_BYTES] (#4833) and to what the transport can actually carry
+     * (#2150). [EntryStream] says how many such batches are on their way at once.
      *
      * `logSliceFrom` returns the **entire** un-replicated tail. On a transport that publishes and
      * enforces a payload budget an over-budget frame is refused at the *sender*, which makes an
@@ -2408,11 +2409,9 @@ internal class RaftEngine(
      * advances; and the next heartbeat mints the identical frame. Nothing self-heals it, and enough
      * wedged followers cost the leader its commit quorum.
      *
-     * **Truncating is safe because AppendEntries is prefix-ordered.** The batch still *begins* at the
-     * follower's `nextIndex`, so the §5.3 consistency check and the per-entry truncate/append scan in
-     * [onAppendEntries] see exactly what they saw before — a prefix of the old batch, not a different
-     * one. The follower acks the prefix it received, `nextIndex` advances, and the tail drains over
-     * successive rounds instead of in one frame.
+     * **Truncating is safe because AppendEntries is prefix-ordered.** The batch *begins* at the follower's
+     * `nextIndex`, or behind the batch sent before it, so the §5.3 consistency check refuses it unless the
+     * follower has all before it. The tail then drains in batches, each sent as soon as there is room for it.
      *
      * **Always at least one entry.** A single entry that cannot fit is sent anyway, alone, and dropped
      * loudly at the transport. Emitting zero would be worse: the frame degrades into a heartbeat the
@@ -2424,7 +2423,7 @@ internal class RaftEngine(
      * drop-with-`warn` in `SeamRaftTransport.sendTo` exists to name.
      *
      * **Cost.** [encodedSize] is called until the budget is exceeded, so at most one entry more than
-     * fits — bounded by the budget, not by the tail. In steady state the tail is one entry or none.
+     * fits — bounded by the batch, not by the tail. In steady state the tail is one entry or none.
      *
      * **This makes the forward-only commit clamp in [onAppendEntries] load-bearing.** A truncated batch
      * carries the leader's own `leaderCommit`, which now routinely sits *above* where the batch ends —
@@ -3341,9 +3340,9 @@ internal class RaftEngine(
         // term, and over-attesting. It was safe only because the first batch entry already sits at/above
         // the first divergence, so the per-entry scan lands on exactly the same truncate/append. That
         // premise used to rest on the leader shipping the whole suffix from `nextIndex`; since #2150 the
-        // batch is TRUNCATED to fit the transport, so it rests instead on the batch still BEGINNING at
-        // `nextIndex` — a prefix of the old batch, never a different one. Truncation moves only where the
-        // batch ends, which is below any divergence, not above it. This remains behaviour-preserving
+        // batch is TRUNCATED to fit the transport, and since #4833 it can begin behind an earlier one that is
+        // still on its way. So it rests instead on the check of `prevLogIndex` above: a batch is refused unless
+        // our log matches the leader's up to where it begins. This remains behaviour-preserving
         // hardening for every reachable input; it removes the standing proof-obligation either way.
         if (m.entries.isNotEmpty()) {
             var appendFrom = -1

@@ -131,7 +131,10 @@ internal class ReadIndexTracker {
      */
     private val pendingNoOpGate = mutableListOf<GatedRead>()
 
-    /** Bump the heartbeat round before a broadcast so ACKs referencing it are strictly newer than any pre-send read. */
+    /**
+     * Bump the heartbeat round before a broadcast so ACKs referencing it are strictly newer than any pre-send read. The
+     * engine also bumps it where one peer's [EntryStream] begins again, to tell the answers from before that apart.
+     */
     fun bumpRound() {
         round++
     }

@@ -71,10 +71,9 @@ internal class EntryStream(nextIndex: Long, since: Long, private val window: Int
         if (echoedRound < since) return false
         val probe = if (streaming) null else onTheirWay.firstOrNull()
         if (probe != null && matchIndex < probe.lastIndex) return echoedRound > probe.round
-        // The first answer to a probe says where the peer's log is, even if that is lower than it once was.
-        nextIndex = if (streaming) maxOf(nextIndex, matchIndex + 1L) else matchIndex + 1L
-        sentThrough = if (streaming) maxOf(sentThrough, matchIndex) else matchIndex
         streaming = true
+        nextIndex = maxOf(nextIndex, matchIndex + 1L)
+        sentThrough = maxOf(sentThrough, matchIndex)
         while (onTheirWay.isNotEmpty() && onTheirWay.first().lastIndex <= matchIndex) onTheirWay.removeFirst()
         return false
     }

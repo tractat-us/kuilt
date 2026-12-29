@@ -85,7 +85,7 @@ internal class RaftState(bootstrapConfig: ClusterConfig) {
     /**
      * Raft §5.3 `nextIndex`, in [streams], and `matchIndex`: volatile leader state, keyed only by the current
      * replication targets (#3124). [resetPeerIndices] rebuilds both at election and
-     * [retainPeerIndices] prunes them on every membership change. A peer that is absent reads as
+     * [retainPeerIndices] prunes them on every membership change. A peer that is absent begins at
      * `nextIndex = 1` and `matchIndex = 0`. Both are safe starting values: `matchIndex = 0` never
      * over-credits a commit, and `nextIndex` converges by §5.3 backup or InstallSnapshot.
      *
