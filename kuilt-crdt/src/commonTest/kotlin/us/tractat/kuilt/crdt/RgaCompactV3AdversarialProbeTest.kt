@@ -169,15 +169,13 @@ class RgaCompactV3AdversarialProbeTest {
             result,
             "WRONG wiring purges I — proves retain-capture-on-eviction (W1) is a REQUIRED invariant",
         )
-        // The purge is still the bug the (W1) invariant forbids — but with reroot-to-HEAD (#254)
-        // the structural orphan is no longer *silent data loss*: J, whose purged predecessor I is
-        // gone, resurfaces at HEAD rather than vanishing to []. The wrong wiring is still wrong
-        // (it compacts a tombstone whose concurrent successor is undelivered-to-self), but reroot
-        // makes the failure recoverable, not catastrophic.
+        // The purge is still the bug the (W1) invariant forbids, since it compacts a tombstone whose
+        // concurrent successor is undelivered-to-self. But no data is lost: I keeps its place (#4750),
+        // and J hangs from it.
         assertEquals(
             listOf("J"),
             aTomb.apply(opJ).apply(result.second).toList(),
-            "even under wrong wiring J survives via reroot — the W1 violation is the spurious purge, not lost data",
+            "even under wrong wiring J survives in the place of I — the W1 violation is the spurious purge, not lost data",
         )
     }
 
@@ -251,7 +249,7 @@ class RgaCompactV3AdversarialProbeTest {
         assertEquals(
             listOf("J"),
             aTomb.apply(opJ).apply(purged.second).toList(),
-            "J resurfaces via reroot — the v2 defect is the premature purge; v3's retained floor avoids it",
+            "J resurfaces in the place of I — the v2 defect is the premature purge; v3's retained floor avoids it",
         )
         assertTrue(seqJ > 0L)
     }

@@ -45,7 +45,7 @@ public sealed interface LogOp<out Id> {
  * - [view] classifies one [Op] as an [LogOp] (Insert / Remove / Compact).
  * - [dotOf] projects an [Id] to its causal [Dot] `(replica, seq)`.
  *
- * Everything the engine exposes — [purge], [purgeAndRecord], [causalDots],
+ * Everything the engine exposes — [compacted], [causalDots],
  * [maxSeqByReplica], [foldMaxSeq] — is defined in terms of those two adapters, so the two
  * CRDTs share one implementation of the delivery-frontier and dense-seq logic (including
  * the GC-survives-a-self-compaction subtlety, #639) rather than duplicating it.
@@ -62,26 +62,20 @@ internal class OpLogEngine<Id : Any, Op : Any>(
     private val dotOf: (Id) -> Dot,
 ) {
     /**
-     * Drop every Insert and Remove op whose id is in [gcIds]; keep every Compact op
-     * intact. This is the log-trim step shared by `piece`, `compact`, and the
-     * remote `Compact`-apply path.
+     * [ops] without the Insert and Remove ops of [compactedIds], and with [compaction] as its one Compact op. The
+     * record stays in the log, so it applies again on a merge with a peer that has not compacted yet.
      */
-    fun purge(ops: Set<Op>, gcIds: Set<Id>): Set<Op> =
-        ops.filterTo(mutableSetOf()) { op ->
+    fun compacted(ops: Set<Op>, compactedIds: Set<Id>, compaction: Op): Set<Op> {
+        val left = ops.filterTo(mutableSetOf()) { op ->
             when (val v = view(op)) {
-                is LogOp.Insert -> v.id !in gcIds
-                is LogOp.Remove -> v.id !in gcIds
-                is LogOp.Compact -> true
+                is LogOp.Insert -> v.id !in compactedIds
+                is LogOp.Remove -> v.id !in compactedIds
+                is LogOp.Compact -> false
             }
         }
-
-    /**
-     * [purge] the Insert/Remove ops for [gcIds], then add [compactOp] to the log so
-     * the compaction is retained and re-applies on a later merge with a peer that
-     * hasn't compacted yet.
-     */
-    fun purgeAndRecord(ops: Set<Op>, gcIds: Set<Id>, compactOp: Op): Set<Op> =
-        purge(ops, gcIds) + compactOp
+        left += compaction
+        return left
+    }
 
     /**
      * The causal [Dot]s this op-log has delivered: every `Insert`'s own dot plus
@@ -147,72 +141,12 @@ internal class OpLogEngine<Id : Any, Op : Any>(
 }
 
 /**
- * Order two compaction records by the **full sorted key-list** of their position maps, compared
- * lexicographically and then by length. Shared by `RgaSerializer` and `FugueSerializer`, which both
- * need a deterministic order between several `Compact` ops in one log.
- *
- * A `Compact` op carries no element id of its own, so it cannot be ordered by the id that orders
- * `Insert` and `Remove`. Surviving `Compact` ops on a well-formed replica have **disjoint** key
- * sets — each id is compacted into at most one op — so `keys.minOrNull()` would already be
- * tie-free. Walking the whole sorted key-list instead guards a malformed remote that violates the
- * disjointness invariant, where `minOrNull()` could tie and fall back to set-iteration order: the
- * exact nondeterminism #713 fixed. O(N) in the compacted-id count, and `Compact` ops are rare and
- * small.
- *
- * Reads only `keys.sorted()`, never the maps' iteration order, so it composes with — rather than
- * duplicates — the `CanonicalMapSerializer` that canonicalises the order *within* each map (#1978).
- *
- * **Residual tie.** Two `Compact` ops with equal key-lists but different values compare equal, and
- * [withTiesByEncoding] orders them. That needs a malformed remote — a given id's recorded
- * position is fixed when its `Insert` is created, so two well-formed replicas always agree on it.
- */
-internal fun <Id : Comparable<Id>> compareCompactPositions(a: Map<Id, Id>, b: Map<Id, Id>): Int {
-    val keysA = a.keys.sorted()
-    val keysB = b.keys.sorted()
-    val minLen = minOf(keysA.size, keysB.size)
-    for (i in 0 until minLen) {
-        val cmp = keysA[i].compareTo(keysB[i])
-        if (cmp != 0) return cmp
-    }
-    return keysA.size - keysB.size
-}
-
-/**
  * Refuse an op that places [id] by [predecessor] when [predecessor] is not older (#4722). A new id takes
  * a Lamport time above everything its author has seen, so no honest op does. One from a peer could
- * otherwise tie the walk of [nearestPresentAncestor] into a loop.
+ * otherwise tie the elements into a loop that hangs from nothing.
  */
 internal fun <Id : Comparable<Id>> requireOlder(id: Id, predecessor: Id) {
     require(predecessor < id) { "an element's predecessor must have a lower id than the element: $predecessor is not below $id" }
-}
-
-/**
- * Chain-walk [positions] from [start] to the nearest ancestor that is still
- * [present] — or the [head] sentinel. This is the positional-reroot resolution
- * shared by [Rga]'s `computeSequence` and [Fugue]'s `buildTree`: when an insert's
- * predecessor/parent has been garbage-collected, its successor reattaches to the
- * GC'd element's own surviving ancestor rather than floating to [head], preserving
- * the relative order of surviving elements across compaction (Rga #293, Fugue #714).
- *
- * [positions] is the union of every [LogOp.Compact] op's recorded position map
- * (`compactPositions`); [present] is the set of live (non-compacted) ids.
- *
- * The walk ends because each step goes to a lower id: a [LogOp.Compact] op cannot be built
- * otherwise ([requireOlder], #4722). It reaches [head] or a present id within O(compacted depth)
- * steps.
- *
- * Pure `Id`-and-`Map<Id, Id>` logic — it needs neither the op-view nor dot adapters,
- * so it lives as a free function beside [OpLogEngine] rather than as a method on it.
- */
-internal fun <Id> nearestPresentAncestor(
-    start: Id,
-    head: Id,
-    present: Set<Id>,
-    positions: Map<Id, Id>,
-): Id {
-    var cur = start
-    while (cur != head && cur !in present) cur = positions[cur] ?: head
-    return cur
 }
 
 /**
@@ -278,28 +212,32 @@ internal fun <Id> Set<Id>.without(ids: Set<Id>): Set<Id> =
     if (ids.isEmpty() || isEmpty()) this else filterTo(mutableSetOf()) { it !in ids }
 
 /**
- * Two records of where compacted elements stood. When they disagree about one id the higher predecessor
- * wins, whichever came first (#4743). Honest records never disagree: an insert's predecessor is fixed.
+ * [records] of where compacted elements stand, as one. When two disagree about an id, the place that is higher by [order] wins,
+ * whichever came first (#4743). Honest records never disagree: an insert's place is fixed.
+ *
+ * It takes time in proportion to what the records hold. A log from before 0.8 has one for each compaction.
  */
-internal fun <Id : Comparable<Id>> Map<Id, Id>.mergePositions(other: Map<Id, Id>): Map<Id, Id> = mergeMax(other)
-
-/** [mergePositions] over all of [records], in one pass. */
-internal fun <Id : Comparable<Id>> highestPositions(records: List<Map<Id, Id>>): Map<Id, Id> {
-    val merged = HashMap<Id, Id>()
+internal fun <Id, P> joinPlaces(records: List<Map<Id, P>>, order: Comparator<in P>): Map<Id, P> {
+    val all = LinkedHashMap<Id, P>()
     for (record in records) {
-        for ((id, position) in record) {
-            val known = merged[id]
-            if (known == null || position > known) merged[id] = position
-        }
+        for ((id, place) in record) if (order.isHigher(place, all[id])) all[id] = place
     }
-    return merged
+    return all
 }
+
+/** [joinPlaces] of two. Returns the one that has all of the other, if there is one. */
+internal fun <Id, P> Map<Id, P>.joinPlaces(other: Map<Id, P>, order: Comparator<in P>): Map<Id, P> {
+    val (large, small) = if (size >= other.size) this to other else other to this
+    val changed = small.filter { (id, place) -> order.isHigher(place, large[id]) }
+    return if (changed.isEmpty()) large else large + changed
+}
+
+private fun <P> Comparator<in P>.isHigher(place: P, held: P?): Boolean = held == null || compare(place, held) > 0
 
 /**
  * [this], sorted by [comparator], with every run that [comparator] cannot tell apart sorted by encoding.
  *
- * Two inserts of one id tie, and so do two compaction records of the same ids (#4743). Left in arrival
- * order, they gave equal states different bytes.
+ * Two inserts of one id tie (#4743). Left in arrival order, they gave equal states different bytes.
  */
 internal fun <Op> List<Op>.withTiesByEncoding(
     comparator: Comparator<in Op>,

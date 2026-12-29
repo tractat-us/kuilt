@@ -3,6 +3,7 @@ package us.tractat.kuilt.crdt
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.descriptors.element
@@ -24,7 +25,9 @@ import kotlinx.serialization.encoding.encodeStructure
  *
  * - Insert: `{ "t": 0, "id": RgaId, "v": V, "a": RgaId }`
  * - Remove: `{ "t": 1, "id": RgaId }`
- * - Compact: `{ "t": 2, "pos": Map<RgaId, RgaId> }`
+ * - Compact: `{ "t": 3, "pl": { "by": List<ReplicaId>, "at": List<Long> } }`, whose numbers are explained at
+ *   `PlacesSerializer`
+ * - Compact, as builds before 0.8 wrote it: `{ "t": 2, "pos": Map<RgaId, RgaId> }`. It is read and never written.
  *
  * @param vSerializer the serializer for the element type [V].
  */
@@ -35,27 +38,16 @@ public class RgaOpSerializer<V>(
 
     private val rgaIdSerializer: KSerializer<RgaId> = RgaId.serializer()
 
-    /**
-     * Canonical, **not** a plain `MapSerializer`: [Rga.compact] derives [RgaOp.Compact.positions]
-     * from [Rga.tombstones], which [Rga.piece] builds with `Set.plus` — a `LinkedHashSet` in merge
-     * order. [RgaOp.Compact] is a `data class`, so two replicas at the same logical state hold
-     * *equal* ops that a plain map serializer would write in two different orders, and a `Compact`
-     * op rides inside the serialized `ops` set — this is converged state on the wire (#1978).
-     *
-     * Composes with, rather than duplicates, [compareCompactPositions]: that orders
-     * *between* several `Compact` ops, this orders *within* one op's map. The two use different
-     * key orders — natural [RgaId] order there, serialized-leaf order here — but each is a pure
-     * function of the logical value, so the composition is canonical.
-     */
-    private val positionsSerializer: KSerializer<Map<RgaId, RgaId>> =
-        CanonicalMapSerializer(rgaIdSerializer, rgaIdSerializer)
+    /** What [TYPE_COMPACT_BY_NAME] holds. It is read and no longer written. */
+    private val positionsSerializer: KSerializer<Map<RgaId, RgaId>> = MapSerializer(rgaIdSerializer, rgaIdSerializer)
 
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("us.tractat.kuilt.crdt.RgaOp") {
-        element<Int>("t")         // 0 = Insert, 1 = Remove, 2 = Compact
+        element<Int>("t")         // 0 = Insert, 1 = Remove, 2 = Compact before 0.8, 3 = Compact
         element("id", rgaIdSerializer.descriptor, isOptional = true)          // Insert + Remove
         element("v", vSerializer.descriptor, isOptional = true)               // Insert only
         element("a", rgaIdSerializer.descriptor, isOptional = true)           // Insert only
-        element("pos", positionsSerializer.descriptor, isOptional = true)    // Compact only
+        element("pos", positionsSerializer.descriptor, isOptional = true)    // Compact before 0.8 only
+        element("pl", RgaPlacesSerializer.descriptor, isOptional = true)      // Compact only
     }
 
     override fun serialize(encoder: Encoder, value: RgaOp<V>): Unit = encoder.encodeStructure(descriptor) {
@@ -72,7 +64,7 @@ public class RgaOpSerializer<V>(
             }
             is RgaOp.Compact -> {
                 encodeIntElement(descriptor, 0, TYPE_COMPACT)
-                encodeSerializableElement(descriptor, 4, positionsSerializer, value.positions)
+                encodeSerializableElement(descriptor, 5, RgaPlacesSerializer, value.positions)
             }
         }
     }
@@ -85,6 +77,7 @@ public class RgaOpSerializer<V>(
         var hasValue = false
         var after: RgaId? = null
         var positions: Map<RgaId, RgaId>? = null
+        var places: Map<RgaId, RgaId>? = null
 
         mainLoop@ while (true) {
             when (val index = decodeElementIndex(descriptor)) {
@@ -94,6 +87,7 @@ public class RgaOpSerializer<V>(
                 2 -> { value = decodeSerializableElement(descriptor, 2, vSerializer); hasValue = true }
                 3 -> after = decodeSerializableElement(descriptor, 3, rgaIdSerializer)
                 4 -> positions = decodeSerializableElement(descriptor, 4, positionsSerializer)
+                5 -> places = decodeSerializableElement(descriptor, 5, RgaPlacesSerializer)
                 else -> throw SerializationException("Unexpected index: $index")
             }
         }
@@ -105,7 +99,8 @@ public class RgaOpSerializer<V>(
                 after = after ?: missingField("Insert", "after"),
             )
             TYPE_REMOVE -> RgaOp.Remove(id = id ?: missingField("Remove", "id"))
-            TYPE_COMPACT -> RgaOp.Compact(positions = positions ?: missingField("Compact", "pos"))
+            TYPE_COMPACT_BY_NAME -> RgaOp.Compact(positions = positions ?: missingField("Compact", "pos"))
+            TYPE_COMPACT -> RgaOp.Compact(positions = places ?: missingField("Compact", "pl"))
             else -> throw SerializationException("Unknown RgaOp type discriminator: $type")
         }
     }
@@ -116,6 +111,7 @@ public class RgaOpSerializer<V>(
     private companion object {
         const val TYPE_INSERT = 0
         const val TYPE_REMOVE = 1
-        const val TYPE_COMPACT = 2
+        const val TYPE_COMPACT_BY_NAME = 2
+        const val TYPE_COMPACT = 3
     }
 }

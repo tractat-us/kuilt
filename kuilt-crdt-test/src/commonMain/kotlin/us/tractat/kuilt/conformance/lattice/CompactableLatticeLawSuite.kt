@@ -12,7 +12,7 @@ import kotlin.test.Test
  * Until this suite, no convergence generator in the repo ever called `compact()`. Measured on
  * `main`: reverting each of the three mechanisms that make a compaction record encode canonically —
  * `CanonicalMapSerializer` on `Compact.positions` (#1978), `CanonicalSetSerializer` on
- * `MovableTree.compactedDots` (#1957), and `compareCompactPositions` (#713) — left
+ * `MovableTree.compactedDots` (#1957), and the tie-break between two records of one element (#713) — left
  * `RgaConvergenceTest`, `FugueConvergenceTest` and `MovableTreeConvergenceTest` **green** in every
  * case, while the dedicated hand-written tests in `:kuilt-crdt` reddened. The generator was
  * structurally blind, so each of those three defects had to be caught by a test somebody thought to

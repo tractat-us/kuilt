@@ -39,7 +39,7 @@ class CompactLeavesUnheldRemovesTest {
         val (compacted, op) = checkNotNull(removed.compact(stable, stable, stable))
 
         assertAll(
-            { assertEquals(mapOf(insert.id to FugueId.HEAD), op.positions) },
+            { assertEquals(mapOf(insert.id to insert.place()), op.positions) },
             { assertEquals(setOf(stray, op), compacted.operations().toSet(), "the stray remove is kept") },
             { assertEquals(null, compacted.compact(stable, stable, stable), "nothing is left to collect") },
         )
