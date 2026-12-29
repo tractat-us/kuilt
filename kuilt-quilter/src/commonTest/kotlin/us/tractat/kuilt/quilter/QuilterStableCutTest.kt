@@ -1,14 +1,9 @@
 /**
- * The causal-stability cut + frontier flows and the eviction-safe retained frontier
- * (#269, ADR-003 addendum v3 §4). A [Quilter] over an [Rga] derives, from its own
- * [Quilter.deliveredLocal] and the gossiped [frontiers] matrix:
+ * The stable cut and the frontier that [Quilter.cutFrontier] publishes (#269). A [Quilter] over an
+ * [Rga] derives them from its own [Quilter.deliveredLocal] and from what the live peers have told of:
  *
- * - `stableCut S` = min over live peers ∪ self (monotonic),
- * - `frontierMax F` = max(F_live, retainedFrontier),
- *
- * published together as [Quilter.cutFrontier]. Eviction folds a departing peer's
- * frontier into `retainedFrontier` (retain-capture-before-drop, W1) so `F` never falls
- * below a known-to-exist dot the compactor has not delivered — the #275 refusal.
+ * - `stableCut` is the min over live peers ∪ self, and never goes down,
+ * - `frontierMax` is the max over live peers ∪ self.
  *
  * Peers' claimed delivery is injected as crafted [QuiltMessage.Delivered] frames so a
  * single replica's view can be driven deterministically (atomic [InMemoryLoom] broadcast
@@ -133,17 +128,16 @@ class QuilterStableCutTest {
         assertEquals(5L, repA.cutFrontier.value.frontierMax[a], "F_live is the max over peers")
     }
 
+    /**
+     * B tells of a write (c,1) that A has not got. While B is here, A may still get it from B. Once B is evicted nobody
+     * may have it, so A stops waiting (#4829), and starts again if B comes back and tells of it.
+     */
     @Test
-    fun evictionRetainsUndeliveredDot_frontierMaxHolds() = runTest(UnconfinedTestDispatcher()) {
-        // The #275 refusal at the replicator wiring level: B witnesses a dot (c,1) that A has
-        // NOT delivered; evicting B must retain it so frontierMax still floors it → condition 3
-        // (delivered.dominates(frontierMax)) is false → a compactor refuses GC.
+    fun `an evicted peer counts in the frontier no more until it is back`() = runTest(UnconfinedTestDispatcher()) {
         val loom = InMemoryLoom()
-        val seamA = loom.host(Pattern("evict-retain"))
+        val seamA = loom.host(Pattern("evict-forgets"))
         val rawB = loom.join(InMemoryTag("b"))
-        val c = ReplicaId("c")
-        val cDot = Dot(c, 1L)
-
+        val cDot = Dot(ReplicaId("c"), 1L)
         val controlledPeers = MutableStateFlow(loom.peers.value)
         val clock = FakeClock()
         val repA = rgaRep(
@@ -156,67 +150,22 @@ class QuilterStableCutTest {
             ),
             clock = clock,
         )
-
         controlledPeers.value = loom.peers.value // include B
-        // B gossips that it has delivered (c,1) — A relays-knows the dot exists, but never delivered it.
-        craftDelivered(rawB, VersionVector.of(mapOf(c to 1L)))
+        craftDelivered(rawB, VersionVector.of(mapOf(cDot.replica to 1L)))
         testScheduler.advanceUntilIdle()
-        assertTrue(repA.cutFrontier.value.frontierMax.contains(cDot), "before eviction: F_live carries (c,1)")
-        assertEquals(0L, repA.deliveredLocal.value[c], "A never delivered (c,1)")
+        assertTrue(repA.cutFrontier.value.frontierMax.contains(cDot), "B is here and has told of (c,1)")
 
-        // Drop B from the peers view and evict it (clock past TTL + anti-entropy tick).
         controlledPeers.value = controlledPeers.value - PeerId(rawB.selfId.value)
         clock.advanceBy(150L)
         testScheduler.advanceTimeBy(60L)
         testScheduler.advanceUntilIdle()
+        assertFalse(rawB.selfId in repA.knownPeersForTest, "B evicted")
+        assertFalse(repA.cutFrontier.value.frontierMax.contains(cDot), "nobody who is here has told of (c,1)")
 
-        assertFalse(rawB.selfId in repA.knownPeersForTest.map { it }, "B evicted")
-        assertTrue(repA.retainedFrontierForTest.contains(cDot), "W1: eviction retained (c,1)")
-        assertTrue(
-            repA.cutFrontier.value.frontierMax.contains(cDot),
-            "frontierMax must STILL floor (c,1) after eviction — the eviction-safe fix",
-        )
-        assertFalse(
-            repA.deliveredLocal.value.dominates(repA.cutFrontier.value.frontierMax),
-            "condition 3 fails → compactor refuses GC of anything depending on (c,1)",
-        )
-    }
-
-    @Test
-    fun retainedReleasedWhenLivePeerWitnesses_R2() = runTest(UnconfinedTestDispatcher()) {
-        val loom = InMemoryLoom()
-        val seamA = loom.host(Pattern("release-r2"))
-        val rawB = loom.join(InMemoryTag("b"))
-        val rawD = loom.join(InMemoryTag("d"))
-        val c = ReplicaId("c")
-        val cDot = Dot(c, 1L)
-
-        val controlledPeers = MutableStateFlow(loom.peers.value)
-        val clock = FakeClock()
-        val repA = rgaRep(
-            PeersOverrideSeam(seamA, controlledPeers),
-            backgroundScope,
-            config = QuilterConfig(
-                expectVirtualTime = true,
-                evictionAfter = 100.milliseconds,
-                antiEntropyInterval = 50.milliseconds,
-            ),
-            clock = clock,
-        )
-        controlledPeers.value = loom.peers.value
-
-        // B and D both witness (c,1). Evict B → retained captures it.
-        craftDelivered(rawB, VersionVector.of(mapOf(c to 1L)))
-        craftDelivered(rawD, VersionVector.of(mapOf(c to 1L)))
+        controlledPeers.value = controlledPeers.value + PeerId(rawB.selfId.value)
         testScheduler.advanceUntilIdle()
-        controlledPeers.value = controlledPeers.value - PeerId(rawB.selfId.value)
-        clock.advanceBy(150L)
-        testScheduler.advanceTimeBy(60L)
+        craftDelivered(rawB, VersionVector.of(mapOf(cDot.replica to 1L)))
         testScheduler.advanceUntilIdle()
-
-        // D (live) still witnesses (c,1), so the retained entry is redundant (R2) and dropped,
-        // yet frontierMax still floors (c,1) via D's live row.
-        assertFalse(repA.retainedFrontierForTest.contains(cDot), "R2: live peer D dominates → retained dropped")
-        assertTrue(repA.cutFrontier.value.frontierMax.contains(cDot), "F still carries (c,1) via the live witness D")
+        assertTrue(repA.cutFrontier.value.frontierMax.contains(cDot), "B is back and has told of (c,1) again")
     }
 }

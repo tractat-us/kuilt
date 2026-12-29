@@ -121,7 +121,7 @@ class FugueRightOriginUnderSameParentTest {
 
         val withoutD = checkNotNull(everyRoot.removeAt(0)).first
         val withoutDAndB = checkNotNull(withoutD.removeAt(1)).first
-        val (compacted, _) = checkNotNull(withoutDAndB.compact(delivered, delivered, delivered))
+        val (compacted, _) = checkNotNull(withoutDAndB.compact(delivered))
         assertEquals(listOf(2, 0), compacted.toList())
 
         // D stood before C, and B after it.

@@ -23,7 +23,7 @@ and `:kuilt-crdt` (value types); `:kuilt-crdt` itself has no transport dependenc
   `FullState` when some are gone or they weigh more than the state (#4452).
 
 - **`RgaGcCoordinator`** — causal-stability GC coordinator for `Rga`. Consumes
-  `Quilter.cutFrontier` + `deliveredLocal` and emits `Compact` patches that evict
+  `Quilter.cutFrontier` and emits `Compact` patches that evict
   stable tombstones from the op-log.
 
 - **`BoundedCounterTransferCoordinator`** — distributed quota-transfer protocol for

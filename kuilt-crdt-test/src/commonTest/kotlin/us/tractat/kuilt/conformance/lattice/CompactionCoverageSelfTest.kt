@@ -116,8 +116,8 @@ internal class CompactionCoverageSelfTest {
             floors = live.floors,
             replicaCount = 3,
             opsPerReplica = 4,
-            compactor = { state, stableCut, frontierMax, delivered ->
-                state.compact(stableCut, frontierMax, delivered)
+            compactor = { state, stableCut, _, _ ->
+                state.compact(stableCut)
                     ?.let { (compacted, op) -> CompactionStep(compacted, op.positions.size) }
             },
         )

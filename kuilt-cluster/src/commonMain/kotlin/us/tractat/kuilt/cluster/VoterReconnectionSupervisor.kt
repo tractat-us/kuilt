@@ -3,14 +3,15 @@ package us.tractat.kuilt.cluster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.util.ExponentialBackoff
@@ -44,6 +45,9 @@ import kotlin.time.Duration
  * coroutine being cancelled, which does end the loop. An [Error] from [dial] is a bug, not a dead peer, and
  * it propagates to the scope this was launched on.
  *
+ * **A voter that the mesh refuses is not dialled (#4572).** It is in [Mesh.refused] after it stopped reading more than once, and every link to it would be
+ * cut. Once it is out of there it is dialled at once, and the back-off begins again: what came before says nothing about it now.
+ *
  * **[dial] must be cancellation-clean** — see `assembleVoterMesh`'s `@param dial`. A redial is
  * cancelled on the *ordinary* shutdown path ([VoterMesh.close] begins by cancelling the scope these
  * loops run on), and once `dial` has returned the conn is disposed of either by the `catch` in
@@ -71,12 +75,20 @@ internal fun CoroutineScope.superviseVoterReconnection(
                     if (!present) {
                         var attempt = 0
                         while (true) {
-                            // Guard: full jitter's lower bound is ~0ms, so on a multi-threaded dispatcher
-                            // the redial below could fire once more before collectLatest processes the
-                            // post-addLink `true` emission. Cheap re-check avoids that redundant dial.
-                            if (peer in mesh.peers.value) break
+                            // Full jitter's lower bound is ~0ms, so the peer can be back before collectLatest has heard of it.
+                            // Wait here until it leaves and do not end the loop. A peer that comes and goes in between looks to
+                            // collectLatest as if it had never been back, so nothing would start the loop again.
+                            if (peer in mesh.peers.value) {
+                                mesh.peers.first { peer !in it }
+                                attempt = 0
+                            }
+                            if (peer in mesh.refused.value) {
+                                mesh.refused.first { peer !in it }
+                                attempt = 0
+                            }
                             redial(mesh, peer, dial, dialTimeout) { onDialFailure(peer, it) }
-                            delay(backoff.delay(attempt++))
+                            // Cut short if the mesh refuses the voter meanwhile. Then the end of that is what to wait for.
+                            withTimeoutOrNull(backoff.delay(attempt++)) { mesh.refused.first { peer in it } }
                         }
                     }
                     // present == true → stay suspended until `peer` leaves again.
@@ -101,7 +113,9 @@ private suspend fun redial(
     }
     if (conn == null) return onFailure(DialTimeoutException(peer, dialTimeout))
     try {
-        mesh.addLink(conn)
+        // Not a `redialOf`: this loop dials only a voter that the mesh no longer lists.
+        val added = mesh.addLink(conn)
+        if (added == AddedLink.Itself) onFailure(IllegalStateException("the dial to $peer led back to this voter"))
     } catch (failure: Throwable) {
         currentCoroutineContext().ensureActive()
         onFailure(failure)

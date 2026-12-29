@@ -108,8 +108,8 @@ class OneIdTwoOpsTest {
         assertAll(
             { assertEquals(setOf(pair[0].id), both.tombstones) },
             { assertEquals(0, both.size) },
-            { assertEquals(null, both.compact(all, all, all)) },
-            { assertEquals(setOf(pair[0].id), removed.compact(all, all, all)?.second?.positions?.keys) },
+            { assertEquals(null, both.compact(all)) },
+            { assertEquals(setOf(pair[0].id), removed.compact(all)?.second?.positions?.keys) },
         )
     }
 

@@ -30,7 +30,7 @@ private fun <T : Comparable<T>> Iterable<T>.inOrder(): String = sorted().toStrin
 private fun <S : Quilted<S>> S.with(vararg changes: (S) -> Patch<S>): S = changes.fold(this) { state, change -> state.piece(change) }
 
 /** The cases of the types marked `outside` in `api/wire/kuilt-crdt.wire`. Their vectors may change in any release. */
-internal val OUTSIDE_THE_FLOOR = setOf("JsonNode", "JsonCrdt")
+internal val OUTSIDE_THE_FLOOR = setOf("JsonCrdt")
 
 /** One case for each [Quilted] type of this module, and more where a type has more than one tie. */
 internal fun mergeCases(): List<MergeCase<*>> = counters() + sketches() + sets() + registers() + maps() + lists() + documents()
@@ -237,7 +237,7 @@ private fun lists(): List<MergeCase<*>> {
             "Rga", Rga.wireSerializer(strings),
             checkNotNull(rga.insertAt(alpha, 1, "a").first.removeAt(2)).first, rga.insertAt(zulu, 1, "z").first,
             { it.toList().toString() },
-            { checkNotNull(it.compact(everything, everything, everything)).first },
+            { checkNotNull(it.compact(everything)).first },
         ),
         // One side has dropped its oldest two and keeps a floor in their place.
         MergeCase("Rga with a window", Rga.wireSerializer(strings), windowed, rga.insertAt(zulu, 1, "z").first, { it.toList().toString() }),
@@ -245,7 +245,7 @@ private fun lists(): List<MergeCase<*>> {
             "Fugue", Fugue.wireSerializer(strings),
             checkNotNull(fugue.insertAt(alpha, 1, "a").first.insertAt(alpha, 3, "gone").first.removeAt(3)).first, fugue.insertAt(zulu, 1, "z").first,
             { it.toList().toString() },
-            { checkNotNull(it.compact(everything, everything, everything)).first },
+            { checkNotNull(it.compact(everything)).first },
         ),
         // Both append, so both elements hang on the right of the last one. The later id comes first.
         MergeCase(
@@ -285,15 +285,17 @@ private fun fugueInsert(n: Int, value: String, under: Int = 0) =
 private fun fugueOf(vararg ops: FugueOp<String>) = ops.fold(Fugue.empty<String>()) { list, op -> list.apply(op) }
 
 private fun documents(): List<MergeCase<*>> {
-    fun leaf(replica: ReplicaId, value: String) = JsonNode.Leaf(MVRegister.empty<JsonValue>().set(replica, JsonValue.Str(value)))
-    fun array(replica: ReplicaId, value: String) =
-        JsonNode.Array(Rga.empty<JsonNode>().insertAfter(replica, RgaId.HEAD, leaf(replica, value)).first)
-    fun show(node: JsonNode?): String = when (node) {
+    // As it is read, and nothing sorted here: which element, candidate or field comes first is a rule of the document, and in no byte.
+    fun show(content: JsonContent?): String = when (content) {
         null -> "-"
-        is JsonNode.Leaf -> node.register.values.map { "$it" }.inOrder()
-        is JsonNode.Array -> node.rga.toList().map(::show).toString()
-        is JsonNode.Object -> node.map.keys.sorted().map { "$it=${show(node.map[it])}" }.toString()
+        is JsonContent.Value -> content.candidates.joinToString("|") { (it as JsonValue.Str).value }
+        is JsonContent.List -> content.elements.map(::show).toString()
+        is JsonContent.Object -> content.fields.map { (key, field) -> "$key=${show(field)}" }.toString()
     }
+    fun text(value: String) = JsonContent.Value(value)
+    val list = JsonPath("list")
+    val common = JsonCrdt.empty().with({ it.set(alpha, list, JsonContent.List(text("1"), text("2"), text("3"))) })
+    val (first, second, third) = common.elements(list)
     val (withA, a) = MovableTree.empty<String>().addNode(alpha, 1L, MovableTree.ROOT_ID, "a")
     val (tree, b) = withA.addNode(alpha, 2L, MovableTree.ROOT_ID, "b")
     val everything = VersionVector.of(mapOf(alpha to 9L, zulu to 9L))
@@ -305,13 +307,21 @@ private fun documents(): List<MergeCase<*>> {
             { merged -> listOf(a, b).map { "$it<${merged.parentOf(it)}" }.toString() },
             { checkNotNull(it.compact(everything, everything, everything)).first },
         ),
-        // An array wins over a leaf, and an object over both.
-        MergeCase("JsonNode", JsonNode.serializer(), leaf(zulu, "z"), array(alpha, "a"), ::show),
+        // Both type two elements behind the first one and one before it. One removes the second, and the other the third, in which
+        // the first of them writes. Each makes another kind of thing at `kind`: an object is seen before a list.
         MergeCase(
             "JsonCrdt", JsonCrdt.serializer(),
-            JsonCrdt.empty(alpha).with({ it.set("list", array(alpha, "a")) }, { it.set("name", leaf(alpha, "a")) }),
-            JsonCrdt.empty(zulu).with({ it.set("list", array(zulu, "z")) }, { it.set("name", leaf(zulu, "z")) }),
-            { json -> listOf("list", "name").map { "$it=${show(json[it])}" }.toString() },
+            common.with(
+                { it.insert(alpha, list, first, text("a1")) }, { it.insert(alpha, list, it.elements(list)[1], text("a2")) }, { it.insert(alpha, list, null, text("a0")) },
+                { it.remove(alpha, list / second) }, { it.set(alpha, list / third, text("a3")) },
+                { it.set(alpha, JsonPath("name"), text("a")) }, { it.set(alpha, JsonPath("kind"), JsonContent.List(text("a"))) },
+            ),
+            common.with(
+                { it.insert(zulu, list, first, text("z1")) }, { it.insert(zulu, list, it.elements(list)[1], text("z2")) }, { it.insert(zulu, list, null, text("z0")) },
+                { it.remove(zulu, list / third) },
+                { it.set(zulu, JsonPath("name"), text("z")) }, { it.set(zulu, JsonPath("kind") / "z", text("z")) }, { it.set(zulu, JsonPath("kind") / "b", text("b")) },
+            ),
+            { show(it.content) },
         ),
     )
 }

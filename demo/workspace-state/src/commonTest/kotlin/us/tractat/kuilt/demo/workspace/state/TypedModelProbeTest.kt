@@ -39,8 +39,8 @@ class TypedModelProbeTest {
     /**
      * Review Focus 1 as an action: after the P1b merge (Uno removed on `b`, Due priced 22 on `a`),
      * a UI on `b` still holding Due's base handle sets its price, and the edit lands on Due. The
-     * handle is the venue's insert dot, which a `PriceSet` never replaces. JSON's counterpart throws
-     * (`JsonModelProbeTest.staleHandleActionOnTheShiftedMergeThrows`).
+     * handle is the venue's insert dot, which a `PriceSet` never replaces. JSON's counterpart lands too
+     * (`JsonModelProbeTest.actionThroughHandleAfterShiftLandsOnDue`).
      */
     @Test fun actionThroughHandleAfterShiftLandsOnDue() {
         val (merged, hs) = MergeProbe.afterShift(m)

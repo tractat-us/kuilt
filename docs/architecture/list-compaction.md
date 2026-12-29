@@ -20,7 +20,7 @@ No rule for that sorting can work from what was left, because the place they hun
 | `Rga` | `[2, 1, 3]` | `1`, not having seen `3` | `[3, 2]` |
 | `Fugue` | `[2, 3, 1]` | `2`, not having seen `3` | `[1, 3]` |
 
-An array in a `JsonCrdt` is an `Rga`, and so is the log of `:kuilt-otel`.
+The log of `:kuilt-otel` is an `Rga`. A list in a `JsonCrdt` was one too, and is not any more ([`json-document.md`](json-document.md)).
 
 ## How the rule was tested
 
@@ -104,6 +104,14 @@ typed at once, and none of the typos.
   element. That was so in 7,357 of 17,479 random compacted logs. In 3,802 of the other 10,122 the order was wrong, and the log cannot say whether it is one of them. A copy that still has the insert has
   the whole place. No published module stores a `Fugue` by itself, so this reaches only an app that does.
 
+## When an element may be compacted
+
+Once every live member has had its value (the stable cut). The order does not ask for that: the search passes with no condition but the removal. The cut is for the value, which each
+member shows or archives (`:kuilt-bolt`) before it goes.
+
+A copy does not have to have heard of every write there is. `compact` asked for that until #4829, and it could stop the clean-up for good: a phone told the others of a write, died before the write
+itself was out, and nobody could ever send it. In random histories, a phone's last writes arrive after two clean-ups, or between them, and stand where they would have stood without.
+
 ## Settled — don't reopen
 
 @keddie ruled on all four on 2026-12-28.
@@ -113,14 +121,11 @@ typed at once, and none of the typos.
    as `insertAt` stands: a new insert may name a compacted element as its parent or right origin at any time, so "all have it" is never enough. To free a place, `insertAt` would have to choose
    other elements to name, and something would still have to keep the old id out.
 2. **The packed form, for both types.** With field names a place costs more than the old record did.
-3. **`Rga` too, before 0.8.** Logs and `JsonCrdt` use it, and the floor would have kept its fault for good.
+3. **`Rga` too, before 0.8.** Logs use it, and `JsonCrdt` did then, and the floor would have kept its fault for good.
 4. **A compacted `Fugue` log from before is refused,** as above.
 
 ## Open
 
-- **When may an element be compacted?** The order no longer depends on it: the search passes with no condition but the removal. The stable cut still gives every member the
-  value before it goes, which an archive (`:kuilt-bolt`) wants. The condition that this copy has heard of everything (`frontierMax`) seems to protect nothing any more. It stays
-  for now, which leaves the callers of `compact` as they are.
 - **`Rga.dropWindow` still moves elements.** It drops elements in view, and its floor keeps no place for a device's own. That is its contract, and this page does not change it. What it
   drops of other authors does keep its place.
 

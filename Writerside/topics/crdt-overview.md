@@ -35,7 +35,7 @@ Use replication when you want convergence without a central coordinator. If your
 | Collaborative text / ordered list (non-interleaving) | [`Fugue`](crdt-fugue.md) — concurrent runs stay contiguous; maximal non-interleaving proven |
 | Collaborative text / ordered list | [`Rga`](crdt-rga.md) — stable insertion ids; converges to same order everywhere; GC support |
 | Hierarchical data (file trees, scene graphs) | [`MovableTree`](crdt-movabletree.md) — reparent nodes concurrently; cycle prevention guaranteed |
-| JSON document sync | [`JsonCrdt`](crdt-jsoncrdt.md) — ORMap objects + RGA arrays + MVRegister leaves, recursive |
+| JSON document sync | [`JsonCrdt`](crdt-jsoncrdt.md) — objects, lists and values, written by path |
 | Ephemeral presence (cursors, typing indicators) | [`EphemeralMap`](crdt-ephemeralmap.md) — per-replica slot; TTL eviction |
 | Who is nearby, passed from phone to phone | Not a data type: [`LeasedPresence`](presence.md), signed heartbeats that run out |
 | "Have I seen this?" deduplication, compact | [`BloomFilter`](crdt-bloomfilter.md) — probabilistic membership; no false negatives; bitwise-OR merge |
@@ -55,7 +55,7 @@ Use replication when you want convergence without a central coordinator. If your
 | Maps | `LWWMap`, `ORMap` | Key-level LWW or ORSet-keyed map |
 | Sequences | `Fugue`, `Rga` | Ordered list with stable unique ids; Fugue adds maximal non-interleaving |
 | Trees | `MovableTree` | Op-log union; Lamport-ordered replay with cycle prevention |
-| Composite | `JsonCrdt` | Recursive JSON document — ORMap objects, RGA arrays, MVRegister leaves |
+| Composite | `JsonCrdt` | A JSON document with one history: objects, lists and values at any depth |
 | Ephemeral | `EphemeralMap` | Per-replica presence slot, clock-ordered, with caller-driven TTL eviction |
 | Causal primitives | `Causal`, `DotContext`, `DotSet` | Causal-context-based remove/add reasoning |
 

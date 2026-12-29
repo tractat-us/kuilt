@@ -34,7 +34,7 @@ class GcCoordinatorBoundsTest {
         val state = checkNotNull(inserted.removeAt(0)).first
         RgaGcCoordinator(
             MutableStateFlow(state), MutableStateFlow(CutFrontier(vv, vv)),
-            MutableStateFlow(vv), { applied() }, scope = scope,
+            { applied() }, scope = scope,
         )
     }
 
@@ -44,7 +44,7 @@ class GcCoordinatorBoundsTest {
         val state = checkNotNull(inserted.removeAt(0)).first
         FugueGcCoordinator(
             MutableStateFlow(state), MutableStateFlow(CutFrontier(vv, vv)),
-            MutableStateFlow(vv), { applied() }, scope = scope,
+            { applied() }, scope = scope,
         )
     }
 

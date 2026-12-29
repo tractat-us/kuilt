@@ -439,6 +439,15 @@ public final class us/tractat/kuilt/crdt/DotStore$DefaultImpls {
 	public static fun isBottom (Lus/tractat/kuilt/crdt/DotStore;)Z
 }
 
+public final class us/tractat/kuilt/crdt/ElementGoneException : java/lang/IllegalStateException {
+}
+
+public final class us/tractat/kuilt/crdt/ElementId {
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/crdt/EphemeralEntry {
 	public static final field Companion Lus/tractat/kuilt/crdt/EphemeralEntry$Companion;
 	public fun <init> (Ljava/lang/Object;J)V
@@ -512,7 +521,7 @@ public final class us/tractat/kuilt/crdt/Fugue : us/tractat/kuilt/crdt/OpLogCrdt
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
 	public synthetic fun classify (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/LogOp;
 	public fun classify (Lus/tractat/kuilt/crdt/FugueOp;)Lus/tractat/kuilt/crdt/LogOp;
-	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
+	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
 	public synthetic fun dotOf (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Dot;
 	public fun dotOf (Lus/tractat/kuilt/crdt/FugueId;)Lus/tractat/kuilt/crdt/Dot;
 	public fun equals (Ljava/lang/Object;)Z
@@ -896,79 +905,87 @@ public final class us/tractat/kuilt/crdt/IncarnationClock {
 	public final fun next (J)J
 }
 
+public abstract interface class us/tractat/kuilt/crdt/JsonContent {
+}
+
+public final class us/tractat/kuilt/crdt/JsonContent$List : us/tractat/kuilt/crdt/JsonContent {
+	public fun <init> (Ljava/util/List;)V
+	public fun <init> ([Lus/tractat/kuilt/crdt/JsonContent;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lus/tractat/kuilt/crdt/JsonContent$List;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/crdt/JsonContent$List;Ljava/util/List;ILjava/lang/Object;)Lus/tractat/kuilt/crdt/JsonContent$List;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getElements ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/crdt/JsonContent$Object : us/tractat/kuilt/crdt/JsonContent {
+	public fun <init> (Ljava/util/Map;)V
+	public fun <init> ([Lkotlin/Pair;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;)Lus/tractat/kuilt/crdt/JsonContent$Object;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/crdt/JsonContent$Object;Ljava/util/Map;ILjava/lang/Object;)Lus/tractat/kuilt/crdt/JsonContent$Object;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/crdt/JsonContent$Value : us/tractat/kuilt/crdt/JsonContent {
+	public fun <init> (D)V
+	public fun <init> (I)V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/util/Set;)V
+	public fun <init> (Lus/tractat/kuilt/crdt/JsonValue;)V
+	public fun <init> (Z)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun copy (Ljava/util/Set;)Lus/tractat/kuilt/crdt/JsonContent$Value;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/crdt/JsonContent$Value;Ljava/util/Set;ILjava/lang/Object;)Lus/tractat/kuilt/crdt/JsonContent$Value;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCandidates ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/crdt/JsonCrdt : us/tractat/kuilt/crdt/Quilted {
 	public static final field Companion Lus/tractat/kuilt/crdt/JsonCrdt$Companion;
+	public static final field MAX_DEPTH I
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
+	public final fun elements (Lus/tractat/kuilt/crdt/JsonPath;)Ljava/util/List;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun get (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonNode;
+	public final fun get (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonContent;
+	public final fun get (Lus/tractat/kuilt/crdt/JsonPath;)Lus/tractat/kuilt/crdt/JsonContent;
+	public final fun getContent ()Lus/tractat/kuilt/crdt/JsonContent$Object;
 	public final fun getKeys ()Ljava/util/Set;
 	public fun hashCode ()I
+	public final fun insert-fjENvQQ (Ljava/lang/String;Lus/tractat/kuilt/crdt/JsonPath;Lus/tractat/kuilt/crdt/ElementId;Lus/tractat/kuilt/crdt/JsonContent;)Lus/tractat/kuilt/crdt/Quilted;
 	public fun piece (Lus/tractat/kuilt/crdt/JsonCrdt;)Lus/tractat/kuilt/crdt/JsonCrdt;
 	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
-	public final fun remove-gCgEofE (Ljava/lang/String;)Lus/tractat/kuilt/crdt/Quilted;
-	public final fun set-ICF1ALs (Ljava/lang/String;Lus/tractat/kuilt/crdt/JsonNode;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun remove-V4bVmxY (Ljava/lang/String;Lus/tractat/kuilt/crdt/JsonPath;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun set-A2Ggm7A (Ljava/lang/String;Lus/tractat/kuilt/crdt/JsonPath;Lus/tractat/kuilt/crdt/JsonContent;)Lus/tractat/kuilt/crdt/Quilted;
 	public fun toString ()Ljava/lang/String;
-	public final fun withReplica-81S8jZI (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonCrdt;
 }
 
 public final class us/tractat/kuilt/crdt/JsonCrdt$Companion {
-	public final fun empty-81S8jZI (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonCrdt;
+	public final fun empty ()Lus/tractat/kuilt/crdt/JsonCrdt;
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
-public abstract class us/tractat/kuilt/crdt/JsonNode : us/tractat/kuilt/crdt/Restartable {
-	public static final field Companion Lus/tractat/kuilt/crdt/JsonNode$Companion;
-	public fun causalDots ()Ljava/util/Set;
-	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
-}
-
-public final class us/tractat/kuilt/crdt/JsonNode$Array : us/tractat/kuilt/crdt/JsonNode {
-	public fun <init> (Lus/tractat/kuilt/crdt/Rga;)V
-	public fun causalDots ()Ljava/util/Set;
-	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
+public final class us/tractat/kuilt/crdt/JsonPath {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun div (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonPath;
+	public final fun div (Lus/tractat/kuilt/crdt/ElementId;)Lus/tractat/kuilt/crdt/JsonPath;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getRga ()Lus/tractat/kuilt/crdt/Rga;
 	public fun hashCode ()I
-	public fun piece (Lus/tractat/kuilt/crdt/JsonNode;)Lus/tractat/kuilt/crdt/JsonNode;
-	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/crdt/JsonNode$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/crdt/JsonNode$Leaf : us/tractat/kuilt/crdt/JsonNode {
-	public fun <init> (Lus/tractat/kuilt/crdt/MVRegister;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getRegister ()Lus/tractat/kuilt/crdt/MVRegister;
-	public fun hashCode ()I
-	public fun piece (Lus/tractat/kuilt/crdt/JsonNode;)Lus/tractat/kuilt/crdt/JsonNode;
-	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class us/tractat/kuilt/crdt/JsonNode$Object : us/tractat/kuilt/crdt/JsonNode {
-	public fun <init> (Lus/tractat/kuilt/crdt/ORMap;)V
-	public fun causalDots ()Ljava/util/Set;
-	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getMap ()Lus/tractat/kuilt/crdt/ORMap;
-	public fun hashCode ()I
-	public fun piece (Lus/tractat/kuilt/crdt/JsonNode;)Lus/tractat/kuilt/crdt/JsonNode;
-	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
 	public fun toString ()Ljava/lang/String;
 }
 
 public abstract class us/tractat/kuilt/crdt/JsonValue {
-	public static final field Companion Lus/tractat/kuilt/crdt/JsonValue$Companion;
-	public synthetic fun <init> (ILkotlinx/serialization/internal/SerializationConstructorMarker;)V
-	public static final synthetic fun write$Self (Lus/tractat/kuilt/crdt/JsonValue;Lkotlinx/serialization/encoding/CompositeEncoder;Lkotlinx/serialization/descriptors/SerialDescriptor;)V
 }
 
 public final class us/tractat/kuilt/crdt/JsonValue$Bool : us/tractat/kuilt/crdt/JsonValue {
-	public static final field Companion Lus/tractat/kuilt/crdt/JsonValue$Bool$Companion;
 	public fun <init> (Z)V
 	public final fun component1 ()Z
 	public final fun copy (Z)Lus/tractat/kuilt/crdt/JsonValue$Bool;
@@ -979,57 +996,20 @@ public final class us/tractat/kuilt/crdt/JsonValue$Bool : us/tractat/kuilt/crdt/
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class us/tractat/kuilt/crdt/JsonValue$Bool$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Bool$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/crdt/JsonValue$Bool;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/crdt/JsonValue$Bool;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/crdt/JsonValue$Bool$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/crdt/JsonValue$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class us/tractat/kuilt/crdt/JsonValue$Newer : us/tractat/kuilt/crdt/JsonValue {
-	public static final field Companion Lus/tractat/kuilt/crdt/JsonValue$Newer$Companion;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class us/tractat/kuilt/crdt/JsonValue$Newer$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Newer$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/crdt/JsonValue$Newer;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/crdt/JsonValue$Newer;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/crdt/JsonValue$Newer$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/crdt/JsonValue$Null : us/tractat/kuilt/crdt/JsonValue {
 	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Null;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/crdt/JsonValue$Num : us/tractat/kuilt/crdt/JsonValue {
-	public static final field Companion Lus/tractat/kuilt/crdt/JsonValue$Num$Companion;
 	public fun <init> (D)V
 	public final fun component1 ()D
 	public final fun copy (D)Lus/tractat/kuilt/crdt/JsonValue$Num;
@@ -1040,23 +1020,7 @@ public final class us/tractat/kuilt/crdt/JsonValue$Num : us/tractat/kuilt/crdt/J
 	public fun toString ()Ljava/lang/String;
 }
 
-public final synthetic class us/tractat/kuilt/crdt/JsonValue$Num$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Num$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/crdt/JsonValue$Num;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/crdt/JsonValue$Num;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/crdt/JsonValue$Num$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
-}
-
 public final class us/tractat/kuilt/crdt/JsonValue$Str : us/tractat/kuilt/crdt/JsonValue {
-	public static final field Companion Lus/tractat/kuilt/crdt/JsonValue$Str$Companion;
 	public fun <init> (Ljava/lang/String;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun copy (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonValue$Str;
@@ -1065,21 +1029,6 @@ public final class us/tractat/kuilt/crdt/JsonValue$Str : us/tractat/kuilt/crdt/J
 	public final fun getValue ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
-}
-
-public final synthetic class us/tractat/kuilt/crdt/JsonValue$Str$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
-	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Str$$serializer;
-	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
-	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
-	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/crdt/JsonValue$Str;
-	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
-	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
-	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/crdt/JsonValue$Str;)V
-	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
-}
-
-public final class us/tractat/kuilt/crdt/JsonValue$Str$Companion {
-	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
 public final class us/tractat/kuilt/crdt/LWWMap : us/tractat/kuilt/crdt/Restartable {
@@ -1211,6 +1160,9 @@ public final class us/tractat/kuilt/crdt/LatticeProduct$Companion {
 	public final fun serializer (Lkotlinx/serialization/KSerializer;Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/crdt/ListSpotFullException : java/lang/IllegalStateException {
+}
+
 public abstract interface class us/tractat/kuilt/crdt/LogOp {
 }
 
@@ -1280,6 +1232,7 @@ public final class us/tractat/kuilt/crdt/MovableTree : us/tractat/kuilt/crdt/Qui
 	public static final field Companion Lus/tractat/kuilt/crdt/MovableTree$Companion;
 	public static final field ROOT_ID Ljava/lang/String;
 	public final fun addNode-tmEOuCI (Ljava/lang/String;JLjava/lang/String;Ljava/lang/Object;)Lus/tractat/kuilt/crdt/AddNodeResult;
+	public static synthetic fun addNode-tmEOuCI$default (Lus/tractat/kuilt/crdt/MovableTree;Ljava/lang/String;JLjava/lang/String;Ljava/lang/Object;ILjava/lang/Object;)Lus/tractat/kuilt/crdt/AddNodeResult;
 	public final fun applyCompact (Lus/tractat/kuilt/crdt/MoveTreeCompact;)Lus/tractat/kuilt/crdt/MovableTree;
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
@@ -1292,6 +1245,7 @@ public final class us/tractat/kuilt/crdt/MovableTree : us/tractat/kuilt/crdt/Qui
 	public fun hashCode ()I
 	public final fun isAncestor (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun move-tmEOuCI (Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;)Lkotlin/Pair;
+	public static synthetic fun move-tmEOuCI$default (Lus/tractat/kuilt/crdt/MovableTree;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lkotlin/Pair;
 	public final fun parentOf (Ljava/lang/String;)Ljava/lang/String;
 	public fun piece (Lus/tractat/kuilt/crdt/MovableTree;)Lus/tractat/kuilt/crdt/MovableTree;
 	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
@@ -1619,7 +1573,7 @@ public final class us/tractat/kuilt/crdt/Rga : us/tractat/kuilt/crdt/OpLogCrdt, 
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
 	public synthetic fun classify (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/LogOp;
 	public fun classify (Lus/tractat/kuilt/crdt/RgaOp;)Lus/tractat/kuilt/crdt/LogOp;
-	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
+	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
 	public synthetic fun dotOf (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Dot;
 	public fun dotOf (Lus/tractat/kuilt/crdt/RgaId;)Lus/tractat/kuilt/crdt/Dot;
 	public final fun dropAllOwn-81S8jZI (Ljava/lang/String;)Lkotlin/Pair;

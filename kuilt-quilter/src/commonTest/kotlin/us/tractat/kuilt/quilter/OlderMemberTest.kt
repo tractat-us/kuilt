@@ -481,7 +481,6 @@ class OlderMemberTest {
         fun VersionRoom<Rga<Int>>.Member.keepLast(count: Int) = RgaGcCoordinator(
             state = quilter.state,
             cutFrontier = quilter.cutFrontier,
-            delivered = quilter.deliveredLocal,
             applyCompaction = { patch -> quilter.apply(patch) },
             windowPolicy = WindowPolicy.byCount(count),
             scope = backgroundScope,

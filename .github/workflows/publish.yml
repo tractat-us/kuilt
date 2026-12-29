@@ -276,6 +276,9 @@ jobs:
           fi
           echo "Releasing version to Maven Central: $VERSION"
           echo "PUBLISH_VERSION=$VERSION" >> "$GITHUB_ENV"
+      - name: Preflight — tested beside the floor release (#4572)
+        # A release after the floor needs `oldKuilt`. The floor itself goes out without one.
+        run: python3 .github/scripts/release-check.py "$PUBLISH_VERSION"
       - name: Preflight — required secrets present
         # Fail fast with a clear message rather than halfway through a publish.
         run: |

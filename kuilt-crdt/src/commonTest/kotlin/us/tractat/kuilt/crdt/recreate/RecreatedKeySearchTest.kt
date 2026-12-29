@@ -14,13 +14,13 @@ import kotlin.test.assertTrue
  * four actions and more seeds, on the JVM alone.
  */
 class RecreatedKeySearchTest {
-    private val whatTodaysDocumentCanDo = listOf(Alphabets.fields, Alphabets.list)
+    private val whatAForgetfulDocumentCanDo = listOf(Alphabets.fields, Alphabets.list)
 
-    /** The control: the search has to find the fault in the document as it ships. */
+    /** The control: the search has to find the fault of #3126 in a document that has it. */
     @Test
-    fun todaysDocumentLosesWritesAndBringsRemovedOnesBack() {
-        for (alphabet in whatTodaysDocumentCanDo) {
-            val found = HistorySearch(TodaysDocument(), alphabet, people = 2, length = 4, gaps = false).run()
+    fun aForgetfulDocumentLosesWritesAndBringsRemovedOnesBack() {
+        for (alphabet in whatAForgetfulDocumentCanDo) {
+            val found = HistorySearch(ForgetfulDocument(), alphabet, people = 2, length = 4, gaps = false).run()
             assertAll(
                 { assertTrue(found.lost > 0, "expected lost writes: $found") },
                 { assertTrue(found.ghosts > 0, "expected removed writes to come back: $found") },
@@ -28,11 +28,11 @@ class RecreatedKeySearchTest {
         }
     }
 
-    /** The smallest fix: no dot is ever minted twice, and nothing else changes. It ends one of the two faults. */
+    /** The smallest fix: no name is ever used twice, and nothing else changes. It ends one of the two faults. */
     @Test
     fun dotsThatNeverRepeatEndTheLossButNotTheReturnOfRemovedWrites() {
-        val fresh = TodaysDocument { replica, stamp -> ReplicaId("${replica.value}~$stamp") }
-        for (alphabet in whatTodaysDocumentCanDo) {
+        val fresh = ForgetfulDocument { replica, stamp -> ReplicaId("${replica.value}~$stamp") }
+        for (alphabet in whatAForgetfulDocumentCanDo) {
             val found = HistorySearch(fresh, alphabet, people = 2, length = 4, gaps = false).run()
             assertAll(
                 { assertEquals(0, found.lost, "$found") },

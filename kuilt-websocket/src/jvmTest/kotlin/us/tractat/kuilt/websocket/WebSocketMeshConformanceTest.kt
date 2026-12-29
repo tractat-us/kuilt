@@ -19,6 +19,7 @@ import us.tractat.kuilt.conformance.DeadLink
 import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.MeshReturn
+import us.tractat.kuilt.conformance.RedialInDoubt
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.conformance.meshDeadLinkPair
@@ -113,7 +114,7 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
     }
 
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
-        DeadLinkRig(MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, context = Dispatchers.Default) { favours, comesBack ->
+        DeadLinkRig(MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, inDoubt = RedialInDoubt.Wins, context = Dispatchers.Default) { favours, comesBack ->
             meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) { sessionPair() }
         },
     )

@@ -470,37 +470,26 @@ public class Fugue<V> private constructor(
     }
 
     /**
-     * Garbage-collect tombstoned elements that are **causally stable** under the
-     * eviction-safe causal-stability barrier (same design as [Rga.compact],
-     * `docs/op-log-crdt-compaction.md`).
+     * Garbage-collect the removed elements whose value every live peer has had.
      *
-     * A tombstoned element with dot `(r, sᵢ)` is purged iff **all** hold:
-     * 1. **Tombstoned, with its insert held** — a [FugueOp.Remove] may arrive before its insert, or
-     *    name one that never comes, and there is nothing to purge for it.
-     * 2. **Causally stable** — `sᵢ ≤ stableCut[r]`: every live peer has delivered it.
-     * 3. **Frontier-complete** — `∀x: delivered[x] ≥ frontierMax[x]`: this replica has
-     *    delivered every op below every known frontier.
+     * An element with dot `(r, seq)` goes if both hold:
+     * 1. **It is removed, and its insert is held.** A [FugueOp.Remove] may arrive before its insert, or
+     *    name one that never comes, and there is nothing to collect for it.
+     * 2. **It is causally stable:** `seq ≤ stableCut[r]`, so every live peer has delivered it.
      *
-     * Others may still hang from the element. It keeps its place, so they do too, and so does an insert that names it
-     * and is still on its way (#4750). The conditions are for its value: every live peer has had it.
+     * Only the value goes. The element keeps its place, so whatever hangs from it stays where it is,
+     * and so does an insert next to it that is still on its way, from a peer that is here or from one
+     * that left long ago (#4750). So nothing has to be known about writes that have not arrived.
      *
-     * Returns the compacted [Fugue] and a [FugueOp.Compact] delta to broadcast to
-     * peers, or `null` if no element qualifies (or condition 3 is not yet met).
+     * Returns the compacted [Fugue] and a [FugueOp.Compact] delta to broadcast to peers, or `null` if no
+     * element qualifies. Peers that receive the [FugueOp.Compact] apply it via [apply] or absorb it
+     * through [piece]. Both strip the referenced ops from the log.
      *
-     * Peers that receive the [FugueOp.Compact] apply it via [apply] or absorb it
-     * through [piece] — both paths strip the referenced ops from the log.
-     *
-     * @param stableCut `S` — elementwise **min** over all live peers' delivered VVs.
-     * @param frontierMax `F` — elementwise **max** of the live frontier and any
-     *   retained (evicted-peer) frontier; the set of dots known to *exist*.
-     * @param delivered this replica's own contiguous delivered VV.
+     * @param stableCut elementwise **min** over all live peers' delivered vectors, as
+     *   `Quilter.cutFrontier` publishes it. A cut above what a peer has delivered can cost that peer
+     *   a value that it never sees, but no order.
      */
-    public fun compact(
-        stableCut: VersionVector,
-        frontierMax: VersionVector,
-        delivered: VersionVector,
-    ): Pair<Fugue<V>, FugueOp.Compact>? {
-        if (!delivered.dominates(frontierMax)) return null  // condition 3 — frontier-complete
+    public fun compact(stableCut: VersionVector): Pair<Fugue<V>, FugueOp.Compact>? {
         val gcIds = removed.filter { id -> id in insertsById && stableCut.contains(id.dot) }  // (1) + (2)
         if (gcIds.isEmpty()) return null
         val compactOp = FugueOp.Compact(gcIds.associateWith { id -> insertsById.getValue(id).place() })
