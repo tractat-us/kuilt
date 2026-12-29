@@ -196,7 +196,7 @@ class LinkPaceRowsTest {
         assertAll({ kept(a, b) }, { assertEquals(2, a.taken) }, { assertEquals(2, b.taken) })
     }
 
-    /** 8 KiB a second, near the 6.5 KB floor. */
+    /** 8 KiB a second, near the 6.5 KB that a link needs with one end sending. */
     @Test
     fun bigSlow(): TestResult = row(network = 8 * KIB) { a, b ->
         a.sends(count = 1, bytes = KIB * KIB)
@@ -267,7 +267,7 @@ private fun TestScope.advanceTimeBy(time: Duration) {
  * A network in the middle that carries [bytesPerSecond] each way, one frame of the link below after another. Its
  * buffers hold a whole window, so a report can wait behind that much.
  */
-private fun TestScope.slowLink(bytesPerSecond: Int): Pair<Connection, Connection> {
+internal fun TestScope.slowLink(bytesPerSecond: Int): Pair<Connection, Connection> {
     val (left, nearLeft) = steppedConnectionPair(roomBytes = 256 * KIB)
     val (nearRight, right) = steppedConnectionPair(roomBytes = 256 * KIB)
     fun carry(from: Connection, to: Connection) = backgroundScope.launch {

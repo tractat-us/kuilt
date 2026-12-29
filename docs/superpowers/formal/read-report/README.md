@@ -182,7 +182,7 @@ it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 ## What it leaves out
 
 - **Sizes smaller than a piece, and mixed sizes.** All the frames of one end have one size, in whole
-  units. So time bought by the byte, and the floor of 6.5 KB a second, are derived and not shown here. A
+  units. So time bought by the byte is derived and not shown here, and neither is the slowest pace that is kept, which `SlowestPaceTest` measures. A
   whole frame takes one place in the queue, whatever its size.
 - **The smallest window, and the exact size of a piece.** A window here is 2 or 4 pieces.
 - **Two links to one peer.** The goodbye is modelled on one link, with nothing to move the frames to.

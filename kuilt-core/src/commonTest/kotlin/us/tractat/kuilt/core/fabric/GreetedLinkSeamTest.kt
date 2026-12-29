@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.count
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -17,6 +18,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.conformance.CapabilityGaps
@@ -413,6 +415,32 @@ class GreetedLinkSeamTest {
 
     private val SeamState.Torn.loss: LinkLoss?
         get() = ((reason as? CloseReason.Error)?.throwable as? PacedLinkException)?.loss
+
+    /**
+     * Bob takes Ann's frame and never says so. What he sends her at 8.9 s starts her clock again, so she lets him go 10 s after that. On the
+     * machine's clock it would be 0.9 s too soon: her link would not know that any time had passed since its last look at 8 s.
+     */
+    @OptIn(CoreInternalApi::class)
+    @Test
+    fun aLinkReadsTheTimeOfItsContext(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (left, right) = steppedConnectionPair(1024 * 1024)
+        val silent = object : Connection by right {
+            override suspend fun send(frame: ByteArray) {
+                if (PacedFrame.decode(frame) !is PacedFrame.Report) right.send(frame)
+            }
+        }
+        val time = StandardTestDispatcher(testScheduler) + LinkTime(testScheduler.timeSource)
+        val opening = async { greeted(left, PeerId("ann"), time, ROLES) }
+        val bob = greeted(silent, PeerId("bob"), time, ROLES)
+        val ann = opening.await()
+        val began = currentTime
+        ann.sendTo(bob.selfId, byteArrayOf(1))
+        delay(8_900.milliseconds)
+        bob.sendTo(ann.selfId, ByteArray(MAX_PIECE_BYTES))
+        ann.state.first { it is SeamState.Torn }
+        assertEquals(18_900L, currentTime - began)
+        bob.close()
+    }
 
     /** Ann's end of the wire, and Bob's. */
     private lateinit var wire: Wire

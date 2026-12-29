@@ -98,6 +98,13 @@ public final class us/tractat/kuilt/liveness/PartitionEvent$Reason : java/lang/E
 	public static fun values ()[Lus/tractat/kuilt/liveness/PartitionEvent$Reason;
 }
 
+public final class us/tractat/kuilt/liveness/PatientWait {
+	public synthetic fun <init> (JJLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun asking (Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun orNull (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun orNull$default (Lus/tractat/kuilt/liveness/PatientWait;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public final class us/tractat/kuilt/liveness/SoloDeadlineDetector {
 	public synthetic fun <init> (IJLkotlin/time/Clock;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;

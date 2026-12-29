@@ -2,8 +2,10 @@ package us.tractat.kuilt.session.admit
 
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CompletableDeferred
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
+import kotlin.concurrent.Volatile
 import kotlin.time.Instant
 
 /**
@@ -16,7 +18,8 @@ import kotlin.time.Instant
  * - **One entry per fabric sender.** A newer Hello from the same sender overwrites the older entry.
  *   The key is the sender the fabric reports, never an id a frame claims, so a bystander can only ever
  *   overwrite its own entry and cannot lock a member out by flooding Hellos in that member's name.
- * - **Each entry expires at its deadline** (the room sets it from `admitTimeout`). Expiry is lazy: an
+ * - **Each entry expires at its deadline** (the room sets it from `admitTimeout`, and [extend]s it while the link
+ *   still moves, until the proof comes). Expiry is lazy: an
  *   expired entry is removed when a [take] or [isCurrent] finds it, and every [open] sweeps all expired
  *   entries. No timer runs and the table owns no scope, so between opens an expired entry may still be
  *   held — invisible to [take] and [isCurrent], counted only by [retained].
@@ -51,12 +54,20 @@ internal class PendingChallenges(private val clock: () -> Instant) {
         val generation: Long,
         val keyed: KeyedHello,
         val hostNonce: ByteArray,
-        val deadline: Instant,
+        deadline: Instant,
         val principal: Principal?,
-    )
+    ) {
+        /** When the entry stops being current. [extend] moves it, never after the [take]. */
+        @Volatile
+        var deadline: Instant = deadline
+            internal set
+    }
 
     private class Entry(val pending: Pending) {
         var taken: Boolean = false
+
+        /** Completed once no proof is waited for any more: it came, or the entry is gone. */
+        val settled = CompletableDeferred<Unit>()
     }
 
     private val lock = reentrantLock()
@@ -64,6 +75,17 @@ internal class PendingChallenges(private val clock: () -> Instant) {
     // All guarded by [lock].
     private val entries = HashMap<PeerId, Entry>()
     private var nextGeneration = 0L
+    private var settled = emptyList<Entry>()
+
+    /**
+     * [body] under [lock], and then tells whoever waits for an entry that was settled in there. That may run the waiter right here, on an
+     * unconfined dispatcher, so it is not done under the lock. Leave [body] with `return@settling`, never with a plain `return`.
+     */
+    private inline fun <T> settling(crossinline body: () -> T): T {
+        val (result, done) = lock.withLock { body() to settled.also { settled = emptyList() } }
+        done.forEach { it.settled.complete(Unit) }
+        return result
+    }
 
     /**
      * How many entries the table holds, **including expired ones no sweep or lookup has removed yet**.
@@ -81,9 +103,11 @@ internal class PendingChallenges(private val clock: () -> Instant) {
      */
     fun open(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, deadline: Instant, principal: Principal?): Long {
         val now = clock()
-        return lock.withLock {
-            entries.values.removeAll { it.pending.expiredAt(now) }
+        return settling {
+            // The senders, not the map's entries: on Kotlin/Native an entry is a view into the map, and a removal spoils it.
+            entries.filterValues { it.pending.expiredAt(now) }.keys.toList().forEach(::remove)
             val generation = ++nextGeneration
+            remove(sender)
             entries[sender] = Entry(Pending(generation, keyed, hostNonce.copyOf(), deadline, principal))
             generation
         }
@@ -103,19 +127,37 @@ internal class PendingChallenges(private val clock: () -> Instant) {
      */
     fun take(sender: PeerId, answering: ByteArray?): Pending? {
         val now = clock()
-        return lock.withLock {
-            val entry = liveEntry(sender, now) ?: return@withLock null
-            if (entry.taken) return@withLock null
-            if (answering != null && !answering.contentEquals(entry.pending.hostNonce)) return@withLock null
+        return settling {
+            val entry = liveEntry(sender, now) ?: return@settling null
+            if (entry.taken) return@settling null
+            if (answering != null && !answering.contentEquals(entry.pending.hostNonce)) return@settling null
             entry.taken = true
+            settled += entry
             entry.pending
         }
+    }
+
+    /**
+     * Moves the deadline of [sender]'s challenge to [until], if it is still [generation], has not expired and waits for its proof.
+     * It never moves back. Once the proof is there, the deadline bounds what the host does with it, and stands.
+     */
+    fun extend(sender: PeerId, generation: Long, until: Instant) {
+        val now = clock()
+        settling {
+            val entry = liveEntry(sender, now)?.takeIf { it.pending.generation == generation && !it.taken } ?: return@settling
+            entry.pending.deadline = maxOf(entry.pending.deadline, until)
+        }
+    }
+
+    /** Returns once [generation] of [sender] waits for no proof: it was [taken][take], or the entry is gone. */
+    suspend fun awaitSettled(sender: PeerId, generation: Long) {
+        lock.withLock { entries[sender]?.takeIf { it.pending.generation == generation }?.settled }?.await()
     }
 
     /** The exchange open with [sender], its proof taken or not, or `null` when there is none. */
     fun openWith(sender: PeerId): Pending? {
         val now = clock()
-        return lock.withLock { liveEntry(sender, now)?.pending }
+        return settling { liveEntry(sender, now)?.pending }
     }
 
     /**
@@ -124,7 +166,7 @@ internal class PendingChallenges(private val clock: () -> Instant) {
      */
     fun isCurrent(sender: PeerId, generation: Long): Boolean {
         val now = clock()
-        return lock.withLock { liveEntry(sender, now)?.pending?.generation == generation }
+        return settling { liveEntry(sender, now)?.pending?.generation == generation }
     }
 
     /**
@@ -138,7 +180,7 @@ internal class PendingChallenges(private val clock: () -> Instant) {
      * use [dropOpenedBy].
      */
     fun drop(sender: PeerId) {
-        lock.withLock { entries.remove(sender) }
+        settling { remove(sender) }
     }
 
     /**
@@ -169,9 +211,9 @@ internal class PendingChallenges(private val clock: () -> Instant) {
      * must survive (#3610).
      */
     fun dropOpenedBy(sender: PeerId, mark: Long) {
-        lock.withLock {
-            val entry = entries[sender] ?: return@withLock
-            if (entry.pending.generation <= mark) entries.remove(sender)
+        settling {
+            val entry = entries[sender] ?: return@settling
+            if (entry.pending.generation <= mark) remove(sender)
         }
     }
 
@@ -187,19 +229,24 @@ internal class PendingChallenges(private val clock: () -> Instant) {
      */
     fun retire(sender: PeerId, generation: Long): Boolean {
         val now = clock()
-        return lock.withLock {
+        return settling {
             val entry = liveEntry(sender, now)
-            if (entry?.pending?.generation != generation) return@withLock false
-            entries.remove(sender)
+            if (entry?.pending?.generation != generation) return@settling false
+            remove(sender)
             true
         }
+    }
+
+    /** The one way out of the table. Call under [lock]. */
+    private fun remove(sender: PeerId) {
+        entries.remove(sender)?.let { settled += it }
     }
 
     /** [sender]'s entry if it has not expired; an expired one is removed. Call under [lock]. */
     private fun liveEntry(sender: PeerId, now: Instant): Entry? {
         val entry = entries[sender] ?: return null
         if (entry.pending.expiredAt(now)) {
-            entries.remove(sender)
+            remove(sender)
             return null
         }
         return entry

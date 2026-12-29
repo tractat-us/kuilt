@@ -68,7 +68,9 @@ private suspend fun greet(
     policy: DeliveryPolicy,
     settings: LinkSettings,
 ): Seam {
-    val link = FormedLink.greet(conn, selfId, settings, LinkAdmission.AcceptAll, dispatcher, expected = expected)
+    @OptIn(CoreInternalApi::class)
+    val timed = dispatcher[LinkTime]?.let { settings.withTime(it.source) } ?: settings
+    val link = FormedLink.greet(conn, selfId, timed, LinkAdmission.AcceptAll, dispatcher, expected = expected)
     return LinkSeam(link, selfId, dispatcher, policy, roles)
 }
 
