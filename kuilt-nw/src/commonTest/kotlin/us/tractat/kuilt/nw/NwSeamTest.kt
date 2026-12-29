@@ -1053,7 +1053,7 @@ class NwSeamTest {
         check(radio.liveLinkCount == 1) { "rig: no link" }
 
         // Its type and version, the id "alice", 16 bytes of its own choice, and a count.
-        // not wire vectors: what builds before protocol 34 sent, which nothing writes or reads any more
+        // not wire vectors: what builds before protocol 35 sent, which nothing writes or reads any more
         old.send(link, encodeFrame("010200000005616c696365000102030405060708090a0b0c0d0e0f0000000000000003".hexToByteArray()))
         // end of wire vectors
         testScheduler.runCurrent()

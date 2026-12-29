@@ -82,7 +82,7 @@ public final class us/tractat/kuilt/cluster/RoutedRaftTransport : us/tractat/kui
 }
 
 public final class us/tractat/kuilt/cluster/RoutedRaftTransportKt {
-	public static final fun playerRelayTransport (Lus/tractat/kuilt/raft/RaftTransport;Lus/tractat/kuilt/core/Seam;Lkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineScope;)Lus/tractat/kuilt/cluster/RoutedRaftTransport;
+	public static final fun playerRelayTransport (Lus/tractat/kuilt/raft/RaftTransport;Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/CoroutineScope;)Lus/tractat/kuilt/cluster/RoutedRaftTransport;
 	public static final fun serverRelayTransport (Lus/tractat/kuilt/raft/RaftTransport;Lus/tractat/kuilt/core/Seam;Ljava/util/Set;Lkotlinx/coroutines/CoroutineScope;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/cluster/RoutedRaftTransport;
 }
 

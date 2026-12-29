@@ -629,8 +629,8 @@ The `CoroutineScope.clusterClient()` extension is the whole client: it joins the
 server relay room, wires the **player relay transport** (the client speaks the
 same `RaftRelay` dialect as the server both ways, so a plain `SeamRaftTransport`
 no longer interoperates — every Raft send is wrapped as a `RaftRelay(dest =
-leader)` addressed to the single relay server, and a down-frame is accepted only
-when its `RaftRelay.origin` is a current voter, read live per frame), runs an
+leader)` addressed to the single relay server, and what the server relays back
+arrives under the name of the node that sent it, `RaftRelay.origin`), runs an
 automatic reconnect loop over a swappable `ManagedSeam`, and returns a
 `ClusterClient`. The one alignment rule: construct the client's loom with its
 `selfPeerId` pinned to the client `NodeId`, so the wire identity the server

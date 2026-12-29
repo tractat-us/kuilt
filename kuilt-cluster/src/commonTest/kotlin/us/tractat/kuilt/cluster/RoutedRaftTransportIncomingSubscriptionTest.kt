@@ -67,7 +67,7 @@ class RoutedRaftTransportIncomingSubscriptionTest {
             val serverSeam = peers.getValue("server")
             val voterA = NodeId("voter-a")
             val inner = SharedFlowInnerTransport(selfId = self, peers = setOf(self))
-            val t = playerRelayTransport(inner, pRelay, voters = { setOf(voterA) }, scope = backgroundScope)
+            val t = playerRelayTransport(inner, pRelay, scope = backgroundScope)
             testScheduler.runCurrent()
 
             serverSeam.sendTo(pRelay.selfId, relayFrame(voterA, self, "early"))

@@ -87,7 +87,7 @@ public enum class RefusalGate {
     /**
      * The §5.2/§8 leader-authority gate (#1383, #1889): the frame is a leader→peer RPC
      * (`AppendEntries` / `InstallSnapshot` / `TimeoutNow`) whose true sender is not in this node's
-     * committed voter set.
+     * committed voter set, and that no voter of that set has vouched for as the leader of its term (#4899).
      *
      * Only a voter can ever be leader, so such a frame is a forgery — and an accepted one is *log
      * corruption* (the log path does no `from` validation), not the mere term inflation a spoof-only
@@ -157,8 +157,8 @@ public enum class RefusalGate {
     TimeoutNowSenderNotEstablishedLeader,
 
     /**
-     * `onTimeoutNow` guard 5: this node is a [RaftRole.Learner]. A learner never votes and must never
-     * start an election.
+     * `onTimeoutNow` guard 5: this node is a [RaftRole.Learner]. A learner must never start an
+     * election.
      *
      * Terminal and **unshadowed** — nothing downstream of it refuses anything, so no other guard can
      * stand in for it. A learner runs the leader-pinning path on `AppendEntries` exactly as a voter
@@ -322,6 +322,9 @@ public enum class RefusalGate {
     /**
      * `RaftEngine.adoptLeaderForTerm` (#1906): a same-term `AppendEntries` or `InstallSnapshot` from a
      * peer that is **not** the node already established as this term's leader.
+     *
+     * `RaftEngine.heedVouch` (#4899) reports it as well, for a `PreVoteResponse` that names one leader of a
+     * term while this node follows another, or has been named another.
      *
      * §5.2 permits one leader per term, so one of the two frames is forged — which one is not locally
      * decidable, and the pin is first-claim-wins. Dropped rather than clamped (an identity has no

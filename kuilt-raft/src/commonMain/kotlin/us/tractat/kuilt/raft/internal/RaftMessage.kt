@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import us.tractat.kuilt.raft.ConfigPayload
 import us.tractat.kuilt.raft.DedupKey
 import us.tractat.kuilt.raft.LogEntry
+import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftMessageType
 
 /**
@@ -197,6 +198,12 @@ internal sealed interface RaftMessage {
     /**
      * Response to [PreVote]. [proposedTerm] echoes the [PreVote.term] and [round] echoes the
      * [PreVote.round] so the candidate can reject responses from a previous probe cycle.
+     *
+     * [follows] is the leader of [term] that the sender follows right now, or `null` if it hears none, or leads itself. The
+     * asker may be a node whose voter set is too old to name that leader, and this is how it learns whom to listen to (#4899).
+     * A sender says it only of a leader whose own messages it has accepted, and that is a voter of the sender's own set (either half
+     * of a joint one). So it passes on no leader that is outside its own set too, and none that has been removed. It says it as well
+     * when its app is shown no leader.
      */
     @Serializable
     @SerialName("pvr")
@@ -205,6 +212,7 @@ internal sealed interface RaftMessage {
         val voteGranted: Boolean,
         val proposedTerm: Long,
         val round: Long,
+        val follows: NodeId? = null,
     ) : RaftMessage
 
     /**

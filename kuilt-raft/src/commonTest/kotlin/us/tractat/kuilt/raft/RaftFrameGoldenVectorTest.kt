@@ -59,6 +59,7 @@ class RaftFrameGoldenVectorTest {
         val answer = decode(SHORT_APPEND_ENTRIES_RESPONSE) as RaftMessage.AppendEntriesResponse
         val install = decode(SHORT_INSTALL_SNAPSHOT) as RaftMessage.InstallSnapshot
         val installed = decode(SHORT_INSTALL_SNAPSHOT_RESPONSE) as RaftMessage.InstallSnapshotResponse
+        val preVote = decode(SHORT_PRE_VOTE_RESPONSE) as RaftMessage.PreVoteResponse
         val forward = decode(SHORT_FORWARD) as RaftMessage.Forward
         assertAll(
             { assertFalse(vote.leadershipTransfer) },
@@ -67,6 +68,7 @@ class RaftFrameGoldenVectorTest {
             { assertEquals(RaftMessage.AppendEntriesResponse(term = 7, success = true), answer) },
             { assertEquals(null to 0L, install.config to install.round) },
             { assertEquals(0L, installed.echoedRound) },
+            { assertEquals(null, preVote.follows) },
             { assertEquals(null, forward.dedupKey) },
         )
     }
@@ -139,7 +141,7 @@ class RaftFrameGoldenVectorTest {
             ),
             INSTALL_SNAPSHOT_RESPONSE to RaftMessage.InstallSnapshotResponse(term = 7, nextOffset = 100, echoedRound = 3),
             PRE_VOTE to RaftMessage.PreVote(term = 8, lastLogIndex = 41, lastLogTerm = 6, round = 3),
-            PRE_VOTE_RESPONSE to RaftMessage.PreVoteResponse(term = 7, voteGranted = true, proposedTerm = 8, round = 3),
+            PRE_VOTE_RESPONSE to RaftMessage.PreVoteResponse(term = 7, voteGranted = true, proposedTerm = 8, round = 3, follows = NodeId("v3")),
             TIMEOUT_NOW to RaftMessage.TimeoutNow(term = 7),
             FORWARD to RaftMessage.Forward(clientRequestId = 11, command = payload, dedupKey = dedupKey),
             FORWARD_COMMITTED to RaftMessage.ForwardResponse(clientRequestId = 11, outcome = ForwardOutcome.Committed(index = 42, term = 7)),
@@ -162,6 +164,7 @@ class RaftFrameGoldenVectorTest {
                 term = 7, lastIncludedIndex = 40, lastIncludedTerm = 6, offset = 96, data = payload, done = true,
             ),
             SHORT_INSTALL_SNAPSHOT_RESPONSE to RaftMessage.InstallSnapshotResponse(term = 7, nextOffset = 100),
+            SHORT_PRE_VOTE_RESPONSE to RaftMessage.PreVoteResponse(term = 7, voteGranted = true, proposedTerm = 8, round = 3),
             SHORT_FORWARD to RaftMessage.Forward(clientRequestId = 11, command = payload),
         )
 
@@ -190,7 +193,8 @@ class RaftFrameGoldenVectorTest {
         const val PRE_VOTE =
             "9f627076bf647465726d086c6c6173744c6f67496e64657818296b6c6173744c6f675465726d0665726f756e6403ffff"
         const val PRE_VOTE_RESPONSE =
-            "9f63707672bf647465726d076b766f74654772616e746564f56c70726f706f7365645465726d0865726f756e6403ffff"
+            "9f63707672bf647465726d076b766f74654772616e746564f56c70726f706f7365645465726d0865726f756e640367666f6c" +
+                "6c6f7773627633ffff"
         const val TIMEOUT_NOW = "9f62746ebf647465726d07ffff"
         const val FORWARD =
             "9f626677bf6f636c69656e745265717565737449640b67636f6d6d616e64460017187f80ff6864656475704b6579bf68" +
@@ -218,6 +222,8 @@ class RaftFrameGoldenVectorTest {
             "9f626973bf647465726d07716c617374496e636c75646564496e6465781828706c617374496e636c756465645465726d" +
                 "06666f666673657418606464617461460017187f80ff64646f6e65f5ffff"
         const val SHORT_INSTALL_SNAPSHOT_RESPONSE = "9f63697372bf647465726d076a6e6578744f66667365741864ffff"
+        const val SHORT_PRE_VOTE_RESPONSE =
+            "9f63707672bf647465726d076b766f74654772616e746564f56c70726f706f7365645465726d0865726f756e6403ffff"
         const val SHORT_FORWARD =
             "9f626677bf6f636c69656e745265717565737449640b67636f6d6d616e64460017187f80ffffff"
         const val SESSION_TABLE = "bf656d61726b73bf68636c69656e742d6119012c68636c69656e742d6202ffff"

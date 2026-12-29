@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
  * replicated it. Quorum is majority: `voters.size / 2 + 1`.
  *
  * **Learners** (`learners`) receive log replication from the leader but never
- * vote, never stand for election, and never count toward quorum. They are
+ * count toward quorum, and do not stand for election. The one exception is a
+ * voter that was made a learner, see [RaftRole]. Learners are
  * useful for durable replicas that shouldn't influence availability — e.g. a
  * read replica or an observer node.
  *
@@ -53,7 +54,7 @@ public data class ClusterConfig(
          * Creates a cluster with the given voters plus a single non-voting
          * [learner].
          *
-         * The learner receives log replication but never votes and never leads.
+         * The learner receives log replication, and its vote counts for nothing.
          */
         public fun withLearner(voters: Iterable<NodeId>, learner: NodeId): ClusterConfig =
             ClusterConfig(voters = voters.toSet(), learners = setOf(learner))
