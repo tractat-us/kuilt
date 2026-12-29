@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
@@ -74,26 +75,85 @@ class DeadLinkRigTest {
         assertFailsWith<IllegalArgumentException> { DeadLink.CannotStage("") }
     }
 
-    private fun refused(expected: String, vararg declared: DeadLink): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    // ── neither end knows ──
+
+    @Test
+    fun aMeshThatIsToldOfTheDoubtMovesToTheNewLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.LetsThePeerBack(rig())).runALinkThatNeitherEndKnowsIsDead()
+    }
+
+    @Test
+    fun aRedialThatDoesNotSayThatItDoubtsTheOldLinkIsCaught(): TestResult =
+        refusedInDoubt("the draw favours THE_OLDER_LINK", silent(RedialInDoubt.Wins))
+
+    @Test
+    fun aFabricThatLeavesItToTheDrawMaySayWhy(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val declared = silent(RedialInDoubt.LeftToTheDraw("it does not say"))
+        harness(DeadLink.LetsThePeerBack(declared)).runALinkThatNeitherEndKnowsIsDead()
+    }
+
+    @Test
+    fun aFabricThatDoesBetterThanItsHarnessSaysIsToldSo(): TestResult =
+        refusedInDoubt("not what the harness declares", spoiled(RedialInDoubt.LeftToTheDraw("a reason")) { it })
+
+    /** The draw decides there, and nothing else may be wrong. */
+    @Test
+    fun aFabricThatLeavesItToTheDrawAndMissesThePeerIsCaught(): TestResult =
+        refusedInDoubt("an end missed the other", spoiled(RedialInDoubt.LeftToTheDraw("a reason")) { LetsGoFirst(it) })
+
+    // ── the old link is healthy ──
+
+    @Test
+    fun aMeshThatIsToldToDoubtAHealthyLinkLosesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.LetsThePeerBack(rig())).runAHealthyLinkThatIsDialledAgain()
+    }
+
+    @Test
+    fun aFabricThatRepeatsAFrameOfAHealthyLinkIsRefused(): TestResult =
+        refused("heard", DeadLink.LetsThePeerBack(rig { SaysItTwice(it) })) { runAHealthyLinkThatIsDialledAgain() }
+
+    @Test
+    fun aFabricThatMissesThePeerWhileItRedialsIsRefused(): TestResult =
+        refused("an end missed the other", DeadLink.LetsThePeerBack(spoiled { LetsGoFirst(it) })) { runAHealthyLinkThatIsDialledAgain() }
+
+    @Test
+    fun aHarnessThatLetsAnEndFindOutIsCaught(): TestResult = refusedInDoubt("rig: an end found out", spoiled { Tells(it) })
+
+    @Test
+    fun aDrawThatDecidesNeedsAReason() {
+        assertFailsWith<IllegalArgumentException> { RedialInDoubt.LeftToTheDraw(" ") }
+    }
+
+    private fun refusedInDoubt(expected: String, rig: DeadLinkRig): TestResult =
+        refused(expected, DeadLink.LetsThePeerBack(rig)) { runALinkThatNeitherEndKnowsIsDead() }
+
+    private fun refused(expected: String, vararg declared: DeadLink): TestResult = refused(expected, *declared) { runALinkThatOneEndKnowsIsDead() }
+
+    private fun refused(expected: String, vararg declared: DeadLink, run: suspend MeshConformanceSuite.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         declared.forEach {
-            val failure = assertFailsWith<AssertionError> { harness(it).runALinkThatOneEndKnowsIsDead() }
+            val failure = assertFailsWith<AssertionError> { harness(it).run() }
             assertTrue(expected in failure.message.orEmpty(), "red on its own fault: ${failure.message}")
         }
     }
 
-    private fun rig(over: suspend (Seam) -> Seam = { it }) = DeadLinkRig(MeshReturn.entries.toSet(), STEP, PATIENCE) { favours, returns ->
+    private fun rig(over: suspend (Seam) -> Seam = { it }) = DeadLinkRig(MeshReturn.entries.toSet(), STEP, PATIENCE, RedialInDoubt.Wins) { favours, returns ->
         meshDeadLinkPair(favours, returns, DEFAULT_MESH_DRAIN_BOUND, over) { connectionPair() }
     }
 
     /** Each seam of the end that dials starts with a memory of its own. */
     private fun forgetful(returns: MeshReturn, favours: (Favours) -> Favours = { it }) =
-        DeadLinkRig(setOf(returns), STEP, PATIENCE) { asked, comesBack ->
+        DeadLinkRig(setOf(returns), STEP, PATIENCE, RedialInDoubt.Wins) { asked, comesBack ->
             meshDeadLinkPair(favours(asked), comesBack, DEFAULT_MESH_DRAIN_BOUND, { it }, { connectionPair() }) { LinkMemory(it) }
         }
 
-    private fun spoiled(how: (DeadLinkPair) -> DeadLinkPair): DeadLinkRig {
+    /** The end that dials says nothing of its doubt. It dials on the seam it has, since a new one would not miss the other. */
+    private fun silent(declared: RedialInDoubt) = DeadLinkRig(setOf(MeshReturn.ON_THE_SAME_SEAM), STEP, PATIENCE, declared) { favours, returns ->
+        KeepsItToItself(rig().pair(favours, returns))
+    }
+
+    private fun spoiled(inDoubt: RedialInDoubt = RedialInDoubt.Wins, how: (DeadLinkPair) -> DeadLinkPair): DeadLinkRig {
         val honest = rig()
-        return DeadLinkRig(honest.returns, STEP, PATIENCE) { favours, returns -> how(honest.pair(favours, returns)) }
+        return DeadLinkRig(honest.returns, STEP, PATIENCE, inDoubt) { favours, returns -> how(honest.pair(favours, returns)) }
     }
 
     private fun harness(declared: DeadLink): MeshConformanceSuite = object : MeshConformanceSuite() {
@@ -104,6 +164,29 @@ class DeadLinkRigTest {
 
     private class SaysItTwice(private val base: Seam) : Seam by base {
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = repeat(2) { base.sendTo(peer, payload) }
+    }
+
+    private class KeepsItToItself(private val base: DeadLinkPair) : DeadLinkPair by base {
+        override suspend fun redialInDoubt() = base.dialAgain()
+    }
+
+    private class Tells(private val base: DeadLinkPair) : DeadLinkPair by base {
+        override suspend fun dieUnnoticed() = base.die()
+    }
+
+    /** A redial that has the seams miss each other for a moment. */
+    private class LetsGoFirst(private val base: DeadLinkPair) : DeadLinkPair by base {
+        private val roster = MutableStateFlow(base.awake.peers.value)
+        override val awake: Seam = object : Seam by base.awake {
+            override val peers: StateFlow<Set<PeerId>> = roster
+        }
+
+        override suspend fun redialInDoubt() {
+            roster.value = setOf(base.awake.selfId)
+            yield()
+            base.redialInDoubt()
+            roster.value = base.awake.peers.value
+        }
     }
 
     private class NeverDies(private val base: DeadLinkPair) : DeadLinkPair by base {

@@ -329,67 +329,54 @@ internal fun sampleORMap() {
 // ── JsonCrdt ──────────────────────────────────────────────────────────────────
 
 /**
- * A shared JSON document whose writes ship one field, not the document. Every mutator returns a
- * [Patch] carrying just the key it touched, so an edit costs the same whether the document holds
- * two fields or two thousand. Absorbing one locally is `doc.piece { … }`.
+ * Two friends share a list of venues. Each writes by path, and what travels is the one thing they changed.
  */
 @Suppress("unused")
 internal fun sampleJsonCrdt() {
-    val a = ReplicaId("A")
-    val b = ReplicaId("B")
+    val ann = ReplicaId("Ann")
+    val bob = ReplicaId("Bob")
+    val venues = JsonPath("venues")
+    fun venue(name: String, price: Int) =
+        JsonContent.Object("name" to JsonContent.Value(name), "price" to JsonContent.Value(price))
 
-    // A leaf write starts from the register this replica just read, so it replaces every value
-    // the writer has seen. Only a key nobody has written yet starts from an empty register.
-    fun JsonCrdt.text(key: String, writer: ReplicaId, value: String): JsonNode.Leaf {
-        val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
-        return JsonNode.Leaf(current.set(writer, JsonValue.Str(value)))
+    // Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
+    var byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(venues, JsonContent.List(venue("Café", 25))) } }
+    byAnn = byAnn.piece { it.edit(ann) { insert(venues, after = elements(venues).lastOrNull(), venue("Park", 0)) } }
+    var byBob = byAnn
+
+    // Bob changes one price. Only that price travels, however long the list is.
+    val cafe = byBob.elements(venues).first()
+    val price = venues / cafe / "price"
+    val cheaper = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
+    check(cheaper.delta.content == JsonContent.Object("venues" to JsonContent.List(JsonContent.Object("price" to JsonContent.Value(20)))))
+    byAnn = byAnn.piece(cheaper)
+    byBob = byBob.piece(cheaper)
+    check(byAnn[venues / cafe] == venue("Café", 20))
+
+    // Both change it at once. Neither had seen the other's price, so both are there.
+    val annsPrice = byAnn.edit(ann) { set(price, JsonContent.Value(22)) }
+    val bobsPrice = byBob.edit(bob) { set(price, JsonContent.Value(18)) }
+    byAnn = byAnn.piece(annsPrice).piece(bobsPrice)
+    byBob = byBob.piece(bobsPrice).piece(annsPrice)
+    check(byAnn == byBob)
+    check((byAnn[price] as JsonContent.Value).candidates == setOf(JsonValue.Num(22.0), JsonValue.Num(18.0)))
+
+    // Whoever sees both settles it by writing once more.
+    val settled = byBob.edit(bob) { set(price, JsonContent.Value(20)) }
+    byAnn = byAnn.piece(settled)
+    byBob = byBob.piece(settled)
+    check(byAnn[price] == JsonContent.Value(20))
+
+    // Ann removes the café, and Bob taps on it before that reaches him. It arrives, and then he taps again.
+    val removed = byAnn.edit(ann) { remove(venues / cafe) }
+    byBob = byBob.piece(removed)
+    val refused = try {
+        byBob.edit(bob) { set(price, JsonContent.Value(19)) }
+        false
+    } catch (gone: ElementGoneException) {
+        true // tell Bob that the café is gone
     }
-
-    // Two peers have converged on a document with a title and a long body.
-    var alpha = JsonCrdt.empty(a)
-        .piece { it.set("title", it.text("title", a, "Draft")) }
-        .piece { it.set("body", it.text("body", a, "a very long document body")) }
-    var bravo = alpha.withReplica(b)
-
-    // B retitles the document and puts only that key on the wire. The body does not travel —
-    // that is the whole saving, and it holds however large the rest of the document gets.
-    val retitle = bravo.set("title", bravo.text("title", b, "Final"))
-    check(retitle.delta.keys == setOf("title"))
-    check(retitle.delta["body"] == null)
-
-    alpha = alpha.piece(retitle)
-    bravo = bravo.piece(retitle)
-    check(alpha == bravo)
-
-    // B had read "Draft" before writing "Final", so "Final" replaces it.
-    fun JsonCrdt.title() = (this["title"] as JsonNode.Leaf).register.values
-    check(alpha.title() == setOf(JsonValue.Str("Final")))
-
-    // Writes that did not see each other are both kept: the leaf is a multi-value register.
-    val byA = alpha.piece { it.set("title", it.text("title", a, "Final, by A")) }
-    val byB = bravo.piece { it.set("title", it.text("title", b, "Final, by B")) }
-    alpha = byA.piece(byB)
-    bravo = byB.piece(byA)
-    check(alpha.title() == setOf(JsonValue.Str("Final, by A"), JsonValue.Str("Final, by B")))
-
-    // Whoever reads both resolves the conflict by writing again from that same register.
-    val settle = alpha.set("title", alpha.text("title", a, "Final"))
-    alpha = alpha.piece(settle)
-    bravo = bravo.piece(settle)
-    check(alpha.title() == setOf(JsonValue.Str("Final")))
-    check(alpha == bravo)
-
-    // A concurrent write beats a concurrent remove: B's write mints a tag A's remove never saw.
-    val concurrent = bravo.set("title", bravo.text("title", b, "Revived"))
-    check("title" in alpha.piece(alpha.remove("title")).piece(concurrent).keys)
-
-    // A remove ships the retired tags and nothing else — its delta holds no key at all.
-    val drop = alpha.remove("body")
-    check(drop.delta.keys.isEmpty())
-    alpha = alpha.piece(drop)
-    bravo = bravo.piece(drop)
-    check("body" !in alpha.keys)
-    check("body" !in bravo.keys)
+    check(refused)
 }
 
 // ── BoundedCounter ────────────────────────────────────────────────────────────

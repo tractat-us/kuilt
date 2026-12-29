@@ -13,11 +13,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 /**
- * Single histories, by hand. First the three probes of #3126, each played twice: on [JsonCrdt] as
- * it ships, and on [StoredDocument], the one that replaces it (`docs/architecture/json-document.md`).
- *
- * **The `today…` tests pin a fault, not a promise.** They go with the fix, and their histories are
- * then played on the new one alone.
+ * Single histories, by hand. First the three cases of #3126, each played twice: on [JsonCrdt], and on a
+ * [ForgetfulDocument], which has the fault and has to show it. `docs/architecture/json-document.md` tells the story.
  */
 class RecreatedKeyProbesTest {
     private val a = ReplicaId("A")
@@ -55,7 +52,7 @@ class RecreatedKeyProbesTest {
         type.poll(merged(type, { put(votes, 3) }, { remove(poll); put(votes, 5) }, { put(votes, 4) }))
 
     @Test
-    fun todayAVoteOnARestartedPollIsLost() = assertEquals(Json.Object(mapOf("votes" to values(4))), twoVotes(TodaysDocument()))
+    fun withoutAHistoryAVoteOnARestartedPollIsLost() = assertEquals(Json.Object(mapOf("votes" to values(4))), twoVotes(ForgetfulDocument()))
 
     @Test
     fun aVoteOnARestartedPollStays() = assertEquals(Json.Object(mapOf("votes" to values(4, 5))), twoVotes(StoredDocument))
@@ -65,7 +62,7 @@ class RecreatedKeyProbesTest {
         type.poll(merged(type, { put(question, 1) }, { remove(poll); put(question, 2) }, { remove(question); put(votes, 9) }))
 
     @Test
-    fun todayTheQuestionOfARestartedPollIsLost() = assertEquals(Json.Object(mapOf("votes" to values(9))), newQuestion(TodaysDocument()))
+    fun withoutAHistoryTheQuestionOfARestartedPollIsLost() = assertEquals(Json.Object(mapOf("votes" to values(9))), newQuestion(ForgetfulDocument()))
 
     @Test
     fun theQuestionOfARestartedPollStays() =
@@ -76,7 +73,7 @@ class RecreatedKeyProbesTest {
         type.poll(merged(type, { insert(poll, 0, 1) }, { remove(poll); insert(poll, 0, 2) }, { remove(poll + Go.Index(0)) }))
 
     @Test
-    fun todayTheFirstElementOfARestartedListIsLost() = assertEquals(list(), newElement(TodaysDocument()))
+    fun withoutAHistoryTheFirstElementOfARestartedListIsLost() = assertEquals(list(), newElement(ForgetfulDocument()))
 
     @Test
     fun theFirstElementOfARestartedListStays() = assertEquals(list(2), newElement(StoredDocument))
@@ -160,15 +157,15 @@ class RecreatedKeyProbesTest {
         )
     }
 
-    /** Many devices write one value. The history has one number for each of them, where today it has 210 (#4106). */
+    /** Many devices write one value. The history has one number for each of them, and not one for each pair of them (#4106). */
     @Test
     fun oneHistoryHoldsEachWriterOnce() {
         val writers = (1..20).map { ReplicaId("w$it") }
         val doc = writers.fold(StoredDocument.empty) { doc, writer -> doc.piece(StoredDocument.act(doc, writer, Edit.Put(poll, stamped(1)))) }
         assertAll(
-            { assertEquals(writers.size, doc.context.vv.size) },
-            { assertEquals(emptySet(), doc.context.cloud) },
-            { assertEquals(1, doc["poll"]?.dots?.size) },
+            { assertEquals(writers.size, doc.document.context.vv.size) },
+            { assertEquals(emptySet(), doc.document.context.cloud) },
+            { assertEquals(1, doc.document["poll"]?.dots?.size) },
         )
     }
 
@@ -180,7 +177,7 @@ class RecreatedKeyProbesTest {
         assertAll(
             { assertNull(person.doc["poll"]) },
             // Two inserts each time, and a dot for the value and for the list in each.
-            { assertEquals(DotContext.witnessing((1L..80L).map { Dot(a, it) }), person.doc.context) },
+            { assertEquals(DotContext.witnessing((1L..80L).map { Dot(a, it) }), person.doc.document.context) },
         )
     }
 }

@@ -4,10 +4,10 @@ Some friends plan a dinner in one shared document. Ann deletes the poll and star
 same moment Bob votes in the old poll. Later their phones meet, and Ann's vote is gone. Nobody removed it, and nothing says
 that it is missing (#3126).
 
-This page is about the document that replaces today's `JsonCrdt`, and about which other maps have the same fault.
+This page is about the document that `JsonCrdt` is now, and about which other maps had the same fault. **"Today" on this page is the `JsonCrdt` before it.**
 
-> **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The store under the document is built, with values, objects and lists, and a search
-> backs it, in the tests of `:kuilt-crdt` under `recreate`. It has its encoding, and `JsonCrdt` does not use it yet.
+> **Status.** Accepted by @keddie on 2026-12-28, and built (#3126). `ORMap` is narrowed, and `JsonCrdt` is this document. A search backs it, in the tests of `:kuilt-crdt` under
+> `recreate`. The guide still has to say more about it (PR 6).
 
 ## The problem
 
@@ -15,7 +15,7 @@ This page is about the document that replaces today's `JsonCrdt`, and about whic
 knows the change. Today each value in a document counts its own changes. Delete the value, and its count goes too. The next
 value starts at `(Ann, 1)` again, and Bob's phone, which knows `(Ann, 1)`, takes the new vote for the old one.
 
-The three cases of #3126 are tests now, `RecreatedKeyProbesTest`: a value, a field and an element of a list. All three still fail on `main`.
+The three cases of #3126 are tests, `RecreatedKeyProbesTest`: a value, a field and an element of a list. They run on `JsonCrdt`, and on a small document that has the fault on purpose and has to show it.
 
 **There is a second fault, and it happens more often.** Removed things come back. Bob changes one field while Ann removes the object. That should
 bring back Bob's field. Today it can bring back fields that he never touched, since each write carries along all that
@@ -50,11 +50,18 @@ An element can be changed in place, which today it cannot, and its fields can be
 **A caller writes values, and never a piece of the document's inside:**
 
 ```
-doc.set(path, json)            doc.remove(path)
-doc.insert(path, after, json)  doc[path]
+doc.edit(replica) {                doc[path]   doc.elements(path)   doc.content
+    set(path, content)
+    val id = insert(path, after, content)
+    remove(path)
+}
 ```
 
-`path` is made of keys and element ids. `JsonNode` goes, and with it the way to build a value with a count of its own. That also ends the false conflicts of
+**All writes go through `edit`, and it returns one change for the whole block.** Two writes by one device on the same document would get the same name, so
+each would delete what the other wrote, and no error would say so. In a block each write is made on what the last one left. Two blocks on the
+same document still have that fault, so `Quilter.mutate` hands each block the newest document, and refuses a second `mutate` inside the first (#4819). `JsonEditorTest` shows both.
+
+`path` is made of keys and element ids, and `after` is an element id, or `null` for the front. `JsonNode` goes, and with it the way to build a value with a count of its own. That also ends the false conflicts of
 #3119 and #4113, and a nested write sends only itself (#2469).
 
 **Many documents are one document.** #3126 says that a map of documents, `ORMap<String, JsonCrdt>`, is in use. Its keys become the top-level keys of one document,
@@ -79,8 +86,20 @@ A nested map or set goes in a `CausalMap`.
 from it with the map. The stored map cannot give that back, since a removed key took its timestamps along. `RestartableTest` leaves out the second and the third, and loses a
 write each time.
 
-**`JsonNode` carries the marker too, and is not safe.** Today's document keeps its fields in an `ORMap`, so the compiler asks for it. The exception goes when `JsonCrdt` becomes the new document.
-Until then an `ORMap` of `JsonNode`s compiles and can lose writes. One of `JsonCrdt`s no longer compiles.
+### When a tap comes too late
+
+An app holds the id of an element from what it last showed. Somebody else's remove arrives, and then the user taps.
+
+- **`insert` after an element that is gone works.** The id holds the position, so the place is known. If the whole list is gone, it is made again. But if a plain value or an
+  object stands in its place, the `insert` is refused like a `set`: who names an element saw a list, and does not mean to take away what came after it.
+- **`set` below it, or of it, is refused with `ElementGoneException`,** which has a name of its own so that an app can tell it from a fault. Making the element again would
+  bring back something that the user did not see go, with one field in it.
+- **`remove` does nothing,** as the user has what they wanted.
+
+**What was read can be written elsewhere as it is,** a conflict too: a value with two candidates is written with two, and stays open between them.
+
+**An element id has no text or byte form,** on purpose. An app that wants to send "Ann is editing this item" will ask for one. It would be a format of its own, to be kept like that
+of the document, so it waits until somebody asks.
 
 ## Where an element stands
 
@@ -178,9 +197,9 @@ took away a value that somebody else had just written to `p`.
 - **Elements that hold no value.** Two empty objects in one list look alike to it, so it does not check their order. It knows an element by the values in it.
 - **Lists written whole with more than one element.** A single test covers one.
 - **Runs that mix, and positions that grow.** They break no rule of its own, and have tests of their own.
-- **A real `Quilter`.** PR 4 brings that test. The encoding has its own: a part of the search runs again with only bytes going from one to the other.
-- **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt, and then two
-  readers can differ for good: one sees the old value under that name, and the other the new one. `ReplicaId` says how to avoid that.
+- **A real `Quilter`.** `QuilterJsonCrdtTest` has that: messages lost, doubled and mixed up, two people who join late, and one who goes away and comes back with what they had stored. The encoding has its own test: a part of the search runs again with only bytes going from one to the other.
+- **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt. If the two writes under one name are at different places, **both are lost, on every device.**
+  At one place, two readers can differ for good. It takes no more than an app that is killed after `Quilter.mutate` has sent a write, and before the app has stored it. `ReplicaId` says how to avoid that.
 
 The short runs are tests, and run in CI on every target but Apple's, which the nightly runs. The JVM has longer ones. The table was made once, on 2026-12-28, on the JVM, and the rows of the new document are of the
 code that is built.
@@ -201,6 +220,11 @@ CBOR bytes, with device names of 36 characters and values of 8. Today's document
 
 **What is never freed:** one number for each device that ever wrote, about 39 bytes each with these names. A key that one device wrote and removed 300 times leaves 61 bytes, and
 a whole document that it removed leaves no more. Today the history of one value grows with the square of its writers (#4106).
+So an app that takes a new id at each start pays for that id once: with ids of 71 bytes, one title written once a start took 7.5 kB after 100 starts and 30 kB after 400, where today's
+document takes 405 kB and 6.1 MB. With one id for all starts it stays below 100 bytes.
+
+**What a `set` or a remove costs** is the names of what it replaces, and not their content. They pack well if few people wrote them. A `set` over an object of 1,000 fields took 41 bytes where one person had written them,
+426 where two had in turn, and 1,203 where fifty had. In the old `JsonCrdt` it did not depend on that at all, as it named nothing, and lost data for it.
 
 **What a position costs** depends on how the list was made:
 
@@ -220,7 +244,8 @@ a whole document that it removed leaves no more. Today the history of one value 
 element. In memory and in the whole list the elements share their way, so there each costs one hop more, not 300. After 512 such elements the spot is full ([below](#three-limits)).
 It is an unlikely list to make by hand. A program that would should write the whole list at once. In a list inside a list, a message carries the position of each element on its way too.
 
-**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 2 ms on a busy laptop, and the 500th in the exact middle about 1 ms. Today's documents
+**Time:** an edit checks once, at its end, all that is under the top-level keys it wrote to. An edit that adds one 2,000th element took about 2 ms on a busy laptop, and a 500th in the exact middle about 1 ms.
+One edit with 1,000 inserts into one list took 0.08 s, and one with 5,000 took 2.0 s: each insert copies the map of the list's elements and looks through it. Today's documents
 also walk the whole list. The checks can be narrowed to the path when somebody needs it, with no change to bytes. Reading takes time in proportion to what is there: 2 µs for 40 lists inside each other.
 
 ## What changes on the wire
@@ -260,7 +285,9 @@ reader still reads it. A document that does use it is refused as a whole, and ne
 **A build can keep a value that it does not know,** because a value stands under its dot and merges by the dot alone. Each later kind is sent as its number, how many numbers and texts follow, and those. An app sees it as
 `JsonValue.Newer`. It can copy it, but not make one or look inside, and `set` replaces it like any other value. Even a counter fits, if each device replaces only its own share and a reader adds them up.
 
-**Who has an old build sees** the document as it was before the first change that needs the new format, and the app learns from the room's `peersAhead` that others are ahead.
+**Who has an old build** goes on getting what each other member writes, up to that member's first change that needs the new format. After it nothing by that member arrives, not even what the old build could read, since
+a `Quilter` never skips a change of one author. What the others write still arrives. Some earlier changes can be missed too: [session.md](session.md) lists when. So the document stays whole, but its parts are of different age.
+The app learns it from `Quilter.peersAhead`. After the update, the next whole state brings everything.
 
 ### Three limits
 
@@ -352,9 +379,14 @@ The PRs, in order. Each has tests first.
 | 3 | The encoding, its checks and golden vectors. The limits on depth, hops and names, in writing and in reading. | 450 lines |
 | 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
+| 4b | `edit` becomes the only way to write, so that two writes cannot delete each other. In the same release as 4. **Breaking.** | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
-**0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` stays outside until 4 has landed ([session.md](session.md)), as @keddie ruled.
+**0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.
+
+**The last PR before the tag of that release** takes `JsonCrdt` into the floor. In `kuilt-crdt.wire` its mark becomes `fixed`. In `DocumentSerializerTest` the golden vectors get a `// wire vectors:` name.
+In `MergeCases.kt` the set `OUTSIDE_THE_FLOOR` becomes empty, and `updateMergeVectors` then writes its vector among the fixed ones. The sentences here, in [session.md](session.md) and in [usage.md](../usage.md) that say it is outside go.
+From then on none of these bytes can change, and neither can what two documents merge to.
 
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.
 That design put the removal and the content in one payload, whose merge could fail and stop a replica. Here the list is made of the

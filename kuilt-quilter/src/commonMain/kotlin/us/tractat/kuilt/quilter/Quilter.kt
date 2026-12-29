@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.ScopedCloseable
@@ -266,6 +267,9 @@ public fun interface MonotonicMillis {
  *   than the encoded state (#4452): a peer that far behind catches up faster from a snapshot.
  *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed, and
  *   so they are for a requester that could not read our last whole state.
+ * - A write whose frame is over [Seam.maxPayloadBytes] is not carried, and later writes of this replica
+ *   wait behind it at every peer. So does a peer that needs a whole state over that limit. Both are
+ *   logged as warnings, with the size and the limit (#3144).
  *
  * ## Peers on another build
  * Members of a room need not run the same version. A field or a kind of message this build does not
@@ -514,7 +518,8 @@ public class Quilter<S : Quilted<S>>(
      *
      * A peer stays here until it is evicted ([QuilterConfig.evictionAfter]), also if a later state of
      * its can be read again. A state that the app's own serializer refuses adds nobody here: that is
-     * the app's own version, and it is logged as a warning.
+     * the app's own version, and it is logged as a warning. What an app does about that is in
+     * [`docs/usage.md`](https://github.com/tractat-us/kuilt/blob/main/docs/usage.md#when-people-in-a-room-run-different-versions-of-your-app).
      *
      * @sample us.tractat.kuilt.quilter.sampleQuilterPeersAhead
      */
@@ -645,6 +650,9 @@ public class Quilter<S : Quilted<S>>(
 
     /** Peers already warned about for a state that could not be merged. Dropped on eviction. Under [lock]. */
     private val warnedUnmergeable: MutableSet<PeerId> = mutableSetOf()
+
+    /** The peers whose link refused our whole state for its size, and for whom that is logged. Cleared when one is sent. Under [lock]. */
+    private val warnedStateTooLarge: MutableSet<PeerId> = mutableSetOf()
 
     /** Last-seen time (ms from clock) per peer for eviction tracking. */
     private val lastSeenAt: MutableMap<PeerId, Long> = mutableMapOf()
@@ -967,6 +975,7 @@ public class Quilter<S : Quilted<S>>(
      * same snapshot and max-joining each other's update away — the lost-update class that
      * bit same-replica counter increments. [transform] must be pure, fast, and
      * non-suspending: it runs inside the locked section (I/O stays outside, as everywhere).
+     * It runs once, so a value that it sets outside, such as the id of a new element, is of the change that was made.
      *
      * **[transform] must not write this replicator.** A write inside it would start from the same state as the patch that
      * [transform] returns. Both would name what they add alike, and the merge would then drop both (#4819). So it throws. Make
@@ -1400,7 +1409,8 @@ public class Quilter<S : Quilted<S>>(
                     encodeWholeState(plain)
                 }
                 runCatchingCancellable { seam.sendTo(peer, bytes) }
-                    .onFailure { logger.debug { "fullState to $peer failed: ${it.message}" } }
+                    .onSuccess { lock.section { warnedStateTooLarge.remove(peer) } }
+                    .onFailure { logWholeStateNotSent(peer, it) }
                 // The decision to stop and the freeing of the slot are one locked section (#3700).
                 // Split, a request landing between them would mark a slot about to vanish dirty,
                 // and the send it asked for would never be made.
@@ -1551,6 +1561,7 @@ public class Quilter<S : Quilted<S>>(
             unreadableRoots.remove(peer)
             warnedUnreadable.remove(peer)
             warnedUnmergeable.remove(peer)
+            warnedStateTooLarge.remove(peer)
             truth.peersAhead -= peer
             forgetReplicaOf(peer)
             forgetLink(peer)
@@ -1622,6 +1633,7 @@ public class Quilter<S : Quilted<S>>(
         launchAfterRelease(writeSends) {
             try {
                 notePayloadLimit()
+                warnIfTooLarge(seq, frame.size)
                 broadcastOrLog(frame)
                 notePayloadLimit()
             } finally {
@@ -1630,6 +1642,30 @@ public class Quilter<S : Quilted<S>>(
                     if (!closed) releaseHeld()
                 }
             }
+        }
+    }
+
+    /**
+     * Says so when the frame of write [seq] is over what the seam promises to carry. [Seam.broadcast] drops such a frame
+     * without a word. No [QuiltMessage.Resend] brings it back, and a whole state holds it, so that is too large as well. Every
+     * later write of this replica then waits behind it, at every peer (#3144).
+     */
+    private fun warnIfTooLarge(seq: Long, bytes: Int) {
+        val limit = payloadLimit.value?.bytes ?: return
+        if (bytes <= limit) return
+        logger.warn {
+            "[Quilter/$replica] write $seq is $bytes bytes, and the connection promises to carry $limit at most. A peer that does not get it gets none of this replica's later writes."
+        }
+    }
+
+    /** A warning once for each peer when its link refused the whole state for its size, since no later try goes better (#3144). */
+    private fun logWholeStateNotSent(peer: PeerId, failure: Throwable) {
+        if (failure !is PayloadTooLarge || !lock.section { warnedStateTooLarge.add(peer) }) {
+            logger.debug { "fullState to $peer failed: ${failure.message}" }
+            return
+        }
+        logger.warn {
+            "[Quilter/$replica] the whole state is ${failure.payloadBytes} bytes, and the connection to $peer takes ${failure.budgetBytes} at most. If $peer needs it to catch up, it stays behind."
         }
     }
 

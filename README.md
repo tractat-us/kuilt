@@ -238,7 +238,8 @@ The full documentation suite is published to GitHub Pages on every push to `main
   generated from the repository rather than maintained by hand.
 
 The in-repo sources are **[docs/usage.md](docs/usage.md)** (open/join a WebSocket
-session, discover peers over mDNS, write + conformance-test your own fabric) and
+session, discover peers over mDNS, write + conformance-test your own fabric, and
+[what to watch for when people run different versions of your app](docs/usage.md#when-people-in-a-room-run-different-versions-of-your-app)) and
 **[docs/architecture.md](docs/architecture.md)** (the design and the rules the
 contract enforces).
 

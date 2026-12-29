@@ -20,7 +20,7 @@ No rule for that sorting can work from what was left, because the place they hun
 | `Rga` | `[2, 1, 3]` | `1`, not having seen `3` | `[3, 2]` |
 | `Fugue` | `[2, 3, 1]` | `2`, not having seen `3` | `[1, 3]` |
 
-An array in a `JsonCrdt` is an `Rga`, and so is the log of `:kuilt-otel`.
+The log of `:kuilt-otel` is an `Rga`. A list in a `JsonCrdt` was one too, and is not any more ([`json-document.md`](json-document.md)).
 
 ## How the rule was tested
 
@@ -113,7 +113,7 @@ typed at once, and none of the typos.
    as `insertAt` stands: a new insert may name a compacted element as its parent or right origin at any time, so "all have it" is never enough. To free a place, `insertAt` would have to choose
    other elements to name, and something would still have to keep the old id out.
 2. **The packed form, for both types.** With field names a place costs more than the old record did.
-3. **`Rga` too, before 0.8.** Logs and `JsonCrdt` use it, and the floor would have kept its fault for good.
+3. **`Rga` too, before 0.8.** Logs use it, and `JsonCrdt` did then, and the floor would have kept its fault for good.
 4. **A compacted `Fugue` log from before is refused,** as above.
 
 ## Open

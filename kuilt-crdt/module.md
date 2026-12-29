@@ -30,7 +30,7 @@ delivery order or duplication.
 | `ResettableCounter` | Causal: concurrent increment survives reset | Via observed-reset |
 | `Rga` | Op-log union; Lamport-ordered insert wins | Via tombstone |
 | `Fugue` | Op-log union; tree-based maximal non-interleaving ordering | Via tombstone |
-| `JsonCrdt` | Recursive JSON: ORMap objects, Rga arrays, MVRegister leaves | Via key remove |
+| `JsonCrdt` | One history for the whole document: a write replaces only what its author saw | Yes |
 | `EphemeralMap` | Per-replica slot, higher clock wins; caller-driven TTL eviction | Via graceful leave |
 | `MovableTree` | Op-log union; Lamport-ordered replay with cycle prevention | Via reparent |
 | `BloomFilter` | Bitwise-OR of bit array; probabilistic membership, bounded FP rate | No (union-only) |

@@ -3,13 +3,9 @@
 package us.tractat.kuilt.quilter
 
 import ch.qos.logback.classic.Level
-import ch.qos.logback.classic.Logger
-import ch.qos.logback.classic.spi.ILoggingEvent
-import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.slf4j.LoggerFactory
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.BloomFilter
 import us.tractat.kuilt.crdt.BoundedCounter
@@ -137,20 +133,4 @@ class UndecodableFrameLogTest {
     /** The one line about an undecodable frame that [name] logs while [block] runs. */
     private inline fun droppedFrameLine(name: String, block: () -> Unit): String =
         linesOf(name, block).map { it.formattedMessage }.single { "undecodable" in it && peer.value in it }
-
-    /** What [name] logs while [block] runs, debug lines included. */
-    private inline fun linesOf(name: String, block: () -> Unit): List<ILoggingEvent> {
-        val logger = LoggerFactory.getLogger(name) as Logger
-        val previousLevel = logger.level
-        logger.level = Level.DEBUG
-        val appender = ListAppender<ILoggingEvent>().apply { start() }
-        logger.addAppender(appender)
-        try {
-            block()
-        } finally {
-            logger.detachAppender(appender)
-            logger.level = previousLevel
-        }
-        return appender.list.toList()
-    }
 }

@@ -239,6 +239,7 @@ final class us.tractat.kuilt.test.fabric/OneSidedLink { // us.tractat.kuilt.test
         final fun <get-awake>(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.test.fabric/OneSidedLink.awake.<get-awake>|<get-awake>(){}[0]
 
     final suspend fun die() // us.tractat.kuilt.test.fabric/OneSidedLink.die|die(){}[0]
+    final suspend fun dieUnnoticed() // us.tractat.kuilt.test.fabric/OneSidedLink.dieUnnoticed|dieUnnoticed(){}[0]
 }
 
 final class us.tractat.kuilt.test.fabric/SteppedConnection : us.tractat.kuilt.core.fabric/Connection { // us.tractat.kuilt.test.fabric/SteppedConnection|null[0]
