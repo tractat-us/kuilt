@@ -254,6 +254,26 @@ class SocketNwApiTest {
         }
     }
 
+    /** It may send for as long as it reads, and a reset in answer would cost it our last bytes (#4784). */
+    @Test
+    fun aPeerThatStillSendsAfterAHangUpGetsTheLastBytes() = onLoopback {
+        withAPair { host, atHost, guest, atGuest ->
+            host.reading = CompletableDeferred()
+            val last = Random(6).nextBytes(200_000)
+            guest.api.send(atGuest, last)
+            guest.api.disconnect(atGuest)
+            guest.api.awaitClosed(atGuest)
+            repeat(5) {
+                host.api.send(atHost, ByteArray(1_000))
+                delay(20.milliseconds) // for a reset to arrive, if there is one
+            }
+
+            host.reading.complete(Unit)
+            assertTrue(host.receiveExactly(last.size).contentEquals(last), "bytes were lost, or arrived out of order")
+            assertNull(host.api.awaitClosed(atHost).reason)
+        }
+    }
+
     /** Cancelling a socket write breaks the connection. A caller giving up must not do that to everyone else. */
     @Test
     fun aCancelledSendStillGoesOutWhole() = onLoopback {

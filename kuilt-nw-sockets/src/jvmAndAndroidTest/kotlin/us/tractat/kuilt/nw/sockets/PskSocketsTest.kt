@@ -281,6 +281,30 @@ class PskSocketsTest {
         host.stop()
     }
 
+    /** A far end that is paced sends a report for what it reads, so it still sends after our goodbye (#4784). */
+    @Test
+    fun aPeerThatStillSendsReadsAllOfAClosedLinkAndThenACleanEnd() = onLoopback {
+        for (isReceiving in listOf(false, true)) {
+            val host = host(sockets(key))
+            val dialled = sockets(key).dial(host.address)
+            val accepted = host.accepted.receive()
+            val last = Random(4).nextBytes(200_000)
+            coroutineScope {
+                val receiving = if (isReceiving) async(start = CoroutineStart.UNDISPATCHED) { dialled.receive() } else null
+                dialled.send(last)
+                dialled.close()
+                assertNull(receiving?.await())
+            }
+            repeat(5) {
+                accepted.send(ByteArray(1_000))
+                delay(20.milliseconds) // for a reset to arrive, if there is one
+            }
+            assertContentEquals(last, accepted.receiveExactly(last.size), "isReceiving=$isReceiving")
+            assertNull(accepted.receive(), "a goodbye is an end, not a failure")
+            host.stop()
+        }
+    }
+
     @Test
     fun closingEndsAReceiveInProgressWithoutAnError() = onLoopback {
         val host = host(sockets(key))
