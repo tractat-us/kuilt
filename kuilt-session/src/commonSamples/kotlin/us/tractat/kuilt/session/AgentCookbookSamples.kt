@@ -71,8 +71,8 @@ public suspend fun chunkToTheRoomsBudgetSample(room: Room, peer: PeerId, blob: B
         // it under you mid-blob. null means "this fabric names no ceiling" — unknown, not
         // unbounded; floored at 1 because the budget is legitimately 0 on a fabric whose ceiling is
         // under the relay and channel reservations.
-        // And no more than 64 KiB, whatever the budget is. A heartbeat waits behind the frame before
-        // it, so frames of 16 MiB on a slow link would make each end take the other for lost.
+        // And no more than 64 KiB, whatever the budget is. Everything else waits behind the frame
+        // before it, so one of 16 MiB on a slow link would hold it all up for minutes.
         val chunk = minOf(ch.maxPayloadBytes ?: DEFAULT_CHUNK_BYTES, LARGEST_CHUNK_BYTES).coerceAtLeast(1)
         val end = minOf(start + chunk, blob.size)
         // Index arithmetic, not `asSequence().chunked()` — the latter boxes every byte and builds

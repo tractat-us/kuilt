@@ -76,7 +76,7 @@ internal val REPLAY_PAUSE: Duration = 5.seconds
 
 /**
  * The most that writes held back are joined to, however much a frame may carry. Everything behind a frame
- * waits for the whole of it, heartbeats too. One write alone may be larger, and so may a whole state.
+ * waits for the whole of it. One write alone may be larger, and so may a whole state.
  */
 internal const val LARGEST_JOINED_BYTES: Int = 256 * 1024
 

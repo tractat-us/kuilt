@@ -187,6 +187,12 @@ the app. A frozen app is still noticed, because the last piece of each frame is 
 The reading loop joins no piece of the next frame while a whole frame waits for the inbox. So there is
 never a second frame being rebuilt. A far end that sends pieces past `maxFrameBytes` with no end is cut.
 
+**What has been read is not in that.** A whole frame goes into the app's inbox, or waits in the peer's hold while an older
+link may still have something ([`nw-send.md`](nw-send.md#what-had-arrived-on-an-older-link-comes-first)). Each has room for
+256 frames, whatever their size. So an app that reads nothing can have 16 MiB there in frames of 64 KiB, and 4 GiB in frames
+of 16 MiB. Measured on 2026-12-29, on virtual time over a link with messages of 16 KiB: 256 frames went in, whether they had
+64 or 512 KiB.
+
 **Why the window, when the ruling asked only for the report.** A report travels on the same link as
 data, in the other direction. Suppose both ends send more than the other reads. Then each end's report
 sits behind the other end's unread data, and arrives late by however long that data takes to read. With

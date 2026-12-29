@@ -123,9 +123,9 @@ public interface Seam {
      * fine". A non-null value is a promise: a payload of that size or smaller will not be refused
      * by this seam *for being too big*. (It may still fail for every other reason a send can fail.)
      *
-     * **It is the largest frame, and not a good size for a chunk.** Everything behind a frame waits for the whole of it, heartbeats
-     * too. A frame of 16 MiB takes more than a minute at 200 KiB/s, and a room gives a silent host up by then. So send a large
-     * payload in chunks of 64 KiB, or of this many bytes where that is less.
+     * **It is the largest frame, and not a good size for a chunk.** Everything behind a frame waits for the whole of it. A frame
+     * of 16 MiB takes 80 s at 200 KiB/s, and nothing else gets through in that time. So send a large payload in chunks of 64 KiB, or
+     * of this many bytes where that is less.
      *
      * ## Why the contract needs this at all
      *

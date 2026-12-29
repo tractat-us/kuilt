@@ -678,7 +678,7 @@ Order matters if you are catching: the `Torn` check runs first, so a self-send o
 
 `null` means **unknown, not unbounded** — the honest answer from a fabric that names no ceiling. A non-null value is a promise: a payload that size or smaller will not be refused for being too big, *whatever route the frame takes*.
 
-**It is the largest frame, and not a good size for a chunk.** Everything behind a frame waits for the whole of it, heartbeats too, and a peer that hears no heartbeat for a minute or so takes the other for lost. With chunks of 16 MiB that happens below about 220 KiB/s. On a link with `Paced` the budget is the largest frame that the far end takes in, and at most 16 MiB, or one message of this end's transport where that is more. So two browsers have 16 MiB, though one browser message is far smaller.
+**It is the largest frame, and not a good size for a chunk.** Everything behind a frame waits for the whole of it. At 200 KiB/s a frame of 16 MiB takes 80 s, and nothing else gets through in that time. A room keeps a peer whose bytes still arrive, but not for more than 10 minutes with no whole frame. That is too short for 16 MiB below 27 KiB/s. On a link with `Paced` the budget is the largest frame that the far end takes in, and at most 16 MiB, or one message of this end's transport where that is more. So two browsers have 16 MiB, though one browser message is far smaller.
 
 "Whatever route" is the whole point. On a star, a spoke's frame reaches only the host, so once the roster diverges from what the transport can address the payload is wrapped in a relay envelope and forwarded — and the wrapper costs bytes. The budget holds them back **unconditionally**, even while no relay is in use, because routing flips the instant a member enters its reconnect window: a limit that moved with the route would be a trap for a caller that checked it and then sent. A `room.channel(id)` view reports a further-reduced budget, since its own framing costs bytes too.
 
@@ -702,8 +702,8 @@ while (start < blob.size) {
     // it under you mid-blob. null means "this fabric names no ceiling" — unknown, not
     // unbounded; floored at 1 because the budget is legitimately 0 on a fabric whose ceiling is
     // under the relay and channel reservations.
-    // And no more than 64 KiB, whatever the budget is. A heartbeat waits behind the frame before
-    // it, so frames of 16 MiB on a slow link would make each end take the other for lost.
+    // And no more than 64 KiB, whatever the budget is. Everything else waits behind the frame
+    // before it, so one of 16 MiB on a slow link would hold it all up for minutes.
     val chunk = minOf(ch.maxPayloadBytes ?: DEFAULT_CHUNK_BYTES, LARGEST_CHUNK_BYTES).coerceAtLeast(1)
     val end = minOf(start + chunk, blob.size)
     // Index arithmetic, not `asSequence().chunked()` — the latter boxes every byte and builds
