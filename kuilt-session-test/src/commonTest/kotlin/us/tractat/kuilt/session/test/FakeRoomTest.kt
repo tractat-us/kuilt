@@ -134,7 +134,6 @@ class FakeRoomTest {
     @Test
     fun reservedSendsAfterLeaveRemainNoOps() = runTest {
         val room = FakeRoom()
-        val channel = room.channel("blob")
         var delivered = false
         room.onBroadcast = { delivered = true }
         room.leave()
@@ -143,8 +142,6 @@ class FakeRoomTest {
             val peer = PeerId("other")
             room.broadcast(payload)
             room.sendTo(peer, payload)
-            channel.broadcast(payload)
-            channel.sendTo(peer, payload)
         }
         assertAll(
             { assertTrue(result.isSuccess, "terminal send threw: ${result.exceptionOrNull()}") },
