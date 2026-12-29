@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
@@ -93,7 +94,27 @@ class DeadLinkRigTest {
 
     @Test
     fun aFabricThatDoesBetterThanItsHarnessSaysIsToldSo(): TestResult =
-        refusedInDoubt("better than the harness declares", spoiled(RedialInDoubt.LeftToTheDraw("a reason")) { it })
+        refusedInDoubt("not what the harness declares", spoiled(RedialInDoubt.LeftToTheDraw("a reason")) { it })
+
+    /** The draw decides there, and nothing else may be wrong. */
+    @Test
+    fun aFabricThatLeavesItToTheDrawAndMissesThePeerIsCaught(): TestResult =
+        refusedInDoubt("an end missed the other", spoiled(RedialInDoubt.LeftToTheDraw("a reason")) { LetsGoFirst(it) })
+
+    // ── the old link is healthy ──
+
+    @Test
+    fun aMeshThatIsToldToDoubtAHealthyLinkLosesNothing(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.LetsThePeerBack(rig())).runAHealthyLinkThatIsDialledAgain()
+    }
+
+    @Test
+    fun aFabricThatRepeatsAFrameOfAHealthyLinkIsRefused(): TestResult =
+        refused("heard", DeadLink.LetsThePeerBack(rig { SaysItTwice(it) })) { runAHealthyLinkThatIsDialledAgain() }
+
+    @Test
+    fun aFabricThatMissesThePeerWhileItRedialsIsRefused(): TestResult =
+        refused("an end missed the other", DeadLink.LetsThePeerBack(spoiled { LetsGoFirst(it) })) { runAHealthyLinkThatIsDialledAgain() }
 
     @Test
     fun aHarnessThatLetsAnEndFindOutIsCaught(): TestResult = refusedInDoubt("rig: an end found out", spoiled { Tells(it) })
@@ -151,6 +172,21 @@ class DeadLinkRigTest {
 
     private class Tells(private val base: DeadLinkPair) : DeadLinkPair by base {
         override suspend fun dieUnnoticed() = base.die()
+    }
+
+    /** A redial that has the seams miss each other for a moment. */
+    private class LetsGoFirst(private val base: DeadLinkPair) : DeadLinkPair by base {
+        private val roster = MutableStateFlow(base.awake.peers.value)
+        override val awake: Seam = object : Seam by base.awake {
+            override val peers: StateFlow<Set<PeerId>> = roster
+        }
+
+        override suspend fun redialInDoubt() {
+            roster.value = setOf(base.awake.selfId)
+            yield()
+            base.redialInDoubt()
+            roster.value = base.awake.peers.value
+        }
     }
 
     private class NeverDies(private val base: DeadLinkPair) : DeadLinkPair by base {

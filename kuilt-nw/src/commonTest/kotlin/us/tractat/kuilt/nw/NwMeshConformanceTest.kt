@@ -1,5 +1,6 @@
 package us.tractat.kuilt.nw
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -8,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.conformance.DeadLink
@@ -87,9 +89,13 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         private lateinit var link: Link
         private val dead = mutableSetOf<NwConnectionId>()
 
+        /** What is sent on these waits. The hello is the first of it, so the far end has the link later. */
+        private val held = mutableMapOf<NwConnectionId, CompletableDeferred<Unit>>()
+
         /** The fake refuses a send on a dead link, so an end that sends would find out. A real one takes it for a while. */
         private inner class OnTheAir(private val api: NwApi) : NwApi by api {
             override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
+                held[connectionId]?.await()
                 if (connectionId !in dead) api.send(connectionId, bytes)
             }
         }
@@ -110,6 +116,16 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         }
 
         override suspend fun redialInDoubt() = dialAgain()
+
+        override suspend fun redialFromBothEnds() {
+            val gate = CompletableDeferred<Unit>()
+            for ((from, to) in listOf("awake" to "asleep", "asleep" to "awake")) {
+                // Before the seams have heard of it.
+                held[checkNotNull(radio.connect(from, NwEndpoint(id = "ep-$to", serviceName = to)).endOn(from))] = gate
+            }
+            delay(NwSeam.DEFAULT_DRAIN_BOUND / 10)
+            gate.complete(Unit)
+        }
 
         override suspend fun die() = dieUnseenBy("asleep" to asleepApi)
 

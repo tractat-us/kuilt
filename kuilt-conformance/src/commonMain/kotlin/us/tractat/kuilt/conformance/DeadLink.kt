@@ -58,6 +58,7 @@ public sealed interface DeadLink {
 /**
  * What a new link does while each end still lists the other through a dead one, and whoever dials says that it doubts the old link. A phone
  * that comes back to the front does that. [MeshConformanceSuite.aLinkThatNeitherEndKnowsIsDead] holds both to what is seen.
+ * If the draw decides against the new link, the two hear nothing more of each other on the dead one. Any other fault is a red.
  */
 public sealed interface RedialInDoubt {
     /** The new link wins at both ends, whichever the draw favours. */
@@ -149,6 +150,12 @@ public interface DeadLinkPair {
 
     /** Open a new link from [awake] to [asleep] though each still lists the other, as an app does that doubts the link it has. */
     public suspend fun redialInDoubt()
+
+    /**
+     * Open two new links at one moment, one from each end, though each still lists the other. **Each end has its own open before the
+     * other's,** so an end that kept whichever came last would keep another one than its peer.
+     */
+    public suspend fun redialFromBothEnds()
 
     /** Let go of both seams, and of whatever [die] left open. */
     public suspend fun release()

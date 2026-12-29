@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
@@ -623,11 +624,67 @@ public abstract class MeshConformanceSuite {
             *runs.map { run ->
                 {
                     val isLeftToTheDraw = rig.inDoubt is RedialInDoubt.LeftToTheDraw && run.favours == Favours.THE_OLDER_LINK
-                    if (isLeftToTheDraw) assertTrue(run.wrong != null, "better than the harness declares: $run") else assertNull(run.wrong, "$run")
+                    assertEquals(if (isLeftToTheDraw) STILL_DEAD else null, run.wrong, "not what the harness declares: $run")
                 }
             }.toTypedArray(),
         )
     }
+
+    /**
+     * The old link is healthy after all, and somebody who doubts it dials. Nothing may be lost, repeated or put out of order: not what was
+     * sent just before the redial, and not what is sent while it goes on. Neither end may ever miss the other. Whichever link the
+     * fabric keeps, both ends have to keep the same one, also when both of them dial at one moment.
+     */
+    @Test
+    public fun aHealthyLinkThatIsDialledAgain(): TestResult =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) { runAHealthyLinkThatIsDialledAgain() }
+
+    internal suspend fun runAHealthyLinkThatIsDialledAgain() {
+        val rig = when (val declared = deadLink()) {
+            is DeadLink.NeverTwoLinks, is DeadLink.CannotStage -> return
+            is DeadLink.LetsThePeerBack -> declared.rig
+            is DeadLink.KeepsThePeerOut -> declared.rig
+        }
+        val runs = deadLinkRuns(rig) { favours, comesBack, both -> healthyRedialRun(rig, favours, comesBack, both) }
+        assertAll(*runs.map { (what, wrong) -> { assertNull(wrong, "$what: $wrong") } }.toTypedArray())
+    }
+
+    /** What was run, and what went wrong. */
+    private suspend fun healthyRedialRun(rig: DeadLinkRig, favours: Favours, comesBack: MeshReturn, both: Boolean): Pair<String, String?> =
+        onDeadLinkPair(rig, favours, comesBack, talking = false) { pair, atAsleep, readers ->
+            val ends = listOf(pair.awake, pair.asleep)
+            val changes = MutableStateFlow(emptyList<Set<PeerId>>())
+            readers += ends.map { seam ->
+                launch(start = CoroutineStart.UNDISPATCHED) { seam.peers.drop(1).collect { now -> changes.update { it + listOf(now) } } }
+            }
+            val atAwake = reading(pair.awake).also { readers += it.job }
+            val sent = List(REDIAL_FRAMES) { "$it" }
+            val senders = ends.zip(ends.reversed()).map { (from, to) ->
+                launch {
+                    sent.forEachIndexed { i, text ->
+                        // One that is refused is missing at the far end.
+                        bestEffort { from.sendTo(to.selfId, text.encodeToByteArray()) }
+                        if (i % REDIAL_BURST == 0) delay(rig.step / 100)
+                    }
+                }
+            }
+            delay(rig.step / 100 * 3)
+            if (both) pair.redialFromBothEnds() else pair.redialInDoubt()
+            val arrived = withTimeoutOrNull(rig.patience) {
+                senders.joinAll()
+                while (atAsleep.texts().size < sent.size || atAwake.texts().size < sent.size) delay(rig.step / 10)
+            }
+            // Long enough for a link that lost to be drained, and for a frame that is repeated.
+            delay(rig.step)
+            val wrong = when {
+                changes.value.isNotEmpty() -> "an end missed the other: ${changes.value}"
+                atAsleep.texts() != sent -> "${pair.asleep.selfId.value} heard ${atAsleep.texts()}"
+                atAwake.texts() != sent -> "${pair.awake.selfId.value} heard ${atAwake.texts()}"
+                arrived == null -> "the sends never ended"
+                else -> null
+            }
+            "the draw favours $favours, ${if (both) "both ends dial" else "one end dials"}" to wrong
+        }
 
     private suspend fun redialInDoubtRun(rig: DeadLinkRig, favours: Favours, comesBack: MeshReturn, talking: Boolean): DeadLinkRun =
         onDeadLinkPair(rig, favours, comesBack, talking) { pair, atAsleep, readers ->
@@ -653,22 +710,22 @@ public abstract class MeshConformanceSuite {
     private suspend fun afterOneEndNoticed(rig: DeadLinkRig): List<DeadLinkRun> =
         deadLinkRuns(rig) { favours, comesBack, talking -> deadLinkRun(rig, favours, comesBack, talking) }
 
-    private suspend fun deadLinkRuns(rig: DeadLinkRig, run: suspend (Favours, MeshReturn, Boolean) -> DeadLinkRun): List<DeadLinkRun> = withContext(rig.context) {
+    private suspend fun <R> deadLinkRuns(rig: DeadLinkRig, run: suspend (Favours, MeshReturn, Boolean) -> R): List<R> = withContext(rig.context) {
         Favours.entries.flatMap { favours ->
             rig.returns.flatMap { comesBack ->
-                listOf(false, true).map { talking -> async { run(favours, comesBack, talking) } }
+                listOf(false, true).map { also -> async { run(favours, comesBack, also) } }
             }
         }.awaitAll()
     }
 
     /** Runs [body] on a pair that has met, with what the end that is asleep hears. Whatever [body] adds to the readers is cancelled at the end. */
-    private suspend fun onDeadLinkPair(
+    private suspend fun <R> onDeadLinkPair(
         rig: DeadLinkRig,
         favours: Favours,
         comesBack: MeshReturn,
         talking: Boolean,
-        body: suspend CoroutineScope.(DeadLinkPair, Heard, MutableList<Job>) -> DeadLinkRun,
-    ): DeadLinkRun = coroutineScope {
+        body: suspend CoroutineScope.(DeadLinkPair, Heard, MutableList<Job>) -> R,
+    ): R = coroutineScope {
         val pair = rig.pair(favours, comesBack)
         val readers = mutableListOf<Job>()
         try {
@@ -728,6 +785,7 @@ public abstract class MeshConformanceSuite {
         }
         watching.forEach { it.cancel() }
         when {
+            atAsleep.texts().isEmpty() && atAwake.texts().isEmpty() -> STILL_DEAD
             changes.value.isNotEmpty() || before != awake.peers.value to asleep.peers.value -> "it changed again: ${changes.value}"
             refused.isNotEmpty() -> "sends failed: $refused"
             atAsleep.texts() != sent -> "the end that was asleep heard ${atAsleep.texts()}"
@@ -788,8 +846,11 @@ public abstract class MeshConformanceSuite {
 
     private companion object {
         const val NEVER_BACK: String = "they were never both back for a whole step"
+        const val STILL_DEAD: String = "neither end heard anything of the other"
         const val NOISE: String = "noise"
         const val DEAD_LINK_FRAMES: Int = 3
+        const val REDIAL_FRAMES: Int = 200
+        const val REDIAL_BURST: Int = 10
 
         /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
         const val STALL_FRAMES: Int = 1_536
