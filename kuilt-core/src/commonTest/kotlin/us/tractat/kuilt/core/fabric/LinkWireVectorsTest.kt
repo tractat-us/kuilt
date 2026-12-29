@@ -15,11 +15,14 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The bytes of the greeting and of a paced link, frame by frame. The hex was written by hand from
  * `docs/architecture/link-layer.md` and `docs/tcp-wire.md`, and never by the code it checks.
  */
 class LinkWireVectorsTest {
+    // wire vectors: the Hello and the Open of a link
     private val nonce = "000102030405060708090a0b0c0d0e0f"
     private val end = OwnEnd(LinkWindow.DEFAULT, largestFrame = 0x0100_0000, ReplaceableSettings(nonce.hexToByteArray(), drops = 3, heard = 0x1_0000_0002))
 
@@ -36,6 +39,7 @@ class LinkWireVectorsTest {
         setOf(Replaceable) to "11${nonce}00000000000000030000000100000002",
         setOf(Paced, Replaceable) to "110004000001000000${nonce}00000000000000030000000100000002",
     )
+    // not wire vectors: made up for a test, or broken on purpose
 
     private fun hello(flags: Int) = LinkHello(PeerId("alice"), flags)
     private fun agreed(on: Set<LinkFeature>) = AgreedFeatures(LinkHello(PeerId("alice"), on), LinkHello(PeerId("bob"), on))
@@ -65,7 +69,9 @@ class LinkWireVectorsTest {
 
     @Test
     fun aFlagThisBuildDoesNotKnowTurnsNothingOn() {
+        // wire vectors: a Hello with flags of a later build
         val theirs = Hello.read("6b75696c01fffd0005616c696365".hexToByteArray())
+        // not wire vectors: made up for a test, or broken on purpose
         assertAll(
             { assertEquals(0xfffd, theirs.flags, "rig: every flag but REPLACEABLE") },
             { assertEquals(listOf<LinkFeature>(Paced), AgreedFeatures(hello(0x0003), theirs).features) },
@@ -133,6 +139,7 @@ class LinkWireVectorsTest {
     @Test
     fun aPacedLinksFrames() {
         val frame = "aabbcc".hexToByteArray()
+        // wire vectors: the frames of a paced link
         assertAll(
             { assertEquals("12aabbcc", PacedFrame.piece(frame, 0, 3).toHexString(), "Data") },
             { assertEquals("12", PacedFrame.piece(ByteArray(0), 0, 0).toHexString(), "an empty message") },
@@ -142,8 +149,10 @@ class LinkWireVectorsTest {
             { assertEquals(true, assertIs<PacedFrame.Piece>(PacedFrame.decode("14aabb".hexToByteArray())).more) },
             { assertEquals(false, assertIs<PacedFrame.Piece>(PacedFrame.decode("12aabb".hexToByteArray())).more) },
         )
+        // end of wire vectors
     }
 
+    // wire vectors: the frames of a mesh link
     /** The first frames of a link of a mesh, the hub's end. Its Hello offers both features, and the mesh's own byte is in the piece. */
     @Test
     fun aMeshLinksFrames() = assertAll(
@@ -152,6 +161,7 @@ class LinkWireVectorsTest {
         { assertEquals("1202aabbcc", meshData("aabbcc".hexToByteArray()).toHexString(), "Data") },
         { assertEquals("1203", meshGoodbye().toHexString(), "Goodbye") },
     )
+    // not wire vectors: made up for a test, or broken on purpose
 
     /** What a mesh really puts on a link, and not what a far end played by hand would. */
     @Test

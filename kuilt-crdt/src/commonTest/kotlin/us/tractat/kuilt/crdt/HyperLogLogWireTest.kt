@@ -10,6 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * What [HyperLogLog] refuses to decode, and what it must never refuse (#4727).
  *
@@ -133,6 +135,7 @@ class HyperLogLogWireTest {
         "bf$PRECISION$precision$REGISTERS$registers${sparseIndex?.let { SPARSE_INDEX + it }.orEmpty()}ff"
 
     private companion object {
+        // wire vectors: the parts of a HyperLogLog
         /** The three field names, each with its CBOR text header. */
         const val PRECISION = "69707265636973696f6e"
         const val REGISTERS = "69726567697374657273"
@@ -142,5 +145,6 @@ class HyperLogLogWireTest {
         const val NO_REGISTERS = "4c000000000000000000000000"
         const val THREE_REGISTERS = "4c000000000040040040000000"
         const val LAST_REGISTER = "4c000000000000000000000001"
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

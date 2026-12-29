@@ -70,6 +70,7 @@ class OtlpHttpEdgeEndpointTagGoldenTest {
         return result to store.written.filterTo(mutableSetOf()) { it.startsWith("otlp.sent.") }
     }
 
+    // wire vectors: the stored names of what a collector has
     private fun keysTagged(tag: String) =
         setOf("otlp.sent.spans@$tag", "otlp.sent.logs@$tag", "otlp.sent.metrics@$tag")
 

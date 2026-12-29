@@ -18,6 +18,8 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.time.TestTimeSource
 
+// not wire vectors: only the process that made a nonce reads it
+
 /**
  * Nonces issued with no state and spent once. Every instance draws from a seeded [Random], so each
  * secret and each random part is pinned, and runs on a [TestTimeSource] and a wall clock the test

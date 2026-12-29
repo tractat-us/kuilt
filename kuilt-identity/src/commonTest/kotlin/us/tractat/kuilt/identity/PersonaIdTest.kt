@@ -11,6 +11,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A persona's name: `persona:z` and the base58btc of its inception's layout hash. The golden vector's
  * layout is written out field by field, and its hash, id and commitment were computed outside this
@@ -159,6 +161,7 @@ class PersonaIdTest {
             salt = countingBytes(0, Inception.SALT_SIZE),
         )
 
+        // wire vectors: inception and persona id
         const val GOLDEN_LAYOUT: String =
             "000d" + "6b75696c742f706572736f6e61" + // tag length, "kuilt/persona"
                 "01" + // version
@@ -184,5 +187,6 @@ class PersonaIdTest {
 
         /** SHA-256 of `G`'s compressed point, `000b` `example.org`, then the bytes 0 to 15. */
         const val GOLDEN_WEBAUTHN_ORG_COMMITMENT: String = "da9431692baf9b3d0bc388cbbbb68fbe3ab1bbb497d23caa6887e32028b0679b"
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

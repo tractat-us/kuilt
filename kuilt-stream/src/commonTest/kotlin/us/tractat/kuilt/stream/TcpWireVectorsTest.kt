@@ -41,6 +41,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
+// not wire vectors: they are in TcpWireV1Vectors.kt and TcpWireV1PacedVectors.kt
+
 /**
  * The drift guard for the TCP wire contract (`docs/tcp-wire.md`).
  *

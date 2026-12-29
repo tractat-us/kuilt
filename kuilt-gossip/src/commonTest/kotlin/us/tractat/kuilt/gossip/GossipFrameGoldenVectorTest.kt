@@ -14,6 +14,7 @@ import kotlin.test.assertNotNull
  */
 class GossipFrameGoldenVectorTest {
 
+    // wire vectors: a gossiped frame
     /** The magic, version 1, seven hops, the origin with its length, a sequence number with every byte in it, the payload. */
     @Test
     fun aFrameIsItsCommittedBytesBothWays() {

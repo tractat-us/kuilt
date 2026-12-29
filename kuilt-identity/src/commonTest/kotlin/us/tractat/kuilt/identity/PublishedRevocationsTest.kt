@@ -11,6 +11,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A person's signed list of agent cutoffs: a `kuilt/revocations` v1 layout. The golden layouts are
  * written out by hand, field by field, never derived from the encoder, and every refusal sits beside a
@@ -145,6 +147,7 @@ class PublishedRevocationsTest {
     }
 
     private companion object {
+        // wire vectors: published revocations
         /** The two fixed points of `CompressedPointProbeTest`, one of each parity. */
         const val EVEN_POINT = "02bb5e9f71cd43e4452723479973d0326f901ed963fee59f419bba6cd8649ffb17"
         const val ODD_POINT = "0339a9e222559fa1d3da385b00368b9d29258895752e83e3f9d34dfd29d957e296"
@@ -194,5 +197,6 @@ class PublishedRevocationsTest {
                 "01" +
                 "0042" + "02" + EVEN_POINT + HASH_A +
                 "0004" + "4b524c02"
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

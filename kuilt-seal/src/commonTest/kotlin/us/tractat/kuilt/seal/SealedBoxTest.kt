@@ -13,6 +13,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: keys made up for a test. SealedBoxKnownAnswerTest has the vector
+
 /**
  * The sealed-box conformance properties, run on every target the module builds for — each target
  * seals and opens through its own platform provider (JCA, CryptoKit, WebCrypto).
