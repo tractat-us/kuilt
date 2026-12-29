@@ -171,9 +171,18 @@ jar it runs, and the test stops when that is not the one it asked for.
 the floor, and each side refuses the other by name. That runs over a link of two, since a mesh of v0.7.9 cannot link to
 one of today.
 
-**They share data too.** `ReleasedBuildDataTest` gives each of the three an `Rga` and an `LWWMap`. All of them write at once, two lose a delta, and first
-the guest and then the host cleans up the list. In the end nobody writes for a while. Nobody may then send a whole state, or still keep a delta. Three
-broken guests have to fail it: one writes the map in another order, one never sends `Ack`, and one adds a field to the map. A shared log comes with Raft's `needs`.
+**They share data too.** `ReleasedBuildDataTest` gives each of the three an `Rga` and an `LWWMap`. All of them write at once, and two lose a delta. The
+guest then cleans up the list, and after it the host, each of them alone. In the end nobody writes for a while. Nobody may then send a whole state
+or a delta, or still keep one. A shared log comes with Raft's `needs`.
+
+**Six broken guests have to fail that test:**
+
+- one writes the map in another order, so whole states go round for ever;
+- one adds a field to the map, and nobody can read it;
+- one never sends `Ack`, so the others keep their deltas;
+- one never sends `Delivered`, so nobody else can clean up;
+- one ignores a clean-up;
+- one repeats a delta for ever.
 
 **What must fail the room.** The test runs both of these hosts too, and passes only when the guest does not come back:
 
@@ -183,8 +192,14 @@ broken guests have to fail it: one writes the map in another order, one never se
 **Which build is the old one** is one line, `oldKuilt` in `gradle.properties`. It is empty until the floor is out. Every test then runs that build as
 the host and as the guest, and needs no change. If `MeshOf.kt` or `SharedData.kt` no longer compiles on it, that build gets its own copy.
 
-**Any published build will do for a try:** `./gradlew :examples:test -PoldKuilt=<version>`. A `-dev` version comes from the snapshots. They need a key and
-are deleted after 30 days, so none is written into the build. `-PoldKuiltRepository=<url>` names another repository, such as a folder.
+**To try another published build,** pick one whose protocol numbers meet this checkout's. Any other is refused at the door, and one from before the
+floor may not compile.
+
+```bash
+./gradlew :examples:test --tests '*ReleasedBuild*' -PoldKuilt=<version>
+```
+
+A `-dev` version comes from the snapshots. They need a key and are deleted after 30 days, so none is written into the build. `-PoldKuiltRepository=<url>` names another repository, such as a folder.
 
 ## Future
 

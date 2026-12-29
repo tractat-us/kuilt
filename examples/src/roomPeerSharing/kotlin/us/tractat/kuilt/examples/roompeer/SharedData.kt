@@ -56,6 +56,7 @@ private enum class Broken(val mutes: String? = null) {
     IGNORES_CLEAN_UPS,
     WRITES_A_MAP_BACKWARDS,
     ADDS_A_FIELD_TO_A_MAP,
+    REPEATS_A_DELTA,
 }
 
 private class SharedData(
@@ -66,8 +67,8 @@ private class SharedData(
 ) {
     private val self = ReplicaId(room.selfId.value)
     private val timestamps = LWWTimestampSource(System::currentTimeMillis)
-    private val list = Shared(WatchedSeam(room.channel("list"), broken?.mutes), Rga.empty(), listSerializer(broken))
-    private val map = Shared(WatchedSeam(room.channel("map"), broken?.mutes), LWWMap.empty(), mapSerializer(broken))
+    private val list = Shared(WatchedSeam(room.channel("list"), broken), Rga.empty(), listSerializer(broken))
+    private val map = Shared(WatchedSeam(room.channel("map"), broken), LWWMap.empty(), mapSerializer(broken))
 
     private var cleaning: RgaGcCoordinator<String>? = null
 
@@ -77,16 +78,19 @@ private class SharedData(
 
         /** Waits for [count] more digests to go out. What went wrong meanwhile, in words, with [name] in front, or nothing. */
         suspend fun rounds(name: String, count: Int): List<String> {
-            val sent = seam.statesDuring(count)
+            val sent = seam.sentDuring(count)
             val acked = quilter.universalAckFlow.value
             return buildList {
-                if (sent > 0) add("$name:$SENDS_STATES")
+                if (sent.states > 0) add("$name:$SENDS_STATES")
+                if (sent.deltas > 0) add("$name:$SENDS_DELTAS")
                 if (acked < seam.numbered) add("$name:$NOT_ACKED")
             }
         }
     }
 
     init {
+        say("running", "kuilt-quilter ${jarOf(Quilter::class.java)}")
+        say("running", "kuilt-crdt ${jarOf(Rga::class.java)}")
         saying("list") { list.quilter.state.map { rga -> "${rga.toList().joinToString(",")} ${rga.operations().count { it is RgaOp.Insert }}" }.collect(it) }
         saying("map") { map.quilter.state.map { held -> held.entries.entries.map { "${it.key}=${it.value}" }.sorted().joinToString(",") }.collect(it) }
     }
@@ -126,6 +130,7 @@ private class SharedData(
     companion object {
         /** What can be wrong once nobody writes any more. */
         const val SENDS_STATES = "sends-whole-states"
+        const val SENDS_DELTAS = "repeats-deltas"
         const val NOT_ACKED = "keeps-deltas"
 
         /** Short rounds, so that a test sees many of them. Each other time that a member waits is a few rounds. */
@@ -137,11 +142,14 @@ private class SharedData(
     }
 }
 
-/** A [Seam] that notes what its [Quilter] sends, never sends a [mute] message, and can lose a delta. */
-private class WatchedSeam(private val seam: Seam, private val mute: String?) : Seam by seam {
+/** How many messages of each kind. */
+private data class Sent(val states: Int = 0, val deltas: Int = 0)
+
+/** A [Seam] that notes what its [Quilter] sends, can be [broken], and can lose a delta. */
+private class WatchedSeam(private val seam: Seam, private val broken: Broken?) : Seam by seam {
     private val lock = Any()
     private val deltas = mutableSetOf<List<Byte>>()
-    private var states = 0
+    private var sent = Sent()
     private var digests = 0
     private var waiting: Pair<Int, CompletableDeferred<Unit>>? = null
 
@@ -159,34 +167,40 @@ private class WatchedSeam(private val seam: Seam, private val mute: String?) : S
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         if (passes(payload)) seam.sendTo(peer, payload)
+        if (broken == Broken.REPEATS_A_DELTA && kindOf(payload) == "vectorDigest") {
+            synchronized(lock) { deltas.firstOrNull() }?.let { broadcast(it.toByteArray()) }
+        }
     }
 
     private fun passes(frame: ByteArray): Boolean = synchronized(lock) {
         val kind = kindOf(frame)
         when (kind) {
-            "delta" -> if (deltas.add(frame.asList())) losing?.let { lost ->
-                losing = null
-                lost()
-                return@synchronized false
+            "delta" -> {
+                sent = sent.copy(deltas = sent.deltas + 1)
+                if (deltas.add(frame.asList())) losing?.let { lost ->
+                    losing = null
+                    lost()
+                    return@synchronized false
+                }
             }
-            "fullState", "stateReply" -> states++
+            "fullState", "stateReply" -> sent = sent.copy(states = sent.states + 1)
             "vectorDigest" -> {
                 digests++
                 waiting?.let { (until, done) -> if (digests >= until) done.complete(Unit) }
             }
         }
-        kind != mute
+        kind != broken?.mutes
     }
 
-    /** How many whole states go out while [count] digests do. */
-    suspend fun statesDuring(count: Int): Int {
+    /** What goes out while [count] digests do. */
+    suspend fun sentDuring(count: Int): Sent {
         val done = CompletableDeferred<Unit>()
         val before = synchronized(lock) {
             waiting = digests + count to done
-            states
+            sent
         }
         done.await()
-        return synchronized(lock) { states - before }
+        return synchronized(lock) { Sent(sent.states - before.states, sent.deltas - before.deltas) }
     }
 
     /** A message is a CBOR list of its kind, as a text of fewer than 24 bytes, and its fields. */

@@ -14,7 +14,7 @@ import kotlin.time.Duration.Companion.seconds
  * and its processes are those of [ReleasedBuildRoomTest], and the builds too.
  *
  * To agree is not enough. Two builds that write the same state in other bytes agree, and then send each other whole
- * states for ever. So each test ends with rounds in which nobody writes, and nobody may send one.
+ * states for ever. So each test ends with rounds in which nobody writes, and nobody may send one, or a delta.
  */
 class ReleasedBuildDataTest {
     @TestFactory
@@ -50,6 +50,9 @@ class ReleasedBuildDataTest {
     @Test
     fun aGuestThatIgnoresACleanUpKeepsWhatIsRemoved() = assertFailsOver(ANN_CANNOT_CLEAN_UP, guest = "IGNORES_CLEAN_UPS")
 
+    @Test
+    fun aGuestThatRepeatsADeltaForEverIsNoticed() = assertFailsOver("bob list:repeats-deltas,map:repeats-deltas", guest = "REPEATS_A_DELTA")
+
     private fun assertFailsOver(what: String, guest: String) {
         val message = assertFailsWith<AssertionError> { shareData(KuiltBuild.current, KuiltBuild.current, breaks = guest) }.message.orEmpty()
         assertTrue(what in message.lineSequence().first(), message)
@@ -64,6 +67,7 @@ class ReleasedBuildDataTest {
         val shared = listOf("shared=yes")
         val (ann, bob, carol) = peers.roomOfThree(host, guest, shared, shared + listOfNotNull(breaks?.let { "breaks=$it" }), shared)
         val everybody = listOf(ann, bob, carol)
+        everybody.forEach { peer -> listOf("kuilt-quilter", "kuilt-crdt").forEach(peer::checkRuns) }
         val written = everybody.flatMap { peer -> listOf("${peer.id}-1", "${peer.id}-2") } + listOf("ann-3", "ann-4", "bob-3")
 
         everybody.forEach { peer ->

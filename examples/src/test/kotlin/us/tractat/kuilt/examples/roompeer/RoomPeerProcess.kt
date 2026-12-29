@@ -12,8 +12,8 @@ import kotlin.time.Duration.Companion.minutes
 
 /** A kuilt to run a room peer on: one of `roomPeerBuilds` in `examples/build.gradle.kts`, on the classpath Gradle resolved for it. */
 internal class KuiltBuild(val name: String, private val release: String, val sharesARoom: Boolean, val classpath: String) {
-    /** What the path of its jar has to hold. */
-    val jarHolds: String get() = if (isThisCheckout) "/kuilt-session/build/" else "/kuilt-session-jvm-$release.jar"
+    /** What the path of its jar of [module] has to hold. */
+    fun jarHolds(module: String): String = if (isThisCheckout) "/$module/build/" else "/$module-jvm-$release.jar"
     val isThisCheckout: Boolean get() = release.isEmpty()
 
     override fun toString(): String = name
@@ -73,7 +73,9 @@ internal class RoomPeers(val limit: Duration = 3.minutes) : AutoCloseable {
         val carol = guest("carol", host, of = ann, "fabric=mesh", *carolsOptions.toTypedArray())
         val bob = guest("bob", guest, of = ann, "fabric=mesh", *guestOptions.toTypedArray())
         val everybody = listOf(ann, bob, carol)
-        everybody.forEach { peer -> peer.until("everybody else") { peer.roster == everybody.minus(peer).ids() } }
+        // One that is refused shows in no roster, so the others would wait for it in vain.
+        val refused = { everybody.firstNotNullOfOrNull { peer -> peer.end?.let { "${peer.id} is not in: $it" } } }
+        everybody.forEach { peer -> peer.until("everybody else", hopeless = refused) { peer.roster == everybody.minus(peer).ids() } }
         return Triple(ann, bob, carol)
     }
 
@@ -82,11 +84,9 @@ internal class RoomPeers(val limit: Duration = 3.minutes) : AutoCloseable {
             File(System.getProperty("java.home"), "bin/java").path, "-Xmx256m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
             "-cp", build.classpath, "us.tractat.kuilt.examples.roompeer.RoomPeerKt", "id=$id",
         ) + options
-        val peer = RoomPeerProcess(id, ProcessBuilder(command).start(), this)
+        val peer = RoomPeerProcess(id, build, ProcessBuilder(command).start(), this)
         lock.withLock { peers += peer }
-        peer.until("which kuilt it runs") { peer.jar != null }
-        check(build.jarHolds in checkNotNull(peer.jar)) { "$id was to run $build, and runs ${peer.jar}" }
-        return peer
+        return peer.also { it.checkRuns("kuilt-session") }
     }
 
     /**
@@ -104,9 +104,10 @@ internal class RoomPeers(val limit: Duration = 3.minutes) : AutoCloseable {
         }
     }
 
-    /** [what] went wrong, and what everybody said. */
-    fun failure(what: String, cause: Throwable? = null): AssertionError =
-        AssertionError("$what\n${lock.withLock { peers.joinToString("\n") { it.transcript() } }}", cause)
+    /** [what] went wrong, and under it the data that each of them holds, and then what everybody said. */
+    fun failure(what: String, cause: Throwable? = null): AssertionError = lock.withLock {
+        AssertionError((listOf(what) + peers.mapNotNull { it.holds } + peers.map { it.transcript() }).joinToString("\n"), cause)
+    }
 
     override fun close() = peers.forEach { it.stop() }
 }
@@ -114,7 +115,7 @@ internal class RoomPeers(val limit: Duration = 3.minutes) : AutoCloseable {
 internal fun List<RoomPeerProcess>.ids(): Set<String> = map { it.id }.toSet()
 
 /** One child process, by the lines it says. */
-internal class RoomPeerProcess(val id: String, private val process: Process, private val peers: RoomPeers) {
+internal class RoomPeerProcess(val id: String, private val build: KuiltBuild, private val process: Process, private val peers: RoomPeers) {
     /** All of it, both streams, as it came. Under the lock of [peers], as is [openStreams]. */
     private val output = mutableListOf<String>()
     private var openStreams = 2
@@ -144,7 +145,6 @@ internal class RoomPeerProcess(val id: String, private val process: Process, pri
 
     private fun last(word: String): String? = said.lastOrNull { it.startsWith("$word ") }?.removePrefix("$word ")
 
-    val jar: String? get() = last("running")
     val port: String? get() = last("port")
 
     /** What its list holds: the elements in order, and how many are still in its log, removed ones too. */
@@ -152,6 +152,9 @@ internal class RoomPeerProcess(val id: String, private val process: Process, pri
 
     /** What its map holds, as `key=value` in the order of the keys. */
     val map: String? get() = last("map")
+
+    /** Both, for a failure to show. Null for a member that shares no data. */
+    val holds: String? get() = list?.let { "$id holds the list $it and the map $map" }
 
     /** What each `rounds` command found. */
     val rounds: List<String> get() = said.filter { it.startsWith("rounds ") }.map { it.removePrefix("rounds ") }
@@ -197,7 +200,14 @@ internal class RoomPeerProcess(val id: String, private val process: Process, pri
     fun until(what: String, limit: Duration = peers.limit, hopeless: () -> String? = { null }, isSo: () -> Boolean) =
         peers.await(this, what, limit, hopeless, isSo)
 
-    fun transcript(): String = peers.lock.withLock { (listOf("--- $id") + output.takeLast(KEPT_LINES)).joinToString("\n") }
+    fun transcript(): String = peers.lock.withLock { (listOf("--- $id") + worthShowing(output, KEPT_LINES)).joinToString("\n") }
+
+    /** Waits until it says where it has its [module] from, and fails when that is not the kuilt it was to run. */
+    fun checkRuns(module: String) {
+        until("its jar of $module") { last("running $module") != null }
+        val jar = last("running $module").orEmpty()
+        check(build.jarHolds(module) in jar) { "$id was to run $build, and has its $module from $jar" }
+    }
 
     /** Ends it by force, as a crash would. */
     fun kill() {
@@ -220,3 +230,16 @@ internal class RoomPeerProcess(val id: String, private val process: Process, pri
         const val GRACE_SECONDS = 10L
     }
 }
+
+/**
+ * The [last] lines of [output], and of what is before them all but the chatter: what a member said, its warnings, a stack
+ * trace. A round logs a few lines each 100 ms, so the last lines alone are often nothing else.
+ */
+internal fun worthShowing(output: List<String>, last: Int): List<String> {
+    val (early, late) = output.dropLast(last) to output.takeLast(last)
+    val kept = early.filterNot(CHATTER::containsMatchIn)
+    return if (kept.size == early.size) output else kept + "... ${early.size - kept.size} lines of chatter left out, from among those above" + late
+}
+
+/** A line as `logback.xml` of the room peers writes it, and of no importance. */
+private val CHATTER = Regex("^[0-9:.]+ (INFO|DEBUG|TRACE) ")
