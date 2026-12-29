@@ -396,12 +396,17 @@ far end never lists us, and the mesh says whom it refuses (`Mesh.refused`), so t
 "Within two minutes" runs from the end of the last refusal, as on nw today. Counted from the stall itself, a peer that had been refused for
 two minutes would be forgiven for them. The stall itself takes another 10 s to find, and that is not held against the peer. The app's own policy is asked first, so a stranger who names a refused peer hears what any stranger hears.
 
-**A peer that came back and read on starts again from the beginning.** TCP and WebSocket do not say when their path is out. There an
+**A peer that came back and kept up starts again from the beginning.** TCP and WebSocket do not say when their path is out. There an
 outage of 10 s with data on its way looks like a far end that has stopped, at both ends. Three healthy voters, after six
 outages of 12 s with 25 s of good network between, needed 79 to 92 s to have all their links back, where 8 s would do. So the mesh looks at how long
-the link that stalled had been read on: from when it opened to the last report that named a higher count. With 10 s or more, this
-stall is a first one. A peer whose network was out reads on as soon as it is back. An app that hangs takes what fits in a buffer, and stops.
-`MeshAfterOutagesTest` has the voters, and a client of a host. With less than 10 s of good network between, outages still add up. So do the two slow cases of
+the link that stalled had been good: from when it opened to when the silence began. That is the last report that named a higher count, or
+the next hand-over after a time in which nothing was unreported. With 10 s or more, this stall is a first one.
+
+A peer whose network was out keeps up as soon as it is back. An app that hangs takes what fits in a buffer, and stops. **A link on which nothing
+is sent is good too.** Two followers of one Raft leader have such a link. When only reports counted, they refused each other from the second outage
+on. `MeshAfterOutagesTest` has voters and a client of a host, and `VoterMeshOutagesTest` runs a real voter mesh with Raft.
+
+With less than 10 s of good network between, outages still add up. So do the two slow cases of
 [`link-stall.md`](link-stall.md) that are not kept: a network under about 6.5 KB a second, and an app that takes less than one frame in 10 s from a link.
 
 **How well that tells an app that hangs.** A report says what the far end's mesh has taken in, not what its app has read, and that mesh
@@ -411,6 +416,7 @@ takes in 256 frames before it waits for the app. Under virtual time (`MeshHungAp
 |---|---|
 | more than about 26 frames a second | from the second stall on |
 | fewer, and it comes back on the same seam | from the third stall on, since its buffers are full by then |
+| less than one frame in 10 s | never. It is let go about 10 s after each next frame |
 | fewer, and it comes back with a new seam each time | never. It is listed for as long as its buffer lasts. A heartbeat finds it |
 
 This does not keep a hanging app out for good. It is listed for 10 s or more between two refusals, as on nw today. The record is the
