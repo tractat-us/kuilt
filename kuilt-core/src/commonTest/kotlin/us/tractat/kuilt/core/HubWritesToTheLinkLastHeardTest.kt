@@ -9,7 +9,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.fabric.Always
 import us.tractat.kuilt.core.fabric.FeatureSupport
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Paced
 import us.tractat.kuilt.core.fabric.Replaceable
 import us.tractat.kuilt.core.fabric.meshNonce
@@ -43,7 +42,7 @@ class HubWritesToTheLinkLastHeardTest {
         suspend fun dial(nonce: Byte, says: String): Pair<Seam, List<String>> {
             val (hubs, mine) = connectionPair()
             source.offer(hubs)
-            val channel = NamedMux(peerMesh(LinkMemory(phone), listOf(mine), dispatcher, Always(meshNonce(nonce))), backgroundScope).channel("table")
+            val channel = NamedMux(peerMesh(phone, listOf(mine), dispatcher, Always(meshNonce(nonce))), backgroundScope).channel("table")
             val heard = mutableListOf<String>()
             backgroundScope.launch { channel.incoming.collect { heard += it.decodeToString() } }
             channel.broadcast(says.encodeToByteArray())

@@ -17,7 +17,6 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.Patch
@@ -91,7 +90,6 @@ class WriteDuringReconnectWindowTest {
     private class Network(test: TestScope) {
         private val dispatcher = requireNotNull(test.coroutineContext[ContinuationInterceptor])
         private val source = InMemoryConnectionSource()
-        private val memory = LinkMemory(PeerId("guest"))
         private var up = CompletableDeferred(Unit)
         private var seed = 1
 
@@ -104,7 +102,7 @@ class WriteDuringReconnectWindowTest {
                     up.await()
                     val (serverEnd, clientEnd) = connectionPair(maxFrameBytes = LINK_LIMIT, enforcesFrameCeiling = true)
                     source.offer(serverEnd)
-                    return peerMesh(memory, listOf(clientEnd), dispatcher, Random(seed++))
+                    return peerMesh(PeerId("guest"), listOf(clientEnd), dispatcher, Random(seed++))
                 }
             },
             baseRendezvous = Rendezvous.New(Pattern("base")),

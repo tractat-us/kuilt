@@ -11,7 +11,6 @@ import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.peerMesh
@@ -97,10 +96,10 @@ private class MeshPair(
         private set
 
     suspend fun start() {
-        asleepMesh = hubMesh(LinkMemory(PeerId("asleep")), emptyList(), dispatcher, asleepNonces, drainBound = drainBound)
+        asleepMesh = hubMesh(PeerId("asleep"), emptyList(), dispatcher, asleepNonces, drainBound = drainBound)
         asleep = over(asleepMesh)
         if (comesBack == MeshReturn.ON_THE_SAME_SEAM) {
-            awakeMesh = hubMesh(LinkMemory(AWAKE), emptyList(), dispatcher, nonces, drainBound = drainBound)
+            awakeMesh = hubMesh(AWAKE, emptyList(), dispatcher, nonces, drainBound = drainBound)
             awake = over(awakeMesh)
         }
     }
@@ -148,7 +147,7 @@ private class MeshPair(
         when (comesBack) {
             MeshReturn.ON_THE_SAME_SEAM -> awakeMesh.addLink(near)
             MeshReturn.ON_A_NEW_SEAM -> {
-                awakeMesh = peerMesh(LinkMemory(AWAKE), listOf(near), dispatcher, nonces, drainBound = drainBound)
+                awakeMesh = peerMesh(AWAKE, listOf(near), dispatcher, nonces, drainBound = drainBound)
                 awake = over(awakeMesh)
             }
         }

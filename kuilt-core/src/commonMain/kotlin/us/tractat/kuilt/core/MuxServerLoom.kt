@@ -22,7 +22,6 @@ import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -364,9 +363,6 @@ public class MuxServerLoom(
     /** Snapshot of every pump this loom has launched into its owned scope — for lifecycle tests. */
     internal val backgroundJobsForTest: List<Job> get() = lock.withLock { launchedJobs.toList() }
 
-    /** One for every spoke's link, since each gets a mesh of its own and it is this hub that lets a spoke go. */
-    private val memory = LinkMemory(selfId)
-
     private val _framesRead = MutableStateFlow(0)
 
     /**
@@ -388,7 +384,7 @@ public class MuxServerLoom(
         var registered = false
         try {
             val seam = hubMesh(
-                memory = memory,
+                selfId = selfId,
                 connections = emptyList(),
                 dispatcher = dispatcher,
                 random = random,

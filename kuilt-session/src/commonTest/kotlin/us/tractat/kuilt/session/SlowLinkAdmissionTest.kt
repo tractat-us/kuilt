@@ -26,7 +26,6 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -260,12 +259,11 @@ class SlowLinkAdmissionTest {
         private val scope = test.backgroundScope
         private val source = InMemoryConnectionSource()
         private val hub = MuxServerLoom(source, scope, PeerId("a"), RoomAuthorizer.AllowAll, dispatcher(), random = Random(0))
-        private val memory = LinkMemory(joinerId)
         private val dialer = object : Loom {
             override fun capability(): TransportCapability = testCapability()
 
             override suspend fun weave(rendezvous: Rendezvous): Seam {
-                return dial(memory)
+                return dial(joinerId)
             }
         }
         private val client = MuxClientLoom(dialer, Rendezvous.New(Pattern("base")), scope) {
@@ -293,8 +291,8 @@ class SlowLinkAdmissionTest {
         /** Opens the two ends, and returns the host's. */
         private suspend fun openMesh(): NamedMux {
             val (left, right) = slowLink()
-            val near = scope.async { peerMesh(LinkMemory(PeerId("a")), listOf(left), dispatcher(), Random(0)) }
-            joinerOfMesh = NamedMux(peerMesh(memory, listOf(right), dispatcher(), Random(0)), scope)
+            val near = scope.async { peerMesh(PeerId("a"), listOf(left), dispatcher(), Random(0)) }
+            joinerOfMesh = NamedMux(peerMesh(joinerId, listOf(right), dispatcher(), Random(0)), scope)
             return NamedMux(near.await(), scope)
         }
 
@@ -305,7 +303,7 @@ class SlowLinkAdmissionTest {
 
         /** Says Hello and answers nothing. With [thenSends] it goes on to send 4 KiB/s for ever. Less would not count. */
         suspend fun stranger(id: String, thenSends: Boolean = true) {
-            val table = NamedMux(dial(LinkMemory(PeerId(id))), scope).channel("table")
+            val table = NamedMux(dial(PeerId(id)), scope).channel("table")
             scope.launch { table.incoming.collect { } }
             table.peers.first { it.size == 2 }
             val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE)
@@ -319,7 +317,7 @@ class SlowLinkAdmissionTest {
             }
         }
 
-        private suspend fun dial(from: LinkMemory): Seam {
+        private suspend fun dial(from: PeerId): Seam {
             val (left, right) = slowLink()
             source.offer(left)
             return peerMesh(from, listOf(right), dispatcher(), Random(0))

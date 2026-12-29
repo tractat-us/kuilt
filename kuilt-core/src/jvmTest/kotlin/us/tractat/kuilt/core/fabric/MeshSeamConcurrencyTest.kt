@@ -136,7 +136,7 @@ class MeshSeamConcurrencyTest {
             // Real multi-threaded scheduling: NOT limitedParallelism(1).
             val dispatcher = Dispatchers.Default
             val conns = (0 until peerCount).map { HelloConnection(PeerId("peer-$it")) }
-            val seam = hubMesh(LinkMemory(self), conns, dispatcher)
+            val seam = hubMesh(self, conns, dispatcher)
 
             stage.at("iter=$iter broadcast-race hammer")
             coroutineScope {
@@ -179,7 +179,7 @@ class MeshSeamConcurrencyTest {
     fun addLinkIsRaceFreeAgainstConcurrentClose() = runConcurrencyStress { stage ->
         val iterations = 200
         repeat(iterations) { iter ->
-            val seam = hubMesh(LinkMemory(self), emptyList(), Dispatchers.Default)
+            val seam = hubMesh(self, emptyList(), Dispatchers.Default)
             stage.at("iter=$iter addLink hammer")
             coroutineScope {
                 val ready = CompletableDeferred<Unit>()
@@ -225,7 +225,7 @@ class MeshSeamConcurrencyTest {
         repeat(iterations) { iter ->
             val dispatcher = Dispatchers.Default
             val initialConn = HelloConnection(PeerId("peer-init"))
-            val seam = peerMesh(LinkMemory(self), listOf(initialConn), dispatcher)
+            val seam = peerMesh(self, listOf(initialConn), dispatcher)
             val lateConns = (0 until lateJoiners).map { TrackingHelloConnection(PeerId("late-$it")) }
 
             stage.at("iter=$iter drain-vs-addLink race") { "iter=$iter state=${seam.state.value} peers=${seam.peers.value}" }
@@ -301,7 +301,7 @@ class MeshSeamConcurrencyTest {
                 true
             }
             val lastConn = HelloConnection(last, testLinkTraits(encrypted = Claim.Yes))
-            val seam = peerMesh(LinkMemory(self), listOf(lastConn), Dispatchers.Default, admission = admission)
+            val seam = peerMesh(self, listOf(lastConn), Dispatchers.Default, admission = admission)
             val lateConns = List(3) { TrackingHelloConnection(PeerId("late-$it")) }
             val listed = ConcurrentLinkedQueue<PeerId>()
 

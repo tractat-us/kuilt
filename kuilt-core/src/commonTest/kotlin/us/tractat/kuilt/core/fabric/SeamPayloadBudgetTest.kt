@@ -59,7 +59,7 @@ class SeamPayloadBudgetTest {
         val (unknownMine, unknownTheirs) = connectionPair()
 
         val meshDeferred = async {
-            hubMesh(LinkMemory(PeerId("self")), listOf(tightMine, looseMine, unknownMine), dispatcher, random = Random(0))
+            hubMesh(PeerId("self"), listOf(tightMine, looseMine, unknownMine), dispatcher, random = Random(0))
         }
         val handshakes = listOf(
             PeerId("tight") to tightTheirs,
@@ -90,7 +90,7 @@ class SeamPayloadBudgetTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val (mine, theirs) = connectionPair()
 
-        val meshDeferred = async { hubMesh(LinkMemory(PeerId("self")), listOf(mine), dispatcher, random = Random(0)) }
+        val meshDeferred = async { hubMesh(PeerId("self"), listOf(mine), dispatcher, random = Random(0)) }
         val handshake = async {
             theirs.greetMesh(PeerId("other"), meshNonce(0))
             meshHelloOf(theirs.incoming.first())

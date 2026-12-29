@@ -27,7 +27,6 @@ import us.tractat.kuilt.conformance.meshStrangers
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.RealThreadTestScope
 import kotlin.random.Random
@@ -93,7 +92,7 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
             links[i] += withTimeout(15.seconds) { source.accept() }
             links[j] += WebSocketConnection(client)
         }
-        links.mapIndexed { i, ends -> async { peerMesh(LinkMemory(PeerId("peer-$i")), ends, Dispatchers.Default, Random(i)) } }.awaitAll()
+        links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.Default, Random(i)) } }.awaitAll()
     }.await()
 
     private suspend fun serverPort(): Int = server.engine.resolvedConnectors().first().port

@@ -25,7 +25,6 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.AdmissionProof
 import us.tractat.kuilt.identity.DeviceKeyStore
@@ -126,7 +125,7 @@ internal fun TestScope.referenceReturnHarness(
                 check(!down.value) { "the reference return rig holds ${peerId.value}'s link down" }
                 val (serverEnd, clientEnd) = connectionPair()
                 source.offer(serverEnd)
-                val mesh = hubMesh(LinkMemory(peerId), listOf(clientEnd), dispatcher, Random(seeds.getAndIncrement()))
+                val mesh = hubMesh(peerId, listOf(clientEnd), dispatcher, Random(seeds.getAndIncrement()))
                 weaves.incrementAndGet()
                 return object : Seam by mesh {
                     override suspend fun broadcast(payload: ByteArray) {

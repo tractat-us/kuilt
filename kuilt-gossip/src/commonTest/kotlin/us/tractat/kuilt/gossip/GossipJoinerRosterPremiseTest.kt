@@ -15,7 +15,6 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -69,7 +68,7 @@ class GossipJoinerRosterPremiseTest {
     fun overlayOverAnUnjoinedPeerMeshHoldsOnlyItself(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val self = PeerId("joiner")
         val base = peerMesh(
-            memory = LinkMemory(self),
+            selfId = self,
             connections = emptyList(),
             dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]),
         )

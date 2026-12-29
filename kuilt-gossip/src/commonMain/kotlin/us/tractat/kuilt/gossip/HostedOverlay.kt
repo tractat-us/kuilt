@@ -10,7 +10,6 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.LinkAdmission
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.forLog
@@ -167,7 +166,7 @@ public suspend fun CoroutineScope.hostedMesh(
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     handshakeTimeout: Duration = 10.seconds,
 ): Seam {
-    val hubMesh = hubMesh(LinkMemory(selfId), connections = emptyList(), dispatcher = dispatcher, admission = admission)
+    val hubMesh = hubMesh(selfId, connections = emptyList(), dispatcher = dispatcher, admission = admission)
     acceptPump(
         source = source,
         handshakeTimeout = handshakeTimeout,

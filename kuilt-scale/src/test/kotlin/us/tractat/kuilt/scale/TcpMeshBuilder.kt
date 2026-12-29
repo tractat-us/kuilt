@@ -22,7 +22,6 @@ import kotlinx.io.buffered
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.stream.framed
@@ -58,7 +57,7 @@ internal suspend fun buildTcpMesh(
     val rawSeams: List<Seam> = (0 until n).map { i ->
         async {
             hubMesh(
-                memory = LinkMemory(peerIds[i]),
+                selfId = peerIds[i],
                 connections = connsByPeer[i],
                 dispatcher = Dispatchers.IO,
             )

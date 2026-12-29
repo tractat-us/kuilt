@@ -37,7 +37,7 @@ class MeshConstructionDispatchCancellationTest {
             // Enter construction, create its handshake children, and park at awaitAll. With DEFAULT
             // those children are queued but have never run; the test cancels before draining the queue.
             val build = async(start = CoroutineStart.UNDISPATCHED) {
-                hubMesh(LinkMemory(PeerId("self")), connections, dispatcher, Random(7))
+                hubMesh(PeerId("self"), connections, dispatcher, Random(7))
             }
             assertAll(
                 { assertFalse(build.isCompleted, "rig: construction reached a suspension") },
@@ -79,7 +79,7 @@ class MeshConstructionDispatchCancellationTest {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val connections = List(3) { ProbeConnection(suspendSend) }
             val build = async(start = CoroutineStart.UNDISPATCHED) {
-                hubMesh(LinkMemory(PeerId("self")), connections, dispatcher, Random(7))
+                hubMesh(PeerId("self"), connections, dispatcher, Random(7))
             }
             runCurrent()
             assertAll(

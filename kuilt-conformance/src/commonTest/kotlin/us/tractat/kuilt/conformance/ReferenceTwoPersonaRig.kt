@@ -18,7 +18,6 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.Grant
@@ -277,7 +276,7 @@ private class Link(
             val (serverEnd, clientEnd) = connectionPair()
             source.offer(serverEnd)
             weaves.incrementAndGet()
-            return hubMesh(LinkMemory(id), listOf(clientEnd), dispatcher, Random(seed()))
+            return hubMesh(id, listOf(clientEnd), dispatcher, Random(seed()))
         }
     }
 

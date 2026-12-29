@@ -82,7 +82,7 @@ class MeshHandshakeCancellationCloseTest {
             val (mine, theirs) = connectionPair()
             val conn = CloseCountingConnection(mine)
 
-            val build = async { hubMesh(LinkMemory(PeerId("self")), listOf(conn), dispatcher, Random(7)) }
+            val build = async { hubMesh(PeerId("self"), listOf(conn), dispatcher, Random(7)) }
 
             // Rig-fired precondition: our preamble crossed the wire, so the handshake is suspended
             // there awaiting a reply the far end will never send.
@@ -128,7 +128,7 @@ class MeshHandshakeCancellationCloseTest {
     fun cancellingTheAcceptPumpClosesAConnLeftMidHandshake() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(7))
+            val hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, Random(7))
             val (theirs, mine) = connectionPair()
             val accepted = CloseCountingConnection(mine)
             val source = InMemoryConnectionSource().also { it.offer(accepted) }
@@ -185,7 +185,7 @@ class MeshHandshakeCancellationCloseTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val hub = hubMesh(
-                memory = LinkMemory(PeerId("hub")),
+                selfId = PeerId("hub"),
                 connections = emptyList(),
                 dispatcher = dispatcher,
                 random = Random(7),
@@ -253,7 +253,7 @@ class MeshHandshakeCancellationCloseTest {
     private fun assertPumpCancelledBeforeDispatchClosesTheConn(cancel: PumpCancel) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(7))
+            val hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, Random(7))
             val (_, mine) = connectionPair()
             val accepted = CloseCountingConnection(mine)
             val source = OneConnSource(accepted, cancel)
@@ -296,7 +296,7 @@ class MeshHandshakeCancellationCloseTest {
     fun withoutTheCancelTheSameConnIsHandledAndClosedOnTimeout() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val hub = hubMesh(LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(7))
+            val hub = hubMesh(PeerId("hub"), emptyList(), dispatcher, Random(7))
             val (_, mine) = connectionPair()
             val accepted = CloseCountingConnection(mine)
             val source = OneConnSource(accepted, PumpCancel.Never)

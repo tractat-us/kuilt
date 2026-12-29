@@ -51,7 +51,7 @@ class MeshSeamPolicyTest {
         val (mine, theirs) = connectionPair()
 
         // peer-0 builds its mesh; handshake runs concurrently.
-        val selfMeshDeferred = async { hubMesh(LinkMemory(self), listOf(mine), dispatcher, Random(0), policy) }
+        val selfMeshDeferred = async { hubMesh(self, listOf(mine), dispatcher, Random(0), policy) }
         val handshakeDeferred = async {
             theirs.greetMesh(sender, meshNonce(42))
             meshHelloOf(theirs.incoming.first())

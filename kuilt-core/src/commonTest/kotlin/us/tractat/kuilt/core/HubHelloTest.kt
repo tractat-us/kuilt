@@ -19,7 +19,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -66,7 +65,7 @@ class HubHelloTest {
         suspend fun link(client: PeerId, seed: Long, serverEnd: (Connection) -> Connection = { it }): Seam {
             val (server, clientEnd) = connectionPair()
             source.offer(serverEnd(server))
-            return hubMesh(LinkMemory(client), listOf(clientEnd), dispatcher, Random(seed))
+            return hubMesh(client, listOf(clientEnd), dispatcher, Random(seed))
         }
 
         /** Wait until the hub has read [n] frames, on every link together. */

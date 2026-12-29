@@ -26,7 +26,7 @@ internal suspend fun TestScope.testMesh(
     maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
     stallBound: Duration = DEFAULT_MESH_STALL_BOUND,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
-): Mesh = testMesh(LinkMemory(PeerId(id)), random, endsWithItsLastPeer, policy, connections, onDisplacement, maxQueuedBytes, stallBound, admission)
+): Mesh = testMesh(PeerId(id), random, endsWithItsLastPeer, policy, connections, onDisplacement, maxQueuedBytes, stallBound, admission)
 
 /**
  * A mesh of [connections] whose links read the test's virtual time as well. With [hubMesh] or [peerMesh] they read the machine's clock
@@ -37,7 +37,7 @@ internal suspend fun TestScope.testMesh(
  * @param endsWithItsLastPeer `true` for a [peerMesh], `false` for a [hubMesh].
  */
 internal suspend fun TestScope.testMesh(
-    memory: LinkMemory,
+    selfId: PeerId,
     random: Random = Random(0),
     endsWithItsLastPeer: Boolean = false,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
@@ -47,7 +47,7 @@ internal suspend fun TestScope.testMesh(
     stallBound: Duration = DEFAULT_MESH_STALL_BOUND,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
 ): Mesh = buildMesh(
-    memory, connections, StandardTestDispatcher(testScheduler), random, policy, admission,
+    selfId, connections, StandardTestDispatcher(testScheduler), random, policy, admission,
     latchTornWhenDrained = endsWithItsLastPeer, DEFAULT_MESH_DRAIN_BOUND, DEFAULT_MESH_ORDERING_HOLD_CAPACITY, onDisplacement,
     stallBound, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource, maxQueuedBytes,
 ).also { mesh ->

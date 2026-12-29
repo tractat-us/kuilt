@@ -23,7 +23,7 @@ class LinkNumberConcurrencyTest {
     fun aLinkThatFollowsALossSaysThatLoss() = runConcurrencyStress { stage ->
         repeat(200) { iter ->
             stage.at("iter=$iter")
-            val hub = hubMesh(LinkMemory(PeerId("me")), emptyList(), Dispatchers.Default)
+            val hub = hubMesh(PeerId("me"), emptyList(), Dispatchers.Default)
             val said = coroutineScope {
                 List(4) { n ->
                     val peer = PeerId("$n")
