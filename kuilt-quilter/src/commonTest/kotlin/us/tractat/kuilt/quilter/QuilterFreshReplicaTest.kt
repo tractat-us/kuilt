@@ -136,6 +136,34 @@ class QuilterFreshReplicaTest {
         )
     }
 
+    /** It gets what the phone wrote in the host's whole states, and forgets no peer, so nothing would ever take an id out of its digest. */
+    @Test
+    fun `nor does it at a member that has no link to the phone`() = runTest {
+        val loom = InMemoryLoom()
+        val hostSeam = DigestSeam(loom.host(Pattern("list")))
+        val host = quilterOn(hostSeam, 1)
+        val farSeam = LateSeam(loom.join(InMemoryTag("far")), restarting)
+        val farDigests = DigestSeam(farSeam)
+        val far = quilterOn(farDigests, 2)
+        host.mutate { it.add(host.replica, "host") }
+        far.mutate { it.add(far.replica, "far") }
+        repeat(STARTS) { run ->
+            farSeam.hide()
+            val phone = start(loom, run)
+            phone.mutate { it.add(phone.replica, "item-$run") }
+            testScheduler.advanceTimeBy(4.minutes)
+            stop(phone)
+        }
+        testScheduler.advanceTimeBy(60.minutes)
+
+        val items = List(STARTS) { "item-$it" }.toSet() + "host" + "far"
+        assertAll(
+            { assertEquals(setOf(host.replica, far.replica), hostSeam.lastSeen.entries.keys, "in the host's digest") },
+            { assertEquals(setOf(host.replica, far.replica), farDigests.lastSeen.entries.keys, "in the far member's digest") },
+            { assertEquals(items, far.state.value.elements, "at the far member") },
+        )
+    }
+
     /** The vector in the host's last digest, after a phone has started [STARTS] times and each member has written. */
     private suspend fun TestScope.digestAfterStarts(others: Int): VersionVector {
         val loom = InMemoryLoom()

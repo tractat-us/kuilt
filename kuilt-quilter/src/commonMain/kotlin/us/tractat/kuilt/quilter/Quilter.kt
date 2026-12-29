@@ -72,7 +72,7 @@ internal const val RECENT_ROOTS: Int = 16
  */
 internal val REPLAY_PAUSE: Duration = 5.seconds
 
-/** For how many evicted authors a [Quilter] remembers how far it had heard them: about 25 kB at most. */
+/** For how many authors a [Quilter] remembers a place that its digests do not carry: about 25 kB, or more where a peer's digest names more. */
 internal const val REMEMBERED_CURSORS: Int = 256
 
 /**
@@ -610,11 +610,12 @@ public class Quilter<S : Quilted<S>>(
     private val expectedReceiveSeq: MutableMap<ReplicaId, Long> = mutableMapOf()
 
     /**
-     * The place of each author we forgot ([forgetReplicaOf]). Our vector does not carry it. It is asked
-     * when a peer's digest names the author ([forgottenOf]), and when the author comes back: then a
-     * confirmed one is its cursor again ([takeUpPlaceOf]), and any other is asked only where its whole
-     * state cannot be taken and its first deltas are gone, since any other state brings its own cursor
-     * ([refuseWholeState]). The oldest of [REMEMBERED_CURSORS] goes first. Under [lock].
+     * The place of each author we forgot ([forgetReplicaOf]), or know only from a peer whose state equals
+     * ours ([confirmPlaceOf]). Our vector does not carry it. It is asked when a peer's digest names the
+     * author ([forgottenOf]), and when the author itself is heard: then the confirmed place is its cursor
+     * ([takeUpPlaceOf]). How far we heard it ourselves is asked only where its whole state cannot be taken
+     * and its first deltas are gone, since any other state brings its own cursor ([refuseWholeState]).
+     * The oldest of [REMEMBERED_CURSORS] goes first. Under [lock].
      */
     private val rememberedCursors: LinkedHashMap<ReplicaId, RememberedCursor> = LinkedHashMap()
 
@@ -1580,8 +1581,8 @@ public class Quilter<S : Quilted<S>>(
      *
      * Safe to forget: if that replica's deltas arrive again, the first one opens a gap from seq 1,
      * whose [QuiltMessage.Resend] the sender answers with a whole state once it has GC'd the
-     * range, and that state resyncs the cursor. A replica we only ever heard of through a relay
-     * names no peer here, and is not pruned.
+     * range, and that state resyncs the cursor. A replica whose deltas only ever came through a relay
+     * names no peer here, and is not pruned. One that we only heard of has no cursor ([isForgotten]).
      *
      * Its place is remembered apart ([rememberedCursors]), for two uses. A peer's later digest that still
      * carries the component shows nothing we lack, and does not bring it back into our vector: two peers
@@ -1593,39 +1594,53 @@ public class Quilter<S : Quilted<S>>(
         if (gone in replicaOf.values) return
         expectedReceiveSeq[gone]?.let { cursor ->
             rememberedCursors.remove(gone) // so that it goes to the end
-            rememberedCursors[gone] = RememberedCursor(next = cursor, confirmed = false)
-            if (rememberedCursors.size > REMEMBERED_CURSORS) rememberedCursors.remove(rememberedCursors.keys.first())
+            rememberedCursors[gone] = RememberedCursor(heard = cursor, confirmed = null)
+            trimRemembered()
         }
         forgetReceived(gone)
     }
 
-    /** Whether we forgot [author] and have heard nothing of its own since. One that writes again has a cursor or a stop. Under [lock]. */
+    /**
+     * Whether [author] has sent us no delta or state of its own, or none since we forgot it. One that has,
+     * has a cursor or a stop. Under [lock].
+     */
     private fun isForgotten(author: ReplicaId): Boolean =
-        author in rememberedCursors && author !in expectedReceiveSeq && author !in stoppedAt
+        author !in expectedReceiveSeq && author !in stoppedAt
 
     /**
      * Notes that a peer whose state equals ours has seen the forgotten [author] through [high]. So have we,
-     * then, in whatever numbering the author is now. Under [lock].
+     * then, in whatever numbering the author is now. The peer may have it from someone's whole state, and
+     * name less than we heard ourselves, so that number stays beside this one. Under [lock].
      */
     private fun confirmPlaceOf(author: ReplicaId, high: Long) {
-        val confirmedBefore = rememberedCursors.getValue(author).takeIf { it.confirmed }?.next ?: 0L
-        rememberedCursors[author] = RememberedCursor(next = maxOf(confirmedBefore, high + 1), confirmed = true)
+        val before = rememberedCursors[author]
+        rememberedCursors[author] = RememberedCursor(heard = before?.heard ?: 1L, confirmed = maxOf(before?.confirmed ?: 1L, seqAfter(high)))
     }
 
-    /** Hears [author], which has sent something of its own, from its confirmed place if we forgot it. Under [lock]. */
+    /** Drops the oldest places over [REMEMBERED_CURSORS], but none in [named]: each digest would drop some that the next one brings back. Under [lock]. */
+    private fun trimRemembered(named: Set<ReplicaId> = emptySet()) {
+        val surplus = rememberedCursors.size - REMEMBERED_CURSORS
+        if (surplus > 0) rememberedCursors.keys.filter { it !in named }.take(surplus).forEach(rememberedCursors::remove)
+    }
+
+    /** Hears [author], which has sent something of its own, from its confirmed place if it was forgotten. Under [lock]. */
     private fun takeUpPlaceOf(author: ReplicaId) {
-        val place = rememberedCursors[author]?.takeIf { it.confirmed && isForgotten(author) } ?: return
-        rememberedCursors.remove(author)
-        expectedReceiveSeq[author] = place.next
+        val place = rememberedCursors[author]?.takeIf { isForgotten(author) } ?: return
+        expectedReceiveSeq[author] = place.confirmed ?: return
+        rememberedCursors[author] = RememberedCursor(heard = place.heard, confirmed = null)
     }
 
     /**
      * What we have seen of the authors in [seen] that we forgot. Only of those, so that vectors equal but
      * for them stay equal, and not of [sender], whose digest it is: it is back, and a
-     * [QuiltMessage.Resend] asks it for all that our cursor does not cover. Under [lock].
+     * [QuiltMessage.Resend] asks it for all that our cursor does not cover.
+     *
+     * An author that has started again under the same id counts as seen through its old place. Where only
+     * [sender] has heard it since, its new writes wait for the next digest that shows them once
+     * [QuilterConfig.dominatedDigestBackstop] has passed. Under [lock].
      */
     private fun forgottenOf(seen: VersionVector, sender: ReplicaId): VersionVector = VersionVector.of(
-        seen.entries.keys.filter { it != sender && isForgotten(it) }.associateWith { rememberedCursors.getValue(it).next - 1 },
+        seen.entries.keys.filter { it != sender && isForgotten(it) }.associateWith { (rememberedCursors[it]?.next ?: 1L) - 1 },
     )
 
     /**
@@ -2296,7 +2311,7 @@ public class Quilter<S : Quilted<S>>(
     private fun refuseWholeState(sender: PeerId, author: ReplicaId, bytes: ByteArray, upThrough: Long, collectedThrough: Long) {
         unreadableRoots[sender] = fnv1a64(bytes)
         if ((expectedReceiveSeq[author] ?: 1L) <= collectedThrough) {
-            val heardThrough = (rememberedCursors.remove(author)?.next ?: 1L) - 1
+            val heardThrough = (rememberedCursors.remove(author)?.heard ?: 1L) - 1
             if (heardThrough <= upThrough) resyncReceiveCursor(sender, author, heardThrough)
         }
         val next = expectedReceiveSeq[author] ?: 1L
@@ -2400,10 +2415,11 @@ public class Quilter<S : Quilted<S>>(
                 when (author) {
                     replica -> Unit
                     msg.sender -> resyncReceiveCursor(sender, author, high)
-                    // Raising the cursor would put the author back in our digest, for this peer to take back once it forgets it too.
+                    // Raising the cursor would put the author in our digest, for this peer to take back once it forgets it.
                     else -> if (isForgotten(author)) confirmPlaceOf(author, high) else raiseReceiveCursor(sender, author, high)
                 }
             }
+            trimRemembered(named = seen.entries.keys)
             return
         }
         // Our held writes count as seen: a peer that lacks them is behind us, and has nothing for us.
@@ -2584,7 +2600,7 @@ public class Quilter<S : Quilted<S>>(
     private fun fastForwardReceiveCursor(author: ReplicaId, high: Long) {
         val expected = expectedReceiveSeq[author] ?: 1L
         if (high < expected) return
-        expectedReceiveSeq[author] = high + 1
+        expectedReceiveSeq[author] = seqAfter(high)
         pendingInbound[author]?.let { buffer ->
             buffer.keys.removeAll { it <= high }
             if (buffer.isEmpty()) pendingInbound.remove(author)
@@ -2895,8 +2911,13 @@ internal fun <S : Quilted<S>> checkPublishIsTheJoin(old: View<S>, new: View<S>) 
 /** Whether [new] is the join of [old] and itself: the oracle's question, without the throw. */
 internal fun <S : Quilted<S>> isTheJoin(old: View<S>, new: View<S>): Boolean = old.state.piece(new.state) == new.state
 
-/** The [next] seq to expect of an author that was forgotten. It is [confirmed] once a peer with an equal state has named it since. */
-private class RememberedCursor(val next: Long, val confirmed: Boolean)
+/** The seq to expect next of a forgotten author: as we [heard] it ourselves, and as a peer with an equal state has named it since. */
+private class RememberedCursor(val heard: Long, val confirmed: Long?) {
+    val next: Long get() = confirmed ?: heard
+}
+
+/** The seq after [seq], which a peer sent and which may be any number. */
+private fun seqAfter(seq: Long): Long = if (seq == Long.MAX_VALUE) seq else seq + 1
 
 /** The roots of a peer's whole state and of our own at one moment. */
 private data class StatePair(val theirs: Long, val ours: Long)

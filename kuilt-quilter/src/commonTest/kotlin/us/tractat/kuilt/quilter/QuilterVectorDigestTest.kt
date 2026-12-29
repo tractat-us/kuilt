@@ -419,6 +419,99 @@ class QuilterVectorDigestTest {
         assertTrue("g7" in rig.quilter.state.value.elements)
     }
 
+    /** [peer] had some of the replica's writes from someone's whole state, so it names less than another peer, or than we heard. */
+    @Test
+    fun aLowerMatchDoesNotTakeBackAHigherOne() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Forgotten(this)
+        rig.evict()
+        rig.hears(peer, vectorDigest(rig.quilter.stateRootForTest(), rig.goneReplica to 7L))
+        rig.hears(peer, vectorDigest(rig.quilter.stateRootForTest(), rig.goneReplica to 3L))
+
+        rig.goneWrites(8L..8L, through = rig.gone)
+
+        assertAll(
+            { assertEquals(emptyList(), rig.seam.resends().map { it.fromSeq..it.toSeq }) },
+            { assertEquals(8L, rig.announced("late")) },
+        )
+    }
+
+    /** The match says that the replica is at 3. We heard five of its deltas, the last two are gone, and its whole state says nothing to us. */
+    @Test
+    fun aForgottenReplicaGoesOnBehindAStateWeCannotReadAlsoAfterALowerMatch() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Forgotten(this)
+        rig.evict()
+        rig.hears(peer, vectorDigest(rig.quilter.stateRootForTest(), rig.goneReplica to 3L))
+
+        rig.hears(rig.gone, encodeMsg(QuiltMessage.FullState(rig.goneReplica, byteArrayOf(0x7F), upThrough = 5L, collectedThrough = 5L)))
+        rig.goneWrites(6L..8L, through = rig.gone)
+
+        assertEquals(setOf("x") + (1..8).map { "g$it" }, rig.quilter.state.value.elements)
+    }
+
+    /** No number that a peer sends may make our cursor a negative one, which would ask for deltas from before the first. */
+    @Test
+    fun aMatchThatNamesTheHighestNumberLeavesAPlace() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Forgotten(this)
+        rig.evict()
+        rig.hears(peer, vectorDigest(rig.quilter.stateRootForTest(), rig.goneReplica to Long.MAX_VALUE))
+        assertEquals(Long.MAX_VALUE, rig.quilter.rememberedCursorsForTest[rig.goneReplica])
+
+        listOf(1L, 2L, 3L, 6L).forEach { rig.hears(peer, encodeMsg(MSG_SER.delta(sender = rig.goneReplica, seq = it, delta = GSet.of("again$it")))) }
+
+        assertAll(
+            { assertEquals(listOf(4L..5L), rig.seam.resends().map { it.fromSeq..it.toSeq }, "it has started again") },
+            { assertEquals(3L, rig.announced("late")) },
+        )
+    }
+
+    /** It lives behind [peer], and has written nothing since we came. Were it in our digest, nothing would ever take it out. */
+    @Test
+    fun aReplicaWeOnlyHeardOfIsNotNamedAndIsHeardFromItsPlace() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Forgotten(this)
+        testScheduler.runCurrent()
+        val far = ReplicaId("far")
+        rig.hears(peer, vectorDigest(rig.quilter.stateRootForTest(), far to 5L))
+        rig.quilter.apply(Patch(GSet.of("ours"))) // so the peer, which has not heard it, is behind us
+        val before = rig.seam.requests()
+
+        rig.hears(peer, vectorDigest(0xBADL, far to 5L))
+        val asked = rig.seam.requests() - before
+        rig.seam.addPeer(PeerId("late"))
+        testScheduler.runCurrent()
+        val named = rig.seam.sentTo(PeerId("late")).filterIsInstance<QuiltMessage.VectorDigest>().first().seen.entries[far]
+        rig.hears(peer, encodeMsg(MSG_SER.delta(sender = far, seq = 6L, delta = GSet.of("f6"))))
+
+        assertAll(
+            { assertEquals(0, asked, "its five deltas are no lack") },
+            { assertEquals(null, named) },
+            { assertEquals(emptyList(), rig.seam.resends().map { it.fromSeq..it.toSeq }) },
+            { assertTrue("f6" in rig.quilter.state.value.elements) },
+        )
+    }
+
+    /** More than are kept otherwise. If each pushed another out, whoever is missing would look like a lack in every digest. */
+    @Test
+    fun aMatchThatNamesHundredsKeepsThePlaceOfEach() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val rig = Forgotten(this)
+        rig.evict()
+        val authors = List(REMEMBERED_CURSORS + 50) { ReplicaId("author-$it") }
+        val named = authors.map { it to 5L }.toTypedArray()
+        repeat(2) { rig.hears(peer, vectorDigest(rig.quilter.stateRootForTest(), *named)) }
+        val all = rig.quilter.rememberedCursorsForTest
+        rig.quilter.apply(Patch(GSet.of("ours"))) // so the peer, which has not heard it, is behind us
+        val before = rig.seam.requests()
+
+        rig.hears(peer, vectorDigest(0xBADL, *named))
+        val asked = rig.seam.requests() - before
+        rig.hears(peer, vectorDigest(rig.quilter.stateRootForTest(), peerReplica to 0L))
+
+        assertAll(
+            { assertEquals(authors.associateWith { 6L }, all, "and the one that nobody names any more went") },
+            { assertEquals(0, asked) },
+            { assertEquals(REMEMBERED_CURSORS, rig.quilter.rememberedCursorsForTest.size, "once no digest names them") },
+        )
+    }
+
     /** It was never gone, only its link to us. What it writes next comes through a peer. */
     @Test
     fun aForgottenReplicaThatWritesAgainIsHeardAndNamedAgain() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
