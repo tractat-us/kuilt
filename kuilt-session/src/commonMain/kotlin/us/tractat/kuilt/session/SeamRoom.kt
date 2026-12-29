@@ -1217,9 +1217,12 @@ private class PassForm(val authority: GrantAuthority, val subject: GrantSubject,
  * so that neither can be registered, or removed, without the other. The job identifies the
  * membership a `PeerLost` is about; the detector is read for its
  * [HeartbeatPartitionDetector.lastHeard], the key → seat table's last contact (#3213), so the room
- * stamps no time of its own under its lock on every inbound frame.
+ * stamps no time of its own under its lock on every inbound frame. Until the detector has started it has
+ * heard nothing, and [since] stands in: it starts only once the room's lock is let go.
  */
-private class DetectorHandle(val job: Job, val detector: HeartbeatPartitionDetector)
+private class DetectorHandle(val job: Job, private val detector: HeartbeatPartitionDetector, private val since: Instant) {
+    val lastContact: Instant get() = detector.lastHeard ?: since
+}
 
 /**
  * What `SeamRoom.handleWindowExpired` decided about one [JoinerReconnectEvent.WindowExpired].
@@ -3574,7 +3577,7 @@ internal class SeamRoom(
         Seat(
             key = member.key,
             liveness = if (partitioned != null) SeatLiveness.Partitioned else SeatLiveness.Connected,
-            lastContact = detectors[id]?.detector?.lastHeard ?: partitioned?.since ?: Instant.DISTANT_PAST,
+            lastContact = detectors[id]?.lastContact ?: partitioned?.since ?: Instant.DISTANT_PAST,
             persona = member.persona,
             vetting = membership.passForm.vetting,
             admittedAtMs = membership.admittedAtMs,
@@ -5660,8 +5663,10 @@ internal class SeamRoom(
         // collector launched below can take an event and reach that check on this thread, under this
         // reentrant lock, before this function returns: registered after, its first event would be
         // dropped as a stale detector's.
-        detectors[member.id] = DetectorHandle(detectorJob, detector)
-        detector.start(detectorScope)
+        detectors[member.id] = DetectorHandle(detectorJob, detector, since = clock())
+        // Not under the lock: it asks the seam what has arrived, and the seam takes a lock of its own for that. A mesh publishes `peers`
+        // under that one, and on an unconfined scope [runDetectorRouteWatcher] runs right there and takes this one.
+        lock.afterRelease { detector.start(detectorScope) }
         detectorScope.launch {
             logger.debug { "detector-collector.start peer=${member.id.value} role=${_role.value}" }
             detector.events.collect { event ->
@@ -5691,6 +5696,9 @@ internal class SeamRoom(
     private fun stopDetector(peerId: PeerId) {
         detectors.remove(peerId)?.job?.cancel()
     }
+
+    /** Test-visibility: whether this thread is in a section under [lock]. */
+    internal fun holdsLockForTest(): Boolean = lock.isHeldByThisThread()
 
     /**
      * Test-visibility: is a live per-peer liveness detector currently registered for [peerId]?

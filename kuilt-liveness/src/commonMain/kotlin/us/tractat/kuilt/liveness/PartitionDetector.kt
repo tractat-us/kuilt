@@ -31,6 +31,9 @@ public interface PartitionDetector {
      *
      * Must be called once before [events] will emit. The loop runs until [stop] is called
      * or [scope] is cancelled.
+     *
+     * **Hold no lock of your own while you call it.** A [HeartbeatPartitionDetector] asks its seam what has arrived, and the seam takes
+     * its own lock for that. That lock may be held by whoever publishes the seam's peers to you.
      */
     public fun start(scope: CoroutineScope)
 
