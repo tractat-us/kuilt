@@ -1,5 +1,8 @@
 package spike.nw
 
+import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
+import io.github.oshai.kotlinlogging.Level
+import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,22 +11,34 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import platform.Foundation.NSDate
 import platform.Foundation.timeIntervalSince1970
+import platform.posix.SIGSTOP
+import platform.posix.getpid
+import platform.posix.raise
 import spike.suite.SuiteLogCapture
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.nw.NwLoom
 import us.tractat.kuilt.nw.appleNwLoom
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /**
- * What a room does when iOS stops one of its phones (#4368). Three peers: a `send` phone broadcasts numbered
- * frames, a `read` phone is stopped from outside part-way through, and a third `read` peer, a Mac, goes on.
+ * One peer of a run that `spike/phone_checks.py` or `spike/stalled-reader.sh` drives: `PHONE-CHECKS.md` has the runs. It started as the
+ * measurement of #4368, of what a room does when iOS stops one of its phones.
  *
- * The app does nothing to stop itself. `spike/stalled-reader.sh` puts another app in front of it, so that iOS
- * suspends it, or stops the process, and later brings it back.
+ * | Role | What it does |
+ * |---|---|
+ * | `send` | waits for a room of `room` peers, then broadcasts numbered frames of `frame` bytes, `gap` ms apart, for `seconds` |
+ * | `read` | reads for `seconds`. With `frame` and `gap` it also says something that often, as one does under a session's heartbeat |
+ * | `burst` | `rounds` times: a new session, `frames` frames at once, and then it leaves. Its last bytes are still on their way |
+ * | `gather` | reads for `seconds`, and counts what it got of each round of a `burst` |
+ *
+ * `busy=1` keeps every core of a phone at work, and `stopAt=greeting` stops the process itself as its first link has connected and not yet
+ * been greeted on. Only the script brings it back.
  *
  * The sender prints every broadcast that took longer than [SLOW]. A reader prints every silence longer than
  * that, and any frame out of order. Both print each change of `peers`. Every line starts with the time of day in
@@ -31,22 +46,30 @@ import kotlin.time.TimeSource
  * same output, and to a file in the app's Documents.
  */
 public class StalledPeerProbe {
-    public fun start(role: String, frameBytes: Int, gapMs: Int, seconds: Int, onLine: (String) -> Unit) {
-        val capture = SuiteLogCapture.open("stall-$role")
+    /** [arguments] are the role, and any number of `name=value`. */
+    public fun start(arguments: List<String>, onLine: (String) -> Unit) {
+        val run = Run(arguments)
+        val capture = SuiteLogCapture.open("stall-${run.role}")
+        // What a dial does is told at DEBUG, and the checks count dials.
+        KotlinLoggingConfiguration.direct.logLevel = Level.DEBUG
         val uninstallTee = capture.installFabricTee()
         val say: (String) -> Unit = { text ->
-            val line = "${nowMs()} [$role] $text"
+            val line = "${nowMs()} [${run.role}] $text"
             capture.line(line)
             onLine(line)
         }
+        if (run.stopAt == GREETING) capture.stopAtTheFirstGreeting(say)
         CoroutineScope(Dispatchers.Default).launch {
+            val work = if (run.busy) List(BUSY) { launch { spin() } } else emptyList()
             try {
-                run(role, frameBytes, gapMs, seconds, say)
+                say("pid=${getpid()} ${arguments.joinToString(" ")}")
+                run(run, say)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 say("FAILED ${e::class.simpleName}: ${e.message}")
             } finally {
+                work.forEach { it.cancel() }
                 uninstallTee()
                 capture.close()
             }
@@ -54,77 +77,157 @@ public class StalledPeerProbe {
         }
     }
 
-    private suspend fun run(role: String, frameBytes: Int, gapMs: Int, seconds: Int, say: (String) -> Unit) {
-        val seam = appleNwLoom(SERVICE, ROOM_KEY, weaveTimeout = 90.seconds).host(Pattern("stall", roomKey = ROOM_KEY))
+    private class Run(arguments: List<String>) {
+        private val given = arguments.filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
+        val role: String = arguments.first { '=' !in it }
+        val room: Int = number("room", 3)
+        val frameBytes: Int = number("frame", if (role == SEND) 65_536 else if (role == BURST) 1_024 else 0)
+        val gapMs: Int = number("gap", 100)
+        val seconds: Int = number("seconds", 120)
+        val rounds: Int = number("rounds", 20)
+        val frames: Int = number("frames", 200)
+        val busy: Boolean = number("busy", 0) == 1
+        val flush: Boolean = number("flush", 1) == 1
+        val stopAt: String? = given["stopAt"]
+
+        private fun number(name: String, standard: Int): Int = given[name]?.toInt() ?: standard
+    }
+
+    private suspend fun run(run: Run, say: (String) -> Unit) {
+        val loom = appleNwLoom(SERVICE, ROOM_KEY, weaveTimeout = 90.seconds)
+        if (run.role == BURST) return repeat(run.rounds) { round -> burst(loom, round, run, say) }
+        val seam = weave(loom)
         try {
-            say("self=${seam.selfId.value} frame=$frameBytes gap=${gapMs}ms for=${seconds}s")
+            say("self=${seam.selfId.value} frame=${run.frameBytes} gap=${run.gapMs}ms for=${run.seconds}s")
+            val got = mutableMapOf<Int, Int>()
+            val heard = Heard()
             coroutineScope {
                 val watchers = listOf(
                     launch { seam.peers.collect { peers -> say("peers=${peers.size} ${peers.map { it.value.take(8) }}") } },
                     launch { seam.state.collect { say("state=$it") } },
-                    launch { listen(seam, say) },
+                    launch { if (run.role == GATHER) gather(seam, got) else listen(seam, heard, say) },
                 )
                 when {
-                    role == SEND -> send(seam, frameBytes, gapMs, seconds, say)
-                    // A reader that talks, as one does under a session's heartbeat. `gap` is then its beat.
-                    role == READ && frameBytes > 0 -> beat(seam, frameBytes, gapMs, seconds)
-                    else -> delay(seconds.seconds)
+                    run.role == SEND -> send(seam, run, say)
+                    // A reader that talks. `gap` is then its beat.
+                    run.role == READ && run.frameBytes > 0 -> beat(seam, run.frameBytes, run.gapMs, run.seconds)
+                    else -> delay(run.seconds.seconds)
                 }
                 watchers.forEach { it.cancel() }
             }
+            if (heard.frames > 0) say("HEARD ${heard.frames} frames of ${heard.bytes} bytes in ${(heard.last - heard.first).inWholeMilliseconds}ms")
+            if (run.role == GATHER) say("GOT ${got.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}:${it.value}" }}")
         } finally {
             seam.close()
             say("closed")
         }
     }
 
-    private suspend fun send(seam: Seam, frameBytes: Int, gapMs: Int, seconds: Int, say: (String) -> Unit) {
-        withTimeout(90.seconds) { seam.peers.first { it.size == ROOM_SIZE } }
+    private suspend fun weave(loom: NwLoom): Seam = loom.host(Pattern("stall", roomKey = ROOM_KEY))
+
+    private suspend fun send(seam: Seam, run: Run, say: (String) -> Unit) {
+        withTimeout(90.seconds) { seam.peers.first { it.size == run.room } }
         say("READY")
         val began = TimeSource.Monotonic.markNow()
         var number = 0
         var longest = 0L
-        while (began.elapsedNow() < seconds.seconds) {
-            val frame = ByteArray(frameBytes)
-            number.toString().padEnd(HEADER, ' ').encodeToByteArray().copyInto(frame)
+        while (began.elapsedNow() < run.seconds.seconds) {
             val from = TimeSource.Monotonic.markNow()
-            seam.broadcast(frame)
+            seam.broadcast(frame("$number", run.frameBytes))
             val took = from.elapsedNow().inWholeMilliseconds
             longest = maxOf(longest, took)
             if (took > SLOW) say("SLOW broadcast $number took ${took}ms")
             if (number % PROGRESS == 0) say("sent $number longest=${longest}ms peers=${seam.peers.value.size}")
             number++
-            delay(gapMs.milliseconds)
+            if (run.gapMs > 0) delay(run.gapMs.milliseconds)
         }
         say("SENT $number longest=${longest}ms")
+        seam.flush(DRAIN)
+    }
+
+    /** `flush` answers `Drained` once the other phone has said that it has all of it. */
+    private suspend fun burst(loom: NwLoom, round: Int, run: Run, say: (String) -> Unit) {
+        val seam = weave(loom)
+        try {
+            withTimeout(90.seconds) { seam.peers.first { it.size == run.room } }
+            repeat(run.frames) { seam.broadcast(frame("$round/$it", run.frameBytes)) }
+            if (run.flush) say("FLUSH $round ${seam.flush(DRAIN)}")
+        } finally {
+            seam.close()
+        }
+        say("ROUND $round sent=${run.frames}")
+    }
+
+    private suspend fun gather(seam: Seam, got: MutableMap<Int, Int>) {
+        seam.incoming.collect { swatch ->
+            val round = swatch.toByteArray().decodeToString(0, HEADER).substringBefore('/').trim().toIntOrNull() ?: return@collect
+            got[round] = (got[round] ?: 0) + 1
+        }
     }
 
     private suspend fun beat(seam: Seam, frameBytes: Int, gapMs: Int, seconds: Int) {
         val began = TimeSource.Monotonic.markNow()
         while (began.elapsedNow() < seconds.seconds) {
-            seam.broadcast(BEAT.padEnd(maxOf(frameBytes, HEADER), ' ').encodeToByteArray())
+            seam.broadcast(frame(BEAT, frameBytes))
             delay(gapMs.milliseconds)
         }
     }
 
-    private suspend fun listen(seam: Seam, say: (String) -> Unit) {
-        var last: Int? = null
-        var heard = 0
+    private class Heard {
+        var frames = 0
+        var bytes = 0L
+        var number = -1
         var longest = 0L
-        var at = TimeSource.Monotonic.markNow()
+        var first = TimeSource.Monotonic.markNow()
+        var last = first
+    }
+
+    private suspend fun listen(seam: Seam, heard: Heard, say: (String) -> Unit) {
         seam.incoming.collect { swatch ->
-            val number = swatch.toByteArray().decodeToString(0, HEADER).trim().toIntOrNull() ?: return@collect
-            val silence = at.elapsedNow().inWholeMilliseconds
-            at = TimeSource.Monotonic.markNow()
-            val before = last
-            if (before != null) {
-                longest = maxOf(longest, silence)
+            val frame = swatch.toByteArray()
+            val number = frame.decodeToString(0, HEADER).trim().toIntOrNull() ?: return@collect
+            val now = TimeSource.Monotonic.markNow()
+            if (heard.frames == 0) {
+                heard.first = now
+            } else {
+                val silence = (now - heard.last).inWholeMilliseconds
+                heard.longest = maxOf(heard.longest, silence)
                 if (silence > SLOW) say("SILENCE ${silence}ms before frame $number")
-                if (number != before + 1) say("JUMP from $before to $number")
+                if (number != heard.number + 1) say("JUMP from ${heard.number} to $number")
             }
-            last = number
-            heard++
-            if (heard % PROGRESS == 0) say("heard $heard last=$number longestSilence=${longest}ms")
+            heard.last = now
+            heard.number = number
+            heard.frames++
+            heard.bytes += frame.size
+            if (heard.frames % PROGRESS == 0) say("heard ${heard.frames} last=$number longestSilence=${heard.longest}ms")
+        }
+    }
+
+    private fun frame(header: String, bytes: Int): ByteArray =
+        ByteArray(maxOf(bytes, HEADER)).also { header.padEnd(HEADER, ' ').encodeToByteArray().copyInto(it) }
+
+    /**
+     * The line comes from Network.framework's own thread, before the seam has heard of the connection. So the far end is connected, and waits
+     * for a greeting that does not come.
+     */
+    private fun SuiteLogCapture.stopAtTheFirstGreeting(say: (String) -> Unit) {
+        val hasStopped = atomic(false)
+        observe { _, message ->
+            if (message.startsWith("nw.api.state id=") && " READY endpoint=" in message && hasStopped.compareAndSet(expect = false, update = true)) {
+                say("STOPPING")
+                raise(SIGSTOP)
+                say("RESUMED")
+            }
+        }
+    }
+
+    /** Work in short pieces, as an app has. */
+    private suspend fun spin() {
+        var sum = 0L
+        while (true) {
+            val from = TimeSource.Monotonic.markNow()
+            while (from.elapsedNow() < 20.milliseconds) sum += sum xor 0x5DEECE66DL
+            yield()
         }
     }
 
@@ -133,12 +236,18 @@ public class StalledPeerProbe {
     private companion object {
         const val SEND = "send"
         const val READ = "read"
+        const val BURST = "burst"
+        const val GATHER = "gather"
+        const val GREETING = "greeting"
         const val BEAT = "beat"
         const val SERVICE = "_ksuite8._tcp"
         const val ROOM_KEY = "kuilt-stalled-reader"
-        const val ROOM_SIZE = 3
         const val HEADER = 12
         const val SLOW = 500L
         const val PROGRESS = 50
+
+        /** More than an iPhone has cores. */
+        const val BUSY = 16
+        val DRAIN = 20.seconds
     }
 }
