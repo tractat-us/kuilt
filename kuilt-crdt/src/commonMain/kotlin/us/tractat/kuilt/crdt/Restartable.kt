@@ -15,13 +15,22 @@ package us.tractat.kuilt.crdt
  * time, for example with a key that is never used twice.
  *
  * **What is safe, and on what terms:**
- *  - [LWWRegister] and [LWWMap], if their timestamps go on across the restart. An
- *    [LWWTimestampSource] kept beside the map does that. The value's own last timestamp plus one
- *    does not, because the restart takes that away too.
- *  - [GSet]. No write is lost, but members that went with the key can come back, when somebody
- *    writes to the set while it is being removed.
+ *  - [LWWRegister] and [LWWMap], if each write is stamped above every write its author has seen,
+ *    those under removed keys too. That takes three things: one [LWWTimestampSource] for all of the
+ *    [ORMap], [LWWTimestampSource.advancePast] with each value you merge, and a
+ *    [LWWTimestampSource.next] stored with the map, to pass back when the app starts again. The
+ *    stored map alone is not enough, nor is the value's own last timestamp plus one: a removed key
+ *    took its timestamps along.
+ *  - [GSet], on no terms.
  *
- * It promises nothing about a removal, only about the writes. The compiler can't check the
+ * **What went with the key can come back**, when somebody writes to the value while it is being
+ * removed: the members of a [GSet], and the fields of an [LWWMap]. That goes for a field that was
+ * removed inside the [LWWMap] too, since the mark that says so also went with the key.
+ *
+ * **[JsonNode] carries the marker and is not safe.** Today's [JsonCrdt] needs it to compile, and
+ * the exception goes when that type is replaced.
+ *
+ * The marker promises nothing about a removal, only about the writes of a value. The compiler can't check the
  * promise, so implement this on a type of your own only if a write never depends on what the value
  * held before. `RestartableTest` in this module plays the histories that show it.
  *

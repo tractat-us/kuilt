@@ -70,8 +70,10 @@ public class ORMapEntry<S : Restartable<S>>(
  * surviving write to it, pieced together.
  *
  * **A value has to be [Restartable]**: an [LWWRegister], an [LWWMap] or a [GSet]. A removed key
- * that is written again starts from an empty value, and an old copy may still arrive. A counter or
- * an [ORSet] would then take the new write for one it already has, and lose it (#3126).
+ * that is written again starts from an empty value, and a device that has not heard of the removal
+ * may still write the old one back. A counter or an [ORSet] would then take the new write for one
+ * it already has, and lose it (#3126). Registers and [LWWMap]s have terms for their timestamps,
+ * which [Restartable] gives.
  *
  * Built over `Causal<DotMap<K, ORMapEntry<S>>>`: an entry maps each of the key's presence tags to
  * the value written under it, and the key's value is the join of the tags that are still live. A

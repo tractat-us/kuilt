@@ -114,9 +114,14 @@ under one key: a put also carries that replica's own earlier writes to the key, 
 grows alone costs O(n²) over n puts. Keep a log in its own `ORSet`, or `Rga` when order matters, and let the map
 hold what identifies it.
 
-A value has to be `Restartable`: `LWWRegister`, `LWWMap` (timestamps from one `LWWTimestampSource` that outlives the
-key) or `GSet`. The compiler refuses a counter or an `ORSet`, because one that starts again after a `remove` can lose
-its new writes to an old copy. Keep those outside the map, or under a key that is never used twice.
+A value has to be `Restartable`: `LWWRegister`, `LWWMap` or `GSet`. The compiler refuses a counter or an `ORSet`,
+because one that starts again after a `remove` can lose its new writes to an old copy that somebody writes back. Keep
+those outside the map, or under a key that is never used twice. It does accept `JsonNode`, which is not safe.
+
+A register or an `LWWMap` in there keeps its writes only if you use one `LWWTimestampSource` for the whole `ORMap`, call
+`advancePast` with each value you merge, and store a `next()` with the map to pass to `advancePast` after a restart. The
+restored map can't give it: a removed key took its timestamps along. What went with the key, members of a `GSet` or
+fields of an `LWWMap`, can come back when somebody writes to the old value at the same time.
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleORMap -->
 ```kotlin

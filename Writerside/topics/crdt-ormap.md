@@ -54,17 +54,31 @@ check(alpha["team"] == GSet.of("alice", "bob", "carol", "dan", "erin"))
 
 ## What a value may be
 
-Ann leaves a game and joins again, so her score starts at zero. An old phone still has her score of 3.
-When it connects, a counter can't tell her new first point from the old one, and her point is lost.
+Ann leaves a game and joins again, so her score starts at zero, and she makes a point. Bob's phone has not
+heard that she left. It still has her score of 3, and writes that back. A counter can't tell her new first
+point from the old one, so her point is lost.
 
 So an `ORMap` takes only values that can safely start again, and the compiler refuses the rest. In
 code, a value has to be `Restartable`. Three types are:
 
-- **[LWWRegister](crdt-lwwregister.md) and [LWWMap](crdt-lwwmap.md)**, the newest write wins. Take
-  timestamps from one `LWWTimestampSource` that you keep beside the map. The register's own last
-  timestamp plus one is not enough, because it goes away with the key.
-- **[GSet](crdt-gset.md)**, a set that only grows. It loses nothing. But members that you removed with
-  the key can come back, when somebody adds one at the same moment.
+- **[LWWRegister](crdt-lwwregister.md) and [LWWMap](crdt-lwwmap.md)**, the newest write wins. They need
+  timestamps that go on when a key is removed, as below.
+- **[GSet](crdt-gset.md)**, a set that only grows. It never loses a write.
+
+**Timestamps have to beat every value you have seen, removed ones too.** Bob's clock runs fast. Ann sees
+his write, removes the key and writes again. If her timestamp is below his, his old write wins when it
+comes back. To rule that out:
+
+1. Use one `LWWTimestampSource` for the whole map.
+2. After each merge, pass the timestamps of the values you got to `advancePast`.
+3. Each time you save the map, save a `next()` from the source too. After a restart, pass that number to
+   `advancePast`. The saved map is not enough, because a removed key took its timestamps along.
+
+**What you removed with a key can come back**, when somebody writes to the old value at the same moment.
+That can be the members of a `GSet`, or the fields of an `LWWMap`, even one that was removed inside it.
+
+**One type compiles and is not safe: `JsonNode`**, the inside of a [JsonCrdt](crdt-jsoncrdt.md). Don't put one
+in an `ORMap` yourself.
 
 Keep a counter or an [ORSet](crdt-orset.md) outside the map, or under a key that is never used twice.
 

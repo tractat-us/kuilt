@@ -65,18 +65,22 @@ which then has one history. Nothing else can hold a document inside it.
 - **A counter can lose a count.** A `GCounter` holds a number for each device. Ann counted 3, removes the key, and counts 1. If Bob meanwhile puts back the whole counter
   that he read, Ann's old 3 hides her new 1, and the total is 4. If he puts only what he counted himself, as the roster example did, the total is 2, which is right.
   `ORMap` cannot tell the two apart, so it refuses counters.
-- **`LWWRegister` and `LWWMap` are safe,** as their clock goes on.
-- **`GSet` loses nothing, but removed members come back** when somebody adds one to the set at the same time. It stays allowed, and the guide says this.
+- **`LWWRegister` and `LWWMap` are safe if their clock goes on,** on the terms below.
+- **`GSet` loses no write.** It stays allowed.
+- **What went with the key can come back,** when somebody writes to the old value at the same time: members of a `GSet`, and fields of an `LWWMap`, even one that was
+  removed inside it. The guide says this.
 
 `:kuilt-warp` puts only registers and `GSet`s in one. The marker interface `Restartable` sits on the safe types, and `ORMap` asks for it, so the compiler refuses
 the rest. `RestartableTest` shows both sides: the three types keep every write, and a `GCounter`, an `ORSet`, an `MVRegister` and a `TwoPhaseSet` lose some.
 A nested map or set goes in a `CausalMap`.
 
 **A clock has to go on for real.** A register that is stamped with its own last timestamp plus one starts again with the value, and loses writes like a counter. An
-`LWWTimestampSource` kept beside the map does not.
+`LWWTimestampSource` does not, on three terms: there is one for the whole map, it is told of every value that is merged (`advancePast`), and the app stores a timestamp
+from it with the map. The stored map cannot give that back, since a removed key took its timestamps along. `RestartableTest` leaves out the second and the third, and loses a
+write each time.
 
 **`JsonNode` carries the marker too, and is not safe.** Today's document keeps its fields in an `ORMap`, so the compiler asks for it. The exception goes when `JsonCrdt` becomes the new document.
-A map of documents no longer compiles.
+Until then an `ORMap` of `JsonNode`s compiles and can lose writes. One of `JsonCrdt`s no longer compiles.
 
 ## Where an element stands
 
