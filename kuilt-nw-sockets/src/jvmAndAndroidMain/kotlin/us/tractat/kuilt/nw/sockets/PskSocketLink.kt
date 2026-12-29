@@ -117,11 +117,15 @@ internal class PskSocketLink(
      */
     suspend fun close() {
         if (!closing.compareAndSet(false, true)) return
-        val isSaid = withContext(NonCancellable) { sayGoodbye() }
-        over.complete()
-        if (!isSaid) return socket.close()
-        // Not in the coroutine: in a scope that has been cancelled, that never runs.
-        scope.launch { discardUntilPeerCloses() }.invokeOnCompletion { socket.close() }
+        var isSaid = false
+        try {
+            isSaid = withContext(NonCancellable) { sayGoodbye() }
+        } finally {
+            over.complete()
+            if (!isSaid) socket.close()
+        }
+        // The socket is not closed in the coroutine, which never runs in a scope that has been cancelled.
+        if (isSaid) scope.launch { discardUntilPeerCloses() }.invokeOnCompletion { socket.close() }
     }
 
     private suspend fun sayGoodbye(): Boolean = try {
