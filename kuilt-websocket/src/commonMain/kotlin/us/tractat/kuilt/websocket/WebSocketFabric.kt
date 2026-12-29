@@ -88,7 +88,7 @@ public fun webSocketLoomJoin(
  * @param httpClient The Ktor client every dial goes through; not closed by the loom.
  * @param selfId This spoke's fabric identity, presented as `?peer=<id>` on every dial. Defaults
  *   to a fresh random [PeerId] per loom.
- * @param policy Bounds the spoke seam's inbound spool; see [webSocketLoomJoin].
+ * @param policy How much may wait for the app on the spoke seam, in frames and in bytes; see [webSocketLoomJoin].
  * @param dispatcher The canonical `dispatcher` slot — schedules the seam's read/write coroutines.
  * @param random Source of the per-connection mesh nonce that breaks a displacement tie. Fabric-
  *   specific and **not** a general RNG slot: tests pass a seeded [Random] so the tiebreak is

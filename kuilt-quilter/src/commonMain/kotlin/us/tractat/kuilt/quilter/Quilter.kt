@@ -31,6 +31,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.checkNoRealTimeUnderTestDispatcher
 import us.tractat.kuilt.core.checkNotUnderTestDispatcher
 import us.tractat.kuilt.core.describeForLog
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.crdt.Patch
@@ -1224,8 +1225,8 @@ public class Quilter<S : Quilted<S>>(
      * separate from the delta/ack path. Skipped while the vector is empty (nothing yet
      * delivered, so no peer's matrix row gains information).
      *
-     * The newest row says all that the ones before it said. So the next one waits until [Seam.flush] says that this one has gone
-     * to everybody, and only the newest is owed meanwhile ([sendNewest]). [Seam.broadcast] alone does not wait: over a
+     * The newest row says all that the ones before it said. So the next one waits until this one has left
+     * for everybody ([flushFromThisDevice]), and only the newest is owed meanwhile ([sendNewest]). [Seam.broadcast] alone does not wait: over a
      * seam with a queue it returns once the row is queued, and a peer that is behind would get every row (#4572).
      *
      * **A peer that never reads costs the others time.** The wait ends after [QuilterConfig.antiEntropyInterval], so they get one row for
@@ -1239,7 +1240,7 @@ public class Quilter<S : Quilted<S>>(
         if (vector.entries.isEmpty()) return
         sendNewest(NewestKey.Delivered, QuiltMessage.Delivered(sender = replica, vector = vector)) {
             seam.broadcast(it)
-            seam.flush(config.antiEntropyInterval)
+            seam.flushFromThisDevice(config.antiEntropyInterval)
         }
     }
 

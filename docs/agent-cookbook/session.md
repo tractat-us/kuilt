@@ -543,12 +543,12 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
 **Intent:** send one more frame and then leave — the host's game-over, a departing player's goodbye — and you are reaching for a `delay` between the two, or wondering why the far side sometimes misses that frame.
 **Primitive:** `Room.flush(timeout)` (`us.tractat.kuilt.session`), or `Seam.flush(timeout)` one layer down, answering a `FlushOutcome` (`us.tractat.kuilt.core`). A send that returned has only been accepted. The frame can still be queued on this device, and `leave` and `close` wait for nothing, so they can close the link under it. Measured on real transports, a frame sent just before a close survived 10 of 60 times on WebSocket. A `delay` only guesses. `flush` waits until a `leave` or `close` cannot throw away what was accepted before it, up to your timeout.
 
-**Keep your `delay` or an acknowledgement until your fabric answers.** Many rooms today answer `Unsupported`, and deleting a working `delay` on one of them just loses the frame sooner. What confirms a drain today, a list that only grows:
+**Keep your `delay` or an acknowledgement until your fabric answers.** Some rooms today answer `Unsupported`, and deleting a working `delay` on one of them just loses the frame sooner. What confirms a drain today, a list that only grows:
 
-- `LinkSeam` (`greeted()`, `identified()`) over a WebSocket, except an OkHttp client, whose session drops a frame past its own queue without saying so. `pinnedTlsHttpClient` builds an OkHttp client.
-- `LinkSeam` over `framed()`, which is what `TcpLoom` weaves.
-- A mesh (`peerMesh`, `hubMesh`) whose links are all of those two kinds. It waits for the queue of every peer.
+- `LinkSeam` (`greeted()`, `identified()`) and a mesh (`peerMesh`, `hubMesh`), over a WebSocket, TCP or WebRTC. A mesh waits for every peer.
 - `InMemoryLoom`.
+
+An OkHttp client and a browser's data channel cannot tell what they still hold. There the far end's kuilt reports what it has read, and `flush` waits for that: a round trip and up to 0.1 s more. So a member whose app has stopped reading can hold it up. Without such reports, from a far end that does not pace the link, it is `Unsupported`.
 
 Everything else answers `Unsupported`, including a room on `RoomHubSeam` or `NwSeam`. Most do so straight away. `NwSeam` first waits until the transport has taken what the seam had queued, so call it before you leave anyway: a close throws that queue away.
 
@@ -562,7 +562,7 @@ public suspend fun flushThenLeaveSample(
 ): Boolean {
     room.sendTo(member, lastFrame)
     val outcome = room.flush(2.seconds)
-    // Most rooms answer Unsupported today, at once. Keep your delay or an ack until your fabric answers.
+    // Some rooms answer Unsupported today, at once. Keep your delay or an ack until your fabric answers.
     if (outcome == FlushOutcome.Unsupported) delay(delayYouHadBefore)
     room.leave()
     return when (outcome) {

@@ -415,14 +415,23 @@ public interface RaftNode {
      * does it, with [changeMembershipWithRetry] to wait until the node has caught up. With a long log that takes a while.
      *
      * A node that is away then costs nobody anything. As a voter it would count against the majority at once, and one
-     * that has never heard of the leader can refuse it when it comes back, which could stop the group for good. A voter
-     * that stays one is not asked, so a change that removes a dead voter goes through.
+     * that has never heard of the leader can refuse it when it comes back, which could stop the group for good.
+     *
+     * A learner that loses its storage and comes back under its old id in the same term still counts as caught up, though it
+     * has read nothing. Give such a node a new id.
+     *
+     * ## The ones that have caught up have to be a majority of the new voters
+     *
+     * This is about the voters that stay as well. The leader counts, and so does each node that has caught up with it. A dead
+     * voter can be removed, and one can stay while others are removed, as long as more than half of the new voters are there. A
+     * leader that has only just been elected has heard from nobody yet, so it refuses for a moment. [changeMembershipWithRetry]
+     * waits for that too.
      *
      * ## Failure modes
      *
      * - [NotLeaderException] — this node is not the leader, or a leadership transfer is in flight.
-     * - [VoterNotCaughtUpException] — a new voter has not caught up yet. Nothing was appended. It names
-     *   the nodes.
+     * - [VoterNotCaughtUpException] — a new voter has not caught up yet, or too few of the new voters have. Nothing was
+     *   appended. It names the nodes that are behind.
      * - [MembershipChangeInProgressException] — a config entry is already uncommitted;
      *   only one change may be in flight at a time. Its
      *   [reason][MembershipChangeInProgressException.reason] names which guard refused, as a

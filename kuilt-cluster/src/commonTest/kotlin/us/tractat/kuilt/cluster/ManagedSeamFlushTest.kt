@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, us.tractat.kuilt.core.CoreInternalApi::class)
 
 package us.tractat.kuilt.cluster
 
@@ -12,6 +12,8 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.asksOnlyThisDevice
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,12 +38,32 @@ class ManagedSeamFlushTest {
     }
 
     @Test
+    fun aFlushThatAsksOnlyThisDeviceArrivesAsOne() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val managed = ManagedSeam(scope = backgroundScope, selfId = PeerId("client"))
+        val link = Hears(InMemoryLoom().host(Pattern("cluster")))
+        managed.swap(link)
+        managed.flushFromThisDevice(Duration.INFINITE)
+        managed.flush(Duration.INFINITE)
+        managed.close()
+        assertEquals(listOf(true, false), link.onlyThisDevice)
+    }
+
+    @Test
     fun whetherItRelaysIsAnsweredByTheSeamInUse() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val managed = ManagedSeam(scope = backgroundScope, selfId = PeerId("client"))
         assertEquals(Reach.DIRECT, managed.capability.value.reach, "there is no link yet")
         managed.swap(Relay(InMemoryLoom().host(Pattern("cluster"))))
         assertEquals(Reach.FLOODED, managed.capability.value.reach)
         managed.close()
+    }
+
+    private class Hears(inner: Seam) : Seam by inner {
+        val onlyThisDevice = mutableListOf<Boolean>()
+
+        override suspend fun flush(timeout: Duration): FlushOutcome {
+            onlyThisDevice += asksOnlyThisDevice()
+            return FlushOutcome.Drained
+        }
     }
 
     private class Relay(inner: Seam) : Seam by inner {

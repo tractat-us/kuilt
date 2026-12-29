@@ -2,7 +2,6 @@ package us.tractat.kuilt.webrtc
 
 import us.tractat.kuilt.webrtc.internal.BrowserRtcFacadeFactory
 import us.tractat.kuilt.webrtc.internal.DataChannelConnection
-import us.tractat.kuilt.webrtc.internal.FLUSH_GAP
 import us.tractat.kuilt.webrtc.internal.DEFAULT_HANDSHAKE_TIMEOUT_MS
 import us.tractat.kuilt.webrtc.internal.HandshakeRunner
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacade
@@ -118,7 +117,7 @@ public class WebRTCPeerLinkFactory
                 roles = WEBRTC_ROLES,
                 availability = FabricAvailability.Available,
                 encrypted = Claim.Yes,
-                confirmsFlush = Claim.No(FLUSH_GAP),
+                confirmsFlush = Claim.No("that takes a far end that reports what it has read"),
                 watchesPath = Claim.Yes,
                 reach = Reach.DIRECT,
                 features = LinkFeatures.of { feature ->

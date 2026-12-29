@@ -220,7 +220,7 @@ the same files on every target, so the vectors cannot drift from what a kuilt pe
 ### Telling a caller the frames have left
 
 **Intent:** your fabric queues frames, or your transport does, and a caller wants to send and then close without losing them. You are about to add a drain to `close`, or leave a seam that reports success for a queue it never looked at.
-**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which has no default either. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `greeted()` and `identified()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`.
+**Primitive:** `LinkTraits.flush` on a `Connection`, which is `Flush.Confirms` with your wait or `Flush.No` with the reason, and `Seam.flush(timeout)`, which has no default either. Then `flushWithin` for the part every implementation has to get right. `close` stays free of waits, because it is also how a caller gets out from under a stalled writer. Over a `Connection`, `greeted()` and `identified()` already do the seam's half: they order a marker through their own queue, then ask your connection, so a connection that says `Flush.No` makes the seam say `Unsupported`, unless the link is `Paced`. Then the far end's reports of what it has read answer instead.
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/AgentCookbookSamples.kt#flushWithinSample -->
 ```kotlin
@@ -231,7 +231,7 @@ public suspend fun flushWithinSample(timeout: Duration, queueDrained: Completabl
     }
 ```
 
-Report `Drained` only when a close after it goes out behind the frames, so it cannot be what throws them away on this device. If your `send` returns only once the frame is handed over, that is true at once: answer `Drained`, or `Failed` after a close. Otherwise ask the transport to wait. If the transport can drop a queued frame without saying so, as an OkHttp WebSocket session does, say `Flush.No`. A decorator with no queue of its own delegates, and class delegation already does; one with a queue drains it first. To hold your fabric to it, take a `FlushFixture` arm in its `SeamConformanceSuite` harness. Only `FlushFixture.Holdable` can prove a flush waits, so prefer it where a test can reach the point a send blocks.
+Report `Drained` only when a close after it goes out behind the frames, so it cannot be what throws them away on this device. If your `send` returns only once the frame is handed over, that is true at once: answer `Drained`, or `Failed` after a close. Otherwise ask the transport to wait. If the transport can drop a queued frame without saying so, as an OkHttp WebSocket session does, say `Flush.No`, also when the link is paced: the reason then tells why the reports are asked. A decorator with no queue of its own delegates, and class delegation already does; one with a queue drains it first. To hold your fabric to it, take a `FlushFixture` arm in its `SeamConformanceSuite` harness. Only `FlushFixture.Holdable` can prove a flush waits, so prefer it where a test can reach the point a send blocks.
 
 ## A Mac and an iPhone in one room
 

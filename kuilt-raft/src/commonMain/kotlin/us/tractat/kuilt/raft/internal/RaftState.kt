@@ -71,6 +71,13 @@ internal class RaftState(bootstrapConfig: ClusterConfig, private val patience: I
      */
     var snapshotConfig: ConfigPayload? = null
 
+    /**
+     * The index of the entry from which on the voters of [snapshotConfig] have been the voters. This node may have compacted that
+     * entry away long ago, and the index stays, however often it cuts another snapshot. A node that started from its
+     * snapshot, or was sent one, no longer knows the entry, and takes the snapshot's own index.
+     */
+    var snapshotVotersSince: Long = 0L
+
     // ── Effective membership ──────────────────────────────────────────────────
 
     /**

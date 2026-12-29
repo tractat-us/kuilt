@@ -27,6 +27,7 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
+import us.tractat.kuilt.raft.VoterNotCaughtUpException
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.game.VoterLivenessMonitor")
@@ -91,7 +92,8 @@ internal sealed interface EvictionRequest {
  * left. The change then fails along with the node's leadership. That ends the one eviction, not the
  * host's scope. Its outcome is unknown, so the voter is watched again (#3027), and once the host leads
  * again the voters are taken from its node ([HostMembership.followWhileLeading]). A seat then ends
- * either held or open (#4636). Any other failure still fails the scope.
+ * either held or open (#4636). The host also gives an eviction up when too few of the voters who would stay have answered it
+ * since it was elected (#4906), and watches the voter again. Any other failure still fails the scope.
  *
  * All coroutines launch under one job, a child of the injected `scope`. Cancelling the scope or
  * calling [cancel] tears them all down (the #1001-class leak guard).
@@ -353,6 +355,8 @@ internal class VoterLivenessMonitor(
                 rewatchAfterFailedEviction(lostId, e)
             } catch (e: NotLeaderException) {
                 rewatchAfterFailedEviction(lostId, e)
+            } catch (e: VoterNotCaughtUpException) {
+                rewatchAfterFailedEviction(lostId, e)
             } catch (e: PayloadTooLarge) {
                 // The entry that removes a voter names the old config and the new one, so it can be too large
                 // although the config it leaves is smaller (#2721). The voter keeps its seat, and is lost
@@ -403,7 +407,7 @@ internal class VoterLivenessMonitor(
     }
 
     /**
-     * The change that was to evict [lostId] failed with the leadership, and may or may not have landed.
+     * The change that was to evict [lostId] failed. If the leadership went with it, it may or may not have landed.
      * [lostId] is watched again, and so is any voter whose detector is cancelled. If this host leads
      * again and the removal stood, [HostMembership.followWhileLeading] drops [lostId], and its detector
      * and its seat go with it. If the removal did not stand, losing [lostId] again retries it.

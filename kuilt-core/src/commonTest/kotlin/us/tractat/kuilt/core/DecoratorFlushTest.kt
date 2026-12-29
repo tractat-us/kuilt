@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, CoreInternalApi::class)
 
 package us.tractat.kuilt.core
 
@@ -9,7 +9,13 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.composite.CompositeLoom
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.Paced
+import us.tractat.kuilt.core.fabric.identified
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.fabric.connectionPair
+import us.tractat.kuilt.test.fabric.testLinkTraits
 import us.tractat.kuilt.test.testCapability
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -118,6 +124,36 @@ class DecoratorFlushTest {
         runCurrent()
         channel.close()
         assertIs<FlushOutcome.Failed>(pending.await())
+    }
+
+    /** Without it a heartbeat, say, would wait for a far app to read ([flushFromThisDevice]). `:kuilt-gossip` and others have their own. */
+    @Test
+    fun aFlushThatAsksOnlyThisDeviceArrivesAsOne() = scenario {
+        val heard = mutableListOf<Boolean>()
+        val hears: suspend () -> FlushOutcome = {
+            heard += asksOnlyThisDevice()
+            FlushOutcome.Drained
+        }
+        val link = object : Connection by connectionPair().first {
+            override val traits = testLinkTraits(flush = Flush.Confirms { hears() }, native = setOf(Paced))
+        }
+        val self = PeerId("self")
+        val passOn = mapOf<String, Pair<Int, Seam>>(
+            "a composite" to (2 to composite(hears, hears)),
+            "a tiered seam" to (2 to tieredSeam(ply(hears), ply(hears), backgroundScope)),
+            "a mux channel" to (1 to MuxSeam(ply(hears), backgroundScope).channel(1)),
+            "a mux client" to (1 to MuxClientLoom(Flushing(hears), Rendezvous.New(Pattern("base")), backgroundScope) { "table" }.join(InMemoryTag("table"))),
+            "a link of two" to (1 to identified(link, self, PeerId("far"), UnconfinedTestDispatcher(testScheduler))),
+        )
+        val said = passOn.mapValues { (_, seam) ->
+            heard.clear()
+            val asks = { heard.toList().also { heard.clear() } }
+            seam.second.flushFromThisDevice(Duration.INFINITE)
+            val fromHere = asks()
+            seam.second.flush(Duration.INFINITE)
+            fromHere to asks()
+        }
+        assertEquals(passOn.mapValues { (_, seam) -> List(seam.first) { true } to List(seam.first) { false } }, said)
     }
 
     /** The tear and the answer come at once, and either may be seen first. */

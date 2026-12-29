@@ -97,8 +97,8 @@ Nothing is lost.
 **Its limit: `NoStrangers` fails** (`replaces`). A leader puts a new voter in the place of one of three, while another of the three is away. Then it goes. The new voter is elected, by the one that was away. That one knows
 the leader that has gone, and the voter that was replaced, and neither can tell it who leads now. So the new leader has no majority until the old one comes back. Without the vouching it is the same.
 
-**It takes no crash.** With two changes of voters, which is one more than this model has, every node can be up. `a` is the only voter, and `c` is away and knows only `a`. Then `b` takes `a`'s place, and makes `c` a voter. `c` comes back and refuses `b`. `a` is up, and follows
-nobody since it was removed. A node that restarts, or meets a new term, half way through a leader's log can be in that place too, if the configuration in that half names only nodes that have left. #4906 is about both.
+**It took no crash.** With two changes of voters, which is one more than this model has, every node could be up. `a` was the only voter, and `c` was away and knew only `a`. Then `b` took `a`'s place, and made `c` a voter. `c` came back and refused `b`. `a` was up, and followed
+nobody since it was removed. Today `b` refuses to make `c` a voter, because `c` has not caught up with it (#4906). What is left is a node that restarts, or meets a new term, half way through a leader's log, if the configuration in that half names only nodes that have left.
 
 Each variant changes one rule:
 
@@ -171,6 +171,6 @@ The matrix takes about 45 minutes with four runs at once (`JOBS=4`) on a busy la
 - **The question itself.** A node that was away sees at once whom its voters follow, and looks again each time. In the code it asks them, once in an election timeout, and an answer holds for the rest of that term.
 - **What each condition of the vouching is for.** The only variant here is no vouching at all. That the word is for one term, one leader and one voter of the node's own configuration, and that two names are an alarm, rests on the tests `VouchedLeaderTest` and
   `VouchedLeaderInAGroupTest`.
-- **That a leader makes no voter of a node that has not caught up** (#4906). The leader in the model may make any learner a voter, so the model has more runs than the code. The case behind this rule needs two changes of voters, and a run here has one. A second one would
+- **That a leader makes no voter of a node that has not caught up, and wants a majority of the new voters that has** (#4906). The leader in the model may make any learner a voter, so the model has more runs than the code. The case behind this rule needs two changes of voters, and a run here has one. A second one would
   multiply the states of the largest scopes. So the rule rests on the tests in `VoterCatchesUpFirstTest`.
 - **Damaged storage and hostile nodes.** So it says nothing about a voter that lies about whom it follows.

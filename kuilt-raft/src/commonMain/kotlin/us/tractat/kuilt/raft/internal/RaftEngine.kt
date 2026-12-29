@@ -303,22 +303,26 @@ internal class RaftEngine(
 
     private val _role = MutableStateFlow<RaftRole>(RaftRole.Follower)
 
-    /** What this node does. The engine asks only this, and [_role] shows it to the app. */
-    private var office: Office = Office.Follower
-        set(value) {
-            field = value
-            _role.value = value.shown
-        }
-
-    /** It has won its term: it copies its log to the others, counts their answers, and commits. */
-    private val leads: Boolean get() = office is Office.Leader
-
-    /** It takes proposals, reads and changes of the voters, its own app's and those that others forward. */
-    private val serves: Boolean get() = (office as? Office.Leader)?.serves == true
     override val role: StateFlow<RaftRole> = _role.asStateFlow()
 
     private val _leader = MutableStateFlow<NodeId?>(null)
     override val leader: StateFlow<NodeId?> = _leader.asStateFlow()
+
+    /**
+     * What this node does, and whom it follows. The engine asks only this, and [_role] and [_leader] show it to the app.
+     *
+     * It belongs to the actor alone, as [state] does. A call that starts on the app's own coroutine has to send a command, or read
+     * [role] or [leader].
+     */
+    private var office: Office = Office.Follower(leader = null)
+        set(value) {
+            field = value
+            _role.value = value.shown
+            _leader.value = value.leader
+        }
+
+    private val leads: Boolean get() = office.leads
+    private val serves: Boolean get() = office.serves
 
     private val _commitIndex = MutableStateFlow(0L)
     override val commitIndex: StateFlow<Long> = _commitIndex.asStateFlow()
@@ -928,7 +932,7 @@ internal class RaftEngine(
             //
             // The state that reaches is one other guards' safety arguments assume cannot happen: a
             // Candidate holding a live pin for its OWN term. [startRealElection] is the only site
-            // assigning [RaftRole.Candidate] and it runs `persistTermAndVote(currentTerm + 1, …)`
+            // assigning [Office.Candidate] and it runs `persistTermAndVote(currentTerm + 1, …)`
             // first, which is exactly why a Candidate normally holds no pin for its own term. Today
             // [onTimeoutNow]'s `|| Candidate` disjunct is what contains that variant, and its comment
             // cites this restore as the one path that makes the arm live (#1999). Do not delete that
@@ -982,6 +986,7 @@ internal class RaftEngine(
                 // Seed the membershipState baseline from the snapshot so a node that crashed after compacting
                 // past a config change recovers under that change (the config entry is gone from the log).
                 state.snapshotConfig = meta.config
+                state.snapshotVotersSince = meta.lastIncludedIndex
                 _compactionFloor.value = state.snapshotIndex
                 if (state.currentCommitIndex < state.snapshotIndex) {
                     state.currentCommitIndex = state.snapshotIndex
@@ -1000,7 +1005,7 @@ internal class RaftEngine(
             // the config its durable log justifies — no special restart path needed.
             recomputeMembership()
             // Set initial role (consults membershipState.isLearner, so must run after recomputeMembership)
-            office = restingOffice
+            office = restingOffice()
             // Start actor and message subscription
             startActor()
             resetElectionTimeout()
@@ -1628,14 +1633,14 @@ internal class RaftEngine(
     // ── Role helper ───────────────────────────────────────────────────────────
 
     /**
-     * The non-leader role for this node: [RaftRole.Learner] if its configuration makes it a learner and it may not stand for
-     * election, [RaftRole.Follower] otherwise. A learner has no election timer.
+     * The office of this node while it does not lead, following [leader]: [Office.Learner] if its configuration makes it a learner
+     * and it may not stand for election, [Office.Follower] otherwise. A learner has no election timer.
      *
      * A voter that is made a learner stays a follower until it knows that to be committed (#3405), as a voter that is removed
      * does: the group may need it to finish the change. See [promotable].
      */
-    private val restingOffice: Office
-        get() = if (state.membershipState.isLearner(transport.selfId) && !promotable) Office.Learner else Office.Follower
+    private fun restingOffice(leader: NodeId? = office.leader): Office =
+        if (state.membershipState.isLearner(transport.selfId) && !promotable) Office.Learner(leader) else Office.Follower(leader)
 
     /**
      * Whether this node may start an election or keep leading (#3123): false exactly when a configuration
@@ -1898,7 +1903,7 @@ internal class RaftEngine(
         if (leads) return
         // A re-timing-out Candidate (probe didn't gather quorum) drops back to follower role
         // for the probe phase so the role accurately reflects "not yet a candidate".
-        office = restingOffice
+        office = restingOffice()
         // #1886/#1897: the PreVote below would carry `currentTerm + 1`, above the ceiling. Peers no
         // longer refuse that term — #1897 made adoption bound the JUMP, so a peer at our term admits a
         // step of one — but this node must still not reach it: `checkedRestoredTerm` refuses a durable
@@ -1984,7 +1989,6 @@ internal class RaftEngine(
         votesGranted.clear()
         votesGranted += transport.selfId
         office = Office.Candidate
-        _leader.value = null
         resetElectionTimeout()
         // Record the election start time and emit the metric.
         electionStartTime = TimeSource.Monotonic.markNow()
@@ -2168,8 +2172,7 @@ internal class RaftEngine(
         emitMetric(RaftMetric.ElectionWon(state.currentTerm, elapsed))
         logger.debug { "[raft:${transport.selfId}] won election for term ${state.currentTerm} in ${elapsed.inWholeMilliseconds}ms" }
 
-        office = Office.Leader
-        _leader.value = transport.selfId
+        office = Office.Leader(transport.selfId)
         // Winning the term IS the establishing event for it (#1906), and it cannot collide with an
         // earlier pin: becomeLeader is reachable only from Candidate, and becoming a Candidate bumps
         // the term, which invalidates whatever was pinned for the previous one.
@@ -2287,7 +2290,7 @@ internal class RaftEngine(
      * AppendEntries or InstallSnapshot ([onAppendEntries] / [onInstallSnapshot]). The common case, a
      * Follower/Candidate/Learner recognising the leader, is a cheap role assignment.
      *
-     * Defense-in-depth (#1250): if this node is somehow STILL [RaftRole.Leader] when a same-term
+     * Defense-in-depth (#1250): if this node is somehow STILL [Office.Leader] when a same-term
      * leader-contact message arrives, Election Safety was violated (two leaders in one term — an
      * F1-class bug, or storage misbehaviour). A bare `office = restingOffice` would leave the
      * deposed leader's heartbeat/quorum-check/lease jobs running, its pending proposals/config-changes/
@@ -2300,7 +2303,7 @@ internal class RaftEngine(
         if (leads) {
             stepDownToFollower(StepDownReason.AppendEntriesFromLeader)
         } else {
-            office = restingOffice
+            office = restingOffice()
         }
     }
 
@@ -2339,8 +2342,7 @@ internal class RaftEngine(
             emitMetric(RaftMetric.ElectionTimedOut(electionStartTerm))
             electionStartTime = null
         }
-        office = restingOffice
-        _leader.value = null
+        office = restingOffice(leader = null)
         emitTrace(RaftTraceEvent.BecomeFollower(nextClock(), transport.selfId, state.currentTerm, reason))
         resetElectionTimeout()
     }
@@ -3007,7 +3009,7 @@ internal class RaftEngine(
         if (forged != null) { refuseFrame(from, m, forged); return }
         preVoteTerm = null          // a live leader appeared — cancel any in-flight pre-vote probe
         // The leader is [from]: the peer that authored this frame, not a payload claim (#1912).
-        _leader.value = from
+        office = restingOffice(leader = from)
         // §3.10 (#1243): a leader-authored message from the transfer target at a higher term is the
         // conclusive transfer-success signal — the target actually won its election.
         if (transfer.onLeaderElected(from, m.term)) {
@@ -3158,6 +3160,7 @@ internal class RaftEngine(
         // snapshot is the only place the installer can learn them. A non-null joint payload resumes the
         // joint phase. Falls through to log-based or bootstrapConfig when the snapshot carries no config.
         state.snapshotConfig = m.config
+        state.snapshotVotersSince = m.lastIncludedIndex
         recomputeMembership()
         reevaluateSelfRole()
         _committed.emit(Committed.Install(Snapshot(m.lastIncludedIndex, bytes)))
@@ -3340,7 +3343,7 @@ internal class RaftEngine(
         if (forged != null) { refuseFrame(from, m, forged); return }
         preVoteTerm = null          // a live leader appeared — cancel any in-flight pre-vote probe
         // The leader is [from]: the peer that authored this frame, not a payload claim (#1912).
-        _leader.value = from
+        office = restingOffice(leader = from)
         // §3.10 (#1243): a leader-authored message from the transfer target at a higher term is the
         // conclusive transfer-success signal — the target actually won its election.
         if (transfer.onLeaderElected(from, m.term)) {
@@ -3651,7 +3654,8 @@ internal class RaftEngine(
                     emitProposeCommittedAndApplied(entry)
                     _committed.emit(Committed.Entry(entry))
                     // Best-effort leader cache: record on the leader only (a follower would accumulate
-                    // entries it never serves; the cache is leader-scoped and cleared on step-down).
+                    // entries it never serves; the cache is leader-scoped and cleared on step-down). A leader that
+                    // serves has served for its whole term, so it has remembered all of them, see [Office].
                     if (serves) dedupCache.record(entry.dedupKey, entry)
                 }
             }
@@ -3767,6 +3771,7 @@ internal class RaftEngine(
         // log tail (that would stamp the snapshot with a future config and corrupt an installer's view).
         val configAsOfCut = state.log.lastOrNull { it.config != null && it.index <= s.throughIndex }?.config
             ?: state.snapshotConfig
+        val votersSince = configAsOfCut?.let { firstIndexThatNames(it.new.voters, upTo = s.throughIndex) } ?: 0L
         storage.saveSnapshot(SnapshotMeta(s.throughIndex, term, configAsOfCut), s.state)   // durable FIRST
         storage.discardLogPrefix(s.throughIndex)                             // then drop prefix
         state.log.removeAll { it.index <= s.throughIndex }
@@ -3775,6 +3780,7 @@ internal class RaftEngine(
         // Retain the compacted config as the snapshot baseline so a subsequent recompute (or restart)
         // still resolves membershipState correctly once the config entry is gone from the live log.
         state.snapshotConfig = configAsOfCut
+        state.snapshotVotersSince = votersSince
         _compactionFloor.value = state.snapshotIndex
         emitTrace(RaftTraceEvent.Compacted(nextClock(), transport.selfId, state.snapshotIndex, state.snapshotTerm))
     }
@@ -3831,7 +3837,7 @@ internal class RaftEngine(
             // EngineCommand.ReapCancelledForwards, which proposeWithRequestId enqueues on cancel.
             // Do NOT use invokeOnCompletion to mutate the forwarder maps — that runs on the
             // caller's thread and races the actor loop, which is the sole owner of the maps.
-            when (val d = forwarder.forward(response, command, dedupKey, _leader.value, transport.selfId)) {
+            when (val d = forwarder.forward(response, command, dedupKey, office.leader, transport.selfId)) {
                 is ProposalForwarder.ForwardDecision.SendToLeader ->
                     send(d.leaderId, RaftMessage.Forward(d.id, d.command, d.dedupKey))
                 ProposalForwarder.ForwardDecision.Queued -> Unit
@@ -4190,15 +4196,15 @@ internal class RaftEngine(
     /**
      * Re-evaluate this node's resting role, once the log and the commit index have both moved.
      *
-     * A previously-learner node whose new config makes it a voter should leave [RaftRole.Learner]
+     * A previously-learner node whose new config makes it a voter should leave [Office.Learner]
      * and become election-eligible. A voter node whose new config makes it a learner should enter
-     * [RaftRole.Learner] once it knows that config to be committed, see [restingOffice]. Only adjusts the follower/learner
-     * resting role — does not disturb an active [RaftRole.Candidate] or [RaftRole.Leader].
+     * [Office.Learner] once it knows that config to be committed, see [restingOffice]. Only adjusts the follower/learner
+     * resting role — does not disturb an active [Office.Candidate] or [Office.Leader].
      */
     private fun reevaluateSelfRole() {
         val current = office
         if (leads || current is Office.Candidate) return
-        val desired = restingOffice
+        val desired = restingOffice()
         if (current != desired) {
             debug { "reevaluateSelfRole: $current → $desired" }
             office = desired
@@ -4238,21 +4244,39 @@ internal class RaftEngine(
     }
 
     /**
-     * The index from which on the log says that [voters], the present ones, are the voters. A node that holds the log up to here
-     * knows them, this leader among them, and refuses it no more. A log that is read in pieces can end at an older set before.
+     * The index from which on the log, read [upTo] an entry, says that [voters] are the voters. A node that holds the log up to
+     * here knows the present ones, this leader among them, and refuses it no more. A log that is read in pieces can end at an
+     * older set before.
      *
-     * A change of the learners alone does not move it, so learners that come and go keep nobody from catching up. At least 1:
-     * a node that has accepted nothing knows only what it was started with.
+     * A change of the learners alone does not move it, and neither does a snapshot. So learners that come and go keep nobody
+     * from catching up, and nor does a leader that compacts as it goes. At least 1: a node that has accepted nothing knows only
+     * what it was started with.
      */
-    private fun firstIndexThatNames(voters: Set<NodeId>): Long {
+    private fun firstIndexThatNames(voters: Set<NodeId>, upTo: Long = Long.MAX_VALUE): Long {
         fun ConfigPayload.says() = old == null && new.voters == voters
         var from = 1L
         for (entry in state.log.asReversed()) {
+            if (entry.index > upTo) continue
             val config = entry.config ?: continue
             if (!config.says()) return from
             from = entry.index
         }
-        return if (state.snapshotConfig?.says() == true) maxOf(1L, state.snapshotIndex) else from
+        return if (state.snapshotConfig?.says() == true) maxOf(1L, state.snapshotVotersSince) else from
+    }
+
+    /**
+     * Who has to catch up before this leader can let [target] vote in the place of [present]. Every new voter does, since it counts
+     * against the majority at once. A voter that stays one does if the new voters have no majority without it: it can have been
+     * away for so long that everybody it knows has gone. Otherwise it is not asked, or nobody could remove a dead one.
+     *
+     * Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole snapshot moves it.
+     */
+    private fun behindFor(target: Set<NodeId>, present: Set<NodeId>): Set<NodeId> {
+        if (target == present) return emptySet()
+        val from = firstIndexThatNames(present)
+        val behind = target.filterTo(mutableSetOf()) { it != transport.selfId && (state.matchIndex[it] ?: 0L) < from }
+        val caughtUp = target.size - behind.size
+        return if (caughtUp * 2 > target.size) behind - present else behind
     }
 
     /**
@@ -4263,7 +4287,7 @@ internal class RaftEngine(
      * transitions through §6 joint consensus: dual majorities for commit/election until C_new commits,
      * at which point [onConfigCommitted] appends `Simple(new)` and completes the change. Rejected when
      * not leader, when a change is already in progress, when the target voter set is empty, when a new
-     * voter does not yet hold the present voter set (#4906), or when the config entry cannot fit the
+     * voter does not yet hold the present voter set or too few of the new voters do (#4906), or when the config entry cannot fit the
      * transport ([configRefusal]).
      */
     private suspend fun onChangeMembership(target: ClusterConfig, deferred: CompletableDeferred<ClusterConfig>) {
@@ -4328,12 +4352,9 @@ internal class RaftEngine(
             deferred.completeExceptionally(tooLarge)
             return
         }
-        // Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole
-        // snapshot moves it. A voter that stays one is not asked, or a dead one could never be removed.
-        val from = firstIndexThatNames(current.config.voters)
-        val behind = (target.voters - current.config.voters).filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) < from }
+        val behind = behindFor(target.voters, current.config.voters)
         if (behind.isNotEmpty()) {
-            debug { "onChangeMembership: rejected — not caught up to index $from in term ${state.currentTerm}: $behind" }
+            debug { "onChangeMembership: rejected — not caught up in term ${state.currentTerm}: $behind" }
             deferred.completeExceptionally(VoterNotCaughtUpException(behind))
             return
         }
@@ -4467,9 +4488,12 @@ internal class RaftEngine(
         // while a membership change is still converging. pendingConfigChange stays non-null from
         // changeMembership until the resulting Simple entry commits (onConfigCommitted), and the
         // Joint→Simple auto-append fires inside that window — appending an entry that would grow
-        // lastLogIndex mid-transfer, moving the goalpost the target is chasing. Transfer and membership
-        // change are thus mutually exclusive in both directions, which is what keeps lastLogIndex stable
-        // for the duration of the transfer (the isTargetCaughtUp predicate relies on this).
+        // lastLogIndex mid-transfer, moving the goalpost the target is chasing. So a transfer and a change
+        // that this leader was asked for exclude each other in both directions.
+        //
+        // A joint change that this leader inherited is not covered: it has no pendingConfigChange. If its
+        // entry commits during the transfer, [onConfigCommitted] appends C_new, and a target that already has
+        // its TimeoutNow may lack that entry and lose. That costs one election, and no safety.
         if (pendingConfigChange != null) {
             response.completeExceptionally(
                 MembershipChangeInProgressException(
@@ -4559,9 +4583,9 @@ internal class RaftEngine(
         // anyway. Deleting it leaves the module green, and #1980's survey traced that to an equivalent
         // mutant rather than a coverage gap: three invariants together make a Candidate hold no pin for
         // its own term, so the leader-identity guard below would refuse every sender this arm could
-        // ever see. (1) [RaftRole.Candidate] is assigned at exactly one site, in [startRealElection],
+        // ever see. (1) [Office.Candidate] is assigned at exactly one site, in [startRealElection],
         // after `persistTermAndVote(currentTerm + 1, …)` has already invalidated the previous term's
-        // pin; (2) the pre-vote phase does not set the role — [onElectionTimeout] writes `restingOffice`
+        // pin; (2) the pre-vote phase does not set the role — [onElectionTimeout] writes a resting office
         // — so a probing node is not a Candidate; (3) [adoptLeaderForTerm], the only pin site a peer
         // can drive, runs only after [demoteToFollowerOnLeaderContact] has cleared `Candidate`, in both
         // [onAppendEntries] and [onInstallSnapshot]. [adoptLeaderForTerm]'s KDoc argues the same thing
@@ -4772,7 +4796,7 @@ internal class RaftEngine(
      * keeps the propose/send side-effects here.
      */
     private suspend fun flushWaitingForLeader() {
-        val actions = forwarder.flush(_leader.value, transport.selfId, serves)
+        val actions = forwarder.flush(office.leader, transport.selfId, serves)
         for (action in actions) {
             when (action) {
                 is ProposalForwarder.FlushAction.ReProposeLocally -> {
