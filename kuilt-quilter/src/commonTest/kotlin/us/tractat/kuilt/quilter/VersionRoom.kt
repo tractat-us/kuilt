@@ -6,7 +6,12 @@
 package us.tractat.kuilt.quilter
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.KSerializer
@@ -48,13 +53,16 @@ private class BuildSeam(
     /** Notes a frame. False once the member has sent so many that it will never stop, and the frame is lost. */
     private val sent: (ByteArray) -> Boolean,
     private val refused: () -> Unit,
+    /** Who is out of the room now. Nothing passes between them and the others, and neither sees the other. */
+    private val away: StateFlow<Set<PeerId>>,
+    override val peers: StateFlow<Set<PeerId>>,
 ) : Seam by delegate {
     /** While true, nothing reaches this member. */
     var deaf = false
 
     override val incoming: Flow<Swatch> = delegate.incoming.mapNotNull { frame ->
         when {
-            deaf -> null
+            deaf || !reaches(frame.sender) -> null
             else -> build.reads(frame.toByteArray()).also { if (it == null) refused() }
                 ?.let { Swatch(it, frame.sender, frame.sequence) }
         }
@@ -65,8 +73,10 @@ private class BuildSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        if (sent(payload)) build.sends(payload).forEach { delegate.sendTo(peer, it) }
+        if (sent(payload) && reaches(peer)) build.sends(payload).forEach { delegate.sendTo(peer, it) }
     }
+
+    private fun reaches(peer: PeerId?): Boolean = selfId !in away.value && peer !in away.value
 }
 
 /**
@@ -78,6 +88,8 @@ internal class VersionRoom<S : Quilted<S>>(
     private val test: TestScope,
     olderBuild: Build<S>,
     newerBuild: Build<S>,
+    /** Whether a member may be [Member.away]. It costs each change of the roster a few steps on the way. */
+    private val comesAndGoes: Boolean = false,
     /** What is between a member and the room: nothing, or a link that loses frames. */
     private val link: (Seam) -> Seam = { it },
 ) {
@@ -88,7 +100,7 @@ internal class VersionRoom<S : Quilted<S>>(
         private val seam = BuildSeam(link(raw), build, { frame ->
             sentKinds += kindOf(frame)
             sentKinds.size < ENDLESS
-        }, { refused++ })
+        }, { refused++ }, absent, roster(raw))
         val quilter = Quilter(
             replica = ReplicaId(name),
             seam = seam,
@@ -102,7 +114,27 @@ internal class VersionRoom<S : Quilted<S>>(
         val id: PeerId get() = raw.selfId
         val state: S get() = quilter.state.value
         var deaf by seam::deaf
+
+        /** Whether it is out of the room. The others see it go and come back, and it sees them do the same. */
+        var away: Boolean
+            get() = id in absent.value
+            set(value) {
+                check(comesAndGoes) { "the rig: this room keeps its members" }
+                absent.value = if (value) absent.value + id else absent.value - id
+            }
     }
+
+    private val absent = MutableStateFlow<Set<PeerId>>(emptySet())
+
+    private fun roster(raw: Seam): StateFlow<Set<PeerId>> =
+        if (!comesAndGoes) {
+            raw.peers
+        } else {
+            combine(raw.peers, absent) { there, gone -> visible(raw.selfId, there, gone) }
+                .stateIn(test.backgroundScope, SharingStarted.Eagerly, visible(raw.selfId, raw.peers.value, absent.value))
+        }
+
+    private fun visible(self: PeerId, there: Set<PeerId>, gone: Set<PeerId>): Set<PeerId> = if (self in gone) setOf(self) else there - gone
 
     private val loom = InMemoryLoom()
     private lateinit var olderMember: Member
@@ -143,10 +175,15 @@ internal class VersionRoom<S : Quilted<S>>(
     }
 
     /** How many whole states the newer members send while [during] runs. */
-    fun wholeStatesFromNewer(during: () -> Unit): Int {
+    fun wholeStatesFromNewer(during: () -> Unit): Int = fromNewer(WHOLE_STATES, during)
+
+    /** How many deltas, new ones and replays, the newer members send while [during] runs. */
+    fun deltasFromNewer(during: () -> Unit): Int = fromNewer(setOf("delta"), during)
+
+    private fun fromNewer(kinds: Set<String>, during: () -> Unit): Int {
         val before = newer.map { it.sentKinds.size }
         during()
-        return newer.zip(before).sumOf { (member, sent) -> member.sentKinds.drop(sent).count { it in WHOLE_STATES } }
+        return newer.zip(before).sumOf { (member, sent) -> member.sentKinds.drop(sent).count { it in kinds } }
     }
 
     /** For a test with many rooms: an open one costs time in every later minute. */

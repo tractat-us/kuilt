@@ -5,7 +5,10 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -13,6 +16,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.BoundedCounter
 import us.tractat.kuilt.crdt.Patch
@@ -26,6 +30,7 @@ import us.tractat.kuilt.quilter.VersionRoom.Companion.UNACKED
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -252,6 +257,99 @@ class OlderMemberTest {
                     { assertEquals(0, outcome.lacks, "${outcome.name}: how many the older one lacks") },
                     { assertEquals(0, outcome.unacked, "${outcome.name}: deltas kept back") },
                     { assertTrue(outcome.states <= 90, "${outcome.name}: ${outcome.states} whole states in 60 rounds") },
+                )
+            }.toTypedArray(),
+        )
+    }
+
+    /**
+     * A member that is out of the room for longer than [QuilterConfig.evictionAfter] is forgotten, and
+     * comes back with a state that cannot be read and with its old deltas gone. The older one has those
+     * already, so it goes on where it was.
+     */
+    @Test
+    fun aMemberWhoseStatesCannotBeReadIsHeardAgainAfterAnAbsence() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        suspend fun lacksAfter(minutes: Int, newWhileAway: Boolean = false, whoIsAway: (VersionRoom<Entries>) -> VersionRoom<Entries>.Member): Int {
+            val room = VersionRoom(this, current, needingBuild(saysSo = true), comesAndGoes = true).open()
+            val (tooNew, plain) = room.newer
+            if (!newWhileAway) tooNew.write("$NEW thing")
+            repeat(5) { plain.write("before $it") }
+            room.rounds()
+            val before = room.older.state.notes.values.count { it.startsWith("before") }
+            val absent = whoIsAway(room)
+            absent.away = true
+            if (newWhileAway) tooNew.write("$NEW thing")
+            room.rounds(minutes)
+            absent.away = false
+            room.rounds(1)
+            repeat(30) {
+                plain.write("after $it")
+                room.rounds(1)
+            }
+            room.rounds()
+            assertEquals(5, before, "rig: it held all of them")
+            return 35 - room.older.state.notes.values.count { it.startsWith("before") || it.startsWith("after") }
+        }
+
+        val short = lacksAfter(3) { it.newer.last() }
+        val long = lacksAfter(8) { it.newer.last() }
+        val newMeanwhile = lacksAfter(8, newWhileAway = true) { it.newer.last() }
+        val olderAway = lacksAfter(8) { it.older }
+
+        assertAll(
+            { assertEquals(0, short, "3 minutes") },
+            { assertEquals(0, long, "8 minutes") },
+            { assertEquals(0, newMeanwhile, "8 minutes, and the first new thing meanwhile") },
+            { assertEquals(0, olderAway, "the older one itself was away, and missed nothing") },
+        )
+    }
+
+    /** A gap in the deltas of a member whose states cannot be read is asked about once, and then now and then. */
+    @Test
+    fun aLongGapIsNotReplayedToTheRoomForEachLaterDelta() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        suspend fun replaying(backlog: Int): Pair<Int, Int> {
+            val weather = Random(backlog)
+            var rough = false
+            val room = VersionRoom(this, current, needingBuild(saysSo = true)) { seam ->
+                object : Seam by seam {
+                    override val incoming = channelFlow {
+                        seam.incoming.collect { frame ->
+                            if (!rough) return@collect send(frame)
+                            if (weather.nextInt(10) == 0) return@collect
+                            launch { delay(200); send(frame) }
+                        }
+                    }
+                }
+            }.open()
+            val (tooNew, plain) = room.newer
+            tooNew.write("$NEW thing")
+            room.rounds()
+            room.older.deaf = true
+            repeat(backlog) {
+                plain.write("backlog $it")
+                testScheduler.runCurrent() // or several writes would go out as one delta
+            }
+            room.settle()
+            room.older.deaf = false
+            rough = true
+            val deltas = room.deltasFromNewer {
+                repeat(20) {
+                    plain.write("later $it")
+                    room.settle()
+                }
+                room.rounds()
+            }
+            rough = false
+            room.rounds()
+            return deltas to backlog + 20 - room.older.state.notes.keys.count { it.replica == plain.quilter.replica }
+        }
+
+        assertAll(
+            *listOf(100, 300).flatMap { backlog ->
+                val (deltas, lacks) = replaying(backlog)
+                listOf(
+                    { assertEquals(0, lacks, "backlog $backlog: how many the older one lacks") },
+                    { assertTrue(deltas <= 3 * (backlog + 20), "backlog $backlog: $deltas deltas sent to the room") },
                 )
             }.toTypedArray(),
         )

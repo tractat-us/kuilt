@@ -61,6 +61,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.Quilter")
  */
 internal const val RECENT_ROOTS: Int = 16
 
+/** How long one delta is not replayed again, whoever asks for it ([QuiltMessage.Resend]). */
+internal val REPLAY_PAUSE: Duration = 5.seconds
+
+/** For how many evicted authors a [Quilter] remembers how far it had heard them. */
+internal const val REMEMBERED_CURSORS: Int = 256
+
 /**
  * Configuration for [Quilter].
  *
@@ -588,6 +594,11 @@ public class Quilter<S : Quilted<S>>(
 
     /** Per-sender expected receive seq: expectedReceiveSeq[sender] = next seq we expect. */
     private val expectedReceiveSeq: MutableMap<ReplicaId, Long> = mutableMapOf()
+
+    private val rememberedCursors: LinkedHashMap<ReplicaId, Long> = LinkedHashMap()
+
+    /** Exposed internally so tests can count what is remembered. */
+    internal val rememberedCursorsForTest: Map<ReplicaId, Long> get() = lock.section { rememberedCursors.toMap() }
 
     /** Buffered out-of-order inbound deltas: pendingInbound[sender][seq] = delta. */
     private val pendingInbound: MutableMap<ReplicaId, MutableMap<Long, S>> = mutableMapOf()

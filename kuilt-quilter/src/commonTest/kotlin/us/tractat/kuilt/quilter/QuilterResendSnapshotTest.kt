@@ -199,6 +199,38 @@ class QuilterResendSnapshotTest {
         }
 
     /** The link holds the first answer. Every Resend after it asks for a state already on its way. */
+    /** A replay goes to the whole room, so small Resends must not buy many of them, whoever sends them and however it cuts the range (#4572). */
+    @Test
+    fun `a delta is replayed once in a while however often it is asked for`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
+            val quilter = quilterOn(seam)
+            testScheduler.runCurrent()
+            write(quilter, 50)
+            suspend fun replays(during: suspend () -> Unit): Map<Long, Int> {
+                val before = seam.broadcasts.size
+                during()
+                return seam.broadcasts.drop(before).mapNotNull { (decoded(it) as? QuiltMessage.Delta)?.seq }.groupingBy { it }.eachCount()
+            }
+            suspend fun asks(deltasOnly: Boolean) = repeat(100) { again ->
+                val from = 1L + again % 10
+                seam.deliver(peer, msgSer.encode(QuiltMessage.Resend(ReplicaId(peer.value), selfReplica, from, 50L, deltasOnly = deltasOnly)))
+                testScheduler.runCurrent()
+            }
+
+            val atOnce = replays { asks(deltasOnly = true) }
+            testScheduler.advanceTimeBy(REPLAY_PAUSE.inWholeMilliseconds)
+            val later = replays { asks(deltasOnly = true) }
+            testScheduler.advanceTimeBy(REPLAY_PAUSE.inWholeMilliseconds)
+            val plain = replays { repeat(100) { ask(seam, 1L + it % 3, 3) } }
+
+            assertAll(
+                { assertEquals((1L..50L).associateWith { 1 }, atOnce, "each once") },
+                { assertEquals((1L..50L).associateWith { 1 }, later, "and once more after a pause, since a replay can be lost") },
+                { assertEquals((1L..3L).associateWith { 1 }, plain, "the same for a Resend that a whole state could answer") },
+            )
+        }
+
     @Test
     fun `repeated Resends hold one whole state in flight and one owed`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
