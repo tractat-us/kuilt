@@ -22,6 +22,7 @@ import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** What [Mesh.addLink] answers, and what a dial to a peer that is still listed does (#4572). */
@@ -96,6 +97,21 @@ class MeshAddedLinkTest {
         assertAll(
             { assertEquals(AddedLink.Refused(a, wait = 10.seconds), atOnce) },
             { assertEquals(AddedLink.Refused(a, wait = 6.seconds), later) },
+        )
+    }
+
+    /** The time is up and the timer has still to run. A wait of nothing would have the caller dial round and round until it has. */
+    @Test
+    fun aRefusalNeverSaysToWaitForNothing(): TestResult = test {
+        val stalled = StalledPeers(DEFAULT_MESH_STALL_BOUND, testScheduler.timeSource, backgroundScope)
+        repeat(2) { stalled.add(a) }
+        runCurrent()
+        advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
+        val due = stalled.refusalOf(a)
+        runCurrent()
+        assertAll(
+            { assertEquals(AddedLink.Refused(a, wait = 100.milliseconds), due) },
+            { assertEquals(null, stalled.refusalOf(a)) },
         )
     }
 
