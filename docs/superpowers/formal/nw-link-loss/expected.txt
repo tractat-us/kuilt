@@ -400,6 +400,29 @@ peerTailStuckTwo Accounted VIOLATED
 peerLateTwo NoReorder VIOLATED
 peerLateTwo NoDup holds
 peerLateTwo NothingLost holds
+# The same with the rank that the code has since #4842, and the rule for it: what opens waits for what is still opening (OpenWaits).
+# With a timer that may ring at any time the order still fails. The rule holds with the drop count in place of the rank too.
+peerTrustTwo NoReorder holds
+peerTrustLateTwo NoReorder VIOLATED
+peerOpenWaitsTwo NoReorder holds
+peerOpenWaitsTwo NothingHeld holds
+peerOpenWaitsTwo Agree holds
+peerOpenWaitsTwo NothingLost holds
+peerOpenWaitsTwo NoDup holds
+peerOpenWaitsTwo Accounted holds
+peerOpenWaitsTwo ByeLast holds
+peerOpenWaitsTwo DrainsEnd holds
+peerOpenWaitsTimedTwo NoReorder VIOLATED
+peerOpenWaitsTimedTwo NothingHeld holds
+peerOpenWaitsTimedTwo NothingLost holds
+peerOpenWaitsCountTwo NoReorder holds
+# Three links, pruned (Prune). The set fixed as a link opens is too early. Three and FailThree take 8 and 6 minutes, or more on a busy machine: raise TIMEOUT.
+peerOpenWaitsAtOpenThree NoReorder VIOLATED
+peerOpenWaitsThree NoReorder holds
+peerOpenWaitsFailThree NoReorder holds
+peerOpenWaitsCountThree NoReorder holds
+# Both ends dial over a healthy link: three links, 13 million states.
+peerTrustLateDoubtTwo NoReorder VIOLATED
 # Without that wait: what had arrived on a replaced link that was then cut, and on a live link that was then lost.
 peerLeftCutTwo NoReorder VIOLATED
 peerLeftCutTwo NoDup holds

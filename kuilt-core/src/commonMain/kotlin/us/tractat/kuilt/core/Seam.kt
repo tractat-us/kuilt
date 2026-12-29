@@ -214,9 +214,9 @@ public interface Seam {
      * wrap with `shareIn`. A second concurrent collector is unsupported and will race.
      *
      * **One exception to the order: two peers that dial each other at one moment,** on a fabric where both can dial. Two links open, and one of
-     * them is closed. What a peer wrote on that one, before it had the other, can come late: after frames that it sent later, as one run in its own order.
-     * Mostly those are the first frames after the two meet. Nothing is lost or repeated. If your protocol needs one frame to come before another, number
-     * them, or send the second when the first has been answered (#4855).
+     * them is closed. If that one opens here more than 2 s after the other, what the peer had written on it comes late: after frames that it sent
+     * later, as one run in its own order. Nothing is lost or repeated. Up to 2 s, the frames of the first wait for the second, so mostly nobody
+     * notices. If your protocol cannot bear even that, number the frames, or send the second when the first has been answered (#4855).
      *
      * **Termination contract:** this flow **completes** (the collection terminates normally)
      * once the seam reaches [SeamState.Torn] — whether via a local [close] call or a

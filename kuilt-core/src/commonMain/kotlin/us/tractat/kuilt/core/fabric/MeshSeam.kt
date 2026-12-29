@@ -272,8 +272,15 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
  *
  * The other one is **drained, not closed** (#2485). It is still read, is sent one goodbye, and is closed once the far end's goodbye
  * has come. So the frames that the far end had already written there are still delivered, ahead of the surviving link's.
- * One case is out of order: a surviving link that opens here before the loser has opened may have had
- * frames delivered by then. The loser's come behind them, as one run in their own order ([Seam.incoming]).
+ * If the surviving link opens here first, its frames wait for the loser to open too, for 2 s at most. They wait for every link to that peer that
+ * is still opening as the first of them comes, up to 16. A loser that takes longer than 2 s is the one case out of order: its frames come late,
+ * as one run in their own order ([Seam.incoming]). So a link that goes quiet halfway through its greeting can hold back a peer's frames for 2 s,
+ * also if it is a redial. That is longer than Raft's default election timeout. The link that waits may itself have been open and idle for any
+ * time, if the peer has sent nothing on it yet. **An app that takes its time to admit a link costs the same:** with 1.5 s for the second of two
+ * dials that cross, a peer's first frame mostly comes about 1.5 s later.
+ *
+ * If the surviving link is lost before the older one opens, the older one is refused ([AddedLink.Stale]), and what the peer had written there
+ * is lost with it. The frames of the lost link are still delivered.
  *
  * **When a link fails,** its peer leaves [Seam.peers] and the mesh goes on with the others. **When the last one has gone,** the mesh is
  * [SeamState.Torn] and completes [Seam.incoming], once the app's queue has all that the peers before had sent. That can be a little after
@@ -402,6 +409,12 @@ public const val DEFAULT_MESH_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
 
 /** How often within one stall bound a full hold takes one more frame, so that the far end hears of progress in good time. */
 private const val EXTRAS_PER_STALL_BOUND = 3
+
+/**
+ * How long the frames of a link wait at most for links that are still opening, from its first frame on. Mostly that is one trip through the network, since
+ * both ends are greeting there. A far end that never finishes one costs its own frames this much, and nobody else's.
+ */
+private val OPENING_WAIT = 2.seconds
 
 /**
  * Shared construction for the mesh factories: a [MeshSeam] with no links, which then takes [connections] as
@@ -614,6 +627,9 @@ private class MeshSeam(
     /** For each peer, its links that still have something for the app or may get it, in order. Guarded by [lock]. */
     private val arrivals = mutableMapOf<PeerId, PeerArrivals<Link>>()
 
+    /** Guarded by [lock]. */
+    private val opening = mutableSetOf<Opening>()
+
     /** Its others are the keys of [links]. Both change in one critical section, so neither can lag the other. */
     private val roster = RosterGate(selfId, whenEmpty)
 
@@ -756,25 +772,38 @@ private class MeshSeam(
      *
      * @property lost the rank of the link with which it had let that peer go last. It is compared by identity.
      */
-    private class AsOpenWasWritten(val standing: LinkStanding, val lost: LinkRank?)
+    private class AsOpenWasWritten(val standing: LinkStanding, val lost: LinkRank?, val opening: Opening)
+
+    /** A link to [peer] on which this end's `Open` is out, and the far end's is still to come. */
+    private class Opening(val peer: PeerId)
 
     /** [redialOf] is a peer whose link is in doubt, though it is listed. */
     private fun standingWith(peer: PeerId, redialOf: PeerId?): AsOpenWasWritten = lock.withLock {
         val live = links[peer]?.rank
         val lost = lastLost[peer]
-        AsOpenWasWritten(LinkStanding(live?.number ?: lost?.numberOnceLost ?: 0, trustsNoLink = live == null || peer == redialOf), lost)
+        val standing = LinkStanding(live?.number ?: lost?.numberOnceLost ?: 0, trustsNoLink = live == null || peer == redialOf)
+        // In one step with that. A link that opened in between would neither be in what this end says, nor wait for this one.
+        AsOpenWasWritten(standing, lost, Opening(peer).also { opening += it })
+    }
+
+    /** [link] has opened or never will. So nothing waits for it, unless it has taken its place by now. */
+    private fun settle(link: Opening) {
+        lock.withLock {
+            opening -= link
+            arrivals[link.peer]
+        }?.settle(link)
     }
 
     /** Greet [conn] and make it this seam's. */
     private suspend fun take(conn: Connection, redialOf: PeerId? = null): AddedLink {
         var unowned: Connection? = conn
+        var written: AsOpenWasWritten? = null
         try {
             if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
             // The greeting cuts the link on every way out without one. From then on this guard has it, until a refusal
             // or the seam does.
             unowned = null
             val openAtTheStart = lock.withLock { linksSoFar }
-            var written: AsOpenWasWritten? = null
             val link = try {
                 openLink(conn, selfId, settings, mayOpen, dispatcher, random, scope) { peer ->
                     standingWith(peer, redialOf).also { written = it }.standing
@@ -785,7 +814,7 @@ private class MeshSeam(
                 return keptOut.answer
             }
             unowned = link.conn
-            val outcome = admitOrReject(link, lostBefore = written?.lost)
+            val outcome = admitOrReject(link, checkNotNull(written) { "a link opened without this end's Open" })
             if (outcome is Admission.Refused) return outcome.answer // the guard closes the unadopted wrapper.
             unowned = null // Both a live winner and a registered drain are seam-owned now.
             if (link.farTrustsNoLink) doubtOlderLinks(link.remoteId, openAtTheStart)
@@ -803,6 +832,7 @@ private class MeshSeam(
             }
             return if (outcome is Admission.Kept) AddedLink.Duplicate(link.remoteId) else AddedLink.Live(link.remoteId)
         } finally {
+            written?.let { settle(it.opening) }
             unowned?.let { abandoned ->
                 withContext(NonCancellable) {
                     try {
@@ -841,13 +871,14 @@ private class MeshSeam(
      * principal that announces a live peer's id can take it over (#3790). The binding is the
      * [LinkAdmission]'s to make, before this lottery; see [Mesh].
      *
-     * @param lostBefore as [AsOpenWasWritten.lost].
+     * @param asWritten what this end's `Open` on [link] said.
      */
-    private fun admitOrReject(link: Link, lostBefore: LinkRank?): Admission = lock.withLock {
+    private fun admitOrReject(link: Link, asWritten: AsOpenWasWritten): Admission = lock.withLock {
         if (state.value is SeamState.Torn) return@withLock Admission.Refused(AddedLink.SeamOver)
         val existing = links[link.remoteId]
-        if (existing == null) refusalOf(link, lostBefore)?.let { return@withLock Admission.Refused(it) }
+        if (existing == null) refusalOf(link, asWritten.lost)?.let { return@withLock Admission.Refused(it) }
         link.place = ++linksSoFar
+        opening -= asWritten.opening
         when {
             existing == null -> {
                 links[link.remoteId] = link
@@ -899,7 +930,7 @@ private class MeshSeam(
     /** MUST be called with [lock] held. */
     private fun arrivalsOf(peer: PeerId): PeerArrivals<Link> = arrivals.getOrPut(peer) {
         PeerArrivals(
-            peer, limits.orderingHoldCapacity, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope,
+            peer, limits.orderingHoldCapacity, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope, OPENING_WAIT,
             onFull = { held -> tell(MeshDisplacement.OrderingHoldOverflowed(peer, held, limits.orderingHoldCapacity)) },
             onRefused = { link, why -> letGo(link, loss = null, why) },
             onEmpty = {
@@ -1128,6 +1159,8 @@ private class MeshSeam(
                 when (MeshWire.decode(bytes)) {
                     MeshWireFrame.Data -> {
                         lock.withLock {
+                            // In one step with what this end knows of its links. From here on it says on a new one that it has this one.
+                            if (link.framesIn == 0L) peer.waitFor(link, opening.asSequence().filter { it.peer == link.remoteId })
                             link.framesIn++
                             draining[link]?.let { it.frames++ }
                         }

@@ -11,13 +11,15 @@ import kotlin.time.Duration.Companion.seconds
  * Both ends of a link may have different ones.
  *
  * @property stallBound how long a peer may show no sign of reading before the mesh lets it go. It is also how long a peer is first kept
- *   out, and how long it has to keep up to start again from the beginning: see [Mesh.refused]. More at [DEFAULT_MESH_STALL_BOUND].
+ *   out, and how long it has to keep up to start again from the beginning: see [Mesh.refused]. While this end's app reads slowly, a peer may hear of
+ *   progress only every third of this. So a peer whose own bound is less than a third of yours can drop a healthy link. More at
+ *   [DEFAULT_MESH_STALL_BOUND].
  * @property maxQueuedBytes how much may wait for one peer before a [Seam.broadcast] waits. More at [DEFAULT_MESH_MAX_QUEUED_BYTES].
  * @property drainBound how long a link that another has replaced waits for the far end's goodbye, once nothing is under way on it. It is
  *   also how long such a link has to show that it is alive, if the far end says on a newer link that it has none it trusts. More at
  *   [DEFAULT_MESH_DRAIN_BOUND].
  * @property orderingHoldCapacity how many frames of a peer's newer link are held while the app has still to read what arrived on an older
- *   one. More at [DEFAULT_MESH_ORDERING_HOLD_CAPACITY].
+ *   one, or while a link that may be older is still opening. More at [DEFAULT_MESH_ORDERING_HOLD_CAPACITY].
  * @property drainLimit how long a link that another has replaced is kept in all, however much is still under way on it: 30 s by default.
  * @property pathBound how long one outage of a link's path may last before the link is given up: 30 s by default. It counts only on a link
  *   whose transport watches its path ([LinkTraits.path]).
