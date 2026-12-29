@@ -14,10 +14,10 @@ import kotlin.test.assertNull
 
 /**
  * Single histories, by hand. First the three probes of #3126, each played twice: on [JsonCrdt] as
- * it ships, and on the prototype of `docs/architecture/json-document.md`.
+ * it ships, and on [StoredDocument], the one that replaces it (`docs/architecture/json-document.md`).
  *
  * **The `today…` tests pin a fault, not a promise.** They go with the fix, and their histories are
- * then played on the real type with the outcome that the prototype's tests ask for.
+ * then played on the new one alone.
  */
 class RecreatedKeyProbesTest {
     private val a = ReplicaId("A")
@@ -58,7 +58,7 @@ class RecreatedKeyProbesTest {
     fun todayAVoteOnARestartedPollIsLost() = assertEquals(Json.Object(mapOf("votes" to values(4))), twoVotes(TodaysDocument()))
 
     @Test
-    fun aVoteOnARestartedPollStays() = assertEquals(Json.Object(mapOf("votes" to values(4, 5))), twoVotes(ProposedDocument))
+    fun aVoteOnARestartedPollStays() = assertEquals(Json.Object(mapOf("votes" to values(4, 5))), twoVotes(StoredDocument))
 
     /** A starts the poll again with question 2, while B takes the old question 1 away and votes 9. */
     private fun <D : Any> newQuestion(type: DocumentUnderTest<D>): Json? =
@@ -69,7 +69,7 @@ class RecreatedKeyProbesTest {
 
     @Test
     fun theQuestionOfARestartedPollStays() =
-        assertEquals(Json.Object(mapOf("question" to values(2), "votes" to values(9))), newQuestion(ProposedDocument))
+        assertEquals(Json.Object(mapOf("question" to values(2), "votes" to values(9))), newQuestion(StoredDocument))
 
     /** A starts the list again with element 2, while B takes the old element 1 out. */
     private fun <D : Any> newElement(type: DocumentUnderTest<D>): Json? =
@@ -79,7 +79,7 @@ class RecreatedKeyProbesTest {
     fun todayTheFirstElementOfARestartedListIsLost() = assertEquals(list(), newElement(TodaysDocument()))
 
     @Test
-    fun theFirstElementOfARestartedListStays() = assertEquals(list(2), newElement(ProposedDocument))
+    fun theFirstElementOfARestartedListStays() = assertEquals(list(2), newElement(StoredDocument))
 
     /**
      * A set in an [ORMap] loses nothing, but a removed member comes back if its author adds another.
@@ -95,9 +95,9 @@ class RecreatedKeyProbesTest {
     /** B writes a value where C, who has both, takes the only element out of A's list. The value stays. */
     @Test
     fun removingAnElementLeavesWhatStandsBesideItsList() {
-        val both = merged(ProposedDocument, {}, { insert(votes, 0, 1) }, { put(poll, 7) })
-        val after = Person(ProposedDocument, c, both).apply { remove(votes + Go.Index(0)) }.doc
-        assertEquals(mapOf(7 to listOf("poll")), ProposedDocument.held(after))
+        val both = merged(StoredDocument, {}, { insert(votes, 0, 1) }, { put(poll, 7) })
+        val after = Person(StoredDocument, c, both).apply { remove(votes + Go.Index(0)) }.doc
+        assertEquals(mapOf(7 to listOf("poll")), StoredDocument.held(after))
     }
 
     /** B changes some elements of a list that A takes away. They come back in their order, and new ones go where they are put. */
@@ -105,16 +105,16 @@ class RecreatedKeyProbesTest {
     fun changedElementsOfARemovedListKeepTheirOrder() {
         for (changed in listOf(listOf(0, 1, 2), listOf(2, 0), listOf(1, 2), listOf(2))) {
             val both = merged(
-                ProposedDocument,
+                StoredDocument,
                 { insert(poll, 0, 3); insert(poll, 0, 2); insert(poll, 0, 1) },
                 { remove(poll) },
                 { changed.forEach { put(poll + Go.Index(it), 10 * (it + 1)) } },
             )
             val left = changed.sorted().map { 10 * (it + 1) }
-            val then = Person(ProposedDocument, c, both).apply { insert(poll, 0, 88); insert(poll, 2, 99) }.doc
+            val then = Person(StoredDocument, c, both).apply { insert(poll, 0, 88); insert(poll, 2, 99) }.doc
             assertAll(
-                { assertEquals(list(*left.toIntArray()), ProposedDocument.poll(both)) },
-                { assertEquals(list(88, left.first(), 99, *left.drop(1).toIntArray()), ProposedDocument.poll(then)) },
+                { assertEquals(list(*left.toIntArray()), StoredDocument.poll(both)) },
+                { assertEquals(list(88, left.first(), 99, *left.drop(1).toIntArray()), StoredDocument.poll(then)) },
             )
         }
     }
@@ -123,40 +123,40 @@ class RecreatedKeyProbesTest {
     @Test
     fun elementsAddedToARemovedListKeepTheirOrder() {
         val both = merged(
-            ProposedDocument, { insert(poll, 0, 1); insert(poll, 1, 2); insert(poll, 2, 3) }, { remove(poll) }, { insert(poll, 3, 33); insert(poll, 1, 11) },
+            StoredDocument, { insert(poll, 0, 1); insert(poll, 1, 2); insert(poll, 2, 3) }, { remove(poll) }, { insert(poll, 3, 33); insert(poll, 1, 11) },
         )
-        assertEquals(list(11, 33), ProposedDocument.poll(both))
+        assertEquals(list(11, 33), StoredDocument.poll(both))
     }
 
     /** The search writes no list of more than one element, so this does: all in one go, and then changed while it is removed. */
     @Test
     fun aListWrittenInOneGoKeepsItsOrder() {
         val written = Json.List((1..4).map(::stamped))
-        val both = merged(ProposedDocument, { does(Edit.Put(poll, written)) }, { remove(poll) }, { put(poll + Go.Index(3), 40); put(poll + Go.Index(1), 20) })
+        val both = merged(StoredDocument, { does(Edit.Put(poll, written)) }, { remove(poll) }, { put(poll + Go.Index(3), 40); put(poll + Go.Index(1), 20) })
         assertAll(
-            { assertEquals(list(1, 2, 3, 4), ProposedDocument.poll(Person(ProposedDocument, a, ProposedDocument.empty).apply { does(Edit.Put(poll, written)) }.doc)) },
-            { assertEquals(list(20, 40), ProposedDocument.poll(both)) },
+            { assertEquals(list(1, 2, 3, 4), StoredDocument.poll(Person(StoredDocument, a, StoredDocument.empty).apply { does(Edit.Put(poll, written)) }.doc)) },
+            { assertEquals(list(20, 40), StoredDocument.poll(both)) },
         )
     }
 
     /** A has an element in the list, and B one after it. Then both type after that: A backwards, B forwards. */
     @Test
     fun whatTwoPeopleTypeAtOneSpotDoesNotMix() {
-        val start = Person(ProposedDocument, a, ProposedDocument.empty).apply { insert(poll, 0, 1) }.doc
-            .let { Person(ProposedDocument, b, it).apply { insert(poll, 1, 2) }.doc }
-        val byA = Person(ProposedDocument, a, start).apply { for (value in listOf(14, 13, 12, 11)) insert(poll, 2, value) }.doc
-        val byB = Person(ProposedDocument, b, start).apply { for (index in 0..3) insert(poll, 2 + index, 21 + index) }.doc
-        assertEquals(list(1, 2, 21, 22, 23, 24, 11, 12, 13, 14), ProposedDocument.poll(byA.piece(byB)))
+        val start = Person(StoredDocument, a, StoredDocument.empty).apply { insert(poll, 0, 1) }.doc
+            .let { Person(StoredDocument, b, it).apply { insert(poll, 1, 2) }.doc }
+        val byA = Person(StoredDocument, a, start).apply { for (value in listOf(14, 13, 12, 11)) insert(poll, 2, value) }.doc
+        val byB = Person(StoredDocument, b, start).apply { for (index in 0..3) insert(poll, 2 + index, 21 + index) }.doc
+        assertEquals(list(1, 2, 21, 22, 23, 24, 11, 12, 13, 14), StoredDocument.poll(byA.piece(byB)))
     }
 
     /** An object stays when its last field goes, also if somebody took it away while that field was written. */
     @Test
     fun anObjectStaysWhenItsLastFieldGoes() {
-        val both = merged(ProposedDocument, { put(question, 1) }, { remove(poll) }, { put(votes, 4) })
-        val after = Person(ProposedDocument, c, both).apply { remove(votes) }.doc
+        val both = merged(StoredDocument, { put(question, 1) }, { remove(poll) }, { put(votes, 4) })
+        val after = Person(StoredDocument, c, both).apply { remove(votes) }.doc
         assertAll(
-            { assertEquals(Json.Object(mapOf("votes" to values(4))), ProposedDocument.poll(both)) },
-            { assertEquals(Json.Object(), ProposedDocument.poll(after)) },
+            { assertEquals(Json.Object(mapOf("votes" to values(4))), StoredDocument.poll(both)) },
+            { assertEquals(Json.Object(), StoredDocument.poll(after)) },
         )
     }
 
@@ -164,7 +164,7 @@ class RecreatedKeyProbesTest {
     @Test
     fun oneHistoryHoldsEachWriterOnce() {
         val writers = (1..20).map { ReplicaId("w$it") }
-        val doc = writers.fold(ProposedDocument.empty) { doc, writer -> doc.piece(doc.write(writer, listOf(At.Key("poll")), stamped(1))) }
+        val doc = writers.fold(StoredDocument.empty) { doc, writer -> doc.piece(StoredDocument.act(doc, writer, Edit.Put(poll, stamped(1)))) }
         assertAll(
             { assertEquals(writers.size, doc.context.vv.size) },
             { assertEquals(emptySet(), doc.context.cloud) },
@@ -175,7 +175,7 @@ class RecreatedKeyProbesTest {
     /** What a remove leaves behind is one number for each replica, however often the key comes back. A list leaves no more. */
     @Test
     fun aRemovedListLeavesNothingButTheHistory() {
-        val person = Person(ProposedDocument, a, ProposedDocument.empty)
+        val person = Person(StoredDocument, a, StoredDocument.empty)
         repeat(20) { person.insert(poll, 0, it); person.insert(poll, 1, it); person.remove(poll + Go.Index(0)); person.remove(poll) }
         assertAll(
             { assertNull(person.doc["poll"]) },

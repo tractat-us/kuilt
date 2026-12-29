@@ -162,6 +162,7 @@ class QuiltMessageGoldenVectorTest {
         /** `9f`, then the tag as a CBOR text string of under 24 bytes. */
         private fun ByteArray.leadingTag(): String = decodeToString(2, 2 + (this[1] - 0x60))
 
+        // wire vectors: the messages of a Quilter
         private const val DELTA =
             "9f6564656c7461bf6673656e64657266706565722d6163736571076564656c7461581dbf66636f756e7473bf66706565" +
                 "722d610366706565722d621903e8ffff656e6565647302ffff"
@@ -216,5 +217,6 @@ class QuiltMessageGoldenVectorTest {
                 "2d610466706565722d6218c8ffffffff"
         private const val TRANSFER_REQUEST =
             "9f6f7472616e7366657252657175657374bf6972657175657374657266706565722d6166616d6f756e741819ffff"
+        // end of wire vectors
     }
 }

@@ -60,6 +60,9 @@ class MuxServerLoomConformanceTest : SeamConformanceSuite() {
         ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)
 
 
+    /** The joiner is a view of a mesh, which waits for its queue. A hub cannot ask its spokes. */
+    override fun flushFixture(): FlushFixture = FlushFixture.HostUnsupported(CapabilityGaps.FLUSH)
+
     /** Retained so [injectMembershipDrain] can tear the client's transport out from under the hub. */
     private var pair: RoomHubLoomPair? = null
 

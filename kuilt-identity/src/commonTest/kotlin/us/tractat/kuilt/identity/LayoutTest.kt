@@ -10,6 +10,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The byte layout every signed statement is made of. The expected bytes in each golden vector are
  * written out by hand, field by field — never derived from the encoder, which would make the vector
@@ -19,6 +21,7 @@ import kotlin.test.assertTrue
 class LayoutTest {
     @Test
     fun encodesTheDocumentedBytes() {
+        // wire vectors: a statement as bytes
         val fields = listOf(byteArrayOf(1, 2), byteArrayOf())
         val expected = (
             "0007" + // tag length, u16 big-endian
@@ -27,20 +30,25 @@ class LayoutTest {
                 "0002" + "0102" + // field 0: length, bytes
                 "0000" // field 1: length, no bytes
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertVector(TAG, 1, fields, expected, mutateAt = VERSION_OFFSET)
     }
 
     @Test
     fun encodesBothBytesOfALengthPrefix() {
+        // wire vectors: a statement with a long field
         // 300 = 0x012c: an encoder writing only the low byte, or little-endian, gives another prefix.
         val fields = listOf(ByteArray(300) { 0xab.toByte() })
         val expected = ("0007" + "6b75696c742f74" + "01" + "012c" + "ab".repeat(300)).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertVector(TAG, 1, fields, expected, mutateAt = FIRST_FIELD_OFFSET)
     }
 
     @Test
     fun encodesAStatementWithNoFields() {
+        // wire vectors: a statement with no fields
         val expected = ("0007" + "6b75696c742f74" + "02").hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertVector(TAG, 2, emptyList(), expected, mutateAt = 1)
     }
 

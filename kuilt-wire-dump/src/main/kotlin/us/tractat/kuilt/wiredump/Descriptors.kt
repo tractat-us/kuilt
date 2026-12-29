@@ -25,19 +25,19 @@ internal class Descriptors(private val isNamed: (serialName: String) -> Boolean)
     private fun shapeOf(descriptor: SerialDescriptor, open: List<String>): Shape = when {
         descriptor.isInline -> Shape.Plain(typeText(descriptor.getElementDescriptor(0), open))
         else -> when (descriptor.kind) {
-            StructureKind.CLASS, StructureKind.OBJECT -> Shape.Fields(fieldsOf(descriptor, open))
-            SerialKind.ENUM -> Shape.Enumerated(descriptor.elementNames.toList())
-            PolymorphicKind.SEALED -> Shape.OneOf(kindsOf(descriptor, open))
+            StructureKind.CLASS, StructureKind.OBJECT -> Shape.Fields(fieldsOf(descriptor, open), notesOf(descriptor.annotations))
+            SerialKind.ENUM -> Shape.Enumerated(descriptor.elementNames.toList(), notesOf(descriptor.annotations))
+            PolymorphicKind.SEALED -> Shape.OneOf(kindsOf(descriptor, open), notesOf(descriptor.annotations))
             else -> Shape.Plain(spellOut(descriptor, open))
         }
     }
 
     private fun fieldsOf(descriptor: SerialDescriptor, open: List<String>): List<Field> =
         (0 until descriptor.elementsCount).map { index ->
-            val notes = descriptor.getElementAnnotations(index).joinToString("") { " " + noteOf(it) }
+            val notes = notesOf(descriptor.getElementAnnotations(index))
             Field(
                 name = descriptor.getElementName(index),
-                type = typeText(descriptor.getElementDescriptor(index), open) + notes,
+                type = typeText(descriptor.getElementDescriptor(index), open) + if (notes.isEmpty()) "" else " $notes",
                 optional = descriptor.isElementOptional(index),
             )
         }
@@ -79,9 +79,12 @@ internal class Descriptors(private val isNamed: (serialName: String) -> Boolean)
     }
 
     private fun inBraces(descriptor: SerialDescriptor, open: List<String>): String =
-        descriptor.plainName + fieldsOf(descriptor, open).joinToString(prefix = "{", postfix = "}")
+        descriptor.plainName + fieldsOf(descriptor, open).joinToString(prefix = "{", postfix = "}") +
+            notesOf(descriptor.annotations).let { if (it.isEmpty()) "" else " $it" }
 
-    /** An annotation such as `@ByteString` changes the bytes, so it is part of the format. */
+    /** An annotation such as `@ByteString` or `@CborArray` changes the bytes, so it is part of the format. */
+    private fun notesOf(annotations: List<Annotation>): String = annotations.joinToString(" ") { noteOf(it) }
+
     private fun noteOf(annotation: Annotation): String {
         val arguments = annotation.toString().substringAfter('(', "").removeSuffix(")")
         return "@" + annotation.annotationClass.java.simpleName + if (arguments.isEmpty()) "" else "($arguments)"

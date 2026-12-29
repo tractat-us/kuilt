@@ -3,6 +3,7 @@ package us.tractat.kuilt.wiredump
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.cbor.CborArray
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.descriptors.buildClassSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
@@ -14,11 +15,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 /** What the dump finds in a module's classes, and what turns `checkWireFormats` red. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 class ModuleDumpTest {
 
     @Serializable @JvmInline value class Id(val value: String)
 
-    @Serializable private class Stored(val ids: Map<Id, List<Long>>, val next: Stored? = null)
+    @Serializable @CborArray private class Stored(val ids: Map<Id, List<Long>>, val next: Stored? = null)
 
     @Serializable class Box<V>(val value: V, val more: Set<V> = emptySet())
 
@@ -59,7 +61,7 @@ class ModuleDumpTest {
 
             unmarked $here.Id = String
 
-            unmarked $here.Stored = fields
+            unmarked $here.Stored = fields @CborArray
               ids: map<$here.Id, list<Long>>
               next: $here.Stored? (optional)
 
@@ -88,7 +90,7 @@ class ModuleDumpTest {
         update(Stored::class)
         file.writeText(file.readText().replace("next: ", "following: "))
         val here = name("Stored")
-        assertEquals(listOf(here, "  -   following: $here? (optional)", "  +   next: $here? (optional)"), dump(Stored::class).differences())
+        assertEquals(listOf(here, "  - following: $here? (optional)", "  + next: $here? (optional)"), dump(Stored::class).differences())
     }
 
     /** They are the part written by hand. */

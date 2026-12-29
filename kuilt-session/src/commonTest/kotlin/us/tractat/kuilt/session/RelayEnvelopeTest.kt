@@ -177,7 +177,9 @@ class RelayEnvelopeTest {
     private val preChangeCodec = Cbor { ignoreUnknownKeys = true }
 
     private companion object {
+        // wire vectors: a relayed frame
         const val PRE_CHANGE_FRAME = "72bf666f726967696e616164646573749f63616c6cbfffff677061796c6f61649f00171818186220373818ffff"
         const val CURRENT_FRAME = "72bf666f726967696e616164646573749f63616c6cbfffff677061796c6f61644700171862ffe8e7ff"
+        // end of wire vectors
     }
 }

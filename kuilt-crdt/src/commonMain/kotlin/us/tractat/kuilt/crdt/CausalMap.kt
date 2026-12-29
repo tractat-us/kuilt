@@ -98,8 +98,8 @@ public class CausalMap<K, V : DotStore<V>> private constructor(
      * Check 5 needs [V]'s `equals` to be structural and canonical. An equal-payload re-carry at
      * the same position passes, harmlessly: it is a no-op delta.
      *
-     * Check 1 looks inside [DotMap], the one in-kuilt store that nests other stores, and counts
-     * every other store as flat. A store of your own that nests dots is counted as flat too, so
+     * Check 1 looks inside [DotMap], the one public store that nests other stores, and inside the
+     * internal store of a document. It counts every other store as flat. A store of your own that nests dots is counted as flat too, so
      * check 1 cannot see a dot repeated inside it.
      *
      * **Cost:** O(subtree under [key]) per delta produced, for the checks. A wide value under one
@@ -284,11 +284,14 @@ private fun <S : DotStore<S>> S.canonical(): S = join(empty, DotContext.EMPTY, D
 
 /**
  * Every dot in this store, once per position it occupies. [DotStore.dots] is a set, so it cannot
- * show a dot held under two keys. Recurses into [DotMap] only; any other store, a consumer's own
- * included, is counted as flat.
+ * show a dot held under two keys. Recurses into [DotMap] and [DocumentNode] only; any other store,
+ * a consumer's own included, is counted as flat.
  */
-private fun DotStore<*>.dotOccurrences(): List<Dot> =
-    if (this is DotMap<*, *>) entries.values.flatMap { it.dotOccurrences() } else dots.toList()
+private fun DotStore<*>.dotOccurrences(): List<Dot> = when (this) {
+    is DotMap<*, *> -> entries.values.flatMap { it.dotOccurrences() }
+    is DocumentNode -> parts.flatMap { it.dotOccurrences() }
+    else -> dots.toList()
+}
 
 private inline fun requireOneOccurrencePerDot(store: DotStore<*>, message: () -> String) {
     val occurrences = store.dotOccurrences()

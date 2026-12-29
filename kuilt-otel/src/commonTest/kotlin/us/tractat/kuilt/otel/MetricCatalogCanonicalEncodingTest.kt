@@ -16,6 +16,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
+// not wire vectors: only the metric tap sends a catalog, and that is outside the floor
+
 /**
  * Peers that merged the same [MetricCatalog] operands in different orders must encode the same
  * bytes, or the metric tap's anti-entropy roots never match and every round ships the whole catalog

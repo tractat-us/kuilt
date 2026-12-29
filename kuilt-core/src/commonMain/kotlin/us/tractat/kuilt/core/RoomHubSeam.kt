@@ -632,11 +632,11 @@ public class RoomHubSeam internal constructor(
      * - **[PayloadTooLarge] goes through.** Nothing was sent, and the link is as good as before.
      * - **Any other exception is [PeerNotConnected], with the link's own as its cause.** A link that will not
      *   take a frame is news about that member and never about this room, whatever type it came as. A torn link
-     *   throws an [IllegalStateException] and may make up a cancellation. Passed on as they are, the first would
+     *   throws a [SeamTorn] and may make up a cancellation. Passed on as they are, the first would
      *   say that this room is closed, and the second would end the caller without a word. If the link has let the member
      *   go, so has this room by the time it throws, unless she has a later link: [peers] does not name a member no frame can
      *   reach (#4587).
-     * - **After [close] it is the closed room's [IllegalStateException]** (#2448).
+     * - **After [close] it is the closed room's [SeamTorn]** (#2448).
      * - **The caller's own cancellation stays one**, whatever the link threw because of it.
      *
      * The member may have had the frame all the same, so it is not sent again here. That holds too when the member has
@@ -655,7 +655,7 @@ public class RoomHubSeam internal constructor(
             throw tooLarge
         } catch (refused: Exception) {
             currentCoroutineContext().ensureActive()
-            if (state.value is SeamState.Torn) throw IllegalStateException(closedMessage, refused)
+            if (state.value is SeamState.Torn) throw SeamTorn(closedMessage, refused)
             letGoIfLost(peer, target)
             throw PeerNotConnected(peer, refused)
         }
@@ -691,7 +691,7 @@ public class RoomHubSeam internal constructor(
     private val closedMessage get() = "RoomHubSeam for '$channelName' is closed"
 
     private fun checkOpen() {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
     }
 
     // A spoke is an OutboundSender, which cannot be asked. Closing the hub closes no spoke's link.

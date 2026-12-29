@@ -222,7 +222,11 @@ class WebSocketDeadLinkConsequenceTest {
         val thrown = attempt { mesh.broadcast(PAYLOAD) }
 
         assertNull(thrown, "MeshSeam.broadcast is best-effort and must not throw at a live caller")
-        assertFalse(SPOKE in mesh.peers.value, "the failed send must evict the link, with the read loop not told")
+        // The broadcast returned with the frame queued, so the send that fails comes after it.
+        assertNotNull(
+            withTimeoutOrNull(TEAR_BOUND) { mesh.peers.first { SPOKE !in it } },
+            "the failed send must evict the link, with the read loop not told",
+        )
     }
 
     private class HostedRoom(

@@ -34,8 +34,8 @@ public interface Connection {
      * `ConnectionSendConformanceSuite` holds a transport to this only where that transport subclasses
      * it; a binding nobody wrote is not checked.
      *
-     * **Suspend rather than block the thread.** `MeshSeam` starts every link's send from the caller's
-     * thread, so one that blocks there holds up the links after it.
+     * **Suspend rather than block the thread.** Every link of a `MeshSeam` has a writer on the seam's own dispatcher, so one that
+     * blocks takes a thread from the others.
      *
      * Not for concurrent use: `MeshSeam` and `LinkSeam` send one frame at a time on a link.
      */
@@ -110,11 +110,15 @@ internal suspend fun Connection.firstFrame(): ByteArray = incoming.first()
  *
  * A link that names no ceiling returns `null` — unknown is not a refusal.
  */
-internal fun Connection.oversizeOrNull(payload: ByteArray, reservedBytes: Int = 0): PayloadTooLarge? {
+internal fun Connection.oversizeOrNull(payload: ByteArray, reservedBytes: Int = 0): PayloadTooLarge? =
+    oversizeOrNull(payload.size, reservedBytes)
+
+/** The same for a payload of [payloadBytes]. */
+internal fun Connection.oversizeOrNull(payloadBytes: Int, reservedBytes: Int): PayloadTooLarge? {
     val ceiling = traits.sends.bytesOrNull ?: return null
     val budget = (ceiling - reservedBytes).coerceAtLeast(0)
-    return if (payload.size > budget) {
-        PayloadTooLarge(payloadBytes = payload.size, budgetBytes = budget, reservedBytes = reservedBytes)
+    return if (payloadBytes > budget) {
+        PayloadTooLarge(payloadBytes = payloadBytes, budgetBytes = budget, reservedBytes = reservedBytes)
     } else {
         null
     }

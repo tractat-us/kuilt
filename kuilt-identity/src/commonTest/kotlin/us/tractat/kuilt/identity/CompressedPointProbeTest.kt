@@ -10,6 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * Gate G0 for the device identity: every provider this module ships on must read and write a P-256
  * public key as a 33-byte compressed point, because a `did:key` name carries exactly that.

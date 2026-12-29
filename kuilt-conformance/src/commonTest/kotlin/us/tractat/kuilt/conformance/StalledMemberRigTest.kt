@@ -1,6 +1,10 @@
 package us.tractat.kuilt.conformance
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -14,10 +18,16 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.fabric.connectionPair
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -70,6 +80,17 @@ class StalledMemberRigTest {
     fun aFabricThatLetsGoAndGoesQuietIsRefused(): TestResult = refused(
         "another stopped hearing",
         harness({ LettingGoSeam(it, goesOnSending = false) }) { StalledMember.IsLetGo(StallRig(PATIENCE)) },
+    )
+
+    /** Every member hears everything, and only once the stopped one is gone: what a mesh did before it had a queue for each peer (#4572). */
+    @Test
+    fun aMeshWithNoQueueWorthTheNameIsRefused(): TestResult = refused(
+        "the others waited for the member",
+        object : MeshConformanceSuite() {
+            override suspend fun newMeshOfSize(n: Int): List<Seam> = meshOfOneFrameQueues(n)
+            override fun stalledMember(): StalledMember = StalledMember.IsLetGo(StallRig(PATIENCE))
+            override fun deadLink(): DeadLink = DeadLink.NeverTwoLinks("not what this rig is about")
+        },
     )
 
     /** The day a fabric starts to meet the rule, its old declaration has to go. */
@@ -129,6 +150,18 @@ class StalledMemberRigTest {
     private fun readsAnyway(scope: CoroutineScope) =
         StallRig(PATIENCE, stop = { _, member -> scope.launch { member.incoming.collect { } } })
 
+    /** Each mesh holds one frame for a peer, the one that its link is taking. */
+    private suspend fun meshOfOneFrameQueues(n: Int): List<Seam> = coroutineScope {
+        val dispatcher = requireNotNull(currentCoroutineContext()[ContinuationInterceptor]) { "no dispatcher in context" }
+        val ends = List(n) { mutableListOf<Connection>() }
+        for (i in 0 until n) for (j in i + 1 until n) {
+            val (mine, theirs) = connectionPair()
+            ends[i] += mine
+            ends[j] += theirs
+        }
+        ends.mapIndexed { i, links -> async { hubMesh(LinkMemory(PeerId("peer-$i")), links, dispatcher, maxQueuedBytes = 1) } }.awaitAll()
+    }
+
     private fun harness(sender: (Seam) -> Seam, declared: () -> StalledMember): MeshConformanceSuite =
         object : MeshConformanceSuite() {
             override suspend fun newMeshOfSize(n: Int): List<Seam> {
@@ -143,8 +176,8 @@ class StalledMemberRigTest {
         }
 
     /**
-     * Gives each peer [BOUND] to take a frame, and lets it go when it has not. Good enough for a control
-     * and no more: each peer still waits for the one before it.
+     * Keeps up to [QUEUE] frames for each peer that does not take them. After that it gives the peer [BOUND] to take one, and lets it go when it
+     * has not. Good enough for a control and no more: only the next broadcast sends what waits.
      */
     private class LettingGoSeam(
         private val base: Seam,
@@ -155,6 +188,7 @@ class StalledMemberRigTest {
     ) : Seam by base {
         private val listed = MutableStateFlow(base.peers.value)
         private val gone = mutableSetOf<PeerId>()
+        private val waiting = mutableMapOf<PeerId, ArrayDeque<ByteArray>>()
         override val peers: StateFlow<Set<PeerId>> = listed
 
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
@@ -166,17 +200,29 @@ class StalledMemberRigTest {
         override suspend fun broadcast(payload: ByteArray) {
             if (gone.isNotEmpty() && !goesOnSending) return
             for (peer in base.peers.value - base.selfId - gone) {
-                val taken = withTimeoutOrNull(BOUND) { base.sendTo(peer, payload) }
-                if (taken == null || delistsAtOnce) {
-                    if (taken == null) gone += peer
+                val stopped = !tookAll(peer, waiting.getOrPut(peer) { ArrayDeque() }.also { it += payload })
+                if (stopped || delistsAtOnce) {
+                    if (stopped) gone += peer
                     if (delists) listed.update { it - peer }
                 }
             }
+        }
+
+        /** Whether [peer] has taken what it had to, to stay. */
+        private suspend fun tookAll(peer: PeerId, frames: ArrayDeque<ByteArray>): Boolean {
+            while (frames.isNotEmpty()) {
+                val isFull = frames.size > QUEUE
+                withTimeoutOrNull(if (isFull) BOUND else MOMENT) { base.sendTo(peer, frames.first()) } ?: return !isFull
+                frames.removeFirst()
+            }
+            return true
         }
     }
 
     private companion object {
         val BOUND = 10.seconds
+        val MOMENT = 1.milliseconds
+        const val QUEUE = 256
         val PATIENCE = 60.seconds
     }
 }

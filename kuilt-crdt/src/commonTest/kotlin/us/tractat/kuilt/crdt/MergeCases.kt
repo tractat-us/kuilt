@@ -29,6 +29,9 @@ private fun <T : Comparable<T>> Iterable<T>.inOrder(): String = sorted().toStrin
 
 private fun <S : Quilted<S>> S.with(vararg changes: (S) -> Patch<S>): S = changes.fold(this) { state, change -> state.piece(change) }
 
+/** The cases of the types marked `outside` in `api/wire/kuilt-crdt.wire`. Their vectors may change in any release. */
+internal val OUTSIDE_THE_FLOOR = setOf("JsonNode", "JsonCrdt")
+
 /** One case for each [Quilted] type of this module, and more where a type has more than one tie. */
 internal fun mergeCases(): List<MergeCase<*>> = counters() + sketches() + sets() + registers() + maps() + lists() + documents()
 
@@ -65,6 +68,10 @@ private fun counters(): List<MergeCase<*>> {
     )
 }
 
+/** Two items that share a register of a `HyperLogLog` of precision 4. [HIGH] sets it higher than [LOW]. */
+private const val LOW = "ada"
+private const val HIGH = "tom"
+
 /** Two peers that count or sample the same item differently often. */
 private fun sketches(): List<MergeCase<*>> {
     fun <S : Quilted<S>> S.many(items: List<String>, add: S.(String) -> Patch<S>): S = items.fold(this) { it, item -> it.piece(it.add(item)) }
@@ -83,10 +90,30 @@ private fun sketches(): List<MergeCase<*>> {
             CountMinSketch.empty(width = 8, depth = 3).many(listOf("ada", "eve")) { add(it) },
             { counts -> listOf("ada", "bob", "eve").map(counts::estimate).toString() },
         ),
+        // What one `add` sends: the cells it raised, and not the matrix.
+        MergeCase(
+            "CountMinSketch with a delta", CountMinSketch.serializer(),
+            CountMinSketch.empty(width = 8, depth = 3).many(listOf("ada", "ada", "bob")) { add(it) },
+            CountMinSketch.empty(width = 8, depth = 3).add("eve").delta,
+            { counts -> listOf("ada", "bob", "eve").map(counts::estimate).toString() },
+        ),
+        // "ada" and "leo" share the cell of two rows, so the merge takes the larger of two counts there.
+        MergeCase(
+            "CountMinSketch, two deltas", CountMinSketch.serializer(),
+            CountMinSketch.empty(width = 8, depth = 3).many(listOf("ada")) { add(it) }.add("ada").delta,
+            CountMinSketch.empty(width = 8, depth = 3).add("leo").delta,
+            { counts -> listOf("ada", "bob", "leo").map(counts::estimate).toString() },
+        ),
         MergeCase(
             "HyperLogLog", HyperLogLog.serializer(),
             HyperLogLog.empty(precision = 4).many(listOf("ada", "bob", "eve")) { add(it) },
             HyperLogLog.empty(precision = 4).many(listOf("eve", "mal", "tom")) { add(it) },
+            { "registers=${it.m}" },
+        ),
+        // A peer that reconnects sends an `add` again whose register has gone higher since. It must not go back down.
+        MergeCase(
+            "HyperLogLog with a delta it holds", HyperLogLog.serializer(),
+            HyperLogLog.empty(precision = 4).many(listOf(LOW, HIGH)) { add(it) }, HyperLogLog.empty(precision = 4).add(LOW).delta,
             { "registers=${it.m}" },
         ),
         MergeCase(
@@ -201,6 +228,10 @@ private fun lists(): List<MergeCase<*>> {
     val windowed = rga.insertAt(alpha, 2, "a").first.let { list ->
         checkNotNull(list.dropWindow(alpha, list.sequence.take(2).toSet())).first
     }
+    // Zulu has seen a "w" before "y", which alpha has not. So their elements after "x" have different right origins.
+    val y = Fugue.empty<String>().insertAt(alpha, 0, "y").first
+    val xy = y.insertAt(alpha, 0, "x").first
+    val xwy = xy.piece(y.insertAt(zulu, 0, "w").first)
     return listOf(
         MergeCase(
             "Rga", Rga.wireSerializer(strings),
@@ -216,8 +247,42 @@ private fun lists(): List<MergeCase<*>> {
             { it.toList().toString() },
             { checkNotNull(it.compact(everything, everything, everything)).first },
         ),
+        // Both append, so both elements hang on the right of the last one. The later id comes first.
+        MergeCase(
+            "Fugue, two at the end", Fugue.wireSerializer(strings),
+            fugue.insertAt(alpha, 2, "a").first, fugue.insertAt(zulu, 2, "z").first,
+            { it.toList().toString() },
+        ),
+        // Here the one whose right origin is further right comes first, whatever its id.
+        MergeCase(
+            "Fugue, two right origins", Fugue.wireSerializer(strings),
+            xy.insertAt(alpha, 1, "a").first, xwy.insertAt(zulu, 1, "z").first,
+            { it.toList().toString() },
+        ),
+        // No honest replica writes these two. Each reader still has to settle them alike.
+        MergeCase(
+            "Rga, one id at two places", Rga.wireSerializer(strings),
+            rgaOf(rgaInsert(1, "a"), rgaInsert(2, "b", after = 1), rgaInsert(3, "c"), rgaInsert(4, "d", after = 3), rgaInsert(5, "one", after = 4)),
+            rgaOf(rgaInsert(1, "a"), rgaInsert(2, "b", after = 1), rgaInsert(3, "c", after = 2), rgaInsert(5, "other", after = 4)),
+            { it.toList().toString() },
+        ),
+        MergeCase(
+            "Fugue, one id at two places", Fugue.wireSerializer(strings),
+            fugueOf(fugueInsert(1, "a"), fugueInsert(2, "b", under = 1), fugueInsert(3, "c"), fugueInsert(4, "d", under = 3), fugueInsert(5, "one", under = 4)),
+            fugueOf(fugueInsert(1, "a"), fugueInsert(2, "b", under = 1), fugueInsert(3, "c", under = 2), fugueInsert(5, "other", under = 4)),
+            { it.toList().toString() },
+        ),
     )
 }
+
+private fun rgaId(n: Int) = if (n == 0) RgaId.HEAD else RgaId(n.toLong(), alpha, n.toLong())
+private fun rgaInsert(n: Int, value: String, after: Int = 0) = RgaOp.Insert(rgaId(n), value, rgaId(after))
+private fun rgaOf(vararg ops: RgaOp<String>) = ops.fold(Rga.empty<String>()) { list, op -> list.apply(op) }
+
+private fun fugueId(n: Int) = if (n == 0) FugueId.HEAD else FugueId(n.toLong(), alpha, n.toLong())
+private fun fugueInsert(n: Int, value: String, under: Int = 0) =
+    FugueOp.Insert(fugueId(n), value, fugueId(under), FugueSide.Right, rightOrigin = null)
+private fun fugueOf(vararg ops: FugueOp<String>) = ops.fold(Fugue.empty<String>()) { list, op -> list.apply(op) }
 
 private fun documents(): List<MergeCase<*>> {
     fun leaf(replica: ReplicaId, value: String) = JsonNode.Leaf(MVRegister.empty<JsonValue>().set(replica, JsonValue.Str(value)))

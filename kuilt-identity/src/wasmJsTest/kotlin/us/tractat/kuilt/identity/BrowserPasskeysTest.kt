@@ -14,6 +14,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * [BrowserPasskeys] and [BrowserPasskey] over a fake `navigator.credentials` ([FakeAuthenticator]),
  * which builds what a browser returns from the WebAuthn shapes and signs with a real P-256 key from

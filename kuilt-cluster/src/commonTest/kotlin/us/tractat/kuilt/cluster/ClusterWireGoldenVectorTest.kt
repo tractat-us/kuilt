@@ -71,11 +71,13 @@ class ClusterWireGoldenVectorTest {
     }
 
     private companion object {
+        // wire vectors: the frames of a cluster
         const val RAFT_RELAY =
             "bf666f726967696e687365727665722d61646465737468706c617965722d316562797465739f00171818187f387f20ffff"
         const val ROUTING_ENVELOPE = "bf69726563697069656e7468706c617965722d31677061796c6f61649f00171818187f387f20ffff"
         const val ROSTER = "9f68706c617965722d3268706c617965722d31ff"
         const val ROSTER_OTHER_ORDER = "9f68706c617965722d3168706c617965722d32ff"
+        // end of wire vectors
         const val EMPTY_ROSTER = "9fff"
     }
 }

@@ -130,16 +130,19 @@ fixed us.tractat.kuilt.crdt.HyperLogLog = fields
   registers: list<Byte>
   sparseIndex: Int (optional)
 
-fixed us.tractat.kuilt.crdt.JsonCrdtSerializer = fields
+// JsonCrdt is outside the floor until it is replaced (#3126).
+outside us.tractat.kuilt.crdt.JsonCrdtSerializer = fields
   causal: us.tractat.kuilt.crdt.Causal{store: map<String, map<us.tractat.kuilt.crdt.Dot, us.tractat.kuilt.crdt.JsonNode{t: Int, o: us.tractat.kuilt.crdt.JsonNode.Data{} (optional), a: us.tractat.kuilt.crdt.JsonNode.Data{} (optional), l: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)}>>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}
 
-fixed us.tractat.kuilt.crdt.JsonNodeSerializer = fields
+// JsonCrdt is outside the floor until it is replaced (#3126).
+outside us.tractat.kuilt.crdt.JsonNodeSerializer = fields
   t: Int
   o: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
   a: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
   l: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
 
-fixed us.tractat.kuilt.crdt.JsonValue = one of
+// JsonCrdt is outside the floor until it is replaced (#3126).
+outside us.tractat.kuilt.crdt.JsonValue = one of
   bool = fields
     value: Boolean
   null = fields

@@ -43,7 +43,7 @@ import kotlinx.coroutines.CoroutineScope
  * fragile last-channel reference-counting and keeps lifecycle ownership clear: the
  * entity that opened the [delegate] is the entity that closes it.
  *
- * A send on a closed view is **refused** with an [IllegalStateException], as [Seam]
+ * A send on a closed view is **refused** with a [SeamTorn], as [Seam]
  * requires of any torn seam — it used to be swallowed, which was only defensible while
  * the view still claimed to be [SeamState.Woven] (#2372).
  *

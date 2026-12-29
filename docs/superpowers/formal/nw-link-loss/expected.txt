@@ -426,3 +426,48 @@ peerDeadFirstOne Rejoin VIOLATED
 peerRestartOne Rejoin holds
 peerRestartOne NoRound VIOLATED
 peerRestartOne OneRound holds
+
+# An end that dials although it lists the peer, over a link that is dead and that neither end has noticed (#4572).
+# Nobody dials, as on nw: both sit on the dead link. Rejoin does not see it.
+peerDoubtNeverOne OnLive VIOLATED
+peerDoubtNeverOne Rejoin holds
+# It dials and counts no drop: both ends drain the healthy new link, again and again.
+peerDoubtTieOne OnLive VIOLATED
+peerDoubtTieOne NoSplit holds
+# The rule: it counts a drop first.
+peerDoubtOne OnLive holds
+peerDoubtOne Rejoin holds
+peerDoubtOne NoSplit holds
+peerDoubtOne NoDeadKept holds
+peerDoubtOne DrainsEnd holds
+peerDoubtOne Accounted holds
+peerDoubtOne NothingHeld holds
+# The rule, when an end is wrong: each may dial once over a healthy link. What was unread on that link can be cut.
+peerDoubtWrongOne OnLive holds
+peerDoubtWrongOne NoSplit holds
+peerDoubtWrongOne DrainsEnd holds
+peerDoubtWrongOne Accounted holds
+peerDoubtWrongOne NothingHeld holds
+peerDoubtWrongOne lost:window VIOLATED
+peerDoubtTwo NoReorder holds
+peerDoubtTwo NoDup holds
+peerDoubtTwo NothingLost holds
+peerDoubtTwo ByeLast holds
+peerDoubtTwo NoOldFrames holds
+# The rule, when both ends dial at once. That takes three links: minutes, and peerDoubtBothTwo (19 million states) longer.
+peerDoubtBoth NoSplit holds
+peerDoubtBoth NothingLost holds
+peerDoubtBoth Agree holds
+peerDoubtBoth DrainsEnd holds
+peerDoubtBoth NothingHeld holds
+peerDoubtBothDead NoSplit holds
+peerDoubtBothDead NothingLost holds
+peerDoubtBothDead Agree holds
+peerDoubtBothDead NothingHeld holds
+peerDoubtBothTwo NoReorder holds
+peerDoubtBothTwo NoDup holds
+# An end that dials over a healthy link time and again: with the rule it never settles, without it the smallest nonce ends it.
+peerDoubtStormOne Rejoin VIOLATED
+peerDoubtStormOne NoSplit holds
+peerDoubtStormTieOne Rejoin holds
+peerDoubtStormTieOne NoSplit holds

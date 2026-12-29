@@ -117,6 +117,10 @@ the tests of a peer that starts again in `NwDeadLinkChoiceTest` are the evidence
   favours the refused link, that costs one round.
 - **Not covered: a dead link that both ends hold.** If a link dies while both ends have it as their live one, and
   neither writes on it, neither drops the other and nobody dials. That was so before too. Only a write finds it.
+- **If an end dials all the same, the ranks are equal,** and the dead link may win the nonce, time and again. `NwLoom` does so in one case, and once: a phone
+  that was only dialled does not know the other's endpoint yet, and dials it although it lists the peer. **On the shared mesh an end that dials a peer it
+  still lists will count a drop first**, so that the new link wins. [`nw-send.md`](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh) has the
+  rule, what it costs, and the PR that builds it.
 
 **It also ended one of two wrong orders.** When only the sender had dropped the peer, the receiver used to keep the
 dead link and drain the new one, so newer frames came first. Now it moves, and holds the new link's frames for the

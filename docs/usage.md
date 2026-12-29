@@ -73,7 +73,7 @@ seam.close()
 ```
 
 > **Flush before you close.** A send that has returned may still be queued on this device, and `close`
-> throws the queue away. Call `seam.flush(timeout)` between a last `sendTo` and `close`.
+> throws the queue away. Call `seam.flush(timeout)` between a last `broadcast` or `sendTo` and `close`.
 
 > **Keep collecting `incoming`.** To the other peers, an app that stops looks like one that has gone
 > away. On `:kuilt-nw` they drop it after about 10 seconds.
@@ -407,8 +407,8 @@ on the same mux. Separate channel names do not isolate backpressure.
 **Closing one channel does not close the others.** `close()` on a channel view
 ends only that view: its `incoming` completes, its `state` becomes `Torn` and its
 `peers` collapses to just your own id, while the underlying `Seam` — and every
-other channel over it — stays live. Send on a closed view and you get an
-`IllegalStateException`, the same as on any torn seam; the shared transport
+other channel over it — stays live. Send on a closed view and you get a
+`SeamTorn`, the same as on any torn seam; the shared transport
 closes only when you call `closeBase()` (or close the underlying `Seam`
 yourself). What the *other end* sees is unchanged, though: a per-channel close is
 local, so a peer holding the same channel name is not told about it.

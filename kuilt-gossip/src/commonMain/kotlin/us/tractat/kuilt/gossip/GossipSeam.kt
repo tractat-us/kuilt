@@ -40,6 +40,7 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import us.tractat.kuilt.core.SeamTorn
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
 
@@ -491,7 +492,7 @@ public class GossipSeam(
      * The payload is wrapped in a fresh origin-stamped [GossipFrame] so receivers
      * can dedup and relay it across the overlay (see the class KDoc).
      *
-     * A `Torn` overlay throws [IllegalStateException] (`state` delegates to [base]),
+     * A `Torn` overlay throws [SeamTorn] (`state` delegates to [base]),
      * honouring the shared [Seam] send contract — a torn transport cannot deliver, so
      * swallowing the send would hide the failure. This is distinct from the empty-view
      * no-op below: an empty active view is a *live* seam with nobody to flood to yet
@@ -505,7 +506,7 @@ public class GossipSeam(
      *   [payload]. What `read` throws is thrown on.
      */
     override suspend fun broadcast(payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { "broadcast on a Torn seam" }
+        if (state.value is SeamState.Torn) throw SeamTorn("broadcast on a Torn seam")
         if (view.active.value.isEmpty()) return
         val entry = newest?.let { relay ->
             relay.admitOwn(payload) ?: run {
@@ -569,14 +570,18 @@ public class GossipSeam(
      * Waits for the frames queued for each neighbour, and then for [base]'s own flush, whose answer this
      * gives. So over a base that can't tell, it is [FlushOutcome.Unsupported], but only after this
      * seam's queues have gone. One neighbour that has stopped reading is enough for
-     * [FlushOutcome.TimedOut]. [FlushOutcome.Failed] if a neighbour left with frames still queued.
+     * [FlushOutcome.TimedOut]. One that leaves meanwhile does not count against the answer: [peers] tells who left.
+     * [FlushOutcome.Failed] once this seam is closed, or its scope has ended.
+     *
+     * It can also wait for one frame for each neighbour that was sent after the call: the first that [base] gets while this
+     * goes from the one wait to the other. It never waits for more, so a busy sender cannot hold it up for ever.
      */
     override suspend fun flush(timeout: Duration): FlushOutcome =
         flushWithin(timeout) {
             if (outgoing.awaitAllSent()) {
                 base.flush(Duration.INFINITE)
             } else {
-                FlushOutcome.Failed(IllegalStateException("a link ended with frames still queued"))
+                FlushOutcome.Failed(SeamTorn("this seam ended with frames still queued"))
             }
         }
 

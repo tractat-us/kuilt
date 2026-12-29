@@ -20,7 +20,9 @@ class HeartbeatGoldenVectorTest {
     )
 
     private companion object {
+        // wire vectors: the heartbeat
         const val PING = "6b75696c742e6865617274626561742e70696e67"
         const val PONG = "6b75696c742e6865617274626561742e706f6e67"
+        // end of wire vectors
     }
 }

@@ -53,13 +53,16 @@ them.
 
 **The gate carries a positive control**: `.github/scripts/abi-gate-control.sh`, the last Gradle step of build-jvm, plants drift in `:kuilt-math` and fails unless `checkKotlinAbi` executes, passes on a matching dump and reds naming exactly the drifted declarations. It also dry-runs build-jvm's `./gradlew build` command, read from `ci.yml`, and fails unless that build runs `:kuilt-math:checkKotlinAbi`. Run it locally after any change to the plugin's ABI wiring, the build step's `-x` list or the Kotlin pin. The plugin has two switches, because KGP activates validation on any read of `kotlin.abiValidation` as well as on the call: the `abiValidation()` call (`kuilt.kmp-library.gradle.kts:33`) and the read in the off-macOS skip (`:265`). Deleting the call alone leaves the gate on.
 
-**The wire formats have a gate beside the ABI's (#4572).** `:kuilt-wire-dump` loads a module's JVM classes and reads every serializer in them, private and hand-written ones too, so no list of types or modules is kept. A serializer that it cannot make fails the dump. Three things turn it red:
+**The wire formats have a gate beside the ABI's (#4572).** `:kuilt-wire-dump` loads a module's JVM classes and reads every serializer in them, private and hand-written ones too, so no list of types or modules is kept. A serializer that it cannot make fails the dump. These turn it red:
 
 - `:<module>:checkWireFormats`: the code writes something else than `api/wire/<module>.wire` says. `check` and `checkKotlinAbi` run it. `updateKotlinAbi` deliberately does not run `updateWireFormats`.
 - `verifyWireFormats`, in `rootGuards`: a type has no mark, or one that cannot be true, such as an enum that grows.
-- `verifyWireFormats` once `v<kuiltFloor>` is tagged: a type changed in a way that its mark at that tag does not allow, or a golden vector of that release is gone. ci.yml fetches the tag. Without it the task says that it compared nothing.
+- `verifyWireFormats`, in a module with a type inside the floor: a hex string of 16 digits or more, or a file named for golden vectors, that no `// wire vectors: <name>` or `// not wire vectors: <reason>` line covers. Shorter hex and plain numbers look like any other test data, so registering those is on you.
+- `verifyWireFormats` once `v<kuiltFloor>` is tagged: a type changed in a way that its mark at some release since does not allow, or a registered vector of one has gone or changed. `.github/scripts/fetch-releases.sh` fetches the tags in CI; run it yourself for the same answer. Before the floor's release the task says that it compared nothing. Afterwards a `kuiltFloor` without a tag fails.
 
-It does not see a layout written byte by byte, a codec's settings, a bare list or map sent as a whole, or a type that the JVM does not compile. The golden vectors cover the first three.
+It does not see `@EncodeDefault`, the value of a default, a layout written byte by byte, a name or number in the code (a channel, a store key, a hash seed), a codec's settings, a bare list or map sent as a whole, or a type that the JVM does not compile. Golden vectors have to cover those, and nothing finds one that is missing. So a change that adds such a thing adds its vector.
+
+`.github/scripts/abi-gate-control.sh` proves the wiring: the PR build's plan has both tasks, and `checkWireFormats` fails on a planted file.
 
 **What the root guards see.** Most are source scans, so unlike a linter's per-source-set task graph they cover **every** source set on **every** platform, `:spike` and `commonTest` included. Most of the rest read the build itself: `forbidSourcelessKmpTarget` reads KGP's target model, and `forbidImplementationTypeInPublicApi` checks each module's committed ABI dumps against what Gradle's dependency model exports to its consumers. `verifyTimeoutShapeHostSleep` is neither: it replays a fixed log through the timeout reporter, a self-test of the reporter.
 

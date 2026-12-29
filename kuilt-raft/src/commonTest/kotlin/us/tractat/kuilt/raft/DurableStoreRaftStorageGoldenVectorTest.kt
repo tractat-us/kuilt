@@ -228,6 +228,7 @@ class DurableStoreRaftStorageGoldenVectorTest {
         // change. A single vector moving on one target and not another is the defect this file
         // exists to catch — investigate, do not re-record.
 
+        // wire vectors: a member's stored log
         const val META =
             "bf6776657273696f6e01647465726d0768766f746564466f726a6e6f64652d616c706861666c6561646572bf" +
             "647465726d06666e6f64654964696e6f64652d6d696b65ffff"
@@ -246,5 +247,6 @@ class DurableStoreRaftStorageGoldenVectorTest {
             "726d0366636f6e666967bf696f6c64566f746572739f65616c706861647a756c75ff6b6f6c644c6561726e65" +
             "72739fff696e6577566f746572739f65616c706861646d696b65ff6b6e65774c6561726e6572739f6679616e" +
             "6b6565ffff657374617465440102feffff"
+        // end of wire vectors
     }
 }

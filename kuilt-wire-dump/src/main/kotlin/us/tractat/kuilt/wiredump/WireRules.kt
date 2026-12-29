@@ -37,7 +37,7 @@ internal object WireRules {
     }
 
     /**
-     * What a member on the floor release would not survive, from [floor] to [now]. The floor's marks decide, so nobody
+     * What a member on a release would not survive, from [floor] to [now]. The marks of that release decide, so nobody
      * gets a change through by writing another mark.
      */
     fun breaks(floor: Collection<WireType>, now: Collection<WireType>): List<String> {
@@ -47,17 +47,17 @@ internal object WireRules {
             when {
                 new == null -> listOf("${old.name} is gone. A class that only has a new name keeps the old one with @SerialName.")
                 old.mark == Mark.Fixed || old.mark == Mark.Unmarked ->
-                    listOfNotNull("${old.name} is fixed and has changed.".takeIf { old.shape != new.shape })
+                    listOfNotNull((listOf("${old.name} is fixed and has changed:") + changes(old.shape, new.shape)).joinToString("\n    ").takeIf { old.shape != new.shape })
                 else -> brokenGrowth(old.name, old.shape, new.shape, mayGainKinds = old.mark == Mark.Open)
             }
         }
     }
 
     private fun brokenGrowth(name: String, old: Shape, new: Shape, mayGainKinds: Boolean): List<String> = when {
-        old is Shape.Fields && new is Shape.Fields -> brokenFields(name, old, new)
+        old is Shape.Fields && new is Shape.Fields -> brokenNotes(name, old.notes, new.notes) + brokenFields(name, old, new)
         old is Shape.OneOf && new is Shape.OneOf -> {
             val gained = if (mayGainKinds) emptySet() else new.kinds.keys - old.kinds.keys
-            gained.map { "$name has a new kind, $it, and it may only gain optional fields." } +
+            brokenNotes(name, old.notes, new.notes) + gained.map { "$name has a new kind, $it, and it may only gain optional fields." } +
                 old.kinds.flatMap { (kind, shape) ->
                     new.kinds[kind]?.let { brokenGrowth("$name \"$kind\"", shape, it, mayGainKinds = false) }
                         ?: listOf("$name has lost its kind $kind.")
@@ -65,6 +65,9 @@ internal object WireRules {
         }
         else -> listOfNotNull("$name is written as something else.".takeIf { old != new })
     }
+
+    private fun brokenNotes(name: String, was: String, now: String): List<String> =
+        listOfNotNull("$name is written another way: it was ${was.ifEmpty { "plain" }} and is ${now.ifEmpty { "plain" }}.".takeIf { was != now })
 
     private fun brokenFields(name: String, old: Shape.Fields, new: Shape.Fields): List<String> {
         val before = old.fields.associateBy { it.name }

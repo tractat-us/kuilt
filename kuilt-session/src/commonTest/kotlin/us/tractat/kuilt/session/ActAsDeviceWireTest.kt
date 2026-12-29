@@ -10,6 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 
+// not wire vectors: every frame of an admission holds the protocol version, which moves. Its parts are vectors in ChallengeTest, AdmissionProofTest, GrantTest and HostWelcomeV3Test
+
 /**
  * A room acting as the device itself, [ActAs.Device], puts on the wire exactly what every room did
  * before `ActAs` existed.

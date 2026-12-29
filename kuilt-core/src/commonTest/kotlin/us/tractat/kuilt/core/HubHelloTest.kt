@@ -34,6 +34,8 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration.Companion.seconds
 
+// not wire vectors: frames for a hub, whose bytes are vectors in the companion object and in HubRoomIdWireCompatTest
+
 /**
  * The hub link's HELLO (protocol 16, #3954): `[00][01][capability bitset]`, both ways, once per link.
  *
@@ -415,6 +417,7 @@ class HubHelloTest {
         const val TABLE = "table-7"
         const val LOBBY = "lobby"
 
+        // wire vectors: the frames of a hub and a client
         /** `00 01 01`: the empty name, type 1, bit 0. Both ends' HELLO at 16. */
         const val HELLO_16 = "000101"
 
@@ -431,6 +434,7 @@ class HubHelloTest {
         const val TABLE_FRAME_5 = "077461626c652d3705"
         const val LOBBY_FRAME_1 = "056c6f62627901"
         const val LOBBY_FRAME_2 = "056c6f62627902"
+        // not wire vectors: frames for a hub, whose bytes are vectors in the companion object and in HubRoomIdWireCompatTest
 
         fun hex(s: String): ByteArray = ByteArray(s.length / 2) { i -> s.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
 

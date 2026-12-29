@@ -1,8 +1,8 @@
 // :kuilt-wire-dump — reads the wire formats out of a module's compiled serializers (#4572).
 //
 // NOT published: a plain kotlinJvm program that `kuilt.kmp-library` runs over each kuilt module, for
-// `dumpWireFormats`, `checkWireFormats` and `updateWireFormats`. It depends on no kuilt module, since
-// every one of them runs it.
+// `checkWireFormats` and `updateWireFormats`, and that the root's `verifyWireFormats` runs over all of
+// them. It depends on no kuilt module, since every one of them runs it.
 
 plugins {
     alias(libs.plugins.kotlinJvm)

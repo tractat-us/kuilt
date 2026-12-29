@@ -40,50 +40,8 @@ internal class ModuleDump(private val module: String, private val file: File, se
     private fun changedLines(): List<String> {
         val before = committed.associateBy { it.name }
         val after = now.associateBy { it.name }
-        return (before.keys + after.keys).sorted().filter { before[it] != after[it] }.flatMap { name ->
-            val old = linesOf(before[name])
-            val new = linesOf(after[name])
-            listOf(name) + (old - new.toSet()).map { "  - $it" } + (new - old.toSet()).map { "  + $it" }
-        }
-    }
-
-    private fun linesOf(type: WireType?): List<String> =
-        type?.let { WireText.write(module, listOf(it)).lines().filterNot { line -> line.isBlank() || line.startsWith("//") } }.orEmpty()
-}
-
-/** Every committed dump and golden vector under [root], and the same at the [floor] tag once there is one. */
-internal class Repository(private val root: File, private val floor: String) {
-
-    /** False while nobody has tagged the floor, or this checkout did not fetch the tag. */
-    val hasFloor: Boolean by lazy { git("tag", "--list", floor).isNotBlank() }
-
-    fun problems(): List<String> {
-        val modules = root.listFiles().orEmpty().filter { it.resolve("src").isDirectory }.sorted()
-        val now = modules.map { it.resolve("api/wire/${it.name}.wire") }.filter { it.exists() }
-            .flatMap { WireText.read(it.readText()) }
-        check(now.isNotEmpty()) { "no wire formats under $root" }
-        return WireRules.wrongMarks(now) + if (hasFloor) sinceTheFloor(now, modules) else emptyList()
-    }
-
-    private fun sinceTheFloor(now: List<WireType>, modules: List<File>): List<String> {
-        val paths = git("ls-tree", "-r", "--name-only", floor).lines()
-        val dumps = paths.filter { it.endsWith(".wire") && "/api/wire/" in it }
-            .associate { it.substringBefore('/') to WireText.read(git("show", "$floor:$it")) }
-        check(dumps.isNotEmpty()) { "$floor has no wire formats to compare with" }
-        val outside = dumps.filterValues { types -> types.all { it.mark == Mark.Outside } }.keys
-        val kept = modules.flatMap { it.walkTopDown().filter { file -> GoldenVectors.isIn(file.relativeTo(root).invariantSeparatorsPath) } }
-            .flatMap { GoldenVectors.of(it.name, it.readText()) }.toSet()
-        val edited = paths.filter { GoldenVectors.isIn(it) && it.substringBefore('/') !in outside }.flatMap { path ->
-            (GoldenVectors.of(path, git("show", "$floor:$path")) - kept).map { "$path had a vector at $floor that is gone: ${it.take(60)}" }
-        }
-        return WireRules.breaks(dumps.values.flatten(), now) + edited
-    }
-
-    private fun git(vararg arguments: String): String {
-        val process = ProcessBuilder("git", *arguments).directory(root).redirectError(ProcessBuilder.Redirect.INHERIT).start()
-        val output = process.inputStream.readBytes().decodeToString()
-        check(process.waitFor() == 0) { "git ${arguments.joinToString(" ")} failed" }
-        return output
+        return (before.keys + after.keys).sorted().filter { before[it]?.shape != after[it]?.shape }
+            .flatMap { name -> listOf(name) + changes(before[name]?.shape, after[name]?.shape).map { "  $it" } }
     }
 }
 
@@ -94,9 +52,11 @@ internal class Repository(private val root: File, private val floor: String) {
 fun main(arguments: Array<String>) {
     val command = arguments[0]
     if (command == "verify") {
-        val repository = Repository(File(arguments[1]), floor = arguments[2])
-        fail(repository.problems(), "The wire formats break a rule. See \"The floor covers Quilter and Raft too\" in docs/architecture/session.md.")
-        if (!repository.hasFloor) println("${arguments[2]} is not in this checkout, so nothing was compared with the floor.")
+        val floor = checkNotNull(Release.parse(arguments[2])) { "kuiltFloor is not a release: ${arguments[2]}" }
+        val repository = Repository(File(arguments[1]), floor)
+        fail(repository.problems(), "The wire formats break a rule. $WHERE_TO_READ")
+        val tags = repository.compared.joinToString { it.tag }
+        println(if (tags.isEmpty()) "${floor.tag} is not released yet, so nothing was compared with it." else "Compared with $tags.")
         return
     }
     val module = arguments[1]
@@ -106,11 +66,14 @@ fun main(arguments: Array<String>) {
         "update" -> dump.update().forEach(::println)
         "check" -> fail(
             dump.differences(),
-            ":$module does not write what its dump says. If an older member can live with that, run ./gradlew :$module:updateWireFormats",
+            ":$module does not write what its dump says. $WHERE_TO_READ If an older member can live with the change, run ./gradlew :$module:updateWireFormats",
         )
         else -> error("no such command: $command")
     }
 }
+
+private const val WHERE_TO_READ =
+    "\"The floor covers `Quilter` and Raft too\" in docs/architecture/session.md says which changes an older member can live with."
 
 private fun fail(problems: List<String>, headline: String) {
     if (problems.isEmpty()) return
