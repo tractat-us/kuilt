@@ -57,10 +57,12 @@ class SilentRoomOverGossipTest {
             return seen.map { (time, what) -> "${(time - at) / 1000}s $what" }.sorted()
         }
         val without = lost(null)
-        val with = lost { FullFanout }
+        val everyOneANeighbour = lost { FullFanout }
+        val someNeighbours = lost { RandomKRegular(Random(it)) }
         assertAll(
-            { assertEquals(listOf(15L, 75L), without.map { it.substringBefore('s').toLong() }.distinct().sorted(), "rig: it is found") },
-            { assertEquals(without, with) },
+            { assertEquals(listOf(14, 74), without.map { it.substringBefore('s').toInt() }.distinct().sorted(), "rig: found, one second after it was last heard") },
+            { assertEquals(without, everyOneANeighbour) },
+            { assertEquals(without, someNeighbours) },
         )
     }
 

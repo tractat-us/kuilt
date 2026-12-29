@@ -76,15 +76,15 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.GossipSeam")
  * device-to-device along active-view edges, dedup terminates the flood (a node
  * relays each message at most once), and the TTL is only a hard cap against
  * pathological loops. Anything a flood drops is backstopped by anti-entropy
- * (Phase 1), so the overlay need only be *usually* connected. [sendTo] is
- * delegated straight to [base] (point-to-point, unwrapped), which on a full-mesh
+ * (Phase 1), so the overlay need only be *usually* connected. [sendTo] goes
+ * straight to [base] (point-to-point, never relayed), which on a full-mesh
  * transport can reach any connected peer directly.
  *
  * **Single-collection [incoming] (ADR-034).** [GossipSeam] is the *single*
  * collector of `base.incoming`. Its [start] loop fans every inbound [Swatch] to
  * an internal `rawIncoming` bus that the per-neighbour detectors subscribe to,
- * and re-publishes only **non-heartbeat** frames to [incoming] — ping/pong frames
- * are consumed by the detectors and never surface to the application. Collect
+ * and keeps its own ping and pong frames out of [incoming]. A heartbeat that the layer
+ * above sends with [sendTo], as a room does, arrives there like any other frame. Collect
  * [incoming] exactly once; wrap with `shareIn` for fan-out.
  *
  * **Reverse-edge liveness.** A sampled active view is directed (an independent per-peer
@@ -375,8 +375,8 @@ public class GossipSeam(
 
     /**
      * Routes one inbound frame: fan it to the per-neighbour detectors, answer + drop
-     * heartbeats, pass non-gossip frames straight through, and dedup/reorder + relay
-     * gossip frames. Under [RelayPolicy.NewestPerAuthor] every frame but a heartbeat goes
+     * this overlay's heartbeats, pass direct frames up as their sender was given them
+     * ([MarkedFrame]), and dedup/reorder + relay gossip frames. Under [RelayPolicy.NewestPerAuthor] every frame but a heartbeat goes
      * to [newest] instead, which only queues it. Runs only on the single inbound event loop, so [dedup] is
      * accessed without a lock.
      */
@@ -394,6 +394,10 @@ public class GossipSeam(
             return
         }
 
+        MarkedFrame.unmarked(swatch)?.let { direct ->
+            spool.deliver(direct)
+            return
+        }
         val frame = GossipFrame.tryDecode(swatch)
         if (frame == null) {
             // A raw point-to-point sendTo frame (or any non-gossip frame): deliver as-is.
@@ -546,8 +550,9 @@ public class GossipSeam(
     internal val trackedAuthors: Int get() = newest?.trackedAuthors ?: 0
 
     /**
-     * Sends [payload] straight to [peer] over the [base] seam, unwrapped and never relayed. It waits
-     * for the broadcasts already queued for [peer], so it never overtakes one.
+     * Sends [payload] straight to [peer] over the [base] seam, never relayed. It waits
+     * for the broadcasts already queued for [peer], so it never overtakes one. The bytes go as they are, except that a frame
+     * which starts like one of this overlay's own gets four bytes in front, and the far end takes them off ([MarkedFrame]).
      *
      * @throws PayloadTooLarge when [payload] is over [maxPayloadBytes].
      * @throws UnsupportedOperationException always, under [RelayPolicy.NewestPerAuthor]: a direct
@@ -563,7 +568,8 @@ public class GossipSeam(
             if (payload.size > budget) throw PayloadTooLarge(payload.size, budget, reservedBytes = GossipFrame.headerBytesFor(selfId))
         }
         outgoing.awaitSent(peer)
-        base.sendTo(peer, payload)
+        // The mark fits: the budget keeps room for a broadcast's header, which is longer.
+        base.sendTo(peer, MarkedFrame.toSend(payload))
     }
 
     /**

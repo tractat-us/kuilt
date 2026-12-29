@@ -7,7 +7,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.InMemoryLoom
+import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
@@ -18,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -203,5 +208,59 @@ class GossipSeamTest {
                     )
                 },
             )
+        }
+
+    /** The layer above has heartbeats of its own, and the overlay may not take them for its own (#4853). */
+    @Test
+    fun aDirectFrameArrivesAsItWasGivenWhateverItStartsWith() = directFramesArrive(overlays = 1)
+
+    @Test
+    fun soItDoesThroughAnOverlayOverAnother() = directFramesArrive(overlays = 2)
+
+    private fun directFramesArrive(overlays: Int) =
+        runTest {
+            val given = listOf(
+                HeartbeatPartitionDetector.PING_PREFIX.encodeToByteArray(),
+                HeartbeatPartitionDetector.PONG_PREFIX.encodeToByteArray(),
+                GossipFrame.origin(PeerId("somebody"), seq = 1, ttl = 3, payload = byteArrayOf(9)).encode(),
+                MarkedFrame.MARK + byteArrayOf(9),
+                MarkedFrame.MARK + MarkedFrame.MARK,
+                byteArrayOf(1, 2, 3),
+            )
+            fun over(link: Seam, seed: Int): Seam = (1..overlays).fold(link) { below, _ ->
+                GossipSeam(below, Random(seed), { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, jitter = Duration.ZERO..Duration.ZERO)
+                    .also { it.start(backgroundScope) }
+            }
+            val loom = InMemoryLoom()
+            val near = over(loom.host(Pattern("table")), seed = 1)
+            val far = over(loom.join(InMemoryTag("table")), seed = 2)
+            val arrived = mutableListOf<Swatch>()
+            backgroundScope.launch { far.incoming.toList(arrived) }
+            advanceTimeBy(1.seconds)
+            given.forEach { near.sendTo(far.selfId, it) }
+            advanceTimeBy(60.seconds)
+            assertAll(
+                { assertEquals(given.map { it.toList() }, arrived.map { it.toByteArray().toList() }, "and nothing of an overlay's own") },
+                { assertEquals(setOf<PeerId?>(near.selfId), arrived.map { it.sender }.toSet()) },
+            )
+        }
+
+    /** Whoever is above answers it. An answer from here would say that a hung app is well. */
+    @Test
+    fun aPingOfTheLayerAboveIsNotAnsweredHere() =
+        runTest {
+            val (base, seam) = gossipSeam(members(30), seed = 4)
+            seam.start(backgroundScope)
+            settle()
+            val watched = seam.activePeers.value.first()
+            val unwatched = (base.peers.value - seam.selfId - seam.activePeers.value).first()
+            fun pongs() = base.directed.count { (_, bytes) -> bytes.decodeToString().startsWith(HeartbeatPartitionDetector.PONG_PREFIX) }
+            val ping = HeartbeatPartitionDetector.PING_PREFIX.encodeToByteArray()
+            for (peer in listOf(watched, unwatched)) base.deliver(peer, MarkedFrame.MARK + ping)
+            runCurrent()
+            val toTheLayerAbove = pongs()
+            for (peer in listOf(watched, unwatched)) base.deliver(peer, ping)
+            runCurrent()
+            assertEquals(listOf(0, 2), listOf(toTheLayerAbove, pongs()), "a marked ping of each, and then the overlay's own")
         }
 }
