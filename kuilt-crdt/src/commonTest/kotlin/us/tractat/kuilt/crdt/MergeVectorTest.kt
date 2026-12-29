@@ -1,0 +1,95 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
+package us.tractat.kuilt.crdt
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.test.assertAll
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
+
+/**
+ * What two states merge to, for each [Quilted] type (#4572).
+ *
+ * An old phone and a new one that merge the same two states have to get the same bytes. If they do not, their roots
+ * never match, and they send each other whole states for good. The other golden vectors pin how a state is written.
+ * These pin which of two writes wins, in both orders, and what is left after a clean-up.
+ *
+ * ## Changing one on purpose
+ *
+ * `./gradlew :kuilt-crdt:updateMergeVectors` writes the vectors anew. Before the floor release that is all. From then on
+ * the floor's vectors are never edited, and `verifyWireFormats` compares them with those at its tag.
+ */
+class MergeVectorTest {
+
+    @Test
+    fun everyMergeGivesItsCommittedBytesInBothOrders() =
+        assertAll(*mergeCases().map { case -> { assertMerges(case) } }.toTypedArray())
+
+    /** So that no state covers the other, and a merge that returned one of them would be found out. */
+    @Test
+    fun eachOfTheTwoStatesHasSomethingToAdd() = assertAll(
+        *mergeCases().map { it.name }.map { name ->
+            {
+                assertNotEquals(bytes(name, ONE), bytes(name, MERGED), "$name: one")
+                assertNotEquals(bytes(name, OTHER), bytes(name, MERGED), "$name: other")
+            }
+        }.toTypedArray(),
+    )
+
+    @Test
+    fun everyVectorHasACase() =
+        assertEquals(mergeCases().flatMap { linesOf(it).keys }.toSet(), MERGE_VECTOR_BYTES.keys)
+
+    /** The rig: both orders agree on another winner, and only the bytes tell. */
+    @Test
+    fun anotherWinnerAtATieIsFoundOut() {
+        @Suppress("UNCHECKED_CAST")
+        val register = mergeCases().single { it.name == "LWWRegister" } as MergeCase<LWWRegister<String>>
+        assertMerges(register) { a, b -> listOf(a, b).maxBy { checkNotNull(it.value) } }
+        assertFailsWith<AssertionError> { assertMerges(register) { a, b -> listOf(a, b).minBy { checkNotNull(it.value) } } }
+        assertFailsWith<AssertionError> { assertMerges(register) { a, _ -> a } }
+    }
+
+    private fun <S : Quilted<S>> assertMerges(case: MergeCase<S>) = assertMerges(case) { a, b -> a.piece(b) }
+
+    private fun <S : Quilted<S>> assertMerges(case: MergeCase<S>, merge: (S, S) -> S) {
+        fun state(part: String): S = Cbor.decodeFromByteArray(case.serializer, bytes(case.name, part).hexToByteArray())
+        fun hex(state: S): String = Cbor.encodeToByteArray(case.serializer, state).toHexString()
+        val merged = merge(state(ONE), state(OTHER))
+        assertAll(
+            { assertEquals(bytes(case.name, MERGED), hex(merged), "${case.name}, merged") },
+            { assertEquals(bytes(case.name, MERGED), hex(merge(state(OTHER), state(ONE))), "${case.name}, the other way round") },
+            { assertEquals(bytes(case.name, READ), case.read(merged), "${case.name}, as an app reads it") },
+            {
+                val cleaned = case.cleanUp?.let { hex(it(state(MERGED))) }
+                assertEquals(MERGE_VECTOR_BYTES["${case.name}, $CLEANED"], cleaned, "${case.name}, cleaned up")
+            },
+        )
+    }
+
+    private fun bytes(name: String, part: String): String = checkNotNull(MERGE_VECTOR_BYTES["$name, $part"]) {
+        "$name has no vector. Run ./gradlew :kuilt-crdt:updateMergeVectors"
+    }
+}
+
+internal const val ONE = "one"
+internal const val OTHER = "other"
+internal const val MERGED = "merged"
+internal const val READ = "read"
+internal const val CLEANED = "cleaned up"
+
+/** The vector of [case] as this build makes it, by name. */
+internal fun <S : Quilted<S>> linesOf(case: MergeCase<S>): Map<String, String> {
+    fun hex(state: S): String = Cbor.encodeToByteArray(case.serializer, state).toHexString()
+    val merged = case.one.piece(case.other)
+    return listOfNotNull(
+        ONE to hex(case.one),
+        OTHER to hex(case.other),
+        MERGED to hex(merged),
+        case.cleanUp?.let { CLEANED to hex(it(merged)) },
+        READ to case.read(merged),
+    ).associate { (part, value) -> "${case.name}, $part" to value }
+}
