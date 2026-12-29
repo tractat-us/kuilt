@@ -44,7 +44,6 @@ import us.tractat.kuilt.core.RosterGate
 import us.tractat.kuilt.core.RosterUpdate
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.flushBelow
@@ -236,6 +235,9 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
         (conn as? PacedConnection)?.awaitQuiet()
     }
 
+    /** A frame of the far end's waits here, and the app goes on ([FormedLink.appGoesOn]). */
+    fun appGoesOn(): Unit = formed.appGoesOn()
+
     /** Give the far end [within] to show that it still reads here ([PacedConnection.doubt]). */
     fun doubt(within: Duration) {
         (conn as? PacedConnection)?.doubt(within)
@@ -299,8 +301,8 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
  *   virtual clock as the test's `withTimeout`.
  * @param random Source of per-connection nonces. Production defaults to [Random.Default]; tests
  *   pass a seeded [Random] so the dedup tiebreak is deterministic.
- * @param policy Delivery policy for the seam's inbound [Spool]. Defaults to [DeliveryPolicy.Reliable]
- *   (bounded, backpressured). Pass [DeliveryPolicy.Lossy] for a lossy radio-style fabric or
+ * @param policy how much may wait for the app, in frames and in bytes ([DeliveryPolicy.capacity]), and what becomes of the next frame.
+ *   Defaults to [DeliveryPolicy.Reliable], which makes the sender wait and drops nothing. Pass [DeliveryPolicy.Lossy] for a lossy radio-style fabric or
  *   [DeliveryPolicy.Strict] in tests that assert no overflow.
  * @param admission Per-link admission policy, asked within each link's greeting and before the link is published, both for
  *   [connections] and for every later [Mesh.addLink]. By default everyone is let in. Once supplied it decides for **every** link,
@@ -364,8 +366,10 @@ public val DEFAULT_MESH_DRAIN_BOUND: Duration = 2.seconds
 /**
  * How many frames of a peer's newer link are held while the app has still to read what arrived on an older one: 256.
  *
- * When that many wait, the newer link's far end has to wait too, and the order stays. So that it is not taken for a stall, one more
- * frame is held every so often while the app goes on. `docs/architecture/nw-send.md` has the figures (#4572).
+ * Their bytes are limited too: 16 KiB for each, and never less than 4 MiB. One larger frame is held if nothing else is.
+ *
+ * When no more has room, the newer link's far end has to wait too, and the order stays. So that it does not take this for a stall, it is told
+ * now and then that the app goes on. `docs/architecture/nw-send.md` has the rule (#4572).
  */
 public const val DEFAULT_MESH_ORDERING_HOLD_CAPACITY: Int = DeliveryPolicy.DEFAULT_CAPACITY
 
@@ -400,9 +404,6 @@ public val DEFAULT_MESH_STALL_BOUND: Duration = 10.seconds
  * A smaller limit makes both less likely, and a broadcast then waits sooner for the slowest peer.
  */
 public const val DEFAULT_MESH_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
-
-/** How often within one stall bound a full hold takes one more frame, so that the far end hears of progress in good time. */
-private const val EXTRAS_PER_STALL_BOUND = 3
 
 /**
  * How long the frames of a link wait at most for links that are still opening, from its first frame on. Mostly that is one trip through the network, since
@@ -616,7 +617,7 @@ private class MeshSeam(
         var frames: Int = 0
     }
 
-    private val inbox = AppInbox(policy)
+    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), AppProgress(scope, signEvery(settings.stallBound)), MeshWire.TYPE_BYTES)
 
     /** For each peer, its links that still have something for the app or may get it, in order. Guarded by [lock]. */
     private val arrivals = mutableMapOf<PeerId, PeerArrivals<Link>>()
@@ -924,8 +925,8 @@ private class MeshSeam(
     /** MUST be called with [lock] held. */
     private fun arrivalsOf(peer: PeerId): PeerArrivals<Link> = arrivals.getOrPut(peer) {
         PeerArrivals(
-            peer, limits.orderingHoldCapacity, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope, OPENING_WAIT,
-            onFull = { held -> tell(MeshDisplacement.OrderingHoldOverflowed(peer, held, limits.orderingHoldCapacity)) },
+            peer, limits.orderingHoldCapacity, unreadBytesFor(limits.orderingHoldCapacity), inbox, scope, OPENING_WAIT,
+            onFull = { frames, bytes -> tell(MeshDisplacement.OrderingHoldOverflowed(peer, frames, limits.orderingHoldCapacity, bytes)) },
             onRefused = { link, why -> letGo(link, loss = null, why) },
             onEmpty = {
                 lock.withLock { if (arrivals[peer]?.isEmpty == true) arrivals.remove(peer) }
@@ -1113,7 +1114,7 @@ private class MeshSeam(
                             link.framesIn++
                             draining[link]?.let { it.frames++ }
                         }
-                        peer.take(link, bytes)
+                        peer.take(link, bytes, onAppGoesOn = link::appGoesOn)
                     }
                     MeshWireFrame.Goodbye -> {
                         // It comes behind all that the far end wrote here. Whatever this end still writes is read there.
@@ -1226,10 +1227,10 @@ private class MeshSeam(
     private suspend fun endIfTheAppHasStopped() {
         var still = 0
         while (still < APP_SLICES) {
-            val mark = inbox.deliveredSoFar
+            val mark = inbox.progress.takenSoFar
             delay(settings.stallBound / APP_SLICES)
             if (lock.withLock { links.isNotEmpty() }) return
-            still = if (inbox.appGoesOnSince(mark)) 0 else still + 1
+            still = if (inbox.progress.goesOnSince(mark)) 0 else still + 1
         }
         val reason = "every peer has left, and the app took none of their last frames for ${settings.stallBound}"
         tearDown(CloseReason.Error(IllegalStateException(reason)), Wakeups()) { links.isEmpty() }?.let(::closeAll)

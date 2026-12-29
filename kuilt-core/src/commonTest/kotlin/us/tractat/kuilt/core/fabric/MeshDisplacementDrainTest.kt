@@ -198,7 +198,7 @@ class MeshDisplacementDrainTest {
 
         assertAll(
             { assertTrue(early.isEmpty(), "nothing overtakes the drained link's tail: $early") },
-            { assertEquals(listOf(MeshDisplacement.OrderingHoldOverflowed(PEER, capacity, capacity)), rig.overflows) },
+            { assertEquals(listOf(MeshDisplacement.OrderingHoldOverflowed(PEER, capacity, capacity, bufferedBytes = 6)), rig.overflows) },
             {
                 assertEquals(
                     listOf(TAIL_1.toList()) + (0..capacity).map { listOf(0x50.toByte(), it.toByte()) },

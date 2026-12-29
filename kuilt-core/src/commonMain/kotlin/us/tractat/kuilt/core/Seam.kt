@@ -429,8 +429,9 @@ public interface Seam {
      * [flushWithin] discharges it.
      *
      * @param timeout how long to wait. [kotlin.time.Duration.INFINITE] waits as long as it takes, so it
-     *   ends only when the barrier is reached, the seam tears, or the caller is cancelled. Zero or less
-     *   does not wait.
+     *   ends only when the barrier is reached, the seam tears, or the caller is cancelled. **That can take as long as the slowest app at
+     *   a far end needs to make room,** which may be minutes: a link that waits for reports ([FlushOutcome.Drained]) is kept while that app reads on. So name a
+     *   limit if a [close] is to follow. Zero or less does not wait.
      */
     public suspend fun flush(timeout: Duration): FlushOutcome
 
