@@ -207,6 +207,7 @@ class LinkSeamFullQueueTest {
 
         override suspend fun send(frame: ByteArray) {
             room.first { it > heard.size }
+            check(!ended.isCompleted) { "closed" }
             heard += frame.first().toInt()
         }
 

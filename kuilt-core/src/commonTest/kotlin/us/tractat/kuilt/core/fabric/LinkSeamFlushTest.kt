@@ -120,48 +120,43 @@ class LinkSeamFlushTest {
     }
 
     /**
-     * A marker parked behind a full outbox still ends when the link tears.
+     * A flush of a full outbox ends when the link tears, though the writer never comes back from its send.
      *
-     * `Channel.close` wakes no suspended sender, so a marker waiting for room stays parked on a torn
-     * seam, and the writer that would have made room is stuck in a send. The sends parked ahead of it are let go in
-     * the same way ([LinkSeamParkedSendTest]). Unbounded on purpose: a flush that waits on the parked marker
-     * alone trips the suite's backstop rather than timing out into a pass.
+     * Unbounded on purpose: a flush that waits for the writer alone trips the suite's backstop rather than timing out into
+     * a pass.
      */
     @Test
-    fun aFlushParkedBehindAFullOutboxEndsWhenTheLinkTears() = runTest {
+    fun aFlushOfAFullOutboxEndsWhenTheLinkTears() = runTest {
         val conn = FlushTestConnection(sendWith = { awaitCancellation() })
         val seam = seamOver(conn)
-        val overfill = DeliveryPolicy.DEFAULT_CAPACITY + 43
-        val parkedSends = List(overfill) { launch { runCatchingCancellable { seam.broadcast(byteArrayOf(it.toByte())) } } }
+        seam.broadcast(ByteArray(DEFAULT_MESH_MAX_QUEUED_BYTES))
+        val parkedSends = List(43) { launch { runCatchingCancellable { seam.broadcast(byteArrayOf(it.toByte())) } } }
         testScheduler.advanceUntilIdle()
-        assertTrue(parkedSends.any { it.isActive }, "rig: the outbox is full, so some sends are parked")
+        assertTrue(parkedSends.all { it.isActive }, "rig: the outbox is full, so these wait for room")
 
         val flush = async { seam.flush(Duration.INFINITE) }
         testScheduler.advanceUntilIdle()
-        assertTrue(flush.isActive, "rig: the flush's marker has no room and is parked behind them")
+        assertTrue(flush.isActive, "rig: the writer is stuck on the first frame")
 
         conn.remoteEnds()
         testScheduler.advanceUntilIdle()
 
         assertAll(
             { assertIs<SeamState.Torn>(seam.state.value, "rig: the end of the far stream tore the seam") },
-            { assertTrue(flush.isCompleted, "the tear must end the flush; it is still parked with them") },
+            { assertTrue(flush.isCompleted, "the tear must end the flush; it still waits for the writer") },
         )
         assertIs<FlushOutcome.Failed>(flush.await(), "a torn link cannot say Drained")
         parkedSends.forEach { it.cancelAndJoin() }
     }
 
     /**
-     * A writer that drains past a close must not get a flush to say `Drained`.
+     * A writer whose send returns after a close must not get a flush to say `Drained`.
      *
-     * `Channel.close` leaves queued items readable, and a connection may drop a frame after its own close
-     * and return normally, as the in-memory pair does. So the writer can walk the rest of the outbox and
-     * reach the marker on a torn seam, with those frames gone. The rig forces the one order where the
-     * flush then sees both signals at once: room opens and the flush's resume is queued, then the
-     * writer closes the seam and reaches the marker before that resume runs.
+     * A connection may drop a frame after its own close and return normally, as the in-memory pair does. Here the close comes
+     * from inside the second send, and the third frame is still queued.
      */
     @Test
-    fun aWriterDrainingPastACloseDoesNotConfirmTheBarrier() = runTest {
+    fun aSendThatReturnsAfterACloseDoesNotConfirmTheBarrier() = runTest {
         val gate = CompletableDeferred<Unit>()
         val sends = atomic(0)
         var seam: Seam? = null
@@ -175,12 +170,10 @@ class LinkSeamFlushTest {
             flushWith = { FlushOutcome.Drained },
         )
         seam = seamOver(conn)
-        val fill = List(DeliveryPolicy.DEFAULT_CAPACITY + 1) { launch { seam.broadcast(byteArrayOf(1)) } }
-        testScheduler.advanceUntilIdle()
-        fill.forEach { assertTrue(it.isCompleted, "rig: the writer holds one and the outbox holds the rest") }
+        repeat(3) { seam.broadcast(byteArrayOf(1)) }
         val flush = async { seam.flush(Duration.INFINITE) }
         testScheduler.advanceUntilIdle()
-        assertTrue(flush.isActive, "rig: the marker has no room and is parked")
+        assertTrue(flush.isActive, "rig: the writer is on the first frame")
 
         gate.complete(Unit)
         testScheduler.advanceUntilIdle()
@@ -188,16 +181,16 @@ class LinkSeamFlushTest {
         val outcome = flush.await()
         assertAll(
             { assertIs<SeamState.Torn>(seam.state.value, "rig: the writer closed the seam") },
-            { assertEquals(sends.value, conn.written, "rig: the writer walked the whole outbox past the close") },
-            { assertIs<FlushOutcome.Failed>(outcome, "those frames went nowhere, so this cannot be Drained") },
+            { assertEquals(2, sends.value, "nothing is given to a connection that is closed") },
+            { assertIs<FlushOutcome.Failed>(outcome, "the third frame went nowhere, so this cannot be Drained") },
         )
     }
 
     /**
      * Repeated timed-out flushes cost no frames, and do not wedge the seam.
      *
-     * A marker that made it into the outbox stays there when its flush gives up, so this runs more of
-     * them than the outbox holds and proves every real frame still goes, in order, once the writer moves.
+     * What a flush put into the outbox stays there when the flush gives up, so this runs many of
+     * them and proves every real frame still goes, in order, once the writer moves.
      */
     @Test
     fun timedOutFlushesLeaveEveryFrameToGoInOrder() = runTest {
