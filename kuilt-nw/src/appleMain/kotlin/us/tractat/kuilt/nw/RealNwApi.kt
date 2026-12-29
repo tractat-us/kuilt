@@ -1843,7 +1843,7 @@ internal class RealNwApi(
          * wire identifier shared only between kuilt peers — kept short (TXT keys are length-bounded). A
          * browser reads it back via [readPeerIdFromTxt] to key the discovered [NwEndpoint.id].
          */
-        private const val TXT_KEY_PEER_ID = "pid"
+        internal const val TXT_KEY_PEER_ID = "pid"
 
         /** Stable discovery id for the single synthesized loopback peer (loopback mode has no Bonjour name). */
         private const val LOOPBACK_PEER_ID = "loopback-peer"
