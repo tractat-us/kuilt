@@ -424,7 +424,7 @@ class SymmetricRefusalObligationRigTest {
         }
     }
 
-    /** A joiner whose roster lookup runs ahead of its own tear check, so it blames the addressee. */
+    /** A joiner that refuses with the type a programming error has too. */
     private class SeamThatRefusesWithThePlainTypeWhenTorn(private val delegate: Seam) : Seam by delegate {
         override suspend fun broadcast(payload: ByteArray) {
             check(delegate.state.value !is SeamState.Torn) { "closed" }
@@ -437,6 +437,7 @@ class SymmetricRefusalObligationRigTest {
         }
     }
 
+    /** A joiner whose roster lookup runs ahead of its own tear check, so it blames the addressee. */
     private class SeamThatBlamesTheAddresseeWhenTorn(private val delegate: Seam) : Seam by delegate {
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
             if (delegate.state.value is SeamState.Torn) throw PeerNotConnected(peer)
