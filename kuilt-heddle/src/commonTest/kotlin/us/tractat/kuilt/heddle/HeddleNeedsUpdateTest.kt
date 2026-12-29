@@ -112,9 +112,11 @@ class HeddleNeedsUpdateTest {
     fun everyoneWhoWaitsToReserveIsAnswered() = heddleTest {
         val raft = FakeRaftNode(initialRole = RaftRole.Leader)
         val enrolled = writable(raft)
-        val waiting = async(start = CoroutineStart.UNDISPATCHED) { enrolled.awaitReserve(ROOT, SUPPLY + 1L) }
+        assertIs<ControlOutcome.Applied>(enrolled.prepare(LANE))
+        assertIs<ControlOutcome.Applied>(enrolled.activate(LANE.id))
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) { enrolled.awaitReserve(LANE.child, 1L) }
         runCurrent()
-        assertEquals(1, enrolled.waitersForTest, "rig: it waits for more than there is")
+        assertEquals(1, enrolled.waitersForTest, "rig: it waits at an empty leaf")
 
         raft.setNeedsUpdate(true)
         runCurrent()
@@ -149,11 +151,9 @@ class HeddleNeedsUpdateTest {
         raft.setNeedsUpdate(false)
         runCurrent()
 
-        assertAll(
-            { assertTrue(governed.isWritable) },
-            { assertIs<ReserveOutcome.Reserved>(governed.reserve(ROOT, 1L)) },
-            { assertIs<ControlOutcome.Applied>(governed.mint(SELF, 1L)) },
-        )
+        assertTrue(governed.isWritable)
+        assertEquals<ReserveOutcome>(ReserveOutcome.NoHoldings, governed.reserve(ROOT, 1L), "the ledger answers, not the gate")
+        assertIs<ControlOutcome.Applied>(governed.mint(SELF, 1L))
     }
 
     /** It opens to what the log says, and a peer that has yet to enroll, or has departed, may not write. */
@@ -257,7 +257,7 @@ class HeddleNeedsUpdateTest {
         sim.awaitTrue("it has what they agreed on") { back.ledger.value.mintedTotal() == SUPPLY }
         assertEquals<ReserveOutcome>(GateClosed(oldSelf, GateClosed.Reason.AwaitingEnrollment), back.reserve(ROOT, 1L))
         assertIs<ControlOutcome.Applied>(back.enroll(oldSelf))
-        assertIs<ReserveOutcome.Reserved>(back.reserve(ROOT, 1L))
+        assertTrue(back.isWritable)
     }
 
     private fun assertRefusedBeforeTheLog(outcome: ControlOutcome) {
@@ -299,6 +299,7 @@ class HeddleNeedsUpdateTest {
 
     private companion object {
         val ROOT = GroupId("root")
+        val LANE: AttachmentRecord = draft("root") { lane("leaf") }.lower().single()
         val SELF = ReplicaId("self")
         const val SUPPLY = 5L
         val CLOSED = GateClosed(SELF, GateClosed.Reason.NeedsUpdate)

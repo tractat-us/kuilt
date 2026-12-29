@@ -338,6 +338,15 @@ The rules taught in [Changing the budget and the teams](heddle-changes.md).
 
   `HeddleControlLogFailClosedTest`: `everyNodeOfARealClusterLatchesTheSameUnreadableAct`
 
+- **A peer whose Raft is too old for the log stops writing and leaves nobody
+  waiting.** It may write again only when the entry is gone, and has then
+  missed nothing. The last test runs on a real Raft cluster.
+
+  `HeddleNeedsUpdateTest`: `theGateClosesAndSaysThatAnUpdateIsNeeded`,
+  `aDepartThatCommitsBehindTheEntryIsAnswered`,
+  `everyoneWhoWaitsToReserveIsAnswered`,
+  `aPeerThatComesBackWithSuchAnEntryIsClosedUntilTheOthersReplaceIt`
+
 - **A mint in flight when the peer stops answers `Indeterminate`, not a
   refusal.**
 

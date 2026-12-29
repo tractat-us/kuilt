@@ -13,6 +13,7 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.LogEntry
+import us.tractat.kuilt.raft.LogNeedsUpdateException
 import us.tractat.kuilt.raft.RaftNode
 import kotlin.random.Random
 import kotlin.time.Duration
@@ -207,8 +208,8 @@ public sealed interface ControlOutcome {
 
     /**
      * The act was **refused** — it lost an overlapping-reshape race, its precondition no longer held
-     * once ordered, or it was refused locally before proposing (a non-drained retire, or a peer already
-     * halted at a log entry it cannot read). The entitlement state is untouched; the loser is
+     * once ordered, or it was refused locally before proposing (a non-drained retire, or a peer whose
+     * control log has already stopped, see [GateClosed.Reason.LogStopped]). The entitlement state is untouched; the loser is
      * surfaced as a structured [conflict], never silently dropped and never resolved by a clock
      * (design §4.6, §9). Retrying is safe, because this act will never take effect.
      */
@@ -216,7 +217,7 @@ public sealed interface ControlOutcome {
 
     /**
      * **This peer cannot say what became of the act.** It was proposed, and before this peer saw it
-     * apply, this peer halted at the log entry [halt] names. It applies nothing past that entry, so
+     * apply, its control log stopped, for the reason [halt] names. It applies nothing past that point, so
      * it cannot see the act's own entry, which sits later in the log.
      *
      * That entry can still commit, or already has, and a peer that can read the log will apply it. So
@@ -225,9 +226,10 @@ public sealed interface ControlOutcome {
      * mint twice. Resubmit only once a read on a peer that can still apply the log shows the act did
      * not land.
      *
-     * @property halt the entry that stopped this peer, the same reason its write gate now reports.
+     * @property halt what stopped this peer's log, the same reason its write gate reports from then on. After a
+     *   [GateClosed.Reason.NeedsUpdate] the gate can open again. The answer stays, and the act may still apply here then.
      */
-    public data class Indeterminate(public val halt: GateClosed.Reason.UnreadableControlEntry) : ControlOutcome {
+    public data class Indeterminate(public val halt: GateClosed.Reason.LogStopped) : ControlOutcome {
         override val index: Long get() = COMMIT_UNKNOWN
     }
 
@@ -260,8 +262,8 @@ public sealed interface ControlConflict {
      * unknown/divergent or retired edge, a retire of a non-CLOSING edge, or a retire refused
      * **locally** because the edge is not drained (retiring a non-drained edge would strand its
      * outstanding entitlement, since a RETIRED edge is no longer on the live lineage the data plane
-     * drains through). Also any act a peer refuses because it has already halted at a log entry it
-     * cannot read, and a mint whose key an earlier run under a reused incarnation already used
+     * drains through). Also any act a peer refuses because its control log has already stopped
+     * ([GateClosed.Reason.LogStopped]), and a mint whose key an earlier run under a reused incarnation already used
      * (`heddleGoverned`'s `incarnation`). The [reason] is a diagnostic string.
      */
     public data class Refused(public val reason: String) : ControlConflict
@@ -429,6 +431,17 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.heddle.HeddleControl
  * build that can read the entry, or starting the group on a fresh log; there is no migrator. A restart
  * alone replays to the same entry and halts again.
  *
+ * ## Raft can stop the log too, and go on again
+ *
+ * Raft gives this plane nothing from the first entry on that this build's Raft is too old to read ([RaftNode.needsUpdate]). [noteNeedsUpdate]
+ * treats that as a halt: it shuts the gate and releases every caller that waits, since an act can commit behind such an entry and never arrive
+ * here. This is the one move of the gate outside the apply loop, and it lies over [closedBecause] rather than in it. So what Raft still delivers
+ * from before the entry applies as usual, and moves the gate underneath.
+ *
+ * **It ends when Raft says so, and the gate is then what the log says.** Raft takes `needsUpdate` back only when another leader has replaced the
+ * entry, so it was never committed. Nothing was skipped: the log goes on at the next index after the last one applied here, and this peer was
+ * only behind, as any follower can be with its gate open. A quiesce mark or a departure that it has yet to see arrives in log order, as it always does.
+ *
  * Nothing is stepped over, including bytes heddle never wrote: this plane cannot tell those from an
  * act it has lost the means to read, so it does not try. Raft's own no-ops and membership entries
  * never reach it, because raft withholds them as [Committed.Internal].
@@ -479,9 +492,12 @@ internal class HeddleControlPlane(
      * Why this peer may not author entitlement, or `null` when it may. Written ONLY by [applyEntry],
      * under [lock], in index order; read without the lock so the data plane's `reserve` and `schedule`
      * never wait on an apply in progress. Once it holds a [GateClosed.Reason.UnreadableControlEntry]
-     * it never moves again, because [applyEntry] applies nothing further.
+     * it never moves again, because [applyEntry] applies nothing further. [writeGateClosedBecause] is what a caller sees.
      */
     private val closedBecause = atomic<GateClosed.Reason?>(GateClosed.Reason.AwaitingEnrollment)
+
+    /** [RaftNode.needsUpdate] as this plane has acted on it. Written only by [noteNeedsUpdate], under [lock]. */
+    private val needsUpdate = atomic(false)
 
     /**
      * The keys of `Enroll(self)` and `Depart(self)` acts this instance issued and has not yet seen
@@ -520,6 +536,7 @@ internal class HeddleControlPlane(
     val revocation: RevocationSeam = FencedRevocationSeam(raft)
 
     init {
+        scope.launch { raft.needsUpdate.collect(::noteNeedsUpdate) }
         scope.launch {
             raft.committedFrom(nextIndex).collect { committed ->
                 when (committed) {
@@ -543,7 +560,12 @@ internal class HeddleControlPlane(
     }
 
     /** Why this peer's write gate is closed, or `null` when it is open (see the class KDoc). */
-    val writeGateClosedBecause: GateClosed.Reason? get() = closedBecause.value
+    val writeGateClosedBecause: GateClosed.Reason?
+        get() {
+            val byTheLog = closedBecause.value
+            val tooOld = needsUpdate.value && byTheLog !is GateClosed.Reason.UnreadableControlEntry
+            return if (tooOld) GateClosed.Reason.NeedsUpdate else byTheLog
+        }
 
     /** Whether this thread is inside the control lock: a test's witness. */
     fun isLockHeldByThisThreadForTest(): Boolean = lock.isHeldByThisThread()
@@ -606,20 +628,20 @@ internal class HeddleControlPlane(
      * gave up on an `Enroll(self)` or `Depart(self)` needs no repair, whether the entry applied before
      * the timeout or commits after it (see the class KDoc).
      *
-     * **Halted.** Once this peer has met a log entry it cannot read, this answers a
+     * **Halted.** Once this peer's log has stopped, at an entry it cannot read or because Raft needs an update, this answers a
      * [ControlOutcome.Conflict] at [ControlOutcome.NOT_COMMITTED] without proposing, so that answer
      * means the act was never written. A call registered before the halt gets
      * [ControlOutcome.Indeterminate] instead, once its proposal returns: its act may still commit, and
-     * nothing past the unreadable entry will ever apply here, so this peer cannot say.
+     * nothing past the unreadable entry applies here, so this peer cannot say.
      */
     suspend fun submit(command: ControlCommand, timeout: Duration? = null): ControlOutcome {
         val movesGate = movesOwnGate(command)
         val deferred = CompletableDeferred<Resolution>()
-        // One step against [latch], which holds the same lock: a call either sees the halt here and
-        // writes nothing, or is registered in time for the latch to release it. Split in two, a call
-        // could pass the check and then register after the latch, with nothing left to complete it.
+        // One step against [releaseWaiting], which holds the same lock: a call either sees the halt here and
+        // writes nothing, or is registered in time to be released. Split in two, a call
+        // could pass the check and then register after the halt, with nothing left to complete it.
         val (key, requestId) = lock.withLock {
-            halt()?.let { return refusedAsHalted(it) }
+            stopped()?.let { return refusedAsHalted(it) }
             val base = "${self.value}#$incarnation#$seq"
             val k = if (command is ControlCommand.Mint) base else "$base#$runNonce"
             if (movesGate) ownGateActs += k
@@ -636,11 +658,16 @@ internal class HeddleControlPlane(
             // The timeout spans BOTH the propose and the apply-await, so a leader *crash* (a forwarded
             // proposal that never commits and never rejects) surfaces instead of hanging forever.
             suspend fun proposeAndAwait(): ControlOutcome {
-                val own = proposeWithRetry(bytes, requestId)
+                val own = when (val proposed = proposeWithRetry(bytes, requestId)) {
+                    is Proposed.At -> proposed.index
+                    // Nothing was written, unless a try before this one was.
+                    is Proposed.NeedsUpdate ->
+                        return if (proposed.mayBeWritten) ControlOutcome.Indeterminate(GateClosed.Reason.NeedsUpdate) else refusedAsHalted(GateClosed.Reason.NeedsUpdate)
+                }
                 return when (val resolution = deferred.await()) {
                     is Resolution.Decided -> resolution.outcome
                     // Written at its own index, and deduped there against the key the older entry holds.
-                    is Resolution.KeyHeldBy -> refusedAsReused(key, resolution.heldAt, own.index)
+                    is Resolution.KeyHeldBy -> refusedAsReused(key, resolution.heldAt, own)
                 }
             }
             return if (timeout == null) proposeAndAwait() else withTimeout(timeout) { proposeAndAwait() }
@@ -656,29 +683,40 @@ internal class HeddleControlPlane(
         else -> false
     }
 
-    /** Propose [bytes] and return the entry it committed as. */
-    private suspend fun proposeWithRetry(bytes: ByteArray, requestId: Long): LogEntry {
+    /** Propose [bytes] and say where it committed, or that Raft is too old for its log to propose at all. */
+    private suspend fun proposeWithRetry(bytes: ByteArray, requestId: Long): Proposed {
         var attempts = 0
         while (true) {
             try {
-                return raft.propose(bytes, requestId)
+                return Proposed.At(raft.propose(bytes, requestId).index)
             } catch (e: LeadershipLostException) {
                 // A forwarded proposal was rejected by a stepping-down leader; retry on the next leader
                 // with the SAME requestId (Raft §8 dedup) and requestKey (apply-side dedup) — exactly-once.
                 if (++attempts >= MAX_PROPOSE_RETRIES) throw e
+            } catch (_: LogNeedsUpdateException) {
+                // This try sent nothing. One before it was with a leader that stepped down, and may yet commit.
+                return Proposed.NeedsUpdate(mayBeWritten = attempts > 0)
             }
         }
     }
 
-    private fun halt(): GateClosed.Reason.UnreadableControlEntry? =
-        closedBecause.value as? GateClosed.Reason.UnreadableControlEntry
+    /** Whether the apply loop has halted for good, at an entry it cannot read. */
+    private fun halted(): Boolean = closedBecause.value is GateClosed.Reason.UnreadableControlEntry
 
-    private fun refusedAsHalted(halt: GateClosed.Reason.UnreadableControlEntry): ControlOutcome =
+    /** Why nothing new reaches this peer from the log, or `null` when it does. */
+    private fun stopped(): GateClosed.Reason.LogStopped? = writeGateClosedBecause as? GateClosed.Reason.LogStopped
+
+    private fun refusedAsHalted(halt: GateClosed.Reason.LogStopped): ControlOutcome =
         ControlOutcome.Conflict(
             ControlOutcome.NOT_COMMITTED,
             ControlConflict.Refused(
-                "control log halted at the unreadable entry at index ${halt.index} " +
-                    "(format version ${halt.version}): this peer applies nothing past it",
+                when (halt) {
+                    is GateClosed.Reason.UnreadableControlEntry ->
+                        "control log halted at the unreadable entry at index ${halt.index} " +
+                            "(format version ${halt.version}): this peer applies nothing past it"
+                    GateClosed.Reason.NeedsUpdate ->
+                        "the control log holds an entry from a newer kuilt that this one's Raft cannot read: update this app"
+                },
             ),
         )
 
@@ -736,8 +774,7 @@ internal class HeddleControlPlane(
      * kotlinx-serialization's own frames, while the type and message are the whole diagnosis (#1596).
      */
     private fun applyEntry(entry: LogEntry) {
-        if (halt() != null) return
-        val gateBefore = closedBecause.value
+        if (halted()) return
         val decoded = ControlLogCodec.decode(entry.command)
         if (decoded is ControlEntry.Unreadable) {
             logger.error {
@@ -746,7 +783,7 @@ internal class HeddleControlPlane(
                     "Writes are refused until a build can read it or the group starts a fresh log: ${decoded.failure}"
             }
         }
-        lock.withLock {
+        movingTheGate {
             // First, so it runs first once the lock is let go: whatever the effects queued after it
             // resume reads the ledger this apply wrote.
             lock.afterRelease(sink::publish)
@@ -755,18 +792,48 @@ internal class HeddleControlPlane(
                 is ControlEntry.Act -> applyAct(decoded.envelope, entry.index, raft.mayHaveProposed(entry))
             }
         }
-        // Outside the lock, so a waiter's retry never runs inside an apply.
-        if (closedBecause.value != gateBefore) gateMoved()
     }
 
-    /**
-     * Close the gate for good and release every caller still waiting, none of whom can be told whether
-     * their act commits (see [ControlOutcome.Indeterminate]). Called under [lock].
-     */
+    /** Act on Raft's word that it is too old for its log, or no longer is (see the class KDoc). */
+    private fun noteNeedsUpdate(needed: Boolean) {
+        if (needed == needsUpdate.value) return
+        if (needed) {
+            logger.warn {
+                "[heddle:${self.value}] the control log holds an entry from a newer kuilt that this one's Raft cannot read. " +
+                    "Writes are refused until this app is updated, or another leader replaces the entry"
+            }
+        } else {
+            logger.info { "[heddle:${self.value}] another leader replaced the entry that this one's Raft could not read: the control log goes on" }
+        }
+        movingTheGate {
+            needsUpdate.value = needed
+            if (needed) releaseWaiting(GateClosed.Reason.NeedsUpdate)
+        }
+    }
+
+    /** Run [step] under [lock], and tell the data plane if it moved the gate: outside the lock, so a waiter's retry never runs inside an apply. */
+    private inline fun movingTheGate(step: () -> Unit) {
+        val moved = lock.withLock {
+            val before = writeGateClosedBecause
+            step()
+            writeGateClosedBecause != before
+        }
+        if (moved) gateMoved()
+    }
+
+    /** Close the gate for good, at an entry this peer cannot read. Called under [lock]. */
     private fun latch(index: Long, version: Int?) {
         val reason = GateClosed.Reason.UnreadableControlEntry(index, version)
         closedBecause.value = reason
-        val outcome = ControlOutcome.Indeterminate(reason)
+        releaseWaiting(reason)
+    }
+
+    /**
+     * Release every caller still waiting, none of whom can be told whether their act commits (see
+     * [ControlOutcome.Indeterminate]). Called under [lock].
+     */
+    private fun releaseWaiting(stopped: GateClosed.Reason.LogStopped) {
+        val outcome = ControlOutcome.Indeterminate(stopped)
         val waiting = pending.values.map { it.deferred }
         lock.afterRelease { waiting.forEach { it.complete(Resolution.Decided(outcome)) } }
     }
@@ -984,10 +1051,18 @@ internal class HeddleControlPlane(
                     val edge = command.edge
                     lock.afterRelease {
                         scope.launch {
-                            val outcome = runCatchingCancellable {
+                            val acking = runCatchingCancellable {
                                 submit(ControlCommand.QuiesceAck(edge, self, finals))
                             }
-                            outcome.onFailure { e ->
+                            acking.onSuccess { outcome ->
+                                if (outcome !is ControlOutcome.Applied) {
+                                    logger.warn {
+                                        "[heddle:${self.value}] no QuiesceAck for ${edge.value}: $outcome. The fence stays open " +
+                                            "until it lands, and a new quiesce of that edge sends it again"
+                                    }
+                                }
+                            }
+                            acking.onFailure { e ->
                                 logger.warn(e) {
                                     "[heddle:${self.value}] failed to submit QuiesceAck for ${edge.value} — " +
                                         "the fence stays open and any Reconcile for that edge is refused until it lands"
@@ -1157,6 +1232,15 @@ internal class HeddleControlPlane(
 
     /** A local call awaiting its act's outcome, with the [command] it proposed so a different entry under its key is caught. */
     private class PendingAct(val command: ControlCommand, val deferred: CompletableDeferred<Resolution>)
+
+    /** What became of a proposal. */
+    private sealed interface Proposed {
+        /** It committed at [index]. */
+        class At(val index: Long) : Proposed
+
+        /** Raft refused it, being too old for its log. [mayBeWritten] when an earlier try was sent. */
+        class NeedsUpdate(val mayBeWritten: Boolean) : Proposed
+    }
 
     /** What the apply loop tells a waiting call. */
     private sealed interface Resolution {
