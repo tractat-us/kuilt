@@ -1,12 +1,15 @@
 package us.tractat.kuilt.conformance
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -125,6 +128,29 @@ class DeadLinkRigTest {
     fun aFabricThatRepeatsAFrameWhileItsFirstLinksCrossIsRefused(): TestResult =
         refused("heard", DeadLink.LetsThePeerBack(rig { SaysItTwice(it) })) { runTwoFirstLinksThatCross() }
 
+    /** The one exception. The far end wrote 0 and 1 on the link that lost, and that link opened here after the winner had brought 2. */
+    @Test
+    fun theFirstFramesMayComeLateAsOneRun(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) })).runTwoFirstLinksThatCross()
+    }
+
+    @Test
+    fun aMeshThatMixesTheFramesOfTwoFirstLinksIsRefused(): TestResult =
+        refused("in order but for one run", DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 3, 1)) })) { runTwoFirstLinksThatCross() }
+
+    @Test
+    fun aMeshWhoseTwoEndsBothHearFirstFramesLateIsRefused(): TestResult = refused(
+        "both ends heard a run late",
+        DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1), atAwake = listOf(1, 0)) }),
+    ) { runTwoFirstLinksThatCross() }
+
+    /** Only when both ends dial can two new links cross. With one dial, no frame may come late. */
+    @Test
+    fun aFabricWhoseRedialPutsFramesOutOfOrderIsRefused(): TestResult = refused(
+        "one end dials: asleep heard",
+        DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) }),
+    ) { runAHealthyLinkThatIsDialledAgain() }
+
     @Test
     fun aPairThatHasMetBeforeIsNoPairOfStrangers(): TestResult =
         refused("rig: they have met", DeadLink.LetsThePeerBack(met())) { runTwoFirstLinksThatCross() }
@@ -193,6 +219,23 @@ class DeadLinkRigTest {
 
     private class SaysItTwice(private val base: Seam) : Seam by base {
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = repeat(2) { base.sendTo(peer, payload) }
+    }
+
+    /** Each end's app gets the first frames in another order than they came. */
+    private class HearsInOrder(base: DeadLinkPair, atAsleep: List<Int>, atAwake: List<Int> = emptyList()) : DeadLinkPair by base {
+        override val awake: Seam = Shuffled(base.awake, atAwake)
+        override val asleep: Seam = Shuffled(base.asleep, atAsleep)
+
+        private class Shuffled(base: Seam, order: List<Int>) : Seam by base {
+            override val incoming: Flow<Swatch> = flow {
+                val first = mutableListOf<Swatch>()
+                base.incoming.collect { frame ->
+                    if (first.size == order.size) return@collect emit(frame)
+                    first += frame
+                    if (first.size == order.size) order.forEach { emit(first[it]) }
+                }
+            }
+        }
     }
 
     private class KeepsItToItself(private val base: DeadLinkPair) : DeadLinkPair by base {
