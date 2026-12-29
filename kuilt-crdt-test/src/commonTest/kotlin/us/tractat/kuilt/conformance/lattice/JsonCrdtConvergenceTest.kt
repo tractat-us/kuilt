@@ -29,23 +29,23 @@ internal class JsonCrdtConvergenceTest : LatticeLawSuite<JsonCrdt>() {
         // is where that shows.
         alphabet = {
             op("set-leaf", OpKind.ASSERT) { state, replica, random ->
-                state.piece { it.set(replicaIds[replica], focusKey, JsonContent.Value("v${random.nextInt(4)}")) }
+                state.piece { it.edit(replicaIds[replica]) { set(focusKey, JsonContent.Value("v${random.nextInt(4)}")) } }
             }
             op("set-obj", OpKind.ASSERT) { state, replica, _ ->
-                state.piece { it.set(replicaIds[replica], focusKey, JsonContent.Object("f" to JsonContent.Value("obj"))) }
+                state.piece { it.edit(replicaIds[replica]) { set(focusKey, JsonContent.Object("f" to JsonContent.Value("obj"))) } }
             }
             op("set-leaf-roam", OpKind.ASSERT) { state, replica, random ->
-                state.piece { it.set(replicaIds[replica], keys[random.nextInt(keys.size)], JsonContent.Value("v${random.nextInt(4)}")) }
+                state.piece { it.edit(replicaIds[replica]) { set(keys[random.nextInt(keys.size)], JsonContent.Value("v${random.nextInt(4)}")) } }
             }
             op("insert-roam", OpKind.ASSERT) { state, replica, random ->
                 val key = keys[random.nextInt(keys.size)]
-                state.piece { it.insert(replicaIds[replica], key, it.elements(key).lastOrNull(), JsonContent.Value("item")) }
+                state.piece { it.edit(replicaIds[replica]) { insert(key, elements(key).lastOrNull(), JsonContent.Value("item")) } }
             }
             op("remove", OpKind.RETIRE) { state, replica, _ ->
-                state.piece { it.remove(replicaIds[replica], focusKey) }
+                state.piece { it.edit(replicaIds[replica]) { remove(focusKey) } }
             }
             op("remove-roam", OpKind.RETIRE) { state, replica, random ->
-                state.piece { it.remove(replicaIds[replica], keys[random.nextInt(keys.size)]) }
+                state.piece { it.edit(replicaIds[replica]) { remove(keys[random.nextInt(keys.size)]) } }
             }
         },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the

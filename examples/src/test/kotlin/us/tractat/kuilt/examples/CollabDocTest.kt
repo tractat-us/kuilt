@@ -79,10 +79,10 @@ class CollabDocTest {
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
             // Alice sets the document title.
-            aliceDoc.mutate { it.set(aliceDoc.replica, JsonPath("title"), JsonContent.Value("Quarterly Report")) }
+            aliceDoc.mutate { it.edit(aliceDoc.replica) { set(JsonPath("title"), JsonContent.Value("Quarterly Report")) } }
 
             // Bob concurrently sets the author field.
-            bobDoc.mutate { it.set(bobDoc.replica, JsonPath("author"), JsonContent.Value("Bob")) }
+            bobDoc.mutate { it.edit(bobDoc.replica) { set(JsonPath("author"), JsonContent.Value("Bob")) } }
 
             delay(10) // advance virtual time so all delta broadcasts deliver
 
@@ -122,8 +122,8 @@ class CollabDocTest {
 
             // Alice and Bob each populate a different nested key in "profile".
             val profile = JsonPath("profile")
-            aliceDoc.mutate { it.set(aliceDoc.replica, profile / "name", JsonContent.Value("Alice")) }
-            bobDoc.mutate { it.set(bobDoc.replica, profile / "location", JsonContent.Value("London")) }
+            aliceDoc.mutate { it.edit(aliceDoc.replica) { set(profile / "name", JsonContent.Value("Alice")) } }
+            bobDoc.mutate { it.edit(bobDoc.replica) { set(profile / "location", JsonContent.Value("London")) } }
 
             delay(10) // advance virtual time so all delta broadcasts deliver
 

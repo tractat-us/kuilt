@@ -3,6 +3,7 @@
 package us.tractat.kuilt.quilter
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -53,7 +54,7 @@ class QuilterJsonCrdtTest {
         val diary = JsonPath("diaries") / name
         var written = 0
 
-        fun write() = quilter.mutate { it.insert(id, diary, it.elements(diary).lastOrNull(), JsonContent.Value(++written)) }
+        fun write() = quilter.mutate { it.edit(id) { insert(diary, elements(diary).lastOrNull(), JsonContent.Value(++written)) } }
     }
 
     private inner class Room(private val scope: TestScope, private val chaos: ChaosConfig) {
@@ -84,13 +85,13 @@ class QuilterJsonCrdtTest {
         val room = Room(this, ChaosConfig(partitioned = { apart }))
         val ann = room.join("Ann")
         val bob = room.join("Bob")
-        ann.quilter.mutate { it.set(ann.id, votes, JsonContent.Value(3)) }
+        ann.quilter.mutate { it.edit(ann.id) { set(votes, JsonContent.Value(3)) } }
         advanceUntilIdle()
         val seenByBob = bob.doc[votes]
         apart = true
-        ann.quilter.mutate { it.remove(ann.id, poll) }
-        ann.quilter.mutate { it.set(ann.id, votes, JsonContent.Value(5)) }
-        bob.quilter.mutate { it.set(bob.id, votes, JsonContent.Value(4)) }
+        ann.quilter.mutate { it.edit(ann.id) { remove(poll) } }
+        ann.quilter.mutate { it.edit(ann.id) { set(votes, JsonContent.Value(5)) } }
+        bob.quilter.mutate { it.edit(bob.id) { set(votes, JsonContent.Value(4)) } }
         advanceUntilIdle()
         apart = false
         room.settle()
@@ -157,12 +158,12 @@ class QuilterJsonCrdtTest {
         val value = JsonContent.Value(random.nextInt(1000))
         val before = doc
         when (random.nextInt(8)) {
-            0 -> quilter.mutate { it.remove(id, poll) }
-            1 -> venue?.let { gone -> quilter.mutate { it.remove(id, list / gone) } }
-            2 -> venue?.let { place -> quilter.mutate { it.set(id, list / place / "price", value) } }
-            3, 4 -> quilter.mutate { it.insert(id, list, venue, JsonContent.Object("name" to value)) }
-            5 -> quilter.mutate { it.set(id, poll, JsonContent.Object("votes" to value)) }
-            else -> quilter.mutate { it.set(id, votes / name, value) }
+            0 -> quilter.mutate { it.edit(id) { remove(poll) } }
+            1 -> venue?.let { gone -> quilter.mutate { it.edit(id) { remove(list / gone) } } }
+            2 -> venue?.let { place -> quilter.mutate { it.edit(id) { set(list / place / "price", value) } } }
+            3, 4 -> quilter.mutate { it.edit(id) { insert(list, venue, JsonContent.Object("name" to value)) } }
+            5 -> quilter.mutate { it.edit(id) { set(poll, JsonContent.Object("votes" to value)) } }
+            else -> quilter.mutate { it.edit(id) { set(votes / name, value) } }
         }
         return doc[poll] == null && before[poll] != null || doc.elements(list).size < before.elements(list).size
     }
@@ -174,20 +175,44 @@ class QuilterJsonCrdtTest {
         val ann = room.join("Ann")
         val bob = room.join("Bob")
         val venues = JsonPath("venues")
-        ann.quilter.mutate { it.set(ann.id, venues, JsonContent.List(JsonContent.Value("bar"), JsonContent.Value("park"))) }
+        ann.quilter.mutate { it.edit(ann.id) { set(venues, JsonContent.List(JsonContent.Value("bar"), JsonContent.Value("park"))) } }
         advanceUntilIdle()
         val bar = bob.doc.elements(venues).first()
-        ann.quilter.mutate { it.remove(ann.id, venues / bar) }
+        ann.quilter.mutate { it.edit(ann.id) { remove(venues / bar) } }
         advanceUntilIdle()
         val before = bob.doc
-        assertFailsWith<ElementGoneException> { bob.quilter.mutate { it.set(bob.id, venues / bar, JsonContent.Value("pub")) } }
+        assertFailsWith<ElementGoneException> { bob.quilter.mutate { it.edit(bob.id) { set(venues / bar, JsonContent.Value("pub")) } } }
         val after = bob.doc
-        bob.quilter.mutate { it.insert(bob.id, venues, bar, JsonContent.Value("pub")) }
+        bob.quilter.mutate { it.edit(bob.id) { insert(venues, bar, JsonContent.Value("pub")) } }
         advanceUntilIdle()
         assertAll(
             { assertEquals(before, after) },
             { assertEquals(JsonContent.List(JsonContent.Value("pub"), JsonContent.Value("park")), ann.doc["venues"]) },
             { assertEquals(ann.bytes, bob.bytes) },
         )
+    }
+
+    /** Bob never sees the new name with the old price, also for a moment. */
+    @Test
+    fun oneEditArrivesAsOneChange() = runTest(UnconfinedTestDispatcher()) {
+        val room = Room(this, ChaosConfig())
+        val ann = room.join("Ann")
+        val bob = room.join("Bob")
+        val name = JsonPath("name")
+        val price = JsonPath("price")
+        val seen = mutableListOf<JsonContent.Object>()
+        backgroundScope.launch { bob.quilter.state.collect { seen += it.content } }
+        fun write(called: String, costs: Int) = ann.quilter.mutate {
+            it.edit(ann.id) {
+                set(name, JsonContent.Value(called))
+                set(price, JsonContent.Value(costs))
+            }
+        }
+        write("bar", 40)
+        advanceUntilIdle()
+        write("pub", 30)
+        advanceUntilIdle()
+        fun both(called: String, costs: Int) = JsonContent.Object("name" to JsonContent.Value(called), "price" to JsonContent.Value(costs))
+        assertEquals(listOf(JsonContent.Object(), both("bar", 40), both("pub", 30)), seen)
     }
 }

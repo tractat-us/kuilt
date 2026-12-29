@@ -38,7 +38,7 @@ class JsonCrdtTest {
 
     @Test
     fun setThenGet() {
-        val doc = JsonCrdt.empty().piece { it.set(ann, JsonPath("title"), JsonContent.Value("Dinner")) }
+        val doc = JsonCrdt.empty().piece { it.edit(ann) { set(JsonPath("title"), JsonContent.Value("Dinner")) } }
         assertAll(
             { assertEquals(JsonContent.Value("Dinner"), doc["title"]) },
             { assertEquals(setOf("title"), doc.keys) },
@@ -73,8 +73,8 @@ class JsonCrdtTest {
     fun nestedObjectMerge() {
         val name = JsonPath("profile") / "name"
         val city = JsonPath("profile") / "city"
-        val byAnn = JsonCrdt.empty().piece { it.set(ann, name, JsonContent.Value("Ann")) }
-        val byBob = JsonCrdt.empty().piece { it.set(bob, city, JsonContent.Value("Paris")) }
+        val byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(name, JsonContent.Value("Ann")) } }
+        val byBob = JsonCrdt.empty().piece { it.edit(bob) { set(city, JsonContent.Value("Paris")) } }
         val both = JsonContent.Object("name" to JsonContent.Value("Ann"), "city" to JsonContent.Value("Paris"))
         assertEquals(both, byAnn.piece(byBob)["profile"])
     }
@@ -82,19 +82,19 @@ class JsonCrdtTest {
     @Test
     fun addWinsOverConcurrentRemove() {
         val title = JsonPath("title")
-        val both = JsonCrdt.empty().piece { it.set(ann, title, JsonContent.Value("Dinner")) }
-        val byAnn = both.piece { it.remove(ann, title) }
-        val byBob = both.piece { it.set(bob, title, JsonContent.Value("Lunch")) }
+        val both = JsonCrdt.empty().piece { it.edit(ann) { set(title, JsonContent.Value("Dinner")) } }
+        val byAnn = both.piece { it.edit(ann) { remove(title) } }
+        val byBob = both.piece { it.edit(bob) { set(title, JsonContent.Value("Lunch")) } }
         assertEquals(JsonContent.Value("Lunch"), byAnn.piece(byBob)["title"])
     }
 
     @Test
     fun concurrentScalarWritesProduceMultiValue() {
         val title = JsonPath("title")
-        val byAnn = JsonCrdt.empty().piece { it.set(ann, title, JsonContent.Value("Dinner")) }
-        val byBob = JsonCrdt.empty().piece { it.set(bob, title, JsonContent.Value("Lunch")) }
+        val byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(title, JsonContent.Value("Dinner")) } }
+        val byBob = JsonCrdt.empty().piece { it.edit(bob) { set(title, JsonContent.Value("Lunch")) } }
         val both = byAnn.piece(byBob)
-        val settled = both.piece { it.set(ann, title, JsonContent.Value("Dinner")) }
+        val settled = both.piece { it.edit(ann) { set(title, JsonContent.Value("Dinner")) } }
         assertAll(
             { assertEquals(setOf<JsonValue>(JsonValue.Str("Dinner"), JsonValue.Str("Lunch")), (both["title"] as JsonContent.Value).candidates) },
             { assertEquals(JsonContent.Value("Dinner"), settled["title"]) },
@@ -127,15 +127,6 @@ class JsonCrdtTest {
             { assertEquals(listOf("bar", "pier", "café", "park").map(::text), with(after = ids[0])) },
             { assertEquals(listOf("bar", "café", "park", "pier").map(::text), with(after = ids.lastOrNull())) },
         )
-    }
-
-    /** So an app can go on with what it has just added. */
-    @Test
-    fun theChangeSaysTheIdOfANewElement() {
-        val inner = venues / shortlist.elements(venues)[1] / "dishes"
-        val change = shortlist.insert(bob, inner, after = null, text("soup"))
-        val dish = change.delta.elements(inner).single()
-        assertEquals(text("soup"), shortlist.piece(change)[inner / dish])
     }
 
     /** An id holds for as long as the element is there, whatever is written in it and beside it. */
