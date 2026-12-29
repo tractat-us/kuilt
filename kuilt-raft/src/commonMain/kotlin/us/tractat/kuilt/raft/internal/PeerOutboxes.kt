@@ -114,16 +114,17 @@ internal class PeerOutboxes(
 
     /**
      * In place, and not at the end: a kind that is renewed often would otherwise never reach the front. A heartbeat behind
-     * which entries wait goes to the end all the same, since it says what was sent before it ([EntryStream]). Those entries
-     * are as good a sign of life.
+     * which entries or a chunk of a snapshot wait goes to the end all the same, since it says what was sent before it
+     * ([EntryStream], [SnapshotSender.lost]). Those are as good a sign of life. So does the answer to one, behind the answer
+     * to a chunk.
      */
     private fun ArrayDeque<RaftMessage>.put(message: RaftMessage) {
         val older = if (message.onlyNewestCounts) indexOfFirst { it::class == message::class && it.onlyNewestCounts } else -1
         when {
             older < 0 -> addLast(message)
-            subList(older, size).any { it is RaftMessage.AppendEntries && it.entries.isNotEmpty() } -> {
-                removeAt(older)
-                addLast(message)
+            subList(older, size).any { message.speaksOf(it) } -> {
+                val replaced = removeAt(older)
+                addLast(message.withWhatItReplaces(replaced))
             }
             else -> this[older] = message.withWhatItReplaces(this[older])
         }
@@ -149,6 +150,14 @@ private val RaftMessage.onlyNewestCounts: Boolean
         is RaftMessage.RequestVoteResponse,
         is RaftMessage.TimeoutNow -> true
     }
+
+/** Whether the far end reads this message as sent after [earlier], and would take [earlier] for lost if it came later. */
+private fun RaftMessage.speaksOf(earlier: RaftMessage): Boolean = when (this) {
+    is RaftMessage.AppendEntries ->
+        earlier is RaftMessage.InstallSnapshot || earlier is RaftMessage.AppendEntries && earlier.entries.isNotEmpty()
+    is RaftMessage.AppendEntriesResponse -> earlier is RaftMessage.InstallSnapshotResponse
+    else -> false
+}
 
 /**
  * This answer, saying no less than [older], whose place it takes. Without that an [EntryStream] would take its probe for lost.

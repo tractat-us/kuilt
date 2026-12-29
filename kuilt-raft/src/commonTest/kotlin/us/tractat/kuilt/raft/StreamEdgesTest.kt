@@ -7,14 +7,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.test.assertAll
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-
-private const val KIB = 1024
 
 /** To whom, and when, the leader does not send entries that wait (#4833). */
 class StreamEdgesTest {
@@ -113,9 +110,6 @@ class StreamEdgesTest {
 
         assertEquals(large.index - 1, answeredBefore, "the last entry that the peer had said it has when the large one went")
     }
-
-    /** Timings with room for a slow link. */
-    private fun patient() = RaftConfig(5.seconds, 8.seconds, 2.seconds, expectVirtualTime = true, random = Random(RAFT_TEST_SEED))
 
     private fun InMemoryRaftNetwork.Sent.entries(): List<LogEntry> = (message as? RaftMessage.AppendEntries)?.entries.orEmpty()
 

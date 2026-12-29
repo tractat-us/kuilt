@@ -223,4 +223,21 @@ class SnapshotReceiverTest {
             { assertContentEquals(chunks.reduce { a, b -> a + b }, done.bytes) },
         )
     }
+
+    /** A snapshot that the node has by other ways frees its own buffer, and leaves that of another one alone (#4893). */
+    @Test
+    fun forgetClearsOnlyTheSnapshotItNames() {
+        val r = receiver()
+        r.onChunk(meta, offset = 0L, data = byteArrayOf(1, 2), done = false)
+
+        r.forget(meta.copy(lastIncludedIndex = meta.lastIncludedIndex - 1))
+        val kept = r.onChunk(meta, offset = 2L, data = byteArrayOf(3), done = false)
+        r.forget(meta)
+        val forgotten = r.onChunk(meta, offset = 3L, data = byteArrayOf(4), done = false)
+
+        assertAll(
+            { assertEquals<ChunkOutcome>(ChunkOutcome.AwaitMore(3L), kept) },
+            { assertEquals<ChunkOutcome>(ChunkOutcome.ReAdvertise(0L), forgotten) },
+        )
+    }
 }

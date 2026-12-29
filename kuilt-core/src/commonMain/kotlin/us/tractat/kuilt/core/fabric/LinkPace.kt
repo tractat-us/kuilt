@@ -69,9 +69,10 @@ internal sealed interface StallClock {
  * counts in slices, ten to a bound. However late a slice comes, it counts as one, so a device that was suspended
  * does not blame the far end for its own sleep.
  *
- * What starts the clock again: a report that names a higher count. What buys time on it: anything that arrives, by
- * its [pieceWeight], 64 KiB for one [stallBound]. A report can wait behind at most one [ownWindow] of the far end's
- * own data, so between two reports no more than that buys time.
+ * What starts the clock again: a report that names a higher count, or the same one while a piece is unreported. The far end
+ * repeats its last count to say that its app goes on, though it has no room for our next piece yet (#4903). What buys time on
+ * the clock: anything that arrives, by its [pieceWeight], 64 KiB for one [stallBound]. A report can wait behind at most one
+ * [ownWindow] of the far end's own data, so between two reports no more than that buys time.
  *
  * **While the path is out** ([path]) that clock stands still, and it goes on from there when the path is back. If it
  * began again, a path that comes and goes would keep a dead link for ever. A clock of its own times each outage, in the
@@ -195,13 +196,17 @@ internal class LinkPace(
         }
     }
 
-    /** The far end reported that it has taken [count] pieces in all. A fault ends the link. */
+    /**
+     * The far end reported that it has taken [count] pieces in all. A fault ends the link.
+     *
+     * The same count again makes no room, and leaves [isQuiet] as it is. It shows that the far app goes on. A lower one shows nothing.
+     */
     fun reportArrived(count: Long, now: Duration): PaceFault? = lock.withLock {
         passTo(now)
         // The piece in hand counts as sent. The far end can take it, and say so, before the transport's send
         // returns here.
         if (count > offered) return@withLock PaceFault.ReportsTooMany(count, offered)
-        if (count <= reported) return@withLock null
+        if (count < reported || offered == reported) return@withLock null
         repeat((count - reported).toInt()) { unreportedWeight -= unreported.removeFirst() }
         reported = count
         lastGood = now
@@ -292,7 +297,7 @@ internal class LinkPace(
 
     /**
      * How long the far end gave no cause for complaint: from the first event here, as the link opens, to when its silence began. That
-     * is the last report that named a higher count, or the last hand-over that began when it owed no report.
+     * is the last report that started the clock again, or the last hand-over that began when it owed no report.
      */
     fun wasGoodFor(): Duration = lock.withLock { start?.let { (lastGood - it).coerceAtLeast(ZERO) } ?: ZERO }
 

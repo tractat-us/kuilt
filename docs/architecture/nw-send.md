@@ -131,7 +131,7 @@ two minutes would be forgiven for them. The stall itself takes another 10 s to f
 **A peer that came back and kept up starts again from the beginning.** TCP and WebSocket do not say when their path is out. There an
 outage of 10 s with data on its way looks like a far end that has stopped, at both ends. Three healthy voters, after six
 outages of 12 s with 25 s of good network between, needed 79 to 92 s to have all their links back, where 8 s would do. So the mesh looks at how long
-the link that stalled had been good: from when it opened to when the silence began. That is the last report that named a higher count, or
+the link that stalled had been good: from when it opened to when the silence began. That is the last report that started its clock again, or
 the next hand-over after a time in which nothing was unreported. With 10 s or more, this stall is a first one.
 
 A peer whose network was out keeps up as soon as it is back. An app that hangs takes what fits in a buffer, and stops. **A link on which nothing
