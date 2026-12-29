@@ -466,6 +466,7 @@ internal class GatedSeam(private val delegate: Seam) : Seam {
     }
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
@@ -490,5 +491,6 @@ internal class DuplicatingSeam(private val delegate: Seam) : Seam {
     }
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

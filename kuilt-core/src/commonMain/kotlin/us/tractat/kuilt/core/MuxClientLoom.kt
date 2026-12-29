@@ -408,6 +408,9 @@ public class MuxClientLoom(
             current().sendTo(peer, payload)
         }
 
+        /** The current generation's. After a heal it starts again, as the peer had left with the one before. */
+        override fun arrivedFrom(peer: PeerId): Long? = current().arrivedFrom(peer)
+
         /** The current generation's answer. What an earlier one still held went down with its base. */
         override suspend fun flush(timeout: Duration): FlushOutcome = current().flush(timeout)
 

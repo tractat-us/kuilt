@@ -563,6 +563,7 @@ public final class us/tractat/kuilt/core/RoomAuthorizer$Companion {
 
 public final class us/tractat/kuilt/core/RoomHubSeam : us/tractat/kuilt/core/PrincipalRoster, us/tractat/kuilt/core/Seam {
 	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lus/tractat/kuilt/core/RoomAuthorizer;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -609,6 +610,7 @@ public abstract class us/tractat/kuilt/core/ScopedCloseable : java/lang/AutoClos
 }
 
 public abstract interface class us/tractat/kuilt/core/Seam {
+	public abstract fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public abstract fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun close$default (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;

@@ -109,6 +109,8 @@ interface Seam {
     val incoming: Flow<Swatch>              // single-collection
     suspend fun broadcast(payload: ByteArray)
     suspend fun sendTo(peer: PeerId, payload: ByteArray)
+    suspend fun flush(timeout: Duration): FlushOutcome  // whether what was sent has left this device
+    fun arrivedFrom(peer: PeerId): Long?    // bytes from a peer, unfinished frames included: a sign of life
     suspend fun close(reason: CloseReason = CloseReason.Normal)
 }
 ```

@@ -166,6 +166,7 @@ public final class us/tractat/kuilt/conformance/DelayedWovenLoom : us/tractat/ku
 }
 
 public final class us/tractat/kuilt/conformance/DelayedWovenSeam : us/tractat/kuilt/core/Seam {
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -1232,6 +1233,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun stateIsWovenAfterConnect ()V
 	public final fun stateStaysTornAfterClose ()V
 	public final fun survivorStopsAdvertisingADepartedPeer ()V
+	public final fun whatArrivesIsCounted ()V
 	public final fun wovenSeamCapabilityIsHonest ()V
 	public final fun wovenSeamSaysNoLessThanItsLoom ()V
 }
@@ -1252,6 +1254,7 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 	public final fun aSendToSelfIsRefused ()V
 	public final fun aTearUnderneathGoesThrough ()V
 	public fun absentPeerDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
+	public fun arrivedDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public fun closeDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun closeEndsTheSeam ()V
 	public final fun closeMayBeCalledTwice ()V
@@ -1263,6 +1266,7 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 	public fun tearDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun theBudgetLeavesRoomForTheFraming ()V
 	public fun tornSendDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
+	public final fun whatArrivesIsPassedOn ()V
 	public abstract fun wrap-rQ98c58 (Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun wrapBoth (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

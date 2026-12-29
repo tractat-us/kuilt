@@ -596,6 +596,9 @@ internal class MuxBase<K>(
             }
         }
 
+        // The link under every channel is one, so what comes on another channel counts here too.
+        override fun arrivedFrom(peer: PeerId): Long? = if (peer in peers.value) delegate.arrivedFrom(basePeerOf(peer)) else null
+
         /** The base's answer, for everything sent on the base: this view has no queue of its own. */
         override suspend fun flush(timeout: Duration): FlushOutcome = flushBelow(timeout) { delegate.flush(Duration.INFINITE) }
 

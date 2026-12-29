@@ -241,5 +241,6 @@ internal class RecordingSeam(private val inner: Seam) : Seam {
 
     override suspend fun close(reason: CloseReason) = inner.close(reason)
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

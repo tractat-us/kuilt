@@ -55,6 +55,7 @@ public final class us/tractat/kuilt/session/test/FakeRoom : us/tractat/kuilt/ses
 
 public final class us/tractat/kuilt/session/test/FakeRoom$FakeChannelSeam : us/tractat/kuilt/core/Seam {
 	public fun <init> (Lus/tractat/kuilt/session/test/FakeRoom;Ljava/lang/String;)V
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun deliver-PW_baCY (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;

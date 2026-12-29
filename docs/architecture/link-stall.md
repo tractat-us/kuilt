@@ -305,7 +305,10 @@ link.
 - **It does not time a slow network apart from a stopped reader.** A link that cannot carry 64 KiB in each
   bound, about 6.5 KB a second, is still let go. That is today's stated limit, in both directions.
 - **It finds no peer on an idle link.** With nothing unreported, no clock runs. Presence and the session's
-  heartbeats do that.
+  heartbeats do that. On a busy link the two work together. A ping cannot pass a large frame, so
+  `HeartbeatPartitionDetector` takes the bytes of an unfinished frame as a sign of life (`Seam.arrivedFrom`), and
+  holds no silence against a peer while a ping still waits on this device. It can afford the second because this
+  rule lets a peer go that takes nothing for 10 s. `HeartbeatConfig.timeout` has the limits (#3620).
 - **A frozen peer that was reading a large frame is noticed a little late on a slow network.** Reports
   that were already on their way still restart the clock as they arrive. The delay is what the network
   was holding, and no more (`pieces bigStops`).

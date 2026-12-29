@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FlushOutcome
@@ -81,6 +82,7 @@ public class FakeSeam(
     private val _broadcasts = mutableListOf<ByteArray>()
     private val _directed = mutableListOf<Pair<PeerId, ByteArray>>()
     private var sequenceCounter = 0L
+    private val arrived = MutableStateFlow<Map<PeerId, Long>>(emptyMap())
 
     init {
         // The constructor is the OTHER entry into `Torn`, and fixing `tear()` left it open (#2432).
@@ -142,6 +144,9 @@ public class FakeSeam(
         if (peer !in peers.value) throw PeerNotConnected(peer)
         _directed.add(peer to payload.copyOf())
     }
+
+    /** What [setArrived] said, for a peer that is here. */
+    override fun arrivedFrom(peer: PeerId): Long? = if (peer in peers.value) arrived.value[peer] else null
 
     override suspend fun close(reason: CloseReason) {
         tear(reason)
@@ -251,6 +256,11 @@ public class FakeSeam(
      */
     public suspend fun deliver(from: PeerId, payload: ByteArray) {
         deliver(Swatch(payload = payload.copyOf(), sender = from, sequence = ++sequenceCounter))
+    }
+
+    /** Make [arrivedFrom] answer [bytes] for [from], as a seam does that counts what has come of an unfinished frame. `null`: it cannot tell. */
+    public fun setArrived(from: PeerId, bytes: Long?) {
+        arrived.update { if (bytes == null) it - from else it + (from to bytes) }
     }
 
     // ── Internal helpers ──────────────────────────────────────────────────────
