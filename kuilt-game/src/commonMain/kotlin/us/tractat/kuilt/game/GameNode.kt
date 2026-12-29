@@ -40,6 +40,7 @@ import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
 import us.tractat.kuilt.raft.ClientIdentity
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
+import us.tractat.kuilt.raft.LogNeedsUpdateException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftNode
@@ -493,6 +494,9 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  * @throws IllegalArgumentException if [peerCount] < 1, [maxSpectators] < 0, or [placement] does
  *   not seat [AuthoritySeating.SessionPeers].
  * @throws DuplicateHostException if another peer on the same session already declared host.
+ * @throws LogNeedsUpdateException if [storage] holds a game that this kuilt is too old to read, because a newer one wrote part of it. That can
+ *   happen to a host who comes back. Ask the user for an update, and keep [storage]: the updated app calls this again with it and the game
+ *   goes on, with nothing lost.
  * @throws us.tractat.kuilt.core.PayloadTooLarge if seating a voter needs a membership entry larger
  *   than [seam] can carry. Thrown only before this returns. A player or spectator who does not fit
  *   later is logged and tried again, and the game goes on without them.
@@ -551,7 +555,7 @@ public suspend fun CoroutineScope.gameHost(
             channels = mux::channel,
         ),
     )
-    node.awaitLeadership()
+    node.awaitLeadershipUnlessTooOld()
 
     // The one membership writer the admission, spectator and eviction loops share (#3135).
     val membership = HostMembership(node, self)
@@ -575,6 +579,9 @@ public suspend fun CoroutineScope.gameHost(
  *
  * **Coming back.** A peer that returns with its old [storage] waits for the group too. That log can name it as a
  * voter although it was evicted since, so its seat counts only once a leader has spoken to it in this run.
+ *
+ * **An app that is too old.** If a newer kuilt has written something in the log that this one cannot read, this returns all the same once the peer
+ * has its seat. Watch [us.tractat.kuilt.raft.RaftNode.needsUpdate] on [GameSession.node], and ask the user for an update.
  *
  * **Roster-full detection.** If the host has already filled all `peerCount` seats and published
  * an admission-closed signal, [gameJoin] throws [RosterFullException] instead of suspending
@@ -710,6 +717,9 @@ public suspend fun CoroutineScope.gameJoin(
  *
  * **Coming back.** A spectator who returns with his old [storage] waits for the host like any other. If the
  * host is gone, that ends in [SpectateTimeoutException].
+ *
+ * **An app that is too old.** If a newer kuilt has written something in the log that this one cannot read, this returns all the same. Watch
+ * [us.tractat.kuilt.raft.RaftNode.needsUpdate] on [GameSession.node], and ask the user for an update.
  *
  * **No promotion.** A spectator's [GameSession.node] role stays [RaftRole.Learner]. Unlike [gameJoin]'s
  * learner, he is not promoted to voter on admission. To play, he closes this session and comes back
@@ -894,15 +904,31 @@ private suspend fun awaitSpectatorAdmissionOrThrow(
     if (!admitted) throw SpectatorsClosedException()
 }
 
+/**
+ * Whether somebody leads the group and has spoken to this node in this run. While the whole group waits for an update, the one who leads serves
+ * nobody and no node shows a [RaftNode.leader], but [RaftNode.groupWaitsForUpdate] comes from it (#4572).
+ */
+private fun RaftNode.aLeaderSpeaks(): Flow<Boolean> = combine(leader, groupWaitsForUpdate) { leader, waits -> leader != null || waits }
+
+/** [RaftNode.awaitLeadership], which would wait for good on a node that is too old for its log. */
+private suspend fun RaftNode.awaitLeadershipUnlessTooOld() {
+    val leads = combine(role, needsUpdate) { role, tooOld -> if (tooOld) false else if (role is RaftRole.Leader) true else null }
+        .filterNotNull().first()
+    if (!leads) throw LogNeedsUpdateException()
+}
+
 /** What the host has said to a spectator so far. */
 private enum class SpectatorAnswer { None, Admitted, Closed }
 
 /**
  * Emits `true` once a leader has let the spectator [self] in, and `false` once the gallery is closed to him.
  *
- * **Let in** is a [RaftNode.commitIndex] above zero together with a [RaftNode.leader]. A leader speaks to a node only
+ * **Let in** is a [RaftNode.commitIndex] above zero, once [aLeaderSpeaks]. A leader speaks to a node only
  * once its own config has it, and the node cannot tell a config that names it from the one it was started with. The
  * leader is asked for because a restored snapshot sets the commit index with no host in sight (#4923).
+ *
+ * On a node that is too old for the first thing in its log the commit index stays at zero. [RaftNode.needsUpdate] counts as well then, so that
+ * he gets his session, and his app can ask for the update (#4572).
  *
  * **Closed** is a mark for everybody on the board, and it stands while the gallery is full. So a spectator who comes back
  * can still have his place under it. The mark counts once no leader has spoken to him as a learner for
@@ -916,8 +942,8 @@ private fun spectatorAnswers(
     self: NodeId,
     leaderSpeaksWithin: Duration,
 ): Flow<Boolean> =
-    combine(presence.spectatorsClosed, node.commitIndex, node.leader, node.membership) { closed, commitIndex, leader, config ->
-        val heard = commitIndex > 0L && leader != null
+    combine(presence.spectatorsClosed, node.commitIndex, node.needsUpdate, node.aLeaderSpeaks(), node.membership) { closed, commitIndex, tooOld, spoken, config ->
+        val heard = spoken && (commitIndex > 0L || tooOld)
         when {
             heard && (!closed || self in config.learners) -> SpectatorAnswer.Admitted
             closed -> SpectatorAnswer.Closed
@@ -982,7 +1008,7 @@ private suspend fun awaitAdmissionOrThrow(
  * and after an early one its latest config can be the one that seated him before (#4924).
  */
 private fun RaftNode.asAdmissionFlow(self: NodeId): Flow<Boolean> =
-    combine(membership, leader) { config, leader -> leader != null && self in config.voters }
+    combine(membership, aLeaderSpeaks()) { config, spoken -> spoken && self in config.voters }
         .firstMatchThenEmit(true) { seated -> seated }
 
 /**
