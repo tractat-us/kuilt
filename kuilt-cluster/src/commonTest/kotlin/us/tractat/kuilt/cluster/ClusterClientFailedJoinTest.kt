@@ -41,6 +41,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
@@ -53,6 +54,14 @@ import kotlin.time.Instant
  * it, off [RefusingLoom].
  */
 class ClusterClientFailedJoinTest {
+
+    /** Such a client could not tell its leader from any other client that says it leads. */
+    @Test
+    fun `a client that knows no voters is refused at once`(): TestResult = clientTest { rig ->
+        assertFailsWith<IllegalArgumentException> { rig.client(voters = emptySet()) }
+        settle()
+        assertEquals(emptyList(), rig.loom.dialled)
+    }
 
     @Test
     fun `a first join that throws moves to the next endpoint`(): TestResult = clientTest { rig ->
@@ -179,11 +188,11 @@ class ClusterClientFailedJoinTest {
         )
         val loom = RefusingLoom { test.testScheduler.currentTime }
 
-        fun client(): ClusterClient = scope.clusterClient(
+        fun client(voters: Set<NodeId> = setOf(NodeId("voter"))): ClusterClient = scope.clusterClient(
             loom = loom,
             clusterEndpoints = ClusterEndpoints(listOf(InMemoryTag(A), InMemoryTag(B))),
             clientNodeId = CLIENT,
-            clusterConfig = ClusterConfig(voters = setOf(NodeId("voter")), learners = setOf(CLIENT)),
+            clusterConfig = ClusterConfig(voters = voters, learners = setOf(CLIENT)),
             raftConfig = RaftConfig(random = Random(0)),
             deviceKeyStore = fakeKeyStore(1),
             actAs = ActAs.Device,

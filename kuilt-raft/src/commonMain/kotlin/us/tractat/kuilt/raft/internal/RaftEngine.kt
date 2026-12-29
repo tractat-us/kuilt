@@ -452,13 +452,13 @@ internal class RaftEngine(
     private var leaderAlive = false
     private var leaderLeaseJob: Job? = null
 
-    /** Whom the voters name as leader while this node's own voter set does not. See [askWhoLeads]. */
+    /** Whom a voter that this node knows named as leader. See [askWhoLeads]. */
     private val vouchedLeader = VouchedLeader()
 
     /** Active for as long as [askWhoLeads] must not ask again. */
     private var askedWhoLeadsJob: Job? = null
 
-    /** The last term for which [heedVouch] has warned of two leaders. */
+    /** The highest term for which [heedVouch] has warned of two leaders. It does not warn of a lower one, or a liar that goes back and forth could fill the log. */
     private var warnedOfTwoLeadersIn: Long = -1L
 
     // §3.10 Leadership transfer state — leader-only, extracted to LeadershipTransferMachine. It owns the
@@ -2087,9 +2087,12 @@ internal class RaftEngine(
      * The leader that this node follows right now, for a [RaftMessage.PreVoteResponse]. It is [leaderForTerm] and not
      * `_leader`, which says what the app may be told. It comes only from that leader's own messages, so a node never passes on a
      * name that it was told by a third one.
+     *
+     * It names only a voter of its own set. Otherwise nodes that all have the set without a removed leader could let it in on
+     * each other's word for ever.
      */
     private val leaderToVouchFor: NodeId?
-        get() = leaderForTerm?.takeIf { leaderAlive && it != transport.selfId }
+        get() = leaderForTerm?.takeIf { leaderAlive && it != transport.selfId && it in state.membershipState.voters }
 
     /**
      * Ask the voters that this node knows whom they follow (#4899).
@@ -2112,19 +2115,19 @@ internal class RaftEngine(
      * A voter may have said whom it follows. Returns `false` if that contradicts what this node holds for the same term.
      *
      * Two leaders in one term mean that somebody lies (§5.2). Which one, this node cannot tell, so it keeps the one it has,
-     * reports [RefusalGate.ForgedLeaderForTerm], and warns once for that term.
+     * reports [RefusalGate.ForgedLeaderForTerm], and warns once for that term. It keeps the name of a voter that it knows as well:
+     * that one is as much the first of two as a stranger is.
      *
      * Only a voter of this node's own set can vouch. A term below this node's own counts as well: the leader's message is then
      * answered with the higher term, as any other late one is, and the group moves on to it.
      */
     private suspend fun heedVouch(from: NodeId, m: RaftMessage.PreVoteResponse): Boolean {
         val leader = m.follows ?: return true
-        val voters = state.membershipState.voters
-        if (from !in voters) return true
+        if (from !in state.membershipState.voters) return true
         val pinned = leaderForTerm.takeIf { m.term == state.currentTerm }
-        val agrees = (pinned == null || pinned == leader) && (leader in voters || vouchedLeader.take(LeaderForTerm(m.term, leader)))
+        val agrees = (pinned == null || pinned == leader) && vouchedLeader.take(LeaderForTerm(m.term, leader))
         if (agrees) return true
-        if (warnedOfTwoLeadersIn != m.term) {
+        if (m.term > warnedOfTwoLeadersIn) {
             warnedOfTwoLeadersIn = m.term
             logger.warn {
                 "[raft:${transport.selfId}] TWO LEADERS NAMED for term ${m.term} — $from follows $leader, and this node has " +
@@ -4130,7 +4133,6 @@ internal class RaftEngine(
         }
         val changed = newMembership != prior
         state.membershipState = newMembership
-        vouchedLeader.yieldTo(newMembership.voters)
         reevaluateSelfRole()
         if (changed) {
             prunePeerState()
@@ -4885,8 +4887,8 @@ internal class RaftEngine(
         // sound. If a new commitment is added downstream of this gate, it is this paragraph's job to
         // ask the same question again.
         // The instant it applies the config entry that seats voters, the gate arms and
-        // every subsequent leader→peer frame is validated. Mirrors RoutedRaftTransport's
-        // player-side `origin ∈ voters()` check (the relay-side half of #1383).
+        // every subsequent leader→peer frame is validated. For a player behind a relay this is the only such
+        // check, since RoutedRaftTransport hands on whatever its server relays (#4899).
         //
         // That carve-out was reasoned about in the ARMING direction only, and the reverse direction
         // disarmed it: a wire config un-seating every voter returned an established node to the
@@ -5027,17 +5029,19 @@ internal class RaftEngine(
         senderTerm: Long,
         voters: Set<NodeId>,
         gate: RaftMetric.WedgeSuspected.Gate,
-    ): String =
-        "WEDGE SUSPECTED — refused $refusedLeaderFrameRun leader→peer frames in a row at or above our " +
+    ): String {
+        val nobodyVouches = "None of the voters that it knows follows that sender, or none of them answers. If none of them comes back, this node"
+        val cause = if (gate == RaftMetric.WedgeSuspected.Gate.LeaderAuthority) nobodyVouches else "This node"
+        return "WEDGE SUSPECTED — refused $refusedLeaderFrameRun leader→peer frames in a row at or above our " +
             "own term (threshold $WEDGE_SUSPECTED_RUN), accepting none and committing nothing in " +
             "between (latest: ${m::class.simpleName} from $from at term=$senderTerm; " +
             "currentTerm=${state.currentTerm}, commitIndex=${_commitIndex.value}, voters=$voters, " +
-            "gate=$gate). None of the voters that it knows follows that sender, or none of them answers. " +
-            "If none of them comes back, this node cannot be caught up in place. Bring it back as a NEW member — a fresh NodeId over EMPTY storage — admitted by an " +
+            "gate=$gate). $cause cannot be caught up in place. Bring it back as a NEW member — a fresh NodeId over EMPTY storage — admitted by an " +
             "ordinary single-server membership change. Do NOT wipe storage under the same NodeId: it " +
             "returns having forgotten a term it already voted in and votes again, which is a §5.2 " +
             "Election Safety violation (two leaders in one term). See " +
             "docs/raft-wedge-diagnosis-and-recovery.md (#1898)."
+    }
 
     private suspend fun onValidatedMessage(from: NodeId, m: RaftMessage) = when (m) {
         is RaftMessage.RequestVote             -> onRequestVote(from, m)

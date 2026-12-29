@@ -254,7 +254,8 @@ public data class ClusterEndpoints(
  * @param loom The [Loom] fabric for connecting to server endpoints.
  * @param clusterEndpoints Endpoint list and rotation policy.
  * @param clientNodeId Stable [NodeId] for this client — must be in [ClusterConfig.learners].
- * @param clusterConfig Full cluster membership (voters + this learner).
+ * @param clusterConfig Full cluster membership (voters + this learner). It must name the voters: the client tells
+ *   its leader from any other client by them.
  * @param raftConfig Raft timing and dedup configuration.
  * @param deviceKeyStore This client's device key store. **Required**: see
  *   [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. Every room the reconnect
@@ -286,9 +287,7 @@ public data class ClusterEndpoints(
  *   one device acting as one persona need two names, or they present one peer id and take each
  *   other's seat. Keep it the same when the process comes back. `null`, the default, names none and
  *   leaves the id as it was. See [us.tractat.kuilt.session.SeamRoomFactory].
- * @throws IllegalArgumentException if [clusterConfig] has no voters and does not name [clientNodeId]
- *   among its learners — the bootstrap shape `raftNode` refuses. A config with the cluster's voters in
- *   it, as documented above, never reaches this.
+ * @throws IllegalArgumentException if [clusterConfig] has no voters.
  */
 public fun CoroutineScope.clusterClient(
     loom: Loom,
@@ -335,8 +334,9 @@ public fun CoroutineScope.clusterClient(
  * transport is a [NoPeerRaftTransport] so every Raft send is forced through the relay: [RoutedRaftTransport]
  * reads an empty inner-peer set as "relay everything."
  *
- * The [RaftNode] itself refuses a leader's message whose `origin` is no voter — so the relay
- * server need not be a voter, and a co-player cannot forge an `AppendEntries` the server forwards down.
+ * The [RaftNode] itself refuses a leader's message whose `origin` is no voter that it knows, unless one that
+ * it knows follows that origin — so the relay server need not be a voter, and a co-player cannot forge an
+ * `AppendEntries` the server forwards down. A node that knows no voters refuses nobody, so a config without any is refused here.
  *
  * ## Startup sequence
  *
@@ -372,6 +372,9 @@ internal fun buildClusterClient(
     clock: () -> Instant,
     instance: String?,
 ): ClusterClient {
+    require(clusterConfig.voters.isNotEmpty()) {
+        "clusterConfig names no voters. A client needs them to tell the cluster's leader from another client that says it leads."
+    }
     val managedSeam = ManagedSeam(scope = scope, selfId = PeerId(clientNodeId.value))
 
     // A child of its own, drawn before the node runs: a Random is not thread-safe, and the node keeps
