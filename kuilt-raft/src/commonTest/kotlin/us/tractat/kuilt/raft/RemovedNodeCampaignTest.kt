@@ -7,7 +7,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -147,7 +150,77 @@ class RemovedNodeCampaignTest {
         runFigure4_6(v1Bootstrap = ClusterConfig(voters = emptySet(), learners = setOf(v1)))
     }
 
-    private suspend fun TestScope.runFigure4_6(v1Bootstrap: ClusterConfig) {
+    /**
+     * Figure 4.6 with v1 made a learner instead of dropped (#3405). The group needs v1 in the same way, so v1 stands in the
+     * same way. Before, it took itself for a learner from the append on, and nobody ever led again.
+     */
+    @Test
+    fun aVoterWhoseDemotionIsUncommittedStillCampaignsAndUnwedgesFigure4_6() = raftRunTest {
+        runFigure4_6(v1Bootstrap = ClusterConfig(voters = setOf(v1, v2)), v1Becomes = setOf(v1))
+    }
+
+    /** A node that joined as a learner, was a voter for a while, and is made a learner again. */
+    @Test
+    fun aLearnerSeedWhoseDemotionIsUncommittedStillCampaignsAfterARestart() = raftRunTest {
+        runFigure4_6(v1Bootstrap = ClusterConfig(voters = emptySet(), learners = setOf(v1)), v1Becomes = setOf(v1))
+    }
+
+    /** v1 hands the group over to v2 and v3. Neither gets a vote from v1, which alone has the end of the change (#4905). */
+    @Test
+    fun theOnlyVoterHandsOverToTwoLearnersAndCrashes() = raftRunTest {
+        handsOver(old = setOf(v1), new = setOf(v2, v3))
+    }
+
+    @Test
+    fun twoVotersHandOverToTwoLearnersAndTheLeaderCrashes() = raftRunTest {
+        handsOver(old = setOf(v1, v2), new = setOf(v3, v4))
+    }
+
+    /** v2 and v3 need the vote of v1 as well, and v1 refuses it, since its own log is longer. */
+    @Test
+    fun oneOfTwoVotersBecomesALearnerAndTheOtherGoes() = raftRunTest {
+        handsOver(old = setOf(v1, v2), new = setOf(v3), learners = setOf(v1))
+    }
+
+    /** v1 leads [old], and the entry that ends the change to [new] reaches nobody else before v1 crashes. */
+    private suspend fun TestScope.handsOver(old: Set<NodeId>, new: Set<NodeId>, learners: Set<NodeId> = old) {
+        val ids = (old + new).toList()
+        val sim = RaftSimulation(ids, this, backgroundScope) { id, transport, storage, scope ->
+            val random = Random(RAFT_TEST_SEED + ids.indexOf(id))          // with one seed for all, two voters split every vote
+            scope.raftNode(ClusterConfig(old, new), transport, storage, fastRaftConfig().copy(random = random))
+        }
+        sim.leadBy(v1)
+        var kept = 0
+        sim.network.loses = { (from, _, m) ->
+            val ends = m is RaftMessage.AppendEntries && m.entries.any { it.config?.old == null && it.config != null }
+            (from == v1 && (kept > 0 || ends)).also { if (it) kept++ }
+        }
+        backgroundScope.launch { runCatchingCancellable { sim.nodes.getValue(v1).changeMembership(ClusterConfig(new, learners)) } }
+        sim.awaitTrue("the end of the change is lost") { kept > 0 }
+        sim.crash(v1)
+        sim.network.loses = { false }
+        sim.restart(v1)
+
+        val leader = sim.awaitLeader(among = new)
+        sim.awaitTrue("everybody has the new set") { (new + learners).all { sim.nodes.getValue(it).membership.value.voters == new } }
+        sim.awaitTrue("v1 is a learner") { sim.nodes.getValue(v1).role.value is RaftRole.Learner }
+        val log = watch(sim, ids)
+        val entry = leader.propose(byteArrayOf(1))
+        sim.awaitCommit(entry.index, on = new + learners)
+        delay(200)
+        assertEquals(0, log.attemptsBy(v1), "a learner does not stand")
+    }
+
+    private suspend fun RaftSimulation.leadBy(id: NodeId) {
+        val first = awaitLeader()
+        if (first !== nodes.getValue(id)) {
+            first.transferLeadership(id)
+            awaitRole(id, RaftRole.Leader)
+        }
+        delay(50)
+    }
+
+    private suspend fun TestScope.runFigure4_6(v1Bootstrap: ClusterConfig, v1Becomes: Set<NodeId> = emptySet()) {
         val config = fastRaftConfig()
         val sim = RaftSimulation(
             nodeIds = listOf(v1, v2),
@@ -161,8 +234,8 @@ class RemovedNodeCampaignTest {
         // Both nodes stop before running anything, and restart from the crafted durable state.
         sim.crash(v1)
         sim.crash(v2)
-        val joint = LogEntry(1, 1, byteArrayOf(), config = ConfigPayload(ClusterConfig(setOf(v1, v2)), ClusterConfig(setOf(v2))))
-        val simple = LogEntry(2, 1, byteArrayOf(), config = ConfigPayload(null, ClusterConfig(setOf(v2))))
+        val joint = LogEntry(1, 1, byteArrayOf(), config = ConfigPayload(ClusterConfig(setOf(v1, v2)), ClusterConfig(setOf(v2), v1Becomes)))
+        val simple = LogEntry(2, 1, byteArrayOf(), config = ConfigPayload(null, ClusterConfig(setOf(v2), v1Becomes)))
         sim.storages.getValue(v1).apply { saveTermAndVotedFor(1, v1); appendEntries(listOf(joint, simple)) }
         sim.storages.getValue(v2).apply { saveTermAndVotedFor(1, v1); appendEntries(listOf(joint)) }
         sim.restart(v1)
@@ -182,6 +255,7 @@ class RemovedNodeCampaignTest {
             { assertEquals(setOf(v2), v2Leader.membership.value.voters, "v2 leads C_new = {v2}") },
             { assertEquals(0, log.attemptsBy(v1), "once its removal committed, v1 stopped campaigning") },
             { assertTrue(v1 !in log.becameLeader, "and never led again") },
+            { assertEquals(v1 in v1Becomes, sim.nodes.getValue(v1).role.value is RaftRole.Learner, "a learner if the set says so") },
         )
     }
 
