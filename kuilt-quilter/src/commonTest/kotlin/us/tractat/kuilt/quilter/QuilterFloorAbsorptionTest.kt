@@ -162,8 +162,7 @@ class QuilterFloorAbsorptionTest {
 
         // The outcome. A appends a fresh tail AFTER B joined and then tombstones it, so collecting
         // it needs the stable cut to rise to a seq A minted while B was in the room — which it can
-        // only do if B's row reports the floored seqs as delivered. The tail, because condition 4
-        // refuses to collect an element that still has a surviving successor.
+        // only do if B's row reports the floored seqs as delivered.
         val fresh = repA.append(a, "v4")
         testScheduler.advanceUntilIdle()
         val (_, removeOp) = requireNotNull(repA.state.value.removeAt(2)) { "expected v4 to be removable" }

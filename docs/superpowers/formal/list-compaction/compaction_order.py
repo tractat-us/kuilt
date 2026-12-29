@@ -7,18 +7,18 @@ list any replica reads is written down as ordered pairs. A history fails when on
 The tree and its sort are those of Fugue.kt and Rga.kt. What a compacted element leaves behind is the rule:
 
   none     nothing is ever compacted. Must pass: it checks the search and the list itself.
-  today    its parent. Its children move up to the nearest ancestor left, and keep their own side.
+  parent   its parent, which was the rule until 2026-12-28. Its children move up to the nearest ancestor left, and keep their own side.
   side     its parent and side. Its children move up and take its side: what #4750 first suggested.
   no ro    its parent and side, and it stays in the tree. Must fail: it shows that the right origin is needed.
   place    all that places it (parent, side, right origin). It stays in the tree and is not read.
 
 "barrier" allows a compaction only when every replica holds the insert, as the stable cut does. An insert the
 compactor has not heard of never stops it: that is what a peer's silence looks like. "anchors" keeps an
-element that a live insert names, as today. "place" is also searched without either, which allows more histories.
+element that a live insert names, as that rule did. "place", the rule since then, is also searched without either, which allows more histories.
 
 Two more checks go past that. "right_origin" is one history, written by hand, that the search is too small to
 reach. "deliveries" sends each op by itself, in any order, and compares every list with the same ops when nothing
-is thrown away. Its replicas count a compacted id in their clock, which Fugue.applyCompact does not do today:
+is thrown away. Its replicas count a compacted id in their clock, which Fugue.applyCompact did not do before:
 "clock fix" off shows what that costs.
 
 Run it with no argument for the rules, or with --deep for larger scopes. It exits 1 on an answer that is not
@@ -39,7 +39,7 @@ class Fugue:
 
     @staticmethod
     def leave(op, rule):
-        return {"today": (op[0], op[1]), "side": op[:3], "no ro": op[:3] + (None,), "place": op}[rule]
+        return {"parent": (op[0], op[1]), "side": op[:3], "no ro": op[:3] + (None,), "place": op}[rule]
 
     @staticmethod
     def names(op):
@@ -156,7 +156,7 @@ class Rga:
 
     @staticmethod
     def leave(op, rule):
-        return op  # the predecessor is all that places it, and today's Compact has it
+        return op  # the predecessor is all that places it, and its Compact has it
 
     @staticmethod
     def names(op):
@@ -381,7 +381,7 @@ def deliveries(kind, rule, causal, clock_fix, count, seed):
 
 
 def deep():
-    """The proposed rule in larger scopes: about a minute and a half on one core."""
+    """The rule in larger scopes: about a minute and a half on one core."""
     ok = True
     for kind, replicas, limits, depth in ((Fugue, 2, (4, 2), 9), (Rga, 2, (4, 2), 9), (Fugue, 3, (4, 2), 8)):
         worlds, path, _, _ = exhaustive(kind, "place", False, False, replicas, limits, depth)
@@ -397,13 +397,13 @@ def main():
     depth = 7
     rows = [  # kind, rule, barrier, anchors, must pass
         (Fugue, "none", True, True, True),
-        (Fugue, "today", True, True, False),
+        (Fugue, "parent", True, True, False),
         (Fugue, "side", True, True, False),
         (Fugue, "no ro", False, False, False),
         (Fugue, "place", True, True, True),
         (Fugue, "place", False, False, True),
         (Rga, "none", True, True, True),
-        (Rga, "today", True, True, False),
+        (Rga, "parent", True, True, False),
         (Rga, "place", False, False, True),
     ]
     ok = True
@@ -428,12 +428,12 @@ def main():
     print(f"right origin, before and after: {lists}; {'as expected' if good else 'NOT AS EXPECTED'}")
 
     for kind, rule, causal, fix, must in (
-        (Fugue, "today", True, True, False),
+        (Fugue, "parent", True, True, False),
         (Fugue, "no ro", False, True, False),
         (Fugue, "place", True, True, True),
         (Fugue, "place", False, True, True),
         (Fugue, "place", False, False, False),
-        (Rga, "today", True, True, False),
+        (Rga, "parent", True, True, False),
         (Rga, "place", True, True, True),
         (Rga, "place", False, True, True),
     ):

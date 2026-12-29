@@ -13,7 +13,7 @@ A dated log of how large this repo's instruction files have grown and how many w
 - [`link-layer.md`](link-layer.md): what a fabric says its link can do, and the one layer that supplies the rest. Accepted, partly built.
 - [`nw-send.md`](nw-send.md): how a seam over `:kuilt-nw` sends, and what happens when one peer stops reading.
 - [`nw-rejoin.md`](nw-rejoin.md): how a phone gets back in when it still believes in a dead connection.
-- [`list-compaction.md`](list-compaction.md): what a deleted element of a shared list leaves behind, so that the others never move. Proposed.
+- [`list-compaction.md`](list-compaction.md): what a deleted element of a shared list leaves behind, so that the others never move. Accepted and built for 0.8.
 - [`quilter-send.md`](quilter-send.md): how much a replica leaves waiting behind such a peer, and how it joins the writes beyond that.
 - [`json-document.md`](json-document.md): why a removed key that comes back can lose a write, and the document that ends it. Proposed.
 

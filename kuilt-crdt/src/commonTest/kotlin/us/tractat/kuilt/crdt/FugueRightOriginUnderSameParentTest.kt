@@ -8,8 +8,7 @@ import kotlin.test.assertEquals
  * Inserts whose right origin is another child of their own parent (#4730).
  *
  * [Fugue.insertAt] never mints one: a new right child is always its parent's only one, and its right
- * origin is outside that parent's subtree. A peer can still send them, and compaction makes them when
- * it moves a child up to its grandparent. [Fugue] has to read them the same way everywhere. Right
+ * origin is outside that parent's subtree. A peer can still send them, and [Fugue] has to read them the same way everywhere. Right
  * siblings sort by where their right origins sit, so here the answer depends on the very list being
  * sorted.
  *
@@ -72,13 +71,47 @@ class FugueRightOriginUnderSameParentTest {
     }
 
     /**
-     * The honest way in. Four replicas each insert into an empty list, and two more insert after one
-     * of those. The compactor removes and compacts the two parents before the children reach it: every
-     * replica had delivered the parents, and nothing it had heard told it of the children. Both
-     * children then move up to HEAD, beside the elements their right origins name.
+     * A right origin that this copy has never had counts as the front of the list. So the element comes after its siblings, though
+     * its higher id would put it first in a tie.
      */
     @Test
-    fun `children that compaction moved up beside their right origins sort by them`() {
+    fun `an element whose right origin is missing comes after one typed at the end`() {
+        val list = listOf(rightOfHead(1, rightOrigin = null), rightOfHead(2, rightOrigin = 9))
+        assertReads(listOf(1, 2), list)
+    }
+
+    /** Only a faulty peer names a right origin that is higher than the element. It counts as missing, also when it is there. */
+    @Test
+    fun `an element whose right origin is higher than itself reads as if that were missing`() {
+        val list = listOf(rightOfHead(1, rightOrigin = null), rightOfHead(2, rightOrigin = 9))
+        val named = FugueOp.Insert(id(9), 9, parent = id(1), side = FugueSide.Right, rightOrigin = null)
+        assertReads(listOf(1, 9, 2), list + named)
+    }
+
+    /** [ops] read [expected], whichever comes last, and also when the last one was compacted and is known by its place. */
+    private fun assertReads(expected: List<Int>, ops: List<FugueOp.Insert<Int>>) {
+        assertEquals(expected, ops.fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }.toList())
+        assertEquals(expected, ops.reversed().fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }.toList(), "the other way round")
+        val child = FugueOp.Insert(id(20), 20, parent = id(2), side = FugueSide.Right, rightOrigin = null)
+        val compacted = (ops + child).fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }
+            .apply(FugueOp.Compact(mapOf(id(2) to ops[1].place())))
+        assertEquals(expected.map { if (it == 2) 20 else it }, compacted.toList(), "with 2 compacted and 20 after it")
+    }
+
+    private fun id(n: Int) = FugueId(lamport = n.toLong(), replicaId = ReplicaId("R"), seq = n.toLong())
+
+    private fun rightOfHead(n: Int, rightOrigin: Int?) =
+        FugueOp.Insert(id(n), n, parent = FugueId.HEAD, side = FugueSide.Right, rightOrigin = rightOrigin?.let(::id))
+
+    /**
+     * What used to be the honest way in. Four replicas each insert into an empty list, and two more insert after one
+     * of those. The compactor removes and compacts the two parents before the children reach it: every
+     * replica had delivered the parents, and nothing it had heard told it of the children. Both
+     * children then moved up to HEAD, beside the elements their right origins name. Now they stay where they were
+     * typed (#4750).
+     */
+    @Test
+    fun `children of compacted elements stay where they were typed`() {
         val roots = listOf("A", "B", "C", "D").mapIndexed { i, name -> Fugue.empty<Int>().insertAt(ReplicaId(name), 0, i) }
         val everyRoot = roots.map { it.first }.reduce { a, b -> a.piece(b) }
         assertEquals(listOf(3, 2, 1, 0), everyRoot.toList())
@@ -91,9 +124,9 @@ class FugueRightOriginUnderSameParentTest {
         val (compacted, _) = checkNotNull(withoutDAndB.compact(delivered, delivered, delivered))
         assertEquals(listOf(2, 0), compacted.toList())
 
-        // Both name an element under HEAD now: 4 names C's, which ranks after A's, which 5 names.
-        assertEquals(listOf(2, 0, 4, 5), compacted.apply(afterD).apply(afterB).toList())
-        assertEquals(listOf(2, 0, 4, 5), compacted.apply(afterB).apply(afterD).toList())
+        // D stood before C, and B after it.
+        assertEquals(listOf(4, 2, 5, 0), compacted.apply(afterD).apply(afterB).toList())
+        assertEquals(listOf(4, 2, 5, 0), compacted.apply(afterB).apply(afterD).toList())
     }
 
     /** [count] right children of HEAD; each names an older sibling, or the end of the list. */
