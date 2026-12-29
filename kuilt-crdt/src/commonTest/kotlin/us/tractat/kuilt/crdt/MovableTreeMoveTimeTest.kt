@@ -1,6 +1,5 @@
 package us.tractat.kuilt.crdt
 
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import us.tractat.kuilt.crdt.MovableTree.Companion.ROOT_ID
@@ -128,8 +127,7 @@ class MovableTreeMoveTimeTest {
         val bad = good.replace("\"ts\":7", "\"ts\":${Long.MAX_VALUE}")
         assertEquals(1, Json.decodeFromString(trees, good).moveLogSize, "rig")
         check(bad != good) { "rig: $good" }
-        val refusal = runCatching { Json.decodeFromString(trees, bad) }.exceptionOrNull()
-        check(refusal is IllegalArgumentException || refusal is SerializationException) { "was $refusal" }
+        assertFailsWith<IllegalArgumentException> { Json.decodeFromString(trees, bad) }
     }
 
     private fun MovableTree<String>.compactAll(): Pair<MovableTree<String>, MoveTreeCompact>? {
