@@ -177,13 +177,11 @@ class WarpLogRecordExporterLostLogTest {
     }
 
     /**
-     * Accepted, not wanted. The server's own lines hang on lines of the device's first run. When the merge of the second
-     * run cuts that first run from the middle of the list, they move to the head, where the later lines come first.
-     * No line is lost. If this turns red because the order is right, delete it, with the paragraph in the
-     * exporter's KDoc.
+     * The server's own lines hang on lines of the device's first run. The merge of the second run cuts that first run
+     * from the middle of the list. What it cuts keeps its place (#4750), so the server's lines stay where they are.
      */
     @Test
-    fun aServersOwnLinesCanChangeOrderWhenAnOlderRunIsCut() = runTest {
+    fun aServersOwnLinesStayInOrderWhenAnOlderRunIsCut() = runTest {
         val server = logExporterWritingAs(ReplicaId("server"), RecordingStore(), maxRecords = 30)
         val first = exporter(RecordingStore(), minute = 1)
         server.merge(first.writeOn(1..5))
@@ -196,7 +194,7 @@ class WarpLogRecordExporterLostLogTest {
         assertAll(
             { assertEquals(bodies(1001..1010), before, "the rig: the server's lines began out of order") },
             { assertEquals((bodies(1001..1010) + bodies(131..150)).toSet(), shown.toSet()) },
-            { assertEquals(bodies(1006..1010) + bodies(1001..1005), shown.filter { it in bodies(1001..1010) }) },
+            { assertEquals(bodies(1001..1010), shown.filter { it in bodies(1001..1010) }) },
         )
     }
 

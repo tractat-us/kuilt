@@ -827,21 +827,24 @@ public class Fugue<V> private constructor(
      * one that there would be if nothing had been thrown away. An element whose parent is nowhere here hangs from HEAD.
      */
     private fun placeNodes(): MutableMap<FugueId, FugueNode> {
-        val places = HashMap(compactPositions)
-        insertsById.values.forEach { places[it.id] = it.place() }
+        val compacted = compactPositions
+        val size = compacted.size + insertsById.size
+        val placed = ArrayList<Pair<FugueId, FuguePlace>>(size)
+        compacted.mapTo(placed) { (id, place) -> id to place }
+        insertsById.values.mapTo(placed) { it.id to it.place() }
 
         val headNode = FugueNode(id = FugueId.HEAD, parent = null, side = FugueSide.Right, rightOrigin = null)
-        val nodes = HashMap<FugueId, FugueNode>()
+        val nodes = HashMap<FugueId, FugueNode>(size * 2)
         nodes[FugueId.HEAD] = headNode
 
         // Sort ascending by id — a parent is always lower than its children,
         // so ascending order guarantees topological order (parent before child).
         // Every sibling list starts out in this order, and ties in later sorts keep it.
-        for (id in places.keys.sorted()) {
-            val place = places.getValue(id)
+        placed.sortBy { it.first }
+        for ((id, place) in placed) {
             val parentNode = nodes[place.parent] ?: headNode
             // One that is here but higher than this element has no node yet, and counts as none.
-            val rightOriginNode = place.rightOrigin?.let { nodes[it] ?: if (it in places) null else headNode }
+            val rightOriginNode = place.rightOrigin?.let { nodes[it] ?: if (it in insertsById || it in compacted) null else headNode }
             val node = FugueNode(id = id, parent = parentNode, side = place.side, rightOrigin = rightOriginNode)
             nodes[id] = node
             when (place.side) {
@@ -893,8 +896,7 @@ public class Fugue<V> private constructor(
      *
      * The comparator walks the tree to see which of two right origins comes first. When both sit
      * under [node]'s own right children, it reads their places in the list being sorted. [insertAt]
-     * never mints such an op, but compaction makes one when it moves a child up beside its right
-     * origin, and a peer can send one (#4730). Sorted in place, the list changed under the
+     * never mints such an op, but a peer can send one (#4730). Sorted in place, the list changed under the
      * comparator: the JVM threw, or gave another order than Kotlin/Native. [sortedWith] sorts a
      * copy, so the comparator always sees them by ascending id, which every replica shares.
      */

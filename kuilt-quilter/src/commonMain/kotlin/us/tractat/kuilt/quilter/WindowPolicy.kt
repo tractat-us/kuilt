@@ -29,10 +29,10 @@ public fun interface WindowPolicy {
      *
      * The returned ids are dropped on this pass via the **history-windowing path**, which is
      * **un-gated** — unlike tombstone GC it does not pass through the causal-stability barrier.
-     * Windowing forgets position, so dropping a live id is safe: reroot-to-HEAD (#254) keeps the
-     * retained window reachable, and a concurrent `Insert(J, after=window-dropped-I)` resurfaces
-     * at the window boundary instead of being orphaned. The barrier-gated tombstone-GC path stays
-     * separate and position-preserving; the two never share a gate.
+     * Dropping a live id is safe: it keeps its place (#4750), so the retained window stays in order
+     * and a concurrent `Insert(J, after=window-dropped-I)` stands where `I` stood
+     * instead of being orphaned. The barrier-gated tombstone-GC path stays
+     * separate; the two never share a gate.
      */
     public fun idsToTruncate(sequence: List<RgaId>, tombstones: Set<RgaId>): Set<RgaId>
 
@@ -52,8 +52,8 @@ public fun interface WindowPolicy {
          *
          * This is the convergent replacement for `MutableSharedFlow(replay = n, DROP_OLDEST)`: old
          * visible history is forgotten once it falls out of the window. The leading prefix —
-         * **live and tombstoned ids alike** — is dropped via the un-gated windowing path;
-         * reroot-to-HEAD (#254) keeps the retained window reachable after its predecessor is purged.
+         * **live and tombstoned ids alike** — is dropped via the un-gated windowing path,
+         * and keeps its place, so the retained window stays reachable and in order.
          *
          * **Per-peer divergence is allowed.** Two replicas with different [n] both converge:
          * after `Compact` set-union the more-aggressive (smaller-[n]) window dominates.

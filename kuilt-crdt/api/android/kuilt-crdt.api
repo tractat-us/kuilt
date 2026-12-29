@@ -670,6 +670,23 @@ public final class us/tractat/kuilt/crdt/FugueOp$Remove$Companion {
 	public final fun serializer (Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/crdt/FuguePlace : java/lang/Comparable {
+	public fun <init> (Lus/tractat/kuilt/crdt/FugueId;Lus/tractat/kuilt/crdt/FugueSide;Lus/tractat/kuilt/crdt/FugueId;)V
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo (Lus/tractat/kuilt/crdt/FuguePlace;)I
+	public final fun component1 ()Lus/tractat/kuilt/crdt/FugueId;
+	public final fun component2 ()Lus/tractat/kuilt/crdt/FugueSide;
+	public final fun component3 ()Lus/tractat/kuilt/crdt/FugueId;
+	public final fun copy (Lus/tractat/kuilt/crdt/FugueId;Lus/tractat/kuilt/crdt/FugueSide;Lus/tractat/kuilt/crdt/FugueId;)Lus/tractat/kuilt/crdt/FuguePlace;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/crdt/FuguePlace;Lus/tractat/kuilt/crdt/FugueId;Lus/tractat/kuilt/crdt/FugueSide;Lus/tractat/kuilt/crdt/FugueId;ILjava/lang/Object;)Lus/tractat/kuilt/crdt/FuguePlace;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getParent ()Lus/tractat/kuilt/crdt/FugueId;
+	public final fun getRightOrigin ()Lus/tractat/kuilt/crdt/FugueId;
+	public final fun getSide ()Lus/tractat/kuilt/crdt/FugueSide;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/crdt/FugueSide : java/lang/Enum {
 	public static final field Companion Lus/tractat/kuilt/crdt/FugueSide$Companion;
 	public static final field Left Lus/tractat/kuilt/crdt/FugueSide;

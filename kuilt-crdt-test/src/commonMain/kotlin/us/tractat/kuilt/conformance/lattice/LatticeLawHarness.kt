@@ -321,9 +321,8 @@ public class LatticeLawHarness<S : Quilted<S>> private constructor(
      *
      * **Phase B's soundness rests on the replicas' histories being disjoint**, and that is
      * asserted, not assumed — see [assertReplicaHistoriesAreDisjoint]. Replica `Rᵢ`'s history holds
-     * only `Rᵢ`'s ops, so no peer can hold a concurrent op referencing one of them, and `Rga`'s
-     * "no surviving successor" condition (and `Fugue`'s "no surviving tree anchor") is evaluated
-     * over a set nobody can add to behind the compactor's back. A future generator that gave two
+     * only `Rᵢ`'s ops, so no peer can hold a concurrent op referencing one of them, and nobody adds to
+     * the set a compactor looks at behind its back. A future generator that gave two
      * replicas one author id would break that premise, so the harness reds instead.
      */
     public fun run(seed: Long): S {

@@ -17,14 +17,12 @@
  * this control surface; it is covered at the predicate/matrix level by the model probes
  * (`RgaCompactEvictionSafeBarrierTest` §6.2, `QuilterStableCutTest`).
  *
- * What the FIFO *can* express end-to-end is the **delivered-successor** refusal (condition 4 of
- * the real predicate) under a genuine partition + author eviction: A inserts I; C mints
- * `J = Insert(J, after=I)` and A/B **deliver** it; A then tombstones I, so on A the tombstoned I
- * has a surviving local successor J and `Rga.compact` refuses GC — driven entirely by live
- * delivery, no model-side matrix. C is then **held off and evicted** (`seam.close()`); J lives on
- * A and B and is never orphaned. Releasing C and converging leaves every replica agreeing with
- * J present. This proves the live stack does not over-GC a tombstone whose concurrent successor
- * the system already carries, and that evicting the successor's author does not lose it.
+ * What the FIFO *can* express end-to-end is a **delivered successor** under a genuine partition +
+ * author eviction: A inserts I; C mints `J = Insert(J, after=I)` and A/B **deliver** it; A then
+ * tombstones I and compacts it, although J stands after it. C is then **held off and evicted**
+ * (`seam.close()`); J lives on A and B and is never orphaned. Releasing C and converging leaves every
+ * replica agreeing with J present. This proves on the live stack that J keeps its place when I goes
+ * (#4750), and that evicting the successor's author does not lose it.
  */
 @file:OptIn(
     kotlinx.serialization.ExperimentalSerializationApi::class,
@@ -110,20 +108,19 @@ class RgaGcEvictionSafetyEndToEndTest {
         // Partition C: it will not receive A's Remove(I) (or the later eviction's effects).
         loom.holdDelivery(peerC)
 
-        // A tombstones I. On A the tombstoned I now has a surviving local successor J, so the real
-        // Rga.compact refuses to GC it (condition 4) — driven entirely by live delivery.
+        // A tombstones I, which J stands after. Every live peer has I, and A has all there is, so the real
+        // Rga.compact collects I — driven entirely by live delivery — and J hangs from the place it leaves.
         val remI = afterI.removeAt(0)!!.second
         repA.applyOp(remI)
         testScheduler.advanceUntilIdle()
 
-        assertTrue(repA.state.value.tombstones.contains(opI.id), "A must NOT GC I — J references it")
-        assertEquals(listOf("J"), repA.state.value.toList(), "J visible on A through the retained I")
+        assertEquals(setOf(opI.id), repA.state.value.compactedIds, "A collects I although J stands after it")
+        assertEquals(listOf("J"), repA.state.value.toList(), "J visible on A through the place of I")
         assertEquals(listOf("J"), repB.state.value.toList(), "J visible on B too")
 
         // Evict C (close its seam) while it is still partitioned. J lives on A and B — not lost.
         seamC.close()
         testScheduler.advanceUntilIdle()
-        assertTrue(repA.state.value.tombstones.contains(opI.id), "after C's eviction, A still retains I")
         assertEquals(listOf("J"), repA.state.value.toList(), "J survives C's departure — never orphaned")
 
         // Release C's held queue and converge. Every replica agrees, with J present throughout.
@@ -135,8 +132,7 @@ class RgaGcEvictionSafetyEndToEndTest {
 
     @Test
     fun stableTombstoneWithNoConcurrentSuccessorIsCollectedEndToEnd() = runTest(UnconfinedTestDispatcher()) {
-        // Non-vacuity: with no concurrent successor in flight, the same live stack DOES GC a stable
-        // tombstone — the refusal above is specific, not a blanket "never GC".
+        // With no concurrent successor in flight, the same live stack collects a stable tombstone too.
         val loom = ControllableLoom()
         val seamA = loom.host(Pattern("a"))
         val seamB = loom.join(InMemoryTag("b"))

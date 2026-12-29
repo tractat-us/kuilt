@@ -23,10 +23,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
  *
  * ## Role
  *
- * The [Rga] op-log grows without bound unless tombstones are periodically garbage-collected,
- * but a tombstoned `Insert(I, …)` cannot be purged while a concurrent `Insert(J, after=I)`
- * minted by a *different* author may still exist undelivered — purging `I` would orphan `J`
- * everywhere (#262). The sound condition is **causal stability**, not a scalar watermark.
+ * The [Rga] op-log keeps the value of every removed element unless tombstones are periodically
+ * garbage-collected. What is collected keeps its place, in a few bytes, so no visible element moves (#4750).
+ * A value goes once every live peer has had it: the condition is **causal stability**, not a
+ * scalar watermark.
  *
  * [Quilter] publishes the two version-vector quantities the barrier needs:
  * - [Quilter.cutFrontier] — an atomically-published [CutFrontier] carrying both the
@@ -39,8 +39,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
  * This coordinator observes [cutFrontier] and, on each emission, hands `S`, `F`, and the fresh
  * [delivered] value to [Rga.compact]`(stableCut, frontierMax, delivered)`. That method refuses GC
  * unless the frontier is complete (`delivered.dominates(F)` — this replica has delivered every
- * known-to-exist dot, so any concurrent successor of a tombstone is already visible), the
- * tombstone is causally stable (`S.contains(I.dot)`), and it has no surviving local successor.
+ * known-to-exist dot) and the tombstone is causally stable (`S.contains(I.dot)`).
  *
  * [cutFrontier] is republished whenever [deliveredLocal] **or** the matrix clock changes, and the
  * two are published in one view with the state they were computed from (see `recomputeCut`), so
@@ -50,8 +49,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
  * ## Loop-until-stable
  *
  * On each cut emission the coordinator calls [Rga.compact] in a loop until it returns `null`.
- * This handles the two-pass chain case: removing a tombstone may unblock a structural
- * predecessor, making it eligible on the next pass. [Quilter.apply] publishes [state] before it
+ * One pass takes every tombstone that is eligible, and the next takes what a [windowPolicy] adds. [Quilter.apply] publishes [state] before it
  * returns, so `state.value` reflects each [applyCompaction] before the next loop iteration. A callback that leaves [state] unchanged fails the GC job instead of
  * repeating the same compaction forever; see `checkCompactionApplied` for why the loop ends.
  *
@@ -126,13 +124,11 @@ public class RgaGcCoordinator<V>(
     /**
      * Runs the barrier-gated tombstone GC ([Rga.compact]) and the un-gated history-windowing
      * drop ([windowPolicy]) in a loop until neither yields anything further for this [cut].
-     * Handles the two-pass chain-GC case: removing a tombstone may unblock a structural
-     * predecessor, making it eligible on the next pass.
      *
      * The frontier-completeness check is **not** applied here: it gates only tombstone GC, and
      * [Rga.compact] already enforces it internally (returning `null` when `delivered` does not
-     * dominate `frontierMax`). Windowing must run regardless — it forgets position and relies on
-     * reroot-to-HEAD, so it is safe even when the frontier is incomplete (#254). Keeping the gate
+     * dominate `frontierMax`). Windowing must run regardless: it drops visible elements on purpose, and
+     * what is dropped keeps its place, so it is safe even when the frontier is incomplete (#254). Keeping the gate
      * inside [Rga.compact] is what holds the two paths apart.
      *
      * [Quilter.apply] updates [StateFlow] synchronously via `StateFlow.update`, so
@@ -162,17 +158,15 @@ public class RgaGcCoordinator<V>(
      * Merges candidates from the **two separate** compaction paths into one unified
      * [RgaOp.Compact], or `null` if there is nothing to compact:
      *
-     * - **Tombstone GC** ([Rga.compact]) — barrier-gated and **position-preserving**. Drops only
-     *   tombstoned, causally-stable elements with no surviving local successor (#262/#275). This
-     *   path is *never* allowed to drop a live element; the causal-stability barrier is exactly
-     *   what keeps a concurrent `Insert(J, after=I)` from being orphaned.
+     * - **Tombstone GC** ([Rga.compact]) — barrier-gated. Drops only tombstoned, causally-stable
+     *   elements (#262/#275). This path is *never* allowed to drop a live element.
      *
-     * - **History windowing** ([windowIds]) — **un-gated and reroot-safe**. Drops the leading
+     * - **History windowing** ([windowIds]) — **un-gated**. Drops the leading
      *   prefix the [windowPolicy] selected, **including live ids** (the convergent `DROP_OLDEST`).
-     *   Windowing deliberately *forgets position*, so it does **not** need the causal-stability
-     *   gate: reroot-to-HEAD (#254) keeps the retained window reachable, and a concurrent
-     *   `Insert(J, after=window-dropped-I)` resurfaces at the window boundary rather than being
-     *   lost. The two paths stay separate by design — only the windowing path is gate-free.
+     *
+     * Either way the element keeps its place, so what is left stays in order and a concurrent
+     * `Insert(J, after=dropped-I)` stands where `I` stood (#4750). The two paths stay separate by design —
+     * only the windowing path is gate-free.
      */
     private fun compactWithWindow(
         rga: Rga<V>,

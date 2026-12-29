@@ -241,10 +241,9 @@ public class Rga<V> private constructor(
      * union) and (floor under elementwise max) is a join-semilattice, so the [Quilted]
      * laws hold by construction. Part of [equals] — it is state, not a cache.
      *
-     * **Accepted constraint: a floor's positional reroot degrades to [RgaId.HEAD].** An
-     * [RgaOp.Compact] records each dropped element's predecessor, so a survivor whose
-     * predecessor was GC'd re-attaches to that predecessor's own surviving ancestor
-     * (`computeSequence`'s #293 reroot). A floor records nothing — recording it would be the
+     * **Accepted constraint: what a floor drops loses its place.** An
+     * [RgaOp.Compact] records each dropped element's predecessor, so a survivor
+     * stays where it is (#4750). A floor records nothing — recording it would be the
      * per-element map, and therefore the Θ(elements ever) cost, this field exists to remove.
      * So a survivor whose predecessor was floored away re-roots to [RgaId.HEAD] instead, and
      * HEAD's child list is sorted by id **descending**: a high-lamport survivor can land ahead
@@ -487,17 +486,14 @@ public class Rga<V> private constructor(
     public val size: Int get() = sequence.count { it !in tombstones }
 
     /**
-     * How many operations this log holds — Inserts, Removes and retained `Compact`s alike.
+     * How many operations this log holds: Inserts, Removes and the retained `Compact`.
      *
-     * A consumer that partitions the op-log across storage segments budgets in ops, and **in that
-     * budget** a `Compact` occupies one slot exactly as an `Insert` does. It is invisible to both
-     * [sequence] and [tombstones], so a `sequence.size + tombstones.size` estimate silently
-     * undercounts a segment that carries one.
+     * The `Compact` is invisible to both [sequence] and [tombstones], so a
+     * `sequence.size + tombstones.size` estimate undercounts a log that carries one.
      *
-     * The equality is one of *count*, not of cost: a `Compact` carries a `(RgaId -> RgaId)` pair
-     * per position it suppresses and no value at all, so on the wire or on disk it can be much
-     * smaller — or, having absorbed a whole window, much larger — than an `Insert` carrying one
-     * element. A consumer budgeting **bytes** must measure them; this count will mislead it.
+     * A log has **at most one**, however often it was compacted, and that one grows with every element it takes.
+     * So a consumer that partitions the op-log across storage segments cannot budget by this count alone. It has to count
+     * [compactedIds] too, at a few bytes each.
      */
     public val opCount: Int get() = ops.size
 
@@ -511,7 +507,6 @@ public class Rga<V> private constructor(
      * drops the storage holding one silently revokes that guarantee, and a peer that never
      * received the compaction can re-admit the purged element on the next [piece]. A segment
      * holding a `Compact` therefore may never be dropped, however superseded its other ops are.
-     *
      */
     public val compactOpCount: Int get() = if (compaction == null) 0 else 1
 
@@ -869,8 +864,9 @@ public class Rga<V> private constructor(
      * Drop [dropped] from this log — the **un-gated history-windowing** path (#254), not the
      * causal-stability barrier of [compact].
      *
-     * Windowing deliberately forgets position, so unlike [compact] it may drop a live element
-     * and needs no stability gate: reroot-to-HEAD keeps the retained window reachable, and a
+     * Unlike [compact] it may drop a live element
+     * and needs no stability gate: a survivor whose predecessor has no place left hangs from HEAD, so the
+     * retained window stays reachable, and a
      * concurrent `Insert(J, after = dropped-I)` still finds a place rather than being orphaned.
      *
      * The drop is recorded in the cheapest sound form. This replica's **own** dots that form a
@@ -888,9 +884,9 @@ public class Rga<V> private constructor(
      * single-author log is somehow safe — see [compactedBelow], where the reorder is shown to bite
      * within one author too.)
      *
-     * **The floor's positional reroot degrades to [RgaId.HEAD].** A floor writes no
+     * **What the floor drops loses its place.** A floor writes no
      * [RgaOp.Compact.positions], so a survivor whose predecessor this call floored away
-     * re-roots to HEAD rather than to that predecessor's surviving ancestor, and can overtake
+     * re-roots to HEAD, and can overtake
      * older HEAD-anchored records. That is a stated part of this contract, not a defect: see
      * [compactedBelow] for why it is accepted. Refusing to floor past a dot that still has a
      * surviving successor would reclaim nothing at all under a

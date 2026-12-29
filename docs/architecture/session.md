@@ -313,7 +313,7 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **A dump of every wire format is committed,** beside the ABI dumps: names, kinds, which fields are optional, enum values. Each type is marked as one that may
   grow or one that is fixed. A growing one may gain optional fields, a fixed one may not change, and both are compared with the dump at the floor's tag.
   Rig: a type that gains a required field.
-- **Three changes are carried through the rules on paper first:** a state sent in parts, a fix for #4750, and a new kind of Raft entry. The first shows that a sender
+- **Three changes are carried through the rules on paper first:** a state sent in parts, the fix of #4750, and a new kind of Raft entry. The first shows that a sender
   has to know what each peer reads. An optional number on `VectorDigest` can say so later, and absent it means the floor.
 
 **After the floor release, from its own jar:**
@@ -346,9 +346,10 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
-- **Two known faults under the floor.** Compacting a `Fugue` or an `Rga` can swap visible elements (#4750, [`list-compaction.md`](list-compaction.md)), and a key that is removed from an `ORMap` or a `JsonCrdt` and written again can
-  lose a write (#3126). Both fixes change what is written or how it merges, so the floor would keep the faults. @keddie ruled on 2026-12-28 that neither is covered until it is fixed.
-  `usage.md` has to say that all members of a room that use them run one build.
+- **A known fault under the floor.** A key that is removed from an `ORMap` or a `JsonCrdt` and written again can
+  lose a write (#3126). The fix changes what is written or how it merges, so the floor would keep the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
+  `usage.md` has to say that all members of a room that use them run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
+  is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore
   does not need the log. If one is ever needed, a node can say in an optional field that it knows it, and the leader can wait until all have.
 
