@@ -53,6 +53,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPa
  * a sign of life, and silence does not count while a ping of ours still waits behind a frame of this end. [HeartbeatConfig.timeout]
  * has the limits.
  *
+ * Whether a ping waits, this end sees by its own [Seam.sendTo], which on a mesh, on a hub's room and on a composite returns once the link
+ * has taken the frame. A seam that only queues the frame, as one over a single link does, is asked with [Seam.flush]. That is about
+ * every peer of the seam, so it is asked only on a seam of two. **A seam of more than two whose `sendTo` returns before its link has
+ * the frame gets no such excuse,** and a peer there is judged by its silence while a large frame goes out to it.
+ *
  * **Clock injection:** [clock] is never [kotlin.time.Clock.System] — it is injected by the
  * caller so tests can use a fixed value and [runTest] virtual time controls all delays.
  *
@@ -231,7 +236,7 @@ public class HeartbeatPartitionDetector(
             pingWasHeldUp = !pinged
             lookForBytes()
             val canTell = link.arrivedFrom(peerId) != null
-            // Before the next line, or the time until the next look would be counted as if a ping had waited all through it.
+            // Also at a look that says nothing itself, since the silence starts again at the one that finds the ping gone.
             val silenceMs = silence.at(clock().toEpochMilliseconds(), lastSeenEpochMs.value, pingWaits = canTell && (!pinged || queue.isWaiting), canTell)
             if (pingJustGotOut) continue
 

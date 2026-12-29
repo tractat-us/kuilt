@@ -16,6 +16,17 @@ class SilenceTest {
         assertEquals(20, silence.at(now = 35, heardAtNow = 0, pingWaits = false, canTell = false))
     }
 
+    /** Its answer is still to come. */
+    @Test
+    fun itStartsAgainOnceThePingHasGone() {
+        silence.at(now = 10, heardAtNow = 0, pingWaits = false, canTell = true)
+        silence.at(now = 25, heardAtNow = 0, pingWaits = true, canTell = true)
+        assertAll(
+            { assertEquals(0, silence.at(now = 35, heardAtNow = 0, pingWaits = false, canTell = true)) },
+            { assertEquals(10, silence.at(now = 45, heardAtNow = 0, pingWaits = false, canTell = true)) },
+        )
+    }
+
     @Test
     fun theExcuseEnds() {
         silence.at(now = 0, heardAtNow = 0, pingWaits = false, canTell = true)

@@ -25,6 +25,7 @@ import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Path
+import us.tractat.kuilt.core.fabric.greeted
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.FakeSeam
@@ -37,12 +38,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private const val KIB = 1024
 private const val MIB = 1024 * KIB
+
+private fun TestScope.time() = StandardTestDispatcher(testScheduler) + LinkTime(testScheduler.timeSource)
 
 /**
  * While one large frame is on its way, no ping and no pong gets through. The detector tells such a peer from one that has gone, by the
@@ -51,6 +55,7 @@ private const val MIB = 1024 * KIB
 class HeartbeatPartitionDetectorSlowLinkTest {
     private val self = PeerId("self")
     private val target = PeerId("target")
+    private val third = PeerId("third")
 
     // ── over a seam that a test drives ────────────────────────────────────────
 
@@ -156,6 +161,104 @@ class HeartbeatPartitionDetectorSlowLinkTest {
         )
     }
 
+    /**
+     * A ping of 5 s gets out at 32 s, and no answer comes. The look at 35 s says nothing, since the ping has only just gone, and the
+     * silence starts again from there.
+     */
+    @Test
+    fun theSilenceStartsAgainWhenAPingHasGotOut() = slowTest {
+        val link = HoldsPings(FakeSeam(self, setOf(self, target, third)))
+        link.under.setArrived(target, 1)
+        val seen = watch(link)
+        run(32.seconds)
+        link.open.value = true
+        run(3.minutes)
+        assertEquals(listOf("50s Timeout", "110s Lost"), seen)
+    }
+
+    /** Its queue is full, so the ping waits for room, and a flush does not wait for a ping that has none yet. */
+    @Test
+    fun aPingThatWaitsForRoomExcusesThePeerOnASeamOfTwo() = slowTest {
+        val link = HoldsPings(FakeSeam(self, setOf(self, target)))
+        link.under.setArrived(target, 1)
+        val seen = watch(link)
+        run(5.minutes)
+        val flushed = link.flush(1.seconds)
+        assertAll(
+            { assertEquals(emptyList(), seen) },
+            { assertEquals(FlushOutcome.Drained, flushed, "rig: the flush is no excuse") },
+        )
+    }
+
+    /** The heartbeats of another room on the same link, say. */
+    @Test
+    fun aTrickleOnAnotherChannelKeepsNobody() = slowTest {
+        val link = FakeSeam(self, setOf(self, target))
+        val seen = watch(link)
+        backgroundScope.launch {
+            while (true) {
+                link.setArrived(target, (link.arrivedFrom(target) ?: 0) + 20)
+                delay(5.seconds)
+            }
+        }
+        run(1.hours)
+        assertEquals(listOf("135s Timeout", "195s Lost"), seen)
+    }
+
+    // ── over real links ───────────────────────────────────────────────────────
+
+    /** [target]'s app has hung, on a quick and empty link. [third] is well, and a large frame for it takes 400 s. */
+    @Test
+    fun aLargeFrameForAnotherPeerExcusesNobody() = slowTest {
+        val (near, nearTarget) = Net(bytesPerSecond = 10 * MIB).link(this)
+        val (slow, nearThird) = Net(bytesPerSecond = 40 * KIB).link(this)
+        val opening = async { hubMesh(LinkMemory(self), listOf(near, slow), time(), Random(1)) }
+        for ((id, conn) in listOf(target to nearTarget, third to nearThird)) {
+            val far = async { hubMesh(LinkMemory(id), listOf(conn), time(), Random(2)) }
+            backgroundScope.launch { far.await().incoming.collect { } }
+        }
+        val hub = opening.await()
+        hub.peers.first { it.size == 3 }
+        val began = currentTime
+        val seen = watch(hub)
+        delay(1.seconds)
+        val large = async { hub.sendTo(third, ByteArray(checkNotNull(hub.maxPayloadBytes))) }
+        delay(3.minutes)
+        assertAll(
+            { assertTrue(large.isActive, "rig: the frame for the third is still on its way") },
+            { assertEquals(listOf("15s Timeout", "75s Lost"), seen.since(began.milliseconds)) },
+        )
+    }
+
+    /**
+     * One end only watches and the other only answers, while a frame goes out, at several rates and sizes, begun at several times between
+     * two looks. Nobody is lost. On one link, where the detector goes by the flush, a frame of about 20 s can end between two looks, which
+     * is seen too late: up to 3 of these 36 give a `Timeout` that is taken back 5 s later.
+     */
+    @Test
+    fun aPeerThatOnlyAnswersIsKeptWhateverTheRateAndTheMoment() = slowTest {
+        val seen = mapOf("link" to mutableListOf<String>(), "mesh" to mutableListOf())
+        for ((kind, said) in seen) for (kibPerSecond in listOf(20, 60, 200)) for (mib in listOf(1, 4, 16)) for (begun in listOf(5_200, 6_700, 8_100, 9_600)) {
+            val net = Net(kibPerSecond * KIB)
+            val (near, far) = if (kind == "mesh") net.mesh(this) else net.seams(this)
+            val answers = answerPings(far)
+            val events = watch(near)
+            delay(begun.milliseconds)
+            near.sendTo(target, ByteArray(minOf(mib * MIB, checkNotNull(near.maxPayloadBytes))))
+            delay((mib * 1024 / kibPerSecond).seconds + 60.seconds)
+            if (events.isNotEmpty()) said += "$kibPerSecond KiB/s, $mib MiB, begun at $begun ms: $events"
+            answers.cancel()
+            near.close()
+            far.close()
+            delay(1.seconds)
+        }
+        assertAll(
+            { assertEquals(emptyList<String>(), seen.getValue("mesh")) },
+            { assertTrue(seen.getValue("link").size <= 3, "${seen["link"]}") },
+            { assertEquals(emptyList(), seen.values.flatten().filter { "Lost" in it }) },
+        )
+    }
+
     // ── over a mesh of two on a slow link ─────────────────────────────────────
 
     /** The far end answers pings and sends nothing of its own accord, so no bytes come from it while this end's frame goes out. */
@@ -234,20 +337,45 @@ class HeartbeatPartitionDetectorSlowLinkTest {
         }
     }
 
+    /** Takes no frame until it is [open], and says that nothing else waits. */
+    private class HoldsPings(val under: FakeSeam) : Seam by under {
+        val open = MutableStateFlow(false)
+
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+            open.first { it }
+            under.sendTo(peer, payload)
+        }
+
+        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Drained
+    }
+
     private class Net(private val bytesPerSecond: Int) {
         /** Off: nothing gets through either way, and neither end is told. */
         val carries = MutableStateFlow(true)
         val path = MutableStateFlow<FabricAvailability>(FabricAvailability.Available)
 
         suspend fun mesh(test: TestScope): Pair<Seam, Seam> {
+            val (left, right) = link(test)
+            val dispatcher = test.time()
+            val near = test.async { hubMesh(LinkMemory(PeerId("self")), listOf(OnPath(left, path)), dispatcher, Random(1)) }
+            val far = test.async { hubMesh(LinkMemory(PeerId("target")), listOf(right), dispatcher, Random(2)) }
+            return near.await() to far.await()
+        }
+
+        /** Two seams of one link each, which queue what they are given. */
+        suspend fun seams(test: TestScope): Pair<Seam, Seam> {
+            val (left, right) = link(test)
+            val near = test.async { greeted(left, PeerId("self"), test.time(), emptySet()) }
+            val far = test.async { greeted(right, PeerId("target"), test.time(), emptySet()) }
+            return near.await() to far.await()
+        }
+
+        suspend fun link(test: TestScope): Pair<Connection, Connection> {
             val (left, nearLeft) = steppedConnectionPair(256 * KIB)
             val (nearRight, right) = steppedConnectionPair(256 * KIB)
             test.carry(nearLeft, nearRight)
             test.carry(nearRight, nearLeft)
-            val dispatcher = StandardTestDispatcher(test.testScheduler) + LinkTime(test.testScheduler.timeSource)
-            val near = test.async { hubMesh(LinkMemory(PeerId("self")), listOf(OnPath(left, path)), dispatcher, Random(1)) }
-            val far = test.async { hubMesh(LinkMemory(PeerId("target")), listOf(right), dispatcher, Random(2)) }
-            return near.await() to far.await()
+            return left to right
         }
 
         private fun TestScope.carry(from: Connection, to: Connection) = backgroundScope.launch {

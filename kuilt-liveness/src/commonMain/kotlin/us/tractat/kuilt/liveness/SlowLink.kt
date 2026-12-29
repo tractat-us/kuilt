@@ -33,7 +33,11 @@ internal val LONGEST_WITHOUT_A_FRAME: Duration = 10.minutes
  */
 internal const val LEAST_BYTES_PER_SECOND: Long = 3L * 1024
 
-/** How long bytes of any number count before [LEAST_BYTES_PER_SECOND] is asked of them. TODO */
+/**
+ * For how long any growth counts before [LEAST_BYTES_PER_SECOND] is asked: 2 minutes. A frame on its way can stand still for a while, since
+ * a link lets its far end go only after 10 s in which it takes nothing, and after 30 s if this device's own network is out. The average
+ * starts from the end of this time, so that a few such pauses cost a healthy peer nothing.
+ */
 internal val NO_RATE_BEFORE: Duration = 120.seconds
 
 /** Whether [bytes] that came in [time] with no whole frame among them can be a frame that is still on its way. */

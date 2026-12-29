@@ -2,8 +2,11 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -45,6 +48,7 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.steppedConnectionPair
 import us.tractat.kuilt.test.testCapability
@@ -52,7 +56,9 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -119,6 +125,43 @@ class SlowLinkRoomTest {
         assertEquals(4 * KIB * KIB, there.state.value.value?.length, "the joiner has the state")
     }
 
+    /** The heartbeats of the second room go on arriving, and they are bytes from the same device. */
+    @Test
+    fun aRoomThatHasDiedIsGivenUpWhileAnotherOnTheSameLinkGoesOn() = aDeadRoomBesideAHealthyOne(lostBy = 210)
+
+    /** 10 KB/s are well over the least rate, so here it is the 10 minutes that end it. */
+    @Test
+    fun soItIsWhileTheOtherRoomIsBusyAllTheTime() = aDeadRoomBesideAHealthyOne(lostBy = 700) { busy ->
+        while (true) {
+            busy.broadcast(ByteArray(10_000))
+            delay(1.seconds)
+        }
+    }
+
+    /** Two rooms on two channels of one link. The joiner's end of the first stops without a word. The healthy one never says a thing. */
+    private fun aDeadRoomBesideAHealthyOne(lostBy: Int, traffic: suspend (Seam) -> Unit = {}) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val (h, j) = meshes(slowLink(KIB * KIB)).toList().map { MuxSeam(it, backgroundScope) }
+        val dying = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
+        val hostOfDead = room(h.channel(1), SessionRole.Host)
+        val dead = room(j.channel(1), SessionRole.Joiner, dying)
+        val host = room(h.channel(2), SessionRole.Host)
+        val joiner = room(j.channel(2), SessionRole.Joiner)
+        dead.roster.first { it.isNotEmpty() }
+        joiner.roster.first { it.isNotEmpty() }
+        val ofTheDead = losses(hostOfDead)
+        val ofTheHealthy = losses(host, joiner)
+        backgroundScope.launch { host.channel("busy").incoming.collect { } }
+        backgroundScope.launch { traffic(joiner.channel("busy")) }
+        delay(10.seconds)
+        dying.cancel()
+        delay(1.hours)
+        assertAll(
+            { assertEquals(listOf("Partitioned", "Left"), ofTheDead.map { it.split(' ')[1] }, "$ofTheDead") },
+            { assertTrue(ofTheDead.last().substringBefore('s').toInt() <= 10 + lostBy, "$ofTheDead") },
+            { assertEquals(emptyList(), ofTheHealthy) },
+        )
+    }
+
     /** [over] makes the two seams of the two ends of one link. By default they are the link's own. */
     private fun aLargeFrameLosesNobody(
         kibPerSecond: Int,
@@ -169,11 +212,11 @@ class SlowLinkRoomTest {
         random = Random(room.selfId.value.length),
     )
 
-    private suspend fun TestScope.room(seam: Seam, role: SessionRole): SeamRoom = SeamRoom(
+    private suspend fun TestScope.room(seam: Seam, role: SessionRole, scope: CoroutineScope = backgroundScope): SeamRoom = SeamRoom(
         seam = seam,
         role = role,
         memberName = role.name,
-        scope = backgroundScope,
+        scope = scope,
         clock = clock(),
         device = RoomDevice.of(fakeKeyStore(role.ordinal), actAs = ActAs.Device),
         heartbeatConfig = HeartbeatConfig(),

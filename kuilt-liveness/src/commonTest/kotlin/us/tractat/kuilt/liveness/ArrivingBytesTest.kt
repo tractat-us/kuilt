@@ -30,6 +30,35 @@ class ArrivingBytesTest {
     @Test
     fun aNewStartDoesNotStartTheLimitAgain() = assertEquals(listOf(true, true, false), looks(most = 100, 60L to 0, 40L to 0, 50L to 0))
 
+    /** Else a detector that starts on a link that has carried much already would take nothing for a sign. */
+    @Test
+    fun whatCameBeforeTheFirstLookDoesNotUseUpTheLimit() {
+        val bytes = ArrivingBytes(most = 100)
+        bytes.grew(5_000, 0, now = 0)
+        assertEquals(true, bytes.grew(5_100, 0, now = 5_000))
+    }
+
+    @Test
+    fun anyNumberCountsForTwoMinutesAndThenOnlyAFairRate() {
+        val few = ArrivingBytes()
+        few.grew(0, 0, now = 0)
+        val enough = ArrivingBytes()
+        enough.grew(0, 0, now = 0)
+        fun looks(bytes: ArrivingBytes, perLook: Long) = (1..60L).filter { bytes.grew(it * perLook, 0, now = it * 5_000) }.map { it * 5 }
+        assertAll(
+            { assertEquals(120, looks(few, 20).last(), "seconds") },
+            { assertEquals(300, looks(enough, 5 * LEAST_BYTES_PER_SECOND).last(), "seconds") },
+        )
+    }
+
+    @Test
+    fun noRateCountsForMoreThanTenMinutesWithoutAWholeFrame() {
+        val bytes = ArrivingBytes()
+        bytes.grew(0, 0, now = 0)
+        val counted = (1..200L).filter { bytes.grew(it * 50_000, if (it < 150) 0 else 1, now = it * 5_000) }.map { it * 5 }
+        assertEquals((5L..600 step 5) + (750L..1_000 step 5), counted, "a whole frame at 750 s starts it again")
+    }
+
     private fun looks(most: Long, vararg seen: Pair<Long?, Int>): List<Boolean> {
         val bytes = ArrivingBytes(most)
         bytes.grew(0, 0, now = 0)
