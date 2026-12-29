@@ -83,7 +83,7 @@ public abstract class SingleSeamConformanceSuite {
     /** An addressed send to a peer that isn't there is reported, with [PeerNotConnected]. One that differs drops it. */
     public open fun absentPeerDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /** An addressed payload that is too large is reported, with [PayloadTooLarge]. One that differs drops it. */
+    /** An addressed payload over the limit is reported, with [PayloadTooLarge]. One that differs drops it, or carries it. */
     public open fun oversizeDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     // ── peers ─────────────────────────────────────────────────────────────────
