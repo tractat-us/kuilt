@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -269,12 +270,12 @@ private class FlightSeam(
     private val _state = MutableStateFlow<SeamState>(SeamState.Torn(CloseReason.Normal))
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val state: StateFlow<SeamState> = _state.asStateFlow()
-    private val _peers = MutableStateFlow(if (hostListed) setOf(selfId, hostId) else setOf(selfId))
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    private val _peers = MutableStateFlow(if (hostListed) Roster(selfId, setOf(hostId)) else Roster(selfId))
+    override val peers: StateFlow<Roster> = _peers.asStateFlow()
 
     /** The host becomes addressable on this seam. */
     fun listHost() {
-        _peers.value = setOf(selfId, hostId)
+        _peers.value = Roster(selfId, setOf(hostId))
     }
     override val incoming: Flow<Swatch> = emptyFlow()
 

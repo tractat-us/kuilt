@@ -28,6 +28,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -452,11 +453,11 @@ private class DrainingSeam(
     scope: CoroutineScope,
 ) : Seam {
     private val released = CompletableDeferred<Unit>()
-    private val _peers = MutableStateFlow(delegate.peers.value)
+    private val _peers = MutableStateFlow(Roster(delegate.selfId, delegate.peers.value))
     private val _state = MutableStateFlow(delegate.state.value)
 
     init {
-        scope.launch { delegate.peers.collect { _peers.value = it } }
+        scope.launch { delegate.peers.collect { _peers.value = Roster(delegate.selfId, it) } }
         scope.launch {
             delegate.state.collect { next ->
                 if (next is SeamState.Torn) released.await()
@@ -480,7 +481,7 @@ private class DrainingSeam(
 
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
     override val selfId: PeerId get() = delegate.selfId
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    override val peers: StateFlow<Roster> = _peers.asStateFlow()
     override val state: StateFlow<SeamState> = _state.asStateFlow()
     override val incoming: Flow<Swatch> = delegate.incoming.onCompletion { released.await() }
 

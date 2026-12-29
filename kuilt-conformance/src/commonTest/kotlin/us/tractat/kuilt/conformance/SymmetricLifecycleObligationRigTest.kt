@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -476,7 +477,7 @@ class SymmetricLifecycleObligationRigTest {
      */
     private class SeamWithEmptySelfId(delegate: Seam) : Seam by delegate {
         override val selfId: PeerId = PeerId("")
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(PeerId("")))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(PeerId("")))
     }
 
     /** A joiner whose `close()` is not idempotent — the second call throws. */
@@ -588,7 +589,7 @@ class SymmetricLifecycleObligationRigTest {
      * exists to refuse, since a joiner with nothing to lose satisfies the collapse by absence.
      */
     private class SeamWhoseRosterNeverNamesTheHost(delegate: Seam) : Seam by delegate {
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(delegate.selfId))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(delegate.selfId))
     }
 
     /**

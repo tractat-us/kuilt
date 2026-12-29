@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -41,9 +42,9 @@ class HeartbeatPartitionDetectorTransportCloseTest {
         override val selfId: PeerId,
         private val target: PeerId,
     ) : Seam {
-        private val _peers = MutableStateFlow(setOf(selfId, target))
+        private val _peers = MutableStateFlow(Roster(selfId, setOf(target)))
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+        override val peers: StateFlow<Roster> = _peers.asStateFlow()
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val state: StateFlow<SeamState> = _state.asStateFlow()
         private val _incoming = MutableSharedFlow<Swatch>(extraBufferCapacity = 64)
@@ -51,7 +52,7 @@ class HeartbeatPartitionDetectorTransportCloseTest {
         override suspend fun broadcast(payload: ByteArray) = Unit
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
         override suspend fun close(reason: CloseReason) = Unit
-        fun dropTarget() = _peers.update { it - target }
+        fun dropTarget() = _peers.update { Roster(selfId, it.others - target) }
 
         override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported

@@ -36,6 +36,7 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.PNCounter
@@ -228,7 +229,7 @@ class QuilterConcurrencyTest {
             try {
                 val loom = InMemoryLoom()
                 val raw = loom.host(Pattern("concurrency-churn"))
-                val controlledPeers = MutableStateFlow(setOf(raw.selfId))
+                val controlledPeers = MutableStateFlow(Roster(raw.selfId))
                 val seam = object : Seam by raw {
                     override val peers = controlledPeers
                 }
@@ -260,7 +261,7 @@ class QuilterConcurrencyTest {
                     val churner = launch {
                         var n = 0
                         while (isActive && !raced) {
-                            controlledPeers.value = setOf(raw.selfId, PeerId("fake-${n++}"))
+                            controlledPeers.value = Roster(raw.selfId, setOf(PeerId("fake-${n++}")))
                             delay(1) // pace so eviction can keep knownPeers small (bounded memory)
                         }
                     }
@@ -519,7 +520,7 @@ class QuilterConcurrencyTest {
                     val raw = InMemoryLoom().host(Pattern("drain-race-$round"))
                     val seam = object : Seam by raw {
                         // Somebody is there. With nobody, a seam that tells no limit may only not know it yet, and held writes are not joined.
-                        override val peers = MutableStateFlow(setOf(raw.selfId, PeerId("reader")))
+                        override val peers = MutableStateFlow(Roster(raw.selfId, setOf(PeerId("reader"))))
                         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
 
                         override suspend fun broadcast(payload: ByteArray) {

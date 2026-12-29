@@ -3,6 +3,7 @@
 package us.tractat.kuilt.session
 
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -746,8 +747,8 @@ private class ScriptedSeam(
     var onStateCollectionEnded: (cancelled: Boolean) -> Unit = {}
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
     override val state: StateFlow<SeamState> = EndHookedStateFlow(_state.asStateFlow()) { onStateCollectionEnded(it) }
-    private val _peers = MutableStateFlow(setOf(selfId, hostId))
-    override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+    private val _peers = MutableStateFlow(Roster(selfId, setOf(hostId)))
+    override val peers: StateFlow<Roster> = _peers.asStateFlow()
 
     // Bounded, like every delivery buffer here: the test queues one frame.
     private val frames = Channel<Swatch>(capacity = 8)
@@ -794,7 +795,7 @@ private class ScriptedSeam(
      * unless [healListsHost] is off, and then only [listHost] does.
      */
     fun dropHost() {
-        _peers.value = setOf(selfId)
+        _peers.value = Roster(selfId)
     }
 
     var healListsHost: Boolean = true
@@ -805,7 +806,7 @@ private class ScriptedSeam(
     }
 
     fun listHost() {
-        _peers.value = setOf(selfId, hostId)
+        _peers.value = Roster(selfId, setOf(hostId))
     }
 
     /** Runs as the joiner sends its goodbye, which goes out once this returns. */

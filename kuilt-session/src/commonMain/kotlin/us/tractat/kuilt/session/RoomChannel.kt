@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -170,7 +171,7 @@ internal class RoomChannelSeam(
      *
      * Derived from [SeamRoom.rosterPeers] which maps the roster to ids and adds self.
      */
-    override val peers: StateFlow<Set<PeerId>> get() = room.rosterPeers
+    override val peers: StateFlow<Roster> get() = room.rosterPeers
 
     override val state: StateFlow<SeamState> get() = room.seamState
 

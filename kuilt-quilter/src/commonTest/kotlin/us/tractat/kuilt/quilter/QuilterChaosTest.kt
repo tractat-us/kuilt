@@ -560,9 +560,7 @@ class QuilterChaosTest {
 
         // Give A a controllable peers view so we can simulate B disappearing
         val controlledPeers = MutableStateFlow(loom.peers.value)
-        val controllableA = object : us.tractat.kuilt.core.Seam by rawA {
-            override val peers = controlledPeers
-        }
+        val controllableA = PeersOverrideSeam(rawA, controlledPeers)
 
         val repA = Quilter(
             replica = ReplicaId(rawA.selfId.value),

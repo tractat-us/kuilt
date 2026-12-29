@@ -21,6 +21,7 @@ import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
@@ -198,7 +199,7 @@ public class FakeRoom(
      * Admitted roster as peer ids including self. Kept in sync with [_roster] by
      * [addMember] and [removeMember]. Used by [FakeChannelSeam.peers].
      */
-    private val _rosterPeers = MutableStateFlow(initialRoster.mapTo(mutableSetOf()) { it.id } + selfId)
+    private val _rosterPeers = MutableStateFlow(Roster(selfId, initialRoster.mapTo(mutableSetOf()) { it.id }))
 
     /**
      * Seam state forwarded to channel views. [tearSeam] tears it to simulate a transport closure, and
@@ -456,7 +457,7 @@ public class FakeRoom(
         incomingChannel.close()
         // A terminal room lists nobody, and says so before its readers complete, as the real room does.
         _roster.value = emptySet()
-        _rosterPeers.value = setOf(selfId)
+        _rosterPeers.value = Roster(selfId)
         inboxLock.withLock { memberInboxes.values.toList().also { memberInboxes.clear() } }.forEach { it.close() }
         // Last, as the real room closes its seam last: a reader woken by the Torn already reads the
         // empty roster. The reason maps as the real room maps it.
@@ -488,7 +489,7 @@ public class FakeRoom(
             inboxLock.withLock { memberInboxes.getOrPut(member.id) { FakeMemberInbox(member.id, memberInboxCapacity) } }
         }
         _roster.update { it + member }
-        _rosterPeers.update { it + member.id }
+        _rosterPeers.update { Roster(selfId, it.others + member.id) }
         eventsChannel.send(MembershipEvent.Joined(member))
     }
 
@@ -499,7 +500,7 @@ public class FakeRoom(
     public suspend fun removeMember(peerId: PeerId, reason: LeaveReason = LeaveReason.Normal) {
         val endedInbox = inboxLock.withLock { memberInboxes.remove(peerId) }
         _roster.update { roster -> roster.filterNot { it.id == peerId }.toSet() }
-        _rosterPeers.update { it - peerId }
+        _rosterPeers.update { Roster(selfId, it.others - peerId) }
         // After the roster, as the real room does, so a reader that sees its flow complete already sees
         // the member gone. Before the Left send, unlike the real room: that send suspends once a test has
         // left `events` undrained past its capacity, and closing after it would leave the reader waiting on
@@ -691,7 +692,7 @@ public class FakeRoom(
      */
     public inner class FakeChannelSeam(public val id: String) : Seam {
         override val selfId: PeerId get() = this@FakeRoom.selfId
-        override val peers: StateFlow<Set<PeerId>> get() = _rosterPeers.asStateFlow()
+        override val peers: StateFlow<Roster> get() = _rosterPeers.asStateFlow()
         override val state: StateFlow<SeamState> get() = seamGate.state
         override val capability: StateFlow<TransportCapability> get() = channelCapability.asStateFlow()
 

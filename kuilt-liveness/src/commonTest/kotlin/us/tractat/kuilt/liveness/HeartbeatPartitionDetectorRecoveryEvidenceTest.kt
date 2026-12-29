@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -72,9 +73,9 @@ class HeartbeatPartitionDetectorRecoveryEvidenceTest {
         override val selfId: PeerId,
         private val target: PeerId,
     ) : Seam {
-        private val mutablePeers = MutableStateFlow(setOf(selfId, target))
+        private val mutablePeers = MutableStateFlow(Roster(selfId, setOf(target)))
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers: StateFlow<Set<PeerId>> = mutablePeers.asStateFlow()
+        override val peers: StateFlow<Roster> = mutablePeers.asStateFlow()
         private val mutableState = MutableStateFlow<SeamState>(SeamState.Woven)
         override val state: StateFlow<SeamState> = mutableState.asStateFlow()
         private val mutableIncoming = MutableSharedFlow<Swatch>(extraBufferCapacity = 64)
@@ -89,9 +90,9 @@ class HeartbeatPartitionDetectorRecoveryEvidenceTest {
 
         override suspend fun close(reason: CloseReason) = Unit
 
-        fun dropTarget() = mutablePeers.update { it - target }
+        fun dropTarget() = mutablePeers.update { Roster(selfId, it.others - target) }
 
-        fun restoreTarget() = mutablePeers.update { it + target }
+        fun restoreTarget() = mutablePeers.update { Roster(selfId, it.others + target) }
 
         suspend fun deliverFromTarget(payload: ByteArray) = mutableIncoming.emit(Swatch(payload))
 

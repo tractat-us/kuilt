@@ -9,6 +9,7 @@ package us.tractat.kuilt.warp
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.testCapabilityFlow
 import kotlin.time.Duration
@@ -676,8 +677,8 @@ class WarpNodeWebSocketTest {
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
         override val incoming: Flow<Swatch> = spool.incoming
 
-        private val _peers = MutableStateFlow<Set<PeerId>>(emptySet())
-        override val peers: StateFlow<Set<PeerId>> = _peers.asStateFlow()
+        private val _peers = MutableStateFlow(Roster(selfId))
+        override val peers: StateFlow<Roster> = _peers.asStateFlow()
 
         private val _state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val state: StateFlow<SeamState> = _state.asStateFlow()
@@ -685,7 +686,7 @@ class WarpNodeWebSocketTest {
         init {
             // Merge each arm's peer set into our unified peers view.
             arms.forEach { arm ->
-                arm.peers.onEach { armPeers -> _peers.update { it + armPeers } }
+                arm.peers.onEach { armPeers -> _peers.update { Roster(selfId, it.others + armPeers) } }
                     .launchIn(CoroutineScope(scope.coroutineContext + SupervisorJob()))
             }
             // Merge inbound frames from all arms, deduplicating by (sender, sequence).

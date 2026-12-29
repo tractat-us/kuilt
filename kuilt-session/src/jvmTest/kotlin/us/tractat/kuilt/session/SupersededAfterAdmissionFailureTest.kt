@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -156,7 +157,7 @@ class SupersededAfterAdmissionFailureTest {
         val closed: Boolean get() = closing.value
 
         override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-        override val peers = MutableStateFlow(setOf(selfId, host))
+        override val peers = MutableStateFlow(Roster(selfId, setOf(host)))
         override val state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val incoming = flow {
             for (frame in inbound) {

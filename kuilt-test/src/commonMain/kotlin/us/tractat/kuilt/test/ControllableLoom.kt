@@ -1,3 +1,5 @@
+@file:OptIn(us.tractat.kuilt.core.CoreInternalApi::class)
+
 package us.tractat.kuilt.test
 
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +15,8 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
+import us.tractat.kuilt.core.asRosterOf
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
@@ -235,8 +239,8 @@ public class ControllableSeam internal constructor(
      * surviving collector on each of those changes. Identical to `InMemorySeam`, which this loom is a
      * drop-in replacement for and which was fixed the same way in #1849.
      */
-    override val peers: StateFlow<Set<PeerId>> =
-        loom.peersState.latchingTo(latched = closed, terminal = setOf(selfId))
+    override val peers: StateFlow<Roster> =
+        loom.peersState.asRosterOf(selfId).latchingTo(latched = closed, terminal = Roster(selfId))
 
     // ALLOW-bareSeamState: one writer. `close()` is the only site that writes it, behind the
     // close-once latch `loom.leave` flips with a compareAndSet, so there is no second write to

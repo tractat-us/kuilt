@@ -18,6 +18,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RosterGate
@@ -129,7 +130,7 @@ public class FlakyLifecycleSeam(
 
     override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
 
-    override val peers: StateFlow<Set<PeerId>> get() = roster.peers
+    override val peers: StateFlow<Roster> get() = roster.peers
 
     override val state: StateFlow<SeamState> = stateGate.state
 

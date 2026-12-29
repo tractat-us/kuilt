@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -341,7 +342,7 @@ class SymmetricDeliveryObligationRigTest {
 
     /** A live, otherwise-working joiner whose roster names nobody but itself. */
     private class SeamBlindToTheHost(delegate: Seam) : Seam by delegate {
-        override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(delegate.selfId))
+        override val peers: StateFlow<Roster> = MutableStateFlow(Roster(delegate.selfId))
     }
 
     /** A joiner whose directed send is accepted and never arrives. */

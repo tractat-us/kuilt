@@ -3,6 +3,7 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.test.testCapabilityFlow
 import java.util.concurrent.CountDownLatch
@@ -168,7 +169,7 @@ class PausedFanOutOrderConcurrencyTest {
         val scope = RealThreadTestScope(executor.asCoroutineDispatcher())
         // Bounded: at most a few admit frames are ever in flight here.
         private val inbound = Channel<Swatch>(capacity = 8)
-        private val peers = MutableStateFlow(setOf(HOST, MEMBER))
+        private val peers = MutableStateFlow(Roster(HOST, setOf(MEMBER)))
         private val bystanderFrames = MutableStateFlow<List<AdmitMessage>>(emptyList())
 
         /** Each joiner's challenges, in the order the host sent them. */

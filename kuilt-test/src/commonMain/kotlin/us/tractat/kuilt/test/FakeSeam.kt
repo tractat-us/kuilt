@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
@@ -71,7 +72,7 @@ public class FakeSeam(
 ) : Seam {
     private val roster = SelfContainingRoster(selfId, initialPeers)
     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
-    override val peers: StateFlow<Set<PeerId>> = roster.peers
+    override val peers: StateFlow<Roster> = roster.peers
 
     private val _state = MutableStateFlow(initialState)
     override val state: StateFlow<SeamState> = _state.asStateFlow()

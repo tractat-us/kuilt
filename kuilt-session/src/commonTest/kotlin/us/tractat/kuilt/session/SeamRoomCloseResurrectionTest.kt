@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Roster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
@@ -81,7 +82,7 @@ class SeamRoomCloseResurrectionTest {
                 object : Seam {
                     override val capability: StateFlow<TransportCapability> = testCapabilityFlow()
                     override val selfId: PeerId = hostId
-                    override val peers: StateFlow<Set<PeerId>> = MutableStateFlow(setOf(hostId)).asStateFlow()
+                    override val peers: StateFlow<Roster> = MutableStateFlow(Roster(hostId)).asStateFlow()
                     override val state: StateFlow<SeamState> = MutableStateFlow<SeamState>(SeamState.Woven).asStateFlow()
                     override val incoming: Flow<Swatch> = inbound
 
