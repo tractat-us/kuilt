@@ -149,8 +149,9 @@ public class LeasedPresence private constructor(
      * the departure is sent, so a [close] can follow. A slow neighbour can make that a third of the
      * lease, and no longer: after that this returns, and a [close] loses the departure for that neighbour.
      *
-     * Sent means handed to the link. Some links queue frames and can't say when those are gone, so
-     * closing the link itself straight after this can still lose the departure.
+     * Sent means that closing the link itself cannot lose the departure any more. Where the link can't say what it still
+     * holds, the neighbour's kuilt has read it by then. A link that can't tell either way isn't waited for, and
+     * closing one straight after this can still lose the departure.
      *
      * @throws IllegalStateException when this is closed, its link is gone, or the key cannot sign.
      * @sample us.tractat.kuilt.presence.sampleLeavingPresence
@@ -166,7 +167,7 @@ public class LeasedPresence private constructor(
         // Outside the lock, so a publish that brings the device back need not wait for a slow neighbour.
         val sent = gossip.flush(config.lease / 3)
         if (sent is FlushOutcome.TimedOut || sent is FlushOutcome.Failed) {
-            logger.info { "presence on $board: a neighbour may not have been sent the departure: $sent" }
+            logger.info { "presence on $board: a neighbour has not confirmed the departure: $sent" }
         }
     }
 

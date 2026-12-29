@@ -34,6 +34,8 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
   when both are read.
 - **The far end may say late, or never, that its end is open** (`openLate`, `openNever`). Until it has,
   the near end sends nothing on the link. In `openNever` the far end may also freeze, before or after.
+- **The app may have the frames of other peers to take first** (`behind` and the scopes that begin with it). It takes three of
+  them before each frame of this link, or four on the slow network. So a frame of this link waits for longer than a bound at an app that goes on.
 - **The transport may refuse what is not data** (`refused`). The far end sends, then freezes. The near
   end sends no data, so its reports and its goodbye fill the queue and nothing of its own is unreported.
 
@@ -54,6 +56,8 @@ The proposal is [`link-stall.md`](../../../architecture/link-stall.md).
 | `piecesNoHandClock` | anything is unreported | `pieces`, without the clock on what is refused |
 | `piecesCloseOnBye` | as `pieces` | `pieces`, and an end closes the link on the first goodbye it reads |
 | `piecesOpenWaits` | as `pieces`, and not before the far end is open | `pieces`, but the app may send to a peer that is not open yet, and the send waits |
+| `piecesRepeat` | as `pieces` | `pieces`, and an end repeats its last report when its app takes a frame of another peer while one of this link waits, at most once in a third of the bound. A sender's clock starts again for the same count |
+| `piecesRepeatOften` | as `pieces` | the same, with no pause between two of them |
 | `piecesOpenClock` | as `pieces`, and while a send waits for the far end to open | the same, with the clock on that wait |
 
 Under `pieces` itself the app has no peer to send to until the far end is open.
@@ -84,8 +88,9 @@ So what bounds the sender's wait bounds theirs.
 
 ## Results (2026-12-26, TLC 2.19 from tla2tools v1.7.4)
 
-`expected.txt` has every verdict, 104 rows: the 57 of the earlier passes, run again on the model with
-sizes, and 47 new ones. All ran to the end inside the limit of 600 s, and all matched.
+`expected.txt` has every verdict, 123 rows: the 57 of the earlier passes, run again on the model with
+sizes, 47 more, and 19 of 2026-12-29 for the repeated report. The whole matrix ran again that day, with the repeat in the
+model, and all matched. `windowCredit slowDeaf` has 37 million states. On a busy machine it ran past the limit of 600 s. With `WORKERS=4` it took 7 minutes.
 
 | Rule | A slow reader, one way | Both ends flood | A slow network | The far end freezes | Its app goes deaf | It lies |
 |---|---|---|---|---|---|---|
@@ -161,6 +166,22 @@ What each failure is:
 - **`piecesNoHandClock refused`.** The near end has only reports and a goodbye to send, the queue is full
   of them, and nothing of its own is unreported. No clock runs, and it waits for ever.
 
+**A frame that waits behind those of other peers** (2026-12-29, #4903).
+
+| Scope | `pieces` | `piecesRepeat` |
+|---|---|---|
+| `behind`, `behindBig`: small frames, and frames of three pieces | **cut** | kept |
+| `behindBothWays`, `behindGoodbye`, `behindSleeps` | – | kept |
+| `behindSlow`: on the slow network | **cut** | kept; **cut** with `piecesRepeatOften` |
+| `behindStops`: the device freezes | – | held for a bound, and noticed in one |
+| `behindHangs`: the app stops, and its seam goes on | – | held for a bound |
+| `liar`: it repeats a report without end | held for the buffers | **held for ever** |
+
+- **`pieces behind`.** The far app takes a frame every two ticks. Ours is the fourth, and the bound is 5 ticks. Nothing tells its sender that the app goes on.
+- **`piecesRepeatOften behindSlow`.** The far end repeats its report four times in one tick, and each takes a tick to cross. Its own frame goes
+  out behind them, so it reaches this end late, and the far end's clock for that frame runs out.
+- **`piecesRepeat liar`.** This is the price. A peer that takes one frame every nine seconds can hold a sender as long.
+
 The largest run is `windowCredit slowDeaf`, 37,173,723 states, and `pieces slowDeaf` is next with 34,847,332.
 `holds` means none within the scope, not a proof.
 
@@ -189,6 +210,7 @@ it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 - **The hello, the echo, and the agreement on a link.** The clock on what is refused is shown for a
   report and a goodbye. A hello is the same case with nothing sent before it.
 - **A network whose pace changes.** It is fast or slow for a whole run.
+- **When a repeated report is due.** Here it is due once a third of the bound has gone since the last report, of either kind.
 - **The inbox.** A frame counts as read when the app takes it. The proposal counts it when the seam passes
   it to the inbox, which is earlier. So the model is the stricter of the two. Its slow app stands for an
   inbox that is full, and an app that frees one place at a time.

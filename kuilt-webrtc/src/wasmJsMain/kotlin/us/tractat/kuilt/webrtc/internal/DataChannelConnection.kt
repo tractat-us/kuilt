@@ -79,7 +79,7 @@ internal class DataChannelConnection(private val facade: RtcPeerConnectionFacade
 }
 
 /**
- * Why no link here can answer a flush. `bufferedAmount` counts what the browser has yet to put on the network. What it
+ * Why the browser cannot answer a flush, so that the far end's reports have to. `bufferedAmount` counts what the browser has yet to put on the network. What it
  * has sent and the far end has not acknowledged is in no count, and closing the peer connection stops the resending.
  */
 internal const val FLUSH_GAP: String =

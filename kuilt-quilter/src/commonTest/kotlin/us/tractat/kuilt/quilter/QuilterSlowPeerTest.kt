@@ -14,6 +14,8 @@ import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.identified
 import us.tractat.kuilt.crdt.Patch
@@ -102,6 +104,17 @@ class QuilterSlowPeerTest {
                 { assertEquals(listOf(1L), before, "rig: the wait was on") },
                 { assertEquals(listOf(1L, 3L), room.rows(), "the newest goes out once the interval has passed") },
             )
+        }
+
+    /** Its link takes what is sent, so nothing piles up on this device, whatever that app has still to read. */
+    @Test
+    fun `an app that never reads holds up nothing while its link does`() =
+        besideAPeerThatNeverReads(linkStops = false) { room ->
+            repeat(WRITES) {
+                room.quilter.write(WRITER, "w$it")
+                runCurrent()
+            }
+            assertEquals((1L..WRITES).toList(), room.rows())
         }
 
     @Test
@@ -194,8 +207,8 @@ class QuilterSlowPeerTest {
             heard.filterIsInstance<QuiltMessage.Delivered>().map { it.vector[ReplicaId(WRITER.value)] }
     }
 
-    /** A mesh of the writer, a peer that reads, and one whose link has stopped for good. */
-    private fun besideAPeerThatNeverReads(interval: Duration = INTERVAL, body: suspend TestScope.(Room) -> Unit) =
+    /** A mesh of the writer, a peer that reads, and one that never reads. The link to that one has stopped for good, if [linkStops]. */
+    private fun besideAPeerThatNeverReads(interval: Duration = INTERVAL, linkStops: Boolean = true, body: suspend TestScope.(Room) -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val (toReader, fromReader) = connectionPair()
@@ -207,7 +220,7 @@ class QuilterSlowPeerTest {
             val seam = hub.await()
             val quilter = quilter(seam, seed = 1, interval)
             settle()
-            stopped.gate = CompletableDeferred()
+            if (linkStops) stopped.gate = CompletableDeferred()
             val room = Room(seam, quilter, reader.await(), stuck, testScheduler.currentTime)
             backgroundScope.launch { room.reader.incoming.collect { room.hear(codec.decode(it.toByteArray())) } }
             runCurrent()
@@ -245,8 +258,9 @@ class QuilterSlowPeerTest {
         runCurrent()
     }
 
-    /** Takes no frame until [gate] completes. */
+    /** Takes no frame until [gate] completes. It cannot answer a flush, so the far end's reports do. */
     private class SlowConnection(private val inner: Connection) : Connection by inner {
+        override val traits: LinkTraits = inner.traits.copy(flush = Flush.No("this rig's transport cannot tell"))
         var gate = CompletableDeferred(Unit)
 
         override suspend fun send(frame: ByteArray) {
