@@ -90,7 +90,7 @@ typed at once, and none of the typos.
 **What it does not free is the place,** so a list grows a little with every element there ever was. The old record was never dropped either.
 
 - *Bytes:* a million removed elements take 2 to 15 MB.
-- *Memory:* about 300 MB on the JVM for a million in a `Fugue` once it is read: 116 bytes for each place and 190 for its node in the tree.
+- *Memory:* about 320 MB on the JVM for a million in a `Fugue` once it is read: 116 bytes for each place and 206 for its node in the tree.
 - *Reading time:* a `Fugue` tree is built from all of them, not from the ones that are left. For 100,000 elements, half of them compacted, that takes 0.05 to 0.13 s on a laptop, about what
   it took before. It happens after each remote change, when the list is next read. An `Rga` looks up only the places that lead to an element that is left.
 
