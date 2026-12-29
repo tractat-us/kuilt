@@ -255,8 +255,13 @@ public class MovableTree<V> private constructor(
      * 4. **Frontier-complete** — `delivered.dominates(frontierMax)`: self has delivered every
      *    op known to exist (guards against a concurrent move that would make an op non-superseded).
      *
+     * An eligible op is kept while another op depends on it. A superseded move still decides which
+     * later moves would have made a cycle, so dropping it could make a skipped move take effect, or
+     * the other way round, and move a node that nobody moved. Such an op goes once the move that
+     * depends on it is superseded too.
+     *
      * Returns the compacted tree and a [MoveTreeCompact] to broadcast to peers, or `null` if
-     * no op is eligible.
+     * no op can go. Every node of the compacted tree has the parent that it had before.
      *
      * @param stableCut `S` — elementwise min over live peers' delivered VVs.
      * @param frontierMax `F` — elementwise max of live and retained-evicted peer frontiers.
@@ -269,17 +274,17 @@ public class MovableTree<V> private constructor(
     ): Pair<MovableTree<V>, MoveTreeCompact>? {
         if (!delivered.dominates(frontierMax)) return null // condition 4 — frontier-complete
 
-        val winningOps = winningOpPerNode()
+        val effective = opsTakingEffect(log)
+        val winningOps = effective.associateBy { it.node } // the last one for each node
         val referencedNodes = referencedNodeIds()
-        val droppable = log.filter { op -> isDroppable(op, stableCut, winningOps, referencedNodes) }
-        if (droppable.isEmpty()) return null
+        val superseded = log.filter { op -> isDroppable(op, stableCut, winningOps, referencedNodes) }
+        val droppedDots = withoutChangingEffect(superseded.map { it.dot }, effective)
+        if (droppedDots.isEmpty()) return null
 
-        val droppedDots = droppable.mapTo(mutableSetOf()) { op -> op.dot }
         val newLog = log.filter { op -> op.dot !in droppedDots }
         val newCompacted = compactedDots + droppedDots
         val compactOp = MoveTreeCompact(droppedDots)
-        // Compaction removes only losing (superseded) ops — those never affected effectiveParents.
-        // The winning ops remain, so the parent map is unchanged. Pass it through directly.
+        // The winning op of each node remains and still takes effect, so the parent map is unchanged.
         return MovableTree(newLog, seqByReplica, newCompacted, effectiveParents) to compactOp
     }
 
@@ -290,8 +295,9 @@ public class MovableTree<V> private constructor(
     public fun applyCompact(compact: MoveTreeCompact): MovableTree<V> {
         val newLog = log.filter { op -> op.dot !in compact.droppedDots }
         val newCompacted = compactedDots + compact.droppedDots
-        // Same reasoning as in compact(): dropped dots are losing ops that never affected effectiveParents.
-        return MovableTree(newLog, seqByReplica, newCompacted, effectiveParents)
+        // No cached parents: this log can hold a move that the peer had not seen, and that depends on
+        // a dropped one. The parents must be the ones that piece() finds for the same ops.
+        return MovableTree(newLog, seqByReplica, newCompacted)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -375,23 +381,35 @@ public class MovableTree<V> private constructor(
         return if (newLog.size < log.size) newLog.size else log.size
     }
 
-    /**
-     * Compute the winning op (last stable, highest-priority applied op) for each node.
-     * The replay builds the effective parent map by applying ops in order; a later op
-     * on a node that is not skipped (for cycle prevention) supersedes earlier ones.
-     * The winning op for node `n` is the last op in replay order whose application
-     * actually updated `effectiveParents[n]`.
-     */
-    private fun winningOpPerNode(): Map<String, MoveOp<V>> {
-        val winners = mutableMapOf<String, MoveOp<V>>()
+    /** The ops of [ops] that the replay applies, in order: all but those that would make a cycle. */
+    private fun opsTakingEffect(ops: List<MoveOp<V>>): List<MoveOp<V>> {
         val parents = mutableMapOf<String, String>()
-        for (op in log) {
-            if (op.node == ROOT_ID) continue
-            if (wouldCycle(op.node, op.newParent, parents)) continue
-            parents[op.node] = op.newParent
-            winners[op.node] = op
+        return ops.filter { op ->
+            val applies = op.node != ROOT_ID && !wouldCycle(op.node, op.newParent, parents)
+            if (applies) parents[op.node] = op.newParent
+            applies
         }
-        return winners
+    }
+
+    /**
+     * Those of [candidates] that can go, on top of [dropped], while every op that stays does what it
+     * did before: takes effect if it is in [effective], and is skipped if it is not.
+     *
+     * Nearly always that is all of them, at the cost of one replay. Otherwise it halves the list to
+     * find the ones that must stay.
+     */
+    private fun withoutChangingEffect(
+        candidates: List<Dot>,
+        effective: List<MoveOp<V>>,
+        dropped: Set<Dot> = emptySet(),
+    ): Set<Dot> {
+        if (candidates.isEmpty()) return dropped
+        val all = dropped + candidates
+        if (opsTakingEffect(log.filter { it.dot !in all }) == effective.filter { it.dot !in all }) return all
+        if (candidates.size == 1) return dropped
+        val half = candidates.size / 2
+        val older = withoutChangingEffect(candidates.take(half), effective, dropped)
+        return withoutChangingEffect(candidates.drop(half), effective, older)
     }
 
     /**

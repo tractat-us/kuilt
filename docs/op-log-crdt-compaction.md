@@ -143,12 +143,15 @@ A `MoveOp(ts, replica, node, newParent)` may be dropped once it is both causally
 1. **Causally stable** — `opA.seq ≤ S[opA.replica]`.
 2. **Superseded** — there exists a later causally stable op `opB` on the same node `n` (i.e. `opB.ts > opA.ts` or `opB` wins the tiebreak) whose effect is what the current replay actually keeps. In other words, `opA` does not determine the current parent of `n`.
 3. **Not a creation op** — `opA.value != null` means it is the op that first registered node `n`. This op must be retained if any live op references `n` (either as a node being moved, or as a `newParent`). A creation op carries the node's value; losing it would lose the node's identity.
+4. **Nothing that stays depends on it** — every op that remains does what it did before: it takes effect, or it is skipped because it would make a cycle.
 
 The replay determines which op wins for each node: the winning op for node `n` is the highest-priority non-cycle-inducing op on `n` in the final replay state. Every other op on `n` is "losing" and is a compaction candidate once causally stable.
 
-**The safety argument.** The replay is deterministic and order-preserving. Removing a causally-stable losing op from the log cannot change the replay outcome: the winning op for each node is unaffected (it is either the creation op or a later higher-priority move, both of which are retained). No surviving op references a losing op (they reference nodes by id, not by op identity). Therefore, the replay output is identical before and after compaction of a losing op.
+**Why the fourth condition is needed.** A superseded op does not decide where its own node ends, but it can decide where another one does. Say C is under B. C moves to the root, B moves under C, and C moves on to another place. The move of C to the root is superseded. Without it, though, C is still under B when B moves under C, so that move is skipped, and B jumps back. This note once argued that a superseded op cannot matter. In random histories of three members, 17 of 11,386 clean-ups moved a node that nobody had moved.
 
-**Cycle prevention is preserved.** The cycle check in `replayLog` operates on the growing parent map. A losing op is one whose application was either skipped (cycle) or later overwritten by a higher-priority op. In both cases, retaining or dropping it does not affect the effective parent map produced by the replay — the winning ops are unchanged.
+`MovableTree.compact` replays the log without the ops it wants to drop, and compares which of the others take effect. If one differs, it halves the list to find the ops that must stay. Such an op goes later, once the move that depends on it is superseded too.
+
+**What it cannot check** is an op that this replica has not got. The caller sees to that: it waits until this replica has delivered all that the others have told of. `applyCompact` works the parents out again, because the log it trims can hold an op that the compacting replica had not seen.
 
 **Creation ops.** The `addNode()` op doubles as the creation record. It must be retained as long as any live op — in the remaining log — references `node` as either the moved node or a `newParent`. Once a node is orphaned (no remaining op references it), the creation op is safe to drop.
 
@@ -163,7 +166,7 @@ Unlike Rga/Fugue, there is no "Compact" op that carries compacted dots — a sim
 
 ### Broadcast mechanism
 
-A `MovableTree.Compact` value carries the set of `(ts, replica)` pairs that were dropped. Peers apply it by removing those ops from their own log. Because `replayLog` is deterministic, if two replicas start from the same full log and one broadcasts a compact, the other can apply it safely — their replay outcome is already identical, and the dropped ops are truly redundant on both sides.
+A `MovableTree.Compact` value carries the set of `(ts, replica)` pairs that were dropped. Peers apply it by removing those ops from their own log. Because `replayLog` is deterministic, if two replicas start from the same full log and one broadcasts a compact, the other can apply it safely — they end with the same log, so with the same tree.
 
 ---
 
