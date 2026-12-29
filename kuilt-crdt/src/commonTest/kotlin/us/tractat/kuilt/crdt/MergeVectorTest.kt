@@ -37,6 +37,17 @@ class MergeVectorTest {
         mergeCases().map { it.name }.filter { bytes(it, MERGED) in listOf(bytes(it, ONE), bytes(it, OTHER)) },
     )
 
+    /**
+     * `Quilter` writes a state with `alwaysUseByteString`, and these vectors are written without it. So for every other type they are
+     * the bytes on the wire too, compacted lists included. `QuilterDefaultFormatTest` in `:kuilt-quilter` pins a sketch as it is sent.
+     */
+    @Test
+    fun byteStringsChangeTheBytesOfAHyperLogLogAlone() {
+        val byteStrings = Cbor { alwaysUseByteString = true }
+        val written = mergeCases().associate { it.name to (linesOf(it) != linesOf(it, byteStrings)) }
+        assertEquals(setOf("HyperLogLog", "HyperLogLog with a delta it holds"), written.filterValues { it }.keys)
+    }
+
     @Test
     fun everyVectorHasACase() =
         assertEquals(mergeCases().flatMap { linesOf(it).keys }.toSet(), MERGE_VECTOR_BYTES.keys)
@@ -80,8 +91,8 @@ internal const val READ = "read"
 internal const val CLEANED = "cleaned up"
 
 /** The vector of [case] as this build makes it, by name. */
-internal fun <S : Quilted<S>> linesOf(case: MergeCase<S>): Map<String, String> {
-    fun hex(state: S): String = Cbor.encodeToByteArray(case.serializer, state).toHexString()
+internal fun <S : Quilted<S>> linesOf(case: MergeCase<S>, cbor: Cbor = Cbor): Map<String, String> {
+    fun hex(state: S): String = cbor.encodeToByteArray(case.serializer, state).toHexString()
     val merged = case.one.piece(case.other)
     return listOfNotNull(
         ONE to hex(case.one),

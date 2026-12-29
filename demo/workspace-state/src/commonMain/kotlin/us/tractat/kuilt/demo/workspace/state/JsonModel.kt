@@ -89,7 +89,7 @@ public object JsonModel : DinnerModel<JsonState> {
         val delta = checkNotNull(s.lastDelta) {
             "json: this state came from merge, not a mutation, so it has no last delta to measure"
         }
-        return Cbor.encodeToByteArray(JsonCrdt.serializer(), delta).size
+        return Cbor { alwaysUseByteString = true }.encodeToByteArray(JsonCrdt.serializer(), delta).size
     }
 
     private val VenueHandle.element: ElementId get() = id as ElementId
