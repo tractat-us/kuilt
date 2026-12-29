@@ -84,6 +84,7 @@ full rows — what each module holds and depends on — are in [`docs/modules.md
 | `:kuilt-warp-test` | all | Warp's sandbox TCK and the `MultiNodeWarpSim` virtual-time harness. |
 | `:kuilt-otel-tap-test` | all | `awaitLog` helpers for live-tailing a tapped device. |
 | `:kuilt-scale` | JVM | Scaling/bench harness (`MeteredSeam`, `buildInMemoryMesh`); not published. |
+| `:kuilt-wire-dump` | JVM | Writes and checks `<module>/api/wire/<module>.wire`, the committed wire formats; not published. |
 
 **Observability**
 

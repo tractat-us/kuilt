@@ -1,0 +1,236 @@
+// The wire and stored formats of :kuilt-otel-otlp, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-otel-otlp:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+outside us.tractat.kuilt.otel.otlp.AnyValue = fields
+  stringValue: String
+
+outside us.tractat.kuilt.otel.otlp.KeyValue = fields
+  key: String
+  value: us.tractat.kuilt.otel.otlp.AnyValue
+
+outside us.tractat.kuilt.otel.otlp.LogsRequest = fields
+  resourceLogs: list<us.tractat.kuilt.otel.otlp.ResourceLogs>
+
+outside us.tractat.kuilt.otel.otlp.MetricsRequest = fields
+  resourceMetrics: list<us.tractat.kuilt.otel.otlp.ResourceMetrics>
+
+outside us.tractat.kuilt.otel.otlp.NumberDataPoint = fields
+  attributes: list<us.tractat.kuilt.otel.otlp.KeyValue> (optional)
+  startTimeUnixNano: String? (optional)
+  timeUnixNano: String
+  asInt: String? (optional)
+  asDouble: Double? (optional)
+
+outside us.tractat.kuilt.otel.otlp.OtlpExponentialHistogram = fields
+  dataPoints: list<us.tractat.kuilt.otel.otlp.OtlpExponentialHistogramDataPoint>
+  aggregationTemporality: Int (optional)
+
+outside us.tractat.kuilt.otel.otlp.OtlpExponentialHistogramBuckets = fields
+  offset: Int
+  bucketCounts: list<String>
+
+outside us.tractat.kuilt.otel.otlp.OtlpExponentialHistogramDataPoint = fields
+  attributes: list<us.tractat.kuilt.otel.otlp.KeyValue> (optional)
+  startTimeUnixNano: String? (optional)
+  timeUnixNano: String
+  count: String
+  scale: Int
+  zeroCount: String
+  positive: us.tractat.kuilt.otel.otlp.OtlpExponentialHistogramBuckets? (optional)
+  negative: us.tractat.kuilt.otel.otlp.OtlpExponentialHistogramBuckets? (optional)
+  zeroThreshold: Double
+
+outside us.tractat.kuilt.otel.otlp.OtlpGauge = fields
+  dataPoints: list<us.tractat.kuilt.otel.otlp.NumberDataPoint>
+
+outside us.tractat.kuilt.otel.otlp.OtlpJsonDoubleSerializer = Double
+
+outside us.tractat.kuilt.otel.otlp.OtlpLink = fields
+  traceId: String
+  spanId: String
+  attributes: list<us.tractat.kuilt.otel.otlp.KeyValue> (optional)
+
+outside us.tractat.kuilt.otel.otlp.OtlpLogRecord = fields
+  timeUnixNano: String? (optional)
+  observedTimeUnixNano: String? (optional)
+  severityNumber: Int? (optional)
+  severityText: String? (optional)
+  body: us.tractat.kuilt.otel.otlp.AnyValue? (optional)
+  attributes: list<us.tractat.kuilt.otel.otlp.KeyValue> (optional)
+  traceId: String? (optional)
+  spanId: String? (optional)
+
+outside us.tractat.kuilt.otel.otlp.OtlpMetric = fields
+  name: String
+  sum: us.tractat.kuilt.otel.otlp.OtlpSum? (optional)
+  gauge: us.tractat.kuilt.otel.otlp.OtlpGauge? (optional)
+  exponentialHistogram: us.tractat.kuilt.otel.otlp.OtlpExponentialHistogram? (optional)
+
+outside us.tractat.kuilt.otel.otlp.OtlpResource = fields
+  attributes: list<us.tractat.kuilt.otel.otlp.KeyValue>
+
+outside us.tractat.kuilt.otel.otlp.OtlpScope = fields
+  name: String (optional)
+  version: String (optional)
+
+outside us.tractat.kuilt.otel.otlp.OtlpSpan = fields
+  traceId: String
+  spanId: String
+  parentSpanId: String? (optional)
+  name: String
+  kind: Int
+  startTimeUnixNano: String
+  endTimeUnixNano: String
+  attributes: list<us.tractat.kuilt.otel.otlp.KeyValue> (optional)
+  links: list<us.tractat.kuilt.otel.otlp.OtlpLink> (optional)
+
+outside us.tractat.kuilt.otel.otlp.OtlpSum = fields
+  dataPoints: list<us.tractat.kuilt.otel.otlp.NumberDataPoint>
+  aggregationTemporality: Int (optional)
+  isMonotonic: Boolean (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoAnyValue = fields
+  stringValue: String @ProtoNumber(number=1)
+
+outside us.tractat.kuilt.otel.otlp.ProtoExponentialHistogram = fields
+  dataPoints: list<us.tractat.kuilt.otel.otlp.ProtoExponentialHistogramDataPoint> @ProtoNumber(number=1)
+  aggregationTemporality: Int @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoExponentialHistogramBuckets = fields
+  offset: Int @ProtoNumber(number=1) @ProtoType(type=SIGNED)
+  bucketCounts: list<Long> @ProtoNumber(number=2) @ProtoPacked (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoExponentialHistogramDataPoint = fields
+  attributes: list<us.tractat.kuilt.otel.otlp.ProtoKeyValue> @ProtoNumber(number=1) (optional)
+  startTimeUnixNano: Long? @ProtoNumber(number=2) @ProtoType(type=FIXED) (optional)
+  timeUnixNano: Long @ProtoNumber(number=3) @ProtoType(type=FIXED)
+  count: Long @ProtoNumber(number=4) @ProtoType(type=FIXED)
+  scale: Int @ProtoNumber(number=6) @ProtoType(type=SIGNED)
+  zeroCount: Long @ProtoNumber(number=7) @ProtoType(type=FIXED)
+  positive: us.tractat.kuilt.otel.otlp.ProtoExponentialHistogramBuckets? @ProtoNumber(number=8) (optional)
+  negative: us.tractat.kuilt.otel.otlp.ProtoExponentialHistogramBuckets? @ProtoNumber(number=9) (optional)
+  zeroThreshold: Double @ProtoNumber(number=14)
+
+outside us.tractat.kuilt.otel.otlp.ProtoGauge = fields
+  dataPoints: list<us.tractat.kuilt.otel.otlp.ProtoNumberDataPoint> @ProtoNumber(number=1)
+
+outside us.tractat.kuilt.otel.otlp.ProtoKeyValue = fields
+  key: String @ProtoNumber(number=1)
+  value: us.tractat.kuilt.otel.otlp.ProtoAnyValue @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoLink = fields
+  traceId: list<Byte> @ProtoNumber(number=1)
+  spanId: list<Byte> @ProtoNumber(number=2)
+  attributes: list<us.tractat.kuilt.otel.otlp.ProtoKeyValue> @ProtoNumber(number=4) (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoLogRecord = fields
+  timeUnixNano: Long? @ProtoNumber(number=1) @ProtoType(type=FIXED) (optional)
+  observedTimeUnixNano: Long? @ProtoNumber(number=11) @ProtoType(type=FIXED) (optional)
+  severityNumber: Int? @ProtoNumber(number=2) (optional)
+  severityText: String? @ProtoNumber(number=3) (optional)
+  body: us.tractat.kuilt.otel.otlp.ProtoAnyValue? @ProtoNumber(number=5) (optional)
+  attributes: list<us.tractat.kuilt.otel.otlp.ProtoKeyValue> @ProtoNumber(number=6) (optional)
+  traceId: list<Byte>? @ProtoNumber(number=9) (optional)
+  spanId: list<Byte>? @ProtoNumber(number=10) (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoLogsRequest = fields
+  resourceLogs: list<us.tractat.kuilt.otel.otlp.ProtoResourceLogs> @ProtoNumber(number=1)
+
+outside us.tractat.kuilt.otel.otlp.ProtoMetric = fields
+  name: String @ProtoNumber(number=1)
+  sum: us.tractat.kuilt.otel.otlp.ProtoSum? @ProtoNumber(number=7) (optional)
+  gauge: us.tractat.kuilt.otel.otlp.ProtoGauge? @ProtoNumber(number=5) (optional)
+  exponentialHistogram: us.tractat.kuilt.otel.otlp.ProtoExponentialHistogram? @ProtoNumber(number=10) (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoMetricsRequest = fields
+  resourceMetrics: list<us.tractat.kuilt.otel.otlp.ProtoResourceMetrics> @ProtoNumber(number=1)
+
+outside us.tractat.kuilt.otel.otlp.ProtoNumberDataPoint = fields
+  attributes: list<us.tractat.kuilt.otel.otlp.ProtoKeyValue> @ProtoNumber(number=7) (optional)
+  startTimeUnixNano: Long? @ProtoNumber(number=2) @ProtoType(type=FIXED) (optional)
+  timeUnixNano: Long @ProtoNumber(number=3) @ProtoType(type=FIXED)
+  asDouble: Double? @ProtoNumber(number=4) (optional)
+  asInt: Long? @ProtoNumber(number=6) @ProtoType(type=FIXED) (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoResource = fields
+  attributes: list<us.tractat.kuilt.otel.otlp.ProtoKeyValue> @ProtoNumber(number=1) (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoResourceLogs = fields
+  resource: us.tractat.kuilt.otel.otlp.ProtoResource? @ProtoNumber(number=1) (optional)
+  scopeLogs: list<us.tractat.kuilt.otel.otlp.ProtoScopeLogs> @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoResourceMetrics = fields
+  resource: us.tractat.kuilt.otel.otlp.ProtoResource? @ProtoNumber(number=1) (optional)
+  scopeMetrics: list<us.tractat.kuilt.otel.otlp.ProtoScopeMetrics> @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoResourceSpans = fields
+  resource: us.tractat.kuilt.otel.otlp.ProtoResource? @ProtoNumber(number=1) (optional)
+  scopeSpans: list<us.tractat.kuilt.otel.otlp.ProtoScopeSpans> @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoScope = fields
+  name: String @ProtoNumber(number=1) (optional)
+  version: String @ProtoNumber(number=2) (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoScopeLogs = fields
+  scope: us.tractat.kuilt.otel.otlp.ProtoScope? @ProtoNumber(number=1) (optional)
+  logRecords: list<us.tractat.kuilt.otel.otlp.ProtoLogRecord> @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoScopeMetrics = fields
+  scope: us.tractat.kuilt.otel.otlp.ProtoScope? @ProtoNumber(number=1) (optional)
+  metrics: list<us.tractat.kuilt.otel.otlp.ProtoMetric> @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoScopeSpans = fields
+  scope: us.tractat.kuilt.otel.otlp.ProtoScope? @ProtoNumber(number=1) (optional)
+  spans: list<us.tractat.kuilt.otel.otlp.ProtoSpan> @ProtoNumber(number=2)
+
+outside us.tractat.kuilt.otel.otlp.ProtoSpan = fields
+  traceId: list<Byte> @ProtoNumber(number=1)
+  spanId: list<Byte> @ProtoNumber(number=2)
+  parentSpanId: list<Byte>? @ProtoNumber(number=4) (optional)
+  name: String @ProtoNumber(number=5)
+  kind: Int @ProtoNumber(number=6)
+  startTimeUnixNano: Long @ProtoNumber(number=7) @ProtoType(type=FIXED)
+  endTimeUnixNano: Long @ProtoNumber(number=8) @ProtoType(type=FIXED)
+  attributes: list<us.tractat.kuilt.otel.otlp.ProtoKeyValue> @ProtoNumber(number=9) (optional)
+  links: list<us.tractat.kuilt.otel.otlp.ProtoLink> @ProtoNumber(number=13) (optional)
+
+outside us.tractat.kuilt.otel.otlp.ProtoSum = fields
+  dataPoints: list<us.tractat.kuilt.otel.otlp.ProtoNumberDataPoint> @ProtoNumber(number=1)
+  aggregationTemporality: Int @ProtoNumber(number=2)
+  isMonotonic: Boolean @ProtoNumber(number=3)
+
+outside us.tractat.kuilt.otel.otlp.ProtoTracesRequest = fields
+  resourceSpans: list<us.tractat.kuilt.otel.otlp.ProtoResourceSpans> @ProtoNumber(number=1)
+
+outside us.tractat.kuilt.otel.otlp.ResourceLogs = fields
+  resource: us.tractat.kuilt.otel.otlp.OtlpResource? (optional)
+  scopeLogs: list<us.tractat.kuilt.otel.otlp.ScopeLogs>
+
+outside us.tractat.kuilt.otel.otlp.ResourceMetrics = fields
+  resource: us.tractat.kuilt.otel.otlp.OtlpResource? (optional)
+  scopeMetrics: list<us.tractat.kuilt.otel.otlp.ScopeMetrics>
+
+outside us.tractat.kuilt.otel.otlp.ResourceSpans = fields
+  resource: us.tractat.kuilt.otel.otlp.OtlpResource? (optional)
+  scopeSpans: list<us.tractat.kuilt.otel.otlp.ScopeSpans>
+
+outside us.tractat.kuilt.otel.otlp.ScopeLogs = fields
+  scope: us.tractat.kuilt.otel.otlp.OtlpScope? (optional)
+  logRecords: list<us.tractat.kuilt.otel.otlp.OtlpLogRecord>
+
+outside us.tractat.kuilt.otel.otlp.ScopeMetrics = fields
+  scope: us.tractat.kuilt.otel.otlp.OtlpScope? (optional)
+  metrics: list<us.tractat.kuilt.otel.otlp.OtlpMetric>
+
+outside us.tractat.kuilt.otel.otlp.ScopeSpans = fields
+  scope: us.tractat.kuilt.otel.otlp.OtlpScope? (optional)
+  spans: list<us.tractat.kuilt.otel.otlp.OtlpSpan>
+
+outside us.tractat.kuilt.otel.otlp.TracesRequest = fields
+  resourceSpans: list<us.tractat.kuilt.otel.otlp.ResourceSpans>

@@ -288,6 +288,40 @@ val verifySlf4jBesideKotlinLogging = tasks.register<VerifySlf4jBesideKotlinLoggi
 }
 tasks.named("check") { dependsOn(verifySlf4jBesideKotlinLogging) }
 
+// The committed wire formats (#4572). `:kuilt-wire-dump` reads every serializer in this module's JVM classes and
+// compares them with `api/wire/<module>.wire`. A module that gains its first serializer has no such file, and is red
+// until somebody writes one. So no list of modules is kept.
+//
+// `checkKotlinAbi` runs the check, so the local gate has it without a word more. `updateKotlinAbi` does not run the
+// update: refreshing the API dump must not change a wire format on the side.
+if (path.startsWith(":kuilt-")) {
+    val wireDump = configurations.create("wireDump") {
+        isCanBeConsumed = false
+        attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
+    }
+    dependencies { wireDump(project(":kuilt-wire-dump")) }
+    val main = kotlin.jvm().compilations.named("main")
+    fun WireFormats.readThisModule() {
+        group = "verification"
+        module.set(project.name)
+        classes.from(main.map { it.output.classesDirs })
+        classpath.from(main.map { it.runtimeDependencyFiles }, wireDump)
+        dump.set(layout.projectDirectory.file("api/wire/${project.name}.wire"))
+    }
+    tasks.register<UpdateWireFormats>("updateWireFormats") {
+        description = "Writes this module's wire formats to api/wire, on purpose."
+        readThisModule()
+    }
+    val checkWireFormats = tasks.register<CheckWireFormats>("checkWireFormats") {
+        description = "Fails when a serializer of this module differs from api/wire."
+        readThisModule()
+        marker.set(layout.buildDirectory.file("verification/check-wire-formats.ok"))
+    }
+    tasks.named("check") { dependsOn(checkWireFormats) }
+    @OptIn(ExperimentalAbiValidation::class)
+    kotlin.abiValidation.checkTaskProvider.configure { dependsOn(checkWireFormats) }
+}
+
 // Generate the shared wasmJs Mocha/Karma timeout configuration into the build
 // directory so that every module gets an adequate per-test and socket budget by
 // default. The Gradle `useMocha { timeout }` DSL does NOT reach the wasmJs
