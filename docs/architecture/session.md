@@ -491,7 +491,7 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 | a new default limit, such as `snapshotTotalCeiling` | refuses anything over its own, and is sent it again for ever | yes, if nothing larger is sent than an older node takes |
 | `ClientSessionTable`: its bytes, or which entry counts as a repeat | cannot install the snapshot, or applies a move that others skip | no |
 
-`kuilt-raft/module.md` then says that builds from the floor on can share a group. It keeps today's warning for older ones.
+`kuilt-raft/module.md` says that builds from the floor on can share a group, and warns of older ones.
 
 **`GamePresence` is shared data as well.** Its voter list is a bare list and cannot take a field. A new word in a phone's slot is no better: an
 old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old
@@ -545,8 +545,8 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
   is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
-- **Three changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
-  parts, and a type that comes into the floor later. A new kind of Raft entry is still to come. The page also lists what the rules left open, and what was decided.
+- **Four changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
+  parts, a type that comes into the floor later, and a new kind of Raft entry. The page also lists what the rules left open, and what was decided.
 
 **After the floor release, from its own jar:**
 

@@ -778,6 +778,21 @@ member says that it has caught up, and his phone never does. A skipped field and
 - **Let each phone say which version it runs,** in the shared data. kuilt does not tell your app what the others run. Then
   the app can wait with the new thing until everybody there knows it. Somebody with an old version can still come in later.
 
+### The same for the moves of a game
+
+A game with `:kuilt-game`, or anything else on `:kuilt-raft`, keeps one list of moves that everybody follows in the same order. There the same care is needed, and a bit more:
+
+| Don't | What it costs |
+|---|---|
+| make a move that an older version of your app cannot read: a new kind of move, or a new field in one | Bob's game stops there. `TurnSequencer.events` fails at that move, and at each new start again. Nothing after it reaches him. |
+| let an old kind of move do something else than before | Everybody has the same moves, and Bob sees another game than Ann. Nothing reports it. |
+| write the state of a snapshot in a new shape | Each phone makes its own, and sends it to whoever has missed too much. If that is Bob, he cannot read it, and the moves before it are gone. |
+
+- **Let the first move of a game say which rules it plays by.** A new version of your app can then play an old game by the old rules. It starts one with new rules only
+  when everybody at the table can read them.
+- **Don't skip a move that you cannot read.** What comes after it was made in a game that has it. Stop there, and ask for an update.
+- **Read both shapes of a snapshot before you write the new one,** as with any other value.
+
 ### Tell people when it is time to update
 
 A later kuilt may one day write something that today's cannot follow. It then says so, and `peersAhead` names who
@@ -795,6 +810,24 @@ backgroundScope.launch {
 What such a person writes may be missing here until the app is updated. Then it all arrives. `peersAhead` is only about
 kuilt's version. If one version of *your* app cannot read what another wrote, nobody is listed.
 
+**A game says it in two ways.** `needsUpdate` is about this phone: from some move on it cannot follow, and it can make none either. `groupWaitsForUpdate` is about the
+others: nobody who is there, and may lead the game, can read all of it. Then the game stands still, and goes on when one of them has updated or
+somebody with a newer version comes back. No move is lost:
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleGroupWaitsForUpdate -->
+```kotlin
+combine(node.needsUpdate, node.groupWaitsForUpdate) { thisOne, group ->
+    when {
+        thisOne -> "Update this app to go on."
+        group -> "The game waits until the others have updated."
+        else -> null
+    }
+}.distinctUntilChanged().collect(show)
+```
+
+`node` is the `node` of your `GameSession`. A host who comes back with a stored game that is too new for the app gets no session. `gameHost` throws `LogNeedsUpdateException`, and the game is still there
+after the update.
+
 ### What a phone has stored
 
 A newer build reads what a build since 0.8 has stored. The other way round does not work: an older build may refuse
@@ -809,9 +842,11 @@ The promise above does not cover these. If a room uses one, all in it run the sa
 
 - **`JsonCrdt`,** until its format is final;
 - **card dealing, fair-share scheduling, reading another device's log, and warp:** `:kuilt-deal`, `:kuilt-heddle`,
-  `:kuilt-otel-tap` and `:kuilt-warp`;
-- **an agreed order of moves:** `:kuilt-raft`, and `:kuilt-game` and `:kuilt-cluster` on top of it. See
-  [its module page](../kuilt-raft/module.md#every-peer-in-a-group-runs-the-same-version).
+  `:kuilt-otel-tap` and `:kuilt-warp`.
+
+A room refuses a build from before 0.8. **A server cluster does not.** Its servers, and the clients that dial them, keep an agreed order of moves without a room, so there an
+old build is only left out, and has to be updated. See
+[which versions can share a group](../kuilt-raft/module.md#which-versions-can-share-a-group).
 
 To keep versions apart, put a number where the phones look for each other:
 

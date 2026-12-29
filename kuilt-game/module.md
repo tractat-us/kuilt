@@ -3,11 +3,9 @@
 Turn-based game facade over `:kuilt-raft`. Provides two bootstrap paths and a
 typed turn sequencer; hides all Raft machinery from application code.
 
-One thing it cannot hide: **every player in a game must run the same kuilt build.** Raft's
-message format changes between releases, and a player on a different build cannot read the
-others' messages — an older one may not survive them. If players update at their own pace,
-check an app or protocol version before starting a `GameSession`. See "Every peer in a group
-runs the same version" in `:kuilt-raft`'s module documentation.
+**Players can update kuilt one at a time, from 0.8 on.** A player on an older build and one on a newer build can share a
+game. A room refuses a build from before 0.8, and such a player could read none of the others' messages. See "Which versions can
+share a group" in `:kuilt-raft`'s module documentation. Whether an older version of *your app* can read a move is up to you.
 
 ## Bootstrap paths
 
