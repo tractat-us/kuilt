@@ -74,6 +74,7 @@ class OverBudgetMembershipTest {
                     spectateAdmissionTimeout = RUN * 4, // outlasts the test: giving up is not the subject
                     presenceClock = MonotonicMillis { testScheduler.currentTime },
                     presenceRandom = Random(2L),
+                    presenceWallClock = virtualWallClock(),
                 )
             }
             val outcome = rig.refusedThenLifted()
