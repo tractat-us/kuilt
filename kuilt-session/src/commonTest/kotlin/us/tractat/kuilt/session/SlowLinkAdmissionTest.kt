@@ -3,6 +3,7 @@
 package us.tractat.kuilt.session
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -92,6 +93,32 @@ class SlowLinkAdmissionTest {
         assertEquals(1, room.roster.value.size, "the joiner is in")
     }
 
+    /** 48 MB came over the link before the join. They are no part of what the joiner waits for. */
+    @Test
+    fun aJoinerIsLetInOnALinkThatHasLongBeenInUse() = slowTable(kibPerSecond = 2000) {
+        blobOfHost.peers.first { it.size == 2 }
+        repeat(3) { blobOfHost.broadcast(ByteArray(LARGE)) }
+        delay(60.seconds)
+        kibPerSecond = KIB_PER_SECOND
+        launchLarge(from = blobOfHost)
+        delay(3.seconds)
+        val room = joinerRoom()
+        delay(120.seconds)
+        assertEquals(emptyList(), against(), "nobody is given up")
+        assertEquals(1, room.roster.value.size, "the joiner is in")
+    }
+
+    /** The Hello comes at once, and the challenge waits behind the host's own frame. Nothing comes from the joiner meanwhile. */
+    @Test
+    fun aHostOnAMeshKeepsItsChallengeOpenWhileItStandsBehindItsOwnFrame() = slowTable(mesh = true) {
+        launchLarge(from = blobOfHost)
+        delay(1.seconds)
+        val room = joinerRoom()
+        delay(100.seconds)
+        assertEquals(emptyList(), against(), "nobody is given up")
+        assertEquals(1, room.roster.value.size, "the joiner is in")
+    }
+
     /** The heartbeats of another room, say. They come from the same device, and they are no answer. */
     @Test
     fun aJoinerGivesUpAfter30SecondsWhenTheHostsAppHangsAndAnotherChannelGoesOn() = slowTable(hostAnswers = false) {
@@ -147,11 +174,15 @@ class SlowLinkAdmissionTest {
         assertEquals(1, host.retainedChallenges, "after 5 minutes only the newest is left")
     }
 
-    private fun slowTable(kibPerSecond: Int = KIB_PER_SECOND, hostAnswers: Boolean = true, body: suspend Table.() -> Unit) =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { Table(this, kibPerSecond).also { it.open(hostAnswers) }.body() }
+    private fun slowTable(
+        kibPerSecond: Int = KIB_PER_SECOND,
+        hostAnswers: Boolean = true,
+        mesh: Boolean = false,
+        body: suspend Table.() -> Unit,
+    ) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { Table(this, kibPerSecond, mesh).also { it.open(hostAnswers) }.body() }
 
-    /** A hub with a room and a second channel, and one joiner that dials it over a slow link. */
-    private class Table(val test: TestScope, private val kibPerSecond: Int) {
+    /** A host with a room and a second channel, and one joiner that dials it over a slow link. The host is a hub, or with [mesh] a mesh. */
+    private class Table(val test: TestScope, var kibPerSecond: Int, private val mesh: Boolean) {
         val joinerId = PeerId("b")
         val events = mutableListOf<String>()
         lateinit var host: SeamRoom
@@ -175,17 +206,31 @@ class SlowLinkAdmissionTest {
             }
         }
 
+        /** The joiner's end of the mesh, once there is one. */
+        private var joinerOfMesh: NamedMux? = null
+
         suspend fun open(hostAnswers: Boolean) {
-            val table = hub.host(Pattern("table"))
+            val hostOfMesh = if (mesh) openMesh() else null
+            val table = hostOfMesh?.channel("table") ?: hub.host(Pattern("table"))
             if (hostAnswers) host = room(table, SessionRole.Host, SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) else scope.launch { table.incoming.collect { } }
-            blobOfHost = hub.host(Pattern("blob"))
-            blobOfJoiner = client.host(Pattern("blob"))
+            blobOfHost = hostOfMesh?.channel("blob") ?: hub.host(Pattern("blob"))
+            blobOfJoiner = joinerSeam("blob")
             for (blob in listOf(blobOfHost, blobOfJoiner)) scope.launch { blob.incoming.collect { } }
             sayHereOnBlob()
         }
 
+        /** Opens the two ends, and returns the host's. */
+        private suspend fun openMesh(): NamedMux {
+            val (left, right) = slowLink()
+            val near = scope.async { peerMesh(LinkMemory(PeerId("a")), listOf(left), dispatcher(), Random(0)) }
+            joinerOfMesh = NamedMux(peerMesh(memory, listOf(right), dispatcher(), Random(0)), scope)
+            return NamedMux(near.await(), scope)
+        }
+
+        private suspend fun joinerSeam(name: String): Seam = joinerOfMesh?.channel(name) ?: client.host(Pattern(name))
+
         suspend fun joinerRoom(admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT) =
-            room(client.host(Pattern("table")), SessionRole.Joiner, admitTimeout)
+            room(joinerSeam("table"), SessionRole.Joiner, admitTimeout)
 
         /** Says Hello, and then sends 4 KiB/s for ever and answers nothing. Less would not count. */
         suspend fun stranger(id: String) {

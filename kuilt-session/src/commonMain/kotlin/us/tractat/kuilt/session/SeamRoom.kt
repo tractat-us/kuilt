@@ -2269,7 +2269,10 @@ internal class SeamRoom(
             // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang. Before the wait
             // below, because a fabric whose far end never answers may never be Woven: a composite of protocol 21
             // that meets one of 20 is not (#4518).
-            lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
+            // Started outside the lock: it asks the seam what has arrived, and the seam takes a lock of its own for that.
+            val deadline = scope.launch(start = CoroutineStart.LAZY) { watchAdmitDeadline() }
+            lock.withLock { admitDeadlineJob = deadline }
+            deadline.start()
             // Wait for the fabric to reach Woven before sending Hello.
             // Some transports (WebRTC, for one) hand back a Seam
             // before the underlying connection is established. Broadcasting Hello
@@ -2294,8 +2297,7 @@ internal class SeamRoom(
      * immune to that cancellation.
      */
     private suspend fun watchAdmitDeadline() {
-        // Any peer may turn out to be the host, until one has said Welcome.
-        val admittedInTime = admissionWait { seam.peers.value }.orNull { admitted.await() } != null
+        val admittedInTime = joinerWait.orNull { admitted.await() } != null
         if (!admittedInTime) {
             scope.launch { failAdmission(AdmissionFailure.TimedOut, clock()) }
         }
@@ -2307,6 +2309,9 @@ internal class SeamRoom(
      */
     private fun admissionWait(peers: () -> Set<PeerId>) =
         PatientWait(admitTimeout, longestAdmission, peers, seam::arrivedFrom) { seam.flush(Duration.INFINITE) }
+
+    /** **Joiner only.** The wait of [watchAdmitDeadline]. Any peer may turn out to be the host, until one has said Welcome. */
+    private val joinerWait = admissionWait { seam.peers.value }
 
     private val longestAdmission: Duration get() = maxOf(LONGEST_ADMISSION, admitTimeout)
 
@@ -4227,7 +4232,7 @@ internal class SeamRoom(
     /** The first admission's Hello, broadcast: this joiner does not know its host yet. Returns the frame. */
     private suspend fun sendHello(): ByteArray {
         val hello = AdmitMessage.encode(lock.withLock { newHello() })
-        runCatchingCancellable { seam.broadcast(hello) }
+        joinerWait.asking { runCatchingCancellable { seam.broadcast(hello) } }
         return hello
     }
 
@@ -4244,7 +4249,7 @@ internal class SeamRoom(
             var before = listed
             seam.peers.collect { now ->
                 // Each on its own, so that a stalled peer does not keep the host from hearing.
-                for (peer in now - before - selfId) launch { runCatchingCancellable { seam.sendTo(peer, hello) } }
+                for (peer in now - before - selfId) launch { joinerWait.asking { runCatchingCancellable { seam.sendTo(peer, hello) } } }
                 before = now
             }
         }
@@ -4295,17 +4300,19 @@ internal class SeamRoom(
         val helloPrincipal = attestedPrincipal(sender)
         val opened = clock()
         val generation = pendingChallenges.open(sender, keyed, hostNonce, opened + admitTimeout, principal = helloPrincipal)
-        scope.launch { sendChallenge(sender, keyed, hostNonce, generation, helloPrincipal) }
-        scope.launch { keepChallengeOpen(sender, generation, opened) }
+        val only = setOf(sender)
+        val wait = admissionWait { only }
+        // The wait is there before the challenge goes out, or it would not know of a challenge that stands behind a large frame.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { keepChallengeOpen(wait, sender, generation, opened) }
+        scope.launch { sendChallenge(sender, keyed, hostNonce, generation, helloPrincipal, wait) }
     }
 
     /**
      * Keep the challenge open while the link to [sender] moves, since the challenge or its proof can stand behind a large frame
      * (#3620). The table's own deadline ends it, so nothing is done here once the time has run out.
      */
-    private suspend fun keepChallengeOpen(sender: PeerId, generation: Long, opened: Instant) {
-        val only = setOf(sender)
-        admissionWait { only }.orNull(
+    private suspend fun keepChallengeOpen(wait: PatientWait, sender: PeerId, generation: Long, opened: Instant) {
+        wait.orNull(
             onMoreTime = { left -> pendingChallenges.extend(sender, generation, minOf(clock() + left, opened + longestAdmission)) },
         ) { pendingChallenges.awaitSettled(sender, generation) }
     }
@@ -4323,7 +4330,14 @@ internal class SeamRoom(
      * the exchange ends: it names the first joiner's nonce, under the host's signature, and nothing
      * the second link could answer it with would be about its own Hello.
      */
-    private suspend fun sendChallenge(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, generation: Long, helloPrincipal: Principal?) {
+    private suspend fun sendChallenge(
+        sender: PeerId,
+        keyed: KeyedHello,
+        hostNonce: ByteArray,
+        generation: Long,
+        helloPrincipal: Principal?,
+        wait: PatientWait,
+    ) {
         val statement = try {
             // The Hello gate refused a Hello whose target cannot be echoed, so this always has a form.
             val form = checkNotNull(KeyAdmission.challengeForm(keyed.hello, roomKey)) { "the Hello gate lets through only a Hello it can challenge" }
@@ -4334,7 +4348,7 @@ internal class SeamRoom(
             return refuseOnHelloLink(sender, keyed, generation, helloPrincipal, "host-failed: the host could not sign its challenge", RejectCode.HostFailed)
         }
         if (!lock.withLock { stillOnHelloLink(sender, generation, helloPrincipal) }) return
-        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Challenge(statement))) }
+        wait.asking { runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Challenge(statement))) } }
             .onFailure { logger.debug { "room.challenge.send-failed peer=${sender.value}: $it" } }
     }
 
@@ -4989,7 +5003,7 @@ internal class SeamRoom(
             delegationStatements = delegation?.personStatements.orEmpty().map { it.wire },
             revocations = shownOrNone("revocations") { device.publishedRevocations(roomClock) },
         )
-        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(proof)) }
+        joinerWait.asking { runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(proof)) } }
             .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
     }
 
