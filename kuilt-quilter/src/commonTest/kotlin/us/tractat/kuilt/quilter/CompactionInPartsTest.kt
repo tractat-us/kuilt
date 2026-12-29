@@ -33,9 +33,9 @@ class CompactionInPartsTest {
     private val covered = MutableStateFlow(CutFrontier(vv, vv))
 
     @Test
-    fun rga() {
+    fun rga(): TestResult {
         val typed = (1..REMOVED).fold(Rga.empty<String>()) { list, n -> list.insertAfter(author, RgaId.HEAD, "$n").first }
-        compacts(
+        return compacts(
             state = (1..REMOVED).fold(typed) { list, _ -> checkNotNull(list.removeAt(0)).first },
             whole = { it.compact(vv)?.first },
             sizeOf = { it.causalDots().size },
@@ -43,9 +43,9 @@ class CompactionInPartsTest {
     }
 
     @Test
-    fun fugue() {
+    fun fugue(): TestResult {
         val typed = (1..REMOVED).fold(Fugue.empty<String>()) { list, n -> list.insertAt(author, 0, "$n").first }
-        compacts(
+        return compacts(
             state = (1..REMOVED).fold(typed) { list, _ -> checkNotNull(list.removeAt(0)).first },
             whole = { it.compact(vv)?.first },
             sizeOf = { it.causalDots().size },
@@ -54,11 +54,11 @@ class CompactionInPartsTest {
 
     /** A goes under B, then the other puts B under A, which is skipped, then A goes to the root, again and again. Without the first of the three, the second counts. */
     @Test
-    fun movableTree() {
+    fun movableTree(): TestResult {
         val (withA, a) = MovableTree.empty<String>().addNode(author, parent = MovableTree.ROOT_ID, value = "a")
         val (withBoth, b) = withA.addNode(author, parent = MovableTree.ROOT_ID, value = "b")
         val moves = listOf(Triple(author, a, b), Triple(other, b, a), Triple(author, a, MovableTree.ROOT_ID))
-        compacts(
+        return compacts(
             state = (0..REMOVED).fold(withBoth) { tree, n -> moves[n % 3].let { (by, node, to) -> tree.move(by, node = node, newParent = to).first } },
             whole = { it.compact(vv, vv, vv)?.first },
             sizeOf = { it.causalDots().size },
@@ -66,13 +66,13 @@ class CompactionInPartsTest {
         ) { state, scope, apply -> MovableTreeGcCoordinator(state, covered, MutableStateFlow(vv), apply, scope = scope) }
     }
 
-    private fun <S : Quilted<S>> compacts(
+    private fun <S> compacts(
         state: S,
         whole: (S) -> S?,
         sizeOf: (S) -> Int,
         read: (S) -> Any = { },
         coordinator: (StateFlow<S>, CoroutineScope, (Patch<S>) -> Unit) -> AutoCloseable,
-    ): TestResult = runTest {
+    ): TestResult where S : Quilted<S> = runTest {
         val uncaught = mutableListOf<Throwable>()
         val scope = CoroutineScope(backgroundScope.coroutineContext + CoroutineExceptionHandler { _, e -> uncaught += e })
         var refusals = 0
