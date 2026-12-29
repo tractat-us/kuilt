@@ -220,6 +220,8 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
     /**
      * Suspends until the far end's stream has ended and the app keeps this link's reader from finding out. Returns why it ended, or `null`
      * for a good end. A transport that paces by itself does not say.
+     *
+     * With nothing kept back the reader says it itself, once it has left the line of arrivals. Then a peer mesh ends as its last peer leaves, in one step.
      */
     suspend fun awaitEndNotSeen(): Throwable? {
         val why = (conn as? PacedConnection ?: awaitCancellation()).awaitEnd()
@@ -1114,8 +1116,8 @@ private class MeshSeam(
         // The loop itself would not notice a lost link while the app is not collecting.
         val watching = scope.launch {
             launch {
-                val end = link.awaitEndNotSeen()
-                letGo(link, (end as? PacedLinkException)?.loss, end)
+                val why = link.awaitEndNotSeen()
+                if (why == null) letGo(link, loss = null) else losePeerFor(link, why)
             }
             letGo(link, link.awaitLost())
             endDrain(link, MeshDisplacement.Outcome.LinkLoss)

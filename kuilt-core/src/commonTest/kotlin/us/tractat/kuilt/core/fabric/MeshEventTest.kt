@@ -85,6 +85,25 @@ class MeshEventTest {
         )
     }
 
+    /** Its last frames wait here, and that it left in good order is no loss (#4913). */
+    @Test
+    fun aPeerThatLeavesInGoodOrderWhileItsFramesWaitIsNoLostLink(): TestResult = test {
+        val hub = testMesh("hub", policy = DeliveryPolicy(capacity = 1), onEvent = { events += it })
+        val (mine, theirs) = connectionPair()
+        backgroundScope.launch { hub.addLink(mine) }
+        val far = testMesh("a", connections = listOf(theirs))
+        repeat(3) { far.broadcast(ByteArray(1)) }
+        runCurrent()
+        val before = hub.peers.value
+        far.close()
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(hub.selfId, a), before, "rig: it was there") },
+            { assertEquals(setOf(hub.selfId), hub.peers.value) },
+            { assertEquals(emptyList(), events) },
+        )
+    }
+
     @Test
     fun aLinkThatRefusesAFrameIsLostWithIt(): TestResult = test {
         val hub = hub()
