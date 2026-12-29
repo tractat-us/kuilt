@@ -224,12 +224,12 @@ class SnapshotEnvelopeReserveTest {
 
         sim.crash(behind)                                    // falls behind the coming compaction boundary
         repeat(4) { leader.propose(ByteArray(64) { i -> (0x80 or (i and 0x3F)).toByte() }) }
-        leader.changeMembership(promoted)                    // Joint(old, new) then Simple(new)
+        leader.changeVoters(promoted)                        // as a learner first, then Joint(old, new) and Simple(new)
 
         val configEntries = sim.storages.getValue(leaderId).entries(0L)
             .mapNotNull { entry -> entry.config?.let { entry.index to it } }
         val shape = if (wantJoint) "joint" else "simple"
-        val (through, stamped) = configEntries.firstOrNull { (_, payload) -> (payload.old != null) == wantJoint }
+        val (through, stamped) = configEntries.lastOrNull { (_, payload) -> (payload.old != null) == wantJoint }
             ?: fail("rig: promoting $joinerId must leave a $shape config entry in the leader's log; saw $configEntries")
 
         val finalCommit = leader.commitIndex.value

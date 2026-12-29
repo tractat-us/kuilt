@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.raft
 
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -394,9 +395,9 @@ class RaftSimulation(
      * and retrying as leadership moves. A dynamic-membership change legitimately races leader
      * elections (a freshly-promoted voter may time out and unseat the leader, a removed leader steps
      * down), so a test must not pin a single `leader` reference across the call. Retries on
-     * [NotLeaderException] (leadership moved) and [MembershipChangeInProgressException] (a change —
+     * [NotLeaderException] (leadership moved), [VoterNotCaughtUpException] and [MembershipChangeInProgressException] (a change —
      * possibly a prior attempt completed by a new leader — is still settling). Returns the committed
-     * config once a leader accepts and commits the change.
+     * config once a leader accepts and commits the change. A new voter is made a learner first, which is the only way in (#4906).
      */
     suspend fun changeMembershipOnLeader(target: ClusterConfig, within: Duration = DEFAULT_AWAIT): ClusterConfig =
         awaitOrDump("changeMembershipOnLeader($target)", within) {
@@ -404,8 +405,11 @@ class RaftSimulation(
                 val l = leader()
                 if (l == null) { tick(); continue }
                 try {
+                    l.addAsLearners(target.voters)
                     return@awaitOrDump l.changeMembership(target)
                 } catch (_: NotLeaderException) {
+                    tick()
+                } catch (_: VoterNotCaughtUpException) {
                     tick()
                 } catch (_: MembershipChangeInProgressException) {
                     tick()
@@ -651,4 +655,17 @@ class RaftSimulation(
         const val MAX_ELECTION_THRASH = 60L
         val DEFAULT_AWAIT = 2.seconds
     }
+}
+
+/** Makes learners of those [voters] that are no members yet: only a member can answer the leader, and only then become a voter (#4906). */
+private suspend fun RaftNode.addAsLearners(voters: Set<NodeId>) {
+    val now = membership.value
+    val fresh = voters - now.voters - now.learners
+    if (fresh.isNotEmpty()) changeMembership(ClusterConfig(now.voters, now.learners + fresh))
+}
+
+/** [RaftNode.changeMembership] for a [target] with new voters: learners first, and voters as soon as they have answered. */
+internal suspend fun RaftNode.changeVoters(target: ClusterConfig) {
+    addAsLearners(target.voters)
+    changeMembershipWithRetry(target, maxAttempts = 1_000, retryDelay = 1.milliseconds)
 }

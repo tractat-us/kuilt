@@ -189,7 +189,7 @@ commit to a leader at all until it does. See `kuilt-raft/module.md`.
 A device that has wedged needs a route back into the cluster. The route is:
 
 **Start it as a genuinely new member — a fresh `NodeId`, empty storage — and admit it
-with an ordinary single-server membership change.**
+with two ordinary membership changes: as a learner, then as a voter.**
 
 This is documentation, not code. Nothing in the library does it by itself; the operator (or the app's own supervision) does the two steps, and the
 existing membership machinery does the rest.

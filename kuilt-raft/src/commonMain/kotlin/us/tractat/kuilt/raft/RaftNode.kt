@@ -408,9 +408,30 @@ public interface RaftNode {
      * `Simple(C_new)` commits. If this leader is not a voter in C_new, it steps down once
      * C_new is durable.
      *
+     * ## A new voter is a learner first
+     *
+     * The leader makes a node a voter only once that node has accepted the log from it, in its current term, as far as the
+     * entry that names the present voters. Only a member is sent anything, so add the node as a learner, then make it a voter in a second change. The sample below
+     * does it, with [changeMembershipWithRetry] to wait until the node has caught up. With a long log that takes a while.
+     *
+     * A node that is away then costs nobody anything. As a voter it would count against the majority at once, and one
+     * that has never heard of the leader can refuse it when it comes back, which could stop the group for good.
+     *
+     * A learner that loses its storage and comes back under its old id in the same term still counts as caught up, though it
+     * has read nothing. Give such a node a new id.
+     *
+     * ## The ones that have caught up have to be a majority of the new voters
+     *
+     * This is about the voters that stay as well. The leader counts, and so does each node that has caught up with it. A dead
+     * voter can be removed, and one can stay while others are removed, as long as more than half of the new voters are there. A
+     * leader that has only just been elected has heard from nobody yet, so it refuses for a moment. [changeMembershipWithRetry]
+     * waits for that too.
+     *
      * ## Failure modes
      *
      * - [NotLeaderException] — this node is not the leader, or a leadership transfer is in flight.
+     * - [VoterNotCaughtUpException] — a new voter has not caught up yet, or too few of the new voters have. Nothing was
+     *   appended. It names the nodes that are behind.
      * - [MembershipChangeInProgressException] — a config entry is already uncommitted;
      *   only one change may be in flight at a time. Its
      *   [reason][MembershipChangeInProgressException.reason] names which guard refused, as a
@@ -423,6 +444,8 @@ public interface RaftNode {
      *   helps only if the transport's budget grows.
      * - [LeadershipLostException] — leadership was lost mid-transition; the change may
      *   or may not have committed on some nodes.
+     *
+     * @sample us.tractat.kuilt.raft.sampleAddAVoter
      */
     public suspend fun changeMembership(target: ClusterConfig): ClusterConfig {
         throw NotLeaderException("changeMembership: not the current leader")

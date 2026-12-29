@@ -12,16 +12,20 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.raft.ClusterConfig
+import us.tractat.kuilt.raft.MembershipChangeInProgressException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
+import us.tractat.kuilt.raft.VoterNotCaughtUpException
 import us.tractat.kuilt.raft.test.FakeRaftNode
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Unit tests for [HostMembership], the host's single membership writer (#3135).
@@ -150,6 +154,28 @@ class HostMembershipTest {
                 )
             },
         )
+    }
+
+    /** Another change has not settled, or the joiner is behind. Either way it is asked again, and the admission loop goes on. */
+    @Test
+    fun aPromotionThatIsRefusedForNowIsNoFailure() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val host = NodeId("host")
+        val joiner = NodeId("joiner")
+        for (refusal in listOf(MembershipChangeInProgressException(), VoterNotCaughtUpException(setOf(joiner)))) {
+            val node = RiggedNode(FakeRaftNode(host, initialRole = RaftRole.Leader, initialMembership = ClusterConfig.ofVoters(setOf(host))))
+            node.onChange = { if (joiner in it.voters) throw refusal }
+            val membership = HostMembership(node, host)
+            val first = membership.admitVoter(joiner, seats = 2)
+            val waiting = node.membership.value
+            node.onChange = {}
+            val second = membership.admitVoter(joiner, seats = 2)
+            assertAll(
+                { assertFalse(first, "$refusal") },
+                { assertEquals(ClusterConfig(setOf(host), setOf(joiner)), waiting) },
+                { assertTrue(second) },
+                { assertEquals(setOf(host, joiner), membership.voters.value) },
+            )
+        }
     }
 }
 

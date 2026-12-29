@@ -19,6 +19,7 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
 import us.tractat.kuilt.raft.RaftRole
+import us.tractat.kuilt.raft.VoterNotCaughtUpException
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -178,6 +179,11 @@ class FailedEvictionTest {
 
     @Test
     fun `the host survives an eviction refused because it no longer leads`() = survives(NotLeaderException())
+
+    /** Too few of the players who stay have answered the host since it was elected (#4906). */
+    @Test
+    fun `the host survives an eviction that is refused until it gives up`() =
+        survives(VoterNotCaughtUpException(setOf(NodeId("away"))))
 
     /** The control on how much is caught: a failure that says nothing about leadership is not hidden. */
     @Test

@@ -1219,3 +1219,8 @@ public final class us/tractat/kuilt/raft/StoredSnapshot {
 	public final fun getState ()[B
 }
 
+public final class us/tractat/kuilt/raft/VoterNotCaughtUpException : java/lang/Exception {
+	public fun <init> (Ljava/util/Set;)V
+	public final fun getNodes ()Ljava/util/Set;
+}
+

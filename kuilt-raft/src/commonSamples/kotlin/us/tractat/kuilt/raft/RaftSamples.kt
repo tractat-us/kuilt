@@ -79,3 +79,18 @@ internal suspend fun sampleNoPeerRaftTransport(scope: CoroutineScope, raftConfig
     check(second.index > first.index)
     check(restarted.leader.value == self)
 }
+
+/** @suppress — sample only */
+internal suspend fun sampleAddAVoter(leader: RaftNode, joiner: NodeId) {
+    val now = leader.membership.value
+
+    // A learner first. The leader sends it the log, and it counts toward no majority. A joiner that never comes costs nobody anything.
+    leader.changeMembershipWithRetry(ClusterConfig(now.voters, now.learners + joiner))
+
+    // Then a voter. This tries for about four seconds, until the joiner has caught up.
+    try {
+        leader.changeMembershipWithRetry(ClusterConfig(now.voters + joiner, now.learners - joiner))
+    } catch (e: VoterNotCaughtUpException) {
+        // It is away, or still reading a long log. The group goes on without its vote. Try again later.
+    }
+}

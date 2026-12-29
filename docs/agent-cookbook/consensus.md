@@ -296,3 +296,35 @@ val second = restarted.propose("deal".encodeToByteArray())
 check(second.index > first.index)
 check(restarted.leader.value == self)
 ```
+
+## Adding a voter to a running Raft group
+
+**Intent:** let one more device vote, or replace one that is gone, while the group goes on.
+**Primitive:** `RaftNode.changeMembershipWithRetry` (`:kuilt-raft`), twice: as a learner, then as a voter.
+
+**One step is refused.** The leader makes a node a voter only once that node has read the log as far as the entry that names the
+present voters. It sends the log to members alone. Until then it throws `VoterNotCaughtUpException`, which names the nodes, and
+changes nothing. A node that is no learner never catches up, so for one of those no retry helps. A learner with a long log to read
+gets its vote later.
+
+The reason is that a new voter counts against the majority at once. One that is away could stop the group, and one that has never
+heard of the leader, or has read only up to older voters, can refuse it.
+
+The voters that stay count too: those that have caught up, the leader included, have to be a majority of the new voters. So you
+can remove a dead one, and another dead one can stay while you do. A leader elected a moment ago has heard from nobody yet, and
+`changeMembershipWithRetry` waits for that. `gameHost` does all this for its players.
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleAddAVoter -->
+```kotlin
+val now = leader.membership.value
+
+// A learner first. The leader sends it the log, and it counts toward no majority. A joiner that never comes costs nobody anything.
+leader.changeMembershipWithRetry(ClusterConfig(now.voters, now.learners + joiner))
+
+// Then a voter. This tries for about four seconds, until the joiner has caught up.
+try {
+    leader.changeMembershipWithRetry(ClusterConfig(now.voters + joiner, now.learners - joiner))
+} catch (e: VoterNotCaughtUpException) {
+    // It is away, or still reading a long log. The group goes on without its vote. Try again later.
+}
+```

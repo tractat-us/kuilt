@@ -280,7 +280,7 @@ class LandedTruncateReuseTest {
                     now.voters == voters -> ClusterConfig(voters - voters.random(random), now.learners)
                     else -> ClusterConfig(voters, now.learners)
                 }
-                launchIgnoringRefusal { leader.changeMembership(target) }
+                launchIgnoringRefusal { leader.changeVoters(target) }
             }
             7 -> ids.forEach { id ->
                 val node = sim.nodes[id] ?: return@forEach
@@ -399,6 +399,7 @@ class LandedTruncateReuseTest {
                 } catch (_: NotLeaderException) {
                 } catch (_: LeadershipLostException) {
                 } catch (_: MembershipChangeInProgressException) {
+                } catch (_: VoterNotCaughtUpException) {
                 }
             }
         }

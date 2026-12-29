@@ -2,6 +2,8 @@
 
 package us.tractat.kuilt.raft
 
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PayloadTooLarge
@@ -28,7 +30,7 @@ class ConfigEntryBudgetTest {
     private val present = listOf("v1", "v2", "v3").map { NodeId(it.padEnd(60, '-')) }
     private val current = ClusterConfig(voters = present.toSet())
 
-    /** A voter that never runs. Its long id is what makes the config entry large. */
+    /** Its long id is what makes the config entry large. */
     private val wide = NodeId("w".repeat(400))
 
     private val votersAfter = ClusterConfig(voters = present.toSet() + wide)
@@ -53,9 +55,9 @@ class ConfigEntryBudgetTest {
     /** The narrowest it can need, on a log that has barely started. A budget below this can never carry it. */
     private fun narrowestFrame(payload: ConfigPayload): Int = frame(payload, 1L)
 
-    private fun TestScope.simWithBudget(budget: Int): RaftSimulation {
+    private fun TestScope.simWithBudget(budget: Int, nodes: List<NodeId> = present): RaftSimulation {
         val config = fastRaftConfig()
-        return RaftSimulation(present, this, backgroundScope, budget) { _, transport, storage, nodeScope ->
+        return RaftSimulation(nodes, this, backgroundScope, budget) { _, transport, storage, nodeScope ->
             nodeScope.raftNode(current, transport, storage, config)
         }
     }
@@ -112,9 +114,11 @@ class ConfigEntryBudgetTest {
      */
     @Test
     fun aVoterChangeThatJustFitsCommitsWithoutADroppedFrame() = raftRunTest {
-        val budget = widestFrame(joint(votersAfter))
-        val sim = simWithBudget(budget - 1)
-        val leader = sim.awaitLeader()
+        val budget = widestFrame(ConfigPayload(old = learnersAfter, new = votersAfter))
+        val sim = simWithBudget(budget - 1, nodes = present + wide)
+        val leader = sim.awaitLeader(among = present.toSet())
+        leader.changeMembership(learnersAfter)
+        delay(100.milliseconds) // for its answer, without which it cannot become a voter
         val refusal = assertFailsWith<PayloadTooLarge> { leader.changeMembership(votersAfter) }
         sim.network.maxPayloadBytes = budget
         val committed = leader.changeMembership(votersAfter)

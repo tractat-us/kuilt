@@ -101,13 +101,20 @@ class StaleMatchIndexReAddTest {
         // Re-add d as a voter with everyone reachable. With a stale nextIndex[d] above l's log, the
         // first AppendEntries to d killed l's actor and this never committed.
         sim.changeMembershipOnLeader(ClusterConfig(voters = setOf(l, a, b, d)))
-        sim.awaitCommit(window.jointIndex + 1L, on = listOf(l, a, b, d))
+        sim.awaitCommit(window.jointIndex + 2L, on = listOf(l, a, b, d))
     }
 
     @Test
     fun staleMatchIndexFromAnEarlierTermNeverCountsTowardAJointCommit() = raftRunTest {
         val sim = staleMatchSim()
         val window = enterTheWindow(sim)
+        // d has to answer as a learner before it may become a voter (#4906). A leftover value above that answer would hide it.
+        sim.heal()
+        sim.changeMembershipOnLeader(ClusterConfig(voters = setOf(l, a, b), learners = setOf(d)))
+        sim.awaitCommit(window.jointIndex, on = listOf(l, a, b, d))
+        delay(ANSWER)
+        val jointIndex = window.jointIndex + 1L
+        sim.partitionOff(d)
         sim.crash(b)
 
         // Re-add d as a voter. Only l and a can hold the Joint: 2 of the new side's 4.
@@ -118,28 +125,31 @@ class StaleMatchIndexReAddTest {
         // Precondition: the change was accepted, so a low commit below is a refusal to count d, not a change
         // that never started. It does not stay pending: under the Joint, CheckQuorum needs a new-side
         // majority of contacts too, so l steps down and the change fails with LeadershipLostException.
-        val joint = sim.storages.getValue(l).entries(window.jointIndex).firstOrNull()
-        assertTrue(joint?.config?.old != null, "precondition: l's log must hold the re-adding Joint at ${window.jointIndex}, found $joint")
+        val joint = sim.storages.getValue(l).entries(jointIndex).firstOrNull()
+        assertTrue(joint?.config?.old != null, "precondition: l's log must hold the re-adding Joint at ${jointIndex}, found $joint")
         val outcome = if (change.isCompleted) change.await() else null
         assertFalse(outcome?.isSuccess == true, "the re-adding change completed with only l and a holding it: $outcome")
         val lCommit = window.leader.commitIndex.value
         val aCommit = sim.nodes.getValue(a).commitIndex.value
         assertTrue(
-            lCommit < window.jointIndex && aCommit < window.jointIndex,
-            "the Joint at ${window.jointIndex} committed with only l and a holding it, so d's stale matchIndex " +
+            lCommit < jointIndex && aCommit < jointIndex,
+            "the Joint at ${jointIndex} committed with only l and a holding it, so d's stale matchIndex " +
                 "was counted. commit l=$lCommit a=$aCommit",
         )
 
         // Positive control: once d can genuinely replicate it, the Joint commits. That is what makes the
         // assertion above discriminate — the rig commits as soon as a real new-side majority exists.
         sim.heal()
-        sim.awaitCommit(window.jointIndex, on = listOf(l, a, d))
+        sim.awaitCommit(jointIndex, on = listOf(l, a, d))
         change.cancel()
     }
 
     private companion object {
         /** How many entries `l` appends in T1: enough that `d`'s stale values clear the T3 Joint's index. */
         const val UNCOMMITTED = 20
+
+        /** For d's answer to come back. */
+        val ANSWER = 20.milliseconds
 
         /** Many election timeouts and heartbeats of [fastRaftConfig]: ample for a stale-value commit to happen if it can. */
         val WINDOW = 200.milliseconds

@@ -562,6 +562,24 @@ scope.launch {
 }
 ```
 
+**To add a voter while the group runs, add it as a learner first.** The leader makes a node a voter
+only once that node has caught up with the present voters, and throws `VoterNotCaughtUpException` before that:
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleAddAVoter -->
+```kotlin
+val now = leader.membership.value
+
+// A learner first. The leader sends it the log, and it counts toward no majority. A joiner that never comes costs nobody anything.
+leader.changeMembershipWithRetry(ClusterConfig(now.voters, now.learners + joiner))
+
+// Then a voter. This tries for about four seconds, until the joiner has caught up.
+try {
+    leader.changeMembershipWithRetry(ClusterConfig(now.voters + joiner, now.learners - joiner))
+} catch (e: VoterNotCaughtUpException) {
+    // It is away, or still reading a long log. The group goes on without its vote. Try again later.
+}
+```
+
 See the KDoc on `RaftNode` and `ClusterConfig` for the full API, and
 `docs/superpowers/specs/2026-06-05-raft-design.md` for the design rationale.
 

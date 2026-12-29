@@ -97,7 +97,7 @@ class JointTransitionExplorationTest {
             7, 8, 9 -> {
                 val target = ClusterConfig(ids.shuffled(random).take(random.nextInt(2, ids.size + 1)).toSet())
                 leaders().forEach { leader ->
-                    scope.launchIgnoringRefusal { leader.changeMembership(target) }
+                    scope.launchIgnoringRefusal { leader.changeVoters(target) }
                     // Commands on the heels of the change are what sit above the Joint when it commits.
                     repeat(3) { n -> scope.launchIgnoringRefusal { leader.propose(command("$step/$n")) } }
                 }
@@ -153,6 +153,7 @@ class JointTransitionExplorationTest {
             } catch (_: NotLeaderException) {
             } catch (_: LeadershipLostException) {
             } catch (_: MembershipChangeInProgressException) {
+            } catch (_: VoterNotCaughtUpException) {
             }
         }
     }
