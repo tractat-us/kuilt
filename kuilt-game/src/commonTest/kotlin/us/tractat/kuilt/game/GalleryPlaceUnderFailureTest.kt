@@ -82,14 +82,14 @@ class GalleryPlaceUnderFailureTest {
             val host = hosting.async {
                 hosting.gameHost(
                     net.open("host"), peerCount = 2, returnAt = ReturnPolicy.Quorum, allowSpectators = true, maxSpectators = 1,
-                    raftConfig = fastRaftConfig(1), livenessConfig = fastLivenessConfig(), clock = clock(),
+                    raftConfig = calmRaftConfig(1), livenessConfig = fastLivenessConfig(), clock = clock(),
                     presenceClock = monotonic(), presenceRandom = Random(1),
                 )
             }
             val yan = net.open("yan")
             round.launch {
                 round.gameJoin(
-                    yan, raftConfig = fastRaftConfig(2), presenceClock = monotonic(), presenceRandom = Random(2), presenceWallClock = virtualWallClock(),
+                    yan, raftConfig = calmRaftConfig(2), presenceClock = monotonic(), presenceRandom = Random(2), presenceWallClock = virtualWallClock(),
                 )
             }
             advance(1.seconds)
