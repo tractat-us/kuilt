@@ -282,6 +282,7 @@ public class ControllableSeam internal constructor(
         if (_state.value is SeamState.Torn) throw SeamTorn("Seam for $selfId is closed")
     }
 
+    /** Cannot tell: the test delivers each frame whole, so there is never a part of one that has come. */
     override fun arrivedFrom(peer: PeerId): Long? = null
 
     // The test decides when a frame is delivered, so none has left until it says so.
