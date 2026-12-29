@@ -19,7 +19,7 @@ The model also has the gate by which a node refuses a leader that it does not kn
 `neverOnceCommitted` lets O stand until it knows that X is committed. It ends the same way if O has heard that before N1 goes.
 
 **So O stands, and leads as a *caretaker*.** It serves nobody and gives its app nothing new. It copies its log to the others. Then it hands over with `TimeoutNow` to a voter that has all of
-that log and is not too old: to one at a time, and to each such voter once before it tries any again.
+that log and is not too old: to one at a time. A voter's first turn comes at once, and another one only after a wait. The model has no time, so here a caretaker tries each such voter once before it tries any again.
 
 ## What is modelled
 
@@ -163,6 +163,8 @@ The matrix takes about 45 minutes with four runs at once (`JOBS=4`) on a busy la
 - **Links that come and go,** and a link that works one way only.
 - **Time.** "One at a time" is a timer in the code. The model takes it that the caretaker has heard from the first voter by then, if that voter stood. If the request comes later than that, two can stand at once and split the vote. Random timeouts make that
   unlikely to go on, and not impossible. In the same way it does not say how late a too-old node stands.
+- **A second turn while another voter still catches up.** The code gives it after a wait. Without a wait it is `sameAgain`, which goes round for ever, so the model cannot have it. In the model every voter that is up gets the log in the end. In a network one may not, and
+  the wait is there for that. The model does not show that it is long enough, nor when the group says that it waits. That rests on `CaretakerTest`.
 - **Reads, proposals that wait, and what the app is told.** `session.md` says what they do.
 - **The fields that say who is too old, and who is a caretaker.** The model looks at the other node itself. In the code the answer to a copy says it, and nobody but the caretaker writes to that log in its term. So the answer stays true.
 - **A group that today's Raft leaves stuck as well.** `randomChange` found one, with no entry in it that is too new for anybody. A leader wrote a change that makes a learner a voter, and only it has that change. Another leader's

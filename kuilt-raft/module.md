@@ -108,6 +108,7 @@ Such a node never serves as the leader. If it wins an election, it brings the ot
 hands over to a voter that can read the log. If none of them is there, the group stands still until
 one comes back or somebody updates. Nothing is lost meanwhile. `RaftNode.groupWaitsForUpdate` is
 `true` then, on those who can read the log as well, so you can tell their users what they wait for.
+`false` does not promise a leader.
 
 A `RaftStorage` of your own has to store `LogEntry.needs` and `SnapshotMeta.needs`. Without them a
 restart forgets that the entry is too new. `RaftStorageConformanceSuite` checks both.
