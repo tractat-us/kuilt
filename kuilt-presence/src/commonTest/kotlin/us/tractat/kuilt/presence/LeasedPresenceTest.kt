@@ -58,10 +58,18 @@ class LeasedPresenceTest {
      * heartbeat, and drop it soon after: the slack is what the slowest path could take.
      */
     @Test
-    fun departedDeviceGoesWithinOneLease() =
+    fun departedDeviceGoesWithinOneLeaseInALine() = departedDeviceGoesWithinOneLease(MeshShape.line(6), hops = 5, seeds = 0 until 3)
+
+    @Test
+    fun departedDeviceGoesWithinOneLeaseInTwoClusters() = departedDeviceGoesWithinOneLease(MeshShape.bridgedClusters(4), hops = 4, seeds = 0 until 2)
+
+    /** A test of its own: with the other two seeds it comes close to the limit on Apple targets (#4703). */
+    @Test
+    fun departedDeviceGoesWithinOneLeaseInTwoClustersWithAThirdSeed() = departedDeviceGoesWithinOneLease(MeshShape.bridgedClusters(4), hops = 4, seeds = 2 until 3)
+
+    private fun departedDeviceGoesWithinOneLease(shape: MeshShape, hops: Int, seeds: IntRange) =
         presenceTest {
-            val shapes = listOf(MeshShape.line(6) to 5, MeshShape.bridgedClusters(4) to 4)
-            for ((shape, hops) in shapes) for (seed in 0 until 3) {
+            for (seed in seeds) {
                 val random = Random(seed)
                 val lastSigned = mutableMapOf<String, Long>()
                 val lobby = lobby(

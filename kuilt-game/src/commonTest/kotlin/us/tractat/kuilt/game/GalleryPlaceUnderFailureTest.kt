@@ -76,27 +76,27 @@ class GalleryPlaceUnderFailureTest {
     fun aPlayerIsNotPutInTheGalleryOnHisOldWord() = test {
         var raced = 0
         val wrong = mutableListOf<Int>()
-        inEachOf(0 until 20) { order, round ->
+        inEachOf(0 until ORDERS) { order, round ->
             val net = PresenceNet(round)
             val hosting = CoroutineScope(round.coroutineContext + AnyOrderInTime(StandardTestDispatcher(testScheduler), Random(order)))
             val host = hosting.async {
                 hosting.gameHost(
                     net.open("host"), peerCount = 2, returnAt = ReturnPolicy.Quorum, allowSpectators = true, maxSpectators = 1,
-                    raftConfig = calmRaftConfig(1), livenessConfig = fastLivenessConfig(), clock = clock(),
+                    raftConfig = fastRaftConfig(1), livenessConfig = fastLivenessConfig(), clock = clock(),
                     presenceClock = monotonic(), presenceRandom = Random(1),
                 )
             }
             val yan = net.open("yan")
             round.launch {
                 round.gameJoin(
-                    yan, raftConfig = calmRaftConfig(2), presenceClock = monotonic(), presenceRandom = Random(2), presenceWallClock = virtualWallClock(),
+                    yan, raftConfig = fastRaftConfig(2), presenceClock = monotonic(), presenceRandom = Random(2), presenceWallClock = virtualWallClock(),
                 )
             }
-            advance(1.seconds)
+            advance(SETTLED)
             val x = ReplicaId("x")
             val relay = forger(net, round)
             relay.mutateOrSkip { Patch(it.put(x, "spectate", 1)) }
-            advance(1.seconds)
+            advance(SETTLED)
             val board = assertNotNull(host.getCompleted().lobbyPresence)
             assertEquals("spectate", board.slotOf(x)?.value, "rig")
             hosting.launch {
@@ -110,7 +110,7 @@ class GalleryPlaceUnderFailureTest {
             advance(100.milliseconds)
             if (NodeId("x") in host.getCompleted().node.membership.value.learners) wrong += order
         }
-        assertEquals(20, raced, "rig")
+        assertEquals(ORDERS, raced, "rig")
         assertEquals(emptyList(), wrong)
     }
 
@@ -215,5 +215,13 @@ class GalleryPlaceUnderFailureTest {
         gate.complete(Unit)
         advance(30.seconds)
         assertEquals(emptyList(), table.node.attempts.filter { xavier !in it.learners }, "he was here all the time")
+    }
+
+    private companion object {
+        /** With the bug, about one order in ten goes wrong. */
+        const val ORDERS = 40
+
+        /** Enough for the election and the first frames. A whole second is hundreds of heartbeats, and too slow on Apple targets (#4703). */
+        val SETTLED = 100.milliseconds
     }
 }
