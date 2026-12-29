@@ -53,6 +53,39 @@ class LinkPaceRowsTest {
         assertAll({ kept(a, b) }, { assertEquals(40, b.taken) })
     }
 
+    /**
+     * The far app takes three frames of other peers before each of ours, one every 4 s. The row fails without the repeated
+     * reports, and so does this one.
+     */
+    @Test
+    fun behind(): TestResult = row { a, b ->
+        a.sends(count = 10, bytes = 8 * KIB)
+        b.takesOneAfter(others = 3, each = 4.seconds)
+        advanceTimeBy(200.seconds)
+        assertAll({ kept(a, b) }, { assertEquals(10, b.taken) })
+    }
+
+    @Test
+    fun behindWithoutRepeatedReports(): TestResult = row { a, b ->
+        a.sends(count = 10, bytes = 8 * KIB)
+        b.takesOneAfter(others = 3, each = 4.seconds, repeats = false)
+        advanceTimeBy(200.seconds)
+        assertEquals(BOUND, a.cutAt)
+    }
+
+    /** The far app stops after a while, and its device goes on. */
+    @Test
+    fun behindHangs(): TestResult = row { a, b ->
+        a.sends(count = 10, bytes = 8 * KIB)
+        b.takesOneAfter(others = 100, each = 1.seconds)
+        advanceTimeBy(40.seconds + 500.milliseconds)
+        val kept = a.cutAt == null
+        b.neverTakes()
+        advanceTimeBy(60.seconds)
+        val cutAt = checkNotNull(a.cutAt)
+        assertAll({ assertTrue(kept, "rig") }, { assertTrue(cutAt in 40.seconds..41.seconds + BOUND + BOUND / 3, "cut at $cutAt") })
+    }
+
     @Test
     fun bothWays(): TestResult = row { a, b ->
         listOf(a, b).forEach {
@@ -294,6 +327,11 @@ private class End(private val test: TestScope, private val link: Connection) {
     private val tickerWake = Channel<Unit>(Channel.CONFLATED)
     private var app: Job
 
+    /** A whole frame of ours waits for the app. */
+    private var waits = false
+    private var repeatOwed = false
+    private var repeatedAt = ZERO
+
     /** How long this device was suspended: its clock leaps, and nothing here ran meanwhile. */
     var sleptFor = ZERO
     var taken = 0
@@ -332,6 +370,23 @@ private class End(private val test: TestScope, private val link: Connection) {
         }
     }
 
+    /** The app takes a frame [each], and of these one in [others] + 1 is ours. For the others this end repeats its report. */
+    fun takesOneAfter(others: Int, each: Duration, repeats: Boolean = true) = appIs {
+        while (true) {
+            repeat(others) {
+                delay(each)
+                if (repeats && waits && time - repeatedAt >= BOUND / 3) {
+                    repeatedAt = time
+                    repeatOwed = true
+                    writerWake.send(Unit)
+                }
+            }
+            delay(each)
+            inbox.receive()
+            taken++
+        }
+    }
+
     fun neverTakes() = appIs { awaitCancellation() }
 
     /** The process stops, and the link stays up. */
@@ -348,7 +403,7 @@ private class End(private val test: TestScope, private val link: Connection) {
             if (pieces.isEmpty()) outbox.tryReceive().getOrNull()?.let { pieces = cut(it) }
             val piece = pieces.firstOrNull()
             when {
-                pace.reportDueIn(now) == ZERO -> hand(report(pace.offerReport(now)))
+                repeatOwed || pace.reportDueIn(now) == ZERO -> hand(report(pace.offerReport(now).also { repeatOwed = false }))
                 piece != null && pace.offer(piece.size - 1, now) -> hand(pieces.removeFirst())
                 else -> withTimeoutOrNull(pace.reportDueIn(now) ?: Duration.INFINITE) { writerWake.receive() }
             }
@@ -382,7 +437,11 @@ private class End(private val test: TestScope, private val link: Connection) {
         for (piece in room) {
             when (val joined = joiner.join(piece.copyOfRange(1, piece.size), more = piece[0] == MORE)) {
                 JoinedPiece.Partial -> Unit
-                is JoinedPiece.Whole -> inbox.send(joined.frame)
+                is JoinedPiece.Whole -> {
+                    waits = true
+                    inbox.send(joined.frame)
+                    waits = false
+                }
                 is JoinedPiece.Refused -> error("an honest far end broke the rules: ${joined.reason}")
             }
             pace.pieceCounted(now)
