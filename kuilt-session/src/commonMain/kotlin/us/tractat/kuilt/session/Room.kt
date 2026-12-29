@@ -477,11 +477,11 @@ public interface Room {
      * Send a last frame, flush, then [leave]: without the flush the last frame can be lost to the leave,
      * and a `delay` only guesses at how long that takes.
      *
-     * **Most rooms answer [us.tractat.kuilt.core.FlushOutcome.Unsupported] today**, having drained their
-     * own queues, because the fabric under them cannot tell: a room on `RoomHubSeam`, `MeshSeam` or
-     * `NwSeam` among them. Deleting a working `delay` there just loses the frame sooner, so keep it or an
-     * acknowledgement until your fabric answers. What confirms a drain, a list that only grows: `LinkSeam`
-     * over a WebSocket except an OkHttp client, `LinkSeam` over `framed()` (so TCP), and `InMemoryLoom`.
+     * **Some rooms answer [us.tractat.kuilt.core.FlushOutcome.Unsupported] today**, having drained their
+     * own queues, because the fabric under them cannot tell: a room on `RoomHubSeam` or `NwSeam` among
+     * them. Deleting a working `delay` there just loses the frame sooner, so keep it or an
+     * acknowledgement until your fabric answers. What confirms a drain, a list that only grows: a `LinkSeam`
+     * or a mesh whose links are WebSockets, except from an OkHttp client, or `framed()` (so TCP), and `InMemoryLoom`.
      *
      * @sample us.tractat.kuilt.session.flushThenLeaveSample
      *

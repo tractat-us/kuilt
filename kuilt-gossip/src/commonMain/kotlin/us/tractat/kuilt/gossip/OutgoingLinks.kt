@@ -38,7 +38,7 @@ internal class OutgoingLinks(
     private sealed interface Waiting {
         class Frame(val bytes: ByteArray, val entry: RelayEntry?) : Waiting
 
-        /** Completes with true once everything ahead of it has been sent, and false if that was given up. */
+        /** Completes with true once everything ahead of it has been sent, or its neighbour has left, and with false if it was given up. */
         class Barrier(val reached: CompletableDeferred<Boolean>) : Waiting
     }
 
@@ -132,7 +132,7 @@ internal class OutgoingLinks(
                 }
             }
         } finally {
-            discard(peer, lane)
+            discard(peer, lane, hasLeft = false)
         }
     }
 
@@ -163,10 +163,11 @@ internal class OutgoingLinks(
         next
     }
 
-    /** Ends [lane], with whatever still waits in it. */
+    /** Ends [lane], with whatever still waits in it. [hasLeft] says whether that is because [peer] did. */
     private fun discard(
         peer: PeerId,
         lane: Lane,
+        hasLeft: Boolean,
     ) {
         val left = lock.withLock {
             if (lanes[peer] === lane) lanes.remove(peer)
@@ -174,19 +175,22 @@ internal class OutgoingLinks(
         }
         // Outside the lock: either can run a waiter's code here and now.
         lane.job.cancel()
-        left.forEach { if (it is Waiting.Barrier) it.reached.complete(false) }
+        left.forEach { if (it is Waiting.Barrier) it.reached.complete(hasLeft) }
     }
 
-    /** Ends the lane of every neighbour not in [linked], and its send with it. */
+    /** Ends the lane of every neighbour not in [linked], and its send with it. They have left. */
     fun keepOnly(linked: Set<PeerId>) {
         val gone = lock.withLock { lanes.filterKeys { it !in linked } }
-        gone.forEach { (peer, lane) -> discard(peer, lane) }
+        gone.forEach { (peer, lane) -> discard(peer, lane, hasLeft = true) }
     }
 
     /** Ends every lane, and accepts nothing more. */
     fun close() {
-        lock.withLock { scope = null }
-        keepOnly(emptySet())
+        val all = lock.withLock {
+            scope = null
+            lanes.toMap()
+        }
+        all.forEach { (peer, lane) -> discard(peer, lane, hasLeft = false) }
     }
 
     /** Waits until every frame offered to [peer] before this call has been sent, dropped or given up. */
@@ -195,7 +199,7 @@ internal class OutgoingLinks(
         reached?.await()
     }
 
-    /** [awaitSent] for every neighbour. False if a neighbour's frames were given up. */
+    /** [awaitSent] for every neighbour. False if frames were given up, though not for a neighbour that has left. */
     suspend fun awaitAllSent(): Boolean {
         val barriers = lock.withLock { lanes.values.map { it.addBarrier() } }
         return barriers.map { it.await() }.all { it }

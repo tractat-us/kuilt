@@ -4,7 +4,6 @@ import kotlinx.atomicfu.atomic
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -134,10 +133,22 @@ internal class PacedConnection(
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
     /** A frame on its way out. Guarded by [lock], but for [done]. */
-    private class Outgoing(val frame: ByteArray, val last: Boolean) {
-        val done = CompletableDeferred<Unit>()
+    private inner class Outgoing(val frame: ByteArray, val last: Boolean) : ToldFrame() {
         var next = 0
         var begun = false
+        val lastPieceOffered: Boolean get() = begun && next == frame.size
+
+        override fun start() {
+            writerWake.trySend(Unit)
+        }
+
+        override fun withdraw() {
+            if (!lock.withLock { !begun && outbox.remove(this) }) return
+            done.complete(Handover.Withdrawn)
+            lookWhetherQuiet()
+            // The frame behind it may be small enough to go now.
+            writerWake.trySend(Unit)
+        }
     }
 
     private val lock = reentrantLock()
@@ -158,30 +169,32 @@ internal class PacedConnection(
     private val reader: Job
     private val writer: Job
 
-    override suspend fun send(frame: ByteArray): Unit = send(frame, last = false)
-
-    /**
-     * [send] for the last frame on this link, of one piece. [awaitQuiet] does not wait for it: the far end learns as much
-     * from the end of the link.
-     */
-    suspend fun sendLast(frame: ByteArray): Unit = send(frame, last = true)
-
-    private suspend fun send(frame: ByteArray, last: Boolean) {
-        require(frame.size <= maxFrameBytes) { "a frame of ${frame.size} bytes is over this link's $maxFrameBytes" }
-        val outgoing = Outgoing(frame, last)
-        lock.withLock {
-            sendsOver?.let { throw PacedLinkException(it.message.orEmpty(), it.cause, it.loss) }
-            outbox.addLast(outgoing)
-        }
-        writerWake.trySend(Unit)
-        try {
-            outgoing.done.await()
+    override suspend fun send(frame: ByteArray) {
+        val given = give(frame)
+        given.start()
+        val handover = try {
+            given.await()
         } catch (cancelled: CancellationException) {
-            lock.withLock { if (!outgoing.begun) outbox.remove(outgoing) }
-            // The frame behind it may be small enough to go now.
-            writerWake.trySend(Unit)
+            given.withdraw()
             throw cancelled
         }
+        if (handover is Handover.Failed) throw handover.why
+    }
+
+    /**
+     * Give [frame] its place on this link, behind all that was given before. It suspends nobody and wakes nobody, so it may be
+     * called under the caller's lock. The caller then calls [GivenFrame.start] outside it.
+     *
+     * @param last nothing follows it on this link, and it is of one piece. [awaitQuiet] does not wait for it: the far end learns
+     *   as much from the end of the link.
+     */
+    fun give(frame: ByteArray, last: Boolean = false): GivenFrame {
+        require(frame.size <= maxFrameBytes) { "a frame of ${frame.size} bytes is over this link's $maxFrameBytes" }
+        val outgoing = Outgoing(frame, last)
+        val over = lock.withLock { sendsOver.also { if (it == null) outbox.addLast(outgoing) } }
+        // Nobody waits for it yet, so this wakes nobody.
+        over?.let { outgoing.done.complete(Handover.Failed(PacedLinkException(it.message.orEmpty(), it.cause, it.loss), mayHaveArrived = false)) }
+        return outgoing
     }
 
     override val incoming: Flow<ByteArray> = flow {
@@ -334,7 +347,7 @@ internal class PacedConnection(
             to == outgoing.frame.size -> {
                 lock.withLock { outbox.remove(outgoing) }
                 lookWhetherQuiet()
-                outgoing.done.complete(Unit)
+                outgoing.done.complete(Handover.Whole)
             }
         }
         return true
@@ -433,9 +446,9 @@ internal class PacedConnection(
             if (sendsOver == null) sendsOver = why
             reportsOver = true
             pace.noMoreReports(time.now())
-            outbox.toList().also { outbox.clear() }
+            outbox.map { it to Handover.Failed(why, mayHaveArrived = it.lastPieceOffered) }.also { outbox.clear() }
         }
-        waiting.forEach { it.done.completeExceptionally(why) }
+        waiting.forEach { (outgoing, handover) -> outgoing.done.complete(handover) }
         lookWhetherQuiet()
         writerWake.trySend(Unit)
         tickerWake.trySend(Unit)
