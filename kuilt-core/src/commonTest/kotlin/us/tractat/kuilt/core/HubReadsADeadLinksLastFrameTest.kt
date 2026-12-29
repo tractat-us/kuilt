@@ -115,32 +115,6 @@ class HubReadsADeadLinksLastFrameTest {
         }
     }
 
-    /** The room's id can wait behind a large frame when the link dies. The member leaves then, and not only once the hub has read the link out. */
-    @Test
-    fun aLinkThatDiesWhileTheRoomsIdWaitsOnItLetsTheMemberGoAtOnce(): TestResult = test {
-        val hub = RoomHubSeam("table", server, RoomAuthorizer.AllowAll)
-        val read = hub.read(this)
-        val link = Link()
-        var waitIsOver = {}
-        link.wire = SpokeWire.ReadsRoomIds { _, onOver ->
-            waitIsOver = onOver
-            true
-        }
-        hub.hears("hello", on = link)
-        val whileItWaits = hub.peers.value
-        link.lost = true
-        waitIsOver()
-        val once = hub.peers.value
-        hub.hears("last words", on = link)
-        runCurrent()
-        assertAll(
-            { assertEquals(setOf(server, phone), whileItWaits) },
-            { assertEquals(setOf(server), once) },
-            { assertEquals(setOf(server), hub.peers.value, "after its last frame") },
-            { assertEquals(listOf("hello", "last words"), read) },
-        )
-    }
-
     /** Somebody else can take the free id while the dead link is told the room's. The late frame is then not theirs. */
     @Test
     fun aDeadLinksFrameIsNotCreditedToWhoeverTookTheIdMeanwhile(): TestResult = test {

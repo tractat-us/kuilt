@@ -2,6 +2,7 @@
 
 package us.tractat.kuilt.core
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
@@ -79,6 +80,30 @@ class HubReadsOnBehindAFullLinkTest {
         )
     }
 
+    /** The hub is still busy with what the phone sent before its link died. The phone leaves all the same, and its last words do not bring it back. */
+    @Test
+    fun itLeavesAtOnceAlthoughTheHubIsStillReading(): TestResult = table {
+        phone.fillLink()
+        phone.say("new", "hello")
+        phone.say("slow", "wait")
+        phone.say("new", "last words")
+        runCurrent()
+        val before = new.seam.peers.value
+        phone.seam.close()
+        runCurrent()
+        val during = new.seam.peers.value
+        val readDuring = new.read.toList()
+        slowDecides.complete(false)
+        runCurrent()
+        assertAll(
+            { assertEquals(setOf(SERVER, PHONE), before) },
+            { assertEquals(listOf("hello"), readDuring, "rig: the hub had read everything") },
+            { assertEquals(setOf(SERVER), during) },
+            { assertEquals(listOf("hello", "last words"), new.read) },
+            { assertEquals(setOf(SERVER), new.seam.peers.value) },
+        )
+    }
+
     /** A phone with two links says a word on each in turn, and reads neither. Each time the room changes to the other link. */
     @Test
     fun aRoomsIdWaitsOnceOnALinkHoweverOftenThePhoneChangesLinks(): TestResult = table {
@@ -107,7 +132,11 @@ class HubReadsOnBehindAFullLinkTest {
         val backgroundScope get() = test.backgroundScope
         private val dispatcher = StandardTestDispatcher(test.testScheduler) + LinkTime(test.testScheduler.timeSource)
         private val source = InMemoryConnectionSource()
-        private val loom = MuxServerLoom(source, backgroundScope, SERVER, RoomAuthorizer.AllowAll, dispatcher, random = Random(0))
+
+        /** The hub reads nothing more on a link while this is open and the link has spoken in the room "slow". */
+        val slowDecides = CompletableDeferred<Boolean>()
+        private val policy = RoomAuthorizer { _, room -> room != "slow" || slowDecides.await() }
+        private val loom = MuxServerLoom(source, backgroundScope, SERVER, policy, dispatcher, random = Random(0))
         lateinit var old: Room
         lateinit var new: Room
         lateinit var phone: Phone
@@ -115,6 +144,7 @@ class HubReadsOnBehindAFullLinkTest {
         suspend fun open() {
             old = Room(loom.host(Pattern("old")), test)
             new = Room(loom.host(Pattern("new")), test)
+            loom.host(Pattern("slow"))
             phone = dial()
         }
 
