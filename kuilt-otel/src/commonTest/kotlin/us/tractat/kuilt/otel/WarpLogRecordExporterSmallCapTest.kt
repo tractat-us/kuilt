@@ -39,7 +39,7 @@ class WarpLogRecordExporterSmallCapTest {
 
     private suspend fun run(maxRecords: Int, batch: Int, segmentOps: Int = SEGMENT_OPS): Run {
         val store = RecordingStore()
-        val exporter = WarpLogRecordExporter(replica, store, maxRecords = maxRecords, segmentOps = segmentOps)
+        val exporter = logExporterWritingAs(replica, store, maxRecords = maxRecords, segmentOps = segmentOps)
         val marks = mutableListOf<Mark>()
         (0 until EXPORTS).chunked(batch).forEach { ids ->
             exporter.export(ids.map(::record))

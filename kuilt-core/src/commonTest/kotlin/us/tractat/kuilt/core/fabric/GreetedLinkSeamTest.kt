@@ -43,6 +43,7 @@ import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -112,6 +113,30 @@ class OnlyTheHostPacedConformanceTest : GreetedLinkSeamConformance(PACES, PLAIN)
 class OnlyTheJoinerPacedConformanceTest : GreetedLinkSeamConformance(PLAIN, PACES)
 
 class GreetedLinkSeamTest {
+    /** It was told it would reach Carol, and Bob answered. Neither end gets a seam. */
+    @Test
+    fun anEndRefusesAnybodyButWhomItWasToldItWouldReach(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val (near, far) = connectionPair()
+        val answering = async { runCatchingCancellable { greeted(far, PeerId("bob"), dispatcher, ROLES) } }
+        val refusal = assertFailsWith<HelloUnexpectedPeerException> { greeted(near, PeerId("ann"), PeerId("carol"), dispatcher, ROLES) }
+        val refused = answering.await().exceptionOrNull()
+        assertAll(
+            { assertEquals(PeerId("carol") to PeerId("bob"), refusal.expected to refusal.received) },
+            { assertIs<LinkNotOpenedException>(refused, "it was never let in") },
+        )
+    }
+
+    @Test
+    fun anEndThatReachesWhomItWasToldItWouldHasASeam(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val (near, far) = connectionPair()
+        val answering = async { greeted(far, PeerId("bob"), dispatcher, ROLES) }
+        val seam = greeted(near, PeerId("ann"), PeerId("bob"), dispatcher, ROLES)
+        assertEquals(setOf(PeerId("ann"), PeerId("bob")), seam.peers.value)
+        answering.await()
+    }
+
     @Test
     fun aSeamSaysWhatItsEndOffers(): TestResult = seams(PACES, PLAIN) { paces, plain ->
         val ungreeted = identified(connectionPair().first, PeerId("a"), PeerId("b"), StandardTestDispatcher(testScheduler))

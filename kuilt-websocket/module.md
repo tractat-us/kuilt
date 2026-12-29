@@ -3,6 +3,13 @@
 Connect peers through a WebSocket relay, and let each device report when its own network becomes
 unusable. The caller supplies a Ktor HTTP client; JVM and Android callers can also host the relay.
 
+## A session of two
+
+`KtorServerLoom` accepts and `KtorClientLoom` joins, and each gets a `Seam` with the other in it. The two ends greet each
+other first. So `join` returns once the server's app has let this client in, and throws after 10 s without that. Collect `links()` to
+let every client in as it comes, or call `nextLink()` for one. A peer that reads slowly is kept, and one that has stopped is let go after about 10 s. Both ends need kuilt 0.8
+or later: anybody else is refused at the first message, with the reason in the Close frame.
+
 ## Dialling your own session
 
 `HttpClient.ownedWebSocketSession` opens a session and hands it over, or gives it up. Ktor's

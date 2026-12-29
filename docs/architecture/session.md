@@ -241,14 +241,15 @@ older one's frames so.
 | an operation that writes something else than before, but valid | reads it as any other | yes, if every build since the floor reads it alike |
 | refusing a state or message that was read before | goes on sending it, and is refused each time | yes, if no build since the floor can write it |
 | writing one that an older build refuses | loses it each time | no |
-| another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write, such as the pairs of #4743. Else only with a higher `needs`. |
+| another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write. Else only with a higher `needs`. The pairs of #4743 are not quite such states: a log exporter that restarts while its store refuses the index can still write one (#3521). |
 | another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`. |
 | a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
 
 **Why the state stays strict.** An `Rga` that skipped `compactedBelow` could take purged entries back. An app's own values are no
 safer. Say a new phone writes a register whose value has a new field, and an old phone skips the field. Both now hold the same
 write with different values. `LWWRegister` keeps whichever came first when the tags are equal, so the two never agree again, and a phone that
-heard it from the old one never gets the field. (Run on 2026-12-28, on the JVM. The `LogEntry` row below too.)
+heard it from the old one never gets the field. An `Rga` or a `Fugue` hides such an element, because neither copy can be chosen (#4743). `Quilter`'s own format refuses the
+unknown field, so this needs an app that set its format to skip unknown fields. (Run on 2026-12-28, on the JVM. The `LogEntry` row below too.)
 
 **What a change to Raft may be, from the floor on.** The relays of `:kuilt-cluster` follow the same table:
 
@@ -345,7 +346,7 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
-- **Two known faults under the floor.** Compacting a `Fugue` can swap visible elements (#4750), and a key that is removed from an `ORMap` or a `JsonCrdt` and written again can
+- **Two known faults under the floor.** Compacting a `Fugue` or an `Rga` can swap visible elements (#4750, [`list-compaction.md`](list-compaction.md)), and a key that is removed from an `ORMap` or a `JsonCrdt` and written again can
   lose a write (#3126). Both fixes change what is written or how it merges, so the floor would keep the faults. @keddie ruled on 2026-12-28 that neither is covered until it is fixed.
   `usage.md` has to say that all members of a room that use them run one build.
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore

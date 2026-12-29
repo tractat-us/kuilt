@@ -398,6 +398,12 @@ import us.tractat.kuilt.identity.VersionRange
  * both ends offer it they go on as a WebRTC link does. An older build does not offer it and gets the link it knows. The
  * bytes are in `docs/tcp-wire.md`. So [MIN_SUPPORTED] stays, and a v25 and a v26 build let each other in.
  *
+ * ## Version 27 — how a WebSocket link between two peers opens (#4565)
+ *
+ * Nothing in the handshake above changes. `KtorClientLoom` and `KtorServerLoom` now open their link with the same Hello as
+ * `:kuilt-tcp`, where they used to say nothing. A v26 build cannot open that link, at either end, and is refused there
+ * before its Hello is read. Over every other link a v25, a v26 and a v27 build let each other in, so [MIN_SUPPORTED] stays.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -409,7 +415,7 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 26
+    public const val CURRENT: Int = 27
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
     public const val MIN_SUPPORTED: Int = 25

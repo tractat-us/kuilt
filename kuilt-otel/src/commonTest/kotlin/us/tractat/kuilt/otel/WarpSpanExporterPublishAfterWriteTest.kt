@@ -65,15 +65,15 @@ class WarpSpanExporterPublishAfterWriteTest {
     }
 
     private suspend fun exporterOver(store: DurableStore): WarpSpanExporter {
-        val clock = WarpCausalClock(replica)
-        return WarpSpanExporter(replica, store, causalClock = clock).also {
+        val clock = clockWritingAs(replica)
+        return spanExporterWritingAs(replica, store, causalClock = clock).also {
             it.clockRecovered(clock.recover(store))
             it.recover()
         }
     }
 
     private suspend fun durableIds(backing: DurableStore): Set<ByteString> =
-        WarpSpanExporter(replica, backing).apply { recover() }.snapshot().elements.map { it.spanId }.toSet()
+        spanExporterWritingAs(replica, backing).apply { recover() }.snapshot().elements.map { it.spanId }.toSet()
 
     private fun ids(exporter: WarpSpanExporter): Set<ByteString> = exporter.snapshot().elements.map { it.spanId }.toSet()
 

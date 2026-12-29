@@ -1,12 +1,13 @@
 # kuilt-primitives — fabrics: servers
 
-Routes for a link to a server: a cancelled WebSocket dial, a host-minted TLS certificate, a key proof on a dial and its check at the server, a hub that proves a persona, a hub id bound to a key.
+Routes for a link to a server: a server with many clients, a cancelled WebSocket dial, a host-minted TLS certificate, a key proof on a dial and its check at the server, a hub that proves a persona, a hub id bound to a key.
 The other fabrics routes are in `nearby.md` and `seams.md` beside this file.
 Each `Jump to` names a section of `docs/agent-cookbook/<file>`; fetch it by the ladder in this skill's `SKILL.md`.
 Rows pair `;`-separated groups in order.
 
 |You're about to write…|Use instead|Jump to|
 |---|---|---|
+|a `nextLink()` loop as a server's accept loop, clients timing out behind a silent one|`KtorServerLoom.links()`, each seam in its own coroutine|`fabrics.md#a-websocket-server-with-many-clients`|
 |a bare `webSocketSession`; a socket a cancelled dial left open|`ownedWebSocketSession`|`fabrics.md#a-cancelled-dial`|
 |a self-signed or trust-all TLS cert, a pin on the leaf, a leaf left to expire, a server sending its leaf alone, a restart to serve a renewed leaf|`HostCertificateAuthority` + `HostTlsIdentity.needsReissue`; serve with `hostTlsConnector`, or `renewableHostTlsConnector` (Netty, JVM; set `enableHttp2 = false` first); `caPinningTrustManager(CaPin, clock)` (JVM/Android)|`fabrics.md#a-host-minted-certificate`|
 |a signed token in a dial's query, one proof cached for every reconnect, the origin to sign read from the server|`DeviceProofDialer` as the loom's `weft` (`dialContext(url)`)|`fabrics.md#proving-the-devices-key-on-every-dial`|

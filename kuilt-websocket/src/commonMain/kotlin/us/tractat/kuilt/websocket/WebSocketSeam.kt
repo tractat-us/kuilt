@@ -2,9 +2,9 @@
 
 package us.tractat.kuilt.websocket
 
-import io.ktor.websocket.DefaultWebSocketSession
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
@@ -13,60 +13,63 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
-import us.tractat.kuilt.core.fabric.identified
+import us.tractat.kuilt.core.fabric.LinkSettings
+import us.tractat.kuilt.core.fabric.Paced
+import us.tractat.kuilt.core.fabric.Replaceable
+import us.tractat.kuilt.core.fabric.greeted
+import us.tractat.kuilt.core.fabric.openOn
 import kotlin.coroutines.CoroutineContext
 
 /**
- * A 2-peer [Seam] backed by a raw Ktor [DefaultWebSocketSession].
+ * Open [link] with the far end, and weave a 2-peer [Seam] over it. Both ends of a WebSocket session come through here.
  *
- * Works for both the client path ([io.ktor.client.plugins.websocket.DefaultClientWebSocketSession])
- * and the server path ([io.ktor.server.websocket.DefaultWebSocketServerSession]) — both
- * extend [DefaultWebSocketSession].
+ * The greeting, the pacing and the seam are the shared link layer's ([greeted]). This adds the id that the far end must
+ * have, and the live [Seam.capability].
  *
- * The seam itself is the shared [identified] 2-peer fabric; this factory only adapts the
- * Ktor session into a [WebSocketConnection], supplies the known identities, and layers the live
- * [Seam.capability] view on top. The receive loop, outbound serialization, sequence numbering and
- * single-shot teardown all live in `identified`.
+ * **Wire format:** each binary WebSocket message is one frame of `docs/tcp-wire.md`, without the length prefix, which a
+ * WebSocket does not need. The first is a `Hello`. Where both ends offer to pace the link, sections 2 and 8 of that page
+ * say what follows.
  *
- * **Wire format:** byte-transparent. Each binary WebSocket frame's payload is delivered
- * verbatim as the [us.tractat.kuilt.core.Swatch]'s logical bytes; no framing prefix, no in-band
- * handshake (see [WebSocketConnection]).
+ * It throws what [greeted] throws, and cuts the link on every way out without a seam.
  *
- * **PeerId discovery:** both [selfId] and [remoteId] are supplied at construction time by
- * the calling factory. Identity is exchanged out of band — the client passes its [PeerId]
- * in the URL query (`?peer=<id>`), and the server's [PeerId] is part of the
- * [WebSocketAdvertisement].
- *
- * @param dispatcher Scheduling scope for the seam's read/write loops. `identified` is
- *   thread-safe via atomics, so this is purely a scheduler — the Looms default it to
- *   `Dispatchers.Default.limitedParallelism(1)`.
+ * @param remoteId Who the far end has to be. A client was told by its [WebSocketAdvertisement]. The server has read it
+ *   in the client's Hello already.
+ * @param dispatcher Runs the seam's loops, and the greeting's time limit is on its clock.
  * @param roles The fabric's static [TransportRole] set, supplied by the calling loom. Unlike
  *   `:kuilt-nearby`, these do **not** narrow with the live signal: a WebSocket relay is a
  *   `ServerRelay`/`Data` fabric whether or not the radio is up, and "what is this fabric" is a
  *   different question from "can it be used right now" (#1712).
  * @param connectivity The live reachability observer whose readings become
  *   [TransportCapability.availability]. Defaults, at the loom, to [UnobservedConnectivity].
- * @param policy Governs the seam inbox's capacity and overflow behaviour, forwarded verbatim to
- *   [identified]. Until #2686 this parameter did not exist and `identified` was called without
- *   one, so every WebSocket seam's inbox was hard-wired to [DeliveryPolicy.Reliable] and a
- *   `policy` knob on a WebSocket loom would have been an argument accepted and then ignored —
- *   the failure the #1430 shape convention exists to prevent. The bound stops at the seam: the
- *   Ktor session's own frame channel one hop below is not governed by it.
+ * @param policy Governs the seam inbox's capacity and overflow behaviour. On a link that is not paced the bound stops at
+ *   the seam: the Ktor session's own frame channel one hop below is not governed by it.
  */
-internal fun WebSocketSeam(
+@OptIn(CoreInternalApi::class)
+internal suspend fun WebSocketSeam(
     selfId: PeerId,
     remoteId: PeerId,
-    session: DefaultWebSocketSession,
+    link: Connection,
     dispatcher: CoroutineContext,
     roles: Set<TransportRole>,
     connectivity: ConnectivityObserver,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    settings: LinkSettings = LinkSettings(),
 ): Seam {
-    val link = identified(WebSocketConnection(session), selfId, remoteId, dispatcher, policy)
+    val seam = link.openOn(dispatcher) { greeted(link, selfId, remoteId, dispatcher, roles, policy, settings) }
     // A link's own claims are fixed for its life, so one reading of them does.
-    val said = link.capability.value.copy(roles = roles, watchesPath = connectivity.watchesPath())
-    return ObservedCapabilitySeam(link, ReachabilityCapability(connectivity.reachability, said))
+    val said = seam.capability.value.copy(watchesPath = connectivity.watchesPath())
+    return ObservedCapabilitySeam(seam, ReachabilityCapability(connectivity.reachability, said))
+}
+
+/** What a session of two shares with its far end. A mesh says its own. */
+internal fun sessionOfTwoFeatures(): LinkFeatures = LinkFeatures.of { feature ->
+    when (feature) {
+        Paced -> FeatureSupport.Shared
+        Replaceable -> FeatureSupport.None("a session of two has one link")
+    }
 }
 
 /**
@@ -76,7 +79,7 @@ internal fun WebSocketSeam(
 internal fun webSocketCapability(
     roles: Set<TransportRole>,
     watchesPath: Claim,
-    features: LinkFeatures = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
+    features: LinkFeatures,
 ): TransportCapability =
     TransportCapability(
         roles = roles,
@@ -92,7 +95,7 @@ internal fun ConnectivityObserver.watchesPath(): Claim =
     if (this === UnobservedConnectivity) Claim.No("the loom was given no connectivity observer") else Claim.Yes
 
 /**
- * The [identified] 2-peer seam with one member replaced: a live [capability] driven by a platform
+ * The [greeted] 2-peer seam with one member replaced: a live [capability] driven by a platform
  * connectivity observer instead of the `Unknown` a bare link says (#1725).
  *
  * Delegation rather than a hand-written forwarder so that a member added to [Seam] later is carried

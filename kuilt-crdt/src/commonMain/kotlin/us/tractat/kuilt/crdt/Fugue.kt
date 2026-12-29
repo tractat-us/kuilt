@@ -13,10 +13,11 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  *   author but **not dense** (the clock jumps to `max(seen) + 1`).
  * - [seq] — a **dense, contiguous per-author delivery counter** (1, 2, 3, …). This
  *   is the key into the causal-stability version vectors used by [Fugue.compact]
- *   (same pattern as [RgaId.seq] for [Rga]). [seq] never participates in ordering.
+ *   (same pattern as [RgaId.seq] for [Rga]). [seq] orders nothing an honest author mints.
  *
  * Total order ([compareTo]): higher [lamport] wins; [replicaId] breaks ties
- * deterministically. [seq] is deliberately excluded — it tracks delivery, not order.
+ * deterministically. [seq] tracks delivery and comes last. It decides only between two ids that
+ * share both, which an honest author does not mint (#4743).
  *
  * The special sentinel [HEAD] is the virtual root of the Fugue tree;
  * it sorts before every real id. Its [seq] is `0` (never an author dot).
@@ -29,12 +30,14 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 public data class FugueId(
     public val lamport: Long,
     public val replicaId: ReplicaId,
-    /** Dense per-author delivery counter. Used by causal-stability GC; excluded from ordering. */
+    /** Dense per-author delivery counter. Used by causal-stability GC; the last thing [compareTo] looks at. */
     public val seq: Long,
 ) : Comparable<FugueId> {
     override fun compareTo(other: FugueId): Int {
         val byLamport = lamport.compareTo(other.lamport)
-        return if (byLamport != 0) byLamport else replicaId.value.compareTo(other.replicaId.value)
+        if (byLamport != 0) return byLamport
+        val byReplica = replicaId.value.compareTo(other.replicaId.value)
+        return if (byReplica != 0) byReplica else seq.compareTo(other.seq)
     }
 
     /** This id's causal [Dot] — `(replicaId, seq)`. The key into causal-stability VVs. */
@@ -86,6 +89,10 @@ public sealed interface FugueOp<out V> {
      *   the traversal at insert time, used to sort right siblings.
      *
      * [parent] is always lower than [id], which was made once [parent] had been seen (#4722).
+     *
+     * No honest author mints two inserts with one [id]. If a peer sends them, the element stands where the one
+     * with the highest [parent] puts it, then the right one, then the highest [rightOrigin]. If their values
+     * differ it is not visible, on any replica, and stays so (#4743). [V] needs value equality for this.
      *
      * @throws IllegalArgumentException if [parent] is not lower than [id], or the [FugueId.seq] of [id]
      *   is below 1.
@@ -245,7 +252,10 @@ private sealed interface FugueTraversalStep {
  * **Serialization.** Use [wireSerializer] rather than the compiler-generated
  * serializer to correctly thread the element-type serializer through the op-log.
  *
- * @param V the element type. Must be serializable for wire transport.
+ * @param V the element type. Must be serializable for wire transport, and `equals` must compare content, so
+ *   that a value equals its decoded copy. Two copies of one element with values that are not equal hide it
+ *   (#4743). A `ByteArray` compares by identity and does not work: wrap it in a class that
+ *   compares its bytes.
  *
  * @sample us.tractat.kuilt.crdt.sampleFugue
  */
@@ -276,19 +286,28 @@ public class Fugue<V> private constructor(
 
     // ── Lazy caches ───────────────────────────────────────────────────────────
 
+    /** Every id's insert. When two disagree it is the one that places the element (#4743). */
     private val insertsById: Map<FugueId, FugueOp.Insert<V>> by lazy {
-        cache?.insertsById ?: computeInsertsById()
+        cache?.insertsById ?: computedInserts.placed
     }
 
+    /** The ids that a [FugueOp.Remove] names, not yet compacted. */
+    private val removed: Set<FugueId> by lazy { cache?.removed ?: computeRemoved() }
+
+    /** The ids whose inserts carry different values, not yet compacted; see [InsertsById] (#4743). */
+    private val contested: Set<FugueId> by lazy { cache?.contested ?: computedInserts.contested }
+
+    private val computedInserts: InsertsById<FugueId, FugueOp.Insert<V>> by lazy { computeInserts() }
+
     /**
+     * The ids that are not visible: [removed] or [contested].
+     *
      * Private, unlike [Rga.tombstones], and deliberately so: that one is public for
      * `WindowPolicy.byCount` in `:kuilt-quilter`, and the windowing path is [Rga]-only — [Fugue]
      * has no `dropWindow` and no floor. See #2326 for the surface a [Fugue]-partitioning consumer
      * would need, of which this is one member.
      */
-    private val tombstones: Set<FugueId> by lazy {
-        cache?.tombstones ?: computeTombstones()
-    }
+    private val tombstones: Set<FugueId> by lazy { if (contested.isEmpty()) removed else removed + contested }
 
     /**
      * All ids that have been garbage-collected by any [FugueOp.Compact] in this op-log.
@@ -395,10 +414,11 @@ public class Fugue<V> private constructor(
             releaseSeqState(state)
             return this to op
         }
-        state.applyLocalInsert(op, leftOrigin, index)
+        state.applyLocalInsert(op, leftOrigin, index, removed = op.id in tombstones)
         val newCache = FugueCache(
             insertsById = insertsById + (op.id to op),
-            tombstones = tombstones,
+            removed = removed,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             maxSeqByReplica = maxSeqByReplica + (replica to id.seq),
@@ -459,7 +479,8 @@ public class Fugue<V> private constructor(
         val op = FugueOp.Remove<V>(id = id)
         val newCache = FugueCache(
             insertsById = insertsById,
-            tombstones = tombstones + id,
+            removed = removed + id,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             maxSeqByReplica = maxSeqByReplica,
@@ -509,7 +530,7 @@ public class Fugue<V> private constructor(
         val liveAnchors = insertsById.values.flatMapTo(mutableSetOf()) {
             listOfNotNull(it.parent, it.rightOrigin)
         }
-        val gcIds = tombstones
+        val gcIds = removed
             .filter { id -> id in insertsById && stableCut.contains(id.dot) && id !in liveAnchors }  // (1) + (2) + (4)
             .toSet()
         if (gcIds.isEmpty()) return null
@@ -588,20 +609,18 @@ public class Fugue<V> private constructor(
      */
     override fun piece(other: Fugue<V>): Fugue<V> {
         val mergedCompactedIds = compactedIds + other.compactedIds
-        val mergedCompactPositions = compactPositions + other.compactPositions
-        val rawInsertsById = insertsById + other.insertsById
-        val mergedInsertsById = if (mergedCompactedIds.isEmpty()) rawInsertsById
-            else rawInsertsById.filterKeys { it !in mergedCompactedIds }
-        val rawTombstones = tombstones + other.tombstones
-        val mergedTombstones = if (mergedCompactedIds.isEmpty()) rawTombstones
-            else rawTombstones.filterTo(mutableSetOf()) { it !in mergedCompactedIds }
+        val mergedCompactPositions = compactPositions.mergePositions(other.compactPositions)
+        val mergedInserts = insertsWith(other.insertsById, other.contested)
+        val mergedInsertsById = if (mergedCompactedIds.isEmpty()) mergedInserts.placed
+            else mergedInserts.placed.filterKeys { it !in mergedCompactedIds }
         val mergedMaxSeq = maxSeqByReplica.mergeMax(other.maxSeqByReplica)
         val mergedLamport = maxOf(lamport, other.lamport)
         val rawUnion = ops + other.ops
         val mergedOps = if (mergedCompactedIds.isEmpty()) rawUnion else purge(rawUnion, mergedCompactedIds)
         val newCache = FugueCache(
             insertsById = mergedInsertsById,
-            tombstones = mergedTombstones,
+            removed = (removed + other.removed).without(mergedCompactedIds),
+            contested = mergedInserts.contested.without(mergedCompactedIds),
             compactedIds = mergedCompactedIds,
             compactPositions = mergedCompactPositions,
             maxSeqByReplica = mergedMaxSeq,
@@ -715,14 +734,16 @@ public class Fugue<V> private constructor(
     }
 
     private fun applyInsert(op: FugueOp.Insert<V>, newLamport: Long): Fugue<V> {
-        if (op.id in insertsById || op.id in compactedIds) return this
+        if (op.id in compactedIds || op in ops) return this
+        val inserts = insertsWith(mapOf(op.id to op), emptySet())
         val newSeq = maxSeqByReplica[op.id.replicaId].let { cur ->
             if (cur == null || op.id.seq > cur) maxSeqByReplica + (op.id.replicaId to op.id.seq)
             else maxSeqByReplica
         }
         val newCache = FugueCache(
-            insertsById = insertsById + (op.id to op),
-            tombstones = tombstones,
+            insertsById = inserts.placed,
+            removed = removed,
+            contested = inserts.contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             maxSeqByReplica = newSeq,
@@ -731,10 +752,11 @@ public class Fugue<V> private constructor(
     }
 
     private fun applyRemove(op: FugueOp.Remove<V>): Fugue<V> {
-        if (op.id in tombstones || op.id in compactedIds) return this
+        if (op.id in removed || op.id in compactedIds) return this
         val newCache = FugueCache(
             insertsById = insertsById,
-            tombstones = tombstones + op.id,
+            removed = removed + op.id,
+            contested = contested,
             compactedIds = compactedIds,
             compactPositions = compactPositions,
             maxSeqByReplica = maxSeqByReplica,
@@ -754,9 +776,10 @@ public class Fugue<V> private constructor(
     ): Fugue<V> {
         val newCache = FugueCache(
             insertsById = insertsById - gcIds,
-            tombstones = tombstones - gcIds,
+            removed = removed - gcIds,
+            contested = contested - gcIds,
             compactedIds = compactedIds + gcIds,
-            compactPositions = compactPositions + compactOp.positions,
+            compactPositions = compactPositions.mergePositions(compactOp.positions),
             // Folded through the engine, not passed through (#2173) — see [Rga.withCompactCaches]
             // for the argument. [computeMaxSeqByReplica] folds a `Compact`'s dots through the same
             // [OpLogEngine], so a `Compact` above the local high-water parted the two paths here
@@ -766,10 +789,14 @@ public class Fugue<V> private constructor(
         return Fugue(newOps, lamport, newCache)
     }
 
-    private fun computeInsertsById(): Map<FugueId, FugueOp.Insert<V>> =
-        ops.filterIsInstance<FugueOp.Insert<V>>().associateBy { it.id }
+    private fun computeInserts(): InsertsById<FugueId, FugueOp.Insert<V>> =
+        insertsById(ops.filterIsInstance<FugueOp.Insert<V>>(), { it.id }, placementOrder) { a, b -> a.value == b.value }
 
-    private fun computeTombstones(): Set<FugueId> =
+    /** [insertsById] and [contested], with another log's. */
+    private fun insertsWith(other: Map<FugueId, FugueOp.Insert<V>>, otherContested: Set<FugueId>): InsertsById<FugueId, FugueOp.Insert<V>> =
+        InsertsById(insertsById, contested).plus(other, otherContested, placementOrder) { a, b -> a.value == b.value }
+
+    private fun computeRemoved(): Set<FugueId> =
         ops.filterIsInstance<FugueOp.Remove<V>>()
             .mapTo(mutableSetOf()) { it.id }
             .apply { removeAll(compactedIds) }
@@ -779,9 +806,7 @@ public class Fugue<V> private constructor(
             .flatMapTo(mutableSetOf()) { it.positions.keys }
 
     private fun computeCompactPositions(): Map<FugueId, FugueId> =
-        ops.filterIsInstance<FugueOp.Compact>()
-            .flatMap { it.positions.entries }
-            .associate { (k, v) -> k to v }
+        highestPositions(ops.filterIsInstance<FugueOp.Compact>().map { it.positions })
 
     /**
      * Compute the maxSeqByReplica map from the op-log (fallback when no cache is provided).
@@ -1140,12 +1165,12 @@ public class Fugue<V> private constructor(
     }
 
     public companion object {
-        /**
-         * The order [buildTree] adds inserts in: ascending by id, then by [FugueId.seq]. Two ids that
-         * differ only in `seq` compare equal, and without it they would keep their arrival order.
-         */
-        private val treeOrder: Comparator<FugueOp.Insert<*>> =
-            compareBy<FugueOp.Insert<*>> { it.id }.thenBy { it.id.seq }
+        /** The order [buildTree] adds inserts in: ascending by id. */
+        private val treeOrder: Comparator<FugueOp.Insert<*>> = compareBy { it.id }
+
+        /** Orders two inserts of one id by where they put the element; the higher one places it (#4743). */
+        private val placementOrder: Comparator<FugueOp.Insert<*>> =
+            compareBy<FugueOp.Insert<*>> { it.parent }.thenBy { it.side }.thenBy { it.rightOrigin }
 
         /** The empty sequence with no ops. */
         public fun <V> empty(): Fugue<V> = Fugue(
@@ -1241,7 +1266,8 @@ public class Fugue<V> private constructor(
  */
 internal data class FugueCache<V>(
     val insertsById: Map<FugueId, FugueOp.Insert<V>>,
-    val tombstones: Set<FugueId>,
+    val removed: Set<FugueId>,
+    val contested: Set<FugueId>,
     val compactedIds: Set<FugueId>,
     val compactPositions: Map<FugueId, FugueId>,
     val maxSeqByReplica: Map<ReplicaId, Long>,
@@ -1249,7 +1275,8 @@ internal data class FugueCache<V>(
     companion object {
         fun <V> empty(): FugueCache<V> = FugueCache(
             insertsById = emptyMap(),
-            tombstones = emptySet(),
+            removed = emptySet(),
+            contested = emptySet(),
             compactedIds = emptySet(),
             compactPositions = emptyMap(),
             maxSeqByReplica = emptyMap(),

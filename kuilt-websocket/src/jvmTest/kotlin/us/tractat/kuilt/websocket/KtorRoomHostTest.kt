@@ -2,12 +2,14 @@ package us.tractat.kuilt.websocket
 
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 import io.ktor.server.testing.testApplication
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.filter
@@ -19,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
@@ -27,13 +30,13 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.HelloUnexpectedPeerException
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.InMemoryDeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.PersonaStore
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.session.ActAs
-import us.tractat.kuilt.session.AdmissionFailure
 import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.Principal
 import us.tractat.kuilt.session.PrincipalAttested
@@ -52,6 +55,7 @@ import us.tractat.kuilt.test.withoutJobOrHandler
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
@@ -218,9 +222,8 @@ class KtorRoomHostTest {
         }
 
     /**
-     * The control for the test above: a client told the host's `serverPeerId` signs that id into its
-     * proof, and a host presenting its persona's derived id refuses it, so the advertisement must
-     * carry [KtorRoomHost.advertisedPeerId].
+     * The control for the test above: a client told the host's `serverPeerId` refuses a host that greets it by
+     * its persona's derived id, so the advertisement must carry [KtorRoomHost.advertisedPeerId].
      */
     @OptIn(us.tractat.kuilt.identity.IdentityInternalApi::class)
     @Test
@@ -244,19 +247,16 @@ class KtorRoomHostTest {
             val clientScope = RealThreadTestScope(currentCoroutineContext().withoutJobOrHandler())
             closingAll(clientScope) { coroutineScope {
                 val hostJob = launch { host.start { awaitCancellation() } }
-                val joined = withTimeout(10_000) {
-                    SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
-                        .join(advertisement)
+                val refused = assertFailsWith<HelloUnexpectedPeerException> {
+                    withTimeout(10_000) {
+                        SeamRoomFactory.systemClock(clientLoom, clientScope, InMemoryDeviceKeyStore(), actAs = { ActAs.Device }, deviceId = { "client-device" })
+                            .join(advertisement)
+                    }
                 }
-                val outcome = admissionOutcome(joined)
                 assertAll(
-                    { assertNotEquals(serverPeerId, host.advertisedPeerId(persona), "rig: the persona host does not present serverPeerId") },
-                    {
-                        val refused = assertIs<AdmissionFailure.Rejected>(outcome, "the client is refused, not admitted or left waiting")
-                        assertTrue("WrongHostPeer" in refused.message, "for the host's peer id, got ${refused.message}")
-                    },
+                    { assertEquals(serverPeerId, refused.expected, "the id it was told") },
+                    { assertEquals(host.advertisedPeerId(persona), refused.received, "the id the host presents") },
                 )
-                joined.leave()
                 clientScope.cancel()
                 hostJob.cancel()
             } }
@@ -322,16 +322,21 @@ class KtorRoomHostTest {
      * propagate out of [KtorRoomHost.start], not be swallowed or cause a silent
      * return.
      *
-     * Uses the internal loom-injection constructor to inject a [FailingLoom] stub
-     * whose [Loom.host] always throws [IllegalStateException]. The first iteration
-     * of the accept loop calls [us.tractat.kuilt.session.SeamRoomFactory.host],
-     * which in turn calls [Loom.host]. With the pre-fix `break` behaviour, [start]
+     * Uses the internal constructor to inject a `nextClient` that always throws. With the pre-fix `break` behaviour, [start]
      * would return normally (silently swallowing the error). With the fix (`throw e`),
      * it rethrows — this test is RED against a hypothetical revert to `break` and
      * GREEN with the current `throw e` production code.
      */
     @Test
     fun `accept loop non-cancellation error propagates out of start`() =
+        aFailureOfTheHostPropagatesOutOfStart { error -> OnlyClient(FailingLoom(error), accepting = { throw error }) }
+
+    /** A room that cannot be made, though its client is a good one. It fails in that client's own coroutine. */
+    @Test
+    fun `a room that cannot be made propagates out of start`() =
+        aFailureOfTheHostPropagatesOutOfStart { error -> OnlyClient(FailingLoom(error)) }
+
+    private fun aFailureOfTheHostPropagatesOutOfStart(clients: (Throwable) -> OnlyClient) =
         runBlocking {
             val error = IllegalStateException("loom accept failed")
             val host = KtorRoomHost(
@@ -341,6 +346,7 @@ class KtorRoomHostTest {
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
                 loom = FailingLoom(error),
+                nextClient = clients(error)::next,
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val result = runCatchingCancellable {
@@ -383,13 +389,15 @@ class KtorRoomHostTest {
     fun `cancelling the accept scope still leaves a room already handed to onRoom`() =
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             val seam = SuspendingCloseSeam(FakeSeam(selfId = serverPeerId))
+            val loom = PreparedSeamLoom(seam)
             val host = KtorRoomHost(
                 path = serverPath,
                 serverPeerId = serverPeerId,
                 pattern = serverPattern,
                 deviceKeyStore = InMemoryDeviceKeyStore(),
                 actAs = { ActAs.Device },
-                loom = SoleSeamLoom(seam),
+                loom = loom,
+                nextClient = OnlyClient(loom)::next,
                 admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
             )
             val accepted = CompletableDeferred<Unit>()
@@ -410,31 +418,110 @@ class KtorRoomHostTest {
                 "leave(Normal) must run to completion on the way out of a cancelled accept loop",
             )
         }
+
+    /** An app that has run out of memory, say, is not well enough to serve the next client. */
+    @Test
+    fun `an Error from onRoom ends the host and its room is left`() =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val seams = twoSeams()
+            val host = hostOf(seams)
+            val served = mutableListOf<Room>()
+            val hosting = async {
+                runCatchingCancellable {
+                    host.start { room ->
+                        served += room
+                        throw AppBroke()
+                    }
+                }.exceptionOrNull()
+            }
+            val ended = withTimeoutOrNull(5.seconds) { hosting.await() }
+            hosting.cancel()
+            assertAll(
+                { assertIs<AppBroke>(ended, "start goes on without a word") },
+                { assertEquals(listOf(CloseReason.Normal), seams.first().closes, "its room is left") },
+                { assertEquals(1, served.size, "rooms served") },
+            )
+        }
+
+    /** One room's failure is that room's. */
+    @Test
+    fun `an Exception from onRoom leaves its room and the host takes the next client`() =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            val seams = twoSeams()
+            val host = hostOf(seams)
+            val served = Channel<Room>(Channel.UNLIMITED)
+            val hosting = backgroundScope.launch {
+                host.start { room ->
+                    served.send(room)
+                    error("this room only")
+                }
+            }
+            repeat(2) { served.receive() }
+            testScheduler.runCurrent()
+            assertAll(
+                { assertEquals(seams.map { listOf(CloseReason.Normal) }, seams.map { it.closes }, "each room is left") },
+                { assertTrue(hosting.isActive, "the host still serves") },
+            )
+        }
+
+    private class AppBroke : Error("the app is broken")
+
+    private fun twoSeams() = List(2) { SuspendingCloseSeam(FakeSeam(selfId = serverPeerId)) }
+
+    /** A host that is given a client for each of [seams], and then no other. */
+    private fun hostOf(seams: List<Seam>): KtorRoomHost {
+        val clients = seams.map { PreparedSeamLoom(it) }
+        val coming = clients.iterator()
+        return KtorRoomHost(
+            path = serverPath,
+            serverPeerId = serverPeerId,
+            pattern = serverPattern,
+            deviceKeyStore = InMemoryDeviceKeyStore(),
+            actAs = { ActAs.Device },
+            loom = clients.first(),
+            nextClient = {
+                // Each client's own coroutine runs before the next client comes.
+                yield()
+                if (coming.hasNext()) coming.next() else awaitCancellation()
+            },
+            admission = HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), PersonaCache.inMemory(64)),
+        )
+    }
 }
 
 /** Test stub: always throws [error] from [Loom.weave], simulating an accept-loop failure. */
-private class FailingLoom(private val error: Throwable) : Loom {
+private class FailingLoom(private val error: Throwable) : ClientLoom {
     override fun capability(): TransportCapability = testCapability()
 
     override suspend fun weave(rendezvous: Rendezvous): Seam = throw error
+
+    override fun letGo() = Unit
+}
+
+/** A client whose [Seam] is prepared. */
+private class PreparedSeamLoom(private val seam: Seam) : ClientLoom {
+    override fun capability(): TransportCapability = testCapability()
+
+    override suspend fun weave(rendezvous: Rendezvous): Seam = seam
+
+    override fun letGo() = Unit
 }
 
 /**
- * A [Loom] that hands out one prepared [Seam] and then never accepts again.
+ * A server with one [client], and then no other.
  *
- * The suspend-forever second weave is what a real accept does between connections, and it is load
- * bearing here: [KtorRoomHost.start]'s accept loop is a `while (true)`, so a loom that kept returning
- * seams would spin it, freezing virtual time instead of running the test.
+ * The suspend-forever second [next] is what a real accept does between connections, and it is load
+ * bearing here: [KtorRoomHost.start]'s accept loop is a `while (true)`, so one that kept returning
+ * clients would spin it, and no client's own coroutine would ever run on the one thread of a test.
  */
-private class SoleSeamLoom(private val seam: Seam) : Loom {
+private class OnlyClient(private val client: ClientLoom, private val accepting: () -> Unit = {}) {
     private var handedOut = false
 
-    override fun capability(): TransportCapability = testCapability()
-
-    override suspend fun weave(rendezvous: Rendezvous): Seam {
+    suspend fun next(): ClientLoom {
+        accepting()
         if (handedOut) awaitCancellation()
         handedOut = true
-        return seam
+        return client
     }
 }
 

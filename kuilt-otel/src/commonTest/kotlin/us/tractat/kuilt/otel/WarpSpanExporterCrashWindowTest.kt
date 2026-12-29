@@ -58,17 +58,17 @@ class WarpSpanExporterCrashWindowTest {
 
         // Export a span while the clock's durable write crashes. Whatever ends up
         // durable, the recovered clock must not re-mint a dot a durable span already used.
-        val clock1 = WarpCausalClock(replicaA)
-        val exp1 = WarpSpanExporter(replicaA, store, causalClock = clock1)
+        val clock1 = clockWritingAs(replicaA)
+        val exp1 = spanExporterWritingAs(replicaA, store, causalClock = clock1)
         // The clock write fails, so export must report Failure (guards against the fake
         // store silently not failing — e.g. after a key rename).
         assertIs<ExportResult.Failure>(exp1.export(span(1)))
 
         // Reboot: the clock write succeeds again; recovery reads the committed state.
         store.crashed = false
-        val clock2 = WarpCausalClock(replicaA)
+        val clock2 = clockWritingAs(replicaA)
         clock2.recover(store)
-        val exp2 = WarpSpanExporter(replicaA, store, causalClock = clock2)
+        val exp2 = spanExporterWritingAs(replicaA, store, causalClock = clock2)
         exp2.recover()
 
         val maxDurableSpanSeq = exp2.snapshot().elements
@@ -88,8 +88,8 @@ class WarpSpanExporterCrashWindowTest {
         // First attempt: the clock's durable write fails, so export returns Failure. A
         // caller that retries the same span must not accumulate a second stamped copy.
         val store = CrashStore(failKey = clockKey)
-        val clock = WarpCausalClock(replicaA)
-        val exp = WarpSpanExporter(replicaA, store, causalClock = clock)
+        val clock = clockWritingAs(replicaA)
+        val exp = spanExporterWritingAs(replicaA, store, causalClock = clock)
 
         val first = exp.export(span(1))
         assertIs<ExportResult.Failure>(first)

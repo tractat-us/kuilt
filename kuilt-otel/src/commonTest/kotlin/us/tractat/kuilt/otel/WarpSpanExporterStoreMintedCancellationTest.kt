@@ -35,18 +35,18 @@ class WarpSpanExporterStoreMintedCancellationTest {
     )
 
     private suspend fun idsAfterRestart(store: DurableStore): Set<ByteString> =
-        WarpSpanExporter(replica, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
+        spanExporterWritingAs(replica, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
 
     // ---- Recovery ----
 
     @Test
     fun aCancellationTheStoreMintsOnTheRecoveryReadDoesNotEscapeRecover() = runTest {
         val backing = RecordingStore()
-        WarpSpanExporter(replica, backing).export(span(1))
+        spanExporterWritingAs(replica, backing).export(span(1))
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.MINT, isSpans)
 
-        val exporter = WarpSpanExporter(replica, store)
+        val exporter = spanExporterWritingAs(replica, store)
         val outcome = escapeOf { exporter.recover() }
 
         assertAll(
@@ -60,11 +60,11 @@ class WarpSpanExporterStoreMintedCancellationTest {
     @Test
     fun theCallersOwnCancellationInTheRecoveryReadStillPropagates() = runTest {
         val backing = RecordingStore()
-        WarpSpanExporter(replica, backing).export(span(1))
+        spanExporterWritingAs(replica, backing).export(span(1))
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.PARK, isSpans)
 
-        val returned = cancelInside(store) { WarpSpanExporter(replica, store).recover() }
+        val returned = cancelInside(store) { spanExporterWritingAs(replica, store).recover() }
 
         assertAll(
             { assertEquals(1, store.parked, "the rig never parked the recovery read") },
@@ -78,11 +78,11 @@ class WarpSpanExporterStoreMintedCancellationTest {
     @Test
     fun aCancellationTheStoreMintsOnTheClockReadDoesNotEscapeItsRecovery() = runTest {
         val backing = RecordingStore()
-        WarpCausalClock(replica).armed().also { it.mint() }.persist(backing)
+        clockWritingAs(replica).armed().also { it.mint() }.persist(backing)
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.MINT, isClock)
 
-        val clock = WarpCausalClock(replica)
+        val clock = clockWritingAs(replica)
         val outcome = escapeOf { clock.recover(store) }
 
         assertAll(
@@ -95,11 +95,11 @@ class WarpSpanExporterStoreMintedCancellationTest {
     @Test
     fun theCallersOwnCancellationInTheClockReadStillPropagates() = runTest {
         val backing = RecordingStore()
-        WarpCausalClock(replica).armed().also { it.mint() }.persist(backing)
+        clockWritingAs(replica).armed().also { it.mint() }.persist(backing)
         val store = CancellationScriptedStore(backing)
         store.arm(StoreCall.READ, StoreAct.PARK, isClock)
 
-        val returned = cancelInside(store) { WarpCausalClock(replica).recover(store) }
+        val returned = cancelInside(store) { clockWritingAs(replica).recover(store) }
 
         assertAll(
             { assertEquals(1, store.parked, "the rig never parked the clock read") },
@@ -118,7 +118,7 @@ class WarpSpanExporterStoreMintedCancellationTest {
     fun aCancellationTheStoreMintsOnTheExportWriteFailsTheExportAndPublishesNothing() = runTest {
         val backing = RecordingStore()
         val store = CancellationScriptedStore(backing)
-        val exporter = WarpSpanExporter(replica, store)
+        val exporter = spanExporterWritingAs(replica, store)
 
         store.arm(StoreCall.WRITE, StoreAct.MINT, isSpans)
         val minted = escapeOf { exporter.export(span(1)) }
@@ -143,7 +143,7 @@ class WarpSpanExporterStoreMintedCancellationTest {
     @Test
     fun aCancellationTheStoreMintsOnTheClockPersistFailsTheExportAndPublishesNothing() = runTest {
         val store = CancellationScriptedStore(RecordingStore())
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
 
         store.arm(StoreCall.WRITE, StoreAct.MINT, isClock)
         val minted = escapeOf { exporter.export(span(1)) }
@@ -159,7 +159,7 @@ class WarpSpanExporterStoreMintedCancellationTest {
     @Test
     fun theCallersOwnCancellationInTheExportWriteStillPropagates() = runTest {
         val store = CancellationScriptedStore(RecordingStore())
-        val exporter = WarpSpanExporter(replica, store)
+        val exporter = spanExporterWritingAs(replica, store)
         store.arm(StoreCall.WRITE, StoreAct.PARK, isSpans)
 
         val returned = cancelInside(store) { exporter.export(span(1)) }
@@ -175,9 +175,9 @@ class WarpSpanExporterStoreMintedCancellationTest {
 
     @Test
     fun aCancellationTheStoreMintsOnTheMergeWriteFailsTheMerge() = runTest {
-        val remote = WarpSpanExporter(ReplicaId("b"), RecordingStore()).also { it.export(span(1)) }.snapshot()
+        val remote = spanExporterWritingAs(ReplicaId("b"), RecordingStore()).also { it.export(span(1)) }.snapshot()
         val store = CancellationScriptedStore(RecordingStore())
-        val exporter = WarpSpanExporter(replica, store)
+        val exporter = spanExporterWritingAs(replica, store)
 
         store.arm(StoreCall.WRITE, StoreAct.MINT, isSpans)
         val minted = escapeOf { exporter.merge(remote) }
@@ -192,9 +192,9 @@ class WarpSpanExporterStoreMintedCancellationTest {
 
     @Test
     fun theCallersOwnCancellationInTheMergeWriteStillPropagates() = runTest {
-        val remote = WarpSpanExporter(ReplicaId("b"), RecordingStore()).also { it.export(span(1)) }.snapshot()
+        val remote = spanExporterWritingAs(ReplicaId("b"), RecordingStore()).also { it.export(span(1)) }.snapshot()
         val store = CancellationScriptedStore(RecordingStore())
-        val exporter = WarpSpanExporter(replica, store)
+        val exporter = spanExporterWritingAs(replica, store)
         store.arm(StoreCall.WRITE, StoreAct.PARK, isSpans)
 
         val returned = cancelInside(store) { exporter.merge(remote) }
@@ -211,7 +211,7 @@ class WarpSpanExporterStoreMintedCancellationTest {
     @Test
     fun aCancellationTheStoreMintsOnTheClearWriteFailsTheClear() = runTest {
         val store = CancellationScriptedStore(RecordingStore())
-        val exporter = WarpSpanExporter(replica, store).also { it.export(span(1)) }
+        val exporter = spanExporterWritingAs(replica, store).also { it.export(span(1)) }
 
         store.arm(StoreCall.WRITE, StoreAct.MINT, isSpans)
         val minted = escapeOf { exporter.clear() }
@@ -227,7 +227,7 @@ class WarpSpanExporterStoreMintedCancellationTest {
     @Test
     fun theCallersOwnCancellationInTheClearWriteStillPropagates() = runTest {
         val store = CancellationScriptedStore(RecordingStore())
-        val exporter = WarpSpanExporter(replica, store).also { it.export(span(1)) }
+        val exporter = spanExporterWritingAs(replica, store).also { it.export(span(1)) }
         store.arm(StoreCall.WRITE, StoreAct.PARK, isSpans)
 
         val returned = cancelInside(store) { exporter.clear() }

@@ -395,13 +395,18 @@ override suspend fun weave(rendezvous: Rendezvous): Seam {
             aSocket(selector).tcp().connect(address.host, address.port)
         }
     }
-    return open(tcpConnection(socket, ioDispatcher), rendezvous.selfId ?: selfId)
+    val link = tcpConnection(socket, ioDispatcher)
+    return link.openOn(ioDispatcher) {
+        greeted(link, rendezvous.selfId ?: selfId, seamDispatcher, TCP_ROLES, policy, linkSettings)
+    }
 }
 ```
 
-Guard against virtual time, dial-or-accept, build the `Connection`, and `open` it. `open` is
-a call to `greeted` on the IO dispatcher, since the greeting's time limit runs on its caller's clock. If the caller is cancelled
-just as the seam comes back, `open` closes the seam, which nobody else could. That is the complete transport-specific code.
+Guard against virtual time, dial-or-accept, build the `Connection`, and open it. `openOn` runs
+`greeted` on the IO dispatcher, since the greeting's time limit runs on its caller's clock. A caller that is cancelled before
+the greeting has begun, or just as the seam comes back, would leave a socket that nobody else could close. So `openOn` aborts the link
+in the first case and closes the seam in the second. It is kuilt's own helper, behind `@CoreInternalApi`. If your fabric moves to another
+dispatcher to call `greeted`, do the same two things there. That is the complete transport-specific code.
 
 ---
 

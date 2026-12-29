@@ -270,33 +270,27 @@ class WebSocketPeerLinkFactoryTest {
             clientLink.close()
         }
 
-    // ── Wire transparency ────────────────────────────────────────────────────
+    // ── Payloads ─────────────────────────────────────────────────────────────
 
     @Test
-    fun `wire is byte-transparent — bytes sent equal bytes received with no framing prefix`() =
+    fun `a payload arrives as it was sent, whatever its first byte is`() =
         testApplication {
             val serverFactory = KtorServerLoom(application, serverPath)
             val clientFactory = KtorClientLoom(createClient { install(WebSockets) })
 
             val (serverLink, clientLink) = connectPair(serverFactory, clientFactory)
 
-            // A CBOR map starts with 0xA0|n. Earlier framing prefixes (0x01, 0x02)
-            // would corrupt this. This test pins the wire as byte-transparent so
-            // existing CBOR-Envelope clients keep working unchanged.
-            val cborLikePayload = byteArrayOf(0xA1.toByte(), 0x63, 'f'.code.toByte(), 'o'.code.toByte(), 'o'.code.toByte(), 0x01)
+            // Every byte that starts one of the link's own frames is in here.
+            val payloads = (0..0xFF).map { byteArrayOf(it.toByte(), 'k'.code.toByte()) }
 
-            val frame =
+            val received =
                 coroutineScope {
-                    val received = async { serverLink.incoming.first() }
-                    clientLink.broadcast(cborLikePayload)
+                    val received = async { serverLink.incoming.take(payloads.size).toList() }
+                    payloads.forEach { clientLink.broadcast(it) }
                     withTimeout(2_000) { received.await() }
                 }
 
-            assertTrue(
-                frame.toByteArray().contentEquals(cborLikePayload),
-                "Expected payload ${cborLikePayload.toList()}, got ${frame.toByteArray().toList()}",
-            )
-            assertEquals(cborLikePayload.size, frame.payloadSize, "No bytes added or removed by transport")
+            assertEquals(payloads.map { it.toList() }, received.map { it.toByteArray().toList() })
 
             clientLink.close()
         }

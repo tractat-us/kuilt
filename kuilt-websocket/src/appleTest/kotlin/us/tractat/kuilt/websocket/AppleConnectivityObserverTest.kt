@@ -2,12 +2,8 @@
 
 package us.tractat.kuilt.websocket
 
-import io.ktor.websocket.DefaultWebSocketSession
-import io.ktor.websocket.Frame
-import io.ktor.websocket.WebSocketExtension
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -21,8 +17,9 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.fabric.handshaking
 import us.tractat.kuilt.test.assertAll
-import kotlin.coroutines.CoroutineContext
+import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -139,14 +136,20 @@ class AppleConnectivityObserverTest {
         }
     }
 
-    private fun TestScope.seam(observer: ConnectivityObserver): Seam = WebSocketSeam(
-        selfId = PeerId("apple"),
-        remoteId = PeerId("relay"),
-        session = IdleSession(backgroundScope.coroutineContext),
-        dispatcher = backgroundScope.coroutineContext,
-        roles = RELAY_ROLES,
-        connectivity = observer,
-    )
+    /** No relay and no network: the far end is in memory. The seam is the production one, with its own capability view. */
+    private suspend fun TestScope.seam(observer: ConnectivityObserver): Seam {
+        val (mine, relays) = connectionPair()
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        backgroundScope.launch { handshaking(relays, PeerId("relay"), dispatcher) }
+        return WebSocketSeam(
+            selfId = PeerId("apple"),
+            remoteId = PeerId("relay"),
+            link = mine,
+            dispatcher = dispatcher,
+            roles = RELAY_ROLES,
+            connectivity = observer,
+        )
+    }
 
     private class CallbackMonitor : ApplePathMonitor {
         private lateinit var callback: (nw_path_status_t) -> Unit
@@ -169,22 +172,5 @@ class AppleConnectivityObserverTest {
             deliveries++
             callback(status)
         }
-    }
-
-    // No relay or real network: the production WebSocketSeam still owns its normal capability view.
-    private class IdleSession(override val coroutineContext: CoroutineContext) : DefaultWebSocketSession {
-        override var pingIntervalMillis: Long = 0
-        override var timeoutMillis: Long = 0
-        override var masking: Boolean = false
-        override var maxFrameSize: Long = Long.MAX_VALUE
-        override val incoming = Channel<Frame>(Channel.UNLIMITED)
-        override val outgoing = Channel<Frame>(Channel.UNLIMITED)
-        override val extensions: List<WebSocketExtension<*>> = emptyList()
-        override val closeReason = CompletableDeferred<io.ktor.websocket.CloseReason?>()
-        @OptIn(io.ktor.utils.io.InternalAPI::class)
-        override fun start(negotiatedExtensions: List<WebSocketExtension<*>>) = Unit
-        override suspend fun flush() = Unit
-        @Deprecated("Use cancel() instead", level = DeprecationLevel.ERROR)
-        override fun terminate() = Unit
     }
 }

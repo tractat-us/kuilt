@@ -276,20 +276,35 @@ first learns what `NwSeam` does better, in parts 1 and 2.
 - **From `NwOutbox` come** the turns of senders that wait for room, and a frame over 4 MiB, which goes onto an empty queue alone.
 - **What had arrived on an older link comes first.** Newer links' frames from that peer wait until the app has it all, however the old
   link ended. [The rule](#what-had-arrived-on-an-older-link-comes-first) is below. With two old links draining, the newer one's frames wait
-  for the older one's tail too. nw does that and the mesh does not.
+  for the older one's tail too. The mesh does all of this since #4572, step 2, and nw had the last part before.
 - **`close` throws the queues away, and `flush` waits for them.** `Seam.close` must not wait. So an app that
   broadcasts and closes has to call `flush` in between, as on nw today.
 
-**When a replaced link is cut.** A mesh cuts it 2 s after the swap, whatever it is doing, and so cuts slow links in the middle of a frame.
-The new rule is nw's, told by `PACED`'s reports:
+**When a replaced link is cut.** A mesh used to cut it 2 s after the swap, whatever it was doing, and so cut slow links in the middle of a frame.
+Now it has nw's rule, told by `PACED`'s reports:
 
-1. While something of ours on it is unreported, or the far end is inside a frame, the link has its own 10 s stall clock.
+1. While a frame of ours on it is unreported, or the far end is inside a frame, the link has its own 10 s stall clock. It also stays while our
+   app has still to read what arrived there, since the far end may have no room for the rest.
 2. After that it has 2 s for the far end's goodbye. Whole frames do not extend this: they say that the far end has not heard of
    the swap, and the close is what tells it.
 3. After 30 s in all it is cut.
 
-**Both goodbyes do not end the wait.** Such a link stays until what we wrote on it is reported, within the same 10 s and 30 s. A mesh closes it at
-once today, and a transport whose close drops what is on its way then loses whole frames.
+**A link that is probably dead has 2 s and not 10.** Say a phone wakes. Its peer has let it go and dialled again, and the phone has just sent
+something on the old link, which is dead. Step 1 alone would keep that link for 10 s, and the phone would hear nothing on the new one until then. But each
+`Open` says how often its sender has let a peer go. If the far end said a higher count on another link than on the old one, it has let a peer go
+since. Then the old link has 2 s to show a report, or if it owes none, the next piece of its frame. One is enough: after it, the link has the full 10 s again,
+inside the 30 s. This goes for every older link that is still there.
+
+**What that can cost.** The count does not say who was let go. If it was somebody else, the old link may be healthy, and it is cut all the same when
+nothing is reported for 2 s. Its far app may be busy for that long, or a piece of 64 KiB may take that long on a slow link. Then the
+frames that were handed over and not reported are lost, one window at most. A frame that was still waiting is not sent either: `sendTo` tells its caller, and
+`broadcast` does not. A count for each peer would end this, but it would need a change on the wire.
+
+**Our own goodbye does not count in step 1.** A cut loses nothing with it, since the end of the link says the same. If it counted, a dead link
+would hold back its peer's new one for 10 s and not 2 s. That was found while building it.
+
+**Both goodbyes do not end the wait.** Such a link stays until what we wrote on it is reported, within the same 10 s and 30 s. A mesh used to
+close it at once, and a transport whose close drops what is on its way then lost whole frames.
 
 A cut can lose up to one window, 256 KiB, of frames that were handed over and never reported. They are not sent again, since
 some may have arrived.
@@ -354,7 +369,9 @@ stays without a back-off, as now.
 1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. Run on 2026-12-28, before any code. No frame comes
    twice and none is lost without an excuse, at two links and at three. The order holds too, but for an `Open` that is
    read late. The model found [one more late frame](#what-had-arrived-on-an-older-link-comes-first), and part 1 now has a rule for it.
-2. The peer's queue and the new cut in the mesh. `aMemberThatStopsReading` then also asks that the others keep hearing while one peer's window is full.
+2. The peer's queue and the new cut in the mesh. **Built so far:** the new cut, and the order of what had arrived on older links. The queue is still
+   each link's own. When it has moved, `aMemberThatStopsReading` then also asks that the others keep hearing while one
+   peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
 4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests.
 5. `:kuilt-nw` moves, and the old classes go in the same PR. Each test of `NwSeam` moves, or the PR says what covers it now.
@@ -373,13 +390,20 @@ that is read late. A frame whose last piece was on a link that broke can still g
 A phone sends "1" and its link breaks. "1" has arrived, but the app at the other end is busy and has not read it. That end lets the phone go.
 The phone dials again and sends "2". The app gets "2" and then "1".
 
-The meshes do this today. Nothing is draining, so the new link's frames wait for nothing, while "1" is still in the lost link's
-buffer. `NwSeam` does not, since one loop reads all its links in the order the bytes came. Part 3 gives each link a buffer of
+The meshes did this until step 2 of the build order. Nothing was draining, so the new link's frames waited for nothing, while "1" was still in the
+lost link's buffer. `NwSeam` does not, since one loop reads all its links in the order the bytes came. Part 3 gives each link a buffer of
 its own, and so would bring it to nw. [The model](../superpowers/formal/nw-link-loss/README.md#one-queue-for-each-peer-4572-2026-12-28) found it (`peerLeftLiveTwo`).
 
 **The rule.** An older link is finished only when the last frame that had arrived on it is in the app's inbox. Until then, newer links' frames from that peer
 wait in the hold. It does not matter how the link ended, or whether the peer left `peers` meanwhile. Only the receiver has to know, so
 no wire changes. The rule also ends a second order, which was known: what had arrived on a replaced link that was then cut.
+
+**A seam that ends with its last peer** (`peerMesh`) waits too. The peer goes from `peers` at once, and the seam ends once the app's inbox has the last
+frame. An app that takes none of the waiting frames for 10 s ends it as well, with an error, as in a link of two. Our own `close` waits for nothing.
+
+**If the last peer is lost, only its own frames are not waited for.** Those of the others are, and also what it had sent before it once left in good order and
+came back. With nothing else left, the seam ends at once, and what had arrived from the lost peer goes with it. The seam gives the same reason either way:
+it has never said whether its last peer left or was lost.
 
 **What the hold does.** It keeps 256 frames for each peer, and a frame counts as read once the hold has it. When the hold is full, the next frame waits in the
 link's own room and does not count. The far end then sees no progress, and cuts the link after 10 s. So how the hold empties and what
@@ -390,6 +414,10 @@ it does when full decide whether a healthy link lives.
   hears of progress, and keeps the link.
 - **But not when the app has stopped.** It takes the extra frame only if a frame has gone to the app since the last one, or none was waiting to. So an app
   that has stopped is found out 10 s after the last report, as on any link.
+
+**Which of two replaced links is older.** The two ends have to agree on it, so no clock is asked. On each link both ends said their drop count, and the
+sum of the two decides: the lower one is older. If the sums are equal, neither end had let a peer go in between, so the links were opened at about the same time. Then the one
+with the larger nonce is taken as older. That is the order in which a mesh chooses its live link (`LinkRank`), and the model does the same.
 
 **Whose progress counts: the seam's.** The app may be reading the other members while this one's old link stands still. That
 is no fault of the app, and has one cause. The older link is still open, and its last frame is still on its way, for 30 s at most. Frames that
@@ -416,7 +444,7 @@ app takes 20 frames a second.
 
 | The hold | Frames of 1 KiB | Frames of 100 bytes |
 |---|---|---|
-| empties at once under the seam's lock, and early at 256, as today | **both peers cut** | **both peers cut**, and out of order |
+| empties at once under the seam's lock, and early at 256, as before | **both peers cut** | **both peers cut**, and out of order |
 | empties one at a time, and waits when full | nobody cut | **the new link cut** |
 | the same, and takes one more frame every 3 s | nobody cut | nobody cut, 277 frames held at most |
 

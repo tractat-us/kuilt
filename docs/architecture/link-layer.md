@@ -6,9 +6,9 @@ each has its own copy of the code. Then the fix changes what the phones say to e
 has to update on the same day. This page ends both. A fabric brings a raw link and says what it can do. One
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
-> **Status: accepted 2026-12-27, and steps 1 to 4 and 7 are built.** A link declares
-> what it can do. Every mesh over TCP or WebSocket opens its links with the shared greeting, and runs both features. WebRTC
-> and TCP between two peers open their one link the same way, and run `PACED`. `:kuilt-nw`, Nearby, and WebSocket between two peers still have
+> **Status: accepted 2026-12-27, and steps 1 to 4, 7 and 8 are built.** A link declares
+> what it can do. Every mesh over TCP or WebSocket opens its links with the shared greeting, and runs both features. WebRTC,
+> and TCP and WebSocket between two peers, open their one link the same way, and run `PACED`. `:kuilt-nw` and Nearby still have
 > to move. *Future* is the design to build from, and *Settled*
 > holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
 > goes* places every piece of both.
@@ -41,15 +41,14 @@ These are the accepted design's. Each names the enforcer it gets, under *Future*
 - **Habit.** Versions 21 and 22 changed only what goes on below the room. They raised the room's minimum
   "all the same".
 
-**Four first words, and one link with none:**
+**Four first words:**
 
 | Said on | First word | Refuses |
 |---|---|---|
-| TCP, two peers; a mesh link | `Hello`: magic, version, 16 flags, id. Then the greeting below. | another version |
+| TCP or WebSocket, two peers; a mesh link | `Hello`: magic, version, 16 flags, id. Then the greeting below. | another version |
 | `:kuilt-nw` | `NwHello`: version, id, nonce, drop count | any version but its own |
 | WebRTC | the greeting below | a far end without a Hello, such as a kuilt from before it |
 | Nearby | the bare id, as text | nothing by version |
-| WebSocket, two peers | none | nothing |
 | a hub's rooms | `HubControl.Hello`: feature bits | nothing. The mux on top of a link sends it. |
 
 **Two seams still go round the kit.** #387 built `Connection`, `LinkSeam` and `MeshSeam`. TCP, WebSocket, mDNS and
@@ -210,9 +209,9 @@ later. Until a new link is open at both ends, nothing about the old one changes.
 - **A link that was opening while its peer was let go is refused.** This end said its older count on it, so the far end
   could rank it below the dead link and leave it. The next dial says the new count. A seam remembers this of the 1,024
   peers it let go last.
-- **The link that loses is closed once both goodbyes are through,** and cut after 2 s. A frame of ours may still wait for room there,
-  and a close on the far end's goodbye alone would lose it. The new link's frames wait for the old one's tail, and never for
-  its close, which could wait behind a full queue.
+- **The link that loses is closed once both goodbyes are through and the far end has read what we sent there.** A close on the far
+  end's goodbye alone could lose a frame of ours. [`nw-send.md`](nw-send.md) says when it is cut instead. The new link's frames wait
+  until the app has all that arrived on the old one, and never for its close, which could wait behind a full queue.
 - **One admitted peer can switch the count off for this end's id.** It says it has heard the highest number there is, and
   the count stays there for as long as the loom lives. The nonce then decides again, towards every peer.
 - **One mesh runs links with different agreed sets.** A transport may have `PACED` by itself. None can have
@@ -260,7 +259,7 @@ roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
 | Setting | When nobody else is there | Used by |
 |---|---|---|
 | `SaysNothing` | nothing changes | a hub's mesh, `RoomHubSeam` |
-| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh |
+| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh, which first [waits for frames that the app has still to read](nw-send.md#what-had-arrived-on-an-older-link-comes-first) |
 | `Waits` | `Weaving` until somebody comes, and again when the last one leaves | nobody yet. nw and Nearby's host take it as they move. |
 
 `TieredSeam` and `CompositeSeam` use its roster alone, since their state is that of what they wrap. `LinkSeam` needs none:
@@ -333,8 +332,8 @@ links. Only the mesh sees more than one, so it has to live there.
 
 ### 3. The greeting
 
-Built, and in use on every mesh link, on WebRTC and on TCP between two peers: see *One greeting* above. Three fabrics have still to
-move: `:kuilt-nw`, Nearby, and WebSocket between two peers.
+Built, and in use on every mesh link, on WebRTC, and on TCP and WebSocket between two peers: see *One greeting* above. Two fabrics
+have still to move: `:kuilt-nw` and Nearby.
 
 **What a seam needs.** A two-peer link needs nothing: it offers `PACED` and runs without. A mesh needs these two, and
 refuses by name a Hello without one that its own link does not have natively. It needs no later one. So **one mesh runs links with different agreed
@@ -348,7 +347,7 @@ since somebody in the middle of a plain socket can clear a flag.
 | TCP `Hello` | Nothing. It is the greeting now. |
 | `MeshHello` | Done, with `ProtocolVersion` 23. Mesh links between old and new builds are refused at the first frame. It is in v0.7.9, and no page describes it for others. |
 | `NwHello` and the `Echo` frame | The same, on `:kuilt-nw` |
-| nothing, on a WebSocket between two peers | Old kuilt clients and clients that are not kuilt, as ruled (#4565) |
+| nothing, on a WebSocket between two peers | Done, with `ProtocolVersion` 27. Old kuilt clients and servers, and programs that are not kuilt, are refused, as ruled (#4565). |
 | the bare id on Nearby, and until step 4 on WebRTC | Old builds there. An old end may list a peer with a garbled name until the new end closes. Read, not run. The new end refuses the old one by name and lists nobody. |
 | `HubControl.Hello` | **Not replaced.** Whoever is above the link says it. A plain `NamedMux` cannot read a `RoomId`, and the link cannot know which mux is on top. |
 
@@ -428,7 +427,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 5 | `:kuilt-nw` onto the mesh | nw |
 | 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
 | 7 | Built: TCP between two peers. | a flag |
-| 8 | WebSocket between two peers (#4565) | that link |
+| 8 | Built: WebSocket between two peers (#4565). | that link |
 | 9 | Built: the range at admission, and the test that runs a released build. | the room's Hello and `Challenge` |
 | 9b | `Quilter` and Raft across versions | `QuiltMessage` |
 | 10 | What is left of the old paths, `extending-fabrics.md`, `usage.md`, the `kuilt-primitives` skill. Then the release that sets the floor. | none |
@@ -467,7 +466,7 @@ refused link can cost the other end a drop in turn, and they go round.
 | #2752 Track 2 | This page. Its terms are taken over: a template first, faults in the suite, old paths deleted. |
 | [`SeamStateGate`](../superpowers/specs/2026-07-10-seam-terminal-lifecycle-design.md) | Kept. The shared close routine it rejected stays rejected. |
 | [`TransportCapability`](../superpowers/specs/2026-07-18-transport-capability-api-design.md) | Becomes the one declaration. That spec kept it apart from the suite's flags. This page replaces that. |
-| #4546, #4565, #4543 | `PACED`, step 8, and a case of `REPLACEABLE`, which is built |
+| #4546, #4565, #4543 | `PACED`, step 8 and a case of `REPLACEABLE`, all built |
 | #4526 | Done by `PACED` on every greeted link, so on WebRTC. Open for `identified` and Nearby. |
 | #2439, #2642, #2654 | Steps 1 and 3 |
 | #4277, a roster that cannot lack its own id; #3048, a type for "this seam is torn" | Not needed here, but both break `Seam`. They ship in the same release, as ruled. |

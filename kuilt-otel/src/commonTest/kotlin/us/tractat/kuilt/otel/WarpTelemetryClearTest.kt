@@ -144,7 +144,7 @@ class WarpTelemetryClearTest {
 
         // WarpTelemetry's clock is private, so read the persisted one — which is the state
         // that actually has to survive, and the state a restart would see.
-        val persisted = WarpCausalClock(replicaA).also { it.recover(store) }
+        val persisted = clockWritingAs(replicaA).also { it.recover(store) }
         assertAll(
             { assertEquals(emptySet(), persisted.frontier(), "the frontier is forgotten") },
             {

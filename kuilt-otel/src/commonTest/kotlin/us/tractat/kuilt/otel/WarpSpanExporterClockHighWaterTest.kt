@@ -51,7 +51,7 @@ class WarpSpanExporterClockHighWaterTest {
     /** Overwrite the clock's entry with bytes that do not decode, and prove a fresh read finds them so. */
     private suspend fun corruptTheClock(store: DurableStore): ClockRecovery {
         store.write(clockKey, byteArrayOf(0x7f, 0x00, 0x13))
-        return WarpCausalClock(replica).recover(store)
+        return clockWritingAs(replica).recover(store)
     }
 
     /** Every `seq` of this replica's that [exporter]'s set holds, stamps and predecessors both. */
@@ -68,8 +68,8 @@ class WarpSpanExporterClockHighWaterTest {
 
     /** A restarted process over [store]: its clock recovered first, as [WarpTelemetry.recover] does. */
     private suspend fun restart(store: DurableStore, maxSpans: Int = DEFAULT_MAX_SPANS): Restarted {
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, maxSpans = maxSpans, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, maxSpans = maxSpans, causalClock = clock)
         val clockRecovery = clock.recover(store)
         exporter.clockRecovered(clockRecovery)
         exporter.recover()
@@ -283,11 +283,11 @@ class WarpSpanExporterClockHighWaterTest {
     @Test
     fun aWriteThatMintsNothingStillCarriesTheClocksSeq() = runTest {
         val store = InMemoryDurableStore()
-        val ahead = WarpCausalClock(replica).armed()
+        val ahead = clockWritingAs(replica).armed()
         repeat(10) { ahead.mint() }
         val clockWritten = ahead.persist(store)
         val middle = restart(store)
-        val merged = middle.exporter.merge(WarpSpanExporter(peer, InMemoryDurableStore()).apply { export(peerSpan(1)) }.snapshot())
+        val merged = middle.exporter.merge(spanExporterWritingAs(peer, InMemoryDurableStore()).apply { export(peerSpan(1)) }.snapshot())
         val ownAfterMerge = ownSeqs(middle.exporter)
         val corrupt = corruptTheClock(store)
 
@@ -315,7 +315,7 @@ class WarpSpanExporterClockHighWaterTest {
         val bare = ORSet.empty<SpanRecord>().piece { it.add(replica, span(1)) }
         store.write(spansKey, Cbor { alwaysUseByteString = true }.encodeToByteArray(ORSet.serializer(SpanRecord.serializer()), bare))
 
-        val exporter = WarpSpanExporter(replica, store)
+        val exporter = spanExporterWritingAs(replica, store)
         exporter.recover()
 
         assertAll(

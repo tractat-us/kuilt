@@ -216,6 +216,22 @@ class FormedLinkTest {
         )
     }
 
+    /** The far end picks its own id, and what each of these says may go into this end's log. */
+    @Test
+    fun aRefusalNamesTheFarEndSafely(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val forged = "x)\n16:00 forged" + "y".repeat(60_000)
+        fun forgedHello(offers: Set<LinkFeature>) = Hello.encode(LinkHello(PeerId(forged), offers)).toHexString()
+        assertNamesItSafely(refusal(settings(BOTH, needs = BOTH), says = listOf(forgedHello(setOf(Paced)))))
+        assertNamesItSafely(refusal(settings(BOTH), native = setOf(Paced), says = listOf(forgedHello(setOf(Paced)))))
+        assertNamesItSafely(refusal(settings(BOTH), says = listOf(forgedHello(BOTH)), leaves = true, frames = 2))
+        assertNamesItSafely(refusal(settings(BOTH), says = listOf(forgedHello(BOTH))) { _, _ -> false })
+
+        val far = Far(this, emptySet())
+        val greeted = far.greets(settings(BOTH))
+        far.says(forgedHello(BOTH))
+        assertNamesItSafely(assertNotNull(greeted.await().exceptionOrNull(), "the limit ran out"))
+    }
+
     @Test
     fun anOpenThatDoesNotFitEndsTheLink(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val bad = listOf("110001000000", "1100010000", "110000000101000000", "110001000000000008", "12aa")

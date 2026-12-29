@@ -67,8 +67,8 @@ class FugueRightOriginUnderSameParentTest {
         val inOrder = ops.fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }
         val reversed = ops.reversed().fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }
 
-        assertEquals(listOf(0, 1), inOrder.toList())
-        assertEquals(listOf(0, 1), reversed.toList())
+        assertEquals(listOf(1, 0), inOrder.toList())
+        assertEquals(listOf(1, 0), reversed.toList())
     }
 
     /**

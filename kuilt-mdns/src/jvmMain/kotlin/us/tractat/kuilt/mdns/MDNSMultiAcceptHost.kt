@@ -3,12 +3,8 @@ package us.tractat.kuilt.mdns
 import io.ktor.server.application.Application
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
-import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -34,8 +30,8 @@ import javax.jmdns.JmDNS
  * advertisement would re-publish the service N times.
  *
  * This helper separates the two primitives it composes:
- *  - [KtorServerLoom] mounts the WebSocket route once at construction and buffers
- *    every incoming connection, so [nextSeam] can be called repeatedly — accept-N.
+ *  - [KtorServerLoom] mounts the WebSocket route once at construction, and every
+ *    joiner waits there for [seams], or for a [nextSeam], which can be called repeatedly — accept-N.
  *  - [MDNSServiceAdvertiser] is the advertise-once primitive: [advertise] registers
  *    the service a single time; [close] unregisters it.
  *
@@ -50,7 +46,9 @@ import javax.jmdns.JmDNS
  *     pattern = Pattern("My Session"),
  * )
  * host.advertise()                     // register the mDNS service exactly once
- * host.seams().collect { seam -> handle(seam) }   // one Seam per joiner
+ * scope.launch {
+ *     host.seams().collect { seam -> launch { handle(seam) } }   // one Seam per joiner
+ * }
  * // …later…
  * host.close()                         // unregister the service
  * ```
@@ -98,8 +96,7 @@ public class MDNSMultiAcceptHost(
     fabrics: String? = null,
     txtExtensions: Map<String, String> = emptyMap(),
 ) {
-    // Build the server FIRST — this mounts the WS route and starts buffering
-    // incoming connections in the loom's UNLIMITED channel before we advertise.
+    // Build the server FIRST — this mounts the WS route before we advertise it.
     private val server =
         KtorServerLoom(
             application = application,
@@ -140,62 +137,30 @@ public class MDNSMultiAcceptHost(
      * Call repeatedly — one [Seam] per joiner. The mDNS service is **not**
      * re-registered on each accept.
      *
-     * **Self-discovery guard (#1489):** JmDNS / NWBrowser return a device's own
+     * **Self-discovery (#1489):** JmDNS / NWBrowser return a device's own
      * advertisement to its own browser, so a symmetric advertise+browse peer can
-     * dial its own host (the #1466 recipe, one transport up). Such a self-connection
-     * resolves the accepted seam's only remote to [selfPeerId], collapsing its
-     * `peers` to `{selfPeerId}`. This method silently drops (closes) any such
-     * self-connection and keeps waiting for a genuine joiner — self is never surfaced.
+     * dial its own host (the #1466 recipe, one transport up). The link's greeting refuses
+     * a peer that has this end's own id, and this method goes on waiting for a genuine joiner.
+     *
+     * A joiner is let in by the call that returns its [Seam], and waits up to 10 s for that. One call greets
+     * one joiner at a time, so a loop of calls has each wait for those before it. For many joiners use [seams].
      */
-    public suspend fun nextSeam(): Seam = acceptNonSelfSeam { server.nextLink() }
+    public suspend fun nextSeam(): Seam = server.nextLink()
 
     /**
-     * A cold stream of accepted seams — repeatedly calls [nextSeam], emitting one
-     * [Seam] per joiner. Convenience over an explicit accept-loop.
+     * Every joiner that connects while this is collected, one [Seam] each, as [KtorServerLoom.links] gives them.
+     * The joiners are greeted side by side, so one that is slow, or silent, holds up nobody else.
+     *
+     * **Handle each seam in a coroutine of its own**: `seams().collect { seam -> launch { handle(seam) } }`. While the
+     * collector is busy with one, no other joiner is taken, and one that waits for 10 s is turned away.
+     *
+     * **Collect this once.** A second collector is not refused: each joiner goes to one of the two.
      */
-    public fun seams(): Flow<Seam> = flow { while (true) emit(nextSeam()) }
+    public fun seams(): Flow<Seam> = server.links()
 
     /**
      * Unregisters the mDNS service. Does **not** close [jmdns] or stop the server —
      * the caller owns both.
      */
     public fun close(): Unit = advertiser.unregister()
-}
-
-/**
- * The self-dial-drop accept loop behind [MDNSMultiAcceptHost.nextSeam]: pull links from [nextLink]
- * until one carries a remote distinct from `selfId`, closing (and skipping) every self-dial on the way.
- *
- * Split out from [MDNSMultiAcceptHost] so the drop path is drivable without a socket — the loop's
- * only interesting behaviour is what it does when a dropped seam refuses to close, and a real
- * `KtorServerLoom` seam cannot be made to refuse.
- *
- * **The dropped seam's failure to close must not cancel the accept that follows** (#1834/#2286). Not
- * `runCatchingCancellable`: that helper discriminates on TYPE, and type cannot tell "my job was
- * cancelled" from "the seam minted one" — most often a `close` wrapped in `withTimeout`, which throws
- * `TimeoutCancellationException` *to its caller* without cancelling that caller. Re-throwing it here
- * escapes `nextSeam()` **and** the `seams()` flow, and because the escaping throwable is a
- * `CancellationException` the host is *cancelled rather than failed* — no handler, no stack trace, and
- * it silently stops accepting joiners for the rest of its life. There is no shield here, so our own
- * cancellation is real and must still propagate: [ensureActive] is exactly that discriminator. See
- * `MeshSeam.closeBestEffort` for the full rationale — the trigger is not "a loop", it is whether
- * anything we still owe follows the close.
- */
-internal suspend fun acceptNonSelfSeam(nextLink: suspend () -> Seam): Seam {
-    while (true) {
-        val seam = nextLink()
-        if ((seam.peers.value - seam.selfId).isEmpty()) {
-            // Remote resolved to self (or presented no distinct identity): a self-dial. Drop it.
-            try {
-                seam.close(CloseReason.Normal)
-            } catch (_: Throwable) {
-                // Genuinely our own cancellation → re-throw. Anything else — including a
-                // CancellationException the seam minted itself — is this seam's failure alone;
-                // the next accept still happens.
-                currentCoroutineContext().ensureActive()
-            }
-            continue
-        }
-        return seam
-    }
 }

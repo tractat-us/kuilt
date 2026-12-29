@@ -50,6 +50,9 @@ Everything below is the mechanism; you don't need it to use the feature.
 Every span event gets a **dot** — a clock-free `(replica, seq)` pair from kuilt's CRDT
 core. A `replica` namespaces the dot to one device; `seq` is that device's own
 monotonic counter, so no two events anywhere can collide and no coordination is needed.
+The `replica` in a dot starts with the id you gave the device, followed by a `~` and 16
+digits. A device that loses its stored clock gets new digits, because it no longer knows how
+far it had counted.
 
 A [`WarpCausalClock`](https://tractat-us.github.io/kuilt/api/) mints these. You call
 `tick()` once per span, in creation order. Each `tick()`:
@@ -71,19 +74,23 @@ stays pure; the caller `persist()`s after a batch is durably exported, and `reco
 at startup. A clock mints and persists **only after that read has landed**: until then
 `tick()` answers `ClockTick.Unrecovered` and `persist()` answers `ClockPersist.Unrecovered`
 rather than guess at `seq`. `recover()` says what it found: `Recovered`, `Undecodable` (the
-clock starts fresh) or `Refused`. While the read is refused, the span exporter saves spans
+clock starts fresh, under a new id) or `Refused`. While the read is refused, the span exporter saves spans
 unstamped and retries the read on each export and clear, and the first read that lands arms
 the clock. Those retries back off on the same doubling window as the exporter's span read
 (#3436): after `k` refused reads in a row the next `2^k − 1` turns skip the clock's read, with
 `k` capped at 6. `recover()` always reads. A clock whose read has landed keeps going through a later refusal, since this
 device wrote every `seq` its store can hold.
 
-Starting fresh is not starting unused: the stored spans still carry this device's old dots.
-So when the span exporter's read of its stored spans lands, at startup or on the first export
+An entry that loads can still be behind the spans, in a store that was put back from a backup,
+say. So when the span exporter's read of its stored spans lands, at startup or on the first export
 after the store heals, it raises the clock above the highest dot of this device's it found,
 before that export stamps anything. It counts a span's own dot and the earlier dots the span
 names. A merge raises the clock the same way, from the spans a peer sends, and so does a span
 the caller stamped with one of this device's dots.
+
+This device's dots are those under the id the clock counts under. Until the clock has read its
+entry it does not know that id, so a merge then counts every id that starts with the device's
+name and ends in a `~` and 16 digits. That can raise the clock too far, which only leaves a gap.
 
 The stored spans cannot name a dot whose span has left: evicted from the buffer, or cleared. So
 every span write also saves this device's high-water mark: every dot of this device's the spans
@@ -91,10 +98,10 @@ have held and, once the clock has read its own entry, the clock's number when th
 The floor is the larger of that mark and the highest dot the stored spans carry. The mark is read
 from the running clock as the write is made, so it covers every dot minted before that write.
 
-Two gaps remain. If both saved entries are corrupt, the floor starts at zero. And a corrupt span
-entry starts fresh and loses its mark. A sound clock entry still covers every dot an export or
-clear wrote, since those write the clock first, but not a dot a merge wrote before any clock
-write: a merge never writes the clock.
+If both saved entries are corrupt, the floor starts at zero, and the clock's new id keeps its dots
+apart from the old ones. One gap remains: a corrupt span entry loses its mark. A sound clock entry
+still covers every dot an export or clear wrote, since those write the clock first, but not a dot a
+merge wrote before any clock write: a merge never writes the clock.
 
 A span cannot reach a peer before its dot is saved. An export shows its span in `snapshot()` only
 after both its writes have landed (#3517). Before that, a crash between the mint and the clock

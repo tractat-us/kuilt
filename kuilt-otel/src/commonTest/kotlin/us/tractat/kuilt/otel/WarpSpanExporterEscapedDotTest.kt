@@ -79,8 +79,8 @@ class WarpSpanExporterEscapedDotTest {
 
     /** A process over [store]: its clock recovered, as [WarpTelemetry.recover] does, and its spans read when [readSpans]. */
     private suspend fun start(store: DurableStore, clocked: Boolean = true, readSpans: Boolean = true): WarpSpanExporter {
-        val clock = if (clocked) WarpCausalClock(replica) else null
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = if (clocked) clockWritingAs(replica) else null
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
         clock?.let { exporter.clockRecovered(it.recover(store)) }
         if (readSpans) exporter.recover()
         return exporter

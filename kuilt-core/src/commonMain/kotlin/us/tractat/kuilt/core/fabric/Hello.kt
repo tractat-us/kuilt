@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core.fabric
 
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 
 /**
@@ -42,6 +43,13 @@ import us.tractat.kuilt.core.PeerId
  * It opens a link between two peers and a link of a mesh alike. What a mesh needs besides comes in the frame after it.
  */
 public object Hello {
+
+    /**
+     * The most bytes a preamble body can have: the header, and the longest id. A fabric that can bound what it reads
+     * before it holds it bounds the first frame by this.
+     */
+    @CoreInternalApi
+    public const val MAX_BYTES: Int = HELLO_HEADER_BYTES + HELLO_MAX_ID_BYTES
 
     /**
      * Encode [selfId] as a v1 preamble body.
@@ -228,6 +236,18 @@ public class HelloSelfConnectionException(
     /** The id both ends claimed. */
     public val selfId: PeerId,
 ) : IllegalArgumentException("handshaking refused a self-connection: remote resolved to selfId=${selfId.value}")
+
+/**
+ * The remote's hello names another peer than the one this end was told it would reach: a stale address, or an answer
+ * from the wrong server. Not a format error: the bytes were a valid hello.
+ */
+@OptIn(CoreInternalApi::class)
+public class HelloUnexpectedPeerException(
+    /** Who this end was told it would reach. */
+    public val expected: PeerId,
+    /** Who answered. */
+    public val received: PeerId,
+) : IllegalArgumentException("the far end is ${received.forLog()}, and this link was to reach ${expected.forLog()}")
 
 /**
  * [Hello.encode] cannot represent this peer's own id as UTF-8 — it holds a lone surrogate. Not a

@@ -53,7 +53,7 @@ class WarpLogRecordExporterTailCacheTest {
         maxRecords: Int = DEFAULT_MAX_LOG_RECORDS,
         bufferPolicy: BufferPolicy = BufferPolicy.DROP_OLDEST,
         segmentOps: Int = DEFAULT_LOG_SEGMENT_OPS,
-    ) = WarpLogRecordExporter(
+    ) = logExporterWritingAs(
         replica = replica,
         store = store,
         maxRecords = maxRecords,
