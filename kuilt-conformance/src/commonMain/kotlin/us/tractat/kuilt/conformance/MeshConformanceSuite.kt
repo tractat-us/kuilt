@@ -386,6 +386,9 @@ public abstract class MeshConformanceSuite {
      * One member stops reading while another broadcasts. The rest must go on hearing, and the sender must
      * let the member go. See [StalledMember] for the rule, and for what a fabric that falls short declares.
      *
+     * The rest also go on hearing while the member is still listed: they have [HEARD_MEANWHILE] frames by the time it is let go. That is far
+     * more than one link takes on its own, so a fabric needs a queue for each peer (#4572).
+     *
      * It sends [STALL_FRAMES] frames, far more than the buffers on the way hold, and stops looking once
      * nothing has arrived for [StallRig.patience]. So a fabric may hold the others up, for less than that.
      */
@@ -405,6 +408,7 @@ public abstract class MeshConformanceSuite {
                     assertAll(
                         { assertEquals(STALL_FRAMES, seen.heard, "one member stopped reading, and another stopped hearing: $seen") },
                         { assertTrue(seen.letGo, "the member that stopped reading was never let go: $seen") },
+                        { assertTrue((seen.heardMeanwhile ?: 0) >= HEARD_MEANWHILE, "the others waited for the member until it was let go: $seen") },
                     )
                 }
                 is StalledMember.FallsShort -> {
@@ -517,19 +521,24 @@ public abstract class MeshConformanceSuite {
     }
 
     /** What the sender and the reader saw while the second seam did or did not read. */
-    private class StallOutcome(val heard: Int, val sent: Boolean, val letGo: Boolean, val sendsHeld: Int) {
+    private class StallOutcome(val heard: Int, val sent: Boolean, val heardMeanwhile: Int?, val sendsHeld: Int) {
+        val letGo: Boolean get() = heardMeanwhile != null
         val stalled: Boolean get() = letGo || !sent || sendsHeld > 0
 
         override fun toString(): String =
-            "the reader heard $heard of $STALL_FRAMES, broadcasts finished=$sent, member let go=$letGo, sends held=$sendsHeld"
+            "the reader heard $heard of $STALL_FRAMES, broadcasts finished=$sent, member let go=${heardMeanwhile?.let { "when $it were heard" } ?: false}, " +
+                "sends held=$sendsHeld"
     }
 
     private suspend fun broadcastPast(seams: List<Seam>, rig: StallRig, stall: Boolean): StallOutcome = coroutineScope {
         val (sender, member, reader) = seams
         assertTrue(member.selfId in sender.peers.value, "precondition: the sender lists the member before it stops")
         // `peers` is watched, not read at the end: a member let go may dial back in.
-        val letGo = async { sender.peers.first { member.selfId !in it } }
         var heard = 0
+        val letGo = async {
+            sender.peers.first { member.selfId !in it }
+            heard
+        }
         val reading = launch { reader.incoming.collect { heard++ } }
         val memberReading = if (stall) null else launch { member.incoming.collect { } }
         if (stall) rig.stop(sender, member)
@@ -551,7 +560,7 @@ public abstract class MeshConformanceSuite {
                 withContext(rig.context) { delay(step) }
                 quiet = if (heard > before) Duration.ZERO else quiet + step
             }
-            StallOutcome(heard, broadcasts.isCompleted, letGo.isCompleted, rig.sendsHeld())
+            StallOutcome(heard, broadcasts.isCompleted, if (letGo.isCompleted) letGo.await() else null, rig.sendsHeld())
         } finally {
             // Cancelled first: a broadcast that `release` fails would replace what was seen.
             listOfNotNull(letGo, reading, memberReading, broadcasts).forEach { it.cancel() }
@@ -721,6 +730,12 @@ public abstract class MeshConformanceSuite {
         /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
         const val STALL_FRAMES: Int = 1_536
         const val STALL_FRAME_BYTES: Int = 16 * 1024
+
+        /**
+         * More than a paced link's window and a stopped member's own inbox take together, 16 frames and 256. A queue of 4 MiB holds 255
+         * more.
+         */
+        const val HEARD_MEANWHILE: Int = 400
 
         /** 1 MiB, an eighth of what a gossip member queues for each neighbour. */
         const val STALL_BURST: Int = 64

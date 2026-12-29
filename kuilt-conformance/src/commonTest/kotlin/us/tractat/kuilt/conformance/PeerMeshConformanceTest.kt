@@ -9,6 +9,7 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
+import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.connectionPair
 import us.tractat.kuilt.test.testCapability
 import kotlin.coroutines.ContinuationInterceptor
@@ -38,15 +39,17 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
 
     // The two ends of the in-memory link under the current pair, captured so injectMidSessionDeath
     // can drop the transport. Tests run one pair at a time, sequentially.
-    private var hostConn: Connection? = null
-    private var joinerConn: Connection? = null
+    private var hostConn: HoldableConnection? = null
+    private var joinerConn: HoldableConnection? = null
 
     override fun newLoomPair(): Pair<Loom, Loom> {
-        val (h, j) = connectionPair()
+        val (h, j) = connectionPair().let { (h, j) -> HoldableConnection(h) to HoldableConnection(j) }
         hostConn = h
         joinerConn = j
         return PeerMeshLoom(PeerId("host"), h) to PeerMeshLoom(PeerId("joiner"), j)
     }
+
+    override fun flushFixture(): FlushFixture = FlushFixture.Holdable(checkNotNull(hostConn), checkNotNull(joinerConn))
 
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =

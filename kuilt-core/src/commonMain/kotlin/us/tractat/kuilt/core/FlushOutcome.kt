@@ -127,9 +127,13 @@ internal suspend fun Seam.flushBelow(timeout: Duration, drain: suspend () -> Flu
  * through any of them. Each is waited for whatever the others say: a caller about to close must not lose what a
  * healthy seam still holds because another one failed.
  */
-internal suspend fun List<Seam>.flushAll(): FlushOutcome = coroutineScope {
-    map { seam -> async { flushWithin(Duration.INFINITE) { seam.flush(Duration.INFINITE) } } }.awaitAll()
-}.maxByOrNull { it.doubt } ?: FlushOutcome.Failed(IllegalStateException("no link is up"))
+internal suspend fun List<Seam>.flushAll(): FlushOutcome =
+    leastCertain(map { seam -> { seam.flush(Duration.INFINITE) } }) ?: FlushOutcome.Failed(IllegalStateException("no link is up"))
+
+/** Run all of [flushes] at once, wait for every one, and give the least certain answer. `null` if there are none. */
+internal suspend fun leastCertain(flushes: List<suspend () -> FlushOutcome>): FlushOutcome? = coroutineScope {
+    flushes.map { flush -> async { flushWithin(Duration.INFINITE, flush) } }.awaitAll()
+}.maxByOrNull { it.doubt }
 
 /** How little an answer proves, least first. */
 private val FlushOutcome.doubt: Int

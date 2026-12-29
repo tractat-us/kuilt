@@ -377,7 +377,7 @@ class MeshLinkGreetingTest {
         val hub = hub()
         val first = join(hub, a, LOSES, reports = false)
         val big = ByteArray(LinkWindow.DEFAULT.bytes) { 7 }
-        val sending = async { hub.broadcast(big) }
+        val sending = async { hub.sendTo(a, big) }
         runCurrent()
         val waiting = sending.isActive
         join(hub, a, WINS)
@@ -552,7 +552,7 @@ class MeshLinkGreetingTest {
         val slow = dialling.await()
         val heard = mutableListOf<Int>()
         backgroundScope.launch { slow.incoming.collect { delay(DEFAULT_MESH_STALL_BOUND / 2); heard += it.toByteArray().first().toInt() } }
-        val sending = launch { repeat(20) { hub.broadcast(ByteArray(MAX_PIECE_BYTES / 2) { _ -> it.toByte() }) } }
+        val sending = launch { repeat(20) { hub.sendTo(a, ByteArray(MAX_PIECE_BYTES / 2) { _ -> it.toByte() }) } }
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
         val waited = sending.isActive
         sending.join()
