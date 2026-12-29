@@ -287,7 +287,7 @@ class FugueCompactionKeepsPlacesTest : CompactionKeepsPlacesTest<Fugue<Int>, Fug
     override fun apply(s: Fugue<Int>, op: FugueOp<Int>): Fugue<Int> = s.apply(op)
     override fun read(s: Fugue<Int>): List<Int> = s.toList()
     override fun split(op: FugueOp<Int>, random: Random): List<FugueOp<Int>> {
-        val places = (op as FugueOp.Compact).positions.entries.map { it.toPair() }.shuffled(random)
+        val places = (op as FugueOp.Compact).positions.entries.map { it.toPair() }.sortedBy { it.first }.shuffled(random)
         return places.chunked(maxOf(1, (places.size + 1) / 2)).map { FugueOp.Compact(it.toMap()) }
     }
     override fun idsOf(op: FugueOp<Int>): Set<Any> = if (op is FugueOp.Compact) op.positions.keys else setOf(op.id)
@@ -361,7 +361,7 @@ class RgaCompactionKeepsPlacesTest : CompactionKeepsPlacesTest<Rga<Int>, RgaOp<I
     override fun apply(s: Rga<Int>, op: RgaOp<Int>): Rga<Int> = s.apply(op)
     override fun read(s: Rga<Int>): List<Int> = s.toList()
     override fun split(op: RgaOp<Int>, random: Random): List<RgaOp<Int>> {
-        val places = (op as RgaOp.Compact).positions.entries.map { it.toPair() }.shuffled(random)
+        val places = (op as RgaOp.Compact).positions.entries.map { it.toPair() }.sortedBy { it.first }.shuffled(random)
         return places.chunked(maxOf(1, (places.size + 1) / 2)).map { RgaOp.Compact(it.toMap()) }
     }
     override fun idsOf(op: RgaOp<Int>): Set<Any> = when (op) {
