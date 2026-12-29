@@ -4,9 +4,7 @@ package us.tractat.kuilt.nw
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.test.assertAll
@@ -71,7 +69,7 @@ class NwInterfaceRolesTest {
     )
 
     @Test
-    fun peerToPeerPathAddsWifiDirectRole() = runTest(StandardTestDispatcher()) {
+    fun peerToPeerPathAddsWifiDirectRole() = nwTest {
         val (api, seam) = newSeam()
         api.emitPathState(satisfied(NwInterfaceType.WifiDirect))
         testScheduler.runCurrent()
@@ -83,7 +81,7 @@ class NwInterfaceRolesTest {
     }
 
     @Test
-    fun infrastructurePathAddsWifiLanRole() = runTest(StandardTestDispatcher()) {
+    fun infrastructurePathAddsWifiLanRole() = nwTest {
         val (api, seam) = newSeam()
         api.emitPathState(satisfied(NwInterfaceType.WifiLan))
         testScheduler.runCurrent()
@@ -95,7 +93,7 @@ class NwInterfaceRolesTest {
     }
 
     @Test
-    fun rolesReactAsInterfaceChangesAndRevertOffWifi() = runTest(StandardTestDispatcher()) {
+    fun rolesReactAsInterfaceChangesAndRevertOffWifi() = nwTest {
         val (api, seam) = newSeam()
 
         api.emitPathState(satisfied(NwInterfaceType.WifiLan))

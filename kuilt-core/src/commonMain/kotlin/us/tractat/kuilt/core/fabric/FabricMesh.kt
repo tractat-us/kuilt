@@ -52,6 +52,8 @@ public class FabricStanding(
  * @param policy what happens to frames that the app is too slow for.
  * @param admission asked for each link, as for a [peerMesh].
  * @param limits how long the mesh waits and how much it holds. See [MeshLimits].
+ * @param largestFrame the largest frame that a link of this fabric carries, if you know it. [Seam.maxPayloadBytes] goes by it while nobody is there,
+ *   and by the links once there are some. Without it, the mesh cannot tell until the first link has opened.
  * @param onEvent told of a peer that stalled, a link that was lost, frames that were lost, and a link that another replaced. `kuilt-core`
  *   has no logger, so **write a log line here**. See [MeshEvent].
  * @sample us.tractat.kuilt.core.fabric.sampleFabricMesh
@@ -65,5 +67,6 @@ public fun fabricMesh(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     limits: MeshLimits = MeshLimits(),
+    largestFrame: Int? = null,
     onEvent: (MeshEvent) -> Unit = {},
-): Mesh = buildFabricMesh(selfId, fabric, whenEmpty, dispatcher, random, policy, admission, limits, onEvent)
+): Mesh = buildFabricMesh(selfId, fabric, whenEmpty, dispatcher, random, policy, admission, limits, largestFrame, onEvent)

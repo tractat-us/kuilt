@@ -861,7 +861,7 @@ gate.update(SeamState.Woven)
 assertIs<SeamState.Torn>(gate.state.value)
 ```
 
-**Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow (`NwSeam`'s two writers, the live one and the terminal latch, both take its own lock), and a single-threaded target, where nothing can run between the read and the write (a seam that exists on wasmJs only).
+**Two shapes genuinely do not need it**, and churning them onto the gate buys nothing: one shared mutual-exclusion primitive covering *every* write to the flow, and a single-threaded target, where nothing can run between the read and the write (a seam that exists on wasmJs only).
 
 ### A send that a torn seam refused
 

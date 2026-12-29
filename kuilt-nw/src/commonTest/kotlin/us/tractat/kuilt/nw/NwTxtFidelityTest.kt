@@ -3,8 +3,6 @@ package us.tractat.kuilt.nw
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
@@ -69,7 +67,7 @@ class NwTxtFidelityTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun aBrowserThatNeverRequestsTxtStillFiltersSelfBecauseTheNameIsNowTheIdentity() = runTest(StandardTestDispatcher()) {
+    fun aBrowserThatNeverRequestsTxtStillFiltersSelfBecauseTheNameIsNowTheIdentity() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1706")
         // browserIncludesTxtRecord = false — Network.framework's OWN default, i.e. the shipped omission.
@@ -122,7 +120,7 @@ class NwTxtFidelityTest {
     /** The fixed path: an opted-in browser resolves the TXT PeerId, so the self-filter fires. */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun optedInBrowserResolvesTheTxtPeerIdAndFiltersSelf() = runTest(StandardTestDispatcher()) {
+    fun optedInBrowserResolvesTheTxtPeerIdAndFiltersSelf() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1706")
         // browserIncludesTxtRecord defaults to true — the production binding now makes the native call.
@@ -158,7 +156,7 @@ class NwTxtFidelityTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun absentOrMalformedTxtFallsBackToTheServiceNameBackstop() = runTest(StandardTestDispatcher()) {
+    fun absentOrMalformedTxtFallsBackToTheServiceNameBackstop() = nwTest {
         // peerId = null models an absent TXT record; "" models a malformed/empty value. Both must yield
         // id = serviceName, which under Existing equals selfId and so is filtered.
         for (txt in listOf(null, "")) {
@@ -197,7 +195,7 @@ class NwTxtFidelityTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun aBonjourRenameIsTheSamePeerNotASecondOne() = runTest(StandardTestDispatcher()) {
+    fun aBonjourRenameIsTheSamePeerNotASecondOne() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1706")
         val self = FakeNwApi(radio, deviceId = "self", serviceName = "self-svc", peerId = selfId.value)
@@ -270,7 +268,7 @@ class NwTxtFidelityTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun anEndpointWhoseTxtHasNotResolvedYetIsNotDialled() = runTest(StandardTestDispatcher()) {
+    fun anEndpointWhoseTxtHasNotResolvedYetIsNotDialled() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1706")
         // txtResolvedOnAdvertise = false — the browse `add` lands before the TXT record resolves.
@@ -328,7 +326,7 @@ class NwTxtFidelityTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun aMixedVersionPeerStillOnTheSharedLobbyNameIsDialledWithNoDeferral() = runTest(StandardTestDispatcher()) {
+    fun aMixedVersionPeerStillOnTheSharedLobbyNameIsDialledWithNoDeferral() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1709")
         // peerId = null on BOTH devices: no TXT record is ever advertised, so no sighting can resolve.
@@ -391,7 +389,7 @@ class NwTxtFidelityTest {
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun underExistingRendezvousAnUnresolvedPeerIsDialledWithNoDeferral() = runTest(StandardTestDispatcher()) {
+    fun underExistingRendezvousAnUnresolvedPeerIsDialledWithNoDeferral() = nwTest {
         val radio = FakeNwRadio()
         val selfId = PeerId("self-uuid-1709-existing")
         val self = FakeNwApi(radio, deviceId = "self", serviceName = "self-svc", peerId = null)

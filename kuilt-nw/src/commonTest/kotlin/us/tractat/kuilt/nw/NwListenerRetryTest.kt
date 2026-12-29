@@ -5,14 +5,11 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -121,7 +118,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun anAsynchronousListenerFailureIsRelistenedAfterTheBackoff() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair()
             val listensAtWeave = pair.apiA.startListeningCalls
 
@@ -152,7 +149,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun consecutiveListenerFailuresStopAfterTheAttemptBound() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             val listensAtWeave = pair.apiA.startListeningCalls
 
@@ -201,7 +198,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun withNoPathSignalAListenerThatFailedPastTheBoundIsAdvertisedAgainOnceTheNetworkReturns() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair()
             assertEquals(null, pair.apiA.pathState.value, "the rig must be a binding that reports no path")
             pair.apiA.listenFailure = NwListenerState.Failed(NW_ERROR_DOMAIN_DNS, DNS_DEFUNCT_CONNECTION)
@@ -234,7 +231,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun aDevicePathChangeReArmsAListenCampaignThatGaveUp() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             pair.apiA.listenFailure = NwListenerState.Failed(NW_ERROR_DOMAIN_DNS, DNS_DEFUNCT_CONNECTION)
             pair.apiA.emitListenerFailed(domain = NW_ERROR_DOMAIN_DNS, code = DNS_DEFUNCT_CONNECTION)
@@ -290,7 +287,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun aPathChangeShortensTheBackoffButNeverCollapsesIt() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair()
             pair.apiA.listenFailure = NwListenerState.Failed(NW_ERROR_DOMAIN_DNS, DNS_DEFUNCT_CONNECTION)
             pair.apiA.emitListenerFailed(domain = NW_ERROR_DOMAIN_DNS, code = DNS_DEFUNCT_CONNECTION)
@@ -329,7 +326,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun aListenerStalledInWaitingAdvancesTheCampaignRatherThanParkingIt() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair()
             val listensAtWeave = pair.apiA.startListeningCalls
 
@@ -371,7 +368,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun aBindingThatReportsNoListenerStateIsNeverRetried() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair { it.reportsListenerState = false }
             val listensAtWeave = pair.apiA.startListeningCalls
 
@@ -407,7 +404,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun aThrowingInitialListenSeedsTheCampaignRatherThanParkingIt() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair {
                 it.emitPathState(ON_CELLULAR) // or the campaign would never end, and nor would the test
                 it.listenThrows = true
@@ -440,7 +437,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun aSynchronouslyThrowingRelistenStillAdvancesTheCampaign() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val pair = wovenPair { it.emitPathState(ON_CELLULAR) }
             val listensAtWeave = pair.apiA.startListeningCalls
 
@@ -467,7 +464,7 @@ class NwListenerRetryTest {
      */
     @Test
     fun listenerStateDefaultsToUnknownForABindingThatWiresNoListenerSignal() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             assertEquals(NwListenerState.Unknown, MinimalNwApi().listenerState.value)
         }
 

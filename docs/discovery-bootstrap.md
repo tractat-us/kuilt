@@ -40,8 +40,8 @@ where a two-group merge is just a set change.
 
 **`RaceCollapse` is not the mutual-dial resolver.** It aborts a suspended operation
 when an *existing* seam tears or drains; it has nothing to say pre-`Seam`.
-Simultaneous dials are resolved by the fabric's own dedup (in kuilt-nw, a nonce
-tiebreak inside `NwSeam`). This is worth stating explicitly because it is an easy
+Simultaneous dials are resolved by the mesh's own dedup (`LinkRank`, for kuilt-nw
+as for every mesh). This is worth stating explicitly because it is an easy
 and load-bearing thing to get wrong.
 
 ## Why "elect late" is the real answer

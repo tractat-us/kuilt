@@ -63,10 +63,11 @@ internal fun TestScope.testFabricMesh(
     whenEmpty: EmptyRoster,
     limits: MeshLimits = MeshLimits(),
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    largestFrame: Int? = null,
     onEvent: (MeshEvent) -> Unit = {},
 ): Mesh = buildFabricMesh(
     selfId, fabric, whenEmpty, StandardTestDispatcher(testScheduler), Random(0), policy, LinkAdmission.AcceptAll,
-    limits, onEvent, testScheduler.timeSource,
+    limits, largestFrame, onEvent, testScheduler.timeSource,
 ).also { closeWhenOver(it) }
 
 private fun TestScope.closeWhenOver(mesh: Mesh) {
