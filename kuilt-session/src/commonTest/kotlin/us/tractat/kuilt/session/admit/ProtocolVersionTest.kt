@@ -85,16 +85,18 @@ import kotlin.test.assertEquals
  *
  * v29 (#4750) changes how a list records what it threw away. An older member could join and lose every compacted list, so it is refused.
  *
+ * v32 (#4853) changes how a room's heartbeats cross a gossip overlay. An older member could join and lose everybody in a quiet room, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 29 and admits nothing older`() {
+    fun `the version line is 32 and admits nothing older`() {
         assertAll(
-            { assertEquals(29, ProtocolVersion.CURRENT) },
-            { assertEquals(29, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(29, 29), ProtocolVersion.SUPPORTED) },
+            { assertEquals(32, ProtocolVersion.CURRENT) },
+            { assertEquals(32, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(32, 32), ProtocolVersion.SUPPORTED) },
         )
     }
 }

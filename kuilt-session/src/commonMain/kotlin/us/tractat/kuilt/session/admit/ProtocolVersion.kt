@@ -423,6 +423,14 @@ import us.tractat.kuilt.identity.VersionRange
  * member reads the list and another does not, they stop sharing it. So [MIN_SUPPORTED] moves up to 29, and a v28 joiner is
  * refused with [RejectCode.ProtocolMismatch].
  *
+ * ## Version 32 — a room's heartbeats get through a gossip overlay (#4853)
+ *
+ * Nothing in the handshake above changes. What changes is a frame that goes to one member over a `GossipSeam` and starts like one of the
+ * overlay's own, as a room's ping and pong do: it now has four bytes in front, and the far overlay takes them off.
+ *
+ * An older build hands such a frame to the app, bytes and all, and never answers the ping. And this one hears none of the older one's
+ * pings. So in a quiet room each would lose the other after 75 s, and [MIN_SUPPORTED] moves up to 32.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -434,10 +442,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 29
+    public const val CURRENT: Int = 32
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 29
+    public const val MIN_SUPPORTED: Int = 32
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
