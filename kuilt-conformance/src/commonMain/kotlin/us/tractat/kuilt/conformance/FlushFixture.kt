@@ -40,8 +40,8 @@ public sealed interface FlushFixture {
 
     /**
      * A role-split harness whose joiner answers `FlushOutcome.Unsupported`, while its host confirms a
-     * drain. A WebSocket server and an OkHttp client have this shape: the client's engine drops a frame
-     * past its own queue without saying so.
+     * drain. A WebSocket server and an OkHttp client have this shape where the link is not paced: the client's
+     * engine drops a frame past its own queue without saying so, and no report tells either.
      *
      * Checked at both ends, like the rest. The delivery properties run from the host only.
      *

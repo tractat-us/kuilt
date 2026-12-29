@@ -1340,10 +1340,19 @@ private class MeshSeam(
         leastCertain(held.map { link -> { flushed(link) } }) ?: FlushOutcome.Drained
     }
 
-    /** What [link]'s transport says. One that ended meanwhile is no longer this seam's to close. */
+    /**
+     * What [link]'s transport says. One that ended meanwhile is no longer this seam's to close, unless the seam is over with it: a peer
+     * mesh whose last link ended with frames unreported may say so only later, and must not say that all is well before.
+     */
     private suspend fun flushed(link: Link): FlushOutcome {
         val answer = link.conn.flush(Duration.INFINITE)
-        val isOver = lock.withLock { links[link.remoteId] !== link && draining[link]?.takeIf { it.outcome == null } == null }
-        return if (isOver) FlushOutcome.Drained else answer
+        val hasEnded = (answer as? FlushOutcome.Failed)?.cause as? PacedLinkException
+        // The link's reader does so as well, and can be later than this.
+        hasEnded?.let { losePeerFor(link, it) }
+        return lock.withLock {
+            val isOver = hasEnded != null || links[link.remoteId] !== link && draining[link]?.takeIf { it.outcome == null } == null
+            val endsTheSeam = overWhenEmpty != null && links.isEmpty()
+            if (isOver && !endsTheSeam) FlushOutcome.Drained else answer
+        }
     }
 }

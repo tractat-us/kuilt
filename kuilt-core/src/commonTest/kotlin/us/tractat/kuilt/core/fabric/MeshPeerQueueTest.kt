@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalCoroutinesApi::class)
+@file:OptIn(ExperimentalCoroutinesApi::class, CoreInternalApi::class)
 
 package us.tractat.kuilt.core.fabric
 
@@ -15,11 +15,14 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamTorn
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -30,6 +33,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -443,6 +447,131 @@ class MeshPeerQueueTest {
         old.flush.complete(FlushOutcome.Unsupported)
         val outcome = flushing.await()
         assertAll({ assertFalse(early) }, { assertEquals(FlushOutcome.Unsupported, outcome) })
+    }
+
+    /** Its transport cannot tell, so the far end's reports do, on the link that the frame went on. */
+    @Test
+    fun aFlushWaitsForTheReportsOfALinkThatIsBeingReplaced(): TestResult = test {
+        val hub = testMesh("hub")
+        val old = joinByHand(hub, a, nonce = 0xFF, tells = false)
+        old.reportsStop()
+        hub.broadcast(byteArrayOf(1))
+        runCurrent()
+        joinByHand(hub, a, nonce = 0, tells = false)
+        val flushing = async { hub.flush(Duration.INFINITE) }
+        advanceTimeBy(1.seconds)
+        val early = flushing.isCompleted
+        old.reportsGoOn()
+        val outcome = flushing.await()
+        assertAll(
+            { assertFalse(early) },
+            { assertEquals(FlushOutcome.Drained, outcome) },
+            { assertEquals<Claim>(Claim.Yes, hub.capability.value.confirmsFlush) },
+        )
+    }
+
+    /** The old link gives up on the frame in its hand, so that goes again on the new one, and it is the new one's report that counts. */
+    @Test
+    fun aFlushWaitsForAFrameThatGoesAgainOnANewLink(): TestResult = test {
+        val hub = testMesh("hub")
+        val old = joinByHand(hub, a, nonce = 0xFF, tells = false)
+        old.stop()
+        hub.broadcast(byteArrayOf(1))
+        hub.broadcast(byteArrayOf(2))
+        runCurrent()
+        val new = joinByHand(hub, a, nonce = 0, tells = false)
+        new.reportsStop()
+        val flushing = async { hub.flush(Duration.INFINITE) }
+        runCurrent()
+        old.fail()
+        advanceTimeBy(1.seconds)
+        val early = flushing.isCompleted
+        val heard = new.heard.toList()
+        new.reportsGoOn()
+        val outcome = flushing.await()
+        assertAll(
+            { assertTrue(heard.isNotEmpty(), "rig: a frame went on the new link: ${old.heard}, $heard") },
+            { assertFalse(early) },
+            { assertEquals(FlushOutcome.Drained, outcome) },
+        )
+    }
+
+    /** One app has stopped reading. A flush waits for it, and one that asks only about this device doesn't. */
+    @Test
+    fun anAppThatHasStoppedHoldsUpAFlushAndNotOneFromThisDevice(): TestResult = test {
+        val hub = testMesh("hub")
+        val slow = joinByHand(hub, a, tells = false)
+        val well = joinByHand(hub, b, tells = false)
+        slow.reportsStop()
+        hub.broadcast(byteArrayOf(1))
+        val asked = currentTime
+        val fromHere = hub.flushFromThisDevice(Duration.INFINITE)
+        val answeredAt = currentTime
+        val whole = hub.flush(2.seconds)
+        assertAll(
+            { assertEquals(FlushOutcome.Unsupported, fromHere) },
+            { assertEquals(asked, answeredAt) },
+            { assertEquals(FlushOutcome.TimedOut, whole) },
+            { assertEquals(listOf(1), well.heard) },
+        )
+    }
+
+    /** It took its frames with it, and the roster may be the later one to know. */
+    @Test
+    fun aPeerThatLeavesWithFramesUnreportedDoesNotCount(): TestResult = test {
+        val hub = testMesh("hub")
+        val far = joinByHand(hub, a, tells = false)
+        far.reportsStop()
+        hub.broadcast(byteArrayOf(1))
+        val flushing = async { hub.flush(Duration.INFINITE) }
+        runCurrent()
+        far.breakWith(IllegalStateException("gone"))
+        assertEquals(FlushOutcome.Drained, flushing.await())
+    }
+
+    /**
+     * A guest's only link breaks. The flush is unconfined, so it hears of that inside the link, before the mesh does. On real threads that is
+     * the usual order: `Drained` came out there, from a seam that was `Torn` a moment later.
+     */
+    @Test
+    fun aFlushThatHearsFirstThatTheLastLinkIsGoneDoesNotSayThatAllIsWell(): TestResult = test {
+        val guest = testMesh("guest", endsWithItsLastPeer = true)
+        val far = joinByHand(guest, a, tells = false)
+        far.reportsStop()
+        guest.broadcast(byteArrayOf(1))
+        var peersAsItAnswered: Set<PeerId>? = null
+        val flushing = async(UnconfinedTestDispatcher(testScheduler)) { guest.flush(Duration.INFINITE).also { peersAsItAnswered = guest.peers.value } }
+        runCurrent()
+        val waits = flushing.isActive
+        far.breakWith(IllegalStateException("gone"))
+        val outcome = flushing.await()
+        runCurrent()
+        assertAll(
+            { assertTrue(waits, "rig: it waits for the report") },
+            { assertIs<FlushOutcome.Failed>(outcome) },
+            { assertEquals(setOf(guest.selfId), peersAsItAnswered) },
+            { assertIs<SeamState.Torn>(guest.state.value) },
+        )
+    }
+
+    /** The far end has all that the app sent. The goodbye that the mesh says on the old link is of no concern to the app. */
+    @Test
+    fun aFlushDoesNotWaitForTheGoodbyeOnADeadLinkThatWasReplaced(): TestResult = test {
+        val hub = testMesh("hub")
+        val old = joinByHand(hub, a, nonce = 0xFF, tells = false)
+        hub.broadcast(byteArrayOf(1))
+        assertEquals(FlushOutcome.Drained, hub.flush(5.seconds), "rig: it was reported")
+        old.reportsStop()
+        joinByHand(hub, a, nonce = 0, tells = false)
+        runCurrent()
+        val isDraining = hub.links().size == 2
+        val began = currentTime
+        val outcome = hub.flush(1.minutes)
+        assertAll(
+            { assertTrue(isDraining, "rig: the old link is still there") },
+            { assertEquals(FlushOutcome.Drained, outcome) },
+            { assertEquals(began, currentTime) },
+        )
     }
 
     /** The link goes while its transport is being asked. Whatever that says is about a peer that has left. */

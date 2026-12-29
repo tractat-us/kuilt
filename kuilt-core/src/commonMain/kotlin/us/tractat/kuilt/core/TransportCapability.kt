@@ -22,7 +22,8 @@ import us.tractat.kuilt.core.fabric.LinkFeatures
  * @property roles what the fabric is for.
  * @property availability whether it is usable now, or cannot tell.
  * @property encrypted whether somebody on the way is kept from reading and from changing what is sent.
- * @property confirmsFlush whether [Seam.flush] can answer [FlushOutcome.Drained]. A no means it never does.
+ * @property confirmsFlush whether [Seam.flush] can answer [FlushOutcome.Drained]. A no from a seam means it never does, and one from a
+ *   loom that it can't promise it for every session.
  * @property watchesPath whether [availability] follows the device's network path. A no means that it stays as it is,
  *   or, over several links, that one of them is not followed.
  * @property reach how frames get to the peers.

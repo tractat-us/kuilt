@@ -2,14 +2,17 @@
 
 package us.tractat.kuilt.session
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.asksOnlyThisDevice
 import us.tractat.kuilt.identity.HostMemberNotice.News
 import us.tractat.kuilt.identity.test.fakeDeviceKey
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -21,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * An honest `Goodbye` ends its member's seat, whatever became of the frames before it. A host that refuses
@@ -89,6 +93,30 @@ class LeavingIsHeardTest {
             { assertTrue(!seatAfterLeaving, "her seat ends at once") },
             { assertTrue(!table.host.has(ann), "and the late proof seats nobody") },
             { assertEquals(listOf<News>(News.Left), table.bobHeard()) },
+        )
+    }
+
+    /** Some transports can't tell what a close would lose. There the far end's kuilt says what it has read, and that takes a moment (#4908). */
+    @Test
+    fun leavingWaitsForTheFarEndToHaveTheGoodbye() = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val board = Switchboard(setOf(KEY_SEAT_HOST, ann))
+        val seamOfAnn = object : Seam by board.plug(ann) {
+            override suspend fun flush(timeout: Duration): FlushOutcome {
+                if (asksOnlyThisDevice()) return FlushOutcome.Unsupported
+                delay(50.milliseconds)
+                return FlushOutcome.Drained
+            }
+        }
+        boardRoom(board, KEY_SEAT_HOST, fakeKeyStore(HOST_DEVICE), SessionRole.Host)
+        val room = boardRoom(board, ann, fakeKeyStore(1), SessionRole.Joiner, seam = seamOfAnn)
+        runCurrent()
+        val began = currentTime
+
+        room.leave()
+
+        assertAll(
+            { assertEquals(1, board.sent(ann, KEY_SEAT_HOST).count { it is AdmitMessage.Goodbye }, "rig: she says it") },
+            { assertEquals(50L, currentTime - began) },
         )
     }
 
