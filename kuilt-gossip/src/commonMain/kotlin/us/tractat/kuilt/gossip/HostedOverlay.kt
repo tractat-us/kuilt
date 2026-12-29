@@ -2,13 +2,18 @@ package us.tractat.kuilt.gossip
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.LinkAdmission
 import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
+import us.tractat.kuilt.core.fabric.forLog
 import us.tractat.kuilt.core.fabric.hubMesh
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -173,13 +178,26 @@ public suspend fun CoroutineScope.hostedMesh(
             logger.debug { "hostedMesh: accept-source failure or rejected/torn/slow spoke — ${it.message}" }
         },
         handle = { conn ->
-            when (val added = hubMesh.addLink(conn)) {
-                is AddedLink.Live -> Unit
-                // Its user is kept out, perhaps for two minutes, and nothing else here says so.
-                is AddedLink.Refused -> logger.info { "hostedMesh: a spoke that stopped reading more than once is kept out for now: $added" }
-                else -> logger.debug { "hostedMesh: a spoke's link is not in use: $added" }
-            }
+            val added = hubMesh.addLink(conn)
+            if (added !is AddedLink.Live) logger.debug { "hostedMesh: a spoke's link is not in use: $added" }
         },
     )
+    launch { logWhoIsKeptOut(hubMesh) }
     return hubMesh
+}
+
+/**
+ * One line when [hub] begins to keep a spoke out, and one when that ends. Its user is cut off for up to two minutes, and nothing else says so:
+ * the spoke may dial many times in that time, or never.
+ */
+@OptIn(CoreInternalApi::class) // The far end chose its id, so a log line takes no more than [forLog] of it.
+private suspend fun logWhoIsKeptOut(hub: Mesh) {
+    var before = emptySet<PeerId>()
+    hub.refused.collect { now ->
+        // The set is emptied when the hub ends. Nobody is let in then.
+        if (hub.state.value is SeamState.Torn) return@collect
+        (now - before).forEach { logger.info { "hostedMesh: ${it.forLog()} stopped reading more than once, and is kept out for now" } }
+        (before - now).forEach { logger.info { "hostedMesh: ${it.forLog()} may come back now" } }
+        before = now
+    }
 }
