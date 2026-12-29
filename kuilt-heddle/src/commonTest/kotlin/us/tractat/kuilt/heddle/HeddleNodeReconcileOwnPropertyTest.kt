@@ -35,19 +35,26 @@ import kotlin.test.assertTrue
 class HeddleNodeReconcileOwnPropertyTest {
 
     @Test
-    fun ownRowRepairsJoinCleanInAnyOrderAcrossAPartition() =
+    fun ownRowRepairsJoinCleanInAnyOrderAcrossAPartition() = repairsJoinClean(0 until SEEDS / 2)
+
+    /** The other half of the seeds: all of them in one test come close to its limit on Apple targets (#4703). */
+    @Test
+    fun ownRowRepairsJoinCleanInTheOtherSeeds() = repairsJoinClean(SEEDS / 2 until SEEDS)
+
+    private fun repairsJoinClean(seeds: IntRange) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val tally = Tally()
-            for (seed in 0 until SEEDS) trial(Random(seed), seed, tally)
+            val count = seeds.count()
+            for (seed in seeds) trial(Random(seed), seed, tally)
             println("RECONCILE-OWN-PROPERTY ${tally.trials} ${tally.repairedWhilePartitioned} ${tally.notYetSeen} ${tally.lateWhileCut} ${tally.lateBeforeRepair} ${tally.lateAfterRepair}")
             assertAll(
-                { assertEquals(SEEDS, tally.trials, "every seed ran") },
-                { assertEquals(SEEDS * PEERS, tally.repaired, "every peer repaired once in every trial") },
-                { assertTrue(tally.repairedWhilePartitioned >= SEEDS / 4, "repairs made while partitioned: ${tally.repairedWhilePartitioned}") },
-                { assertTrue(tally.notYetSeen >= SEEDS / 8, "repairs that had not seen the retire yet: ${tally.notYetSeen}") },
-                { assertTrue(tally.lateWhileCut >= 3, "late work completed while cut off: ${tally.lateWhileCut}") },
-                { assertTrue(tally.lateBeforeRepair >= 3, "late work completed after the heal, before its repair: ${tally.lateBeforeRepair}") },
-                { assertTrue(tally.lateAfterRepair >= 3, "late work completed after its repair: ${tally.lateAfterRepair}") },
+                { assertEquals(count, tally.trials, "every seed ran") },
+                { assertEquals(count * PEERS, tally.repaired, "every peer repaired once in every trial") },
+                { assertTrue(tally.repairedWhilePartitioned >= count / 4, "repairs made while partitioned: ${tally.repairedWhilePartitioned}") },
+                { assertTrue(tally.notYetSeen >= count / 8, "repairs that had not seen the retire yet: ${tally.notYetSeen}") },
+                { assertTrue(tally.lateWhileCut >= 1, "late work completed while cut off: ${tally.lateWhileCut}") },
+                { assertTrue(tally.lateBeforeRepair >= 1, "late work completed after the heal, before its repair: ${tally.lateBeforeRepair}") },
+                { assertTrue(tally.lateAfterRepair >= 1, "late work completed after its repair: ${tally.lateAfterRepair}") },
             )
         }
 

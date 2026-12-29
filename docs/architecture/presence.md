@@ -249,7 +249,7 @@ The invariants name their own tests. These cover the rest:
 
 | It is wrong if… | Test |
 |---|---|
-| honest devices show someone past T + L + U | `departedDeviceGoesWithinOneLease`: a seeded mesh with random delays, in virtual time |
+| honest devices show someone past T + L + U | `departedDeviceGoesWithinOneLeaseInALine` and `…InTwoClusters`: a seeded mesh with random delays, in virtual time |
 | replay costs more than K × L | `aRecordingCostsOneLeasePerEntry`, which pins the known gap |
 | a forged header hides a device | `aForgedHeaderMutesNobody` and `anEntryRelayedWithAHopLimitOfOneStillReachesTheFarEnd`, each with a control that shows the harm under `InOrder` |
 | a slow check stalls the seam, or a liar's flood starves another link | `aSlowCheckHoldsUpNoPing`, `aFloodOnOneLinkLeavesTheOthersTheirTurn` |
