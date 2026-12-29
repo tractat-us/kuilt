@@ -208,12 +208,19 @@ later. Until a new link is open at both ends, nothing about the old one changes.
 - **Whoever dials a peer that is still listed says so** (`addLink(connection, redialOf = peer)`) if it doubts the old link. Then the new
   link wins.
 - **A first link can be replaced once by a dial that crosses it.** If one end had the first link and the other had not when they wrote the second `Open`s, the
-  second link has the higher number. No frame is lost, and the peer stays listed (`MeshConformanceSuite.twoFirstLinksThatCross`).
+  second link has the higher number. The peer stays listed, and no frame is lost if a round trip takes well under 2 s
+  (`MeshConformanceSuite.twoFirstLinksThatCross`). On a slower link the 2 s of [`nw-send.md`](nw-send.md) can cut the replaced link, healthy as it is, with
+  frames still on it.
+- **Of two links that open at one moment, the loser's frames can come late.** The far end may have had the loser first, and written there. If the winner's
+  frames are here before the loser opens, this end cannot know that there are others to wait for. The loser's then come behind them, as one run in their
+  own order. That happens on first links and when both ends redial, and only to frames written before their sender had the winner. So an answer can
+  overtake them. A protocol that counts on a first frame being first has to say so itself, for example with a number (#4855).
 - **A link that was opening while its peer was let go is refused, unless it outranks the link that was lost.** This end said on it that it still had
   the other. The far end can rank it below the dead link, then, and leave it. The next dial says that the other is lost. A redial outranks the dead link
   if that is found dead while it greets.
 - **A far end can name any number.** It stops at the highest and never wraps, and links with that number tie. That is a matter between those two ids, and ends
-  when the liar's link does: a link that begins after that is let in without a comparison. So nobody can keep a peer out with it.
+  when the liar's link does: a link that begins after that is let in without a comparison. So nobody can keep a peer out with it. Its number goes too: once a
+  link is lost, an end says 0 in place of a number that no honest end can reach (`LinkRank.numberOnceLost`).
 - **An `Open` with no link takes the place of a healthy one.** So does anybody whom the mesh lets in under a listed peer's id, at once. That was so before for
   whoever named a high count. What prevents it is the `LinkAdmission`, which can bind an id to a principal. A link that it refuses moves neither the link
   in use nor its number.
@@ -222,8 +229,6 @@ later. Until a new link is open at both ends, nothing about the old one changes.
 - **The link that loses is closed once both goodbyes are through and the far end has read what we sent there.** A close on the far
   end's goodbye alone could lose a frame of ours. [`nw-send.md`](nw-send.md) says when it is cut instead. The new link's frames wait
   until the app has all that arrived on the old one, and never for its close, which could wait behind a full queue.
-- **One admitted peer can switch the count off for this end's id.** It says it has heard the highest number there is, and
-  the count stays there for as long as the loom lives. The nonce then decides again, towards every peer.
 - **One mesh runs links with different agreed sets.** A transport may have `PACED` by itself. None can have
   `REPLACEABLE`, which is a rule about two links, so a mesh refuses a link that says so.
 - **Each peer has a queue of 4 MiB, and one writer.** `broadcast` returns once the frame is in every queue, and `sendTo` once the
@@ -247,7 +252,8 @@ link takes over with its first frame, whatever its rank. A frame the old link ha
 that: it takes the place back only if that link is still alive (#4721). When that link then ends, the room
 moves the peer to a link that joined later and is alive, and the peer never leaves (#4739). The room can do all this because the hub alone decides, while the two ends of a mesh have to choose alike. So its rooms and
 the loom say `None` for `REPLACEABLE`. The rank decides
-where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client gets back in at its first dial at either.
+where links share a mesh: `hostedMesh`, `hostedOverlay`, and a mesh that an app makes itself. A client gets back in at its first dial at either, but for the
+two cases above, where the next dial does it.
 
 **One roster latch, `RosterGate`.** A seam that has ended must not name a peer again, though a transport's callback comes in
 late (#2654). The roster and the end are one value, so a late change is refused, and whoever sees `Torn` finds the

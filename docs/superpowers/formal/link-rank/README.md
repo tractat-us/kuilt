@@ -80,9 +80,11 @@ leaves its trace in the log under `OUT`.
 ## What it leaves out
 
 - **More than three links** in an exhaustive run, and more than two faults. `holds` means none within the scope, and is not a proof.
-- **A far end that lies.** It can name the highest number there is, and then only that id's links tie. `LinkRankTest` and
-  `MeshLinkGreetingTest.nobodyCanKeepAPeerOutWithTheHighestNumber` cover that. In the model the numbers have no top.
-- **What is on the links.** That no frame is lost, repeated or put out of order when one link replaces another is `MeshConformanceSuite`'s.
+- **A far end that lies.** It can name the highest number there is, and then only that id's links tie, for as long as its link lives. Once that is lost,
+  the code says 0 in place of such a number, so the next links count up again. `LinkRankTest`, `MeshLinkGreetingTest.nobodyCanKeepAPeerOutWithTheHighestNumber`
+  and `MeshAddedLinkTest.aNumberThatNoHonestEndNamesGoesWithItsLink` cover that. In the model the numbers have no top.
+- **What is on the links.** That no frame is lost or repeated when one link replaces another is `MeshConformanceSuite`'s, and so is their order. Links that
+  open at one moment are the one exception to that ([`link-layer.md`](../../../architecture/link-layer.md)).
 - **A third peer.** What an end says concerns one peer, so another cannot change it, except by pushing it out of the 1,024.
 - **Time.** An end finds a dead link at some moment. How long that takes, and the back-off after a stall, are not here.
 

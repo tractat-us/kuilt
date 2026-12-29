@@ -684,9 +684,15 @@ fabric keeps the dead one, the peer stays out. `deadLink()` says what yours does
 
 - `LetsThePeerBack` or `KeepsThePeerOut`, with a `DeadLinkRig` that stages it. `OneSidedLink` in `:kuilt-test` kills a
   link so that only one end finds out.
+  - `pair` makes two peers joined by one link. `meshDeadLinkPair` does it for a fabric over the shared mesh.
+  - `strangers` makes two peers that have no link yet, and `meshStrangers` does that. The suite has both dial at one moment.
 - `NeverTwoLinks` or `CannotStage`, with the reason. Nothing is run for these.
 
 `TcpMeshConformanceTest` is a template over real sockets.
+
+**Frames of one peer arrive in the order it sent them, with one exception.** Two peers may dial each other at one moment, so that two links open
+at once and one of them loses. What a peer wrote on the loser can then come after the first frames of the winner. It comes as one run, in its own
+order, and nothing is lost. The suite allows that and no other change of order. [`link-layer.md`](architecture/link-layer.md) says why.
 
 ---
 

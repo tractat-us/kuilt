@@ -47,7 +47,8 @@ at once, where the model refuses it after every stall. `NwReplacedLinkTest` has 
 `:kuilt-nw` is to move onto the shared mesh, as [`nw-send.md`](../../../architecture/nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh)
 says. The `peer…` variants are that design, before any code. The queue belongs to the peer (`Queue = "peer"`). One writer
 takes a frame and sends it on the link that is live by then. A replaced link is cut by the new rule. A link is used once
-both `Open`s are through, and they carry the drop count.
+both `Open`s are through, and they carry what the link's rank is made of. In this model that is the drop count, which the code had at first.
+[`link-rank/`](../link-rank/README.md) has the rule that took its place.
 
 **What holds, at two links and at three (`peerTwo`, `peer`):** the order, no frame twice, and none lost without an excuse. At
 two links, nothing follows a goodbye, no frame from before a drop is sent on after it, both ends agree on a link, and
@@ -163,9 +164,9 @@ with nothing dead (`peerDoubtBothTwo`). With a dead link they were run with one 
 - **Which clock cut a link.** Time is abstract, so 2 s, 10 s and 30 s are steps that may happen whenever their condition
   holds. That a slow link is not cut in the middle of a frame needs a test on virtual time.
 - **The 2 s for a link that is probably dead** (`nw-send.md`, *When a replaced link is cut*). It needs no variant of its own. In `CutLate`, `a` may
-  cut a replaced link at any moment while something on it is unreported, and nothing there asks how long that has been or what the drop count
-  says. So every cut that the rule makes is one that these rows have already tried. `MeshReplacedLinkTest` has the 2 s, and what a cut
-  can lose when the count rose because of somebody else.
+  cut a replaced link at any moment while something on it is unreported, and nothing there asks how long that has been or what the far end
+  said. So every cut that the rule makes is one that these rows have already tried. `MeshReplacedLinkTest` has the 2 s, and what a cut
+  can lose when the far end doubts a link that is healthy (`aHealthyLinkWhoseAppPausesLosesOneWindowAtMost`).
 - **How much a cut loses.** `window` excuses any frame not yet read. That it is 256 KiB at most is `PACED`'s to keep.
 - **`sendTo` beside `broadcast`:** the wait for the transport, the cancelled frame that leaves the queue, and the turns of
   senders that wait for room. Nor `flush`, `close` and the 4 MiB.
