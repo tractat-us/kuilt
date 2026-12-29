@@ -15,6 +15,10 @@ internal const val SMALLEST_WINDOW_BYTES: Int = 64 * 1024
  * The most bytes of entries on their way to one peer whose answers come quickly. It bounds what waits for a peer that stops
  * reading, and what goes twice after a loss. In a round trip of 50 ms it is 20 MiB each second. A load above that makes a
  * backlog that grows.
+ *
+ * So does a way back that is too narrow for the answers. Each batch gets one of 54 bytes, and those that a transport has taken
+ * are no longer merged. That is about 1.3% of the load. For 1 KiB 1000 times a second, 100 KB/s back is plenty. At 25 KB/s a
+ * commit takes up to 0.8 s, and at 12 KB/s the backlog grows for as long as the load lasts.
  */
 internal const val LARGEST_WINDOW_BYTES: Int = 1024 * 1024
 

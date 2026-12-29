@@ -51,7 +51,7 @@ internal fun chaosRuns(seeds: IntRange, keepsOrder: Boolean) = raftRunTest {
         { assertTrue(saw.sumOf { it.commits } > 100 * runs, "rig: ${saw.sumOf { it.commits }} commits") },
         { assertTrue(saw.sumOf { it.lost } > 100 * runs, "rig: ${saw.sumOf { it.lost }} messages lost") },
         { assertTrue(saw.sumOf { it.restarts } > runs / 2, "rig: ${saw.sumOf { it.restarts }} restarts") },
-        { assertTrue(saw.sumOf { it.installs } > 0, "rig: no snapshot was installed") },
+        { assertTrue(saw.all { it.installs > 0 }, "rig: snapshots installed in each run: ${saw.map { it.installs }}") },
     )
 }
 
@@ -84,6 +84,7 @@ private class ChaosRun(private val test: TestScope, private val seed: Int, priva
 
     suspend fun go(): Counts {
         ids.forEach(::watch)
+        oneNeedsASnapshot()
         sim.network.loses = ::loses
         val load = scope.launch { propose() }
         val end = test.testScheduler.currentTime + 6000
@@ -96,6 +97,20 @@ private class ChaosRun(private val test: TestScope, private val seed: Int, priva
         scope.cancel()
         assertTrue(problems.isEmpty(), "seed $seed: ${problems.distinct().take(5)}")
         return counts
+    }
+
+    /** So that no run depends on its seed for one. It gets the snapshot in the trouble that follows. */
+    private suspend fun oneNeedsASnapshot() {
+        val leader = sim.awaitLeader(within = 30.seconds)
+        val away = sim.nodes.entries.first { it.value !== leader }.key
+        val others = ids.toSet() - away
+        sim.awaitCommit(1, within = 5.seconds)
+        sim.partitionOff(away)
+        val last = List(5) { sim.proposeOnLeader(command(), among = others, within = 30.seconds) }.last().index
+        sim.awaitCommit(last, on = others, within = 30.seconds)
+        others.forEach { sim.nodes.getValue(it).snapshots.value = Snapshot(last, ByteArray(20_000)) }
+        sim.awaitTrue("the others dropped their entries") { others.all { sim.nodes.getValue(it).compactionFloor.value == last } }
+        sim.heal()
     }
 
     private suspend fun propose() {

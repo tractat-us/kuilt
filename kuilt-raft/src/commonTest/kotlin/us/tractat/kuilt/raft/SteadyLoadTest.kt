@@ -66,6 +66,33 @@ class SteadyLoadTest {
         )
     }
 
+    /**
+     * The window grows on a slow link too, until an answer is late. Then it goes back, so a read never waits behind more than the
+     * link carries in a few seconds. A window that stayed at its largest would take 10 s on this one.
+     */
+    @Test
+    fun aReadDoesNotWaitBehindAFullWindowOnASlowLink() = raftRunTest {
+        val config = RaftConfig(2.seconds, 3.seconds, 200.milliseconds, expectVirtualTime = true, random = Random(RAFT_TEST_SEED))
+        val sim = raftSim(this, backgroundScope, n = 2, config = config)
+        val leader = sim.awaitLeader(within = 30.seconds)
+        sim.awaitCommit(1, within = 5.seconds)
+        for (a in sim.nodeIds) for (b in sim.nodeIds - a) sim.network.setLinkPace(a, b, 100 * KIB)
+        repeat(4096) { backgroundScope.launch { leader.propose(ByteArray(KIB)) } }
+
+        val reads = mutableListOf<Long>()
+        while (leader.commitIndex.value < 4096) {
+            val start = testScheduler.currentTime
+            leader.readIndex()
+            reads += testScheduler.currentTime - start
+            delay(100)
+        }
+
+        assertAll(
+            { assertTrue(reads.size > 10, "rig: ${reads.size} reads") },
+            { assertTrue(reads.max() < 4000, "the reads took $reads ms") },
+        )
+    }
+
     /** What the voter forwards fills its link to the leader, so its answers come late. Entries reach it as quickly as ever. */
     @Test
     fun aVoterWhoseWayBackIsBusyKeepsUp() = busyWayBack(entryBytes = 8 * KIB, losesSomeFirst = false)
