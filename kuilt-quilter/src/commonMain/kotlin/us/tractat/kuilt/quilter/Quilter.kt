@@ -43,6 +43,8 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.Quilter")
 
@@ -679,7 +681,8 @@ public class Quilter<S : Quilted<S>>(
      * The [ReplicaId] each peer has named as its own, in a digest or a whole state (#3622). It is
      * what lets eviction drop the receive cursor of the replica behind an evicted [PeerId], so the
      * vector a [QuiltMessage.VectorDigest] carries does not grow with every replica that ever
-     * joined. Dropped on eviction. Under [lock].
+     * joined. Dropped on eviction, and replaced when the peer names another ([learnReplicaOf]).
+     * Under [lock].
      */
     private val replicaOf: MutableMap<PeerId, ReplicaId> = mutableMapOf()
 
@@ -1529,7 +1532,7 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Drops the receive cursor, inbound buffer and resend retry of the replica [peer] named as its
+     * Drops the receive cursor, inbound buffer and resend retry of the replica [peer] last named as its
      * own, unless another known peer still names it (a replica back under a new [PeerId]), so the
      * vector we send stops carrying it (#3622). Under [lock].
      *
@@ -1553,6 +1556,17 @@ public class Quilter<S : Quilted<S>>(
             if (rememberedCursors.size > REMEMBERED_CURSORS) rememberedCursors.remove(rememberedCursors.keys.first())
         }
         forgetReceived(gone)
+    }
+
+    /**
+     * Records that [peer] writes as [named], and forgets the replica it wrote as before
+     * ([forgetReplicaOf]). A peer that starts again writes under a new id ([freshReplicaId]), and may
+     * be back long before eviction, which would then find only the new one to forget. Under [lock].
+     */
+    private fun learnReplicaOf(peer: PeerId, named: ReplicaId) {
+        if (replicaOf[peer] == named) return
+        forgetReplicaOf(peer)
+        replicaOf[peer] = named
     }
 
     private fun isStale(peer: PeerId, nowMs: Long): Boolean {
@@ -2226,7 +2240,7 @@ public class Quilter<S : Quilted<S>>(
         upThrough: Long,
         collectedThrough: Long,
     ): Boolean {
-        replicaOf[sender] = senderReplica
+        learnReplicaOf(sender, senderReplica)
         val current = truth.state
         val state = readState(sender, needs, bytes)
         val merged = state?.let { mergedWith(sender, it) }
@@ -2279,7 +2293,7 @@ public class Quilter<S : Quilted<S>>(
      * would have done.
      */
     private fun onVectorDigest(sender: PeerId, msg: QuiltMessage.VectorDigest) {
-        replicaOf[sender] = msg.sender
+        learnReplicaOf(sender, msg.sender)
         val firstOnThisLink = digestSeenThisLink.add(sender)
         val seen = msg.seen
         if (msg.root == stateRoot()) {
@@ -2794,13 +2808,36 @@ private data class StatePair(val theirs: Long, val ours: Long)
 private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVector, val expiry: Job)
 
 /**
- * Convenience factory for [Quilter] that names the replica after its seam.
+ * An id for one [Quilter] of [peer] to write under, a new one at each call: the peer's own id, a `~`, and random digits.
  *
- * It defaults [replica] to `ReplicaId(seam.selfId.value)` — a safe default because each
- * `Seam` has a unique [us.tractat.kuilt.core.Seam.selfId], satisfying the one-instance-per-
- * `(replica, CRDT-type)` precondition as long as each peer creates exactly one replicator per
- * CRDT type. Override [replica] when you need a custom id (e.g. a stable persistent id that
- * survives reconnects with a different peer identity).
+ * It is new so that a peer that restarts with nothing stored does not name its first writes as it named the first ones of its
+ * last run. The merge takes two writes with one name for the same one, and drops both or counts one (#4821). The id of a peer
+ * is often the same in each run. One that acts as a persona always has the same.
+ *
+ * It starts with the peer's id so that a log can be read, and so that two peers that write at once are ordered by their ids
+ * and not by chance.
+ *
+ * Every id that has written stays in the data for good, at about the length of the id. So a peer that starts often, in a room
+ * whose data lives for years, is better off with one id of its own, if it stores the data. [ReplicaId] says when that is safe.
+ */
+@OptIn(ExperimentalUuidApi::class)
+public fun freshReplicaId(peer: PeerId): ReplicaId {
+    val digits = Uuid.random().toLongs { high, _ -> (high.toULong() % FRESH_ID_LIMIT).toString(FRESH_ID_RADIX) }
+    return ReplicaId("${peer.value}~${digits.padStart(FRESH_ID_DIGITS, '0')}")
+}
+
+private const val FRESH_ID_RADIX = 36
+
+/** Random digits, about 51 bits. They only have to tell the runs of one peer apart: ten thousand of them meet by a chance of one in 70 million. */
+private const val FRESH_ID_DIGITS = 10
+private const val FRESH_ID_LIMIT = 3_656_158_440_062_976UL // 36^10
+
+/**
+ * Convenience factory for [Quilter] that gives it a new [replica] id ([freshReplicaId]).
+ *
+ * Read the id from [Quilter.replica] wherever a write asks for one. Pass a [replica] of your own if the app stores the state
+ * and restores it before it writes, or if something else has to know this peer's writes by its peer id, as a
+ * [BoundedCounterTransferCoordinator] does.
  *
  * ```kotlin
  * val tally = Quilter(seam, PNCounter.ZERO, PNCounter.serializer(), scope)
@@ -2811,7 +2848,7 @@ private class OutstandingFullStateRequest(val peer: PeerId, val seen: VersionVec
  * @param initial the starting CRDT state (typically the zero/empty value).
  * @param valueSerializer the [KSerializer] for [S], the constructor's `stateSerializer`.
  * @param scope the [CoroutineScope] whose [Job] parents the replicator's owned child job.
- * @param replica this peer's [ReplicaId]; defaults to `ReplicaId(seam.selfId.value)`.
+ * @param replica this peer's [ReplicaId]; defaults to a new one, [freshReplicaId].
  *   **Prefer a new one for each `Quilter`.** Every new `Quilter` numbers its deltas from 1 again.
  *   A peer that still holds an earlier `Quilter`'s receive cursor for this id starts counting again
  *   when a new delta carries something it lacks, which costs at most a [QuiltMessage.Resend] round
@@ -2839,7 +2876,7 @@ public fun <S : Quilted<S>> Quilter(
     initial: S,
     valueSerializer: KSerializer<S>,
     scope: CoroutineScope,
-    replica: ReplicaId = ReplicaId(seam.selfId.value),
+    replica: ReplicaId = freshReplicaId(seam.selfId),
     config: QuilterConfig = QuilterConfig(),
     clock: MonotonicMillis = MonotonicMillis.System,
     binaryFormat: BinaryFormat = Cbor,

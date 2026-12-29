@@ -138,6 +138,8 @@ public class GamePresence(
         initial = EphemeralMap.empty(),
         valueSerializer = EphemeralMap.serializer(String.serializer()),
         scope = presenceScope,
+        // The board is read by peer id, and each peer writes only its own entry, which has no dots to reuse.
+        replica = ReplicaId(seam.selfId.value),
         config = QuilterConfig(expectVirtualTime = expectVirtualTime),
         clock = clock,
         random = random,
