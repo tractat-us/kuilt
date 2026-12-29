@@ -29,7 +29,7 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
     /** Those that had a turn, and how many of its turns each has had in vain. The one that was asked longest ago comes first. */
     private val inVain = mutableMapOf<NodeId, Int>()
 
-    /** Whose turn it is, until it has led or the turn is over. */
+    /** Whose turn it is, until the turn is over. */
     private var asked: NodeId? = null
 
     private var wait = shortestWait
@@ -48,7 +48,6 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
      * to say so, before anybody has another.
      */
     fun begin(voters: Set<NodeId>) {
-        turnIsOver()
         readsTheLog.clear()
         heardBefore = voters
         val longer = waiting
@@ -95,7 +94,7 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
         waiting = scope.launch { delay(now) }
     }
 
-    /** The voter that was asked has not taken over: its time is up, or this node leads again. */
+    /** The voter that was asked has not taken over in time. That comes before this node can be elected again, since a node that is too old for its log stands late. */
     fun turnIsOver() {
         asked?.let { inVain[it] = inVain.getValue(it) + 1 }
         asked = null
@@ -112,7 +111,6 @@ internal class SuccessorSearch(private val scope: CoroutineScope, private val sh
         inVain.clear()
         asked = null
         wait = shortestWait
-        waiting?.cancel()
     }
 
     private fun isThere(voter: NodeId, heardSince: Set<NodeId>) = voter in heardBefore || voter in heardSince

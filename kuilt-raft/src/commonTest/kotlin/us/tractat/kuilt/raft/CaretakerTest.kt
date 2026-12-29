@@ -409,6 +409,38 @@ class CaretakerTest {
         assertEquals(n2, g.idOf(g.sim.awaitLeader(within = 20.milliseconds)))
     }
 
+    /** A `TimeoutNow` can get lost, so one turn in vain proves nothing about `n2`. The wait is long here, since `n1` was asked often before. */
+    @Test
+    fun oneTurnInVainIsNotEnoughToSaySo() = raftRunTest {
+        val g = group(listOf(n1, n2, o), up = setOf(n1, o), logs = mapOf(o to withX), onlyOWinsFirst = 1)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.awaitCaretaker(o)
+        delay(200)
+        g.sim.restart(n2)
+        fun askedN2() = g.turns.count { it.first == n2 }
+        g.sim.awaitTrue("n2 is asked") { askedN2() == 1 }
+        delay(50)
+        assertEquals(1, askedN2(), "the rig: its turn is over and it had no other, ${g.turns}")
+        assertTrue(g.sim.nodes.values.none { it.groupWaitsForUpdate.value })
+        g.sim.awaitTrue("n2 is asked again") { askedN2() == 2 }
+        delay(50)
+        assertTrue(g.sim.nodes.values.all { it.groupWaitsForUpdate.value })
+    }
+
+    /** Both have all of the log, and the one whose turn is next goes away. The other one is asked in its place. */
+    @Test
+    fun aVoterThatIsGoneDoesNotKeepItsPlace() = raftRunTest {
+        val g = group(listOf(n1, n2, o), logs = mapOf(o to withX), onlyOWinsFirst = 1)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.sim.awaitTrue("each had two turns") { g.turns.size == 4 }
+        val (next, last) = g.turns.takeLast(2).map { it.first }
+        g.sim.crash(next)
+        g.sim.awaitTrue("$last is asked again") { g.turns.size > 4 }
+
+        assertEquals(last, g.turns[4].first)
+        assertEquals(listOf(o), g.won)
+    }
+
     /** `n2` goes away while a snapshot is on its way to it. Nobody waits for that. */
     @Test
     fun aSnapshotToAVoterThatIsGoneMakesNobodyWaitLonger() = raftRunTest {
