@@ -286,7 +286,7 @@ late-joiner full-state sync, and [Scaling to many peers](#scaling-to-many-peers)
     assertEquals(false, claim("north", "bob", 2L), "already taken — nothing published, no frame sent")
 ```
 
-Use plain `mutate { … }` when the transform always writes.
+Use plain `mutate { … }` when the transform always writes. Neither block may write the same `Quilter`, also not through a helper that calls `mutate`: that throws, since the two writes would delete each other. Make the second write after the first has returned.
 
 **Intent:** publish a last write and then leave — a departure notice, a final score — without the teardown cancelling it. You are about to put a `yield()` or a `delay` between the write and `close()`.
 **Primitive:** `Quilter.drainAndClose()`. `apply` and `mutate` return with the frame still queued on the replica's own scope, and `close()` cancels that scope, so `apply` then `close` loses the frame and the peer lingers as present. A `yield()` only moves the loss: the send gets as far as its first suspension inside the seam and is cancelled there. Wrap the drain in your own timeout, since a seam can hold a send as long as it likes; the replica ends up closed even when the timeout fires.
