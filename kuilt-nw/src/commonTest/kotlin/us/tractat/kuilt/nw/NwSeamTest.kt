@@ -2,15 +2,19 @@
 
 package us.tractat.kuilt.nw
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -50,15 +54,6 @@ class NwSeamTest {
 
     private companion object {
         const val TYPE = "_kuilt._tcp"
-        /** Bounded pump: run current-virtual-time tasks until [cond] or the cap. Never hangs. */
-        fun TestScope.pumpUntil(maxPumps: Int = 500, cond: () -> Boolean): Boolean {
-            repeat(maxPumps) {
-                if (cond()) return true
-                testScheduler.runCurrent()
-            }
-            return cond()
-        }
-
         /**
          * Bounded pump until [read] STOPS MOVING for [stableFor] consecutive pumps; returns the
          * settled value. Never hangs (capped at [maxPumps]).
@@ -85,16 +80,6 @@ class NwSeamTest {
             }
             return read()
         }
-
-        /**
-         * A dedicated child scope per seam: still a child of [TestScope.backgroundScope] (so it is
-         * cancelled at test teardown) but with its OWN [Job], so one seam's teardown — which cancels
-         * the scope it was given via `latchTorn` — does NOT cancel the other seams' loops or the
-         * assertion collectors. Passing the shared `backgroundScope` masked teardown: the first
-         * `close()` cancelled every seam and every `incoming` collector at once.
-         */
-        fun TestScope.seamScope(): CoroutineScope =
-            CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
     }
 
     /** Endpoint the radio maps back to device `dev-<i>` (see FakeNwRadio's `ep-<deviceId>`). */
@@ -165,7 +150,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun broadcastReachesEveryPeerAttributedToTheSender() = runTest(StandardTestDispatcher()) {
+    fun broadcastReachesEveryPeerAttributedToTheSender() = nwTest {
         val (a, b, c) = buildMesh(3)
         a.seam.broadcast("hello".encodeToByteArray())
         pumpUntil { b.received.isNotEmpty() && c.received.isNotEmpty() }
@@ -182,7 +167,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun sendToDeliversToTheAddressedPeerOnly() = runTest(StandardTestDispatcher()) {
+    fun sendToDeliversToTheAddressedPeerOnly() = nwTest {
         val (a, b, c) = buildMesh(3)
         a.seam.sendTo(c.peerId, "direct".encodeToByteArray())
         pumpUntil { c.received.isNotEmpty() }
@@ -196,7 +181,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun sendToAbsentPeerThrowsPeerNotConnected() = runTest(StandardTestDispatcher()) {
+    fun sendToAbsentPeerThrowsPeerNotConnected() = nwTest {
         val (a, _, _) = buildMesh(3)
         assertFailsWith<PeerNotConnected> {
             a.seam.sendTo(PeerId("peer-absent"), "nope".encodeToByteArray())
@@ -204,16 +189,16 @@ class NwSeamTest {
     }
 
     @Test
-    fun doubleDialCollapsesToOneConnectionWithExactlyOnceDelivery() = runTest(StandardTestDispatcher()) {
+    fun doubleDialCollapsesToOneConnectionWithExactlyOnceDelivery() = nwTest {
         // A 2-node mesh double-dials (A→B and B→A). Dedup must keep exactly ONE connection so
         // a broadcast is delivered exactly once — not duplicated over both underlying links.
         //
         // #2390: until this test read [FakeNwRadio.liveLinkCount] it proved only the exactly-once
-        // half of its own name. Delivery cannot see the collapse: broadcast/sendTo fan out over
-        // NwSeam's `registry`, one connection per peer, so a duplicate link dedup FAILED to close
+        // half of its own name. Delivery cannot see the collapse: broadcast/sendTo use one
+        // link to each peer, so a duplicate link the mesh FAILED to close
         // carries no frames — it is a wasted socket, not a duplicating one — and `peers` is a Set,
-        // which a second link cannot change either. Deleting resolveIdentity's dedup outright left
-        // all 186 tests in this module green.
+        // which a second link cannot change either. A seam that kept both left every other test
+        // in this module green.
         val radio = FakeNwRadio()
         val (a, b) = buildMesh(2, radio = radio)
 
@@ -241,7 +226,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun everyMeshSizeSettlesAtExactlyOneLiveLinkPerPeerPair() = runTest(StandardTestDispatcher()) {
+    fun everyMeshSizeSettlesAtExactlyOneLiveLinkPerPeerPair() = nwTest {
         // The #2390 property at the sizes that can distinguish it. A 2-node mesh alone cannot: it
         // settles at 1 link, and `n - 1`, `n / 2` and the constant 1 all yield 1 there too, so a
         // wrong formula reads as correct. Sweeping n = 2, 3, 4 pins the count to 1, 3, 6 — the
@@ -270,7 +255,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun everyNodePeersConvergesToAllIds() = runTest(StandardTestDispatcher()) {
+    fun everyNodePeersConvergesToAllIds() = nwTest {
         val devices = buildMesh(4)
         val allIds = devices.map { it.peerId }.toSet()
         assertAll(
@@ -281,7 +266,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun closeDrivesTornAndCollapsesPeers() = runTest(StandardTestDispatcher()) {
+    fun closeDrivesTornAndCollapsesPeers() = nwTest {
         val (a, _, _) = buildMesh(3)
         a.seam.close()
         pumpUntil { a.seam.state.value is SeamState.Torn }
@@ -293,7 +278,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun closeStopsAdvertisingAndBrowsing() = runTest(StandardTestDispatcher()) {
+    fun closeStopsAdvertisingAndBrowsing() = nwTest {
         // #1419 (I3): NwSeam owns the close lifecycle and holds the NwApi that NwLoom.weave started
         // advertising/browsing on — so close() MUST stop the advertiser and the browser. On a real device
         // an un-stopped NWListener/NWBrowser keeps the Bonjour advertiser + AWDL up and retains RealNwApi
@@ -309,7 +294,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun closeConcurrentWithARemoteDepartureAlwaysEndsTornNeverReformsToWeaving() = runTest(StandardTestDispatcher()) {
+    fun closeConcurrentWithARemoteDepartureAlwaysEndsTornNeverReformsToWeaving() = nwTest {
         // #1513 review Fix 2: latchTorn writes _state=Torn UNDER the seam lock, so a concurrent locked
         // eviction (evictPeerLocked's Woven→Weaving reform) can never clobber terminal Torn back to Weaving.
         // A single-thread test dispatcher can't reproduce the true multi-threaded window, but this asserts
@@ -335,7 +320,7 @@ class NwSeamTest {
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamB.close() }
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamA.close() }
         assertTrue(pumpUntil { seamA.state.value is SeamState.Torn }, "A latched Torn")
-        pumpUntil(maxPumps = 100) { false } // let any (wrong) reform-to-Weaving surface
+        pumpUntil(steps = 100) { false } // let any (wrong) reform-to-Weaving surface
 
         assertAll(
             { assertTrue(seamA.state.value is SeamState.Torn, "A stays Torn — a concurrent eviction never un-tears it to Weaving (was ${seamA.state.value})") },
@@ -344,7 +329,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun incomingCompletesOnClose() = runTest(StandardTestDispatcher()) {
+    fun incomingCompletesOnClose() = nwTest {
         // Per-seam scopes: closing seamA cancels only ITS scope, not the collector below. So the
         // collector can only terminate because spool.close() completed incoming — proving the
         // completion contract, not that a shared scope was cancelled out from under it.
@@ -374,13 +359,13 @@ class NwSeamTest {
     }
 
     @Test
-    fun selfConnectionIsDroppedAndSelfNeverJoinsTheRoster() = runTest(StandardTestDispatcher()) {
+    fun selfConnectionIsDroppedAndSelfNeverJoinsTheRoster() = nwTest {
         // #1466 root cause. Real Bonjour returns a device's OWN advertisement to its own browser — and
         // in the election mesh both peers advertise the SAME Rendezvous.New service name, so NwLoom
         // discovers self and dials it. (FakeNwRadio omits self from discovery, which is exactly why this
         // shipped uncaught — so we drive the self-dial explicitly here.) NwSeam MUST NOT register that
-        // self-connection: registering self puts selfId in the roster/registry, and when the self-link
-        // later fails, connectionClosedLoop evicts self — dropping this peer from its OWN roster with no
+        // self-connection: registering self puts selfId in the roster, and when the self-link
+        // later fails, the seam lets self go — dropping this peer from its OWN roster with no
         // Torn (peers → [otherPeer], state stays Woven), silently wedging every consumer keying on
         // peers/host. The self-link must be dropped: self stays alone, no remote resolves.
         val radio = FakeNwRadio()
@@ -404,7 +389,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun aMisresolvedDialNeverMarksTheDialledPeersEndpointAsSelf() = runTest(StandardTestDispatcher()) {
+    fun aMisresolvedDialNeverMarksTheDialledPeersEndpointAsSelf() = nwTest {
         // #2416, observed on hardware 2026-08-15 (two iPhone 17 Pro, kuilt 0.7.0-dev.1248). Under
         // Rendezvous.New identity comes from the TXT PeerId but the DIAL goes to a shared Bonjour name
         // that mDNS re-resolves at connect time — so a dial armed FOR a real peer can land on the local
@@ -443,7 +428,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun aGenuineSelfDialStillSettlesSoTheLoomStopsRedialingIt() = runTest(StandardTestDispatcher()) {
+    fun aGenuineSelfDialStillSettlesSoTheLoomStopsRedialingIt() = nwTest {
         // POSITIVE CONTROL for the #2416 guard above. That fix narrows WHEN a self-resolved connection
         // settles its dialled endpoint, and before it no test pinned the settling at all — the only other
         // `settledEndpoints` assertions in this file concern a PEER's endpoint (#1513 departure). An
@@ -490,7 +475,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun sendFailureOnLastPeerReformsToWeavingNotTorn() = runTest(StandardTestDispatcher()) {
+    fun sendFailureOnLastPeerReformsToWeavingNotTorn() = nwTest {
         // #1513: a send failure that evicts the LAST remote re-forms the seam to Weaving (recoverable) —
         // NOT Torn — and keeps incoming OPEN, so NwLoom can redial. (Pre-#1513 this tore to
         // Torn(RemoteRequested) and completed incoming.)
@@ -513,7 +498,7 @@ class NwSeamTest {
         apiA.failSend = true
         seamA.broadcast("boom".encodeToByteArray())
         assertTrue(pumpUntil { seamA.peers.value == setOf(seamA.selfId) }, "A evicted B via send failure")
-        pumpUntil(maxPumps = 50) { false } // give a wrong Torn/incoming-completion a chance to surface
+        pumpUntil(steps = 50) { false } // give a wrong Torn/incoming-completion a chance to surface
 
         assertAll(
             { assertTrue(seamA.state.value is SeamState.Weaving, "A re-forms to Weaving, NOT Torn — was ${seamA.state.value}") },
@@ -523,7 +508,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun aSendOntoALinkTheRemoteAlreadyDestroyedEvictsThePeer() = runTest(StandardTestDispatcher()) {
+    fun aSendOntoALinkTheRemoteAlreadyDestroyedEvictsThePeer() = nwTest {
         // #2455, the REACTION half. The field shape behind #2425: the remote destroyed its end of the link
         // and no close ever reached this side, so the seam still holds the connection and writes the next
         // frame onto it. That write must fail, and the failure must EVICT — not merely be raised.
@@ -554,20 +539,20 @@ class NwSeamTest {
         radio.severLinksSilently("dev-1")
         // Rig check: A must still believe B is present, or the eviction below would have a second possible
         // cause (the close/STATE routes) and this test would pass without the send path ever running.
-        pumpUntil(maxPumps = 50) { false } // let any other teardown route this sever might trip surface first
+        pumpUntil(steps = 50) { false } // let any other teardown route this sever might trip surface first
         assertEquals(
             setOf(PeerId("peer-0"), PeerId("peer-1")),
             seamA.peers.value,
             "rig check: a silent sever must leave A holding B — otherwise some other route is doing the eviction",
         )
 
-        seamA.sendTo(PeerId("peer-1"), "onto-a-dead-connection".encodeToByteArray())
+        assertFailsWith<PeerNotConnected> { seamA.sendTo(PeerId("peer-1"), "onto-a-dead-connection".encodeToByteArray()) }
 
         assertTrue(
             pumpUntil { seamA.peers.value == setOf(seamA.selfId) },
-            "A must evict B via removeByConn once the send onto the destroyed link fails — was ${seamA.peers.value}",
+            "A must evict B once the send onto the destroyed link fails — was ${seamA.peers.value}",
         )
-        pumpUntil(maxPumps = 50) { false } // give a wrong Torn / incoming-completion a chance to surface
+        pumpUntil(steps = 50) { false } // give a wrong Torn / incoming-completion a chance to surface
         assertAll(
             { assertEquals(setOf(seamA.selfId), seamA.peers.value, "A's peers collapse to {A}") },
             { assertTrue(seamA.state.value is SeamState.Weaving, "a last-remote send-failure eviction re-forms to Weaving, not Torn — was ${seamA.state.value}") },
@@ -583,7 +568,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun remotePeerDepartureCollapsesPeersAndReformsToWeavingNotTorn() = runTest(StandardTestDispatcher()) {
+    fun remotePeerDepartureCollapsesPeersAndReformsToWeavingNotTorn() = nwTest {
         // #1513 policy: a peer loss is RECOVERABLE, not terminal. A 2-node mesh forms (A.peers == {A,B},
         // Woven). B departs — its close() disconnects B's connections, so the radio delivers
         // connectionClosed to A's surviving link. A must remove B (peers → {A}) and RE-FORM
@@ -609,7 +594,7 @@ class NwSeamTest {
         seamB.close()
         assertTrue(pumpUntil { seamA.peers.value == setOf(seamA.selfId) }, "A evicted B, peers collapse to {A}")
         // Give any (wrongly) latched Torn / incoming completion a chance to surface — must NOT happen.
-        pumpUntil(maxPumps = 50) { false }
+        pumpUntil(steps = 50) { false }
 
         assertAll(
             { assertEquals(setOf(seamA.selfId), seamA.peers.value, "A's peers collapse to {A}") },
@@ -619,7 +604,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun pathLossThatRecoversWithinGraceKeepsThePeerAndDoesNotTear() = runTest(StandardTestDispatcher()) {
+    fun pathLossThatRecoversWithinGraceKeepsThePeerAndDoesNotTear() = nwTest {
         // #1478: a Network.framework connection that loses its path goes ready→waiting (NOT failed),
         // firing NO close. NwSeam arms a grace timer on viable=false; if the path recovers (viable=true)
         // before the grace expires, the timer is cancelled and the peer STAYS — no tear.
@@ -653,7 +638,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun pathLossThatExhaustsGraceReformsToWeavingNotTorn() = runTest(StandardTestDispatcher()) {
+    fun pathLossThatExhaustsGraceReformsToWeavingNotTorn() = nwTest {
         // #1478 + #1513: a path loss that does NOT recover within the grace evicts the peer, but that is
         // now RECOVERABLE — the last-remote eviction re-forms Woven→Weaving (peers → {self}) and keeps
         // incoming OPEN so NwLoom redials. (Pre-#1513 this latched Torn(Unreachable) and completed incoming.)
@@ -678,7 +663,7 @@ class NwSeamTest {
         testScheduler.runCurrent()
         testScheduler.advanceTimeBy(grace.inWholeMilliseconds + 1)
         assertTrue(pumpUntil { seamA.peers.value == setOf(seamA.selfId) }, "grace exhausted → A evicted B")
-        pumpUntil(maxPumps = 50) { false }
+        pumpUntil(steps = 50) { false }
 
         assertAll(
             { assertEquals(setOf(seamA.selfId), seamA.peers.value, "A's peers collapse to {A}") },
@@ -688,7 +673,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun devicePathUnsatisfiedDrivesFastSelfLossAndReformsAfterGrace() = runTest(StandardTestDispatcher()) {
+    fun devicePathUnsatisfiedDrivesFastSelfLossAndReformsAfterGrace() = nwTest {
         // #1618 Track A: on a 2-phone airplane drop, the dropped phone's radios go off and its device-wide
         // NWPathMonitor reports `unsatisfied` — but its per-connection `ready→waiting` signal may not fire
         // promptly, so the phone used to learn of the loss only from the peer's 15s silence. This wires the
@@ -718,7 +703,7 @@ class NwSeamTest {
         testScheduler.runCurrent()
         testScheduler.advanceTimeBy(grace.inWholeMilliseconds + 1)
         assertTrue(pumpUntil { seamA.peers.value == setOf(seamA.selfId) }, "device-path grace exhausted → A evicted B")
-        pumpUntil(maxPumps = 50) { false }
+        pumpUntil(steps = 50) { false }
 
         assertAll(
             { assertEquals(setOf(seamA.selfId), seamA.peers.value, "A's peers collapse to {A}") },
@@ -728,7 +713,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun devicePathUnsatisfiedThenSatisfiedWithinGraceDoesNotTear() = runTest(StandardTestDispatcher()) {
+    fun devicePathUnsatisfiedThenSatisfiedWithinGraceDoesNotTear() = nwTest {
         // #1618 Track A false-positive safety: NWPathMonitor fires `unsatisfied` on every transient path
         // reshuffle (a brief total-loss blip, Wi-Fi↔cellular churn). An UNgraced tear would evict healthy
         // sessions. Reusing the #1478 grace makes a recovering blip a no-op: the device path going back to
@@ -763,7 +748,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun reconnectAfterReformFlipsWeavingBackToWoven() = runTest(StandardTestDispatcher()) {
+    fun reconnectAfterReformFlipsWeavingBackToWoven() = nwTest {
         // #1513 test 2: after a peer loss re-forms the seam to Weaving, a fresh connection to the same
         // peer must flip it back Woven (the existing addPeerLocked path). A 2-seam pair forms over a
         // single dial (A's live link to B is deterministically conn-dev-0-0); a path-loss grace expiry
@@ -797,7 +782,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun viabilityLossObservedBeforeConnIsTrackedIsReconciledOnRegistrationNoZombie() = runTest(StandardTestDispatcher()) {
+    fun viabilityLossObservedBeforeConnIsTrackedIsReconciledOnRegistrationNoZombie() = nwTest {
         // #1509 lost-wakeup race: viability is latest-value STATE that never re-emits an unchanged value.
         // If a `viable=false` for a connection is observed BEFORE the seam has registered that conn in
         // `conns` (the common startup window — a path drops right after `ready`, and the viability collector
@@ -821,7 +806,7 @@ class NwSeamTest {
         apiA.emitConnectionViability(live, viable = false)
         testScheduler.runCurrent()
         // 2) Now `conns` catches up: A dials B → connectionOpened(conn-dev-0-0) registers the conn and the
-        //    NwHello exchange weaves A→B. On registration the seam must re-reconcile the LATEST viability
+        //    greeting weaves A→B. On registration the seam must re-reconcile the LATEST viability
         //    (still {conn-dev-0-0=false}, unchanged so the StateFlow never re-emits it) and arm the timer.
         apiA.connect(NwEndpoint(id = "ep-dev-1", serviceName = "svc-1"))
         assertTrue(pumpUntil { seamA.peers.value.size == 2 }, "A wove to 2 peers")
@@ -838,7 +823,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun latestViabilityRecoveryIsNeverLostUnderBufferPressureNoSpuriousTear() = runTest(StandardTestDispatcher()) {
+    fun latestViabilityRecoveryIsNeverLostUnderBufferPressureNoSpuriousTear() = nwTest {
         // #1509: viability is per-connection STATE, not a fire-and-forget event. Under buffer pressure the
         // OLD tryEmit event stream could DROP a `viable=true` recovery, stranding NwSeam's armed grace timer
         // → a spurious tear of a healthy, recovered peer ~grace later. Represented as drop-tolerant
@@ -878,14 +863,14 @@ class NwSeamTest {
     }
 
     @Test
-    fun tornStaysTornAndSendsThrowAfterClose() = runTest(StandardTestDispatcher()) {
+    fun tornStaysTornAndSendsThrowAfterClose() = nwTest {
         val (a, b, _) = buildMesh(3)
         a.seam.close()
         pumpUntil { a.seam.state.value is SeamState.Torn }
 
         // A late remote close (e.g. B tears its own side) must not un-tear A.
         b.seam.close()
-        pumpUntil(maxPumps = 50) { false }
+        pumpUntil(steps = 50) { false }
 
         assertAll(
             { assertTrue(a.seam.state.value is SeamState.Torn, "still Torn after churn") },
@@ -895,202 +880,98 @@ class NwSeamTest {
         assertFailsWith<IllegalStateException> { a.seam.sendTo(b.peerId, "x".encodeToByteArray()) }
     }
 
+    /** #1528. A late chunk of a connection that is over must neither bring it back nor be read as the greeting of a new one. */
     @Test
-    fun bufferedFrameOnATombstonedConnDoesNotResurrectItOrRegisterAPhantomPeer() = runTest(StandardTestDispatcher()) {
-        // #1528 part A (tombstone). A connId that was removed from `conns` (here: a self-connection the
-        // guard drops) must NOT be resurrected by a late/buffered frame that arrives on it afterwards.
-        // Pre-fix, getOrCreateConn re-creates a fresh ConnState (resolvedPeerId=null), so the late DATA
-        // frame is misparsed as an NwHello and a PHANTOM peer is registered. Post-fix the connId is
-        // tombstoned and the frame is dropped. A genuinely-new conn is unaffected (#1509 non-regression),
-        // proven by the still-live peer-1 link below.
+    fun whatComesLateOnAConnectionThatIsOverIsDropped() = nwTest {
+        val pair = Pair(this)
+        val over = pair.bare.dial("dev-0")
+        testScheduler.runCurrent()
+        val here = pair.apiA.connectionStates.value.keys.last()
+        pair.radio.disconnect("dev-0", here)
+        assertTrue(pumpUntil { here.value !in pair.a.seam.formationSnapshot().connections.map { it.connId } }, "still known")
+
+        pair.apiA.emitBytesReceived(NwBytesReceived(here, encodeFrame(byteArrayOf(1))))
+        pair.apiA.emitConnectionOpened(NwConnectionOpened(here, endpoint = null))
+        testScheduler.runCurrent()
+
+        assertFalse(here.value in pair.a.seam.formationSnapshot().connections.map { it.connId }, "$over came back")
+        pair.assertStillTalking(this)
+    }
+
+    /** #1528. A far end that says no kuilt greeting costs its own connection and nothing else. */
+    @Test
+    fun aFirstFrameThatIsNoGreetingCostsOnlyItsConnection() = nwTest {
+        val pair = Pair(this)
+        val bad = pair.bare.dial("dev-0")
+        pair.bare.send(bad, encodeFrame(byteArrayOf(0x7F, 0x7F, 0x7F, 0x7F, 0x7F, 0x7F)))
+
+        assertTrue(pumpUntil { !pair.radio.isLive(bad) }, "the connection is still open")
+        pair.assertStillTalking(this)
+    }
+
+    /** #1528. A length that no frame may have leaves that connection's bytes unreadable for good. */
+    @Test
+    fun aBadLengthOnALiveConnectionCostsOnlyThatConnection() = nwTest {
         val radio = FakeNwRadio()
-        val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val self = PeerId("peer-0")
-        val seamA = NwSeam(self, apiA, seamScope(), Random(0))
-        val received = mutableListOf<Swatch>()
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamA.incoming.collect { received += it } }
-        testScheduler.runCurrent()
+        val (a, b, c) = buildMesh(3, radio = radio)
+        val toB = radio.liveEndBetween("dev-0", "dev-1")
+        a.api.emitBytesReceived(NwBytesReceived(toB, byteArrayOf(0x7F, -1, -1, -1)))
 
-        // A genuinely-new inbound conn resolves to a REAL remote peer-1 — the #1509 path that MUST keep working.
-        val live = NwConnectionId("c-live")
-        apiA.emitConnectionOpened(NwConnectionOpened(live, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(
-            NwBytesReceived(live, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 }))),
-        )
-        assertTrue(pumpUntil { PeerId("peer-1") in seamA.peers.value }, "peer-1 resolved on the live conn")
-
-        // A self-connection: its remote resolves to selfId, so the guard removes it from `conns` (and, once
-        // fixed, tombstones it).
-        val selfConn = NwConnectionId("c-self")
-        apiA.emitConnectionOpened(NwConnectionOpened(selfConn, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(
-            NwBytesReceived(selfConn, encodeFrame(NwWire.encodeHello(self, ByteArray(NONCE_BYTES) { 2 }))),
-        )
-        testScheduler.runCurrent()
-        assertEquals(setOf(self, PeerId("peer-1")), seamA.peers.value, "self never joins the roster (pre-condition)")
-
-        // Late, buffered DATA frame arrives on the just-removed self-conn — pre-fix this resurrects it and is
-        // misparsed as an NwHello for a phantom peer.
-        apiA.emitBytesReceived(
-            NwBytesReceived(selfConn, encodeFrame(NwWire.encodeHello(PeerId("phantom-peer"), ByteArray(NONCE_BYTES) { 3 }))),
-        )
-        testScheduler.runCurrent()
-
-        // The receive loop is still healthy: a later legit frame on the live conn is still delivered.
-        apiA.emitBytesReceived(NwBytesReceived(live, encodeFrame(NwWire.encodeData("still-alive".encodeToByteArray()))))
-        pumpUntil { received.any { it.decodeToString() == "still-alive" } }
-
+        assertTrue(pumpUntil { !radio.isLive(toB) }, "the connection is still open")
+        c.seam.broadcast("still here".encodeToByteArray())
+        assertTrue(pumpUntil { a.received.any { it.decodeToString() == "still here" } }, "the seam is deaf")
         assertAll(
-            { assertEquals(setOf(self, PeerId("peer-1")), seamA.peers.value, "no phantom peer from the resurrected tombstoned conn") },
-            { assertTrue(received.any { it.decodeToString() == "still-alive" }, "receive loop still delivers on the live conn") },
+            { assertFalse(b.peerId in a.seam.peers.value) },
+            { assertTrue(c.peerId in a.seam.peers.value) },
         )
     }
 
+    /** The binding tells of openings and of closings on two streams, so the end of a connection may be heard of first. */
     @Test
-    fun anUndecodableFirstFrameDoesNotKillTheReceiveLoop() = runTest(StandardTestDispatcher()) {
-        // #1528 part B (backstop). Even if a tombstone is missed, a first frame on an unresolved conn that
-        // fails NwHello.decode (garbage idLen, rejected by its own bounds check) must NOT propagate out of the collector and
-        // kill bytesReceivedLoop (leaving the seam permanently DEAF yet non-Torn). Pre-fix the throw escapes
-        // and kills the loop; post-fix the decode failure disconnects that conn and the loop keeps running —
-        // proven by a subsequent legit frame delivered on a DIFFERENT live conn.
-        val radio = FakeNwRadio()
-        val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val self = PeerId("peer-0")
-        val seamA = NwSeam(self, apiA, seamScope(), Random(0))
-        val received = mutableListOf<Swatch>()
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamA.incoming.collect { received += it } }
+    fun aConnectionThatIsHeardOfAfterItsEndIsNotTakenUp() = nwTest {
+        val api = FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "svc-0").also { it.reportsCloseStates = false }
+        val said = mutableListOf<NwConnectionId>()
+        api.beforeSend = { id, _ -> said += id }
+        val seam = NwSeam(PeerId("peer-0"), api, seamScope(), Random(0))
+        val conn = NwConnectionId("over-already")
+        api.emitConnectionClosed(NwConnectionClosed(conn, reason = null))
         testScheduler.runCurrent()
-
-        // A live conn resolved to peer-1.
-        val live = NwConnectionId("c-live")
-        apiA.emitConnectionOpened(NwConnectionOpened(live, endpoint = null))
+        api.emitConnectionOpened(NwConnectionOpened(conn, endpoint = null))
         testScheduler.runCurrent()
-        apiA.emitBytesReceived(
-            NwBytesReceived(live, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 }))),
-        )
-        assertTrue(pumpUntil { PeerId("peer-1") in seamA.peers.value }, "peer-1 resolved on the live conn")
-
-        // A genuinely-new conn whose FIRST frame is a well-TYPED hello with an undecodable body
-        // (idLen = 0x7fffffff — a declared length no buffer can satisfy, and one that overflows
-        // `4 + idLen`; see NwHello.decode). The type byte says "this is a hello", so the failure is in
-        // the body's own bounds check rather than in classification — which is what this test is about.
-        val bad = NwConnectionId("c-bad")
-        apiA.emitConnectionOpened(NwConnectionOpened(bad, endpoint = null))
-        testScheduler.runCurrent()
-        val garbage = encodeFrame(
-            byteArrayOf(
-                NwFrameType.Hello.code,
-                NW_WIRE_VERSION.toByte(),
-                0x7F.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
-            ),
-        )
-        apiA.emitBytesReceived(NwBytesReceived(bad, garbage))
-        testScheduler.runCurrent()
-
-        // The loop survived: a later legit frame on the live conn is still delivered.
-        apiA.emitBytesReceived(NwBytesReceived(live, encodeFrame(NwWire.encodeData("still-alive".encodeToByteArray()))))
-        pumpUntil { received.any { it.decodeToString() == "still-alive" } }
 
         assertAll(
-            { assertTrue(received.any { it.decodeToString() == "still-alive" }, "receive loop survived the undecodable frame and still delivers") },
-            { assertTrue(PeerId("peer-1") in seamA.peers.value, "peer-1 stays resolved") },
-            { assertTrue(seamA.state.value !is SeamState.Torn, "seam is not torn by the decode failure") },
+            { assertEquals(emptyList(), seam.formationSnapshot().connections) },
+            { assertEquals(emptyList(), said, "nobody is greeted on it") },
         )
     }
 
+    /** `NwApi` is public, so a binding may fail where kuilt's own do not. It is asked for its states once, as the seam is made (#3031). */
     @Test
-    fun aFramerLevelBadLengthPrefixOnALiveConnDoesNotKillTheReceiveLoop() = runTest(StandardTestDispatcher()) {
-        // #1528 finding 1 (framer-throw backstop). bytesReceivedLoop calls cs.framer.decode(bytes) UNGUARDED,
-        // and NwFramer.decode throws FrameTooLargeException on a bad 4-byte length prefix (negative or
-        // > maxFrameSize). A corrupt/hostile chunk on ANY live connection therefore escapes the collector and
-        // kills the receive loop — the exact deaf-seam symptom #1528 targets. Post-fix the framer throw routes
-        // through the same evict+tombstone+disconnect backstop as a hello-decode throw; the loop survives and
-        // keeps delivering on OTHER live conns. Fed as RAW bytes (NOT via encodeFrame) so the length prefix is
-        // the attacker-controlled garbage.
+    fun aBindingThatNoLongerSaysHowItsConnectionsAreCostsNothing() = nwTest {
         val radio = FakeNwRadio()
-        val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val self = PeerId("peer-0")
-        val seamA = NwSeam(self, apiA, seamScope(), Random(0))
-        val received = mutableListOf<Swatch>()
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamA.incoming.collect { received += it } }
-        testScheduler.runCurrent()
+        val api = object : NwApi by FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0") {
+            private val states = MutableStateFlow<Map<NwConnectionId, NwConnState>>(emptyMap())
+            var asked = 0
+            override val connectionStates: StateFlow<Map<NwConnectionId, NwConnState>>
+                get() = if (asked++ == 0) states else error("the binding's state read failed")
+        }
+        val seam = NwSeam(PeerId("peer-0"), api, seamScope(), Random(0))
+        val far = NwSeam(PeerId("peer-1"), FakeNwApi(radio, deviceId = "dev-1", serviceName = "svc-1"), seamScope(), Random(1))
 
-        // Two live resolved conns — the corrupt chunk lands on one; delivery must survive on the other.
-        val c1 = NwConnectionId("c-1")
-        apiA.emitConnectionOpened(NwConnectionOpened(c1, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(NwBytesReceived(c1, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 }))))
-        val c2 = NwConnectionId("c-2")
-        apiA.emitConnectionOpened(NwConnectionOpened(c2, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(NwBytesReceived(c2, encodeFrame(NwWire.encodeHello(PeerId("peer-2"), ByteArray(NONCE_BYTES) { 2 }))))
-        assertTrue(
-            pumpUntil { setOf(PeerId("peer-1"), PeerId("peer-2")).all { it in seamA.peers.value } },
-            "both peers resolved",
-        )
-
-        // Corrupt RAW chunk on the LIVE peer-1 conn: a 4-byte length prefix of 0x7fffffff → NwFramer throws.
-        apiA.emitBytesReceived(NwBytesReceived(c1, byteArrayOf(0x7F.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte())))
-        testScheduler.runCurrent()
-
-        // The loop survived: a later legit frame on the OTHER live conn (peer-2) is still delivered.
-        apiA.emitBytesReceived(NwBytesReceived(c2, encodeFrame(NwWire.encodeData("still-alive".encodeToByteArray()))))
-        pumpUntil { received.any { it.decodeToString() == "still-alive" } }
+        radio.connect("dev-1", endpointFor(0))
+        pumpUntil { seam.peers.value.size == 2 }
 
         assertAll(
-            { assertTrue(received.any { it.decodeToString() == "still-alive" }, "receive loop survived the framer throw and still delivers on another conn") },
-            { assertTrue(PeerId("peer-2") in seamA.peers.value, "peer-2 stays resolved") },
-            { assertTrue(seamA.state.value !is SeamState.Torn, "seam is not torn by the framer throw") },
-        )
-    }
-
-    @Test
-    fun aHelloOnATombstonedButReTrackedConnIsNotResolvedIntoAZombiePeer() = runTest(StandardTestDispatcher()) {
-        // #1528 finding 2 (stale-cs classify guard). getOrCreateConn and processFrame are TWO lock
-        // acquisitions; under a MULTI-threaded dispatcher a removal path can run between them, tombstoning the
-        // connId, after which processFrame would resolveIdentity on a dead conn and register
-        // registry[peer] = Winner(deadConnId) — an UNEVICTABLE zombie (every eviction path bails "unknown-conn"
-        // because conns[connId] is gone). That exact interleave is not deterministically reproducible under a
-        // single-threaded StandardTestDispatcher (no suspension splits the two acquisitions), so this drives the
-        // SAME guarded classify path deterministically: a connId is closed (removed + tombstoned), then re-tracked
-        // by connectionOpenedLoop's tombstone-UNAWARE getOrCreateConn (so conns[connId] is live AND the connId is
-        // still tombstoned), then a hello arrives. processFrame must DROP it — the tombstone means the conn is
-        // dead — and register NO peer. Pre-fix (no guard) it resolves a phantom peer.
-        val radio = FakeNwRadio()
-        val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val self = PeerId("peer-0")
-        val seamA = NwSeam(self, apiA, seamScope(), Random(0))
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamA.incoming.collect { } }
-        testScheduler.runCurrent()
-
-        val conn = NwConnectionId("c-zombie")
-        // 1) The conn opens then closes: connectionClosedLoop removes it from `conns` AND tombstones it.
-        apiA.emitConnectionOpened(NwConnectionOpened(conn, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitConnectionClosed(NwConnectionClosed(conn, reason = null))
-        testScheduler.runCurrent()
-        // 2) The same connId is re-tracked by the opened loop (tombstone-unaware): `conns[conn]` is live again,
-        //    yet the connId remains tombstoned — the deterministic stand-in for the stale-cs interleave window.
-        apiA.emitConnectionOpened(NwConnectionOpened(conn, endpoint = null))
-        testScheduler.runCurrent()
-        // 3) A hello arrives on that tombstoned-but-tracked conn. The classify guard must DROP it (dead conn),
-        //    resolving NO identity — pre-fix it registers a phantom "peer-1" zombie.
-        apiA.emitBytesReceived(NwBytesReceived(conn, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 }))))
-        testScheduler.runCurrent()
-        pumpUntil(maxPumps = 50) { false } // let any (wrong) resolution surface
-
-        assertAll(
-            { assertEquals(setOf(self), seamA.peers.value, "no zombie peer resolved on the tombstoned conn") },
-            { assertTrue(seamA.state.value is SeamState.Weaving, "seam stayed Weaving — the dead conn never wove a peer") },
+            { assertEquals(setOf(PeerId("peer-0"), PeerId("peer-1")), seam.peers.value) },
+            { assertEquals(setOf(PeerId("peer-0"), PeerId("peer-1")), far.peers.value) },
+            { assertEquals(1, api.asked) },
         )
     }
 
     // ── #1522: closed connections as reconciled MONOTONE STATE ──────────────────────────────────
 
     @Test
-    fun droppedCloseEventStillEvictsPeerViaClosedState() = runTest(StandardTestDispatcher()) {
+    fun droppedCloseEventStillEvictsPeerViaClosedState() = nwTest {
         // #1522 HEADLINE. The connectionClosed EVENT is a lossy tryEmit; a dropped `failed`/`cancelled`
         // close used to strand a permanent zombie peer (its viability key already cleared, so no grace timer
         // ever arms — nothing evicts it). Model closure as drop-tolerant MONOTONE STATE (closedConnections):
@@ -1123,7 +1004,7 @@ class NwSeamTest {
             pumpUntil { seamA.peers.value == setOf(seamA.selfId) },
             "A evicted B via the connectionStates Closed STATE despite the dropped close EVENT (pre-fix: permanent zombie)",
         )
-        pumpUntil(maxPumps = 50) { false } // let any wrong Torn / incoming completion surface
+        pumpUntil(steps = 50) { false } // let any wrong Torn / incoming completion surface
 
         assertAll(
             { assertEquals(setOf(seamA.selfId), seamA.peers.value, "A's peers collapse to {A}") },
@@ -1133,42 +1014,78 @@ class NwSeamTest {
         )
     }
 
+    /** Up to version 33 of the room protocol nw had a greeting of its own. It is not misread: the two refuse each other. */
     @Test
-    fun closedStateObservedBeforeConnTrackedIsReconciledOnRegistration() = runTest(StandardTestDispatcher()) {
-        // #1522 lost-wakeup analog (mirrors the #1509 viability lost-wakeup). closedConnections is latest-value
-        // STATE; if a close is marked BEFORE the seam tracks the conn, reconcileClosed's `it in conns` filter
-        // no-ops it, and the StateFlow won't re-emit an unchanged value. The registration-time re-reconcile
-        // (both the opened and bytes loops) catches it: the moment the conn enters `conns`, the pending closure
-        // tears + tombstones it, so a late NwHello on it never resolves a phantom peer.
+    fun aPeerThatGreetsAsAnOlderBuildDidIsHungUpOn() = nwTest {
         val radio = FakeNwRadio()
-        val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val self = PeerId("peer-0")
-        val seamA = NwSeam(self, apiA, seamScope(), Random(0))
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamA.incoming.collect { } }
+        val seam = NwSeam(PeerId("peer-0"), FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0"), seamScope(), Random(0))
+        val old = BareDevice(radio, "dev-9")
+        val link = old.dial("dev-0")
         testScheduler.runCurrent()
+        check(radio.liveLinkCount == 1) { "rig: no link" }
 
-        val conn = NwConnectionId("c-early-close")
-        // 1) Close STATE lands before the conn is tracked: `conns` empty, reconcile is a filtered no-op.
-        apiA.markConnectionClosed(conn, reason = "failed")
+        // Its type and version, the id "alice", 16 bytes of its own choice, and a count.
+        // not wire vectors: what builds before protocol 34 sent, which nothing writes or reads any more
+        old.send(link, encodeFrame("010200000005616c696365000102030405060708090a0b0c0d0e0f0000000000000003".hexToByteArray()))
+        // end of wire vectors
         testScheduler.runCurrent()
-        // 2) Conn opens → the registration-time re-reconcile removes + tombstones it on the spot.
-        apiA.emitConnectionOpened(NwConnectionOpened(conn, endpoint = null))
-        testScheduler.runCurrent()
-        // 3) A late NwHello on that conn must be DROPPED (tombstoned) — no phantom peer resolves.
-        apiA.emitBytesReceived(NwBytesReceived(conn, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 }))))
-        testScheduler.runCurrent()
-        pumpUntil(maxPumps = 50) { false }
 
         assertAll(
-            { assertEquals(setOf(self), seamA.peers.value, "the pre-registration closed conn never resolves a peer") },
-            { assertTrue(seamA.state.value is SeamState.Weaving, "seam stays Weaving — no zombie from the early close") },
+            { assertEquals(0, radio.liveLinkCount) },
+            { assertEquals(setOf(PeerId("peer-0")), seam.peers.value) },
+        )
+    }
+
+    /** #1522. The state does not change again, so nothing would tell of an end that came before the connection was known here. */
+    @Test
+    fun aConnectionThatHadClosedBeforeItWasHeardOfIsLetGo() = nwTest {
+        val radio = FakeNwRadio()
+        val api = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
+        val seam = NwSeam(PeerId("peer-0"), api, seamScope(), Random(0))
+        api.dropCloseEvents = true
+        api.holdOpened = { true }
+        val far = BareDevice(radio, "dev-9").dial("dev-0")
+        radio.disconnect("dev-9", far)
+        testScheduler.runCurrent()
+        assertEquals(1, api.heldOpenedCount)
+
+        api.releaseOpened()
+        testScheduler.runCurrent()
+        assertTrue(pumpUntil { seam.formationSnapshot().connections.isEmpty() }, "${seam.formationSnapshot().connections}")
+    }
+
+    /** One stream carries the bytes of every connection. Without it the seam would look healthy and hear nobody. */
+    @Test
+    fun aBrokenStreamOfBytesClosesTheSeamAndSaysWhy() = nwTest {
+        val radio = FakeNwRadio()
+        val broken = IllegalStateException("the binding's stream of bytes broke")
+        val breaking = CompletableDeferred<Unit>()
+        val api = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
+        val deaf = object : NwApi by api {
+            override val bytesReceived: Flow<NwBytesReceived> = merge(api.bytesReceived, flow { breaking.await(); throw broken })
+        }
+        val seam = NwSeam(PeerId("peer-0"), deaf, seamScope(), Random(0))
+        val far = NwSeam(PeerId("peer-1"), FakeNwApi(radio, deviceId = "dev-1", serviceName = "svc-1"), seamScope(), Random(1))
+        radio.connect("dev-0", NwEndpoint(id = "ep-dev-1", serviceName = "svc-1"))
+        check(pumpUntil { seam.peers.value.size == 2 && far.peers.value.size == 2 }) { "rig: the two never met" }
+
+        breaking.complete(Unit)
+        pumpUntil { seam.tornDown.isCompleted && far.peers.value.size == 1 }
+
+        assertAll(
+            {
+                val reason = assertIs<CloseReason.Error>(assertIs<SeamState.Torn>(seam.state.value).reason)
+                assertEquals(broken.message, reason.throwable.message) // The JVM may hand on a copy.
+            },
+            { assertEquals(setOf(PeerId("peer-1")), far.peers.value, "the far end hears of it") },
+            { assertEquals(listOf(1, 1), listOf(api.stopListeningCalls, api.stopBrowsingCalls), "and nobody finds this device any more") },
         )
     }
 
     @Test
-    fun eventAndStateBothFiringEvictsExactlyOnce() = runTest(StandardTestDispatcher()) {
+    fun eventAndStateBothFiringEvictsExactlyOnce() = nwTest {
         // #1522 double-fire safety. In the normal case BOTH signals fire (close EVENT + close STATE). Whichever
-        // runs first removes + tombstones the conn; the second sees `cs == null` → unknown-conn no-op. Assert a
+        // is heard first ends the connection; the second finds it ended. Assert a
         // single clean eviction (peers → {A}, one Woven→Weaving reform, incoming still open) — no double-tear,
         // no Weaving flap, no spurious re-eviction.
         val radio = FakeNwRadio()
@@ -1190,7 +1107,7 @@ class NwSeamTest {
         // Normal departure: both the close EVENT (dropCloseEvents == false) and the close STATE fire on A.
         seamB.close()
         assertTrue(pumpUntil { seamA.peers.value == setOf(seamA.selfId) }, "A evicted B")
-        pumpUntil(maxPumps = 50) { false } // let any double-tear / Weaving flap surface
+        pumpUntil(steps = 50) { false } // let any double-tear / Weaving flap surface
 
         assertAll(
             { assertEquals(setOf(seamA.selfId), seamA.peers.value, "B stays evicted exactly once — no re-eviction flap") },
@@ -1199,52 +1116,25 @@ class NwSeamTest {
         )
     }
 
+    /** #1522. The end of an old link says nothing of the one that its peer is on now. */
     @Test
-    fun closedStateForDedupLoserDoesNotEvictSurvivor() = runTest(StandardTestDispatcher()) {
-        // #1522 identity guard (preserved through removeByConn). A stale/loser connection's closed-state must
-        // NOT evict the peer whose LIVE connection is a different connId. Construct it deterministically:
-        // peer-1 resolves on conn1; conn1 closes (peer evicted, conn1 tombstoned); peer-1 re-resolves on a
-        // fresh conn2 (the live link). A late closed-state for the defunct conn1 must be a no-op — conn2's
-        // peer-1 stays. (conn1 is not in `conns`, so reconcileClosed filters it; and even reaching removeByConn
-        // its conn-identity guard would refuse to evict the survivor.)
+    fun theLateEndOfAnOldLinkDoesNotCostThePeerItsNewOne() = nwTest {
         val radio = FakeNwRadio()
-        val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val self = PeerId("peer-0")
-        val seamA = NwSeam(self, apiA, seamScope(), Random(0))
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seamA.incoming.collect { } }
-        testScheduler.runCurrent()
+        val (a, b) = buildMesh(2, radio = radio)
+        val old = radio.liveEndBetween("dev-0", "dev-1")
+        radio.disconnect("dev-0", old)
+        assertTrue(pumpUntil { a.seam.peers.value.size == 1 && b.seam.peers.value.size == 1 }, "the old link still counts")
+        a.api.connect(endpointFor(1))
+        assertTrue(pumpUntil { a.seam.peers.value.size == 2 }, "no new link")
 
-        val conn1 = NwConnectionId("c-1")
-        apiA.emitConnectionOpened(NwConnectionOpened(conn1, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(NwBytesReceived(conn1, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 }))))
-        assertTrue(pumpUntil { PeerId("peer-1") in seamA.peers.value }, "peer-1 resolved on conn1")
-
-        // conn1 closes (both signals) → peer-1 evicted, conn1 tombstoned.
-        apiA.markConnectionClosed(conn1, reason = null)
-        apiA.emitConnectionClosed(NwConnectionClosed(conn1, reason = null))
-        assertTrue(pumpUntil { PeerId("peer-1") !in seamA.peers.value }, "peer-1 evicted on conn1 close")
-
-        // peer-1 re-resolves on a fresh conn2 — the LIVE link now.
-        val conn2 = NwConnectionId("c-2")
-        apiA.emitConnectionOpened(NwConnectionOpened(conn2, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(NwBytesReceived(conn2, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 2 }))))
-        assertTrue(pumpUntil { PeerId("peer-1") in seamA.peers.value }, "peer-1 re-resolved on conn2")
-
-        // A STALE closed-state for the defunct conn1 must NOT evict peer-1 (whose live conn is conn2).
-        apiA.markConnectionClosed(conn1, reason = "late")
-        testScheduler.runCurrent()
-        pumpUntil(maxPumps = 50) { false }
-
-        assertAll(
-            { assertTrue(PeerId("peer-1") in seamA.peers.value, "survivor peer-1 stays — the stale conn1 closed-state did not evict it") },
-            { assertTrue(seamA.state.value is SeamState.Woven, "seam stays Woven on the live conn2") },
-        )
+        a.api.markConnectionClosed(old, reason = "late")
+        a.api.emitConnectionClosed(NwConnectionClosed(old, reason = "late"))
+        pumpUntil { false }
+        assertEquals(setOf(a.peerId, b.peerId), a.seam.peers.value)
     }
 
     @Test
-    fun dialingConnAbsentFromBothMapsIsNeverEvicted() = runTest(StandardTestDispatcher()) {
+    fun dialingConnAbsentFromBothMapsIsNeverEvicted() = nwTest {
         // #1522 no-absence-inference invariant. The seam acts ONLY on a POSITIVE closure marker (a key's
         // presence in closedConnections) — never on a key being ABSENT. A live conn absent from both
         // closedConnections and connectionViability must never be evicted, even as time passes.
@@ -1263,7 +1153,7 @@ class NwSeamTest {
         // Nobody closed; advance well past any conceivable grace window.
         testScheduler.advanceTimeBy(60.seconds.inWholeMilliseconds)
         testScheduler.runCurrent()
-        pumpUntil(maxPumps = 50) { false }
+        pumpUntil(steps = 50) { false }
 
         // B's live link carries NO positive closure marker (the map holds only the dedup-loser's defunct
         // connId, if any). B is retained purely because a conn's ABSENCE from closedConnections is never
@@ -1275,7 +1165,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun closedStateCancelsArmedGraceTimerAndTearsImmediately() = runTest(StandardTestDispatcher()) {
+    fun closedStateCancelsArmedGraceTimerAndTearsImmediately() = nwTest {
         // #1522 × #1478. A path loss (viable=false) arms a grace timer. If a terminal closed-state then lands,
         // the seam must tear IMMEDIATELY (closure is terminal — no grace) and cancel the armed timer, so no
         // later spurious grace fire re-touches state.
@@ -1305,7 +1195,7 @@ class NwSeamTest {
         // Advance past where the (now-cancelled) grace timer would have fired: no spurious re-fire.
         testScheduler.advanceTimeBy(grace.inWholeMilliseconds)
         testScheduler.runCurrent()
-        pumpUntil(maxPumps = 50) { false }
+        pumpUntil(steps = 50) { false }
 
         assertAll(
             { assertEquals(setOf(seamA.selfId), seamA.peers.value, "B stays evicted; the cancelled grace timer never re-fires") },
@@ -1314,7 +1204,7 @@ class NwSeamTest {
     }
 
     @Test
-    fun closedRetentionCapPrunesOldest() = runTest(StandardTestDispatcher()) {
+    fun closedRetentionCapPrunesOldest() = nwTest {
         // #1522 FIFO retention bound (FakeNwApi level, mirroring RealNwApi/BridgeNwApi). The monotone map
         // retains only the newest CAP closures; the oldest is pruned so a long-lived churny fabric can't grow
         // it without bound. (An in-flight close reconciles within milliseconds of its mark, so a modest cap is
@@ -1335,237 +1225,39 @@ class NwSeamTest {
 
     // ── #1415: a slow local consumer must NOT wedge OTHER connections' handshakes ────────────────
 
+    /** #1415. All connections share the binding's one stream, so an app that reads nothing must not keep a new peer from greeting. */
     @Test
-    fun aSlowConsumerDoesNotBlockAnotherConnectionsHandshake() = runTest(StandardTestDispatcher()) {
-        // #1415 HEADLINE. The demux/receive loop is SINGLE and shared across every connection. Pre-fix it
-        // called the (SUSPEND-under-Reliable) Spool.deliver INLINE, so the moment one peer's spool filled and
-        // its consumer stalled, the loop wedged INSIDE deliver — starving reads for ALL connections, including
-        // the identity handshake (NwHello) of a newly-arriving peer. Post-fix the loop hands data frames to a
-        // bounded staging channel drained by a dedicated coroutine, so a slow consumer backs up its own
-        // delivery WITHOUT blocking the loop — a later connection's handshake still resolves.
-        //
-        // Capacity-1 Reliable spool with NO incoming collector: after ONE delivered frame the spool is full and
-        // deliver() suspends on the next. Pre-fix that suspends the demux loop; the late peer's NwHello (behind
-        // the stuck data frame in the single loop) is never processed and peer-2 never resolves — pumpUntil
-        // returns false and the assertion fails. Post-fix the staging channel absorbs the stuck frames and the
-        // late handshake resolves.
+    fun anAppThatReadsNothingDoesNotKeepANewPeerOut() = nwTest {
         val radio = FakeNwRadio()
-        val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val self = PeerId("peer-0")
-        // capacity=1 so the spool fills after a single undrained frame — makes the stall deterministic.
-        val seam = NwSeam(self, apiA, seamScope(), Random(0), DeliveryPolicy(capacity = 1))
-        // Deliberately DO NOT collect incoming: the spool never drains, so it wedges at capacity.
-        testScheduler.runCurrent()
+        val apis = List(3) { FakeNwApi(radio, deviceId = "dev-$it", serviceName = "svc-$it") }
+        val seams = List(3) { NwSeam(PeerId("peer-$it"), apis[it], seamScope(), Random(it.toLong()), DeliveryPolicy(capacity = 1)) }
+        apis[1].connect(endpointFor(0))
+        assertTrue(pumpUntil { seams[1].peers.value.size == 2 }, "no first peer")
+        // More than every buffer on the way holds.
+        val flood = backgroundScope.launch { repeat(2_000) { seams[1].broadcast(ByteArray(1_000)) } }
+        pumpUntil { false }
 
-        // A slow source (peer-1) resolves on c-src; its data will fill and then over-fill the spool.
-        val src = NwConnectionId("c-src")
-        apiA.emitConnectionOpened(NwConnectionOpened(src, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(NwBytesReceived(src, encodeFrame(NwWire.encodeHello(PeerId("peer-1"), ByteArray(NONCE_BYTES) { 1 }))))
-        assertTrue(pumpUntil { PeerId("peer-1") in seam.peers.value }, "peer-1 (slow source) resolved")
-
-        // Flood c-src with data frames. The first fills the 1-slot spool; the rest have nowhere to go — pre-fix
-        // they suspend the demux loop inside deliver(). A handful (well under the staging depth) so post-fix the
-        // loop keeps flowing.
-        repeat(4) { i -> apiA.emitBytesReceived(NwBytesReceived(src, encodeFrame(NwWire.encodeData("data-$i".encodeToByteArray())))) }
-        testScheduler.runCurrent()
-
-        // A NEW peer (peer-2) arrives and sends its NwHello AFTER the slow source's flood. In the single demux
-        // loop this handshake sits behind the stuck data frames — it can only resolve if delivery is decoupled
-        // from the loop.
-        val late = NwConnectionId("c-late")
-        apiA.emitConnectionOpened(NwConnectionOpened(late, endpoint = null))
-        testScheduler.runCurrent()
-        apiA.emitBytesReceived(NwBytesReceived(late, encodeFrame(NwWire.encodeHello(PeerId("peer-2"), ByteArray(NONCE_BYTES) { 2 }))))
-
-        assertAll(
-            {
-                assertTrue(
-                    pumpUntil { PeerId("peer-2") in seam.peers.value },
-                    "peer-2's handshake resolved despite peer-1's full/stalled spool — the receive loop was not wedged",
-                )
-            },
-            { assertTrue(PeerId("peer-1") in seam.peers.value, "peer-1 stays resolved") },
-            { assertTrue(seam.state.value is SeamState.Woven, "seam is Woven with both remotes") },
-        )
+        apis[2].connect(endpointFor(0))
+        assertTrue(pumpUntil { PeerId("peer-2") in seams[0].peers.value }, "the new peer is not let in")
+        flood.cancel()
     }
 
-    /**
-     * #2817. A frame a [Overflow.FAIL] buffer refuses costs the seam, as it does on every fabric built on
-     * one link. It used to end the one coroutine that delivers and nothing else: the seam stayed `Woven`,
-     * [NwSeam.incoming] stayed open, and no later frame arrived however much the app then read.
-     */
-    @Test
-    fun aFrameAFailingBufferRefusesTearsTheSeam() = runTest(StandardTestDispatcher()) {
-        val api = FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "svc-0")
-        val seam = NwSeam(PeerId("peer-0"), api, seamScope(), Random(0), DeliveryPolicy(capacity = 1, overflow = Overflow.FAIL))
-        testScheduler.runCurrent()
-        val (conn, _) = weaveRemote(seam, api, "c-src", "peer-1")
-
-        suspend fun receive(text: String) {
-            api.emitBytesReceived(NwBytesReceived(conn, encodeFrame(NwWire.encodeData(text.encodeToByteArray()))))
-            testScheduler.runCurrent()
-        }
-        receive("fits")
-        assertIs<SeamState.Woven>(seam.state.value, "a frame the buffer holds costs nothing")
-        receive("refused")
-
-        val torn = assertIs<SeamState.Torn>(seam.state.value, "a seam that can deliver no more must say so")
-        val read = async { seam.incoming.map { it.toByteArray().decodeToString() }.toList() }
-        testScheduler.runCurrent()
-        assertAll(
-            { assertIs<FrameOverflow>(assertIs<CloseReason.Error>(torn.reason).throwable) },
-            { assertEquals(setOf(PeerId("peer-0")), seam.peers.value) },
-            { assertTrue(read.isCompleted, "incoming must end") },
-        )
-        assertEquals(listOf("fits"), read.await(), "what the buffer held is still delivered")
-    }
-
-    // ── #1566: reconcileStates reads the FRESHEST connectionStates under the lock, not a stale snapshot ──
-
-    /**
-     * #1566 anti-spurious-tear. The lost-wakeup catch-up guards (and the collector) used to reconcile from a
-     * snapshot of `connectionStates` captured on the caller's thread; under a multi-threaded dispatcher that
-     * snapshot could be STALE relative to the value the states collector had already processed, and because a
-     * [StateFlow] never re-emits an unchanged value the stale outcome was FINAL. Here the freshest truth is
-     * `{conn-Y: Viable}` (Y is healthy) while a STALE `{conn-Y: PathLost}` reaches the reconcile. Pre-fix the
-     * reconcile trusts the stale `PathLost` and arms a grace timer that tears a HEALTHY Y after the grace;
-     * post-fix it re-reads the fresh `Viable` under the lock and arms nothing, so Y is never torn.
-     *
-     * The staleness is forced deterministically (no real threads) by a [ControllableStates] whose collector
-     * emission and `.value` are decoupled: the collector receives the stale map while `.value` returns the
-     * fresh one — exactly the divergence the thread race produced. RED against the parameter-trusting version.
-     */
-    @Test
-    fun staleCatchUpSnapshotDoesNotTearAHealthyPeer_reconcileReadsFreshValue() = runTest(StandardTestDispatcher()) {
-        val grace = 10.seconds
+    /** Two seams that have met, and a device without kuilt. */
+    private inner class Pair(test: TestScope) {
         val radio = FakeNwRadio()
-        val fake = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val states = ControllableStates()
-        val api = DivergentStatesApi(fake, states)
-        val self = PeerId("peer-self")
-        val seam = NwSeam(self, api, seamScope(), Random(0), wovenPathGrace = grace)
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { } }
-        testScheduler.runCurrent()
+        private val devices = test.buildMesh(2, radio = radio)
+        val a = devices[0]
+        val apiA = a.api
+        val bare = BareDevice(radio, "dev-9")
 
-        val (connY, peerY) = weaveRemote(seam, fake, "conn-Y", "peer-Y")
-
-        // Freshest truth: Y's path is Viable (healthy). The reconcile the collector is about to run receives a
-        // STALE {conn-Y: PathLost} while `.value` already holds {conn-Y: Viable}.
-        states.diverge(
-            fresh = mapOf(connY to NwConnState.Viable),
-            staleEmission = mapOf(connY to NwConnState.PathLost),
-        )
-        testScheduler.runCurrent()
-        // Advance well past the grace: a spuriously-armed timer would fire and tear Y here.
-        testScheduler.advanceTimeBy(grace.inWholeMilliseconds * 2)
-        testScheduler.runCurrent()
-
-        assertAll(
-            { assertEquals(setOf(self, peerY), seam.peers.value, "healthy Y stays — fresh Viable won over the stale PathLost snapshot (#1566)") },
-            { assertTrue(seam.state.value is SeamState.Woven, "seam stays Woven — no spurious tear from a stale catch-up snapshot") },
-        )
-    }
-
-    /**
-     * #1566 anti-zombie (the worse half). Y is legitimately [NwConnState.PathLost] with its grace timer armed;
-     * a STALE `{conn-Y: Viable}` then reaches the reconcile while the freshest truth is still `PathLost`.
-     * Pre-fix the reconcile trusts the stale `Viable` and CANCELS the armed timer — and since a path-lost
-     * `waiting` connection fires no `connectionClosed`, and a [StateFlow] never re-emits an unchanged value, Y
-     * is NEVER re-armed and NEVER torn: a permanent zombie peer (the #1478 mechanism exists to kill exactly
-     * this). Post-fix the reconcile re-reads the fresh `PathLost` under the lock, leaves the timer armed, and Y
-     * tears on expiry (last-remote loss → re-form to Weaving, #1513). RED against the parameter-trusting version.
-     */
-    @Test
-    fun staleCatchUpSnapshotDoesNotCancelALegitimatelyArmedTimer_reconcileReadsFreshValue() = runTest(StandardTestDispatcher()) {
-        val grace = 10.seconds
-        val radio = FakeNwRadio()
-        val fake = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        val states = ControllableStates()
-        val api = DivergentStatesApi(fake, states)
-        val self = PeerId("peer-self")
-        val seam = NwSeam(self, api, seamScope(), Random(0), wovenPathGrace = grace)
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { seam.incoming.collect { } }
-        testScheduler.runCurrent()
-
-        val (connY, _) = weaveRemote(seam, fake, "conn-Y", "peer-Y")
-
-        // A real path loss on Y arms the grace timer (value and emission agree).
-        states.emit(mapOf(connY to NwConnState.PathLost))
-        testScheduler.runCurrent()
-        // Freshest truth stays PathLost, but a STALE {conn-Y: Viable} reaches the reconcile.
-        states.diverge(
-            fresh = mapOf(connY to NwConnState.PathLost),
-            staleEmission = mapOf(connY to NwConnState.Viable),
-        )
-        testScheduler.runCurrent()
-        // Advance past the grace: the armed timer must still fire (fixed) — pre-fix it was cancelled (zombie).
-        testScheduler.advanceTimeBy(grace.inWholeMilliseconds + 1)
-        val torn = pumpUntil { seam.peers.value == setOf(self) }
-
-        assertAll(
-            { assertTrue(torn, "the armed timer survived the stale Viable and tore Y — no zombie (#1566)") },
-            { assertEquals(setOf(self), seam.peers.value, "Y evicted — the stale Viable did not cancel the legitimately-armed timer") },
-            { assertTrue(seam.state.value is SeamState.Weaving, "last-remote loss re-forms to Weaving (#1513), not a zombie Woven peer") },
-        )
-    }
-
-    /** Weave [remote] into [seam] over a bare [fake] (connectionOpened + an NwHello frame), returning its handles. */
-    private suspend fun TestScope.weaveRemote(
-        seam: NwSeam,
-        fake: FakeNwApi,
-        connIdValue: String,
-        remoteValue: String,
-    ): Pair<NwConnectionId, PeerId> {
-        val connId = NwConnectionId(connIdValue)
-        val remote = PeerId(remoteValue)
-        fake.emitConnectionOpened(NwConnectionOpened(connId, endpoint = null))
-        testScheduler.runCurrent()
-        fake.emitBytesReceived(NwBytesReceived(connId, encodeFrame(NwWire.encodeHello(remote, ByteArray(NONCE_BYTES) { 7 }))))
-        assertTrue(pumpUntil { remote in seam.peers.value }, "$remote woven on $connId")
-        return connId to remote
-    }
-
-    /**
-     * [NwApi] that delegates everything to a real [FakeNwApi] EXCEPT [connectionStates], which it serves from a
-     * [ControllableStates] whose collector emission and `.value` can be deliberately DIVERGED — the deterministic
-     * (no-real-thread) stand-in for the #1566 thread race, where a stale caller-captured snapshot reached the
-     * reconcile while `.value` had already advanced.
-     */
-    private class DivergentStatesApi(
-        private val delegate: FakeNwApi,
-        private val states: ControllableStates,
-    ) : NwApi by delegate {
-        override val connectionStates: StateFlow<Map<NwConnectionId, NwConnState>> get() = states
-    }
-
-    /**
-     * A [StateFlow] whose collector emission and `.value` are decoupled so a test can hand the reconcile a STALE
-     * snapshot while `.value` returns the FRESH one — reproducing the #1566 staleness deterministically under
-     * virtual time. [emit] keeps them in agreement (a normal update); [diverge] sets `.value` to `fresh` while
-     * the collector receives `staleEmission`.
-     */
-    @OptIn(kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi::class) // hand-rolled StateFlow: the #1566 divergence vehicle
-    private class ControllableStates : StateFlow<Map<NwConnectionId, NwConnState>> {
-        private val current = MutableStateFlow<Map<NwConnectionId, NwConnState>>(emptyMap())
-        private val feed = MutableSharedFlow<Map<NwConnectionId, NwConnState>>(replay = 1, extraBufferCapacity = 64)
-
-        override val value: Map<NwConnectionId, NwConnState> get() = current.value
-        override val replayCache: List<Map<NwConnectionId, NwConnState>> get() = listOf(current.value)
-
-        override suspend fun collect(collector: FlowCollector<Map<NwConnectionId, NwConnState>>): Nothing =
-            feed.collect(collector)
-
-        /** Normal update: `.value` and the collector emission agree. */
-        fun emit(map: Map<NwConnectionId, NwConnState>) {
-            current.value = map
-            feed.tryEmit(map)
-        }
-
-        /** #1566 exploit: the collector receives [staleEmission] while `.value` returns [fresh]. */
-        fun diverge(fresh: Map<NwConnectionId, NwConnState>, staleEmission: Map<NwConnectionId, NwConnState>) {
-            current.value = fresh
-            feed.tryEmit(staleEmission)
+        suspend fun assertStillTalking(test: TestScope) {
+            devices[1].seam.broadcast("still here".encodeToByteArray())
+            assertTrue(test.pumpUntil { a.received.any { it.decodeToString() == "still here" } }, "the seam is deaf")
+            assertEquals(devices.map { it.peerId }.toSet(), a.seam.peers.value)
         }
     }
+
+    /** The end on [device] of the one link that is open between it and [other]. */
+    private fun FakeNwRadio.liveEndBetween(device: String, other: String): NwConnectionId =
+        openedLinks.filter { it.endOn(other) != null }.mapNotNull { it.endOn(device) }.single { isLive(it) }
 }

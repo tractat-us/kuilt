@@ -90,13 +90,14 @@ replaced `MultipeerRoomHost`, when their module was removed.
 
 ## Keep reading, and flush before you close
 
-Each device keeps a queue for every other one, so `broadcast` and `sendTo` return
-before the message has left. Two things follow.
+Each device keeps a queue for every other one, so `broadcast` returns before the
+message has left. `sendTo` returns once the network has taken the whole message.
+Two things follow.
 
 - **Keep collecting `incoming`.** If your app stops, its buffers fill, and to the
   others it looks like a phone that has gone away. After about 10 seconds they drop
-  it, and they refuse it for a while when it comes back. Hand slow work to another
-  coroutine.
+  it. It may come back at once, but if it stops again soon, they keep it out for a
+  while. Hand slow work to another coroutine.
 - **Call `flush` between a last message and `close`.** `close` throws away what is
   still queued. `flush(timeout)` waits until the system has taken it. On this fabric
   it then answers `Unsupported`, because the last bytes can still be lost with the

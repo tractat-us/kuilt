@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real-network loop
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
+import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -101,6 +102,8 @@ class NwLoopbackConformanceTest : SeamConformanceSuite() {
             weaveDispatcher = Dispatchers.Default,
         )
     }
+
+    override fun pacedRig(): PacedRig = PacedRig(LOOPBACK_STALL_BOUND, Dispatchers.Default)
 
     override fun joinTag(): Tag = InMemoryTag(sessionName = "host", peerKey = "nw-loopback-joiner")
 

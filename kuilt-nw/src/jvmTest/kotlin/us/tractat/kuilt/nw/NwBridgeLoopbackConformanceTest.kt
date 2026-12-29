@@ -6,6 +6,7 @@ import org.junit.AssumptionViolatedException
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
+import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Loom
@@ -114,6 +115,8 @@ class NwBridgeLoopbackConformanceTest : SeamConformanceSuite() {
             weaveDispatcher = Dispatchers.Default,
         )
     }
+
+    override fun pacedRig(): PacedRig = PacedRig(LOOPBACK_STALL_BOUND, Dispatchers.Default)
 
     override fun joinTag(): Tag = InMemoryTag(sessionName = "host", peerKey = "nw-bridge-loopback-joiner")
 

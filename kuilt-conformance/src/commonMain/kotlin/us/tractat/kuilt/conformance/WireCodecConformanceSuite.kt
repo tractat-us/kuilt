@@ -115,12 +115,12 @@ public enum class WireRejectionMode {
  * Subclass once per wire type, declare its fields, and point [decode] at the codec's entry point:
  *
  * ```kotlin
- * class NwHelloWireCodecTest : WireCodecConformanceSuite() {
- *     override fun decode(frame: ByteArray): Any? = NwHello.decode(frame)
+ * class HelloWireCodecTest : WireCodecConformanceSuite() {
+ *     override fun decode(frame: ByteArray): Any? = Hello.decode(frame)
  *     override fun rejectionMode(): WireRejectionMode = WireRejectionMode.Throwing
  *     override fun exactWidthDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
  *     override fun exactWidthFields(): List<ExactWidthField> =
- *         listOf(ExactWidthField("nonce", NONCE_BYTES) { w -> helloBodyWithNonceWidth(w) })
+ *         listOf(ExactWidthField("flags", HELLO_FLAGS_BYTES) { width -> bodyWithFlagsWidth(width) })
  *     // …
  * }
  * ```
@@ -156,7 +156,7 @@ public enum class WireRejectionMode {
  * invariant then holds on every decode path automatically, including one a future consumer adds
  * and forgets to guard — whereas a decoder-side check sits one call site away from the type and
  * covers only the paths somebody remembered. `LogRecord`, `SpanRecord` and `MetricKey` in
- * `:kuilt-otel` are the exemplars; `ReplaceableSettings`, `NwHello` and `TapAdmitMessage.Challenge` are the
+ * `:kuilt-otel` are the exemplars; `ReplaceableSettings`, `Hello` and `TapAdmitMessage.Challenge` are the
  * fabric-side ones.
  *
  * Two consequences, both of which have bitten:

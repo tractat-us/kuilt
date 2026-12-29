@@ -3,9 +3,7 @@ package us.tractat.kuilt.nw
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,7 +33,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun twoDevicesEachDiscoverBothPeersIncludingThemselves() = runTest(StandardTestDispatcher()) {
+    fun twoDevicesEachDiscoverBothPeersIncludingThemselves() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
         val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")
@@ -66,7 +64,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun deviceBrowsingATypeItAlsoAdvertisesDiscoversItself() = runTest(StandardTestDispatcher()) {
+    fun deviceBrowsingATypeItAlsoAdvertisesDiscoversItself() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
 
@@ -85,7 +83,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun sendRoutesToTheOtherSideWithItsOwnConnectionId() = runTest(StandardTestDispatcher()) {
+    fun sendRoutesToTheOtherSideWithItsOwnConnectionId() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
         val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")
@@ -130,7 +128,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun linkAccountingCountsEveryOpenAndOnlyTheLinksStillOpen() = runTest(StandardTestDispatcher()) {
+    fun linkAccountingCountsEveryOpenAndOnlyTheLinksStillOpen() = nwTest {
         // #2390: NwSeamTest's dedup properties rest entirely on these two counters, so pin what each
         // one means here. A counter that never rose would red those properties immediately, but one
         // that fell too eagerly would make them pass with the dedup deleted — the failure mode that
@@ -168,7 +166,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun disconnectClosesOnlyTheOtherSide() = runTest(StandardTestDispatcher()) {
+    fun disconnectClosesOnlyTheOtherSide() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
         val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")
@@ -201,7 +199,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun disconnectLatchesClosedStateOnBothSidesSupersedingViability() = runTest(StandardTestDispatcher()) {
+    fun disconnectLatchesClosedStateOnBothSidesSupersedingViability() = nwTest {
         // #1509/#1539: per-connection state is one [NwConnState] map. A live connection reports Viable/PathLost;
         // on close it latches [NwConnState.Closed] (terminal + dominant), superseding any prior live value on
         // BOTH sides — mirroring RealNwApi, so a stale live key never lingers and the seam's teardown backstop fires.
@@ -240,7 +238,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun closedIsDominant_aLateViabilityDoesNotRevertAClosedConnection() = runTest(StandardTestDispatcher()) {
+    fun closedIsDominant_aLateViabilityDoesNotRevertAClosedConnection() = nwTest {
         // #1539 dominance/latch at the fake producer. Once markConnectionClosed latches [NwConnState.Closed],
         // a later emitConnectionViability for the same id must be IGNORED — the fake must honour the terminal
         // Closed latch exactly as RealNwApi/BridgeNwApi do, so a seam test driving this path can never see a
@@ -269,7 +267,7 @@ class FakeNwRadioTest {
      * The fake must be able to REACH the failure, or no property will ever be written for it.
      */
     @Test
-    fun aNameAdvertisedByTwoDevicesResolvesToEitherOfThem() = runTest(StandardTestDispatcher()) {
+    fun aNameAdvertisedByTwoDevicesResolvesToEitherOfThem() = nwTest {
         val radio = FakeNwRadio()
         val apiA = FakeNwApi(radio, deviceId = "dev-a", serviceName = "unused")
         val apiB = FakeNwApi(radio, deviceId = "dev-b", serviceName = "unused")
@@ -310,11 +308,11 @@ class FakeNwRadioTest {
     /**
      * [FakeNwRadio.injectDoubleDial] must hand back BOTH links of a pair, named by direction, with
      * nothing pumped in between — that gap is what lets a test install a [FakeNwRadio.holdSends]
-     * before any [NwHello] moves, and so choose arrival order rather than inherit it from dial order
+     * before any greeting moves, and so choose arrival order rather than inherit it from dial order
      * (#2425).
      */
     @Test
-    fun aDoubleDialOpensBothDirectionsAndNamesEachDevicesEndOfEach() = runTest(StandardTestDispatcher()) {
+    fun aDoubleDialOpensBothDirectionsAndNamesEachDevicesEndOfEach() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
         val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")
@@ -375,7 +373,7 @@ class FakeNwRadioTest {
      */
     @Test
     fun aHeldEndWithholdsItsOwnDirectionOnlyAndDeliversInIssueOrderOnRelease() =
-        runTest(StandardTestDispatcher()) {
+        nwTest {
             val radio = FakeNwRadio()
             val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
             val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")
@@ -446,7 +444,7 @@ class FakeNwRadioTest {
      */
     @Test
     fun bytesInFlightWhenTheLinkClosesAreDestroyed_theSameFrameReleasedFirstIsNot() =
-        runTest(StandardTestDispatcher()) {
+        nwTest {
             suspend fun TestScope.arm(releaseBeforeClose: Boolean): Triple<SentFrame, List<String>, Boolean> {
                 val radio = FakeNwRadio()
                 val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
@@ -494,7 +492,7 @@ class FakeNwRadioTest {
      * mandated:
      *
      *  - A **fresh** `send` is a failure with its caller still on the stack. It MUST throw
-     *    — that throw is what drives `NwSeam.removeByConn`, and returning silently instead is precisely
+     *    — that throw is what makes `NwSeam` give the link up, and returning silently instead is precisely
      *    the #2455 defect the reference itself used to carry.
      *  - A frame the transport has already **taken**, released later, has no caller left. The contract has
      *    such a loss surface through the teardown signals, so [FakeNwRadio.releaseSends] must NOT throw; the loss is recorded as
@@ -509,7 +507,7 @@ class FakeNwRadioTest {
      * it as [SendFate.DiscardedOnClose] — a *different*, announced loss, covered by the test above.
      */
     @Test
-    fun aGoneLinkRefusesAFreshSendButSilentlyDropsOneAlreadyHandedOff() = runTest(StandardTestDispatcher()) {
+    fun aGoneLinkRefusesAFreshSendButSilentlyDropsOneAlreadyHandedOff() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
         val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")
@@ -597,7 +595,7 @@ class FakeNwRadioTest {
      * every payload test on this radio would silently pass against a corrupted frame.
      */
     @Test
-    fun theSendLedgerRetainsATruncatedPrefixWhileDeliveryStaysWhole() = runTest(StandardTestDispatcher()) {
+    fun theSendLedgerRetainsATruncatedPrefixWhileDeliveryStaysWhole() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
         val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")
@@ -644,7 +642,7 @@ class FakeNwRadioTest {
     }
 
     @Test
-    fun threeDevicesEachDiscoverAllPeersIncludingThemselves() = runTest(StandardTestDispatcher()) {
+    fun threeDevicesEachDiscoverAllPeersIncludingThemselves() = nwTest {
         val radio = FakeNwRadio()
         val a = FakeNwApi(radio, deviceId = "A", serviceName = "svc-A")
         val b = FakeNwApi(radio, deviceId = "B", serviceName = "svc-B")

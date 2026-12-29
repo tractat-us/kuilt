@@ -36,6 +36,7 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -69,7 +70,7 @@ public class NwUnreachableException(message: String) : Exception(message)
  * **advertise** ([NwApi.startListening]) so peers can find this one, **browse**
  * ([NwApi.startBrowsing]) to find other peers, and **auto-dial** ([NwApi.connect]) every
  * discovered endpoint. Each unordered pair therefore double-dials (both ends dial); the
- * redundant connection is deduplicated by [NwSeam] (lower-id dialer wins). Discovery is by
+ * redundant connection is given up by the mesh below [NwSeam]. Discovery is by
  * Bonjour [serviceType], so the advertised *service name* does not gate who connects — but it IS the
  * dial target, which mDNS re-resolves at connect time, so it must name exactly one device: **both**
  * rendezvous arms advertise this peer's own [selfId] (ADR-005 / #2416). Under [Rendezvous.New] that
@@ -108,7 +109,7 @@ public class NwUnreachableException(message: String) : Exception(message)
  *
  * ## A chosen id (#3954)
  * A weave whose [Rendezvous.selfId] chooses an id is woven as that id instead of [selfId]: the seam
- * presents it, its hello carries it, and it is the name this peer advertises and the id it skips as
+ * presents it to every peer, and it is the name this peer advertises and the id it skips as
  * itself. One session at a time still holds, so a weave choosing another id while a session is live
  * is refused like any other second rendezvous.
  *
@@ -184,29 +185,23 @@ public class NwUnreachableException(message: String) : Exception(message)
  * re-listen fails, and the departure of a peer may never reach it.
  *
  * ## A peer that stops reading
- * Each peer has a queue of its own, so a send returns once its frame is in the queue, and waits only while there
- * is no room: more than [maxQueuedBytes] waiting. A peer that is slow holds a sender to its own pace that way. One
- * that takes nothing at all for [stallBound] counts as having stopped reading, as a suspended app has, and one whose
- * app does not collect `incoming`. It is dropped from [Seam.peers], and refused if it comes back, for [stallBound]
- * the first time and twice as long each time it does it again, up to two minutes. So a broadcast is held up by it
- * for [stallBound] at most, while its network path is up (#4368). Time with the path out does not count, and
- * [wovenPathGrace] limits each outage. So on a path that keeps going out and coming back it can take longer. The
- * outages may be all that is wrong with a peer dropped after that, so it may come back at once, the first time. If the
- * same happens again within two minutes, it is refused.
+ * Each peer has a queue of its own, so a broadcast returns once its frame is in every queue. It waits only while a queue has no room: more than
+ * [maxQueuedBytes] waiting. A peer that is slow holds a sender to its own pace that way, and stays. A `sendTo` returns once the transport has the whole
+ * frame.
  *
- * **A peer that reads slowly but steadily can be dropped this way too (#4546).** What is timed is how long our own
- * transport takes nothing, and that can be longer than [stallBound] while the peer goes on reading. It has been seen
- * only when an app sends faster than the peer reads, for long enough to fill the buffers between them.
+ * A peer whose app takes nothing at all for [stallBound] has stopped reading, as a suspended app has, and one whose app does not collect `incoming`. It is
+ * dropped from [Seam.peers], and may come back at once. If the same happens again within two minutes, it is kept out: for [stallBound] at first, and
+ * for twice as long each time, up to two minutes. So a broadcast is held up by such a peer for [stallBound] at most, while its network path is
+ * up (#4368). Time with the path out does not count, and [wovenPathGrace] limits each outage.
  *
- * **One frame can go missing while its peer stays.** Two phones may have two links for a moment, and give one up. If
- * the last part of a frame is on that one when it fails, the frame may or may not have arrived. It is not sent again,
- * later frames do arrive, and only a warning in the log, `nw.seam.frame-dropped`, says so. An app that must have
- * every frame needs a way to notice a gap, as a replicated structure has.
+ * **Frames can go missing while their peer stays.** Two phones may have two links for a moment, and give one up. If that one fails, what was handed to it
+ * and not confirmed may or may not have arrived, up to 256 KiB. It is not sent again, and later frames do arrive. An app that must have every
+ * frame needs a way to notice a gap, as a replicated structure has.
  *
- * A send that has returned may still be queued here, and closing the seam loses what is. Call [Seam.flush] first.
+ * What a broadcast left in a queue is lost if the seam closes. Call [Seam.flush] first.
  *
  * ## Scope
- * Background collectors (the seam's three loops + this loom's discovery/dial loop) run on
+ * The seam's collectors and this loom's discovery and dial loops run on
  * `CoroutineScope(currentCoroutineContext() + SupervisorJob())`, inheriting the caller's dispatcher
  * (so tests keep virtual time) with an independent [SupervisorJob] cancelled when the seam is closed.
  *
@@ -214,9 +209,11 @@ public class NwUnreachableException(message: String) : Exception(message)
  * @param serviceType the Bonjour service type both advertised and browsed; peers with the same type meet.
  * @param selfId      this peer's stable identity, presented by a weave that chooses none; defaults to a
  *   fresh random UUID ([freshPeerId], #1405).
- * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]).
- * @param random      source of the seam's per-connection dedup nonces; production defaults to
- *   [Random.Default], tests inject a seeded [Random] for a deterministic dedup tiebreak.
+ * @param policy      inbound delivery policy for each woven [Seam] (default [DeliveryPolicy.Reliable]). With
+ *   [us.tractat.kuilt.core.Overflow.FAIL], a frame that finds the buffer full costs its peer the link, and not the session. The peer leaves
+ *   [Seam.peers], the log has a warning, and that frame and those behind it are lost. It may come back at once.
+ * @param random      what chooses between two links to one peer, and the jitter of a redial. A test passes a seeded one, so that
+ *   each run chooses the same.
  * @param weaveTimeout how long [weave] waits for the first peer before throwing
  *   [NwUnreachableException] (default [DEFAULT_WEAVE_TIMEOUT]). Injectable (#1447 item 1) so a
  *   "wait for a friend" lobby can pass a generous value and hold the session open far longer than the
@@ -224,18 +221,18 @@ public class NwUnreachableException(message: String) : Exception(message)
  *   previous session to finish closing, and sets the formation dump's schedule, under either [weaveReturns].
  * @param wovenPathGrace how long a path-lost (`ready → waiting`) connection is given to recover before
  *   the woven seam tears it as [CloseReason.Unreachable] (#1478); default [DEFAULT_WOVEN_PATH_GRACE]
- *   (10s), injectable for tests.
+ *   (10s), injectable for tests. Positive and finite.
  * @param weaveReturns when [weave] returns: once the seam has a peer (default [NwWeaveReturn.OnFirstPeer]),
  *   or at once, alone ([NwWeaveReturn.AtOnce]); see *Await-first-peer, or return alone* above.
  * @param maxQueuedBytes how many bytes may wait to be sent to one peer. A send to a peer with more than that
- *   waiting waits for room (default [DEFAULT_MAX_QUEUED_BYTES], 4 MiB).
- * @param stallBound how long a peer may take none of what it is sent before the seam drops it, and then refuses
- *   it for a while. Time with its network path out does not count (default [DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* above.
- * @param replacementBound how long, in all, a duplicate link to a peer may take to finish the message it is on once
- *   another link has replaced it (default [DEFAULT_REPLACEMENT_BOUND], 30s). Then it is closed, and the message is
- *   sent again on the other.
+ *   waiting waits for room (default [DEFAULT_MAX_QUEUED_BYTES], 4 MiB). Positive.
+ * @param stallBound how long a peer may take none of what it is sent before the seam drops it. Time with its network path out
+ *   does not count (default [DEFAULT_STALL_BOUND], 10s): see *A peer that stops reading* above. At least 1 ms, and finite.
+ * @param replacementBound how long, in all, a link may take to finish what is on its way there once another link to that peer has
+ *   replaced it (default [DEFAULT_REPLACEMENT_BOUND], 30s). Then it is closed. Positive and finite.
  * @param ownedBinding what [close] releases: the binding when a kuilt factory opened it for this loom
  *   alone, else [NOT_OWNED]. Shared with `:kuilt-nw-sockets`, whose factory owns its binding too.
+ * @throws IllegalArgumentException if one of the limits is out of its range.
  */
 public class NwLoom @NwInternalApi public constructor(
     private val api: NwApi,
@@ -251,6 +248,14 @@ public class NwLoom @NwInternalApi public constructor(
     private val replacementBound: Duration,
     private val ownedBinding: AutoCloseable,
 ) : Loom, AutoCloseable {
+
+    init {
+        // Here and not only at the weave, which would fail far from the call that named the value.
+        require(maxQueuedBytes > 0) { "maxQueuedBytes must be positive (got $maxQueuedBytes)" }
+        require(stallBound.isFinite() && stallBound >= 1.milliseconds) { "stallBound must be finite and at least 1 ms (got $stallBound)" }
+        require(wovenPathGrace.isFinite() && wovenPathGrace.isPositive()) { "wovenPathGrace must be positive and finite (got $wovenPathGrace)" }
+        require(replacementBound.isFinite() && replacementBound.isPositive()) { "replacementBound must be positive and finite (got $replacementBound)" }
+    }
 
     /**
      * A loom over a binding you supply. It does not own [api], so [close] ends the loom and leaves [api]
@@ -554,15 +559,11 @@ public class NwLoom @NwInternalApi public constructor(
      * waiting here, rather than leave it to run out [weaveTimeout] against a released binding and then blame
      * an unreachable peer (#4192 review).
      *
-     * Waits on [NwSeam.membership], the roster and lifecycle as one value, rather than on `peers` and
-     * `state` combined (#4395). A combine runs one collector per flow, so it can emit the new roster beside
-     * the old state; and before the two were one value, a seam returned here on its first remote could
-     * still read `Weaving`. A [NwMembership.Live] with a remote IS `Woven`, so the seam this returns reads
-     * `Woven` from the moment it has a peer: one read of [NwSeam.membership] is always a pair the seam held.
+     * It reads the state alone: a seam is `Woven` exactly while it has a peer, and the mesh changes the two in one step (#4395).
      */
     private suspend fun awaitFirstPeerTornOrClosed(seam: NwSeam): Boolean =
-        combine(seam.membership, closed) { membership, loomClosed ->
-            membership.peers.size > 1 || membership is NwMembership.Torn || loomClosed
+        combine(seam.state, closed) { state, loomClosed ->
+            state !is SeamState.Weaving || loomClosed
         }.first { it }
 
     /** Build a session and take the [formation] slot. The listen, the browse and the wait are [formSession]'s. */
@@ -701,8 +702,7 @@ public class NwLoom @NwInternalApi public constructor(
         (seam.state.value as? SeamState.Torn)?.let { torn ->
             throw NwUnreachableException("nw weave: the seam tore before it reached a peer: ${torn.reason}")
         }
-        // One read of the pair: `peers.value` then `state.value` could straddle a write (#4395).
-        log.debug { seam.membership.value.let { "nw.loom.wove self=${selfId.value} peers=${it.peers.map { p -> p.value }} state=${it.state}" } }
+        log.debug { "nw.loom.wove self=${selfId.value} peers=${seam.peers.value.map { it.value }} state=${seam.state.value}" }
         session.formed.value = true
         return seam
     }
@@ -838,7 +838,7 @@ public class NwLoom @NwInternalApi public constructor(
          * from "this advertiser publishes no TXT" — both surface as `readPeerIdFromTxt() == null`. A hard
          * gate would therefore never dial a peer on a pre-#1673 build, trading a self-dial storm for a
          * liveness cliff. After the grace the loom dials the fallback id and the post-connect `NwSeam`
-         * self-connection guard (which resolves the `PeerId` from the [NwHello] handshake) stays the
+         * self-connection guard (the greeting says who is at the far end) stays the
          * correctness backstop, exactly as it is today.
          *
          * **Why 750 ms.** Bonjour resolves a TXT record within tens of milliseconds on a warm mDNS cache
@@ -1345,6 +1345,7 @@ private class RedialCoordinator(
         // BEFORE any filtering: a sighting we are about to drop as self is still evidence about who holds
         // which name, and under a shared name the colliding peer is exactly the one the self-filter drops.
         observeNameOwner(endpoint)
+        seam.sighted(endpoint)
         // Drop this loom's OWN endpoint. A device that advertises AND browses the same type is delivered
         // its own advertisement by real Bonjour/mDNS (and by FakeNwRadio, #1485). The self-filter keys on
         // the STABLE [NwEndpoint.id] — the peer's PeerId, published per-peer in the Bonjour TXT record
@@ -1544,8 +1545,8 @@ private class RedialCoordinator(
             // Both edges are logged at INFO because parking is TERMINAL-LOOKING and otherwise SILENT: a
             // redialer that parks on a wrongly-settled endpoint (#2416/#2417) never dials again for the
             // seam's lifetime and emits nothing at all, so a wedged device is indistinguishable from an
-            // idle one in a hardware capture. `nw.seam.settled` carries the provenance of each entry —
-            // read the two together to see WHICH endpoint parked this redialer and WHY it settled.
+            // idle one in a hardware capture. `nw.seam.link` before it says who answered at which connection, and
+            // the formation-stuck dump says why each endpoint is settled.
             if (endpointId in seam.settledEndpoints.value) {
                 lock.withLock { redialers[endpointId]?.parked = true }
                 log.info {
@@ -1567,6 +1568,13 @@ private class RedialCoordinator(
                 }
                 continue
             }
+            if (endpointId in seam.dials.value.opening) {
+                // A dial that has connected and has still to open. Another one now would only make a second link. The mesh ends the
+                // greeting within its own limit, so this does not wait for ever.
+                seam.dials.first { endpointId !in it.opening }
+                continue
+            }
+            seam.dialling(endpointId)
             val attempt = lock.withLock { redialers[endpointId]?.let { it.attempts += 1; it.attempts } } ?: return
             try {
                 // One dial at a time: the next one waits until this has opened, failed, or been given up.
@@ -1611,9 +1619,10 @@ private class RedialCoordinator(
                         "line will not repeat until the endpoint settles and un-settles"
                 }
             }
-            // Wait the backoff, but wake the instant the endpoint settles so we stop dialing promptly.
+            // Wait the backoff, but wake the instant the endpoint settles so we stop dialing promptly, and the instant the
+            // mesh asks for another dial at once ([AddedLink.Stale]).
             withTimeoutOrNull(step.delayMs.milliseconds) {
-                seam.settledEndpoints.first { endpointId in it }
+                seam.dials.first { endpointId in it.settled || endpointId in it.stale }
             }
         }
     }
@@ -1629,8 +1638,8 @@ internal fun nwCapability(
     availability = availability,
     // Every binding opens its connections under TLS, with a key made from the room's secret ([NwPsk]).
     encrypted = Claim.Yes,
-    confirmsFlush = Claim.No("the transport does not say whether a disconnect throws away what it has taken"),
+    confirmsFlush = Claim.No(NW_FLUSH_GAP),
     watchesPath = watchesPath,
     reach = Reach.DIRECT,
-    features = LinkFeatures.none("this fabric does not open its links with the shared layer (#4572)"),
+    features = LinkFeatures.of { FeatureSupport.Shared },
 )

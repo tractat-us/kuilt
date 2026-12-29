@@ -120,7 +120,7 @@ what a full piece counts for.
 **The smallest window is one full piece, 64 KiB.** With less, a full piece would never fit, nothing would
 be unreported, and no clock would run: a wait with no end, chosen by the far end. So:
 
-- an `Open`, or an `NwHello`, that names a window under 65,536 ends the link, as a bad hello does;
+- an `Open` that names a window under 65,536 ends the link, as a bad hello does;
 - our own setting cannot be made that small. The window is a type whose constructor refuses it.
 
 A sender does not cut pieces smaller to fit a small window. That would be a second rule for the same case.
@@ -444,10 +444,7 @@ would need the peer listed before it had opened. The model shows what that costs
 differ: a far end that is alive and slow to open is cut (`piecesOpenClock openLate`). With the steps above
 there is one limit, the one that exists (`pieces openLate`).
 
-**`:kuilt-nw` has no such state.** Its window rides in `NwHello`, so its hello is its `Open`. It knows a
-link's peer only from the far hello, and chooses between two links only then. It reads every link from
-the start, in one loop. So no link there is listed or chosen before the far end has said its window. This
-was read from `NwSeam`'s KDoc and not traced.
+**`:kuilt-nw` has the same state** since it runs on the shared mesh (#4572).
 
 **None of this has a model.** The model has one link. [`nw-link-loss`](../superpowers/formal/nw-link-loss/README.md)
 has two, but for `:kuilt-nw`, which lacks this state. Its `peer` variants, for step 5 of #4572, wait for each `Open`. So step 2b has these tests, on virtual time, in `MeshLinkGreetingTest` and `MeshSeamStallTest`. The last one waits for what is
@@ -510,12 +507,12 @@ worker building from this page puts each one where this table says.
 | `pending`, `left`: a frame in hand, and its pieces still to go | the head of the queue in `PacedConnection`, which one coroutine writes from (the writer's current work on `:kuilt-nw`) | `send` is called; a piece is handed over |
 | `sent`: pieces given to the transport | `LinkPace` | just before the raw `Connection.send`, or `handOver`, is called. The clock runs from then. The model hands over in one step, so it cannot show the difference. |
 | `reported`: the far end's last count | `LinkPace` | the reading loop reads a `Report` |
-| `took`: pieces this end has counted | `LinkPace` | the reading loop joins a piece; or `Spool.deliver` returns for a frame (a mesh's `stageInbound`, the stage on `:kuilt-nw`) |
+| `took`: pieces this end has counted | `LinkPace` | the reading loop joins a piece; or `Spool.deliver` returns for a frame (a mesh's `stageInbound`) |
 | `told`: the count last sent | `LinkPace` | the writer's hand-over of a `Report` returns |
-| `stage`, `stageQ`: pieces read and not counted | the room in `PacedConnection`, one window in bytes; one for each link on `:kuilt-nw` | the reading loop reads the link; a piece is counted |
+| `stage`, `stageQ`: pieces read and not counted | the room in `PacedConnection`, one window in bytes | the reading loop reads the link; a piece is counted |
 | `pipe`, `open`, `Cap`, `Step`: the transport | both kernels' buffers and the network | `Connection.send` suspends while the model says the pipe has no room |
 | `clock`, `credit` | `LinkPace`, moved by one ticker for each link on the seam's scope, with a clock of its own (`LinkClock`) | each slice; a report; data arriving |
-| `bye` | `NwLinkOrder` on `:kuilt-nw`; the `Drain` of a losing link in `MeshSeam` | a link is retired; a goodbye is written or read |
+| `bye` | the `Drain` of a losing link in `MeshSeam` | a link is retired; a goodbye is written or read |
 | `opened` | whether the seam has taken the link (`links` in `MeshSeam`) | the far end's `Open` is read |
 | `cutBy` | the callback from the clock to the seam, then `Connection.abort` | the clock runs out |
 | `mode`, `slept`, `lazy` | the far app and the operating system | not the seam's |
@@ -652,10 +649,7 @@ when the far Hello lacks the flag: an older kuilt, or a program that asks for no
 (`connectionPair`) and for a fabric outside this repository that calls it directly, and so does `handshaking`, which offers no
 feature. `docs/extending-fabrics.md` sends such a fabric through `greeted`.
 
-**On `:kuilt-nw`,** the seam has its own frames already. `NwHello` gains the window. `Report` is frame
-type `0x04`, which #4372 left free for it, with the same count. `More` is frame type `0x06`, and a data
-frame carries at most 65,472 bytes. A window under 65,536 in an `NwHello` ends the link.
-`NW_WIRE_VERSION` goes from 2 to 3.
+**On `:kuilt-nw`** it is the same. That fabric was to get frames of its own for this, and got the shared mesh's instead (#4572).
 
 **#4481 is put off.** If it ever numbers every data frame, the report should name the highest number
 taken in place of a count for the link. A sender then knows which frames a dead link never delivered, at
@@ -730,7 +724,7 @@ no feature. Step 4 is built, with 27. `aMemberThatReadsSlowlyIsKept` is one test
 | 2b | Every mesh link through it: `Open` after the hello, a link taken once both `Open`s are through, a mesh that takes each link as it opens, and a drain that closes on both goodbyes. The tests listed under *None of this has a model*. `aMemberThatReadsSlowlyIsKept` and its large-frame case in `MeshConformanceSuite`. The mesh's own timer on `Connection.send` goes. | `Open`, `Data`, `More`, `Report` on mesh links. `MESH_WIRE_VERSION` 2, `ProtocolVersion` 23. |
 | 3 | `handshaking` paces a link when both Hellos carry the flag, and gets `helloBound`. `SeamConformanceSuite` gets the same cases. `docs/tcp-wire.md` gets the flag, the frames and their vectors. | Hello flag `0x0001`. TCP wire version stays 1. `ProtocolVersion` goes up by one. |
 | 4 | `WebSocketSeam` through `greeted` (#4565): the Hello, the id rules above, the handler's time limit. The old wire test is replaced. | The Hello and the paced frames on a WebSocket link between two peers. `ProtocolVersion` goes up by one. |
-| 5 | `NwSeam` on `LinkPace`: room for each link, turns between links, the clock on every hand-over, reports after a goodbye. `nw-send.md` follows. | `NwHello` window, `Report` `0x04`, `More` `0x06`. `NW_WIRE_VERSION` 3. `ProtocolVersion` goes up by one. |
+| 5 | Dropped: `:kuilt-nw` moved onto the shared mesh instead (#4572). | the shared greeting and frames on nw. `ProtocolVersion` goes up by one. |
 | 6 | `docs/usage.md` says what a slow peer and a stopped one now see. | none |
 
 Step 4 follows step 3. Step 5 depends on neither. Each PR that changes what a peer sends takes one step of

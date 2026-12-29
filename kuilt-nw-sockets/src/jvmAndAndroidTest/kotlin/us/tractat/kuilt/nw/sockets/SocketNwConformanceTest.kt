@@ -1,8 +1,10 @@
 package us.tractat.kuilt.nw.sockets
 
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real loopback sockets, which no test scheduler can drive
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
+import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.Loom
 import us.tractat.kuilt.core.Seam
@@ -24,6 +26,8 @@ class SocketNwConformanceTest : SeamConformanceSuite() {
         val network = InMemoryNetwork()
         return looms.droppableLoom(network, seed = 0).weavingOnARealClock() to looms.droppableLoom(network, seed = 1).weavingOnARealClock()
     }
+
+    override fun pacedRig(): PacedRig = PacedRig(SHORT_STALL_BOUND, Dispatchers.Default)
 
     override fun duplicatePeerIdDeclaration(): ObligationDeclaration = ObligationDeclaration.Gap(CapabilityGaps.DUPLICATE_PEER_ID)
     override fun blankPeerIdDeclaration(): ObligationDeclaration = ObligationDeclaration.Gap(CapabilityGaps.BLANK_PEER_ID)

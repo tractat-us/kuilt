@@ -14,7 +14,6 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * `NwSeam`'s constructor must not start a coroutine that reads a field the constructor has not yet
@@ -75,14 +74,11 @@ class NwSeamConstructionOrderTest {
 
         val radio = FakeNwRadio()
         val api = FakeNwApi(radio, deviceId = "dev-0", serviceName = "svc-0")
-        // A positive probe keeps inboundSilenceLoop past its `Duration.ZERO` early return, so the loop
-        // really reaches the watchdogWake read that #2462 was.
         NwSeam(
             selfId = PeerId("peer-0"),
             api = api,
             scope = eagerScope,
             random = Random(0),
-            inboundSilenceProbe = 50.milliseconds,
         )
 
         eagerScope.cancel()

@@ -83,7 +83,7 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * Two shapes are already safe and should not be churned onto the gate:
  *  - **One shared mutual-exclusion primitive** covering *every* write to the state flow, terminal
- *    and derived alike (`NwSeam` takes both under its own `lock`). The gate would be redundant.
+ *    and derived alike. The gate would be redundant.
  *  - **A single-threaded target**, where a check-then-act has no window because nothing can run
  *    between the read and the write (a seam that exists on `wasmJs` only).
  *
