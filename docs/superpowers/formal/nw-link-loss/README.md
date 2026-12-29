@@ -125,6 +125,36 @@ The goodbyes need not even cross. With the wait, `byeClose` is no longer reached
 A frame that a link is in the middle of when its peer is let go is finished by the link itself, as `PacedConnection` does. It
 is excused as `lastLink`, and may still arrive.
 
+### An end that dials although it lists the peer (#4572, 2026-12-28)
+
+A link dies and neither end notices. Then one of them dials all the same: a phone that wakes, say, or an app that comes back to the front. Until
+now no variant had that. `Open` waits until an end has no live link, and `Rejoin` is content with two ends that sit on one dead link. So `Doubt` lets an
+end dial while it lists the peer, and `OnLive` asks that both ends end on a link that is alive.
+
+**The rule (`DoubtCounts`): such an end counts a drop before it dials.** It does not let the peer go.
+
+| Variant | What it is | `OnLive` |
+|---|---|---|
+| `peerDoubtNeverOne` | nobody dials, as on nw | **fails**: both sit on the dead link. Only a write finds it |
+| `peerDoubtTieOne` | it dials and counts nothing | **fails**, 26 steps |
+| `peerDoubtOne` | it dials and counts a drop | holds |
+| `peerDoubtWrongOne` | the same, and each end also dials over a healthy link once | holds |
+
+**Without the rule** (`peerDoubtTieOne`) the counts are equal. If the dead link has the smaller nonce, both ends drain the healthy new one and close it. The next dial
+goes the same way. The model draws from two nonces, so it shows that nothing bounds the rounds. A real dial draws a new one each time.
+
+**What was tried against the rule:**
+
+- **An end that is wrong,** and dials over a healthy link. The pair settles, the order holds and nothing is lost without an excuse (`peerDoubtWrongOne`, `peerDoubtTwo`).
+  The old link is replaced, so what was unread there can be cut with it, as with any replaced link (`lost:window`).
+- **Both ends dial at once,** each with a drop counted. That takes three links: the old one and two new ones (`peerDoubtBoth…`). The two new ones
+  tie, the nonce chooses, and both ends choose alike.
+- **An end that dials over a healthy link time and again** never settles (`peerDoubtStormOne`), since each new link wins. Without the rule the smallest nonce ends that
+  (`peerDoubtStormTieOne`). **So the rule needs its second half: such a dial has a reason, and there is one for each reason.** That cannot come from the mesh. It is
+  for the fabric to keep, and `nw-send.md` says how.
+
+The 2 s for the drained link are a matter of time, and not modelled, as below. Three links were run for the order with nothing dead, and with a dead link for one frame.
+
 **Not modelled here:**
 
 - **Which clock cut a link.** Time is abstract, so 2 s, 10 s and 30 s are steps that may happen whenever their condition
@@ -430,6 +460,7 @@ A frame above a gap is held while some link might still bring the gap.
 | `NoOldFrames` | invariant | no frame from before `a` let `b` go is sent on after it (`peer…`) |
 | `NothingHeld` | liveness | in the end no frame that arrived is still waiting for the app (`peer…`) |
 | `Rejoin` | liveness | in the end each end has the other on the same link, and neither changes it again |
+| `OnLive` | liveness | the same, and that link is alive |
 | `NoDeadKept` | invariant | no end retires the link the other lives on, to keep a dead link both once lived on |
 | `NoDeadFirst` | invariant | the same, where the dead link is one that only this end ever read a hello on |
 | `NoSplit` | invariant | the ends never choose differently between the same two open links |
@@ -485,7 +516,7 @@ reach the same number of states as before them. After the first three of the fou
 ## The scene
 
 - **Two peers and up to three links.** A link's number is its nonce. Links open in any order, while
-  either end is missing the other. `…Two` variants have two links.
+  either end is missing the other. Only `peerDoubt…` has dials at other times. `…Two` variants have two links.
 - **`a` sends two frames of two pieces each. `b` only reads.** So the hand-over and the stall are `a`'s,
   and the hold is `b`'s. Both ends deduplicate, drain and say goodbye.
 - **Heartbeats are not frames.** An end hears them on a link for as long as the link is up and is the
@@ -497,6 +528,7 @@ reach the same number of states as before them. After the first three of the fou
 | Action | Code |
 |---|---|
 | `Open`, `LinkDie` | `NwLoom`'s dial and redial; the network |
+| `Redoubt` | none yet: a dial to a peer that is still listed (#4572) |
 | `Notice` | `connectionClosedLoop`, a `Closed` state, the path grace, or `letGoStalled`, which also refuses the peer |
 | `ResolveOk`, `ResolveRefuse`, `MoveTo` | `resolveIdentity`, and `NwOutbox.moveTo` on its replace arm |
 | `Remove` | `forgetConnLocked` and `NwOutbox.end`, `evictPeerLocked`, `settleDrain` and `releaseOrderingHold` |
@@ -530,6 +562,7 @@ reach the same number of states as before them. After the first three of the fou
 | `Tell`, `Late`, `Guess`, `Third` | when a count is written, and who can know it: see *When each end can know its reader* |
 | `Echo`, `Lie` | each hello says the highest count read from its reader; `Lie`: `a` may say another number |
 | `Queue`, `CloseWaits`, `Leftover`, `TailWaits` | #4572: see *One queue for each peer*. `run-tlc.sh` gives them to the variants that do not name them |
+| `Doubt`, `DoubtCounts` | whether an end may dial while it lists the peer: `dead`, over a dead link it has not noticed; `once`, and over a healthy one once for each end; `always`. And whether it counts a drop first |
 | `Dedup` | which link the duplicate-dial rule keeps. `asHold`: the nonce, or the counts under `genWire`. `count`: the counts, whatever the hold. `links`: counts of every link let go. `quiet`, `cutBoth`: the two rules with no wire change |
 
 ## What it leaves out
@@ -559,6 +592,6 @@ reach the same number of states as before them. After the first three of the fou
   A lying echo, which under `seam` would raise the count for every peer. A lost opened event. Three links.
   Whether a wrong guess under A ever settles, whether A settles after a restart, and the restart with a third
   peer's drop, got no verdict in 600 s.
-- **A dead link that both ends hold and neither writes on.** `Rejoin` passes it: nobody is missing anybody.
-  Only a write finds it.
+- **A dead link that both ends hold and neither writes on,** outside the `peerDoubt…` variants. `Rejoin` passes it: nobody is missing anybody.
+  Only a write finds it, or a dial.
 - **How likely a round is.** The model tries every draw of nonces and has no odds.
