@@ -7,7 +7,6 @@ import kotlinx.serialization.KSerializer
 import us.tractat.kuilt.crdt.Quilted
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.quilter.checkReplicationTimeUnderTestDispatcher
@@ -23,7 +22,7 @@ import kotlin.random.Random
  *     replica = ReplicaId(room.selfId.value),
  *     seam = room.channel(channelId),
  *     initial = initial,
- *     messageSerializer = QuiltMessage.serializer(stateSerializer),
+ *     stateSerializer = stateSerializer,
  *     scope = scope,
  *     config = config,
  *     clock = clock,
@@ -42,8 +41,7 @@ import kotlin.random.Random
  * @param id channel identifier passed to [Room.channel]. Same id on both sides of a
  *   2-peer room maps to the same logical channel.
  * @param initial the starting state (typically the CRDT's zero / empty value).
- * @param stateSerializer a [KSerializer] for [S]. The wrapper derives the
- *   [QuiltMessage] envelope serializer internally.
+ * @param stateSerializer the [KSerializer] for [S].
  * @param scope the [CoroutineScope] for background replication coroutines. In tests pass
  *   `backgroundScope` from [kotlinx.coroutines.test.TestScope].
  * @param config optional tuning; defaults to [QuilterConfig] production defaults.
@@ -80,7 +78,7 @@ public fun <S : Quilted<S>> RoomReplicator(
         replica = ReplicaId(room.selfId.value),
         seam = room.channel(id),
         initial = initial,
-        messageSerializer = QuiltMessage.serializer(stateSerializer),
+        stateSerializer = stateSerializer,
         scope = scope,
         config = config,
         clock = clock,

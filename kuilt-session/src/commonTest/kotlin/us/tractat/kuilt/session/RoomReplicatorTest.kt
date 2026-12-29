@@ -18,7 +18,6 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import kotlin.random.Random
@@ -68,7 +67,7 @@ class RoomReplicatorTest {
                 replica = ReplicaId(joinerRoom.selfId.value),
                 seam = joinerRoom.channel("crdt-test"),
                 initial = GCounter.ZERO,
-                messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+                stateSerializer = GCounter.serializer(),
                 scope = backgroundScope,
                 config = config,
                 clock = virtualClock,

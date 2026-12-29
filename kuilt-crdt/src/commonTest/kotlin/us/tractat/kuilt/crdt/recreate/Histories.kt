@@ -270,7 +270,8 @@ internal class HistorySearch<D : Any>(
 }
 
 /**
- * Long histories, drawn at random: [actions] by [people], over nested objects and lists. After each action
+ * Long histories, drawn at random: [actions] by [people], over nested objects and lists. What cannot be done, such as
+ * a remove where nothing is, is drawn again. So [Findings.histories] tells how long they came out. After each action
  * three readers with a random part of the changes merge them in pairs, some of them twice.
  */
 internal class RandomHistories<D : Any>(
@@ -296,7 +297,7 @@ internal class RandomHistories<D : Any>(
             val seen = own or part(done, random)
             val view = merged(done, seen, random)
             val orders = judge.look(done, seen, view, order) ?: return
-            done += judge.act(done, seen, view, orders, person, action(random), order) ?: return@repeat
+            done += (1..DRAWS).firstNotNullOfOrNull { judge.act(done, seen, view, orders, person, action(random), order) } ?: return@repeat
             repeat(3) {
                 val received = part(done, random)
                 val state = merged(done, received, random)
@@ -328,6 +329,10 @@ internal class RandomHistories<D : Any>(
             in 3..6 -> Action.Insert(path, random.nextInt(6), shape)
             else -> Action.Remove(path)
         }
+    }
+
+    private companion object {
+        const val DRAWS = 50
     }
 }
 
@@ -375,7 +380,13 @@ internal object Alphabets {
         Action.Remove(at("p", ELEMENT)),
     )
 
-    val all: Map<String, List<Action>> = mapOf(
-        "fields" to fields, "list" to list, "edits" to edits, "kinds" to kinds, "list in object" to listInObject, "inside elements" to insideElements,
+    val objectInObject: List<Action> = listOf(
+        Action.Write(at("p", "q")), Action.Write(at("p", "q", "v")), Action.Write(at("p", "q", "w")),
+        Action.Remove(at("p", "q", "v")), Action.Remove(at("p", "q")), drop,
     )
+
+    val aboutKeys: Map<String, List<Action>> =
+        mapOf("fields" to fields, "object in object" to objectInObject, "kinds" to kinds, "list in object" to listInObject)
+    val aboutElements: Map<String, List<Action>> = mapOf("list" to list, "edits" to edits, "inside elements" to insideElements)
+    val all: Map<String, List<Action>> = aboutKeys + aboutElements
 }

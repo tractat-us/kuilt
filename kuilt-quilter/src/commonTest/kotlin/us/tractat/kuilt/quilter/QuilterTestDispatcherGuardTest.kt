@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 class QuilterTestDispatcherGuardTest {
 
-    private val ser = QuiltMessage.serializer(GCounter.serializer())
+    private val ser = QuiltCodec(GCounter.serializer())
 
     /**
      * When strictTestGuard=true, constructing Quilter under a TestDispatcher
@@ -42,7 +42,7 @@ class QuilterTestDispatcherGuardTest {
                     replica = ReplicaId(seam.selfId.value),
                     seam = seam,
                     initial = GCounter.ZERO,
-                    messageSerializer = ser,
+                    stateSerializer = ser.stateSerializer,
                     scope = backgroundScope,
                     config = config,
                     clock = MonotonicMillis { testScheduler.currentTime },
@@ -85,7 +85,7 @@ class QuilterTestDispatcherGuardTest {
                 replica = ReplicaId(seam.selfId.value),
                 seam = seam,
                 initial = GCounter.ZERO,
-                messageSerializer = ser,
+                stateSerializer = ser.stateSerializer,
                 scope = backgroundScope,
                 config = config,
                 clock = MonotonicMillis { testScheduler.currentTime },
@@ -148,7 +148,7 @@ class QuilterTestDispatcherGuardTest {
                 replica = ReplicaId(seam.selfId.value),
                 seam = seam,
                 initial = GCounter.ZERO,
-                messageSerializer = ser,
+                stateSerializer = ser.stateSerializer,
                 scope = backgroundScope,
                 config = config,
                 clock = MonotonicMillis { testScheduler.currentTime },
@@ -174,7 +174,7 @@ class QuilterTestDispatcherGuardTest {
                         replica = ReplicaId(seam.selfId.value),
                         seam = seam,
                         initial = GCounter.ZERO,
-                        messageSerializer = ser,
+                        stateSerializer = ser.stateSerializer,
                         scope = backgroundScope,
                         config = config,
                         clock = MonotonicMillis.System,
@@ -214,7 +214,7 @@ class QuilterTestDispatcherGuardTest {
                         replica = ReplicaId(seam.selfId.value),
                         seam = seam,
                         initial = GCounter.ZERO,
-                        messageSerializer = ser,
+                        stateSerializer = ser.stateSerializer,
                         scope = backgroundScope,
                         config = config,
                         clock = MonotonicMillis { testScheduler.currentTime },
@@ -251,7 +251,7 @@ class QuilterTestDispatcherGuardTest {
                 replica = ReplicaId(seam.selfId.value),
                 seam = seam,
                 initial = GCounter.ZERO,
-                messageSerializer = ser,
+                stateSerializer = ser.stateSerializer,
                 scope = backgroundScope,
                 config = QuilterConfig(strictTestGuard = true, expectVirtualTime = true),
                 clock = MonotonicMillis { reads++; testScheduler.currentTime },

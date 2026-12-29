@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.crdt.VersionVector
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -32,17 +33,17 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * A digest that shipped nothing on a match would silently drop the second job for exactly the
  * peers where state agrees but the cursor lags — reachable, because state can arrive via another
- * peer or a gossip flood while this sender's cursor stays stale. Hence `RootDigest.upThrough`.
+ * peer or a gossip flood while this sender's cursor stays stale. Hence the sender's own component in `VectorDigest.seen`.
  *
  * **Two tests, deliberately.** [matchedRootStillAcksSoSenderCanGc] fabricates the inbound digest, so
- * it pins the *handler* but never executes `sendRootDigestTo` — hardcoding `upThrough = 0L` on the
+ * it pins the *handler* but never executes `sendDigestTo` — leaving our own component out on the
  * send side would leave it green. [emittedDigestCarriesOwnDeltaHighWater] is the one that goes red
- * under that mutation. The field also has no default, so omitting it fails to compile.
+ * under that mutation.
  */
 class QuilterAntiEntropyDigestResyncTest {
 
     private val valueSer = GSet.serializer(String.serializer())
-    private val msgSer = QuiltMessage.serializer(valueSer)
+    private val msgSer = QuiltCodec(valueSer)
     private val self = PeerId("self")
     private val peer = PeerId("peer-1")
     private val peerReplica = ReplicaId("peer-1")
@@ -54,7 +55,7 @@ class QuilterAntiEntropyDigestResyncTest {
             replica = ReplicaId(self.value),
             seam = seam,
             initial = GSet.of("shared"),
-            messageSerializer = msgSer,
+            stateSerializer = msgSer.stateSerializer,
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
             random = Random(7),
@@ -68,12 +69,12 @@ class QuilterAntiEntropyDigestResyncTest {
         val before = seam.directed.size
         seam.deliver(
             peer,
-            Cbor.encodeToByteArray(msgSer, QuiltMessage.RootDigest(peerReplica, matchingRoot, upThrough = 5L)),
+            msgSer.encode(QuiltMessage.VectorDigest(peerReplica, matchingRoot, VersionVector.of(mapOf(peerReplica to 5L)))),
         )
         testScheduler.runCurrent()
 
-        val replies = seam.directed.drop(before).map { Cbor.decodeFromByteArray(msgSer, it.second) }
-        val acks = replies.filterIsInstance<QuiltMessage.Ack<GSet<String>>>()
+        val replies = seam.directed.drop(before).map { msgSer.decode(it.second) }
+        val acks = replies.filterIsInstance<QuiltMessage.Ack>()
         // `singleOrNull`, not `single`: assertAll propagates non-AssertionError throwables
         // immediately, so a `single()` on an empty list would abort the block and discard the
         // legible "must still ack" failure that explains it.
@@ -83,7 +84,7 @@ class QuilterAntiEntropyDigestResyncTest {
                 assertEquals(
                     1,
                     acks.size,
-                    "a matched round must still ack upThrough — otherwise the sender's pendingDeltas " +
+                    "a matched round must still ack the sender's high-water — otherwise the sender's pendingDeltas " +
                         "are pinned forever by a receiver whose cursor lags (#1266)",
                 )
             },
@@ -95,7 +96,7 @@ class QuilterAntiEntropyDigestResyncTest {
 
     /**
      * The digest we *emit* must carry our own-delta high-water. This is the test that fails if
-     * `sendRootDigestTo` passes `upThrough = 0L`; the receive-side test above cannot, because it
+     * `sendDigestTo` leaves it out; the receive-side test above cannot, because it
      * fabricates its input.
      */
     @Test
@@ -106,7 +107,7 @@ class QuilterAntiEntropyDigestResyncTest {
             replica = ReplicaId(self.value),
             seam = seam,
             initial = GSet.empty<String>(),
-            messageSerializer = msgSer,
+            stateSerializer = msgSer.stateSerializer,
             scope = backgroundScope,
             config = QuilterConfig(
                 expectVirtualTime = true,
@@ -127,12 +128,12 @@ class QuilterAntiEntropyDigestResyncTest {
         testScheduler.runCurrent()
 
         val digests = seam.directed.drop(before)
-            .map { Cbor.decodeFromByteArray(msgSer, it.second) }
-            .filterIsInstance<QuiltMessage.RootDigest<GSet<String>>>()
-        assertTrue(digests.isNotEmpty(), "the anti-entropy tick must emit a RootDigest")
+            .map { msgSer.decode(it.second) }
+            .filterIsInstance<QuiltMessage.VectorDigest>()
+        assertTrue(digests.isNotEmpty(), "the anti-entropy tick must emit a digest")
         assertEquals(
             3L,
-            digests.first().upThrough,
+            digests.first().seen[quilter.replica],
             "the emitted digest must carry our own-delta high-water, or a matched round can never " +
                 "unpin the receiver's cursor (#1266)",
         )

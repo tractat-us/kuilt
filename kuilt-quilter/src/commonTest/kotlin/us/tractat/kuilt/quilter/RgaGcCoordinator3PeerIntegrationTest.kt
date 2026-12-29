@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
 // Use Rga.wireSerializer (backed by RgaOpSerializer) instead of Rga.serializer —
 // the generated serializer uses PolymorphicSerializer(Any) for V which fails in CBOR.
 private val RGA_REP_CFG = QuilterConfig(expectVirtualTime = true)
-private val RGA_MSG_SER = QuiltMessage.serializer(Rga.wireSerializer(serializer<Int>()))
+private val RGA_MSG_SER = QuiltCodec(Rga.wireSerializer(serializer<Int>()))
 
 /**
  * Wires a [Quilter]`<`[Rga]`<Int>>` + [RgaGcCoordinator] pair over a raw seam.
@@ -50,7 +50,7 @@ private fun wireRgaWithGc(
         replica = replica,
         seam = rawSeam,
         initial = Rga.empty(),
-        messageSerializer = RGA_MSG_SER,
+        stateSerializer = RGA_MSG_SER.stateSerializer,
         scope = scope,
         config = RGA_REP_CFG,
         clock = virtualClock(scope),

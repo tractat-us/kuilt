@@ -150,7 +150,7 @@ val replicator = Quilter(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,                 // the composite Seam
     initial = GCounter.ZERO,
-    messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+    stateSerializer = GCounter.serializer(),
     scope = coroutineScope,
 )
 ```

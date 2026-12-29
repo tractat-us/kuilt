@@ -141,8 +141,8 @@ class WarpStatsCanonicalEncodingTest {
         seam.addPeer(PeerId("peer"))
         testScheduler.runCurrent()
         return seam.directed
-            .map { (_, frame) -> Cbor.decodeFromByteArray(QuiltMessage.serializer(serializer), frame) }
-            .filterIsInstance<QuiltMessage.RootDigest<WarpStats>>()
+            .map { (_, frame) -> Cbor.decodeFromByteArray(QuiltMessage.serializer(), frame) }
+            .filterIsInstance<QuiltMessage.VectorDigest>()
             .single()
             .root
     }

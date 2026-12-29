@@ -189,6 +189,13 @@ notices a partner that takes nothing, once there is something for it to take.
 EOF from the peer ends the session in both directions: the receiver MUST stop
 sending and SHOULD close its side. Version 1 has no half-open session.
 
+**Shut down your output, and read on until the other peer's EOF.** What it sent before it saw your EOF is still on its way,
+and you throw it away. Do not close the whole socket yet: a peer that sends to a closed socket gets a reset, and may then
+lose the last frames you sent it, although they had arrived. This changes no byte on the wire. So that a peer that never
+closes cannot hold the socket, kuilt closes it once nothing has come for 10 seconds, or after 60 seconds in all, or after
+16 MiB. What that side has not read by then gets 60 seconds more, and is then dropped. Older kuilts close at once. With one
+of them, read before you send.
+
 kuilt sends nothing more once it has read to the EOF. Frames still queued are
 dropped, not flushed: a peer that has stopped reading would never take them. kuilt
 keeps 256 unread messages for its application, unless the application chose another number.
@@ -203,9 +210,9 @@ first. How the seam ends says what happened:
 | more messages are left than are kept, and the application takes none for 10 seconds | `Error`, since those past the kept ones are lost |
 
 On a link that is not paced, kuilt reads a few hundred messages past those, and then no further
-until the application takes some. An EOF behind them is not seen before that. If the application
-sends in the meantime and the send fails, the seam ends at once, as `RemoteRequested`, and
-the messages past the kept ones are lost.
+until the application takes some. An EOF behind them is not seen before that. If a send fails in
+the meantime, kuilt sends nothing more, and the application has 10 seconds to read up to the EOF. If it does not get
+there, the seam ends with `Error`, and the messages past the kept ones are lost.
 
 ## 6. Refusals
 

@@ -37,7 +37,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 private val VALUE_SER = GSet.serializer(String.serializer())
-private val MESSAGE_SER = QuiltMessage.serializer(VALUE_SER)
+private val MESSAGE_SER = QuiltCodec(VALUE_SER)
 
 /**
  * The interval a lobby sets: a few seconds, and well above [GossipSeam.DEFAULT_REORDER_GRACE], so a
@@ -449,7 +449,7 @@ private class SendFailureRecorder(private val delegate: Seam) : Seam by delegate
         runCatchingCancellable { delegate.sendTo(peer, payload) }
             .onFailure { failure ->
                 if (failure is PeerNotConnected) {
-                    val kind = Cbor.decodeFromByteArray(MESSAGE_SER, payload)::class.simpleName ?: "?"
+                    val kind = MESSAGE_SER.decode(payload)::class.simpleName ?: "?"
                     failures += peer to kind
                 }
             }

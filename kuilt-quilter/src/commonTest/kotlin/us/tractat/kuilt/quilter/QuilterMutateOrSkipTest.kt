@@ -41,13 +41,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private val MUTATE_OR_SKIP_CONFIG = QuilterConfig(expectVirtualTime = true)
-private fun mutateOrSkipSer() = QuiltMessage.serializer(GCounter.serializer())
+private fun mutateOrSkipSer() = QuiltCodec(GCounter.serializer())
 
 private fun counterQuilter(seam: Seam, scope: CoroutineScope) = Quilter(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,
     initial = GCounter.ZERO,
-    messageSerializer = mutateOrSkipSer(),
+    stateSerializer = mutateOrSkipSer().stateSerializer,
     scope = scope,
     config = MUTATE_OR_SKIP_CONFIG,
     clock = virtualClock(scope),
@@ -70,14 +70,14 @@ class QuilterMutateOrSkipTest {
         val seam = loom.host(Pattern("mutate-or-skip"))
         val observer = loom.join(InMemoryTag("observer"))
 
-        val seen = mutableListOf<QuiltMessage<GCounter>>()
+        val seen = mutableListOf<QuiltMessage>()
         observer.incoming
-            .onEach { seen += it.decode(Cbor, mutateOrSkipSer()) }
+            .onEach { seen += mutateOrSkipSer().decode(it) }
             .launchIn(backgroundScope)
 
         val quilter = counterQuilter(seam, backgroundScope)
         testScheduler.runCurrent()
-        // Drop the first-contact FullState/RootDigest beacons; only local mutations matter here.
+        // Drop the first-contact FullState and VectorDigest; only local mutations matter here.
         seen.clear()
 
         val declined = quilter.mutateOrSkip { null }
@@ -97,7 +97,7 @@ class QuilterMutateOrSkipTest {
         val published = quilter.mutateOrSkip { it.inc(quilter.replica, 1L) }
         testScheduler.runCurrent()
 
-        val deltas = seen.filterIsInstance<QuiltMessage.Delta<GCounter>>()
+        val deltas = seen.filterIsInstance<QuiltMessage.Delta>()
         assertAll(
             { assertTrue(published, "an accepted transform reports that it published") },
             { assertEquals(1, deltas.size, "exactly one Delta frame reached the observer") },

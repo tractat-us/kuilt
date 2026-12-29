@@ -1166,7 +1166,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun flushWaitsForAHeldSend ()V
 	public final fun framesCrossOnceInOrderWhoeverHasAFeature ()V
 	public final fun hostBurstSurvivesFlushThenClose ()V
-	public final fun hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix ()V
+	public final fun hostBurstToASlowConsumerStillSendingArrivesWhole ()V
 	public final fun hostStateIsWovenEvenAlone ()V
 	public final fun hostYieldsUsableSeamWithNonEmptySelfId ()V
 	public final fun incomingCompletesOnInjectedMidSessionDeath ()V
@@ -1181,7 +1181,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun joinTag ()Lus/tractat/kuilt/core/Tag;
 	public fun joinTag-ngToHgY (Ljava/lang/String;)Lus/tractat/kuilt/core/Tag;
 	public final fun joinerBurstSurvivesFlushThenClose ()V
-	public final fun joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix ()V
+	public final fun joinerBurstToASlowConsumerStillSendingArrivesWhole ()V
 	public abstract fun joinerRosterOrigin ()Lus/tractat/kuilt/conformance/JoinerRosterOrigin;
 	public final fun joinerRosterOriginIsDeclaredAndHonest ()V
 	public fun membershipDrainDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
@@ -1226,6 +1226,7 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 	public final fun aListedPeerIsReached ()V
 	public final fun aPayloadOfTheWholeBudgetIsCarried ()V
 	public final fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers ()V
+	public final fun aSendAfterATearIsRefusedAsOne ()V
 	public final fun aSendToAnAbsentPeerIsReported ()V
 	public final fun aSendToSelfIsRefused ()V
 	public final fun aTearUnderneathGoesThrough ()V
@@ -1240,6 +1241,7 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 	public final fun selfIsAlwaysListed ()V
 	public fun tearDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun theBudgetLeavesRoomForTheFraming ()V
+	public fun tornSendDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public abstract fun wrap-rQ98c58 (Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun wrapBoth (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

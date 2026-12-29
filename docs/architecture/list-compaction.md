@@ -98,7 +98,8 @@ typed at once, and none of the typos.
 
 - **A log that was never compacted** reads as before. Inserts and removals keep their bytes.
 - **A compacted `Rga` log** is read. The old record has all that is needed. The order can change once, back to the
-  one from before the compaction. An older build cannot read a log that this one compacted.
+  one from before the compaction. An older build cannot read a log that this one compacted, so
+  `ProtocolVersion` goes to 29 and lets no older build into a room.
 - **A compacted `Fugue` log is refused by name.** The side and the right origin are gone from it. The order is still right as long as no insert that is left names a compacted
   element. That was so in 7,357 of 17,479 random compacted logs. In 3,802 of the other 10,122 the order was wrong, and the log cannot say whether it is one of them. A copy that still has the insert has
   the whole place. No published module stores a `Fugue` by itself, so this reaches only an app that does.

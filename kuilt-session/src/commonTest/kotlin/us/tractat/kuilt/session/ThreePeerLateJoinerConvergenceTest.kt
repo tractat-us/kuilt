@@ -56,14 +56,13 @@ import kotlin.test.assertEquals
 class ThreePeerLateJoinerConvergenceTest {
 
     private val replicatorConfig = QuilterConfig(expectVirtualTime = true)
-    private val messageSer = QuiltMessage.serializer(GCounter.serializer())
 
     private fun gcounterReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GCounter> =
         Quilter(
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("crdt-test"),
             initial = GCounter.ZERO,
-            messageSerializer = messageSer,
+            stateSerializer = GCounter.serializer(),
             scope = scope,
             config = replicatorConfig,
             clock = clock,

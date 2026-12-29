@@ -29,14 +29,14 @@ import kotlin.time.Duration.Companion.milliseconds
 
 private val UNIVERSAL_ACK_TEST_CONFIG = QuilterConfig(expectVirtualTime = true)
 
-private val MSG_SER = QuiltMessage.serializer(GCounter.serializer())
+private val MSG_SER = QuiltCodec(GCounter.serializer())
 
 private fun gcounterRep(seam: Seam, scope: kotlinx.coroutines.CoroutineScope, config: QuilterConfig = UNIVERSAL_ACK_TEST_CONFIG) =
     Quilter(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = MSG_SER,
+        stateSerializer = MSG_SER.stateSerializer,
         scope = scope,
         config = config,
         clock = virtualClock(scope),
@@ -136,7 +136,7 @@ class QuilterUniversalAckFlowTest {
             replica = ReplicaId(rawSeamA.selfId.value),
             seam = seamA,
             initial = GCounter.ZERO,
-            messageSerializer = MSG_SER,
+            stateSerializer = MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = clock,
