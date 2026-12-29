@@ -4,7 +4,7 @@ Some nodes of a Raft group may run an older build. An entry says in a number, `n
 the entry and passes it on, and gives its app nothing from there on. This TLA+ model asks what such a node may do in an election: can an entry be lost, can an app be given what it reads
 only by halves, and can the group be left with nobody who may lead (#4572)?
 
-The design is [`session.md`](../../../architecture/session.md#raft-a-leader-that-is-too-old-for-its-own-log). No code follows it yet.
+The design is [`session.md`](../../../architecture/session.md#raft-a-leader-that-is-too-old-for-its-own-log). The code follows it: `Office.Caretaker` and `SuccessorSearch` in `:kuilt-raft`, and `CaretakerTest`.
 
 The model also has the gate by which a node refuses a leader that it does not know, and what a node does that was away while the voters changed (#4899). The code follows that part.
 

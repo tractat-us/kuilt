@@ -765,7 +765,7 @@ class SnapshotEnvelopeReserveTest {
      * **It has already moved once.** #2160's short frame tags took 57 B off every `InstallSnapshot`,
      * and five twenty-character voter ids in a simple payload fell from 308 B to 251 B — under the
      * flat reserve. The simple arm therefore uses the six-voter membership this suite's promotion
-     * settles on (272 B), which is still ordinary; the joint arm is untouched by the choice. What
+     * settles on (272 B, and 295 B since #4572), which is still ordinary; the joint arm is untouched by the choice. What
      * that says about the design is narrower than it looks: node ids are consumer-chosen and
      * unbounded, so *some* ordinary cluster outgrows any flat number, and the measurement stays.
      *
@@ -1002,10 +1002,10 @@ class SnapshotEnvelopeReserveTest {
          * and vote frames keep flowing and the arm is about the snapshot lane rather than about a
          * cluster that has stopped working.
          *
-         * ⚠ **The margin is thin: 3 B.** #2160's short frame tags took the joint envelope from 444 B to
-         * 387 B. The first refusal arm asserts `reserve > STARVED_BUDGET` outright and the other two
+         * ⚠ **The margin is thin: 26 B.** #2160's short frame tags took the joint envelope from 444 B to
+         * 387 B, and the two fields of a caretaker (#4572) brought it to 410 B. The first refusal arm asserts `reserve > STARVED_BUDGET` outright and the other two
          * assert that refusals actually fired, so the next envelope change reds a rig rather than
-         * quietly turning a refusal into a transfer — which is also why an 8 B narrower probe
+         * quietly turning a refusal into a transfer — which is also why a narrower probe
          * (measured at `offset = 0`) reds all three refusal arms as well as the stride.
          */
         const val STARVED_BUDGET = 384

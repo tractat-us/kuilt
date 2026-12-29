@@ -325,7 +325,7 @@ The floor build is the one that will be old, so it has to know this rule from th
 **If the phone that wrote something new leaves, and no phone still in the room can read it, the game pauses. It goes on when that phone comes back, or when one of the others
 updates, and nothing is lost.** As long as somebody there can read it, and most of the phones are there, the game goes on by itself. The rest of this section says how.
 
-**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included.** The fields and the stop are in the code, the caretaker is not yet. Until it is, a node that is too old for its log and wins an election leads in full, and gives its own app nothing. It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
+**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included.** It is in the code: `Office.Caretaker` and `SuccessorSearch` in `:kuilt-raft`. It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
 holds an entry that it cannot read.
 
 *The words.* The members of a Raft group keep one *log*, a list of entries in one order. *Voters* elect one *leader*, which adds the entries, and an entry is *committed* once a majority
@@ -363,7 +363,7 @@ the entries from the first unreadable one on, and will not until it updates. A m
 
 **Its log grows.** It gives its app nothing from that entry on, so its app cannot take a snapshot that covers more. It keeps every entry from there on until it updates.
 
-**What the messages say.** Each is an optional field, and absent it means what the floor release did. All but the last row are in the code. The old build writes or reads each of them, so they are in the floor or never:
+**What the messages say.** Each is an optional field, and absent it means what the floor release did. The old build writes or reads each of them, so they are in the floor or never:
 
 | Where | What it says | Why |
 |---|---|---|
@@ -391,10 +391,13 @@ in it, so a node keeps its log over the update. The bytes inside the messages do
 
 Beside `role` the app can read two more things:
 
-- **This node is too old for its log.** That is true whoever leads, and it is the moment to ask for an update.
-- **The group waits for an update.** The caretaker says so when every other voter that answers it has all of the log and is too old for it. The others say what they heard from it. While a hand-over is still to come, nobody says it.
+- **This node is too old for its log** (`RaftNode.needsUpdate`). That is true whoever leads, and it is the moment to ask for an update.
+- **The group waits for an update** (`RaftNode.groupWaitsForUpdate`). The caretaker says so when every other voter that answers it has all of the log and is too old for it. The others say what they heard from it. While a hand-over is still to come, nobody says it.
 
 A member that hears no leader for an election timeout goes back to "no". It cannot tell a group that waits from one that it has lost. So it reads what it reads today in a group without a leader.
+
+**In a `GameSession` nobody waits for good because of it.** A player or spectator who comes in while the group waits gets a seat and a session, and reads there why nothing moves. A host whose own log is too new for the app gets
+`LogNeedsUpdateException` from `gameHost`, since no one can be seated then. The storage keeps the game for the updated app.
 
 A proposal that waits has no time limit of its own. It stays for as long as its caller does, and goes to the next leader. In a group that waits for an update that can be long, and the second thing above tells the app so.
 
@@ -420,7 +423,7 @@ the example. What it cannot show:
 - *A caretaker that writes nothing.* It is as safe. But then a leader that writes no empty entry is a second kind of leader, in the code that has the most to lose from one. The empty entry commits only what a majority already
   has, and a node does not have to understand an entry to count its copies.
 
-**It is built in this order.** The first two are done.
+**It was built in this order.**
 
 1. *A refactor with no change of behaviour.* `RaftEngine` asks "am I the leader?" in 20 places. They are split into "copies the log" (heartbeats, answers, the check for a majority, snapshots, the empty entry, commits and the end of a change of voters) and "serves
    clients" (proposals, reads, a new change of voters, `transferLeadership`, the memory of request ids, and the proposals that waited).
@@ -429,8 +432,8 @@ the example. What it cannot show:
 
 Its tests all run through `RaftSimulation`, with a newer build made up for them: the example; a crash in the middle of a hand-over; a lost `TimeoutNow`; two voters to choose from among four; the five voters above; a target with an old tail in
 its log; a target that is too old and ignores `TimeoutNow`; a change of voters that becomes committed during a hand-over; a caretaker whose removal is in its log; a restart of a too-old node, which has to work it out again from disk; a snapshot with `needs` that a caretaker sends on; a refused `Forward`; the group that waits, with no new
-moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. That a too-old node gives its app nothing is an invariant of `RaftSimulation`. That it serves nobody becomes one
-with the caretaker.
+moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. Two things are invariants of `RaftSimulation`: a too-old node
+gives its app nothing, and it is never shown as the leader.
 
 **What a change to `Quilter` may be, from the floor on.** In both tables, a field that is absent means exactly what the floor release did. A newer build reads an
 older one's frames so.

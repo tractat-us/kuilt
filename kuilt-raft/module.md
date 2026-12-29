@@ -104,6 +104,11 @@ and votes as before, but gives your app nothing from there on, and `propose` fai
 `LogNeedsUpdateException`. `RaftNode.needsUpdate` turns `true`: ask the user for an update then.
 Once your app runs the newer kuilt over the same storage, it gets everything it missed.
 
+Such a node never serves as the leader. If it wins an election, it brings the others up to date and
+hands over to a voter that can read the log. If none of them is there, the group stands still until
+one comes back or somebody updates. Nothing is lost meanwhile. `RaftNode.groupWaitsForUpdate` is
+`true` then, on those who can read the log as well, so you can tell their users what they wait for.
+
 A `RaftStorage` of your own has to store `LogEntry.needs` and `SnapshotMeta.needs`. Without them a
 restart forgets that the entry is too new. `RaftStorageConformanceSuite` checks both.
 

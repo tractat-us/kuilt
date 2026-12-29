@@ -2662,8 +2662,8 @@ internal class RaftEngine(
      * twenty-character ids cost 309 B in a simple payload and 445 B in a joint one at the plausibility
      * ceiling, against an envelope of 175 B with no config at all, when #2720 was found. (#2160 took
      * 58 B off every one of those — 57 B for the short frame tags, one for the empty payload's
-     * byte-string header; six such ids still cost 272 B, and a joint payload moving five to six
-     * costs 387 B.) Every full chunk was therefore
+     * byte-string header; six such ids cost 295 B now, and a joint payload moving five to six
+     * costs 410 B, 23 B of each for the two fields of a caretaker.) Every full chunk was therefore
      * minted over the transport's budget, refused at [SeamRaftTransport.sendTo] (which must swallow
      * `PayloadTooLarge`), never acked — so [SnapshotSender] never advanced that peer's offset and the
      * leader re-sent the identical frame forever. A follower needing a snapshot could never be caught
@@ -2678,10 +2678,10 @@ internal class RaftEngine(
      * **Correctness does not rest on that floor.** [snapshotChunkReserve] is already the true worst
      * case, so dropping the `maxOf` would leave every frame inside the budget. The floor changes two
      * things, neither of them safety. It makes config-free chunks smaller — 3838 raw bytes rather than
-     * 3977 at a 4 KiB budget — and that stride is now pinned
+     * 3954 at a 4 KiB budget — and that stride is now pinned
      * (`InstallSnapshotTest.aChunkIsSizedToTheWireBudget_notTheRawOne`), so removing the floor reds.
-     * And it **decides the refusal** for a config-free snapshot at budgets from 118 B to 256 B: the
-     * measured config-free reserve is 117 B, so a one-byte chunk fits from 118 B, but the floor charges
+     * And it **decides the refusal** for a config-free snapshot at budgets from 141 B to 256 B: the
+     * measured config-free reserve is 140 B, so a one-byte chunk fits from 141 B, but the floor charges
      * 256 B and refuses everything up to it — a transfer that used to progress there, one byte per
      * chunk, before the refusal existed. No test sits in that band. The floor is kept for
      * compatibility — the existing chunking tests' arithmetic — and as the one number a reader of
@@ -4071,12 +4071,12 @@ internal class RaftEngine(
      * `Long`s, each of which CBOR widens from one byte to nine as the log grows, so the headroom the
      * reserve leaves an id is not a constant, and the id itself is the consumer's. Measured
      * (`raftCbor`, every `Long` in the frame at the given value), the longest [ClientId] 256 B covers
-     * is 129 characters on a fresh log, 97 at 1e9 entries, and 65 from about 4.3e9 on, where every
+     * is 106 characters on a fresh log, 74 at 1e9 entries, and 42 from about 4.3e9 on, where every
      * `Long` is already at its widest — up to [MAX_PLAUSIBLE_INDEX] / [MAX_PLAUSIBLE_TERM]. A
      * `ClientIdentity.Durable` id is whatever the consumer persists, and `ClientId.auto` is
-     * `"auto:" + NodeId + "-" + 16 hex`, so it outgrows the reserve for any `NodeId` past 43
+     * `"auto:" + NodeId + "-" + 16 hex`, so it outgrows the reserve for any `NodeId` past 20
      * characters. (Before #2160's short frame tags took 55 B off the envelope, even the shortest
-     * auto id did: 23 characters cost 268 B at the ceiling, where it now costs 213 B.)
+     * auto id did: 23 characters cost 268 B at the ceiling, where it now costs 236 B.)
      *
      * So this follows `SeamRoom.maxPayloadBytes`, which has the identical shape over a long `PeerId`:
      * **published conservatively, enforced exactly.** [HEADER_BUDGET] survives as the number a caller
@@ -4173,10 +4173,11 @@ internal class RaftEngine(
      * empty command inside the frame and the empty command encoded alone are the same value under the
      * same codec: 268 B either way for a 23-character [ClientId] at the plausibility ceiling. *The
      * short frame tags did move it*, by about 55 B — `AppendEntries`' tag went from its 58-byte
-     * fully-qualified class name to `ae` — so the same id now costs 213 B. That is what moved the
+     * fully-qualified class name to `ae` — so the same id cost 213 B then. That is what moved the
      * id-length table in [checkProposeFitsTransport] (from 81 / 48 / 11 characters, as #2156
      * measured it, to 129 / 97 / 65 under the method stated there) and what put the shortest
-     * `ClientId.auto` inside [HEADER_BUDGET]. The ~70 B of over-reserve on a young log recorded in
+     * `ClientId.auto` inside [HEADER_BUDGET]. (The two fields of a caretaker took 23 B back since (#4572):
+     * 236 B, and 106 / 74 / 42.) The ~70 B of over-reserve on a young log recorded in
      * #2729 carries over as it stands: it is the gap between this probe and a real young-log frame,
      * and both carry the same tag, so the tag cancels. What moved for the caller besides is the
      * limit itself, because `wireBytes(command)` fell from about twice the command to the command
@@ -5363,9 +5364,9 @@ internal class RaftEngine(
          * silently dropped frame the sender believed it had sized to fit.
          *
          * ⚠ **The `InstallSnapshot` figure is a *fresh-log* number, and `offset` is the field that
-         * grows across the very transfer this reserve bounds.** The same config-free frame costs 109 B
-         * at `offset = 0` once `term` / `lastIncludedIndex` / `round` are at their ceilings, 113 B at a
-         * 2 GiB offset, and 117 B at [MAX_PLAUSIBLE_INDEX] — so a reader taking 70 B as the worst case
+         * grows across the very transfer this reserve bounds.** The same config-free frame costs 132 B
+         * at `offset = 0` once `term` / `lastIncludedIndex` / `round` are at their ceilings, 136 B at a
+         * 2 GiB offset, and 140 B at [MAX_PLAUSIBLE_INDEX] — so a reader taking 70 B as the worst case
          * is reading a number that only holds before the transfer starts. Still under 256, so this
          * constant survives as a floor for the config-free case; [chunkBytes] charges
          * [snapshotChunkReserve] at the ceilings for exactly this reason.
@@ -5378,7 +5379,7 @@ internal class RaftEngine(
          * (#2156).** It was written as though 256 B covered every envelope it is spent on. It does
          * not for every id the API admits: the `AppendEntries` envelope holds eight `Long`s, each of
          * which CBOR widens from one byte to nine as the log grows, so the slack left for an id
-         * shrinks from 129 characters on a fresh log to **65** at [MAX_PLAUSIBLE_INDEX] /
+         * shrinks from 106 characters on a fresh log to **42** at [MAX_PLAUSIBLE_INDEX] /
          * [MAX_PLAUSIBLE_TERM], and both a durable id and an auto id's `NodeId` are the consumer's to
          * choose. (It was 11 before #2160's short frame tags — below `ClientId.auto`'s own shortest
          * 23 — which made the argument sharper than it now is, not different.) So the number survives as the
