@@ -20,6 +20,7 @@ import us.tractat.kuilt.crdt.VersionVector
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A compaction that is too large for one message goes in several, and drops the same (#3144). One where nothing fits leaves
@@ -68,12 +69,16 @@ class CompactionInPartsTest {
     ): TestResult = runTest {
         val uncaught = mutableListOf<Throwable>()
         val scope = CoroutineScope(backgroundScope.coroutineContext + CoroutineExceptionHandler { _, e -> uncaught += e })
+        var refusals = 0
         suspend fun under(limit: Int): Pair<S, List<Int>> {
             val flow = MutableStateFlow(state)
             val sizes = mutableListOf<Int>()
             coordinator(flow, scope) { patch ->
                 val size = sizeOf(patch.delta)
-                if (size > limit) throw WriteTooLarge(size, limit)
+                if (size > limit) {
+                    refusals++
+                    throw WriteTooLarge(size, limit)
+                }
                 sizes += size
                 flow.value = flow.value.piece(patch.delta)
             }.use { runCurrent() }
@@ -81,12 +86,14 @@ class CompactionInPartsTest {
         }
         val inOne = under(REMOVED + 2)
         val inParts = under(3)
+        val refusalsInParts = refusals
         val notAtAll = under(0)
         assertAll(
             { assertEquals(1, inOne.second.size, "rig: one compaction with no limit, of ${inOne.second}") },
             { assertEquals(whole(state), inOne.first) },
             { assertEquals(inOne.first, inParts.first, "the same state") },
             { assertEquals(inOne.second.sum(), inParts.second.sum(), "each once: ${inParts.second}") },
+            { assertTrue(refusalsInParts < inParts.second.size, "it halves once, not anew for each part: $refusalsInParts") },
             { assertEquals(state, notAtAll.first) },
             { assertEquals(emptyList(), uncaught) },
         )
