@@ -1,5 +1,7 @@
 # kuilt-nw connectivity suite — field guide (#1467)
 
+> For the checks of the shared mesh, run from a Mac with two iPhones or two Android phones, see [PHONE-CHECKS.md](PHONE-CHECKS.md).
+
 Two phones, no Mac. One person taps **Host**, the other taps **Join**. The app runs a five-scenario
 battery against the real `kuilt-nw` fabric, shows a pass/fail matrix, and produces a plaintext report
 you **Share** or **Copy** and text back. The point: reproduce the adverse-network failures (coffee-shop
