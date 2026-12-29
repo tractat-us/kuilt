@@ -17,8 +17,9 @@ import us.tractat.kuilt.core.internal.LatchingStateFlow
  * ```kotlin
  * private val closed = MutableStateFlow(false)
  * override val peers: StateFlow<Roster> =
- *     registry.latchingTo(latched = closed, terminal = setOf(selfId))
+ *     registry.latchingTo(latched = closed, terminal = Roster(selfId))
  * ```
+ * where `registry` is the shared registry's flow, as [Roster]s of this seam.
  *
  * Everything happens inside the *collector's own* coroutine, so the returned view owns no scope
  * either and needs no teardown.
