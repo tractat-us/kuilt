@@ -63,7 +63,8 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
     private var steps = 0L
 
     /**
-     * What can go. It stops about [maxSteps] steps after the first op that can. So calls one after the other
+     * What can go, in the order in which it went. Each op went while those before it were gone and those after it were
+     * not, so the first of them, however many, can go by themselves. It stops about [maxSteps] steps after the first op that can. So calls one after the other
      * get through the whole front, though each goes once more through what the ones before have left.
      */
     fun run(maxSteps: Long): Set<Dot> {

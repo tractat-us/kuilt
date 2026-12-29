@@ -688,6 +688,8 @@ It is also **a reading, not a lease.** Route-independent is not the same as time
 
 When a frame genuinely will not fit, each call keeps its own contract: `sendTo` raises `PayloadTooLarge` (addressed sends report), `broadcast` drops it with a debug log (it is lossy-without-error by contract). Neither lets the fabric's own oversize error out.
 
+A `Quilter` write is one frame too, and `Quilter` refuses one that is over the budget: `apply` and `mutate` throw `WriteTooLarge` (`frameBytes`, `limitBytes`) with nothing changed. Split the change, or replicate a reference to the blob. Don't catch it and retry the same write. The budget can fall when a peer joins, and a write accepted just before is then only a warning in the log, as is a whole state that has outgrown it.
+
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#chunkToTheRoomsBudgetSample -->
 ```kotlin
 val ch = room.channel("blob")

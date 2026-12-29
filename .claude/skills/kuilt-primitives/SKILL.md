@@ -17,7 +17,7 @@ reference file your family names: it lists every route, row by row.
 |a last-write-wins register, a set; replicating a CRDT by hand|`LWWRegister`/`LWWMap`, `GSet`, `ORSet`/`ORMap`; `Quilter`|`replication.md#replicated-data`|
 |a shared JSON document|`JsonCrdt.edit`|`replication.md#a-shared-document-people-edit`|
 |a `try` inside `onEach { … }.launchIn(scope)`, a pump that dies silently|`Flow.pumpIn` (`PumpFailure.ITEM`/`UPSTREAM`)|`fabrics.md#long-lived-pumps`|
-|a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`|`fabrics.md#payload-limits`|
+|a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`/`WriteTooLarge`|`fabrics.md#payload-limits`|
 
 ## Everything else — read your family's file
 

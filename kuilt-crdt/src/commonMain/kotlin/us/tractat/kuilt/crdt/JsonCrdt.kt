@@ -86,9 +86,8 @@ public class JsonCrdt internal constructor(internal val document: Document) : Qu
      * would be lost. A `quilter.mutate` in the block of another throws an [IllegalStateException] for that reason. Give a helper that
      * writes the [JsonEditor], and let it write with that.
      *
-     * **One edit is one message.** If it is larger than the connection allows (`Seam.maxPayloadBytes`), it does not arrive, and the others
-     * get neither this edit nor what this device writes after it. A `Quilter` logs a warning then. So write a very large document in
-     * several edits.
+     * **One edit is one message.** If it is larger than the connection allows (`Seam.maxPayloadBytes`), `quilter.mutate` throws a
+     * `WriteTooLarge`, and nothing has changed. So write a very large document in several edits.
      *
      * A block with very many writes gets slow: each insert looks through its whole list, and each write copies the top level. On a JVM,
      * 1,000 inserts into one list took 0.08 s and 5,000 took 2 s, and 4,000 new top-level keys took 0.14 s. For that long

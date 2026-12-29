@@ -1,6 +1,10 @@
 package us.tractat.kuilt.quilter
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.crdt.MoveTreeCompact
+
+private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.CompactionProgress")
 
 internal const val STALLED_CALLBACK: String =
     "applyCompaction did not update state; wire it to the Quilter.apply that publishes state"
@@ -23,4 +27,27 @@ internal const val STALLED_CALLBACK: String =
  */
 internal fun <S> checkCompactionApplied(state: StateFlow<S>, before: S) {
     check(state.value != before) { STALLED_CALLBACK }
+}
+
+/**
+ * Applies a compaction of [items] with [apply], in halves where the whole is more than the connection promises to carry
+ * in one message ([WriteTooLarge]).
+ *
+ * The parts go in the order of [items], and any of them may be the last: the app closes, or no more fits. So what has gone
+ * by then must be a compaction by itself. In a list each element can go alone. In a tree the order decides ([MoveTreeCompact]).
+ *
+ * Returns `false` when not even one item fits. What was not applied then stays for a later evaluation.
+ */
+internal fun <T> compactInParts(items: List<T>, apply: (List<T>) -> Unit): Boolean {
+    try {
+        apply(items)
+        return true
+    } catch (tooLarge: WriteTooLarge) {
+        if (items.size == 1) {
+            logger.warn { "a compaction stops, since not one element of it fits: ${tooLarge.message}" }
+            return false
+        }
+    }
+    val half = items.size / 2
+    return compactInParts(items.take(half), apply) && compactInParts(items.drop(half), apply)
 }

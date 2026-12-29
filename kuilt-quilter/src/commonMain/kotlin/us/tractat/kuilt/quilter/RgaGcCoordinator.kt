@@ -110,7 +110,10 @@ public class RgaGcCoordinator<V>(
                 return
             }
             logger.debug { "[rga-gc] compacting ${compactOp.positions.size} id(s) at stableCut=$stableCut" }
-            applyCompaction(Patch(Rga.empty<V>().apply(compactOp)))
+            val allFit = compactInParts(compactOp.positions.entries.toList()) { part ->
+                applyCompaction(Patch(Rga.empty<V>().apply(RgaOp.Compact(part.associate { it.toPair() }))))
+            }
+            if (!allFit) return
             checkCompactionApplied(state, current)
         }
     }

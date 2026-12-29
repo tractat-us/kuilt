@@ -83,7 +83,10 @@ public class FugueGcCoordinator<V>(
                 return
             }
             logger.debug { "[fugue-gc] compacting ${compactOp.positions.size} id(s) at stableCut=$stableCut" }
-            applyCompaction(Patch(Fugue.empty<V>().apply(compactOp)))
+            val allFit = compactInParts(compactOp.positions.entries.toList()) { part ->
+                applyCompaction(Patch(Fugue.empty<V>().apply(FugueOp.Compact(part.associate { it.toPair() }))))
+            }
+            if (!allFit) return
             checkCompactionApplied(state, current)
         }
     }

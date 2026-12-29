@@ -596,7 +596,7 @@ fun tapPrice(price: Int): Boolean =
 - A value that two people wrote at once has more than one of `JsonContent.Value.candidates`. They come in the same order everywhere, so showing the first is safe.
 - An element that one person removes while another changes it comes back with only the changed fields. Write the whole element if your app wants all or nothing.
 - Write under `quilter.replica`, which is new at each start. The connection's id is not, for a persona, and an id used again can lose writes everywhere. To keep one id, store each write before you send it: `sampleQuilterStoreThenSend`.
-- One `edit` is one message. Larger than `Seam.maxPayloadBytes`, it does not arrive, and it holds up what you write after it. `Quilter` logs a warning.
+- One `edit` is one message. Larger than `Seam.maxPayloadBytes`, `mutate` throws `WriteTooLarge` and nothing has changed, so write a large document in several edits.
 - Two phones that each write a default list get every element twice. Let the one that opens the room write it.
 - Keep many small documents as one, with a top-level key for each. `ORMap` does not take a `JsonCrdt`.
 
