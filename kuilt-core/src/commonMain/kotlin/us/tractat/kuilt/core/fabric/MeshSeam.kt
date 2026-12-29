@@ -160,12 +160,13 @@ public interface Mesh : Seam, PrincipalRoster {
      *   that reason until one opens. Never do it each time a discovery service sights the peer: every such dial that opens replaces the
      *   link, a healthy one too, and one that is replaced again and again never settles.
      *
-     *   **If the answer is [AddedLink.Duplicate], dial once more in the same way.** The far end may have started again since the old link
-     *   opened, and has then forgotten a number that the choice goes by. So the first new link can lose to the dead one. The far end is told the
-     *   number on that link, and the second one wins.
+     *   **Go on dialling a peer that is not in [peers].** A dead link can still beat the first dial after a loss in two rare cases, and the next
+     *   dial wins. Either two links were opening at the same moment, and one of them died, or was given up by the end that had dialled it. Or
+     *   this mesh lost more than 1,024 other peers while the link was opening. The peer then leaves [peers] again after about 2 s, or the answer is
+     *   [AddedLink.Stale].
      *
      *   It costs nothing to name a peer that has left [peers] meanwhile: then this is an ordinary dial. If somebody else answers, that
-     *   is an ordinary link to them, and no error. What counts is a number that belongs to this whole mesh and not to one peer.
+     *   is an ordinary link to them, and no error.
      * @return what became of [conn].
      * @sample us.tractat.kuilt.core.fabric.sampleRedial
      */

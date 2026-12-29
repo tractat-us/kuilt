@@ -745,7 +745,7 @@ For the N-peer case — peers connected directly to each other — `meshSeam()`
 aggregates a list of point-to-point `Connection`s into a single fully-connected
 `Mesh` (a `Seam` that also exposes `addLink`). It greets the far end of each link,
 all of them at once. When two links join the same two peers, both ends keep the same
-one with no coordination: the later one, if either end had let the other go since, and
+one with no coordination: the later one, if either end had lost or doubted the other link by then, and
 otherwise the one with the smaller nonce. It handles per-link failures
 gracefully (the `Seam` stays `Woven` when a single link drops), and guards all
 mutable mesh state with a lock — the injected `dispatcher` schedules the per-link
@@ -762,10 +762,8 @@ public suspend fun meshSeam(
 ): Mesh
 ```
 
-**`LinkMemory` is this peer's id, with a count of how often it has let a peer go.** The far end reads that count to tell
-your new link from the dead one it may still hold. So make one for each id you present and keep it in your `Loom`,
-as [the cookbook](agent-cookbook/fabrics.md#a-peer-that-comes-back) shows. With a new one for each dial, a peer whose old
-link died can be kept out.
+**`LinkMemory` is this peer's id.** It remembers nothing, so you may make a new one for each dial. A dial after your link died takes over from the dead
+link that the far end may still hold, since your new link says that you have no other.
 
 Each `Connection` is wrapped with `singleCollection` before the greeting, so the
 greeting and the read loop share ONE collection of `incoming` — the cold,
@@ -782,7 +780,7 @@ and the mesh goes on without it.
 | Answer | What became of the link | What to do |
 |---|---|---|
 | `Live` | It is in use. | Nothing. |
-| `Duplicate` | Another link to that peer is in use. | Nothing. After a `redialOf`, see below. |
+| `Duplicate` | Another link to that peer is in use. | Nothing. |
 | `Itself` | It led back to this mesh. | Leave that address out. |
 | `Stale` | The peer was let go while this link was still opening. | Dial again now. |
 | `Refused` | The peer stalled twice and is kept out for `wait`. | Dial once `Mesh.refused` no longer has it. |
@@ -801,8 +799,13 @@ new one wins at both ends.
 - **Do it for a reason, such as those two, and never each time that discovery sights the peer.** Each such dial that opens replaces the link, a
   healthy one too.
 - **For each reason, name the peer on every dial until one opens.** A dial that failed has settled nothing.
-- **If the answer is `Duplicate`, dial once more in the same way.** The far end may have started again since the old link opened. It has then
-  forgotten its count, and the first new link can lose to the dead one. It hears its count on that link, so the second wins.
+- **If the answer is `Duplicate`, there is nothing more to do.** Another link opened at the same moment, and is in use.
+
+**Go on dialling whoever is not in `peers`.** Mostly the first dial after a loss is good, but a dead link can still beat it in two rare cases. The peer then leaves `peers`
+again after about 2 s, or the answer is `Stale`. Dial again, and that link wins.
+
+- Two links were opening at the same moment, and one of them died, or was given up by the end that had dialled it.
+- Your mesh lost more than 1,024 other peers while the link was opening.
 
 **A deduplicated loser is drained, not dropped — at construction and via `addLink`
 alike — so your `Connection.close` owes the mesh nothing.** Whichever link loses the

@@ -910,45 +910,26 @@ assertFalse(roster.tear(CloseReason.Normal))
 ## A peer that comes back
 
 **Intent:** dial a hub again after your link died, and be let in, while the hub still believes in the old link.
-**Primitive:** `LinkMemory` and `LinkMemories` (`:kuilt-core`), which `peerMesh`, `hubMesh` and `meshSeam` take in place of your id.
+**Primitive:** a plain dial, over `peerMesh`, `hubMesh` or `Mesh.addLink` (`:kuilt-core`). Do not keep a drop counter, a dial timestamp or a generation number.
 
 A link can die at one end only. A phone sleeps, wakes, finds its socket closed and dials. The hub has heard nothing of it, so it
 now has two links to one phone and has to keep one. A nonce would decide by luck, and could favour the dead link every time.
-So each end counts how often it has let a peer go, and says the count as a link opens. The link with the higher
-counts stays.
-
-**Keep the memory where the dials are made, and not where the session is.** A client's session ends with its link, and a
-count that ended with it would start at nothing at each dial. A loom that presents several ids keeps a `LinkMemories`, which has one
-for each. Never share one between two ids: the far end sees the count, and could tell that the two belong together.
+So each end says, as a link opens, whether it has a link to the other that it trusts. If one of them has none, both take the new one. That holds for an app
+that has just started again, too, and nothing has to be kept from one session to the next.
 
 <!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/fabric/LinkMemorySamples.kt#HubDialer -->
 ```kotlin
 internal class HubDialer(private val dial: suspend () -> Connection, private val dispatcher: CoroutineContext) {
-    // Made here, and not in [join]. A memory made for each dial has nothing to say.
-    private val memories = LinkMemories()
-
-    suspend fun join(selfId: PeerId): Mesh = peerMesh(memories.of(selfId), listOf(dial()), dispatcher)
+    suspend fun join(selfId: PeerId): Mesh = peerMesh(LinkMemory(selfId), listOf(dial()), dispatcher)
 }
 ```
-
-An app that has just started again has no count, and is back at its second dial at the latest. One that makes a new memory for
-each dial may be kept out until the hub next writes to the dead link and hears nothing for 10 seconds.
 
 **Neither end may have noticed.** Your app comes back to the front, or the network changes, and `peers` still has everybody. Dial with
 `mesh.addLink(connection, redialOf = peer)`. Then the new link wins at both ends, and the peer never leaves `peers`. `addLink` answers what
 became of yours (`AddedLink`): in use, a duplicate, or turned away and for how long.
 
-<!-- verbatim from kuilt-core/src/commonSamples/kotlin/us/tractat/kuilt/core/fabric/LinkMemorySamples.kt#dialAgain -->
-```kotlin
-internal suspend fun Mesh.dialAgain(hub: PeerId, dial: suspend () -> Connection): AddedLink {
-    val answer = addLink(dial(), redialOf = hub)
-    // The hub may have started again meanwhile. It was told on this link what it had forgotten, so the second one wins.
-    return if (answer is AddedLink.Duplicate) addLink(dial(), redialOf = hub) else answer
-}
-```
-
-Never dial like that each time discovery sights the peer, since every such dial replaces the link. If the far end has started again too, the first
-such dial can lose to the dead link and answer `Duplicate`. The second one wins.
+Never dial like that each time discovery sights the peer, since every such dial replaces the link. Go on dialling a peer that is not in `peers`: in
+[two rare cases](../extending-fabrics.md#n-peer-cluster-meshseam) the first dial can still lose to the dead link, and the next one wins.
 
 This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
 of its own, and writes to the link it last heard the peer on. So a new link takes over with its first frame.

@@ -19,8 +19,8 @@ public sealed interface AddedLink {
     /**
      * The link opened, and another one to [peer] is in use. The mesh closes this one once the app has all that arrived on it.
      *
-     * There is nothing more to dial, unless you named the peer as `redialOf`. **Then dial once more in the same way:** if the far end has
-     * started again, the link in use may be the dead one. [Mesh.addLink] says why the second dial wins.
+     * There is nothing more to dial. That goes for a dial with `redialOf` as well: it loses only to another link that opened at the same moment, and not
+     * to the one that you doubted. If [peer] leaves [Mesh.peers] after that, dial again, as after any loss.
      */
     public data class Duplicate(public val peer: PeerId) : AddedLink {
         override fun toString(): String = "Duplicate(${peer.forLog()})"
@@ -30,8 +30,8 @@ public sealed interface AddedLink {
     public data object Itself : AddedLink
 
     /**
-     * The mesh let [peer] go while this link was still opening, and has closed it. The link had told the far end too old a count, so
-     * the far end could have kept the dead one. **Dial again now:** the next link says the new count.
+     * The mesh let [peer] go while this link was still opening, and has closed it. It had said on it that it still had the other link, so
+     * the far end could have kept that one, which is dead. **Dial again now:** the next link says that the other is lost.
      *
      * A link that both ends rank above the dead one is not stale, but [Live].
      */

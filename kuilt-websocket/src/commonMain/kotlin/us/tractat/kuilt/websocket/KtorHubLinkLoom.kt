@@ -95,11 +95,9 @@ import kotlin.random.Random
  * persona's proof; a hub from before personas attests the bare key at the upgrade, and only the graph
  * frame going first, ahead of the Hello, keeps the link off its roster.
  *
- * **Keep one loom for as long as you dial.** It remembers how often each id it announces has let the hub go. A hub that has one
- * mesh for all who dial it, such as `hostedMesh` or `hostedOverlay` in `:kuilt-gossip`, needs that number to see that your new link is
- * later than the dead one it may still hold. With a new loom for each dial, such a hub may never let you back in by
- * dialling alone ([us.tractat.kuilt.core.fabric.LinkMemory]). A [us.tractat.kuilt.core.MuxServerLoom] does not need
- * the number: it writes to the link it last heard you on, so your new one takes over with its first frame.
+ * **A dial after a lost link is let in,** though the hub may not have noticed the loss yet. The new link says that this end has no
+ * other, and a hub that has one mesh for all who dial it takes it in place of the dead one. A [us.tractat.kuilt.core.MuxServerLoom] writes
+ * to the link it last heard you on, so there the new one takes over with its first frame. Nothing is remembered from one dial to the next.
  *
  * **Cancelling a dial** is as for [KtorMeshClientLoom]: the upgrade is [ownedWebSocketSession]'s, and
  * a dial cancelled after the upgrade closes its link before the cancellation reaches the caller.

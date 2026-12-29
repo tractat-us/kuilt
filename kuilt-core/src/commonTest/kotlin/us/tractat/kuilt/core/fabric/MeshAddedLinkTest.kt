@@ -243,6 +243,21 @@ class MeshAddedLinkTest {
         )
     }
 
+    /**
+     * The first link opened at this end only, and died. The far end never had it, so it has lost nothing. It dials, and the draw is against
+     * that link. The model of the rule has the case (`docs/superpowers/formal/link-rank`).
+     */
+    @Test
+    fun aPeerThatNeverHadTheFirstLinkWinsWithItsOwnDial(): TestResult = test {
+        val hub = Hub(this)
+        val (mine, theirs) = connectionPair()
+        theirs.greetMesh(a, meshNonce(LOW), LinkStanding.NEW)
+        hub.mesh.addLink(mine)
+        val (second, theirSecond) = connectionPair()
+        theirSecond.greetMesh(a, meshNonce(HIGH), LinkStanding.NEW)
+        assertEquals(AddedLink.Live(a), hub.mesh.addLink(second))
+    }
+
     /** The mesh has lost one link and then another while this one opened. It had said here that the first was lost, and not the second. */
     @Test
     fun aLinkFromBeforeTheLastLossIsStaleThoughItSaidThatAnEarlierOneWasLost(): TestResult = test {
