@@ -101,4 +101,4 @@ check(alpha == bravo)
 
 ## When to use
 
-`JsonCrdt` fits collaborative JSON documents — config, metadata, document editors — where concurrent edits to nested structure must converge. For a flat key-value map, [LWWMap](crdt-lwwmap.md) is lighter; for an add-wins set of keys whose values are themselves CRDTs, use [ORMap](crdt-ormap.md) directly.
+`JsonCrdt` fits collaborative JSON documents — config, metadata, document editors — where concurrent edits to nested structure must converge. For a flat key-value map, [LWWMap](crdt-lwwmap.md) is lighter; for an add-wins set of keys whose values are registers, `LWWMap`s or grow-only sets, use [ORMap](crdt-ormap.md) directly.

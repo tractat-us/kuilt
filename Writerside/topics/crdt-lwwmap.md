@@ -83,7 +83,8 @@ check(settings["theme"] == "sepia")
 What to know before you rely on it:
 
 - **It remembers nothing across a restart.** Pass the stored map to `advancePast` before the first
-  write. Without that, a clock set back while the app was closed can repeat an old timestamp.
+  write. Without that, a clock set back while the app was closed can repeat an old timestamp. If the map
+  sits in an `ORMap`, [save a timestamp too](crdt-ormap.md#what-a-value-may-be).
 - **The stored map holds other devices' timestamps too.** One at the largest `Long` makes every later
   `next()` throw, after each restart as well, so this device can write nothing. If you would not trust
   every device's clock, store this device's own last timestamp and pass that instead.
@@ -96,4 +97,4 @@ What to know before you rely on it:
 
 ## When to use
 
-`LWWMap` is a good fit for converging metadata — display names, preferences, labels — where per-key last-write-wins semantics are acceptable. For a map whose keys are ORSet-managed (add-wins on key presence) and whose values merge via their own CRDT, use [ORMap](crdt-ormap.md).
+`LWWMap` is a good fit for converging metadata — display names, preferences, labels — where per-key last-write-wins semantics are acceptable. For a map whose keys are ORSet-managed (add-wins on key presence) and whose values are registers, `LWWMap`s or grow-only sets, use [ORMap](crdt-ormap.md).

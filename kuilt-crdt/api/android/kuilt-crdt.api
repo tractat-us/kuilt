@@ -749,7 +749,7 @@ public final class us/tractat/kuilt/crdt/GCounterDouble$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
-public final class us/tractat/kuilt/crdt/GSet : us/tractat/kuilt/crdt/Quilted {
+public final class us/tractat/kuilt/crdt/GSet : us/tractat/kuilt/crdt/Restartable {
 	public static final field Companion Lus/tractat/kuilt/crdt/GSet$Companion;
 	public final fun add-gCgEofE (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Quilted;
 	public fun causalDots ()Ljava/util/Set;
@@ -902,7 +902,7 @@ public final class us/tractat/kuilt/crdt/JsonCrdt$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
-public abstract class us/tractat/kuilt/crdt/JsonNode : us/tractat/kuilt/crdt/Quilted {
+public abstract class us/tractat/kuilt/crdt/JsonNode : us/tractat/kuilt/crdt/Restartable {
 	public static final field Companion Lus/tractat/kuilt/crdt/JsonNode$Companion;
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
@@ -1045,7 +1045,7 @@ public final class us/tractat/kuilt/crdt/JsonValue$Str$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
-public final class us/tractat/kuilt/crdt/LWWMap : us/tractat/kuilt/crdt/Quilted {
+public final class us/tractat/kuilt/crdt/LWWMap : us/tractat/kuilt/crdt/Restartable {
 	public static final field Companion Lus/tractat/kuilt/crdt/LWWMap$Companion;
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
@@ -1076,7 +1076,7 @@ public final class us/tractat/kuilt/crdt/LWWMap$Companion {
 	public final fun serializer (Lkotlinx/serialization/KSerializer;Lkotlinx/serialization/KSerializer;)Lkotlinx/serialization/KSerializer;
 }
 
-public final class us/tractat/kuilt/crdt/LWWRegister : us/tractat/kuilt/crdt/Quilted {
+public final class us/tractat/kuilt/crdt/LWWRegister : us/tractat/kuilt/crdt/Restartable {
 	public static final field Companion Lus/tractat/kuilt/crdt/LWWRegister$Companion;
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
@@ -1341,12 +1341,12 @@ public final class us/tractat/kuilt/crdt/ORMap : us/tractat/kuilt/crdt/Quilted {
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun get (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun get (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Restartable;
 	public final fun getKeys ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun piece (Lus/tractat/kuilt/crdt/ORMap;)Lus/tractat/kuilt/crdt/ORMap;
 	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
-	public final fun put-A2Ggm7A (Ljava/lang/String;Ljava/lang/Object;Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
+	public final fun put-A2Ggm7A (Ljava/lang/String;Ljava/lang/Object;Lus/tractat/kuilt/crdt/Restartable;)Lus/tractat/kuilt/crdt/Quilted;
 	public final fun remove-gCgEofE (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Quilted;
 	public fun toString ()Ljava/lang/String;
 }
@@ -1377,7 +1377,7 @@ public final class us/tractat/kuilt/crdt/ORMapEntry : us/tractat/kuilt/crdt/DotS
 	public fun getDots ()Ljava/util/Set;
 	public synthetic fun getEmpty ()Lus/tractat/kuilt/crdt/DotStore;
 	public fun getEmpty ()Lus/tractat/kuilt/crdt/ORMapEntry;
-	public final fun getValue ()Lus/tractat/kuilt/crdt/Quilted;
+	public final fun getValue ()Lus/tractat/kuilt/crdt/Restartable;
 	public fun hashCode ()I
 	public fun isBottom ()Z
 	public synthetic fun join (Lus/tractat/kuilt/crdt/DotStore;Lus/tractat/kuilt/crdt/DotContext;Lus/tractat/kuilt/crdt/DotContext;)Lus/tractat/kuilt/crdt/DotStore;
@@ -1564,6 +1564,14 @@ public final synthetic class us/tractat/kuilt/crdt/ResettableCounter$$serializer
 public final class us/tractat/kuilt/crdt/ResettableCounter$Companion {
 	public final fun getZERO ()Lus/tractat/kuilt/crdt/ResettableCounter;
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class us/tractat/kuilt/crdt/Restartable : us/tractat/kuilt/crdt/Quilted {
+}
+
+public final class us/tractat/kuilt/crdt/Restartable$DefaultImpls {
+	public static fun causalDots (Lus/tractat/kuilt/crdt/Restartable;)Ljava/util/Set;
+	public static fun causalFloor (Lus/tractat/kuilt/crdt/Restartable;)Lus/tractat/kuilt/crdt/VersionVector;
 }
 
 public final class us/tractat/kuilt/crdt/Rga : us/tractat/kuilt/crdt/OpLogCrdt, us/tractat/kuilt/crdt/Quilted {

@@ -2,7 +2,6 @@ package us.tractat.kuilt.crdt.recreate
 
 import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.crdt.DotContext
-import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.JsonCrdt
 import us.tractat.kuilt.crdt.ORMap
@@ -83,25 +82,11 @@ class RecreatedKeyProbesTest {
     fun theFirstElementOfARestartedListStays() = assertEquals(list(2), newElement(ProposedDocument))
 
     /**
-     * Not in #3126: a counter in an [ORMap] has the same fault, though it has no dots. It keeps one number
-     * for each replica, and one that starts again starts below the old number. A counted 3, removes the
-     * key and counts 1, while B counts 1. If B puts back the whole counter that it read, A's old 3
-     * hides A's new 1, and the total is 4. If B puts only what it counted, the total is 2, which is right.
+     * A set in an [ORMap] loses nothing, but a removed member comes back if its author adds another.
+     * That one is a promise, not a fault: `Restartable` says so.
      */
     @Test
-    fun todayACountAfterARemoveIsLostIfAnotherPutsTheWholeCounterBack() {
-        val base = ORMap.empty<String, GCounter>().piece { it.put(a, "k", GCounter.of(a to 3L)) }
-        val byA = base.piece { it.remove("k") }.piece { it.put(a, "k", GCounter.of(a to 1L)) }
-        fun total(byB: GCounter) = byA.piece(base.piece { it.put(b, "k", byB) })["k"]?.value
-        assertAll(
-            { assertEquals(4L, total(GCounter.of(a to 3L, b to 1L))) },
-            { assertEquals(2L, total(GCounter.of(b to 1L))) },
-        )
-    }
-
-    /** A set in an [ORMap] loses nothing, but a removed member comes back if its author adds another. */
-    @Test
-    fun todayARemovedMemberOfASetInAnORMapComesBack() {
+    fun aRemovedMemberOfASetInAnORMapComesBack() {
         val base = ORMap.empty<String, GSet<String>>().piece { it.put(b, "k", GSet.of("old")) }
         val byB = base.piece { it.put(b, "k", GSet.of("new")) }
         assertEquals(GSet.of("old", "new"), base.piece { it.remove("k") }.piece(byB)["k"])

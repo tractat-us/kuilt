@@ -1166,7 +1166,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public final fun flushWaitsForAHeldSend ()V
 	public final fun framesCrossOnceInOrderWhoeverHasAFeature ()V
 	public final fun hostBurstSurvivesFlushThenClose ()V
-	public final fun hostBurstToASlowConsumerStillSendingIsAnInOrderPrefix ()V
+	public final fun hostBurstToASlowConsumerStillSendingArrivesWhole ()V
 	public final fun hostStateIsWovenEvenAlone ()V
 	public final fun hostYieldsUsableSeamWithNonEmptySelfId ()V
 	public final fun incomingCompletesOnInjectedMidSessionDeath ()V
@@ -1181,7 +1181,7 @@ public abstract class us/tractat/kuilt/conformance/SeamConformanceSuite {
 	public fun joinTag ()Lus/tractat/kuilt/core/Tag;
 	public fun joinTag-ngToHgY (Ljava/lang/String;)Lus/tractat/kuilt/core/Tag;
 	public final fun joinerBurstSurvivesFlushThenClose ()V
-	public final fun joinerBurstToASlowConsumerStillSendingIsAnInOrderPrefix ()V
+	public final fun joinerBurstToASlowConsumerStillSendingArrivesWhole ()V
 	public abstract fun joinerRosterOrigin ()Lus/tractat/kuilt/conformance/JoinerRosterOrigin;
 	public final fun joinerRosterOriginIsDeclaredAndHonest ()V
 	public fun membershipDrainDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;

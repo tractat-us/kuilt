@@ -303,8 +303,8 @@ class CountMinSketchTest {
 
     /**
      * A sparse delta answers `estimate` as the state it is: its own cells, zero everywhere else.
-     * Every sibling sketch's delta is a readable state, and a delta reaches readers (see
-     * [anORMapValueThatIsADeltaAnswersItsCount]). Before the fix a delta read its one-wide stub of
+     * Every sibling sketch's delta is a readable state, and a delta reaches readers: it is what
+     * `Patch.delta` holds. Before the fix a delta read its one-wide stub of
      * zeros: at width 1 it answered `0` for an item it had just counted, which is the silent case,
      * and wider it threw an index error. The first assertion is the rig: the deltas really are
      * sparse.
@@ -341,24 +341,6 @@ class CountMinSketchTest {
             { assertTrue(delta.sparseCells != null, "the rig's delta is sparse") },
             { assertEquals(List(4) { 3L }, next.sparseCells?.map { it.value }, "the next delta raises every row from 2 to 3") },
             { assertEquals(3L, CountMinSketch.empty(width = 64, depth = 4).piece(next).estimate("x")) },
-        )
-    }
-
-    /**
-     * The path that puts a delta in front of a reader. An [ORMap] key holding one contribution
-     * returns that contribution as its value, and a put of `add(…).delta` stores the delta itself.
-     * Before the fix `estimate` on that value read the stub. The first assertion is the rig: the
-     * map really hands back the sparse delta.
-     */
-    @Test
-    fun anORMapValueThatIsADeltaAnswersItsCount() {
-        val replica = ReplicaId("a")
-        val map = ORMap.empty<String, CountMinSketch>()
-            .piece { it.put(replica, "k", CountMinSketch.empty(width = 64, depth = 4).add("x").delta) }
-        val value = map["k"]
-        assertAll(
-            { assertTrue(value?.sparseCells != null, "the rig's map value is the sparse delta") },
-            { assertEquals(1L, value?.estimate("x")) },
         )
     }
 

@@ -20,7 +20,7 @@ import kotlinx.serialization.encoding.Encoder
  * this class, [DotFunSerializer] and [LatticeDotFunSerializer] cannot drift apart.
  */
 @OptIn(ExperimentalSerializationApi::class)
-public class ORMapEntrySerializer<S : Quilted<S>>(
+public class ORMapEntrySerializer<S : Restartable<S>>(
     private val valueSerializer: KSerializer<S>,
 ) : KSerializer<ORMapEntry<S>> {
 

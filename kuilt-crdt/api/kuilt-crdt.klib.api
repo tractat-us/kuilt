@@ -50,6 +50,8 @@ abstract interface <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.crdt
     open fun causalFloor(): us.tractat.kuilt.crdt/VersionVector // us.tractat.kuilt.crdt/Quilted.causalFloor|causalFloor(){}[0]
 }
 
+abstract interface <#A: us.tractat.kuilt.crdt/Restartable<#A>> us.tractat.kuilt.crdt/Restartable : us.tractat.kuilt.crdt/Quilted<#A> // us.tractat.kuilt.crdt/Restartable|null[0]
+
 sealed interface <#A: out kotlin/Any?> us.tractat.kuilt.crdt/FugueOp { // us.tractat.kuilt.crdt/FugueOp|null[0]
     abstract val id // us.tractat.kuilt.crdt/FugueOp.id|{}id[0]
         abstract fun <get-id>(): us.tractat.kuilt.crdt/FugueId // us.tractat.kuilt.crdt/FugueOp.id.<get-id>|<get-id>(){}[0]
@@ -331,7 +333,7 @@ final class <#A: kotlin/Any?, #B: kotlin/Any?> us.tractat.kuilt.crdt/CanonicalMa
     final fun serialize(kotlinx.serialization.encoding/Encoder, kotlin.collections/Map<#A, #B>) // us.tractat.kuilt.crdt/CanonicalMapSerializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;kotlin.collections.Map<1:0,1:1>){}[0]
 }
 
-final class <#A: kotlin/Any?, #B: kotlin/Any?> us.tractat.kuilt.crdt/LWWMap : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.crdt/LWWMap<#A, #B>> { // us.tractat.kuilt.crdt/LWWMap|null[0]
+final class <#A: kotlin/Any?, #B: kotlin/Any?> us.tractat.kuilt.crdt/LWWMap : us.tractat.kuilt.crdt/Restartable<us.tractat.kuilt.crdt/LWWMap<#A, #B>> { // us.tractat.kuilt.crdt/LWWMap|null[0]
     final val entries // us.tractat.kuilt.crdt/LWWMap.entries|{}entries[0]
         final fun <get-entries>(): kotlin.collections/Map<#A, #B> // us.tractat.kuilt.crdt/LWWMap.entries.<get-entries>|<get-entries>(){}[0]
 
@@ -446,7 +448,7 @@ final class <#A: kotlin/Any?, #B: us.tractat.kuilt.crdt/DotStore<#B>> us.tractat
     final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.crdt/DotMap<#A, #B>) // us.tractat.kuilt.crdt/DotMapSerializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.crdt.DotMap<1:0,1:1>){}[0]
 }
 
-final class <#A: kotlin/Any?, #B: us.tractat.kuilt.crdt/Quilted<#B>> us.tractat.kuilt.crdt/ORMap : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.crdt/ORMap<#A, #B>> { // us.tractat.kuilt.crdt/ORMap|null[0]
+final class <#A: kotlin/Any?, #B: us.tractat.kuilt.crdt/Restartable<#B>> us.tractat.kuilt.crdt/ORMap : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.crdt/ORMap<#A, #B>> { // us.tractat.kuilt.crdt/ORMap|null[0]
     final val keys // us.tractat.kuilt.crdt/ORMap.keys|{}keys[0]
         final fun <get-keys>(): kotlin.collections/Set<#A> // us.tractat.kuilt.crdt/ORMap.keys.<get-keys>|<get-keys>(){}[0]
 
@@ -458,7 +460,7 @@ final class <#A: kotlin/Any?, #B: us.tractat.kuilt.crdt/Quilted<#B>> us.tractat.
     final fun remove(#A): us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/ORMap<#A, #B>> // us.tractat.kuilt.crdt/ORMap.remove|remove(1:0){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/ORMap.toString|toString(){}[0]
 
-    final class <#A1: kotlin/Any?, #B1: us.tractat.kuilt.crdt/Quilted<#B1>> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/ORMap<#A1, #B1>> { // us.tractat.kuilt.crdt/ORMap.$serializer|null[0]
+    final class <#A1: kotlin/Any?, #B1: us.tractat.kuilt.crdt/Restartable<#B1>> $serializer : kotlinx.serialization.internal/GeneratedSerializer<us.tractat.kuilt.crdt/ORMap<#A1, #B1>> { // us.tractat.kuilt.crdt/ORMap.$serializer|null[0]
         constructor <init>(kotlinx.serialization/KSerializer<#A1>, kotlinx.serialization/KSerializer<#B1>) // us.tractat.kuilt.crdt/ORMap.$serializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>;kotlinx.serialization.KSerializer<1:1>){}[0]
 
         final val descriptor // us.tractat.kuilt.crdt/ORMap.$serializer.descriptor|{}descriptor[0]
@@ -477,7 +479,7 @@ final class <#A: kotlin/Any?, #B: us.tractat.kuilt.crdt/Quilted<#B>> us.tractat.
             final fun <get-$cachedDescriptor>(): kotlinx.serialization.descriptors/SerialDescriptor // us.tractat.kuilt.crdt/ORMap.Companion.$cachedDescriptor.<get-$cachedDescriptor>|<get-$cachedDescriptor>(){}[0]
 
         final fun <#A2: kotlin/Any?, #B2: kotlin/Any?> serializer(kotlinx.serialization/KSerializer<#A2>, kotlinx.serialization/KSerializer<#B2>): kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/ORMap<#A2, #B2>> // us.tractat.kuilt.crdt/ORMap.Companion.serializer|serializer(kotlinx.serialization.KSerializer<0:0>;kotlinx.serialization.KSerializer<0:1>){0§<kotlin.Any?>;1§<kotlin.Any?>}[0]
-        final fun <#A2: kotlin/Any?, #B2: us.tractat.kuilt.crdt/Quilted<#B2>> empty(): us.tractat.kuilt.crdt/ORMap<#A2, #B2> // us.tractat.kuilt.crdt/ORMap.Companion.empty|empty(){0§<kotlin.Any?>;1§<us.tractat.kuilt.crdt.Quilted<0:1>>}[0]
+        final fun <#A2: kotlin/Any?, #B2: us.tractat.kuilt.crdt/Restartable<#B2>> empty(): us.tractat.kuilt.crdt/ORMap<#A2, #B2> // us.tractat.kuilt.crdt/ORMap.Companion.empty|empty(){0§<kotlin.Any?>;1§<us.tractat.kuilt.crdt.Restartable<0:1>>}[0]
         final fun serializer(kotlin/Array<out kotlinx.serialization/KSerializer<*>>...): kotlinx.serialization/KSerializer<*> // us.tractat.kuilt.crdt/ORMap.Companion.serializer|serializer(kotlin.Array<out|kotlinx.serialization.KSerializer<*>>...){}[0]
     }
 }
@@ -653,7 +655,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/Fugue : us.tractat.kuilt.crd
     }
 }
 
-final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/GSet : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.crdt/GSet<#A>> { // us.tractat.kuilt.crdt/GSet|null[0]
+final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/GSet : us.tractat.kuilt.crdt/Restartable<us.tractat.kuilt.crdt/GSet<#A>> { // us.tractat.kuilt.crdt/GSet|null[0]
     final val elements // us.tractat.kuilt.crdt/GSet.elements|{}elements[0]
         final fun <get-elements>(): kotlin.collections/Set<#A> // us.tractat.kuilt.crdt/GSet.elements.<get-elements>|<get-elements>(){}[0]
 
@@ -688,7 +690,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/GSet : us.tractat.kuilt.crdt
     }
 }
 
-final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/LWWRegister : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.crdt/LWWRegister<#A>> { // us.tractat.kuilt.crdt/LWWRegister|null[0]
+final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/LWWRegister : us.tractat.kuilt.crdt/Restartable<us.tractat.kuilt.crdt/LWWRegister<#A>> { // us.tractat.kuilt.crdt/LWWRegister|null[0]
     final val timestamp // us.tractat.kuilt.crdt/LWWRegister.timestamp|{}timestamp[0]
         final fun <get-timestamp>(): kotlin/Long // us.tractat.kuilt.crdt/LWWRegister.timestamp.<get-timestamp>|<get-timestamp>(){}[0]
     final val value // us.tractat.kuilt.crdt/LWWRegister.value|{}value[0]
@@ -1110,7 +1112,7 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.crdt/Lattic
     final fun serialize(kotlinx.serialization.encoding/Encoder, us.tractat.kuilt.crdt/LatticeDotFun<#A>) // us.tractat.kuilt.crdt/LatticeDotFunSerializer.serialize|serialize(kotlinx.serialization.encoding.Encoder;us.tractat.kuilt.crdt.LatticeDotFun<1:0>){}[0]
 }
 
-final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.crdt/ORMapEntry : us.tractat.kuilt.crdt/DotStore<us.tractat.kuilt.crdt/ORMapEntry<#A>> { // us.tractat.kuilt.crdt/ORMapEntry|null[0]
+final class <#A: us.tractat.kuilt.crdt/Restartable<#A>> us.tractat.kuilt.crdt/ORMapEntry : us.tractat.kuilt.crdt/DotStore<us.tractat.kuilt.crdt/ORMapEntry<#A>> { // us.tractat.kuilt.crdt/ORMapEntry|null[0]
     constructor <init>(kotlin.collections/Map<us.tractat.kuilt.crdt/Dot, #A> = ...) // us.tractat.kuilt.crdt/ORMapEntry.<init>|<init>(kotlin.collections.Map<us.tractat.kuilt.crdt.Dot,1:0>){}[0]
 
     final val contributions // us.tractat.kuilt.crdt/ORMapEntry.contributions|{}contributions[0]
@@ -1135,7 +1137,7 @@ final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.crdt/ORMapE
     }
 }
 
-final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.crdt/ORMapEntrySerializer : kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/ORMapEntry<#A>> { // us.tractat.kuilt.crdt/ORMapEntrySerializer|null[0]
+final class <#A: us.tractat.kuilt.crdt/Restartable<#A>> us.tractat.kuilt.crdt/ORMapEntrySerializer : kotlinx.serialization/KSerializer<us.tractat.kuilt.crdt/ORMapEntry<#A>> { // us.tractat.kuilt.crdt/ORMapEntrySerializer|null[0]
     constructor <init>(kotlinx.serialization/KSerializer<#A>) // us.tractat.kuilt.crdt/ORMapEntrySerializer.<init>|<init>(kotlinx.serialization.KSerializer<1:0>){}[0]
 
     final val descriptor // us.tractat.kuilt.crdt/ORMapEntrySerializer.descriptor|{}descriptor[0]
@@ -1836,7 +1838,7 @@ final value class us.tractat.kuilt.crdt/ReplicaId : kotlin/Comparable<us.tractat
     }
 }
 
-sealed class us.tractat.kuilt.crdt/JsonNode : us.tractat.kuilt.crdt/Quilted<us.tractat.kuilt.crdt/JsonNode> { // us.tractat.kuilt.crdt/JsonNode|null[0]
+sealed class us.tractat.kuilt.crdt/JsonNode : us.tractat.kuilt.crdt/Restartable<us.tractat.kuilt.crdt/JsonNode> { // us.tractat.kuilt.crdt/JsonNode|null[0]
     final class Array : us.tractat.kuilt.crdt/JsonNode { // us.tractat.kuilt.crdt/JsonNode.Array|null[0]
         constructor <init>(us.tractat.kuilt.crdt/Rga<us.tractat.kuilt.crdt/JsonNode>) // us.tractat.kuilt.crdt/JsonNode.Array.<init>|<init>(us.tractat.kuilt.crdt.Rga<us.tractat.kuilt.crdt.JsonNode>){}[0]
 

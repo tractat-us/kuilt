@@ -91,7 +91,8 @@ internal class BothEnds(val mine: ByteArray, val theirs: ByteArray)
  *   nothing else would say so. A seam waits for [awaitLost], which hears the transport too.
  * @property streamEnded completes when the far end's stream has been read to its end, though the app may not have read
  *   what came before. Never, for an [ungreeted] link: nothing reads ahead of its app.
- * @property stallBound how long a far end, or this end's own app once the far end has left, may take nothing.
+ * @property stallBound how long a far end, or this end's own app once the far end has left, may take nothing, and how long
+ *   a link that failed a send may take to end.
  */
 internal class FormedLink private constructor(
     val connection: Connection,
@@ -116,7 +117,7 @@ internal class FormedLink private constructor(
     companion object {
         /** A link with no greeting and so with no feature: for tests, and for a fabric that knows both ids already. */
         fun ungreeted(conn: Connection, remoteId: PeerId): FormedLink =
-            FormedLink(conn, remoteId, emptySet(), emptyMap(), conn.attested(), CompletableDeferred(), conn as? LossSignalled, Job(), Duration.INFINITE)
+            FormedLink(conn, remoteId, emptySet(), emptyMap(), conn.attested(), CompletableDeferred(), conn as? LossSignalled, Job(), 10.seconds)
 
         /**
          * Open [conn] with the far end. Each end says who it is and what it offers ([Hello]), and then, if any
