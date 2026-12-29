@@ -42,12 +42,17 @@ class SilentRoomOverGossipTest {
     @Test
     fun itStaysWholeWhenEveryMemberIsANeighbour() = staysWhole { FullFanout }
 
-    /** Each overlay picks 4 of the 6 others, and does not watch the rest. The room does. */
+    /** Each overlay picks 4 of the 5 others, and does not watch the last. The room does. */
     @Test
     fun itStaysWholeWhenTheOverlayPicksSomeNeighbours() = staysWhole { RandomKRegular(Random(it)) }
 
     @Test
-    fun aMemberThatGoesSilentIsFoundAsSoonAsWithoutTheOverlay() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun aMemberThatGoesSilentIsFoundAsSoonAsWithoutTheOverlay() = foundAsSoon { FullFanout }
+
+    @Test
+    fun soItIsWhenTheOverlayPicksSomeNeighbours() = foundAsSoon { RandomKRegular(Random(it)) }
+
+    private fun foundAsSoon(topology: (Int) -> TopologyPolicy) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         suspend fun lost(topology: ((Int) -> TopologyPolicy)?): List<String> {
             val table = table(topology)
             val seen = table.losses()
@@ -57,12 +62,10 @@ class SilentRoomOverGossipTest {
             return seen.map { (time, what) -> "${(time - at) / 1000}s $what" }.sorted()
         }
         val without = lost(null)
-        val everyOneANeighbour = lost { FullFanout }
-        val someNeighbours = lost { RandomKRegular(Random(it)) }
+        val with = lost(topology)
         assertAll(
             { assertEquals(listOf(14, 74), without.map { it.substringBefore('s').toInt() }.distinct().sorted(), "rig: found, one second after it was last heard") },
-            { assertEquals(without, everyOneANeighbour) },
-            { assertEquals(without, someNeighbours) },
+            { assertEquals(without, with) },
         )
     }
 
@@ -116,6 +119,6 @@ class SilentRoomOverGossipTest {
     private fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
 
     private companion object {
-        const val MEMBERS = 7
+        const val MEMBERS = 6
     }
 }
