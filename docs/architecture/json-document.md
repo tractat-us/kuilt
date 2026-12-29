@@ -76,11 +76,24 @@ the rest. A nested map or set goes in a `CausalMap`.
 Two positions can be compared with nothing else at hand, so:
 
 - an element never moves, whatever is removed around it, and whatever has not arrived yet;
-- a removed element leaves nothing behind, and there is nothing to clean up later;
+- a removed element leaves no entry behind, and there is nothing to clean up later;
 - an element that is changed while its list is removed comes back where it was.
 
-It is the way down the tree that a `Fugue` builds, written out in full. Each step has a side, an author, and two numbers: the first of the author's run, and the element's own.
-Somebody who goes on adding at one spot stays in one run, so the position does not grow, and what two people add there at once does not mix.
+It is the way down the tree that a `Fugue` builds, written out in full. Each step has a side, an author, the author's run, and the number of a dot of the element.
+A run is what one person adds going on from one spot. The dot makes a position unlike any other, and rests on nothing but that dots are never used twice.
+
+**Three rules choose a new position,** and the sort order goes with them:
+
+- **It hangs beside the newer of its two neighbours,** right of the one before or left of the one after. So what somebody types in one go, forwards, backwards or in any order, stays in one piece,
+  though another types at the same spot. To tell which is newer, a position carries its *age*: one more than that of the newer neighbour it was made beside.
+- **It hangs as high in the tree as it fits.** If its author has a run there it goes on with that, and else it starts one. So a list that grows at an end stays flat, whoever adds to it.
+- **Of several runs at one spot, the newer stands further out.** Without this the second rule finds no room.
+
+The age is not part of the order. If it is wrong, no element moves and none is lost: runs may mix, and positions may get longer. The first version of these rules looked at neither age nor height. Two people's runs could mix,
+and 300 people who each added one element made a position of 300 steps.
+
+**What a removed element does leave is its steps,** inside the positions of elements that were put beside it. They go when those go. They stay few: a list of 100 in which three people made 10,000 moves
+has 14 steps on average.
 
 **A position is never replaced.** It is the element's id. So this version has no *move*: remove and insert do it, and a change made at the same time stays at the old place.
 A real move can come later as a second, replaceable position beside the first. That is a new format number.
@@ -90,8 +103,8 @@ A real move can come later as a second, replaceable position beside the first. T
 | | Elements change places | What a removed element leaves | Bytes of an element's place |
 |---|---|---|---|
 | Name the element before it (the first version of this page) | **yes**: `[1,2,3]`, changed to `[10,20,30]` while removed, reads `[30,20,10]` for good | its place, until a clean-up | small |
-| The same, and a change writes the place again | **yes**, in 1,236 of 499,170 readers | its place, until a clean-up | small |
-| **The whole way, in the position** | no | **nothing** | grows with how the list was made |
+| The same, and a change writes the place again | **yes**, for 1,236 of 499,170 readers | its place, until a clean-up | small |
+| **The whole way, in the position** | no | **no entry** | grows with how the list was made |
 
 The second is what the review proposed. An element can stand after one that is gone everywhere, and nothing is left to say where that one stood. Whichever
 rule then breaks the tie, some history reads two elements the wrong way round. Sorting the lost ones the other way gave 1,056.
@@ -100,9 +113,9 @@ rule then breaks the tie, some history reads two elements the wrong way round. S
 *where an element stands must not rest on something that can go away.* The answers differ for good reasons:
 
 - **A text has many elements and few people.** Its places pack to a few bytes each. Whole positions would cost more there.
-- **A document removes whole branches.** A key that is removed must leave nothing, at any depth, or the document never shrinks. And a kept place helps only somebody who has received it.
+- **A document removes whole branches.** A key that is removed must leave no entry, at any depth, or the document never shrinks. And a kept place helps only somebody who has received it.
 
-They can share the packed form: each author named once, and runs written as one entry. A document that holds long text should wait for a text type, and not use a list of letters.
+They can share the packed form: each author named once, and runs written as one entry. And they share a test already: `RunsStayWhole` runs on both. A document that holds long text should wait for a text type, and not use a list of letters.
 
 ## What was proved
 
@@ -130,7 +143,10 @@ Here everybody gets a change after those that it builds on. In all of them the s
 
 **Longer histories are drawn at random:** up to 20 actions by 4 people, up to five steps deep, 3,000 of them with gaps and 3,000 without. None was wrong.
 
-**Seven faults were put into the prototype on purpose. Each turned the search red.** Among them are the two that an earlier search let pass, *an object does not say that it is there* and *the reader sees a value before an object*,
+**What somebody types stays in one piece.** `RunsStayWhole` lets three people change a list, and then type four elements each at one time. In 180,000 such runs where all had seen the same, 180,000 where each had seen
+another part, and 180,000 with gaps too, none had anything in it that its author had not seen. A `Fugue` passes the same test.
+
+**Twelve faults were put into the prototype on purpose, and each turned a test red.** The search finds seven of them. It cannot see that runs mix or that positions grow, and the tests for those find the other five. Among the seven are the two that an earlier search let pass, *an object does not say that it is there* and *the reader sees a value before an object*,
 and a remove that is passed up as a write. That last one was a real fault of the first version: removing an element of the list `p/l` took away a value that somebody else had just written to `p`.
 
 ### What the search does not see
@@ -138,8 +154,10 @@ and a remove that is passed up as a write. That last one was a real fault of the
 - **Histories longer than these.** This is no proof for all of them.
 - **Elements that hold no value.** Two empty objects in one list look alike to it, so it does not check their order. It knows an element by the values in it.
 - **Lists written whole with more than one element.** A single test covers one.
+- **Runs that mix, and positions that grow.** They break no rule of its own, and have tests of their own.
 - **The real encoding, and a real `Quilter`.** PRs 3 and 4 bring those tests.
-- **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt. `ReplicaId` says how to avoid that.
+- **A device that restarts from an old copy** under its old name. It uses names twice, as everywhere in kuilt, and then two
+  readers can differ for good: one sees the old value under that name, and the other the new one. `ReplicaId` says how to avoid that.
 
 The short runs are tests, and run in CI on every target but Apple's, which the nightly runs. The table was made once, on 2026-12-28, on the JVM.
 
@@ -153,18 +171,32 @@ CBOR bytes, with device names of 36 characters and values of 8. Today's document
 | an object of 100 fields, one of them rewritten by a second person | 45,439 | 9,366 | 2,679 |
 | the message for that one field | 22,889 | 345 | 131 |
 | the message that removes the object | 135 | 5,393 | 97 |
-| a list of 300, added at the end | 92,625 | 48,772 | 10,286 |
-| the message for one more element | 92,625 | 439 | 106 |
-| the message that changes one element | not possible | 494 | 114 |
+| a list of 300, added at the end | 92,625 | 50,594 | 10,908 |
+| the message for one more element | 92,625 | 446 | 109 |
 | the list with all 300 removed | 114,869 | 141 | 61 |
 
 **What is never freed:** one number for each device that ever wrote, about 39 bytes each with these names. A key that one device wrote and removed 300 times leaves 74 bytes, and
 a whole document that it removed leaves no more. Today the history of one value grows with the square of its writers (#4106).
 
-**What a position costs.** It has one step when one person adds at the end. When two people put 300 elements anywhere, it has 6 on average, a message has at most 196 bytes, and the list 10,089.
-The worst case is one person who always adds in the exact middle: 150 steps on average, and 1,463 bytes for the last message. The whole list still packs to 10,606, as neighbours share their way.
+**What a position costs** depends on how the list was made. The bytes are with the own encoding:
 
-**Time:** a write checks all that is under its top-level key. The 2,000th element took about 2.5 ms on a busy laptop. Today's documents
+| How the list was made | Steps, average / most | Last message | Whole list |
+|---|---|---|---|
+| 300 at the end, by one person | 1 / 1 | 109 | 10,908 |
+| 300 at the end, by two in turn | 1 / 1 | 156 | 10,991 |
+| 300 at the front, by two in turn | 2 / 2 | 159 | 10,991 |
+| **a sign-up list: 300 people add one each at the end** | 1 / 1 | 142 | 22,752 |
+| the same, above a last line that stays last | 3 / 3 | 226 | 22,752 |
+| the same, under a first line that stays first | 2 / 2 | 184 | 22,752 |
+| 300 anywhere, by two people | 5.4 / 11 | 182 | 10,347 |
+| a to-do list of 100, after 10,000 moves by three people | 14 / 30 | 234 | 4,825 |
+| **300, always in the exact middle, by one person** | 150 / 300 | **1,788** | 11,550 |
+
+**The exact middle is the worst case, and stays so.** Every element goes between the last two, so each hangs from the one before. A message grows by about 6 bytes for each
+element, and the memory grows with the square: 45,000 steps for 300 elements. The whole list still packs small, as neighbours share their way. It is an unlikely list to make by hand. A program that would should write
+the whole list at once. In a list inside a list, a message carries the position of each element on its way too.
+
+**Time:** a write checks all that is under its top-level key. The 2,000th element at the end took about 4 ms on a busy laptop, and the 1,000th in the exact middle about 150 ms. Today's documents
 also walk the whole list. The checks can be narrowed to the path when somebody needs it, with no change to bytes. Reading takes time in proportion to what is there: 2 µs for 40 lists inside each other.
 
 ## What changes on the wire
@@ -174,7 +206,7 @@ also walk the whole list. The checks can be narrowed to the path when somebody n
 - a **format number** first;
 - each device's name **once**, in a table. A dot is then two small numbers;
 - the names in the history as **runs, with a step**: "Ann, every second one from 4 to 102". That is what makes a remove small, as each write makes more than one dot;
-- the elements of a list in order, each with only the part of its position that differs from the one before.
+- the elements of a list in order, each with its age and only the part of its position that differs from the one before.
 
 The order is fixed, so equal documents have equal bytes. Reading refuses what no document can hold: a name the history does not have, a name in two places, an empty place, a position with no steps.
 
@@ -196,7 +228,7 @@ The PRs, in order. Each has tests first.
 | # | PR | Size, without tests |
 |---|---|---|
 | 1 | The store: values and objects, set and remove by path, over `CausalMap`. Not public yet. | 250 lines |
-| 2 | Lists in it: positions, insert, change, remove. | 150 lines |
+| 2 | Lists in it: positions and how they are chosen, insert, change, remove. `RunsStayWhole` moves to it, and stays shared with `Fugue`. | 150 lines |
 | 3 | The encoding, its checks and golden vectors. | 300 lines |
 | 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 and the search move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Rests on none of the others, and can go first. | 100 lines |
@@ -206,7 +238,7 @@ The PRs, in order. Each has tests first.
 
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.
 That design put the removal and the content in one payload, whose merge could fail and stop a replica. Here the list is made of the
-stores that `:kuilt-crdt` has, and merging cannot fail. `Rga` stays as it is, for logs.
+stores that `:kuilt-crdt` has, and merging does not throw. As in every type here, it gives all the same document only if no name is used twice. `Rga` stays as it is, for logs.
 
 ## Settled — don't reopen
 
