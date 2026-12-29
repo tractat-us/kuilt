@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalCoroutinesApi::class, TestOnlyKeyScheme::class)
+@file:OptIn(ExperimentalCoroutinesApi::class, TestOnlyKeyScheme::class, CoreInternalApi::class)
 
 package us.tractat.kuilt.session
 
@@ -12,13 +12,28 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
+import us.tractat.kuilt.core.CoreInternalApi
+import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.MuxSeam
+import us.tractat.kuilt.core.MuxServerLoom
+import us.tractat.kuilt.core.NamedMux
+import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PlyId
+import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.composite.CompositeLoom
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.greeted
+import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.crdt.LWWRegister
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.TestOnlyKeyScheme
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -30,7 +45,10 @@ import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.session.partition.RoomId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.steppedConnectionPair
+import us.tractat.kuilt.test.testCapability
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,8 +70,45 @@ class SlowLinkRoomTest {
     fun aJoinerKeepsItsHostWhileALargeFrameArrivesAt32KiBPerSecond() = aLargeFrameLosesNobody(kibPerSecond = 32)
 
     @Test
+    fun soItDoesOverAMesh() = aLargeFrameLosesNobody(kibPerSecond = 200) { meshes(it) }
+
+    @Test
+    fun soItDoesOnAChannelOfAMux() = aLargeFrameLosesNobody(kibPerSecond = 200) { ends ->
+        meshes(ends).both { MuxSeam(it, backgroundScope).channel(1) }
+    }
+
+    /** Two plies, and both links are slow. */
+    @Test
+    fun soItDoesOverAComposite() = aLargeFrameLosesNobody(kibPerSecond = 200) { ends ->
+        val (first, second) = meshes(ends) to meshes(slowLink(200 * KIB), "a2" to "b2")
+        val a = async { composite("a", first.first, second.first) }
+        val b = async { composite("b", first.second, second.second) }
+        a.await() to b.await()
+    }
+
+    @Test
+    fun soItDoesOverAGossipOverlay() = aLargeFrameLosesNobody(kibPerSecond = 200) { ends ->
+        val (a, b) = meshes(ends).both { base ->
+            GossipSeam(base, Random(0), clock(), jitter = Duration.ZERO..Duration.ZERO).also { it.start(backgroundScope) }
+        }
+        // An overlay sends to nobody before it has seen a neighbour, and a room says Hello at once.
+        a.activePeers.first { it.isNotEmpty() }
+        b.activePeers.first { it.isNotEmpty() }
+        a to b
+    }
+
+    /** The host's room is on a server's hub, and its guest dialled in. */
+    @Test
+    fun soItDoesOverAServersHub() = aLargeFrameLosesNobody(kibPerSecond = 200) { (left, right) ->
+        val source = InMemoryConnectionSource()
+        val hub = MuxServerLoom(source, backgroundScope, PeerId("a"), RoomAuthorizer.AllowAll, dispatcher(), random = Random(0)).host(Pattern("table"))
+        source.offer(left)
+        hub to NamedMux(peerMesh(LinkMemory(PeerId("b")), listOf(right), dispatcher(), Random(1)), backgroundScope).channel("table")
+    }
+
+    @Test
     fun aJoinerGetsALargeFirstStateOverASlowLink() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val (h, j) = seams(40 * KIB)
+        val (h, j) = links(slowLink(40 * KIB))
         val host = room(h, SessionRole.Host)
         val joiner = room(j, SessionRole.Joiner)
         val losses = losses(host, joiner)
@@ -64,8 +119,12 @@ class SlowLinkRoomTest {
         assertEquals(4 * KIB * KIB, there.state.value.value?.length, "the joiner has the state")
     }
 
-    private fun aLargeFrameLosesNobody(kibPerSecond: Int) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val (h, j) = seams(kibPerSecond * KIB)
+    /** [over] makes the two seams of the two ends of one link. By default they are the link's own. */
+    private fun aLargeFrameLosesNobody(
+        kibPerSecond: Int,
+        over: suspend TestScope.(ends: Pair<Connection, Connection>) -> Pair<Seam, Seam> = { links(it) },
+    ) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val (h, j) = over(slowLink(kibPerSecond * KIB))
         val host = room(h, SessionRole.Host)
         val joiner = room(j, SessionRole.Joiner)
         joiner.roster.first { it.isNotEmpty() }
@@ -115,15 +174,21 @@ class SlowLinkRoomTest {
         role = role,
         memberName = role.name,
         scope = backgroundScope,
-        clock = { Instant.fromEpochMilliseconds(testScheduler.currentTime) },
+        clock = clock(),
         device = RoomDevice.of(fakeKeyStore(role.ordinal), actAs = ActAs.Device),
         heartbeatConfig = HeartbeatConfig(),
         roomId = if (role == SessionRole.Host) RoomId("room-1") else null,
         admission = if (role == SessionRole.Host) HostAdmission(AdmissionPolicy.open(), RevocationList.inMemory(), fakePersonaCache()) else null,
     ).also { it.start() }
 
-    /** The two ends of one paced link that carries [bytesPerSecond] each way. */
-    private suspend fun TestScope.seams(bytesPerSecond: Int): Pair<Seam, Seam> {
+    // Each of these runs on virtual time, and so do the clocks of a mesh's links.
+
+    private fun TestScope.dispatcher(): CoroutineContext = StandardTestDispatcher(testScheduler) + LinkTime(testScheduler.timeSource)
+
+    private fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
+
+    /** The two ends of one link that carries [bytesPerSecond] each way. */
+    private suspend fun TestScope.slowLink(bytesPerSecond: Int): Pair<Connection, Connection> {
         val (left, nearLeft) = steppedConnectionPair(KIB * KIB)
         val (nearRight, right) = steppedConnectionPair(KIB * KIB)
         fun carry(from: Connection, to: Connection) = backgroundScope.launch {
@@ -134,9 +199,34 @@ class SlowLinkRoomTest {
         }
         carry(nearLeft, nearRight)
         carry(nearRight, nearLeft)
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val a = async { greeted(left, PeerId("a"), dispatcher, emptySet()) }
-        val b = async { greeted(right, PeerId("b"), dispatcher, emptySet()) }
+        return left to right
+    }
+
+    /** Opens both ends at once, since each waits for the other. */
+    private suspend fun TestScope.open(
+        ends: Pair<Connection, Connection>,
+        ids: Pair<String, String> = "a" to "b",
+        open: suspend (Connection, PeerId) -> Seam,
+    ): Pair<Seam, Seam> {
+        val a = async { open(ends.first, PeerId(ids.first)) }
+        val b = async { open(ends.second, PeerId(ids.second)) }
         return a.await() to b.await()
     }
+
+    private suspend fun TestScope.links(ends: Pair<Connection, Connection>) = open(ends) { conn, id -> greeted(conn, id, dispatcher(), emptySet()) }
+
+    private suspend fun TestScope.meshes(ends: Pair<Connection, Connection>, ids: Pair<String, String> = "a" to "b") =
+        open(ends, ids) { conn, id -> peerMesh(LinkMemory(id), listOf(conn), dispatcher(), Random(id.value.hashCode())) }
+
+    private suspend fun TestScope.composite(id: String, vararg plies: Seam): Seam =
+        CompositeLoom(plies.mapIndexed { n, ply -> PlyId("ply-$n") to given(ply) }, dispatcher = dispatcher()).host(Pattern(id))
+
+    /** A loom that gives out a seam made earlier. */
+    private fun given(seam: Seam): Loom = object : Loom {
+        override fun capability(): TransportCapability = testCapability()
+
+        override suspend fun weave(rendezvous: Rendezvous): Seam = seam
+    }
+
+    private inline fun <T : Seam> Pair<Seam, Seam>.both(wrap: (Seam) -> T): Pair<T, T> = wrap(first) to wrap(second)
 }

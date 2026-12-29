@@ -169,9 +169,8 @@ public class HeartbeatPartitionDetector(
         val pongs = OneAtATime(this, pongPayload())
         link.incoming.collect { frame ->
             // Any inbound frame is proof of liveness — [link] is the per-peer view, so
-            // every frame it carries is from the monitored peer. This matches the
-            // [HeartbeatConfig.timeout] contract: "without any inbound frame (ping or
-            // application)". Pings additionally get a pong reply so the peer's own
+            // every frame it carries is from the monitored peer, as [HeartbeatConfig.timeout]
+            // says. Pings additionally get a pong reply so the peer's own
             // detector sees us as live.
             if (!everObservedInbound) {
                 everObservedInbound = true

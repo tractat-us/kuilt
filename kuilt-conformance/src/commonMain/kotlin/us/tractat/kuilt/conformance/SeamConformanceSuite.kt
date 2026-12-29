@@ -1329,7 +1329,7 @@ public abstract class SeamConformanceSuite {
     internal suspend fun runWhatArrivesIsCounted(scope: TestScope) {
         val looms = newLoomPair(scope)
         val pacedHere = listOf(looms.first, looms.second).all { it.capability().features[Paced] is FeatureSupport.Shared }
-        scope.featurePair(looms) { host, joiner -> whatArrivesIsCounted(bothWays(host, joiner), pacedHere, pacedRig().stallBound * 6) }
+        scope.featurePair(looms) { host, joiner -> whatArrivesIsCounted(bothWays(host, joiner), pacedHere) }
     }
 
     /**

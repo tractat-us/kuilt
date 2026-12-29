@@ -140,6 +140,7 @@ public abstract class SingleSeamConformanceSuite {
 
     internal suspend fun runWhatArrivesIsPassedOn(scope: TestScope): Unit = scope.overOneLink { ends ->
         ends.nearListsFar()
+        assertTrue(settles { ends.far.peers.first { ends.near.selfId in it } }, "rig: the other end never listed the wrapper; ${ends.far.describe()}")
         fun readings() = ends.underNear.arrivedFrom(ends.underFar.selfId) to ends.near.arrivedFrom(ends.far.selfId)
         val before = readings()
         val reading = async { withTimeoutOrNull(SETTLE) { ends.near.incoming.first() } }

@@ -298,6 +298,9 @@ public suspend fun detectSilentPeerSample(
 }
 ```
 
+A large frame on a slow link holds up every ping behind it, and that costs nobody their place: the detector takes the bytes of the unfinished
+frame as a sign of life. It asks the seam for them (`Seam.arrivedFrom`), so a `Seam` that you write over another one has to pass that on.
+
 **Intent:** close a room/table/lobby that never filled; "idle-reap a session nobody joined", "nobody ever showed up", "expire an abandoned table".
 **Primitive:** `SoloDeadlineDetector` + `SoloDeadlineEvent` (`:kuilt-liveness`). Don't hand-roll a `launch { delay(timeout); if (peers.size < 2) close() }`. It **emits**, it never closes — reaping policy stays yours.
 

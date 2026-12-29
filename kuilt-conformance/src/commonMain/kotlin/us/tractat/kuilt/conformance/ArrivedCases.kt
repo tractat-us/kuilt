@@ -7,14 +7,12 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 
 /** Enough of them that a link that reports what was read has to do so several times. */
 private const val FRAMES = 40
@@ -24,16 +22,18 @@ private const val FRAME_BYTES = 16 * 1024
  * [us.tractat.kuilt.core.Seam.arrivedFrom] counts what the peer's app sent, and nothing that only its link says. It does not go down. One that cannot tell says
  * so with `null`, before and after.
  *
+ * It waits without a limit of its own for the frames to arrive, since the test's clock may be virtual and the fabric's not.
+ *
  * It does not see whether the bytes of an unfinished frame count, since it cannot stop a fabric in the middle of one.
  *
  * @param mustTell where kuilt itself paces the link at both ends, the seam can tell.
  */
-internal suspend fun whatArrivesIsCounted(ways: List<OneWay>, mustTell: Boolean, limit: Duration): Unit = coroutineScope {
+internal suspend fun whatArrivesIsCounted(ways: List<OneWay>, mustTell: Boolean): Unit = coroutineScope {
     val readers = ways.map { way -> way to MutableStateFlow(0L) }
     readers.forEach { (way, read) ->
         launch { way.to.incoming.drop(way.skip).collect { frame -> read.update { it + frame.payloadSize } } }
     }
-    val runs = readers.map { (way, read) -> countedRun(way, read, limit) }
+    val runs = readers.map { (way, read) -> countedRun(way, read) }
     coroutineContext.cancelChildren()
     assertAll(*runs.map { run -> { run.assertCounted(mustTell) } }.toTypedArray())
 }
@@ -59,14 +59,14 @@ private class CountedRun(val way: OneWay, val sent: Long, val read: Long, val be
     }
 }
 
-private suspend fun countedRun(way: OneWay, read: MutableStateFlow<Long>, limit: Duration): CountedRun {
+private suspend fun countedRun(way: OneWay, read: MutableStateFlow<Long>): CountedRun {
     // The first one shows that both ends are through with whatever they say when they meet.
     val met = way.send(frames = 1)
-    withTimeoutOrNull(limit) { read.first { it >= met } }
+    read.first { it >= met }
     val before = way.to.arrivedFrom(way.from.selfId)
     val back = way.from.arrivedFrom(way.to.selfId)
     val sent = way.send(FRAMES)
-    withTimeoutOrNull(limit) { read.first { it >= met + sent } }
+    read.first { it >= met + sent }
     val after = way.to.arrivedFrom(way.from.selfId)
     return CountedRun(way, sent, read.value - met, before, after, listOf(back, way.from.arrivedFrom(way.to.selfId)))
 }
