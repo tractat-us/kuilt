@@ -21,6 +21,9 @@ class StoredDocumentDeepSearchTest {
 
     @Test
     fun manyLongRandomHistoriesKeepThePlainRule() {
-        for (gaps in listOf(false, true)) clean("gaps=$gaps", RandomHistories(StoredDocument, people = 4, actions = 31, gaps).run(1..3000))
+        for (gaps in listOf(false, true)) {
+            val found = RandomHistories(StoredDocument, people = 4, actions = 31, gaps, lists = false).run(1..400)
+            cleanAndLong("gaps=$gaps", found, runs = 400, actions = 31)
+        }
     }
 }

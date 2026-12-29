@@ -98,8 +98,8 @@ public class CausalMap<K, V : DotStore<V>> private constructor(
      * Check 5 needs [V]'s `equals` to be structural and canonical. An equal-payload re-carry at
      * the same position passes, harmlessly: it is a no-op delta.
      *
-     * Check 1 looks inside [DotMap], the one in-kuilt store that nests other stores, and counts
-     * every other store as flat. A store of your own that nests dots is counted as flat too, so
+     * Check 1 looks inside [DotMap], the one public store that nests other stores, and inside the
+     * internal store of a document. It counts every other store as flat. A store of your own that nests dots is counted as flat too, so
      * check 1 cannot see a dot repeated inside it.
      *
      * **Cost:** O(subtree under [key]) per delta produced, for the checks. A wide value under one

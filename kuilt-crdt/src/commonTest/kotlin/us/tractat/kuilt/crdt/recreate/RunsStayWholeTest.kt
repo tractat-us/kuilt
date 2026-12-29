@@ -18,12 +18,13 @@ class RunsStayWholeTest {
 
     @Test
     fun runsInAFugueStayWhole() = listOf(true, false).forEach { check(FugueList, it) }
+}
 
-    private fun <L> check(type: ListUnderTest<L>, together: Boolean) {
-        for (typing in Typing.entries) {
-            val found = RunsStayWhole(type, together).play(typing, 1..500)
-            assertEquals(Mixed(runs = 1500, withAnotherRun = 0, withAnotherElement = 0, first = null), found, "$typing")
-        }
+/** On Kotlin/Native a document takes too long for more. The JVM has more seeds in `RecreatedKeyDeepSearchTest`. */
+internal fun <L> check(type: ListUnderTest<L>, together: Boolean, seeds: IntRange = 1..150) {
+    for (typing in Typing.entries) {
+        val found = RunsStayWhole(type, together).play(typing, seeds)
+        assertEquals(Mixed(runs = 3 * seeds.count(), withAnotherRun = 0, withAnotherElement = 0, first = null), found, "$typing")
     }
 }
 

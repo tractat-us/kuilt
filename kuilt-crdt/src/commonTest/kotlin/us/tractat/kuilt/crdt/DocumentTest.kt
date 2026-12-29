@@ -4,6 +4,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 /** The store under a shared document: one history for all of it, written by path (#3126). */
@@ -132,6 +133,20 @@ class DocumentTest {
             { assertEquals(setOf(ann), worn.context.vv.keys) },
             { assertEquals(emptySet(), worn.context.cloud) },
         )
+    }
+
+    /** Every check that two orders of merging give one document rests on this, and so does [CausalMap]. */
+    @Test
+    fun placesThatDifferInOnePartAreNotEqual() {
+        val dot = Dot(ann, 1)
+        val anObject = DocumentNode(objects = DotSet(setOf(dot)))
+        val places = listOf(
+            DocumentNode(),
+            anObject,
+            DocumentNode(values = DotFun(mapOf(dot to JsonValue.Null))),
+            DocumentNode(fields = DotMap(mapOf("x" to anObject))),
+        )
+        assertAll(*places.flatMap { a -> places.filter { it !== a }.map { b -> { assertNotEquals(a, b) } } }.toTypedArray())
     }
 
     /** [CausalMap] looks inside a place too, so a dot that is written twice there is refused. */

@@ -270,7 +270,8 @@ internal class HistorySearch<D : Any>(
 }
 
 /**
- * Long histories, drawn at random: [actions] by [people], over nested objects and lists. After each action
+ * Long histories, drawn at random: [actions] by [people], over nested objects and [lists]. What cannot be done, such as
+ * a remove where nothing is, is drawn again. So [Findings.histories] tells how long they came out. After each action
  * three readers with a random part of the changes merge them in pairs, some of them twice.
  */
 internal class RandomHistories<D : Any>(
@@ -278,6 +279,7 @@ internal class RandomHistories<D : Any>(
     private val people: Int,
     private val actions: Int,
     private val gaps: Boolean,
+    private val lists: Boolean = true,
 ) {
     private val findings = Findings()
     private val judge = Judge(document, findings)
@@ -296,7 +298,7 @@ internal class RandomHistories<D : Any>(
             val seen = own or part(done, random)
             val view = merged(done, seen, random)
             val orders = judge.look(done, seen, view, order) ?: return
-            done += judge.act(done, seen, view, orders, person, action(random), order) ?: return@repeat
+            done += (1..DRAWS).firstNotNullOfOrNull { judge.act(done, seen, view, orders, person, action(random), order) } ?: return@repeat
             repeat(3) {
                 val received = part(done, random)
                 val state = merged(done, received, random)
@@ -321,13 +323,18 @@ internal class RandomHistories<D : Any>(
 
     private fun action(random: Random): Action {
         val path = mutableListOf<Way>(Way.Key(if (random.nextInt(4) == 0) "s" else "p"))
-        while (path.size < 5 && random.nextInt(5) > 1) path += if (random.nextBoolean()) Way.Nth(random.nextInt(8)) else Way.Key(if (random.nextBoolean()) "x" else "y")
-        val shape = Shape.entries[random.nextInt(Shape.entries.size + 4) % Shape.entries.size].let { if (random.nextInt(3) == 0) it else Shape.VALUE }
+        while (path.size < 5 && random.nextInt(5) > 1) path += if (lists && random.nextBoolean()) Way.Nth(random.nextInt(8)) else Way.Key(if (random.nextBoolean()) "x" else "y")
+        val shape = Shape.entries[random.nextInt(Shape.entries.size + 4) % Shape.entries.size]
+            .let { if (random.nextInt(3) == 0 && (lists || it != Shape.LIST)) it else Shape.VALUE }
         return when (random.nextInt(10)) {
             in 0..2 -> Action.Write(path, shape)
-            in 3..6 -> Action.Insert(path, random.nextInt(6), shape)
+            in 3..6 -> if (lists) Action.Insert(path, random.nextInt(6), shape) else Action.Write(path, shape)
             else -> Action.Remove(path)
         }
+    }
+
+    private companion object {
+        const val DRAWS = 50
     }
 }
 

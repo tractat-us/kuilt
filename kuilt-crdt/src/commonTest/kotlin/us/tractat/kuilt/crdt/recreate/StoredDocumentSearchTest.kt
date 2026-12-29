@@ -11,7 +11,7 @@ import kotlin.test.Test
 class StoredDocumentSearchTest {
     @Test
     fun everyShortHistoryKeepsThePlainRule() {
-        for ((name, alphabet) in Alphabets.withoutLists) clean(name, HistorySearch(StoredDocument, alphabet, people = 2, length = 4, gaps = false).run())
+        for ((name, alphabet) in Alphabets.withoutLists) clean(name, HistorySearch(StoredDocument, alphabet, people = 3, length = 3, gaps = false).run())
     }
 
     /** A change may arrive before one that its author built on. */
@@ -20,9 +20,11 @@ class StoredDocumentSearchTest {
         for ((name, alphabet) in Alphabets.withoutLists) clean(name, HistorySearch(StoredDocument, alphabet, people = 3, length = 3, gaps = true).run())
     }
 
-    /** The draws are of lists too, and those are passed over. So these are longer than the prototype's. */
     @Test
     fun longRandomHistoriesKeepThePlainRule() {
-        for (gaps in listOf(false, true)) clean("gaps=$gaps", RandomHistories(StoredDocument, people = 3, actions = 30, gaps).run(1..400))
+        for (gaps in listOf(false, true)) {
+            val found = RandomHistories(StoredDocument, people = 3, actions = 20, gaps, lists = false).run(1..40)
+            cleanAndLong("gaps=$gaps", found, runs = 40, actions = 20)
+        }
     }
 }

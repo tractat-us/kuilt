@@ -35,8 +35,10 @@ internal fun Document.set(replica: ReplicaId, path: List<PathStep>, content: Jso
     change(replica, path) { Change(build(content), retired = store.dots) }
 
 /**
- * Take away what is at [path], and all that is under it. The object around it stays, also if
- * nothing is left in it. Where nothing is, nothing changes.
+ * Take away what is at [path], and all that is under it. Where nothing is, nothing changes.
+ *
+ * The object around it stays, also if nothing is left in it. There is one exception: somebody took
+ * that object away without having seen this field, so the field was all that still held it.
  *
  * @throws IllegalArgumentException if [path] is empty.
  */
