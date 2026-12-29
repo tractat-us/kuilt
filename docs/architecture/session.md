@@ -261,7 +261,7 @@ older one's frames so.
 |---|---|---|
 | a new optional field in a `QuiltMessage` | skips it | yes, if the rest of the message is still true without it. A `FullState` that says "part 1 of 3" is not. A field inside a `VersionVector` is not one of these: such values follow the rule for a state. |
 | a new meaning for an old field | acts on the old one | no: use a new field |
-| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. |
+| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. A sender may leave the old kind out only once every member present has said, in a field, that it knows the new one. A member that joins counts as one that has not. |
 | a clean-up that needs to hear something new from every member | never says it | yes, if silence holds the clean-up back |
 | a new field in a CRDT's encoding, or another order | refuses the state; or never has the same root, so whole states go back and forth in every round | only with a higher `needs`, which stops older members; else a new type |
 | a new version of the CBOR library, or other settings of it, that writes the same state differently | never has the same root | no |
@@ -272,6 +272,9 @@ older one's frames so.
 | another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write. Else only with a higher `needs`. The pairs of #4743 are not quite such states: a log exporter that restarts while its store refuses the index can still write one (#3521). |
 | another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`. |
 | a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
+
+**A new optional field in a state is left out while it is not used.** It gets `@EncodeDefault(NEVER)`. Without that, an app whose format writes defaults sends the
+unused field too, and every older member refuses the state. It also gets a vector of a state that does not use it, and that vector is the old one.
 
 **Why the state stays strict.** An `Rga` that skipped `compactedBelow` could take purged entries back. An app's own values are no
 safer. Say a new phone writes a register whose value has a new field, and an old phone skips the field. Both now hold the same
@@ -316,10 +319,10 @@ second `Quilter`. The settings of its `binaryFormat` are its job too: other sett
 - *One action that it cannot read* stops it there: `TurnSequencer.events` fails. That is right, since skipping a move would leave it with another game.
 
 **What a device has stored.** A newer build reads every format that a build since the floor has written: the Raft log, and an app's saved state. An older
-build refuses a newer format by name, as `DurableStoreRaftStorage` does. So a node that goes back past a change of format wipes its log and joins again.
+build refuses a newer format by name, as `DurableStoreRaftStorage` does and as a document does. Another CRDT has no format number, so there it fails with an unknown field or a missing one. A Raft node that goes back past a change of format wipes its log and joins again.
 
 **The numbers.** `ProtocolVersion` counts these frames too, from the PR that changes `Quilter`'s bytes. That PR raises the minimum to its own number. A
-later change that does not fit a table raises the floor. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
+later change that does not fit a table raises the floor. One that fits raises only `CURRENT`, if a later build could want to know that the other end has it. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
 change to Raft must also give every message a new tag, as #2160 did, and no frame is then read by halves.
 
 **The tests:**
@@ -351,7 +354,7 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
   is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
 - **Three changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
-  parts, and a type that comes into the floor later. A new kind of Raft entry is still to come. The page also lists what the rules left open.
+  parts, and a type that comes into the floor later. A new kind of Raft entry is still to come. The page also lists what the rules left open, and what was decided.
 
 **After the floor release, from its own jar:**
 

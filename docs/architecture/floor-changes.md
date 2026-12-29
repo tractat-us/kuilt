@@ -2,7 +2,7 @@
 
 From kuilt 0.8 on, an old phone and a new one share a room. [`session.md`](session.md#the-floor-covers-quilter-and-raft-too) says
 which changes the old phone survives. Here three real ones go through those rules on paper, as a later author would have to do it.
-Two pass, and one does not in the form that it had. The rules left ten questions open, and they are listed at the end.
+Two pass, and one does not in the form that it had. The rules left ten questions open. They are at the end, with what was decided.
 
 A fourth, a new kind of Raft entry, is missing. It waits for the ruling on Raft's part.
 
@@ -65,20 +65,19 @@ state, and splits two builds all the same. Merge vectors have to read such a lis
 
 ## Where the rules gave no clear answer
 
-Each has a proposal. None is decided.
+Each now has one. The coordinator of #4572 decided them on 2026-12-29, and @keddie has not ruled on them.
 
-| # | Question | Proposal |
+| # | Question | Decided |
 |---|---|---|
-| 1 | A type is `fixed` and may never change, but the table allows a change with a higher `needs`. The dump cannot say so. | Leave it. Such a change is a release of its own, and it edits the mark with a comment that names the `needs`. |
-| 2 | Who sets `needs`? `Quilter` always writes 0. A type deep inside a state, or inside a type of the app's, has no way to ask for more. | Before the first change that needs it: a `Quilted` can say what it needs, and one that holds others passes on the highest. |
-| 3 | How does a format number of a type's own, as `JsonCrdt` has, become a `needs`? | The type maps it, by the way of 2. |
-| 4 | An unused new field is written if the app's format writes defaults. | Every new optional field in a state gets `@EncodeDefault(NEVER)`, with a vector of a state that does not use it. |
-| 5 | "An older build refuses a newer stored format by name." A CRDT's stored state has no number, so it fails with an unknown field or a missing one. | Say so on the page. Only the log and documents have a number. |
+| 1 | A type is `fixed` and may never change, but the table allows a change with a higher `needs`. The dump cannot say so. | It stays so. Such a change is a release of its own, and it edits the mark with a comment that names the `needs`. |
+| 2 | Who sets `needs`? `Quilter` always writes 0. A type deep inside a state, or inside a type of the app's, has no way to ask for more. | A `Quilted` says what it needs, and one that holds others passes on the highest (#4815). |
+| 3 | How does a format number of a type's own, as `JsonCrdt` has, become a `needs`? | The type maps it, by the way of 2. `JsonCrdt` is the first to do so. |
+| 4 | An unused new field is written if the app's format writes defaults. | Every new optional field in a state gets `@EncodeDefault(NEVER)`, and a vector of a state that does not use it. This is a rule in [`session.md`](session.md#the-floor-covers-quilter-and-raft-too) now. |
+| 5 | "An older build refuses a newer stored format by name." A CRDT's stored state has no number, so it fails with an unknown field or a missing one. | `session.md` says so. Only the log and documents have a number. |
 | 6 | Does `ProtocolVersion.CURRENT` go up for a change that fits the tables? | Yes, if a later build could want to know it. The minimum stays. |
-| 7 | A room that uses a later type has a floor of its own, and no app can refuse by it. `AdmissionRequest` shows the host no versions, and a joiner's app does not see the host's. | Show both. They are on the wire already, so this can come after 0.8. |
-| 8 | A new `JsonCrdt` in front of an 0.8 member cannot be read, but adds nobody to `peersAhead`, since its `needs` is 0. | Answer 2 before a document comes into the floor after 0.8. |
-| 9 | The rule for a new kind says "each sent when it was". May a sender drop the old kind once all who listen know the new one? | Yes, if every member present has said so in a field, and a member that joins counts as one that has not. |
+| 7 | A room that uses a later type has a floor of its own, and no app can refuse by it. `AdmissionRequest` shows the host no versions, and a joiner's app does not see the host's. | Show both, after 0.8 (#4816). They are on the wire already. |
+| 8 | A new `JsonCrdt` in front of an 0.8 member cannot be read, but adds nobody to `peersAhead`, since its `needs` is 0. | #4815 comes before a new format of a document. |
+| 9 | The rule for a new kind says "each sent when it was". May a sender drop the old kind once all who listen know the new one? | Yes, if every member present has said so in a field. One that joins counts as one that has not. The row in `session.md` says it now. |
 | 10 | A rule without bytes, such as an order or a choice of a clean-up: which are there? | Only the merge vectors show one. A type gets a case for each tie that it breaks. |
 
-Questions 2, 3 and 8 are one, and the only one with a date: it has to be answered before the first state with a higher `needs`. An 0.8 member already obeys the
-number, so the answer can come later than 0.8.
+Questions 2, 3 and 8 are one thing to build: after 0.8, and before the first state with a higher `needs`. An 0.8 member obeys the number already, so it can wait that long.
