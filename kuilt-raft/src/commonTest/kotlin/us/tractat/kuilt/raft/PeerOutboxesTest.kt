@@ -105,6 +105,32 @@ class PeerOutboxesTest {
         assertEquals(listOf(0L to 1L, 1L to 1L, 1L to 2L, 0L to 4L), rig.sentTo(ALICE).map { it as RaftMessage.AppendEntries; it.entries.size.toLong() to it.round })
     }
 
+    /** Within a term what a log has matched stays matched. A refusal, or an answer of another term, says nothing about that. */
+    @Test
+    fun anAnswerSaysNoLessThanTheOneWhosePlaceItTakes() = raftRunTest {
+        fun answer(matchIndex: Long, round: Long, term: Long = 1L, success: Boolean = true) =
+            RaftMessage.AppendEntriesResponse(term, success, matchIndex, echoedRound = round)
+
+        suspend fun arrives(older: RaftMessage, newer: RaftMessage): RaftMessage {
+            val rig = Rig(this)
+            val go = rig.stop(ALICE)
+            listOf(vote, older, newer).forEach { rig.outboxes.send(ALICE, it) }
+            go.complete(Unit)
+            runCurrent()
+            return rig.sentTo(ALICE).last()
+        }
+        val merged = arrives(answer(7, round = 3), answer(4, round = 4))
+        val higher = arrives(answer(4, round = 3), answer(7, round = 4))
+        val refused = arrives(answer(7, round = 3), answer(0, round = 4, success = false))
+        val ofAnotherTerm = arrives(answer(7, round = 3), answer(4, round = 1, term = 2L))
+        assertAll(
+            { assertEquals(answer(7, round = 4), merged) },
+            { assertEquals(answer(7, round = 4), higher) },
+            { assertEquals(answer(0, round = 4, success = false), refused) },
+            { assertEquals(answer(4, round = 1, term = 2L), ofAnotherTerm) },
+        )
+    }
+
     @Test
     fun whatIsTakenBackForOnePeerStaysForTheOther() = raftRunTest {
         val rig = Rig(this)

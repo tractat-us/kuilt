@@ -184,6 +184,24 @@ class SlowLinkCatchUpTest {
         assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
     }
 
+    /**
+     * Only the way back is slow: an answer takes three heartbeats. Then the answer to a heartbeat takes the place of the
+     * probe's, which still waits. If it did not say what that one did, the leader would take each probe for lost.
+     */
+    @Test
+    fun aProbeWhoseAnswerWaitsIsNotTakenForLost() = raftRunTest {
+        val sim = slowGroup(config = RaftConfig(expectVirtualTime = true, random = Random(RAFT_TEST_SEED)))
+        fill(sim, entries = 64, bytes = KIB, on = listOf(v1))
+        sim.network.loses = { it.entries().isNotEmpty() }
+        sim.awaitTrue("v1 leads", within = 30.seconds) { sim.nodes.getValue(v1).role.value is RaftRole.Leader }
+        sim.network.setLinkPace(v2, v1, bytesPerSecond = 400, window = 1)
+        listOf(v1 to v2, v2 to v1).forEach { (from, to) -> sim.network.setLinkLatency(from, to, 5.milliseconds) }
+        delay(120)
+        sim.network.loses = null
+
+        sim.awaitCommit(65, within = 5.seconds)
+    }
+
     /** Fifteen batches behind the lost one are refused. The leader begins again once, and only what was on its way goes twice. */
     @Test
     fun oneLossInAFullWindowIsOneRestart() = raftRunTest {
@@ -203,7 +221,7 @@ class SlowLinkCatchUpTest {
         assertAll(
             { assertEquals(1, lost, "rig: a batch was lost") },
             { assertEquals(1, restarts) },
-            { assertTrue(again in 48..64, "$again KiB went twice, and the window holds 64") },
+            { assertTrue(again in 48..64 + 90, "$again KiB went twice. The window begins at 64, and grew by no more than the 90 that had arrived") },
         )
         assertContentEquals(sim.appliedState(v1), sim.appliedState(v2))
     }
