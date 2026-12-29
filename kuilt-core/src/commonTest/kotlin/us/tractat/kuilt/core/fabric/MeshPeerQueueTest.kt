@@ -504,6 +504,43 @@ class MeshPeerQueueTest {
         assertFailsWith<IllegalArgumentException> { testMesh("hub", maxQueuedBytes = 0) }
     }
 
+    /**
+     * Two flushes at the same place in the queue share a barrier. The first gives up, the frame in hand goes back into the queue, and a
+     * sender finds room behind the barrier. The second still waits for what was accepted before it, and for no more.
+     */
+    @Test
+    fun aFlushThatSharesItsPlaceWithOneThatGaveUpStillWaitsForWhatWasAccepted(): TestResult = test {
+        val hub = testMesh("hub", maxQueuedBytes = 2 * MAX_PIECE_BYTES + 3 * ONE_KIB)
+        val old = join(hub, a, nonce = 0xFF)
+        old.stopAfter(1)
+        val sending = async { hub.sendTo(a, threePieces(1)) }
+        runCurrent()
+        hub.broadcast(kib(2))
+        val gaveUp = hub.flush(1.seconds)
+        val flushing = async { hub.flush(Duration.INFINITE) }
+        val late = async { hub.broadcast(threePieces(3)) }
+        runCurrent()
+        val waits = flushing.isActive to late.isActive
+        val new = join(hub, a, nonce = 0)
+        new.stopAfter(3)
+        old.fail()
+        runCurrent()
+        val oneToGo = flushing.isActive
+        val heardByThen = new.heard.toList()
+        new.goOn()
+        runCurrent()
+        assertAll(
+            { assertEquals(FlushOutcome.TimedOut, gaveUp) },
+            { assertEquals(true to true, waits, "rig: the flush waits, and the last sender has no room") },
+            { assertTrue(oneToGo, "the second frame has not gone: $heardByThen") },
+            { assertTrue(flushing.isCompleted, "it does not wait for ever") },
+            { assertEquals(listOf(1, 2, 3), new.heard) },
+        )
+        assertEquals(FlushOutcome.Drained, flushing.await())
+        sending.await()
+        late.await()
+    }
+
     // ── the rig ──
 
     /** Our end of a link, which takes frames or does not, and the far end, which reads and reports all that came. */
