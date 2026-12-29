@@ -132,10 +132,13 @@ class VoterReconnectionSupervisorTest {
     @Test
     fun aVoterThatIsLostAsSoonAsItIsBackIsDialledAgain() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val real = FakeMesh(self, initialPeers = setOf(p))
+        var dials = 0
         val mesh = object : Mesh by real {
             override suspend fun addLink(conn: Connection, redialOf: PeerId?): AddedLink {
+                // The first dial fails, so that the watch of `peers` has begun to wait by the second.
+                if (++dials == 1) return AddedLink.Stale(p)
                 // Queued before the roster changes, so it runs before anyone who waits for that.
-                if (real.addLinkCount == 0) backgroundScope.launch { real.drop(p) }
+                if (dials == 2) backgroundScope.launch { real.drop(p) }
                 return real.addLink(conn)
             }
         }
@@ -143,14 +146,14 @@ class VoterReconnectionSupervisorTest {
             mesh = mesh,
             dialTargets = setOf(p),
             dial = { peer -> FakeConnection(peer) },
-            backoff = ExponentialBackoff(base = 100.milliseconds, cap = 1.seconds, random = Always(0.0)),
+            backoff = ExponentialBackoff(base = 100.milliseconds, cap = 1.seconds, random = Always(0.0, first = 0.5)),
             dialTimeout = 10.seconds,
         )
         runCurrent()
         real.drop(p)
         advanceTimeBy(60.seconds)
         assertAll(
-            { assertEquals(2, real.addLinkCount) },
+            { assertEquals(3, dials) },
             { assertEquals(setOf(self, p), real.peers.value) },
         )
         job.cancel()
@@ -549,10 +552,11 @@ private class FakeConnection(
     override suspend fun abort(): Unit = close()
 }
 
-/** Draws the same share of every delay. */
-private class Always(private val share: Double) : Random() {
+/** Draws the same share of every delay, but for the [first]. */
+private class Always(private val share: Double, first: Double = share) : Random() {
+    private var next = first
     override fun nextBits(bitCount: Int): Int = error("only nextDouble is drawn")
-    override fun nextDouble(): Double = share
+    override fun nextDouble(): Double = next.also { next = share }
 }
 
 /**
