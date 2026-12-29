@@ -14,6 +14,8 @@ import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.identified
 import us.tractat.kuilt.crdt.Patch
@@ -256,8 +258,9 @@ class QuilterSlowPeerTest {
         runCurrent()
     }
 
-    /** Takes no frame until [gate] completes. */
+    /** Takes no frame until [gate] completes. It cannot answer a flush, so the far end's reports do. */
     private class SlowConnection(private val inner: Connection) : Connection by inner {
+        override val traits: LinkTraits = inner.traits.copy(flush = Flush.No("this rig's transport cannot tell"))
         var gate = CompletableDeferred(Unit)
 
         override suspend fun send(frame: ByteArray) {

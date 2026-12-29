@@ -237,6 +237,8 @@ public final class us/tractat/kuilt/core/FlushOutcome$Unsupported : us/tractat/k
 }
 
 public final class us/tractat/kuilt/core/FlushOutcomeKt {
+	public static final fun asksOnlyThisDevice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun flushFromThisDevice-8Mi8wO0 (Lus/tractat/kuilt/core/Seam;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun flushWithin-KLykuaI (JLkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

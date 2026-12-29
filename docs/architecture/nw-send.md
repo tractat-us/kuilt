@@ -67,9 +67,8 @@ It sits on one of three bindings: `SocketNwApi` in `:kuilt-nw-sockets`
   for the older one's tail too.
 - **`close` throws the queues away, and `flush` waits for them.** `Seam.close` must not wait. So an app that
   broadcasts and closes has to call `flush` in between. A mesh's `flush` says `Drained` where every link's transport can
-  tell, as TCP can. A peer that goes meanwhile does not count against the answer (ruled 2026-12-28): it took its frames with it, and a close after
-  that loses none. So a hub with nobody left says `Drained`. A torn seam says `Failed`. nw's links cannot tell,
-  so there the far ends' reports do (#4908).
+  tell, as TCP can, or the far end's reports do (#4908). A peer that goes meanwhile does not count against the answer (ruled 2026-12-28): it took its frames with it, and a close after
+  that loses none. So a hub with nobody left says `Drained`. A torn seam says `Failed`. nw's links cannot tell, so they go by the reports.
 - **A close right after the last frame used to lose it on nw.** The far end is still reading, its next report meets a connection that is gone,
   and the TCP reset that answers it throws away what the far end's kernel holds. Network.framework cannot close one direction only
   over TLS with a pre-shared key (`NwHalfCloseProbeTest`), so nothing but the wait helps. `NwGoodbyeArrivesTest` shows it.
