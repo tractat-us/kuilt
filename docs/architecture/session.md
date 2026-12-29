@@ -350,8 +350,8 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
   is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
-- **Three changes are carried through the rules on paper first:** a state sent in parts, the fix of #4750, and a new kind of Raft entry. The first shows that a sender
-  has to know what each peer reads. An optional number on `VectorDigest` can say so later, and absent it means the floor.
+- **Three changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
+  parts, and a type that comes into the floor later. A new kind of Raft entry is still to come. The page also lists what the rules left open.
 
 **After the floor release, from its own jar:**
 

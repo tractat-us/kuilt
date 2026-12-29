@@ -738,6 +738,71 @@ behind the truth gets, and a clean boot does not rule one out.
 See `docs/architecture.md#server-cluster-topology` for the topology design and
 safety rationale.
 
+## When people in a room run different versions of your app
+
+Ann updates your app on Monday, and Bob in a month. In between they still open the same room. From kuilt 0.8 on, a room
+lets both in, and what they share goes on being shared. A build from before 0.8 is refused by name, with
+`RejectCode.ProtocolMismatch`.
+
+kuilt takes care of its own messages. **What your app puts into them is up to you,** because kuilt carries it without
+reading it.
+
+### What not to change until everybody has updated
+
+| Don't | What it costs |
+|---|---|
+| write a value that an older version of your app cannot read | One such value is enough. Bob's phone cannot use the change that holds it, nor anything else that its author writes after it. It cannot catch up from a whole copy either, as the value is in there too. |
+| add a field to a value that you share, or a word to its enum | The same: by default Bob's phone refuses a field that it does not know. Set to skip it, his phone keeps the value without the field, and hands that on. The two copies then never agree again. |
+| change the settings of the `binaryFormat` that you give a `Quilter` | The same data gets other bytes. The phones take each other for out of step, and send whole copies back and forth for as long as both are there. |
+
+Nobody can clean up meanwhile. A room drops what was deleted only when every member says that it has caught up, and Bob's
+phone never does. Your app sees none of this as an error. It is one warning in the log for each person whose data cannot be read.
+
+### What to do instead
+
+- **Put something new beside the old, never inside it:** under a new key, if Bob's version ignores keys that it does not
+  know, or else in a second `Quilter` on a channel of its own. Bob's phone never opens that channel.
+- **Release the reading first, and the writing later.** The version that can read a new value goes out some weeks before the first
+  one that writes it.
+- **Let each phone say which version it runs,** in the shared data. kuilt does not tell your app what the others run. Then
+  the app can wait with the new thing until everybody there knows it. Somebody with an old version can still come in later.
+
+### Tell people when it is time to update
+
+A later kuilt may one day write something that today's cannot follow. It then says so, and `peersAhead` names who
+sent it:
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterPeersAhead -->
+```kotlin
+backgroundScope.launch {
+    tally.peersAhead.collect { ahead ->
+        if (ahead.isNotEmpty()) notices += "Update this app to see what ${ahead.size} player(s) add"
+    }
+}
+```
+
+What such a person writes may be missing here until the app is updated. Then it all arrives. `peersAhead` is only about
+kuilt's version. If one version of *your* app cannot read what another wrote, nobody is listed.
+
+### What a phone has stored
+
+A newer build reads what a build since 0.8 has stored. The other way round does not work: an older build may refuse
+what a newer one wrote. So keep an app that was set back to an old version from opening the new files, or let it start afresh.
+
+### Where everybody needs the same build
+
+The promise above does not cover these. If a room uses one, all in it run the same version of kuilt:
+
+- **`JsonCrdt`,** and an `ORMap` that holds `JsonNode`s, until [#3126](https://github.com/tractat-us/kuilt/issues/3126) is fixed;
+- **card dealing, fair-share scheduling, reading another device's log, and warp:** `:kuilt-deal`, `:kuilt-heddle`,
+  `:kuilt-otel-tap` and `:kuilt-warp`;
+- **an agreed order of moves:** `:kuilt-raft`, and `:kuilt-game` and `:kuilt-cluster` on top of it. See
+  [its module page](../kuilt-raft/module.md#every-peer-in-a-group-runs-the-same-version).
+
+To keep versions apart, put a number in the name that the phones look for. Phones with different numbers then never
+meet. What a later kuilt may change, and why, is in
+[`architecture/session.md`](architecture/session.md#the-version-range-at-admission).
+
 ## Consuming kuilt from Swift
 
 If your iPhone or Mac app is written in Swift, you can call kuilt from it today.
