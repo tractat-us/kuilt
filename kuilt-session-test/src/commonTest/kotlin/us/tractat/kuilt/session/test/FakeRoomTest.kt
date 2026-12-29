@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.identity.test.fakeDidKey
 import us.tractat.kuilt.session.FailureReason
@@ -133,7 +134,6 @@ class FakeRoomTest {
     @Test
     fun reservedSendsAfterLeaveRemainNoOps() = runTest {
         val room = FakeRoom()
-        val channel = room.channel("blob")
         var delivered = false
         room.onBroadcast = { delivered = true }
         room.leave()
@@ -142,8 +142,6 @@ class FakeRoomTest {
             val peer = PeerId("other")
             room.broadcast(payload)
             room.sendTo(peer, payload)
-            channel.broadcast(payload)
-            channel.sendTo(peer, payload)
         }
         assertAll(
             { assertTrue(result.isSuccess, "terminal send threw: ${result.exceptionOrNull()}") },
@@ -529,6 +527,26 @@ class FakeRoomTest {
         room.tearSeam(tear)
         room.leave()
         assertEquals(SeamState.Torn(tear), view.state.value)
+    }
+
+    /** As a real room's channel does. The room's own sends stay silent, which is what [us.tractat.kuilt.session.Room] promises. */
+    @Test
+    fun `a channel refuses a send once the seam is torn`() = runTest {
+        val ways = mapOf<String, suspend (FakeRoom) -> Unit>("leave" to { it.leave() }, "tearSeam" to { it.tearSeam() })
+        assertAll(
+            *ways.map { (way, end) ->
+                val room = FakeRoom()
+                val view = room.channel("c")
+                end(room)
+                val broadcast = runCatchingCancellable { view.broadcast(byteArrayOf(1)) }.exceptionOrNull()
+                val directed = runCatchingCancellable { view.sendTo(PeerId("bob"), byteArrayOf(1)) }.exceptionOrNull();
+                {
+                    assertIs<SeamTorn>(broadcast, "broadcast after $way")
+                    assertIs<SeamTorn>(directed, "sendTo after $way")
+                    assertTrue(room.broadcasts.isEmpty() && room.directed.isEmpty(), "nothing went out after $way")
+                }
+            }.toTypedArray(),
+        )
     }
 
     @Test
