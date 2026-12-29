@@ -172,6 +172,15 @@ class DeadLinkRigTest {
     fun aRigThatNeverSeesTheLoserIsRefused(): TestResult =
         refused("nothing was seen", DeadLink.LetsThePeerBack(spoiled { SawNothing(it) })) { runAFirstLinkThatLosesAndOpensLast() }
 
+    /** Chance decides that on real threads, and a mesh is not to blame. */
+    @Test
+    fun aRoundThatSawNothingIsDoneAgain(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        var blind = 4
+        val rig = spoiled { if (blind-- > 0) SawNothing(it) else it }
+        harness(DeadLink.LetsThePeerBack(rig)).runAFirstLinkThatLosesAndOpensLast()
+        assertTrue(blind < 0, "nothing was done again")
+    }
+
     /** The first run of each pair is too slow, and out of order. A mesh is not to blame for that. */
     @Test
     fun aRunThatWasTooSlowIsDoneAgain(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
