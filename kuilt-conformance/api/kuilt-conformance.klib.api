@@ -2715,6 +2715,7 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
     open fun incomingEndDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.incomingEndDeclaration|incomingEndDeclaration(){}[0]
     open fun oversizeDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.oversizeDeclaration|oversizeDeclaration(){}[0]
     open fun tearDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.tearDeclaration|tearDeclaration(){}[0]
+    open fun tornSendDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.tornSendDeclaration|tornSendDeclaration(){}[0]
     open suspend fun wrapBoth(us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlinx.coroutines.test/TestScope): kotlin/Pair<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam> // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.wrapBoth|wrapBoth(us.tractat.kuilt.core.Seam;us.tractat.kuilt.core.Seam;kotlinx.coroutines.test.TestScope){}[0]
 
     // Targets: [apple]
@@ -2725,6 +2726,9 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
 
     // Targets: [apple]
     final fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers|aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers(){}[0]
+
+    // Targets: [apple]
+    final fun aSendAfterATearIsRefusedAsOne() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendAfterATearIsRefusedAsOne|aSendAfterATearIsRefusedAsOne(){}[0]
 
     // Targets: [apple]
     final fun aSendToAnAbsentPeerIsReported() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendToAnAbsentPeerIsReported|aSendToAnAbsentPeerIsReported(){}[0]
@@ -2758,6 +2762,9 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
 
     // Targets: [wasmJs]
     final fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers|aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aSendAfterATearIsRefusedAsOne(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendAfterATearIsRefusedAsOne|aSendAfterATearIsRefusedAsOne(){}[0]
 
     // Targets: [wasmJs]
     final fun aSendToAnAbsentPeerIsReported(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendToAnAbsentPeerIsReported|aSendToAnAbsentPeerIsReported(){}[0]
