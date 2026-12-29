@@ -25,6 +25,8 @@ import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -119,6 +121,21 @@ class LinkSeamFullQueueTest {
         )
         assertEquals(FlushOutcome.Drained, flush.await())
         seam.close()
+    }
+
+    /** Behind a frame that does not go, a loop of flushes that time out would otherwise fill the memory. */
+    @Test
+    fun flushesThatGiveUpDoNotPileUp() {
+        val outbox = PeerOutbox(LIMIT)
+        val wakes = Wakeups()
+        outbox.offer(PeerOutbox.Frame(byteArrayOf(0)), wakes)
+        val first = outbox.barrier(wakes)
+        val second = outbox.barrier(wakes)
+        outbox.offer(PeerOutbox.Frame(byteArrayOf(1)), wakes)
+        assertAll(
+            { assertSame(first, second, "nothing was queued in between") },
+            { assertNotSame(first, outbox.barrier(wakes), "this one is for the second frame too") },
+        )
     }
 
     @Test
