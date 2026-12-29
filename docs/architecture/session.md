@@ -140,6 +140,19 @@ there, the deadline stands. So the app's `AdmissionPolicy` has 30 s at most
 to decide, as before. The host flushes the seam once for each challenge, so N strangers on a mesh of N links cost N × N small waits.
 Enforcer: tests, `SlowLinkAdmissionTest`.
 
+### A return on a slow link
+
+**A large frame of the host's costs a returning joiner nothing (#3620).** Its Hello goes ahead, the host gives the seat back, and the
+`Welcome` waits behind the frame. So the joiner's window of 60 s and the 15 s of each attempt start again while bytes come from the
+host, by the same `PatientWait` as in an admission. The return ends after 10 minutes, whatever arrives. Each time the window moves,
+the joiner's room says so with another `WindowOpened`.
+
+**A large frame of the joiner's own, ahead of its Hello, can cost it the seat.** The host holds a seat for `reconnectWindow`, and until
+it reads the Hello it can't know that this link wants the room back. When the Hello comes later than that, the joiner is let in as a
+new member: `Left` and `Joined` at the host, `Readmitted` at the joiner. So on a new link, send what is large only after the room is back.
+
+Enforcer: tests, `SlowLinkAdmissionTest`.
+
 ### The version range at admission
 
 Step 9 of [the shared link layer](link-layer.md#5-the-floor) (#4572). A joiner used to name one version, and a host

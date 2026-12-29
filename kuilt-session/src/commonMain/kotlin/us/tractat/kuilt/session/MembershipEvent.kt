@@ -136,7 +136,8 @@ public sealed interface MembershipEvent {
      * when the host had let it go and admitted this room afresh — a new membership, though the room
      * stays in session. Otherwise the window ends in [HostLost] (#3615). Where the host merely went
      * quiet and the link heals with no tear, no Hello is said and [Recovered] ends the window.
-     * [expiresAt] is the wall-clock instant at which the window closes.
+     * [expiresAt] is the wall-clock instant at which the window closes. On a joiner it can move while a large frame
+     * holds up the host's answer. The event then comes again, every few seconds, with the later time.
      */
     public data class WindowOpened(val peerId: PeerId, val expiresAt: Instant) : MembershipEvent
 
