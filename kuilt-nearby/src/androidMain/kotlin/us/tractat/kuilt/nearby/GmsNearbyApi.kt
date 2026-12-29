@@ -19,9 +19,7 @@ import com.google.android.gms.nearby.connection.Strategy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.tasks.await
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
@@ -34,7 +32,7 @@ import com.google.android.gms.common.ConnectionResult as GmsConnectionResult
  * This is the thin layer the Phase 3 spike validates the contract against: it adapts
  * the callback-based `ConnectionsClient` API onto the suspend/`Flow` [NearbyApi]
  * surface that the pure-`commonMain` adapter ([NearbyLoom]) consumes. Strategy is
- * `P2P_STAR`. The chunking codec, connect state machine, and `Seam` logic all live in
+ * `P2P_STAR`. The connect state machine and the `Seam` logic live in
  * `commonMain` — this class adds no protocol logic, only the SDK adaptation.
  *
  * Runtime permissions (Bluetooth / Wi-Fi / location / `NEARBY_WIFI_DEVICES`) are the
@@ -66,17 +64,17 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
     private val client: ConnectionsClient = Nearby.getConnectionsClient(appContext)
     private val strategy: Strategy = Strategy.P2P_STAR
 
-    private val _endpointFound = MutableSharedFlow<EndpointFound>(extraBufferCapacity = 64)
-    private val _connectionInitiated = MutableSharedFlow<ConnectionInitiated>(extraBufferCapacity = 64)
-    private val _connectionResult = MutableSharedFlow<ConnectionResult>(extraBufferCapacity = 64)
-    private val _payloadReceived = MutableSharedFlow<PayloadReceived>(extraBufferCapacity = 64)
-    private val _endpointDisconnected = MutableSharedFlow<EndpointDisconnected>(extraBufferCapacity = 64)
+    private val _endpointFound = RadioEvents<EndpointFound>("found")
+    private val _connectionInitiated = RadioEvents<ConnectionInitiated>("initiated")
+    private val _connectionResult = RadioEvents<ConnectionResult>("result")
+    private val _payloadReceived = RadioEvents<PayloadReceived>("payload") { it.bytes.size }
+    private val _endpointDisconnected = RadioEvents<EndpointDisconnected>("disconnected")
 
-    override val endpointFound: Flow<EndpointFound> = _endpointFound.asSharedFlow()
-    override val connectionInitiated: Flow<ConnectionInitiated> = _connectionInitiated.asSharedFlow()
-    override val connectionResult: Flow<ConnectionResult> = _connectionResult.asSharedFlow()
-    override val payloadReceived: Flow<PayloadReceived> = _payloadReceived.asSharedFlow()
-    override val endpointDisconnected: Flow<EndpointDisconnected> = _endpointDisconnected.asSharedFlow()
+    override val endpointFound: Flow<EndpointFound> = _endpointFound.events
+    override val connectionInitiated: Flow<ConnectionInitiated> = _connectionInitiated.events
+    override val connectionResult: Flow<ConnectionResult> = _connectionResult.events
+    override val payloadReceived: Flow<PayloadReceived> = _payloadReceived.events
+    override val endpointDisconnected: Flow<EndpointDisconnected> = _endpointDisconnected.events
 
     // The #1543 live-capability observer. Started eagerly so a seam woven immediately after
     // construction already has a verdict to fold rather than the unobserved floor; see
@@ -114,12 +112,12 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
     private val lifecycleCallback =
         object : ConnectionLifecycleCallback() {
             override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
-                _connectionInitiated.tryEmit(ConnectionInitiated(endpointId, info.endpointName))
+                _connectionInitiated.tell(ConnectionInitiated(endpointId, info.endpointName))
             }
 
             override fun onConnectionResult(endpointId: String, resolution: ConnectionResolution) {
                 val ok = resolution.status.isSuccess
-                _connectionResult.tryEmit(
+                _connectionResult.tell(
                     ConnectionResult(
                         endpointId = endpointId,
                         success = ok,
@@ -129,16 +127,17 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
             }
 
             override fun onDisconnected(endpointId: String) {
-                _endpointDisconnected.tryEmit(EndpointDisconnected(endpointId))
+                _endpointDisconnected.tell(EndpointDisconnected(endpointId))
             }
         }
 
-    private val payloadCallback =
+    /** Not private, for a test to play the radio's part. */
+    internal val payloadCallback: PayloadCallback =
         object : PayloadCallback() {
             override fun onPayloadReceived(endpointId: String, payload: Payload) {
                 if (payload.type == Payload.Type.BYTES) {
                     val bytes = payload.asBytes() ?: return
-                    _payloadReceived.tryEmit(PayloadReceived(endpointId, bytes))
+                    _payloadReceived.tell(PayloadReceived(endpointId, bytes))
                 }
             }
 
@@ -149,7 +148,7 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
     private val discoveryCallback =
         object : EndpointDiscoveryCallback() {
             override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
-                _endpointFound.tryEmit(EndpointFound(endpointId, info.endpointName))
+                _endpointFound.tell(EndpointFound(endpointId, info.endpointName))
             }
 
             override fun onEndpointLost(endpointId: String) {}
@@ -226,9 +225,10 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
  * @param context           Android [Context]; only its `applicationContext` is retained.
  * @param scope             Radio observer owner; must contain a [Job] and outlive all woven seams.
  * @param serviceId         Nearby Connections service ID. Must match on both devices.
- * @param policy            Delivery policy for every woven seam's inbound buffer.
+ * @param policy            Delivery policy for every woven seam's inbound buffer. With
+ *                          [us.tractat.kuilt.core.Overflow.FAIL], a frame that finds the buffer full ends
+ *                          the session, and the log has a warning.
  * @param handshakeTimeout  Ceiling on one connection's handshake — not a weave timeout.
- * @param maxChunkPayload   Per-chunk payload cap forwarded to [ChunkCodec].
  */
 public fun nearbyLoom(
     context: Context,
@@ -236,11 +236,9 @@ public fun nearbyLoom(
     serviceId: String = NearbyLoom.DEFAULT_SERVICE_ID,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     handshakeTimeout: Duration = NearbyLoom.DEFAULT_HANDSHAKE_TIMEOUT,
-    maxChunkPayload: Int = ChunkCodec.MAX_CHUNK_PAYLOAD,
 ): NearbyLoom = NearbyLoom(
     api = GmsNearbyApi(context, scope),
     serviceId = serviceId,
     policy = policy,
     handshakeTimeout = handshakeTimeout,
-    maxChunkPayload = maxChunkPayload,
 )

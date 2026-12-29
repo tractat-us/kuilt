@@ -24,7 +24,7 @@ import us.tractat.kuilt.core.SeamState
  * [us.tractat.kuilt.core.PeerId] ([us.tractat.kuilt.core.freshPeerId]), so there is no stable per-device
  * identity that a self-dial could echo back. Two weaves that choose the same id (#3954) can meet
  * `remote == selfId` (the #1466 condition), and each end's handshake refuses it through
- * `PeerIdentityRegistry`'s `REFUSED_SELF` before any seam admits it. There is
+ * the mesh's own (`AddedLink.Itself`). There is
  * therefore no live self-connection a harness could inject into a host seam and no seam-level guard
  * to prove — so this harness is honestly *tracked* under #1502 rather than overriding the hook. (A
  * future symmetric advertise+browse rework of [NearbyLoom] would revisit this.)
@@ -112,10 +112,12 @@ class NearbyConformanceTest : SeamConformanceSuite() {
     /** Proven: this harness disconnects both endpoints under a live session, so no gap (#1442). */
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
+    override fun payloadBudgetGap(): String? = null
+
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
         JoinerRosterOrigin.TheJoinPath(
-            "NearbySeam.admitRemote, from the handshake the joiner itself completed. Since #1878 the roster " +
+            "the mesh's greeting, which the joiner itself completed. Since #1878 the roster " +
             "belongs to the WEAVE, not the loom: each weave mints its own flow seeded with its own id, so " +
             "this loom-to-loom harness owns two independent rosters and the joiner arm genuinely reds. That " +
             "is the whole of #2591 - the joiner reported { selfId } forever on two real devices while the " +

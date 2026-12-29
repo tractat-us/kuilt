@@ -1,0 +1,173 @@
+package us.tractat.kuilt.nearby
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock as withMutex
+import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.fabric.Claim
+import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.FrameLimit
+import us.tractat.kuilt.core.fabric.LinkTraits
+import us.tractat.kuilt.core.fabric.LossSignalled
+import us.tractat.kuilt.core.fabric.Path
+
+private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbyConnection")
+
+/**
+ * The largest payload that goes to Nearby. The mesh cuts larger frames into pieces that fit.
+ *
+ * `ConnectionsClient.MAX_BYTES_DATA_SIZE` is 32,768 in every `play-services-nearby` up to 18.0.2. From 18.1.0 on it is 1,047,552, while the
+ * older `Connections.MAX_BYTES_DATA_SIZE` still says 32,768. Nothing tells this end which of them the far one was built with. So this is the
+ * least that any of them has named, and `GmsNearbyPayloadTest` holds the version in use to it.
+ */
+internal const val MAX_PAYLOAD_BYTES: Int = 32 * 1024
+
+/** The largest frame that the mesh makes of those pieces, and joins again at the far end. */
+internal const val LARGEST_FRAME_BYTES: Int = 16 * 1024 * 1024
+
+/** Why a link was lost, for a mesh to pass on. */
+internal class NearbyConnectionLostException(message: String) : Exception(message)
+
+/** A payload did not go out. */
+internal class NearbySendFailedException(message: String) : Exception(message)
+
+/**
+ * One endpoint of a [NearbyApi] as a [Connection], so that kuilt's shared mesh can run on it. A payload is a frame.
+ *
+ * The radio has one stream of payloads for all its endpoints. Whoever reads that hands each one to [received], which never waits. A far end
+ * that keeps to its window has at most that much here unread. One that does not is cut once [mostUnread] bytes wait.
+ *
+ * @param mostUnread how many bytes may wait to be read.
+ */
+internal class NearbyConnection(
+    val endpointId: String,
+    private val api: NearbyApi,
+    private val mostUnread: Long = MOST_UNREAD,
+) : Connection, LossSignalled {
+    /** The payloads come from one coroutine and the end may come from another. */
+    private val arriving = reentrantLock()
+    private var isOver = false
+
+    /** Bounded by [mostUnread], and not by a number of frames. */
+    private val frames = Channel<ByteArray>(Channel.UNLIMITED)
+    private val unread = atomic(0L)
+    private val loss = CompletableDeferred<Throwable>()
+
+    /** Whether the radio has said that the endpoint is gone. */
+    private val isGone = atomic(false)
+
+    /** Held while the radio hangs up, so that a second caller waits for the first. */
+    private val hangingUp = Mutex()
+    private var hungUp = false
+
+    override val traits: LinkTraits = LinkTraits(
+        sends = FrameLimit.AtMost(MAX_PAYLOAD_BYTES),
+        // The far end is not told of a limit on payloads: it has the same one, and takes a limit from here for one on whole frames.
+        receives = FrameLimit.Unknown("a payload has a limit, which both ends know, and what is joined from several has none here"),
+        encrypted = Claim.No(NEARBY_NOT_ENCRYPTED),
+        flush = Flush.No(NEARBY_FLUSH_GAP),
+        path = Path.No("Nearby says when an endpoint is gone, and not when it is only out of reach for a while"),
+        native = emptySet(),
+    )
+
+    override val incoming: Flow<ByteArray> = frames.receiveAsFlow().onEach { unread.addAndGet(-it.weight) }
+
+    /** Take the next payload from the far end. Returns why the link is lost, if this makes it so. Once it is over, they are dropped. */
+    fun received(payload: ByteArray): Throwable? = arriving.withLock {
+        if (isOver) return null
+        if (payload.size > MAX_PAYLOAD_BYTES) return lose("the far end sent a payload of ${payload.size} bytes, and at most $MAX_PAYLOAD_BYTES fit")
+        val waiting = unread.addAndGet(payload.weight)
+        if (waiting > mostUnread) return lose("the far end sent $waiting bytes that nobody had read yet, and at most $mostUnread may wait")
+        frames.trySend(payload) // It fails only once the link is over, and then nobody wants the frame.
+        null
+    }
+
+    /** The radio says that the endpoint is gone. So there is nothing to hang up: its id may be another connection's by then. */
+    fun gone() {
+        isGone.value = true
+    }
+
+    /** Nothing more will come. What has arrived can still be read. */
+    fun ended(): Unit = arriving.withLock {
+        isOver = true
+        frames.close()
+    }
+
+    /** MUST be called with [arriving] held. */
+    private fun lose(why: String): Throwable {
+        val lost = NearbyConnectionLostException(why)
+        isOver = true
+        frames.close(lost)
+        loss.complete(lost)
+        return lost
+    }
+
+    /** Lost, and not only ended. An app that has stopped reading would keep the mesh from seeing it. */
+    override suspend fun awaitLoss(): Throwable = loss.await()
+
+    override suspend fun send(frame: ByteArray) {
+        if (isGone.value) throw NearbySendFailedException("the endpoint is gone")
+        try {
+            api.sendBytesPayload(endpointId, frame)
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            // This caller was not cancelled, so the radio made it up.
+            throw NearbySendFailedException("the radio cancelled a send of ${frame.size} bytes: ${cancelled.message}")
+        }
+    }
+
+    /**
+     * Hang up, and return once the radio has. That goes for every caller, the second one too, and for one that is cancelled: a connection that
+     * is left open outlives its session.
+     */
+    override suspend fun close() {
+        ended()
+        withContext(NonCancellable) {
+            hangingUp.withMutex {
+                if (hungUp) return@withMutex
+                hungUp = true
+                if (isGone.value) return@withMutex
+                try {
+                    api.disconnect(endpointId)
+                } catch (failure: Throwable) {
+                    // The link is given up all the same, and whoever closes has more to do.
+                    log.debug { "nearby.link.disconnect-failed endpoint=$endpointId: $failure" }
+                }
+            }
+        }
+    }
+
+    /** [close] neither flushes nor waits for the far end. */
+    override suspend fun abort(): Unit = close()
+
+    override fun toString(): String = "NearbyConnection($endpointId)"
+
+    /** An empty payload takes room too. */
+    private val ByteArray.weight: Long get() = size.toLong() + OVERHEAD_BYTES
+
+    internal companion object {
+        /** Four times what a paced far end sends before it has to wait. */
+        const val MOST_UNREAD: Long = 1024L * 1024
+
+        const val OVERHEAD_BYTES: Long = 64
+    }
+}
+
+/** A listener hears nothing useful, but kuilt accepts every connection without comparing its token. */
+internal const val NEARBY_NOT_ENCRYPTED: String = "Nearby encrypts, but nothing here checks who is at the far end"
+
+/** Why no link here can answer a flush. */
+internal const val NEARBY_FLUSH_GAP: String = "Nearby does not say whether a disconnect throws away what it has taken"

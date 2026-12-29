@@ -10,18 +10,15 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -111,7 +108,7 @@ class NearbyLostEventStreamTest {
     // ── Harness ───────────────────────────────────────────────────────────────
 
     private fun streamTest(body: suspend TestScope.(LosableApi) -> Unit): TestResult =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { body(LosableApi()) }
+        nearbyTest { body(LosableApi()) }
 
     /** [block]'s failure as a value, so that a failed `join` does not fail the test that is watching it. */
     private suspend fun runCatchingFailure(block: suspend () -> Unit): Throwable? =

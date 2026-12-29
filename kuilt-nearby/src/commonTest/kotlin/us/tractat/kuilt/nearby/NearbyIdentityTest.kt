@@ -2,10 +2,7 @@
 
 package us.tractat.kuilt.nearby
 
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 import kotlin.test.assertNotEquals
 
@@ -21,7 +18,7 @@ import kotlin.test.assertNotEquals
 class NearbyIdentityTest {
 
     @Test
-    fun independentLoomsMintDistinctSelfIds() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+    fun independentLoomsMintDistinctSelfIds() = nearbyTest {
         val loomA = NearbyLoom(FakeNearbyApi(FakeNearbyRadio()))
         val loomB = NearbyLoom(FakeNearbyApi(FakeNearbyRadio()))
 

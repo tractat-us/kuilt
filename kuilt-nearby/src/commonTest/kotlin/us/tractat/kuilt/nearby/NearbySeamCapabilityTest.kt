@@ -2,14 +2,8 @@
 
 package us.tractat.kuilt.nearby
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.TransportCapability
@@ -54,22 +48,10 @@ class NearbySeamCapabilityTest {
         )
     }
 
-    private fun TestScope.seamScope(): CoroutineScope =
-        CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-
     /** A bare, never-connected seam — enough to own the capability fold, which needs no peers. */
     private fun TestScope.newSeam(): Pair<FakeNearbyApi, NearbySeam> {
         val api = FakeNearbyApi(FakeNearbyRadio())
-        val seam = NearbySeam(
-            selfId = PeerId("self"),
-            endpointPeers = mutableMapOf(),
-            endpointPeersMutex = Mutex(),
-            registry = registryOver(PeerId("self"), emptyMap()),
-            api = api,
-            weavePeers = MutableStateFlow(emptySet()),
-            scope = seamScope(),
-            msgIdCounter = MsgIdCounter(),
-        )
+        val seam = NearbySeam(selfId = PeerId("self"), api = api, scope = seamScope())
         testScheduler.runCurrent() // let the UNDISPATCHED radio collector subscribe
         return api to seam
     }
@@ -109,7 +91,7 @@ class NearbySeamCapabilityTest {
      * would notice.
      */
     @Test
-    fun theInterfaceDefaultReportsNoObservation() = runTest(StandardTestDispatcher()) {
+    fun theInterfaceDefaultReportsNoObservation() = nearbyTest {
         val inheriting = object : NearbyApi {
             override fun availability() = FabricAvailability.Available
             override suspend fun startAdvertising(displayName: String, serviceId: String) {}
@@ -126,16 +108,7 @@ class NearbySeamCapabilityTest {
             override val payloadReceived = emptyFlow<PayloadReceived>()
             override val endpointDisconnected = emptyFlow<EndpointDisconnected>()
         }
-        val seam = NearbySeam(
-            selfId = PeerId("self"),
-            endpointPeers = mutableMapOf(),
-            endpointPeersMutex = Mutex(),
-            registry = registryOver(PeerId("self"), emptyMap()),
-            api = inheriting,
-            weavePeers = MutableStateFlow(emptySet()),
-            scope = seamScope(),
-            msgIdCounter = MsgIdCounter(),
-        )
+        val seam = NearbySeam(selfId = PeerId("self"), api = inheriting, scope = seamScope())
         testScheduler.runCurrent()
         assertAll(
             { assertEquals(null, inheriting.radioState.value, "the inherited default must observe nothing") },
@@ -157,7 +130,7 @@ class NearbySeamCapabilityTest {
      * branch would await a verdict that never arrives.
      */
     @Test
-    fun anUnreportedRadioStateYieldsBaseRolesWithUnknownAvailability() = runTest(StandardTestDispatcher()) {
+    fun anUnreportedRadioStateYieldsBaseRolesWithUnknownAvailability() = nearbyTest {
         val (_, seam) = newSeam()
         val cap = seam.capability.value
         assertAll(
@@ -179,7 +152,7 @@ class NearbySeamCapabilityTest {
      * at the `Unknown` floor and fail on the very first assertion.
      */
     @Test
-    fun capabilityTracksRadioStateDrivenAfterConstruction() = runTest(StandardTestDispatcher()) {
+    fun capabilityTracksRadioStateDrivenAfterConstruction() = nearbyTest {
         val (api, seam) = newSeam()
 
         api.emitRadioState(BOTH_RADIOS_ON)
@@ -217,7 +190,7 @@ class NearbySeamCapabilityTest {
      * all-or-nothing boolean, which the two-radio test above cannot distinguish.
      */
     @Test
-    fun oneRadioOnKeepsTheFabricAvailableWithOnlyThatMediumRole() = runTest(StandardTestDispatcher()) {
+    fun oneRadioOnKeepsTheFabricAvailableWithOnlyThatMediumRole() = nearbyTest {
         val (api, seam) = newSeam()
 
         api.emitRadioState(NearbyRadioState(bluetooth = NearbyRadioStatus.On, wifi = NearbyRadioStatus.Off))
@@ -255,7 +228,7 @@ class NearbySeamCapabilityTest {
      * in the direction it is easiest to get backwards.
      */
     @Test
-    fun anUnreadableRadioReturnsTheSeamToUnknownRatherThanUnavailable() = runTest(StandardTestDispatcher()) {
+    fun anUnreadableRadioReturnsTheSeamToUnknownRatherThanUnavailable() = nearbyTest {
         val (api, seam) = newSeam()
 
         api.emitRadioState(BOTH_RADIOS_ON)
@@ -282,7 +255,7 @@ class NearbySeamCapabilityTest {
      * standing.
      */
     @Test
-    fun losingTheObserverReturnsTheSeamToTheUnobservedFloor() = runTest(StandardTestDispatcher()) {
+    fun losingTheObserverReturnsTheSeamToTheUnobservedFloor() = nearbyTest {
         val (api, seam) = newSeam()
 
         api.emitRadioState(BOTH_RADIOS_ON)

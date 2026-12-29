@@ -11,9 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Test
@@ -166,14 +164,9 @@ class GmsNearbyApiScopeTest {
         }
         val seam = NearbySeam(
             selfId = PeerId("self"),
-            endpointPeers = mutableMapOf(),
-            endpointPeersMutex = Mutex(),
-            registry = registryOver(PeerId("self"), emptyMap()),
             api = seamApi,
-            weavePeers = MutableStateFlow(emptySet()),
             // Safe (#4423): built from backgroundScope, so it keeps the TestScope's handler and a throw fails this test.
             scope = CoroutineScope(backgroundScope.coroutineContext + Job()),
-            msgIdCounter = MsgIdCounter(),
         )
         try {
             assertAll(

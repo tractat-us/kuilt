@@ -72,7 +72,7 @@ public interface NearbyApi {
 
     /**
      * Accept an incoming connection from [endpointId].
-     * Called after an [EndpointEvent.ConnectionInitiated] event is received.
+     * Called after a [ConnectionInitiated] event is received.
      */
     public suspend fun acceptConnection(endpointId: String)
 
@@ -103,7 +103,12 @@ public interface NearbyApi {
      */
     public val connectionResult: Flow<ConnectionResult>
 
-    /** Emits when a bytes payload is received from an endpoint. */
+    /**
+     * Emits when a bytes payload is received from an endpoint, in the order in which they came.
+     *
+     * **It must not leave one out.** The far end does not send it again, and nobody would notice. If it has to, let the flow fail: every
+     * session that reads it then ends, and says why. The same goes for [endpointDisconnected].
+     */
     public val payloadReceived: Flow<PayloadReceived>
 
     /** Emits when an endpoint disconnects. */
