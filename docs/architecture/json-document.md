@@ -220,6 +220,8 @@ CBOR bytes, with device names of 36 characters and values of 8. Today's document
 
 **What is never freed:** one number for each device that ever wrote, about 39 bytes each with these names. A key that one device wrote and removed 300 times leaves 61 bytes, and
 a whole document that it removed leaves no more. Today the history of one value grows with the square of its writers (#4106).
+So an app that takes a new id at each start pays for that id once: with ids of 71 bytes, one title written once a start took 7.5 kB after 100 starts and 30 kB after 400, where today's
+document takes 405 kB and 6.1 MB. With one id for all starts it stays below 100 bytes.
 
 **What a `set` or a remove costs** is the names of what it replaces, and not their content. They pack well if few people wrote them. A `set` over an object of 1,000 fields took 41 bytes where one person had written them,
 426 where two had in turn, and 1,203 where fifty had. In the old `JsonCrdt` it did not depend on that at all, as it named nothing, and lost data for it.
