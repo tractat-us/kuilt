@@ -33,7 +33,7 @@ smaller nonce does.
 | **B** | links die | holds | holds, and `SameChoice` too | 13,195,916 |
 | **B** | an end may also start again, get a new seam, or forget the other | holds | holds | 21,666,790 |
 | **B** | the same with three redials | holds | holds | 26,351,714 |
-| **B** | the same with two faults and one redial | holds | holds | @WIDE@ |
+| **B** | the same with two faults and one redial | holds | holds | 152,769,422 |
 
 `expected.txt` has every row, and `expected-long.txt` the last two. Random runs with five links, four faults and three redials looked at more than
 100 million states each and found nothing either.
