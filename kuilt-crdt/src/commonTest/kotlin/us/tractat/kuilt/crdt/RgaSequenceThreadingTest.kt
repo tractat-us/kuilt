@@ -305,7 +305,7 @@ class RgaSequenceThreadingTest {
         val merged = warm.piece(peerState)
 
         val stable = VersionVector.of(mapOf(a to y.id.seq))
-        val (compacted, compactOp) = requireNotNull(warm.compact(stable, stable, stable))
+        val (compacted, compactOp) = requireNotNull(warm.compact(stable))
         val remotelyCompacted = warm.apply(compactOp)
         val (floored, _) = requireNotNull(warm.dropWindow(a, setOf(x.id)))
         val decoded = Rga.fromOps(warm.ops, warm.lamport, warm.compactedBelow)

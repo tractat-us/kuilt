@@ -521,7 +521,7 @@ public final class us/tractat/kuilt/crdt/Fugue : us/tractat/kuilt/crdt/OpLogCrdt
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
 	public synthetic fun classify (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/LogOp;
 	public fun classify (Lus/tractat/kuilt/crdt/FugueOp;)Lus/tractat/kuilt/crdt/LogOp;
-	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
+	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
 	public synthetic fun dotOf (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Dot;
 	public fun dotOf (Lus/tractat/kuilt/crdt/FugueId;)Lus/tractat/kuilt/crdt/Dot;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1581,7 +1581,7 @@ public final class us/tractat/kuilt/crdt/Rga : us/tractat/kuilt/crdt/OpLogCrdt, 
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
 	public synthetic fun classify (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/LogOp;
 	public fun classify (Lus/tractat/kuilt/crdt/RgaOp;)Lus/tractat/kuilt/crdt/LogOp;
-	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
+	public final fun compact (Lus/tractat/kuilt/crdt/VersionVector;)Lkotlin/Pair;
 	public synthetic fun dotOf (Ljava/lang/Object;)Lus/tractat/kuilt/crdt/Dot;
 	public fun dotOf (Lus/tractat/kuilt/crdt/RgaId;)Lus/tractat/kuilt/crdt/Dot;
 	public final fun dropAllOwn-81S8jZI (Ljava/lang/String;)Lkotlin/Pair;

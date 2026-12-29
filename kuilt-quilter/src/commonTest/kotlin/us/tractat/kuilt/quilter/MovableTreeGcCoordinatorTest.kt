@@ -10,8 +10,11 @@
 package us.tractat.kuilt.quilter
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.crdt.MovableTree
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
@@ -37,6 +40,23 @@ class MovableTreeGcCoordinatorTest {
     private val bob = ReplicaId("bob")
 
     private fun vv(vararg pairs: Pair<ReplicaId, Long>): VersionVector = VersionVector.of(mapOf(*pairs))
+
+    /**
+     * Each of [size] moves is held by each of [size] later ones, and those go one at a time: `h` goes from below all of
+     * `b` to a chain of its own, `b` goes below that, and all go back to the root.
+     */
+    private fun slowToCleanUp(by: ReplicaId, size: Int): MovableTree<String> {
+        var tree = MovableTree.empty<String>()
+        fun add(parent: String, value: String): String = tree.addNode(by, parent = parent, value = value).also { tree = it.tree }.nodeId
+        fun move(node: String, to: String) { tree = tree.move(by, node = node, newParent = to).first }
+        val b = mutableListOf<String>()
+        repeat(size) { b += add(b.lastOrNull() ?: MovableTree.ROOT_ID, "b") }
+        val h = List(size) { add(b.last(), "h") }
+        h.forEachIndexed { n, node -> move(node, if (n == 0) MovableTree.ROOT_ID else h[n - 1]) }
+        b.forEach { move(it, h.last()) }
+        (h + b).forEach { move(it, MovableTree.ROOT_ID) }
+        return tree
+    }
 
     // ── guard conditions ──────────────────────────────────────────────────────
 
@@ -184,6 +204,37 @@ class MovableTreeGcCoordinatorTest {
 
         testScheduler.advanceUntilIdle()
         assertTrue(sink.patches.isNotEmpty(), "state-change trigger must fire GC on newly superseded op")
+    }
+
+    /** A long log takes more than one pass. The other coroutines must not stand still for all of them. */
+    @Test
+    fun aLongCleanUpLetsOthersRunBetweenItsPassesAndHeedsWhatTheySay() = runTest {
+        val tree = slowToCleanUp(alice, size = 200)
+        val all = vv(alice to tree.causalDots().size.toLong())
+        val sink = TreePatchSink(tree)
+        val cut = MutableStateFlow(CutFrontier(stableCut = all, frontierMax = all))
+        val turns = mutableListOf<Int>()
+        var turn = 0
+        backgroundScope.launch {
+            repeat(100) {
+                // Bob tells of a move that is not here yet. From then on nothing may go.
+                if (sink.patches.size == 2) cut.value = CutFrontier(stableCut = all, frontierMax = all.ceilWith(vv(bob to 1L)))
+                turn++
+                yield()
+            }
+        }
+        val delivered = MutableStateFlow(all)
+
+        MovableTreeGcCoordinator(sink.stateFlow, cut, delivered, { turns += turn; sink.apply(it) }, backgroundScope)
+        runCurrent()
+        val whileWaiting = sink.patches.size
+        delivered.value = all.ceilWith(vv(bob to 1L))
+        cut.value = cut.value.copy(stableCut = all.ceilWith(vv(bob to 1L)))
+        runCurrent()
+
+        assertEquals(2, whileWaiting, "passes until Bob spoke")
+        assertTrue(sink.patches.size > 2, "rig: something was left to do")
+        assertEquals(turns.distinct(), turns, "each pass came after another turn of the others")
     }
 
     @Test

@@ -38,8 +38,8 @@ import kotlinx.serialization.Transient
  *
  * ## Move-log GC
  *
- * Move-log GC is performed by [compact], which removes causally-stable ops whose
- * effect has been superseded by a later stable op on the same node. Causal
+ * Move-log GC is performed by [compact], which removes causally-stable ops that
+ * the tree no longer needs. Causal
  * stability is determined by the `Quilter` replicator, which gossips delivered
  * version vectors and exposes them to `MovableTreeGcCoordinator`. [causalDots]
  * exposes each op's `(replica, seq)` dot so the `Quilter` can compute the
@@ -256,52 +256,54 @@ public class MovableTree<V> private constructor(
     }
 
     /**
-     * Garbage-collect causally-stable ops whose effect has been superseded.
+     * Drops the moves that the tree no longer needs, and says which, for the peers to drop too.
      *
-     * A [MoveOp] is eligible for GC when ALL hold:
-     * 1. **Causally stable** — `op.seq ≤ stableCut[op.replica]`: every live peer delivered it.
-     * 2. **Superseded** — a later causally-stable op exists on the same node whose effect is what
-     *    the replay actually keeps; this op is not the winning placement for its node.
-     * 3. **Not a creation op that is still referenced** — creation ops (`value != null`) that
-     *    any live op still references as `node` or `newParent` must be retained.
-     * 4. **Frontier-complete** — `delivered.dominates(frontierMax)`: self has delivered every
-     *    op known to exist (guards against a concurrent move that would make an op non-superseded).
+     * **It works on the settled front of the log,** which is everything up to the first op that is not
+     * causally stable: one that some peer has not delivered yet ([stableCut]). So a clean-up waits for
+     * the oldest op that is not stable. A peer that is here but slow holds up all that sorts after what
+     * it lacks. One that has left holds up nothing.
      *
-     * An eligible op is kept while another op depends on it. A superseded move still decides which
-     * later moves would have made a cycle, so dropping it could make a skipped move take effect, or
-     * the other way round, and move a node that nobody moved. Such an op goes once the move that
-     * depends on it is superseded too.
+     * **It moves no node.** A move that a later one has replaced can still decide which other moves would
+     * have made a cycle. It stays as long as one depends on it. The op that made a node always stays, and
+     * so does the last op of the front, so that nobody loses the highest timestamp ([move]).
      *
-     * The latest stable op always stays, so that [move] knows how late the next one has to be.
+     * **Peers may clean up at the same time,** each at its own cut, and in any order. What one drops, every
+     * peer with a longer front drops as well ([MoveLogCleanUp]).
      *
-     * Returns the compacted tree and a [MoveTreeCompact] to broadcast to peers, or `null` if
-     * no op can go. Every node of the compacted tree has the parent that it had before.
+     * **This replica must have all that the peers have told of:** `delivered.dominates([frontierMax])`.
+     * Otherwise nothing goes. An op that it lacks could belong into the front, and its own log cannot
+     * show that.
+     *
+     * **After a member has left,** nothing waits for it. Nor does a member wait for one that only others
+     * see. A move from there that arrives late can end somewhere else than it would have without the
+     * clean-up. It ends at the same place for everybody, and no node is lost.
+     *
+     * **In a room where not everybody is linked to everybody that is always so,** as in a star or a partial mesh. The
+     * [stableCut] of a member leaves out those that it has no link to. There, only a member that is linked to all others
+     * should clean up: in a star, the hub (#4871).
+     *
+     * A front that takes long is done in part, and a further call goes on from there.
      *
      * @param stableCut `S` — elementwise min over live peers' delivered VVs.
-     * @param frontierMax `F` — elementwise max of live and retained-evicted peer frontiers.
+     * @param frontierMax `F` — elementwise max over live peers' delivered VVs: what they have told of.
      * @param delivered this replica's own contiguous delivered VV.
+     * @return the compacted tree and what was dropped, or `null` if nothing can go. Every node of the
+     *   compacted tree has the parent that it had before.
      */
     public fun compact(
         stableCut: VersionVector,
         frontierMax: VersionVector,
         delivered: VersionVector,
     ): Pair<MovableTree<V>, MoveTreeCompact>? {
-        if (!delivered.dominates(frontierMax)) return null // condition 4 — frontier-complete
+        if (!delivered.dominates(frontierMax)) return null
 
-        val effective = opsTakingEffect(log)
-        val winningOps = effective.associateBy { it.node } // the last one for each node
-        val referencedNodes = referencedNodeIds()
-        // The latest one stays, also if it was skipped: the next op has to come after it (move), on every peer.
-        val latestStable = log.lastOrNull { op -> stableCut.contains(op.dot) }
-        val superseded = log.filter { op -> op !== latestStable && isDroppable(op, stableCut, winningOps, referencedNodes) }
-        val droppedDots = withoutChangingEffect(superseded.map { it.dot }, effective)
+        val front = log.takeWhile { op -> stableCut.contains(op.dot) }
+        val droppedDots = MoveLogCleanUp(front).run(maxSteps = CLEAN_UP_STEPS) - setOfNotNull(front.lastOrNull()?.dot)
         if (droppedDots.isEmpty()) return null
 
         val newLog = log.filter { op -> op.dot !in droppedDots }
-        val newCompacted = compactedDots + droppedDots
-        val compactOp = MoveTreeCompact(droppedDots)
-        // The winning op of each node remains and still takes effect, so the parent map is unchanged.
-        return MovableTree(newLog, seqByReplica, newCompacted, effectiveParents) to compactOp
+        // The last move of each node stays and still takes effect, so the parent map is unchanged.
+        return MovableTree(newLog, seqByReplica, compactedDots + droppedDots, effectiveParents) to MoveTreeCompact(droppedDots)
     }
 
     /**
@@ -405,72 +407,6 @@ public class MovableTree<V> private constructor(
         return if (newLog.size < log.size) newLog.size else log.size
     }
 
-    /** The ops of [ops] that the replay applies, in order: all but those that would make a cycle. */
-    private fun opsTakingEffect(ops: List<MoveOp<V>>): List<MoveOp<V>> {
-        val parents = mutableMapOf<String, String>()
-        return ops.filter { op ->
-            val applies = op.node != ROOT_ID && !wouldCycle(op.node, op.newParent, parents)
-            if (applies) parents[op.node] = op.newParent
-            applies
-        }
-    }
-
-    /**
-     * Those of [candidates] that can go, on top of [dropped], while every op that stays does what it
-     * did before: takes effect if it is in [effective], and is skipped if it is not.
-     *
-     * Nearly always that is all of them, at the cost of one replay. Otherwise it halves the list to
-     * find the ones that must stay.
-     */
-    private fun withoutChangingEffect(
-        candidates: List<Dot>,
-        effective: List<MoveOp<V>>,
-        dropped: Set<Dot> = emptySet(),
-    ): Set<Dot> {
-        if (candidates.isEmpty()) return dropped
-        val all = dropped + candidates
-        if (opsTakingEffect(log.filter { it.dot !in all }) == effective.filter { it.dot !in all }) return all
-        if (candidates.size == 1) return dropped
-        val half = candidates.size / 2
-        val older = withoutChangingEffect(candidates.take(half), effective, dropped)
-        return withoutChangingEffect(candidates.drop(half), effective, older)
-    }
-
-    /**
-     * The set of all node ids referenced by any op in the log — either as the moved node
-     * or as the target parent. Used to protect creation ops from being GC'd while any
-     * live op still references the node.
-     */
-    private fun referencedNodeIds(): Set<String> =
-        log.flatMapTo(mutableSetOf()) { op -> listOf(op.node, op.newParent) }
-
-    /**
-     * True if [op] is eligible for GC under the compaction safety conditions.
-     *
-     * Four conditions must ALL hold:
-     * 1. **Causally stable** — `op.seq ≤ stableCut[op.replica]`.
-     * 2. **Superseded** — a later op is the winning placement for this node.
-     * 3. **Not a creation op still referenced** — creation ops (`value != null`) whose node
-     *    is still referenced by any live op must be retained.
-     * 4. **Winner also causally stable** — the winning op that supersedes this one must itself
-     *    be causally stable. Without this gate, a slow peer could receive a [MoveTreeCompact]
-     *    while the winner is still unknown to it, apply it, and regress to a phantom parent
-     *    (transient divergence until the winner arrives). The winner must be universally
-     *    delivered before any op it supersedes can be dropped.
-     */
-    private fun isDroppable(
-        op: MoveOp<V>,
-        stableCut: VersionVector,
-        winningOps: Map<String, MoveOp<V>>,
-        referencedNodes: Set<String>,
-    ): Boolean {
-        if (!stableCut.contains(op.dot)) return false // (1) not causally stable
-        if (op.value != null && op.node in referencedNodes) return false // (3) creation op still referenced
-        val winner = winningOps[op.node] ?: return false
-        if (winner.dot == op.dot) return false // (2) this IS the winning op — not superseded
-        return stableCut.contains(winner.dot) // (4) winner must also be causally stable
-    }
-
     // ── Test accessors ────────────────────────────────────────────────────────
 
     /**
@@ -489,6 +425,12 @@ public class MovableTree<V> private constructor(
     public companion object {
         /** The reserved id of the tree's root node. The root has no parent. */
         public const val ROOT_ID: String = "__root__"
+
+        /**
+         * How much of the front one [compact] looks at. That takes some tens of milliseconds on a JVM for a plain log, and up
+         * to half a second for a long one that is built to be slow (#4872).
+         */
+        internal const val CLEAN_UP_STEPS: Long = 20_000_000
 
         /** The time of the first op of a tree, unless the app gives a later one. */
         private const val FIRST_TS: Long = 1L

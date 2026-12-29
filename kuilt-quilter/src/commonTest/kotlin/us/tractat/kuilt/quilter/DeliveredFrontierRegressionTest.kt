@@ -29,7 +29,7 @@ class DeliveredFrontierRegressionTest {
         // tombstone the MIDDLE dot (a,2); x and z were inserted after HEAD, so y has no successor
         val (r4, _) = r3.removeAt(r3.sequence.indexOf(opY.id))!!
         val full = VersionVector.of(mapOf(a to 3L))
-        val (r5, _) = r4.compact(stableCut = full, frontierMax = full, delivered = full)!!
+        val (r5, _) = r4.compact(full)!!
 
         // No regression — the Compact re-emits (a,2), keeping the prefix gap-free.
         assertEquals(
