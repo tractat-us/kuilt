@@ -44,7 +44,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class QuilterResendSnapshotTest {
 
-    private val msgSer = QuiltMessage.serializer(GSet.serializer(String.serializer()))
+    private val msgSer = QuiltCodec(GSet.serializer(String.serializer()))
     private val self = PeerId("self")
     private val selfReplica = ReplicaId(self.value)
     private val peer = PeerId("peer-1")
@@ -57,14 +57,14 @@ class QuilterResendSnapshotTest {
         expectVirtualTime = true,
     )
 
-    private fun decoded(bytes: ByteArray): QuiltMessage<GSet<String>> = Cbor.decodeFromByteArray(msgSer, bytes)
+    private fun decoded(bytes: ByteArray): QuiltMessage = msgSer.decode(bytes)
 
-    private fun isWholeState(bytes: ByteArray): Boolean = decoded(bytes) is QuiltMessage.FullState
+    private fun isWholeState(bytes: ByteArray): Boolean = decoded(bytes).carriesWholeState()
 
     private fun resend(from: Long, to: Long): ByteArray =
-        Cbor.encodeToByteArray(msgSer, QuiltMessage.Resend(ReplicaId(peer.value), selfReplica, fromSeq = from, toSeq = to))
+        msgSer.encode(QuiltMessage.Resend(ReplicaId(peer.value), selfReplica, fromSeq = from, toSeq = to))
 
-    private fun wholeStates(seam: FakeSeam): List<QuiltMessage.FullState<GSet<String>>> =
+    private fun wholeStates(seam: FakeSeam): List<QuiltMessage.FullState> =
         seam.directed.filter { it.first == peer }.mapNotNull { decoded(it.second) as? QuiltMessage.FullState }
 
     private fun deltaSeqs(seam: FakeSeam): List<Long> =
@@ -78,7 +78,7 @@ class QuilterResendSnapshotTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = initial,
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = config,
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -117,7 +117,7 @@ class QuilterResendSnapshotTest {
                 { assertEquals((1L..WRITES).toSet(), buffered, "rig: every delta asked for is still buffered") },
                 { assertEquals((1L..WRITES).toList(), firstSends, "rig: each write was broadcast once") },
                 { assertEquals(1, answers.size, "one whole state answers the Resend") },
-                { assertEquals(quilter.state.value, answers.firstOrNull()?.state, "it is the current state") },
+                { assertEquals(quilter.state.value, msgSer.stateIn(answers.firstOrNull()), "it is the current state") },
                 { assertEquals(WRITES.toLong(), answers.firstOrNull()?.upThrough, "it covers the whole backlog") },
                 { assertEquals(firstSends, deltaSeqs(seam), "no delta is replayed beside it") },
             )
@@ -183,9 +183,7 @@ class QuilterResendSnapshotTest {
             write(quilter, WRITES)
             val buffered = quilter.pendingDeltasForTest
             val rangeBytes = buffered.values.sumOf { it.encodedBytes }
-            val stateBytes = Cbor.encodeToByteArray(
-                msgSer,
-                QuiltMessage.FullState(selfReplica, quilter.state.value, upThrough = WRITES.toLong()),
+            val stateBytes = msgSer.encode(msgSer.fullState(selfReplica, quilter.state.value, upThrough = WRITES.toLong()),
             ).size
             val sendsBefore = deltaSeqs(fake).size
 
@@ -201,6 +199,38 @@ class QuilterResendSnapshotTest {
         }
 
     /** The link holds the first answer. Every Resend after it asks for a state already on its way. */
+    /** A replay goes to the whole room, so small Resends must not buy many of them, whoever sends them and however it cuts the range (#4572). */
+    @Test
+    fun `a delta is replayed once in a while however often it is asked for`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
+            val quilter = quilterOn(seam)
+            testScheduler.runCurrent()
+            write(quilter, 50)
+            suspend fun replays(during: suspend () -> Unit): Map<Long, Int> {
+                val before = seam.broadcasts.size
+                during()
+                return seam.broadcasts.drop(before).mapNotNull { (decoded(it) as? QuiltMessage.Delta)?.seq }.groupingBy { it }.eachCount()
+            }
+            suspend fun asks(deltasOnly: Boolean) = repeat(100) { again ->
+                val from = 1L + again % 10
+                seam.deliver(peer, msgSer.encode(QuiltMessage.Resend(ReplicaId(peer.value), selfReplica, from, 50L, deltasOnly = deltasOnly)))
+                testScheduler.runCurrent()
+            }
+
+            val atOnce = replays { asks(deltasOnly = true) }
+            testScheduler.advanceTimeBy(REPLAY_PAUSE.inWholeMilliseconds)
+            val later = replays { asks(deltasOnly = true) }
+            testScheduler.advanceTimeBy(REPLAY_PAUSE.inWholeMilliseconds)
+            val plain = replays { repeat(100) { ask(seam, 1L + it % 3, 3) } }
+
+            assertAll(
+                { assertEquals((1L..50L).associateWith { 1 }, atOnce, "each once") },
+                { assertEquals((1L..50L).associateWith { 1 }, later, "and once more after a pause, since a replay can be lost") },
+                { assertEquals((1L..3L).associateWith { 1 }, plain, "the same for a Resend that a whole state could answer") },
+            )
+        }
+
     @Test
     fun `repeated Resends hold one whole state in flight and one owed`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -323,8 +353,8 @@ class QuilterResendSnapshotTest {
     private class Replicas(
         val a: Quilter<GSet<String>>,
         val b: Quilter<GSet<String>>,
-        val toA: List<QuiltMessage<GSet<String>>>,
-        val toB: List<QuiltMessage<GSet<String>>>,
+        val toA: List<QuiltMessage>,
+        val toB: List<QuiltMessage>,
         val statesBefore: Int,
         val bufferedAtGap: Set<Long>,
     )
@@ -332,8 +362,8 @@ class QuilterResendSnapshotTest {
     /** A and B in contact; [lost] writes of A's never reach B, then one more does, and all settles. */
     private suspend fun TestScope.pairWithLostWrites(lost: Int, initial: GSet<String> = GSet.of("x")): Replicas {
         val loom = InMemoryLoom()
-        val toA = mutableListOf<QuiltMessage<GSet<String>>>()
-        val toB = mutableListOf<QuiltMessage<GSet<String>>>()
+        val toA = mutableListOf<QuiltMessage>()
+        val toB = mutableListOf<QuiltMessage>()
         val seamA = LossySeam(loom.host(Pattern("resend-snapshot"))) { toB += decoded(it) }
         val seamB = LossySeam(loom.join(InMemoryTag("b"))) { toA += decoded(it) }
         val a = quilterOn(seamA, initial)
@@ -407,13 +437,13 @@ private class HeldWholeStates(
     }
 }
 
-/** Cbor, counting the whole states it encodes, whether to send, to weigh, or to hash. */
+/** Cbor, counting the whole states it encodes, whether to send, to weigh, or to hash. A delta here holds one element. */
 private class WholeStateCounter(private val delegate: BinaryFormat = Cbor) : BinaryFormat by delegate {
     var wholeStates = 0
         private set
 
     override fun <T> encodeToByteArray(serializer: SerializationStrategy<T>, value: T): ByteArray {
-        if (value is QuiltMessage.FullState<*>) wholeStates++
+        if (value is GSet<*> && value.elements.size > 1) wholeStates++
         return delegate.encodeToByteArray(serializer, value)
     }
 }

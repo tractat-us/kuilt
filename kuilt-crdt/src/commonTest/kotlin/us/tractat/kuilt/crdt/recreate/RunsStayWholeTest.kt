@@ -5,25 +5,26 @@ import us.tractat.kuilt.crdt.ReplicaId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** [RunsStayWhole] for the list of the prototype and for [Fugue], which make the same promise in different ways. */
+/** [RunsStayWhole] for the list in a document and for [Fugue], which make the same promise in different ways. */
 class RunsStayWholeTest {
     @Test
-    fun runsInADocumentStayWholeWhenAllHaveSeenTheSame() = check(ProposedList, together = true)
+    fun runsInADocumentStayWholeWhenAllHaveSeenTheSame() = check(StoredList, together = true)
 
     @Test
-    fun runsInADocumentStayWholeWhenEachHasSeenAnotherPart() = check(ProposedList, together = false)
+    fun runsInADocumentStayWholeWhenEachHasSeenAnotherPart() = check(StoredList, together = false)
 
     @Test
-    fun runsInADocumentStayWholeWhenSomeChangesAreMissing() = check(ProposedListWithGaps, together = false)
+    fun runsInADocumentStayWholeWhenSomeChangesAreMissing() = check(StoredListWithGaps, together = false)
 
     @Test
     fun runsInAFugueStayWhole() = listOf(true, false).forEach { check(FugueList, it) }
+}
 
-    private fun <L> check(type: ListUnderTest<L>, together: Boolean) {
-        for (typing in Typing.entries) {
-            val found = RunsStayWhole(type, together).play(typing, 1..500)
-            assertEquals(Mixed(runs = 1500, withAnotherRun = 0, withAnotherElement = 0, first = null), found, "$typing")
-        }
+/** On Kotlin/Native a document takes too long for more. The JVM has more seeds in `RecreatedKeyDeepSearchTest`. */
+internal fun <L> check(type: ListUnderTest<L>, together: Boolean, seeds: IntRange = 1..150) {
+    for (typing in Typing.entries) {
+        val found = RunsStayWhole(type, together).play(typing, seeds)
+        assertEquals(Mixed(runs = 3 * seeds.count(), withAnotherRun = 0, withAnotherElement = 0, first = null), found, "$typing")
     }
 }
 

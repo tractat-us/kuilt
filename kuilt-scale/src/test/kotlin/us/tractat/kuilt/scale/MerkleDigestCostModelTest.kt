@@ -54,11 +54,11 @@ import kotlin.time.Instant
  * (`Rga`/`Fugue` are gated on #1978's canonical `Compact.positions`).
  *
  * **What is measured, not modelled.** Every byte count below comes out of the real codec:
- * [Quilter] frames its wire messages as `Cbor.encodeToByteArray(QuiltMessage.serializer(v), …)`,
- * and so does this suite. Part (B) closes the loop on a real [MeteredSeam], checking what the wire
+ * [Quilter] writes a state as a byte string in a `QuiltMessage`, and [StateFrames] does the same
+ * for this suite. Part (B) closes the loop on a real [MeteredSeam], checking what the wire
  * actually carries against what the codec says the frame costs.
  *
- * **Superseded in part.** `QuiltMessage.RootDigest` shipped in #1955, so the converged-round cost
+ * **Superseded in part.** The root digest shipped in #1955, so the converged-round cost
  * is no longer modelled at all: [quiescentRoundBytes] prices the *shipped* frame, and part (B) —
  * [convergedRoundShipsADigestNotTheState] and [convergedRoundCostIsFlatInStateSize] — measures it
  * end to end on a [MeteredSeam]. Part (B) used to assert the opposite (an anti-entropy round *is*
@@ -142,9 +142,8 @@ class MerkleDigestCostModelTest {
     private val sizes = listOf(1, 10, 100, 1_000, 10_000, 100_000)
 
     private val replica = ReplicaId("replica-0")
-    private val gsetSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer()))
-    private val lwwSerializer =
-        QuiltMessage.serializer(LWWMap.serializer(String.serializer(), String.serializer()))
+    private val gsetFrames = StateFrames(GSet.serializer(String.serializer()))
+    private val lwwFrames = StateFrames(LWWMap.serializer(String.serializer(), String.serializer()))
 
     private fun gsetOf(size: Int): GSet<String> =
         GSet.of(*Array(size) { "element-with-a-realistic-id-$it" })
@@ -170,10 +169,10 @@ class MerkleDigestCostModelTest {
      * overhead.
      */
     private fun fullStateBytes(state: GSet<String>, sender: ReplicaId = replica): Int =
-        Cbor.encodeToByteArray(gsetSerializer, QuiltMessage.FullState(sender, state)).size
+        gsetFrames.fullState(sender, state).size
 
     private fun fullStateBytes(state: LWWMap<String, String>, sender: ReplicaId = replica): Int =
-        Cbor.encodeToByteArray(lwwSerializer, QuiltMessage.FullState(sender, state)).size
+        lwwFrames.fullState(sender, state).size
 
     // ---- A. the real cost of today's anti-entropy round ------------------------------------
 
@@ -337,7 +336,7 @@ class MerkleDigestCostModelTest {
         val perNodeRound = measured.toDouble() / (rounds * n)
         println("\n=== #1955 acceptance (B): converged anti-entropy round, GSet($stateSize), $n nodes ===")
         println("  bytes/node/round now       : ${"%.1f".format(perNodeRound)}")
-        println("  one RootDigest frame       : $digestFrame (encoded from the shipped class)")
+        println("  one digest frame           : $digestFrame (encoded from the shipped class)")
         println("  its matched Ack back       : ${matchedAckBytes(meshSender)}")
         println("  modelled matched round     : $matchedRound (digest out + ack back)")
         println("  full state would have been : $fullState")
@@ -434,34 +433,28 @@ class MerkleDigestCostModelTest {
      * digest with an `Ack`, and quoting this figure as the round is the mistake that made the
      * published cost ~2x optimistic.
      *
-     * Priced from the **shipped** `QuiltMessage.RootDigest`, not a probe. A probe of it drifted
-     * once already: it modelled `(sender, root)` while the shipped frame carries a third field,
-     * `upThrough` — the #1266 receive-cursor resync a matched round would otherwise skip — so every
-     * figure derived from it underpriced the real converged round. Encoding the shipped class makes
-     * that class of drift impossible, and it already pays the sealed-variant tag, so no
-     * [sealedTagOverhead] is added here.
+     * Priced from the **shipped** `QuiltMessage.VectorDigest`, not a probe. A probe of an earlier
+     * digest drifted once already: it modelled `(sender, root)` while the shipped frame carried a
+     * third field, so every figure derived from it underpriced the real converged round. Encoding the
+     * shipped class makes that class of drift impossible, and it already pays the sealed-variant tag,
+     * so no [sealedTagOverhead] is added here.
      *
-     * `upThrough` is the sender's own-delta high-water. Its floor is **`0`**, not `1`: `nextSeq`
-     * starts at `0` and pre-increments on the first `apply`, so a replica that has never applied a
-     * local mutation ships `upThrough = 0`. That distinction is not cosmetic — at `0` the recipient's
-     * `resyncReceiveCursor` returns before acking, so such a round has no reply at all. `1L` is
-     * priced here because it is the floor for a replica that has *written*, which is the production
-     * case and the one [meterConvergedRounds] reproduces; a busy replica's sequence number costs a
-     * few bytes more.
+     * The vector holds one component, the sender's own first write: the least a replica that has
+     * *written* sends. One that has written nothing sends none, and then the recipient's
+     * `resyncReceiveCursor` returns before acking, so such a round has no reply at all. Each further
+     * writer adds a component (#3622).
      */
-    private fun quiescentRoundBytes(sender: ReplicaId = replica): Int = bytesOf(
-        gsetSerializer,
-        QuiltMessage.RootDigest<GSet<String>>(sender = sender, root = REPRESENTATIVE_ROOT, upThrough = 1L),
-    )
+    private fun quiescentRoundBytes(sender: ReplicaId = replica): Int =
+        digestFrame(sender, REPRESENTATIVE_ROOT).size
 
     /**
-     * The `Ack` that comes **back** on a matched round. `onRootDigest`'s match branch calls
-     * `resyncReceiveCursor`, which acks the digest's `upThrough` unconditionally (idempotent at the
+     * The `Ack` that comes **back** on a matched round. The digest's match branch calls
+     * `resyncReceiveCursor`, which acks the sender's own component unconditionally (idempotent at the
      * sender, and it heals a previously-lost ack). `seq = 1L` mirrors [quiescentRoundBytes]'s
      * written-replica floor.
      */
     private fun matchedAckBytes(sender: ReplicaId = replica): Int =
-        bytesOf(gsetSerializer, QuiltMessage.Ack<GSet<String>>(acker = sender, sender = sender, seq = 1L))
+        frameOf(QuiltMessage.Ack(acker = sender, sender = sender, seq = 1L)).size
 
     /**
      * A whole converged round between two replicas that have each written at least once: the digest
@@ -493,7 +486,7 @@ class MerkleDigestCostModelTest {
      * the smallest existing variant so the probes above are priced as real `QuiltMessage` members.
      */
     private fun sealedTagOverhead(): Int {
-        val tagged = bytesOf(gsetSerializer, QuiltMessage.Ack(replica, replica, seq = 1L))
+        val tagged = frameOf(QuiltMessage.Ack(replica, replica, seq = 1L)).size
         val bare = bytesOf(BareAckProbe.serializer(), BareAckProbe(replica, replica, 1L))
         return tagged - bare
     }
@@ -511,14 +504,14 @@ class MerkleDigestCostModelTest {
 
         println("\n=== #1955 Phase 0 (C): measured digest-protocol frame sizes (Cbor) ===")
         println("  sealed-variant tag overhead        : ${sealedTagOverhead()} bytes")
-        println("  RootDigest out (shipped class)     : $quiescent bytes — constant in state size")
+        println("  digest out, one writer (shipped)   : $quiescent bytes — constant in state size")
         println("  Ack back on a match                : ${matchedAckBytes()} bytes")
         println("  whole matched round                : ${matchedRoundBytes()} bytes — also constant")
         shardVectors.forEach { (s, bytes) -> println("  shard vector, S=%4d               : %6d bytes".format(s, bytes)) }
 
         // The whole premise: a converged round costs the same whether the CRDT holds 1 entry
         // or 100k. If this frame ever grew with state size the optimization would be void.
-        assertTrue(quiescent < 64, "a converged round must be a small constant frame (was $quiescent bytes)")
+        assertTrue(quiescent < 96, "a converged round must be a small constant frame (was $quiescent bytes)")
     }
 
     // ---- D. the crossover, and the verdict -------------------------------------------------
@@ -554,7 +547,7 @@ class MerkleDigestCostModelTest {
                 "O(state) + the same ${matchedAckBytes()} b ack before #1955",
         )
         // The ack rides both rounds, so it cancels and #1955 pays off wherever the FullState frame
-        // outweighs the RootDigest frame. That is already true of a one-entry GSet, because the
+        // outweighs the digest frame. That is already true of a one-entry GSet, because the
         // state frame pays a constant envelope the per-entry slope ignores — so there is no
         // crossover inside the sweep at all, and the marginal figure is an upper bound on it.
         println(

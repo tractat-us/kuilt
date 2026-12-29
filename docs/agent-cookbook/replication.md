@@ -104,15 +104,24 @@ check(set.elements.isEmpty())
 check(set.piece(snapshot).elements.isEmpty())
 ```
 
-**Intent:** a shared **map** whose keys peers add and remove concurrently, each key holding a value that merges in its own right — a roster, a task board, a nested document.
+**Intent:** a shared **map** whose keys peers add and remove concurrently, each key holding a value that merges in its own right — a roster, a task board.
 **Primitive:** `ORMap` (`us.tractat.kuilt.crdt`).
 
 Same story one level up: `put`/`remove` return a `Patch` carrying one key, and a put's delta carries
 **only the value you passed** — the receiver re-does the merge against its own copy, so a nested
-`ORMap<K, ORSet<X>>` ships one element rather than the whole roster. The exception is an append log
+`ORMap<K, GSet<X>>` ships one element rather than the whole roster. The exception is an append log
 under one key: a put also carries that replica's own earlier writes to the key, so a key one replica
 grows alone costs O(n²) over n puts. Keep a log in its own `ORSet`, or `Rga` when order matters, and let the map
 hold what identifies it.
+
+A value has to be `Restartable`: `LWWRegister`, `LWWMap` or `GSet`. The compiler refuses a counter or an `ORSet`,
+because one that starts again after a `remove` can lose its new writes to an old copy that somebody writes back. Keep
+those outside the map, or under a key that is never used twice. It does accept `JsonNode`, which is not safe.
+
+A register or an `LWWMap` in there keeps its writes only if you use one `LWWTimestampSource` for the whole `ORMap`, call
+`advancePast` with each value you merge, and store a `next()` with the map to pass to `advancePast` after a restart. The
+restored map can't give it: a removed key took its timestamps along. What went with the key, members of a `GSet` or
+fields of an `LWWMap`, can come back when somebody writes to the old value at the same time.
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleORMap -->
 ```kotlin
@@ -258,7 +267,7 @@ internal fun sampleQuilterSetup() = runTest(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+        stateSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = cfg,
         // Under runTest, read the test's clock and a seeded random, never the real ones.
@@ -308,6 +317,16 @@ Use plain `mutate { … }` when the transform always writes.
 
 It promises the frame was **handed to the seam**, not delivered. A send that failed, or that was cancelled because the seam tore or someone else closed the replica, also counts as finished, and a seam's own close may still drop what it accepted.
 
+**Intent:** notice that somebody in the room runs a newer kuilt than this one can follow, and ask the user to update. You are about to put a version number of your own into the shared state.
+**Primitive:** `Quilter.peersAhead`, a `StateFlow` of those peers. Nothing of their newer states is applied, while local writes go on. It says nothing about your app's own values: a value that an older version of your app cannot read is dropped there with one warning in the log.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterPeersAhead -->
+```kotlin
+        tally.peersAhead.collect { ahead ->
+            if (ahead.isNotEmpty()) notices += "Update this app to see what ${ahead.size} player(s) add"
+        }
+```
+
 **Intent:** a type that wraps a `Quilter` and takes a clock of its own. You are about to build a default from `TimeSource.Monotonic`.
 **Primitive:** `MonotonicMillis.System`, the very object `Quilter`'s own defaults name. Default your parameter to it and pass it on; a copy reads the same time but is a different object, so a check that recognises the default clock by identity cannot see through your wrapper. Treat a `random` parameter the same way, defaulting it to `Random.Default`. Under a `TestDispatcher`, inject `MonotonicMillis { testScheduler.currentTime }` and a seeded `Random`: the defaults read real time and draw differently on every run, and `Quilter` throws at construction when it finds either, naming what to inject, whatever `QuilterConfig` says (`expectVirtualTime` and `strictTestGuard` govern only the separate dispatcher warning).
 
@@ -343,7 +362,7 @@ private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMil
     replica = ReplicaId(room.selfId.value),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
-    messageSerializer = QuiltMessage.serializer(GSet.serializer(String.serializer())),
+    stateSerializer = GSet.serializer(String.serializer()),
     scope = scope,
     config = quilterConfig,
     clock = clock,

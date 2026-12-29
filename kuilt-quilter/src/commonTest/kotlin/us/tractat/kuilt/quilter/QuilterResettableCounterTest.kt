@@ -45,7 +45,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 
-private val MSG_SER = QuiltMessage.serializer(ResettableCounter.serializer())
+private val MSG_SER = QuiltCodec(ResettableCounter.serializer())
 
 private val BASE_CONFIG = QuilterConfig(expectVirtualTime = true)
 
@@ -58,7 +58,7 @@ private fun replicatorFor(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,
     initial = ResettableCounter.ZERO,
-    messageSerializer = MSG_SER,
+    stateSerializer = MSG_SER.stateSerializer,
     scope = scope,
     config = config,
     random = random,
@@ -258,12 +258,12 @@ class QuilterResettableCounterTest {
         // The reset delta: a counter that has seen +5 from A, then reset (cleared store, kept context).
         val counterWith5 = ResettableCounter.ZERO.piece(ResettableCounter.ZERO.increment(repA.replica, 5L).delta)
         val resetDelta = counterWith5.reset().delta
-        val duplicateMsg = QuiltMessage.Delta(
+        val duplicateMsg = MSG_SER.delta(
             sender = repA.replica,
             seq = 2L,
             delta = resetDelta,
         )
-        seamA.broadcast(Cbor.encodeToByteArray(MSG_SER, duplicateMsg))
+        seamA.broadcast(MSG_SER.encode(duplicateMsg))
         testScheduler.advanceUntilIdle()
 
         // State must remain 0 — the duplicate reset is absorbed idempotently.

@@ -32,7 +32,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 
-private val MSG_SER = QuiltMessage.serializer(GCounter.serializer())
+private val MSG_SER = QuiltCodec(GCounter.serializer())
 
 class QuilterAntiEntropyReconcileTest {
 
@@ -64,7 +64,7 @@ class QuilterAntiEntropyReconcileTest {
             replica = ReplicaId(rawSeamA.selfId.value),
             seam = chaosA,
             initial = GCounter.ZERO,
-            messageSerializer = MSG_SER,
+            stateSerializer = MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             random = Random(42),
@@ -74,7 +74,7 @@ class QuilterAntiEntropyReconcileTest {
             replica = ReplicaId(seamB.selfId.value),
             seam = seamB,
             initial = GCounter.ZERO,
-            messageSerializer = MSG_SER,
+            stateSerializer = MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },

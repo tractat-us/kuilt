@@ -35,14 +35,14 @@ import kotlin.test.assertTrue
  */
 class QuilterCustomReplicaIdTest {
 
-    private val gcounterSer = QuiltMessage.serializer(GCounter.serializer())
+    private val gcounterSer = QuiltCodec(GCounter.serializer())
 
     private fun replicatorFor(seam: Seam, replica: ReplicaId, scope: kotlinx.coroutines.CoroutineScope) =
         Quilter(
             replica = replica,
             seam = seam,
             initial = GCounter.ZERO,
-            messageSerializer = gcounterSer,
+            stateSerializer = gcounterSer.stateSerializer,
             scope = scope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = virtualClock(scope),
@@ -106,22 +106,22 @@ class QuilterCustomReplicaIdTest {
 
         val repA = replicatorFor(seamA, ReplicaId("stable-user-a"), backgroundScope)
 
-        val received = mutableListOf<QuiltMessage<GCounter>>()
+        val received = mutableListOf<QuiltMessage>()
         seamB.incoming
-            .onEach { swatch -> received += swatch.decode(Cbor, gcounterSer) }
+            .onEach { swatch -> received += gcounterSer.decode(swatch) }
             .launchIn(backgroundScope)
         testScheduler.advanceUntilIdle()
         received.clear() // discard join-time first-contact FullState traffic
 
         // Ask A for a range it does not hold (nothing minted → 1..1 absent from
         // pendingDeltas) so it takes the FullState fallback path.
-        val resend = QuiltMessage.Resend<GCounter>(
+        val resend = QuiltMessage.Resend(
             requester = ReplicaId("stable-user-b"),
             sender = repA.replica,
             fromSeq = 1L,
             toSeq = 1L,
         )
-        seamB.sendTo(seamA.selfId, Cbor.encodeToByteArray(gcounterSer, resend))
+        seamB.sendTo(seamA.selfId, gcounterSer.encode(resend))
         testScheduler.advanceUntilIdle()
 
         assertTrue(

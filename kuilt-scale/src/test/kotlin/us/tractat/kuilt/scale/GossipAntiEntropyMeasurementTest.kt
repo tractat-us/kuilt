@@ -1,5 +1,4 @@
 @file:OptIn(
-    kotlinx.serialization.ExperimentalSerializationApi::class,
     kotlinx.coroutines.ExperimentalCoroutinesApi::class,
 )
 
@@ -9,10 +8,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.cbor.Cbor
-import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.GSet
-import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.gossip.RandomKRegular
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -38,8 +34,8 @@ import kotlin.time.Instant
  * **#663 — digest-gated reconcile: SHIPPED as #1955.** [Quilter]'s anti-entropy backstop used to
  * ship the **entire** CRDT state (`QuiltMessage.FullState`) to one random peer every round,
  * regardless of how little changed, and this suite is where that cost was quantified: bytes/round
- * scaled with *state* size, not *delta* size. The tick now ships a `QuiltMessage.RootDigest` — a
- * 64-bit hash of the state plus the sender's own-delta high-water — and the recipient asks for the
+ * scaled with *state* size, not *delta* size. The tick now ships a `QuiltMessage.VectorDigest` — a
+ * 64-bit hash of the state plus how much of each replica's writes the sender has — and the recipient asks for the
  * state only when the roots differ. [reconcileBytesPerRoundStayFlatAsStateGrows] measures what that
  * leaves — the same sweep over state size, now asserting the *inversion*: the frame the tick emits
  * does not track state size at all. It measures the **sender's half** only (see
@@ -58,9 +54,6 @@ import kotlin.time.Instant
  */
 class GossipAntiEntropyMeasurementTest {
 
-    /** The one node in [singleReconcilerMesh] that holds a replica; [buildInMemoryMesh] names it. */
-    private val originPeer = PeerId("peer-0")
-
     private val noHeartbeat = HeartbeatConfig(interval = 1.hours, timeout = 1.hours, reconnectWindow = 1.hours)
     private val antiEntropyInterval = 50.milliseconds
     private val quilterCfg = QuilterConfig(expectVirtualTime = true, antiEntropyInterval = antiEntropyInterval)
@@ -68,7 +61,7 @@ class GossipAntiEntropyMeasurementTest {
     /**
      * Builds N gossip nodes over a metered full mesh and gives **only node 0** a [Quilter]
      * (initialised to [initialState]). With a single replicator the only point-to-point
-     * traffic is that node's anti-entropy reconciles — one `QuiltMessage.RootDigest` to one
+     * traffic is that node's anti-entropy reconciles — one `QuiltMessage.VectorDigest` to one
      * random peer per round — so the metered seams isolate exactly the reconcile cost and
      * contact pattern.
      *
@@ -78,7 +71,7 @@ class GossipAntiEntropyMeasurementTest {
      *
      * That is exactly the quantity #663 was about (reconcile cost as a function of state size), and
      * it is what this suite asserts on. It is **not** the whole cost of a converged round: in
-     * production a matched peer acks the digest's `upThrough`, so a real round is digest-out *plus*
+     * production a matched peer acks the digest, so a real round is digest-out *plus*
      * ack-back, ~2x this figure. `MerkleDigestCostModelTest.convergedRoundShipsADigestNotTheState`
      * meters the whole round on a mesh whose nodes have all written; quote that one for a total.
      * Giving these peers replicas would answer the same question at more moving parts, so the
@@ -117,31 +110,8 @@ class GossipAntiEntropyMeasurementTest {
         )
         flush()
 
-        // Each peer states, once, that it is on a build that can read a digest (#2006). The origin
-        // now ships the whole state to any peer that has never sent it one — a peer that emits
-        // nothing at all is indistinguishable from a build predating #1955, which is exactly what
-        // that fallback is for. These peers hold no replica and so would never emit a digest on
-        // their own, and without this the sweep below would price the fallback rather than the
-        // digest it exists to price. The frame goes in through the origin's real decode/dispatch
-        // path, and lands before any meter opens.
-        (1 until n).forEach { i -> mesh.seams[i].sendTo(originPeer, capabilityProof(PeerId("peer-$i"))) }
-        flush()
         return mesh to origin
     }
-
-    /**
-     * A [QuiltMessage.RootDigest] as a current-build peer's own anti-entropy tick would emit.
-     *
-     * The root is a placeholder the origin's real root will not match, so the origin answers with a
-     * [QuiltMessage.FullStateRequest] — which it holds no grant for and drops. That is deliberate:
-     * the frame's only job here is to prove capability, and a mismatch keeps it from pulling state
-     * that would land in the setup phase for no reason.
-     */
-    private fun capabilityProof(peer: PeerId): ByteArray =
-        Cbor.encodeToByteArray(
-            QuiltMessage.serializer(GSet.serializer(String.serializer())),
-            QuiltMessage.RootDigest<GSet<String>>(sender = ReplicaId(peer.value), root = 0L, upThrough = 0L),
-        )
 
     private fun gsetOf(size: Int): GSet<String> {
         var acc = GSet.empty<String>()

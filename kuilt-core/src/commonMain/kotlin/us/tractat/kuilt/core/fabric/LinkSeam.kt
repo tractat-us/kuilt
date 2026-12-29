@@ -43,6 +43,7 @@ import us.tractat.kuilt.core.internal.MappedStateFlow
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * A byte-transparent 2-peer [Seam] over a [Connection] whose two identities are known.
@@ -55,9 +56,14 @@ import kotlin.time.Duration
  * [CloseReason.RemoteRequested]; an `incoming` that throws (a stream cut mid-frame, an oversize
  * length prefix) tears it with [CloseReason.Error] carrying that exception, so a consumer can tell
  * the two apart. Either way [conn] is closed at once, without flushing frames still queued for the
- * writer: the peer has gone or been refused, so nothing more is sent. A failed send closes [conn]
- * the same way. The close happens exactly once across every path, and a [close] that arrives while
- * another path's close is in flight waits for that one rather than closing again.
+ * writer: the peer has gone or been refused, so nothing more is sent. The close happens exactly
+ * once across every path, and a [close] that arrives while another path's close is in flight waits for that one
+ * rather than closing again.
+ *
+ * **A failed send ends the sending and not the reading (#3111).** The far end may have sent its last and closed,
+ * and those frames are still the app's to read. So the seam ends where [Connection.incoming] does, and not before.
+ * Until then nothing more is sent, and what the app sends waits. If the link has nothing more for a second and does not
+ * end, or has not ended 10 s later, the seam ends with [CloseReason.Error].
  *
  * **To send and then close, call [Seam.flush] in between.** A close does not drain: a frame still
  * queued for the writer when it runs is lost.
@@ -70,7 +76,7 @@ import kotlin.time.Duration
  * state off `Torn`. `readLoop`/`broadcast`/`sendTo` read `state.value`; because the
  * suspending `outbox.send()` is an inherent check-then-send TOCTOU against a concurrent
  * teardown that closes the channel, they convert a `ClosedSendChannelException` into the same
- * clean closed-seam [IllegalStateException] the pre-check produces — a closed seam never
+ * clean [SeamTorn] the pre-check produces — a closed seam never
  * leaks a raw channel exception.
  *
  * **Inbox backpressure.** Inbound frames are delivered through a [Spool] whose capacity
@@ -105,7 +111,8 @@ public fun identified(
  * What [identified] and [greeted] both weave: a session of two over a [FormedLink].
  *
  * A link that a feature finds lost ends the seam at once ([FormedLink.lost]). The read loop would not notice while the
- * app is not collecting. A far end that has stopped or broken the rules tears it with [CloseReason.Error].
+ * app is not collecting. A far end that has stopped or broken the rules tears it with [CloseReason.Error]. A piece that
+ * the transport refused is a failed send, as [identified] has it, and no lost link.
  *
  * A far end that leaves ends the seam once every frame that came before is in the inbox, where the app can still read it.
  * With more of them than the inbox holds, that waits for the app, and an app that has stopped reading would never get
@@ -173,8 +180,11 @@ internal class LinkSeam(
     // What the writer's last send threw, so a flush can say why rather than only that the seam closed.
     private val writeFailure = atomic<Throwable?>(null)
 
-    // Confined to readLoop's single collector; not shared across threads.
-    private var seq = 0L
+    /** Completed by the first send that fails. What the far end had sent by then is all that is left of the session. */
+    private val sendsFailed = CompletableDeferred<Unit>()
+
+    /** How many frames the link has given. More than [delivered] while one waits for room in the inbox. */
+    private val seq = atomic(0L)
 
     /** How many frames have found room in the inbox. It stands still while the app takes nothing. */
     private val delivered = atomic(0L)
@@ -193,7 +203,7 @@ internal class LinkSeam(
         }
         scope.launch { readLoop() }
         if (link.canTellLoss) scope.launch { endWhenLost() }
-        scope.launch { endWhenTheAppStopsAfterTheFarEndLeft() }
+        scope.launch { endWhenTheRestStopsComing() }
     }
 
     private val closedMessage get() = "Seam for $selfId is closed"
@@ -205,7 +215,7 @@ internal class LinkSeam(
     // caller was told had been accepted. The wire is fine; `framed().send` checks before writing.
 
     override suspend fun broadcast(payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // Best-effort by contract: an over-budget payload is dropped, not reported. Its most common
         // caller is a timer-driven replication loop a throw would kill.
         if (conn.oversizeOrNull(payload) != null) return
@@ -213,7 +223,7 @@ internal class LinkSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // A 2-peer link's roster is { selfId, remoteId } and its wire has exactly one addressee, so
         // without this the frame went to the REMOTE — a misdelivery, reported as success (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
@@ -234,7 +244,7 @@ internal class LinkSeam(
         } catch (_: ClosedSendChannelException) {
             false
         }
-        check(queued) { closedMessage }
+        if (!queued) throw SeamTorn(closedMessage)
     }
 
     /**
@@ -264,7 +274,7 @@ internal class LinkSeam(
         if (answer == FlushOutcome.Drained && state.value is SeamState.Torn) ended() else answer
     }
 
-    private fun ended() = FlushOutcome.Failed(writeFailure.value ?: IllegalStateException(closedMessage))
+    private fun ended() = FlushOutcome.Failed(writeFailure.value ?: SeamTorn(closedMessage))
 
     /**
      * [conn]'s answer, or [ended] once the seam tears. A close from elsewhere ends a pending flush at
@@ -341,33 +351,32 @@ internal class LinkSeam(
     }
 
     private suspend fun writeLoop() {
-        var farEndLeft = false
+        var over = false
         for (item in outbox) {
-            // Its frames may still be unread. A send now could only fail, and that would cost the app the rest of them.
-            farEndLeft = farEndLeft || link.streamEnded.isCompleted
+            // The far end's frames may still be unread, and it takes no more of ours.
+            over = over || link.streamEnded.isCompleted
             when (item) {
-                is Outbound.Barrier -> item.reached.complete(!farEndLeft)
-                is Outbound.Frame -> if (!farEndLeft) {
+                is Outbound.Barrier -> item.reached.complete(!over)
+                is Outbound.Frame -> if (!over) {
                     // A frame can be enqueued moments before the wire tears (a broadcast racing a remote
                     // drop). `conn.send` then throws (e.g. "Sink is closed"); left uncaught it escapes into
-                    // this seam's scope and leaks across into a later coroutine. Treat a send failure as a
-                    // remote drop — tear down (single-shot) and stop — exactly as `readLoop` handles a conn
-                    // error. Cancellation is rethrown by runCatchingCancellable, never swallowed.
+                    // this seam's scope and leaks across into a later coroutine. Cancellation is rethrown by
+                    // runCatchingCancellable, never swallowed.
                     val refusal = runCatchingCancellable { conn.send(item.bytes) }.exceptionOrNull() ?: continue
                     writeFailure.value = refusal
-                    val paced = refusal as? PacedLinkException
-                    if (paced != null && paced.loss == null) {
-                        // The far end's stream has ended, and frames it sent may still be unread. `readLoop` gives
-                        // them to the app and then knows whether the stream was cut. Until then a frame sent here is
-                        // dropped, as one that was on its way would be. It must not wait: the app that sends it may
-                        // be the one that has to read.
-                        farEndLeft = true
-                    } else {
+                    val loss = (refusal as? PacedLinkException)?.loss
+                    if (loss != null && loss !is LinkLoss.SendFailed) {
                         // A stall fails the send in hand before `lost` is heard of. The reason has to be the same.
-                        tearDown(paced?.loss.asCloseReason())
-                        closeConnOnce(paced?.loss)
+                        tearDown(loss.asCloseReason())
+                        closeConnOnce(loss)
                         return
                     }
+                    // The far end may have sent its last and gone. `readLoop` gives that to the app, and then knows
+                    // whether the stream was cut. What the app sends waits only until the link has ended: from there
+                    // on it is dropped, since the app that sends may be the one that has to read.
+                    sendsFailed.complete(Unit)
+                    awaitEndOfLink()
+                    over = true
                 }
             }
         }
@@ -382,7 +391,7 @@ internal class LinkSeam(
                     // deliver suspends under SUSPEND-overflow policy — this is intentional: the
                     // readLoop pauses until the consumer drains, propagating backpressure from the
                     // inbox spool back to the wire. No lock is held here, so suspension is safe.
-                    inbox.deliver(Swatch(payload = bytes, sender = remoteId, sequence = ++seq))
+                    inbox.deliver(Swatch(payload = bytes, sender = remoteId, sequence = seq.incrementAndGet()))
                     delivered.incrementAndGet()
                 }
             }
@@ -408,22 +417,27 @@ internal class LinkSeam(
             flow<LinkLoss?> { torn.await(); emit(null) },
             flow<LinkLoss?> { emit(link.awaitLost()) },
         ).first() ?: return
+        // The writer has it as well, and what the far end sent can still be read.
+        if (loss is LinkLoss.SendFailed) return
         tearDown(loss.asCloseReason())
         closeConnOnce(loss)
     }
 
     /**
-     * The read loop ends the seam behind the last frame, unless the app takes none: then it is stuck in the inbox for
-     * ever. Counted in slices, so that a device that slept through the whole time does not wake up to a seam that ends
-     * before its app can run.
+     * The far end has left, or this end can send no more. The read loop ends the seam behind the last frame, and this
+     * ends it where that cannot: the app takes none, or the link does not say that it has ended.
+     *
+     * Counted in slices, so that a device that slept through the whole time does not wake up to a seam that ends before
+     * its app can run.
      */
-    @OptIn(CoreInternalApi::class)
-    private suspend fun endWhenTheAppStopsAfterTheFarEndLeft() {
+    private suspend fun endWhenTheRestStopsComing() {
         val closedFirst = merge(
             flow { awaitTorn(); emit(true) },
             flow { link.streamEnded.join(); emit(false) },
+            flow { sendsFailed.await(); emit(false) },
         ).first()
         if (closedFirst) return
+        if (!linkEndsAfterAFailedSend()) return endWithout("took no more of what this end sent, and its link did not end")
         var before = delivered.value
         var still = 0
         while (still < APP_SLICES) {
@@ -432,8 +446,32 @@ internal class LinkSeam(
             still = if (now == before) still + 1 else 0
             before = now
         }
-        tearDown(CloseReason.Error(IllegalStateException("${remoteId.forLog()} has left, and the app took none of its last frames for ${link.stallBound}")))
+        endWithout("has left, and the app took none of its last frames for ${link.stallBound}")
+    }
+
+    /**
+     * Wait for the end of a link that took a send no more. Not for long: a far end that is still there hears nothing from
+     * this one. So `false` once it has had nothing to give for a slice, or after one stall bound.
+     */
+    private suspend fun linkEndsAfterAFailedSend(): Boolean {
+        repeat(APP_SLICES) {
+            val before = seq.value
+            if (withTimeoutOrNull(link.stallBound / APP_SLICES) { awaitEndOfLink() } != null) return true
+            if (seq.value == before && delivered.value == before) return false
+        }
+        return false
+    }
+
+    /** End the seam though frames of the far end's may be lost, and say [why]. */
+    @OptIn(CoreInternalApi::class)
+    private suspend fun endWithout(why: String) {
+        tearDown(CloseReason.Error(IllegalStateException("${remoteId.forLog()} $why", writeFailure.value)))
         closeConnOnce()
+    }
+
+    /** Until the far end's stream has been read to its end, or the seam has ended without that. */
+    private suspend fun awaitEndOfLink() {
+        merge(flow { emit(link.streamEnded.join()) }, flow { awaitTorn(); emit(Unit) }).first()
     }
 
     private suspend fun awaitTorn(): SeamState = state.first { it is SeamState.Torn }
@@ -454,14 +492,13 @@ internal class LinkSeam(
     }
 }
 
-/** The parts in which a seam whose far end has left counts how long the app has taken nothing. */
+/** The parts in which a seam counts how long the app has taken nothing, or a link has given nothing. */
 internal const val APP_SLICES = 10
 
-/** Why a seam ends with its link. A send that merely failed, with no loss or a refused piece, is a far end that went. */
-private fun LinkLoss?.asCloseReason(): CloseReason = when (this) {
-    null, is LinkLoss.SendFailed -> CloseReason.RemoteRequested
+/** Why a seam ends with its link. */
+private fun LinkLoss.asCloseReason(): CloseReason = when (this) {
     is LinkLoss.Transport -> CloseReason.Error(cause)
-    LinkLoss.Stalled, LinkLoss.PathOut, is LinkLoss.BrokenRules -> CloseReason.Error(PacedLinkException("the link is lost: $this", loss = this))
+    LinkLoss.Stalled, LinkLoss.PathOut, is LinkLoss.BrokenRules, is LinkLoss.SendFailed -> CloseReason.Error(PacedLinkException("the link is lost: $this", loss = this))
 }
 
 /** What a seam of two has of each feature over this link. */

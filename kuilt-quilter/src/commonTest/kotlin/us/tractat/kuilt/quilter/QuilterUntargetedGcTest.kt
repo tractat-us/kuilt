@@ -41,7 +41,7 @@ class QuilterUntargetedGcTest {
         replica = replica,
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+        stateSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = config,
         clock = MonotonicMillis { testScheduler.currentTime },

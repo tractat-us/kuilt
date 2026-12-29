@@ -15,6 +15,7 @@ import us.tractat.kuilt.conformance.ConnectionSendConformanceSuite
 import us.tractat.kuilt.core.fabric.Connection
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * [ConnectionSendConformanceSuite] over a real loopback socket: one binding per way the link can die.
@@ -42,7 +43,7 @@ abstract class TcpConnectionSendConformanceRig : ConnectionSendConformanceSuite(
             acceptedSocket = incoming.await()
         }
         dialed = tcpConnection(dialedSocket, Dispatchers.IO)
-        accepted = tcpConnection(acceptedSocket, Dispatchers.IO)
+        accepted = tcpConnection(acceptedSocket, Dispatchers.IO, Lateness(silence = 50.milliseconds))
     }
 
     @AfterTest
@@ -65,14 +66,18 @@ class TcpLocalCloseSendConformanceTest : TcpConnectionSendConformanceRig() {
 }
 
 /**
- * The far end closed the link. The kernel takes a first frame and the reset fails a later one, as a
- * `ClosedWriteChannelException` carrying "Broken pipe".
+ * The far end closed the link, and its socket is gone. The kernel takes a first frame and the reset fails a later one, as
+ * a `ClosedWriteChannelException` carrying "Broken pipe".
+ *
+ * The close alone is not enough. A closed end reads on for a while and throws away what comes (#3111), so until its
+ * socket goes, a send succeeds. A seam doesn't wait for that: it ends at the end of the far end's stream.
  */
 class TcpRemoteCloseSendConformanceTest : TcpConnectionSendConformanceRig() {
     override fun cancelledCaller(): CancelledCallerFixture = CancelledCallerFixture.Observes
 
     override suspend fun deadLink(): Connection {
         accepted.close()
+        acceptedSocket.socketContext.join()
         return dialed
     }
 }

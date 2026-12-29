@@ -32,7 +32,7 @@ class QuilterLockHeldByThisThreadTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = GCounter.ZERO,
-            messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+            stateSerializer = GCounter.serializer(),
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },

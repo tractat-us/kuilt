@@ -174,8 +174,8 @@ public class LatticeOp<S>(
  * **Why re-assert with a *second* op.** A lattice that wrongly keeps a retired contribution and one
  * that correctly drops it can land on the identical state, and then the shape asserts nothing. The
  * discriminator is not that the re-asserted value *differs* — it is that it must **not dominate**
- * the retired one. Measured on `ORMap<String, GCounter>`: re-asserting a *larger* count under the
- * same author finds **0** violations against a lattice provably broken in exactly this way, because
+ * the retired one. Measured on an `ORMap` of `GCounter`s, which it took until #3126:
+ * re-asserting a *larger* count under the same author finds **0** violations against a lattice provably broken in exactly this way, because
  * a `GCounter` join takes the max per author and both branches land on the larger number. Re-assert
  * `1` after retiring `4` and the same construction finds the defect on **every** seed. When the
  * alphabet offers only one assert, the shape repeats it — still worth running, but its power then

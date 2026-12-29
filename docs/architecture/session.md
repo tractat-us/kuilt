@@ -203,7 +203,7 @@ one order of moves through Raft. @keddie ruled on 2026-12-28 that the floor cove
 did not hear of. So a change that an older end merely misses is safe. A change that it half understands is not. But an older end misses
 it every time, and not once. So the group also has to go on without it: still share its data, elect a leader and commit.
 
-**What changes in the floor release.** Raft's bytes stay as they are. `Quilter`'s change once:
+**What changes in the floor release.** Raft's bytes stay as they are. `Quilter`'s change once, and that is built:
 
 - **A `QuiltMessage` carries its state as a byte string.** kuilt reads the message around it with a codec that skips unknown
   fields. It then reads the state with the app's `binaryFormat`, strict unless the app says otherwise. This costs one
@@ -214,6 +214,17 @@ it every time, and not once. So the group also has to go on without it: still sh
 - **`Quilter`'s constructor takes the state's serializer** in place of one for `QuiltMessage<S>`, as the factory function does now.
 - **A state that cannot be read is logged as a warning, once for each peer.** Today it is a debug line. It is still dropped and not
   acked, and that costs a lot: see *What stays the app's job*.
+- **A state that can be read but not merged counts as one that cannot be read.** `piece` throws for two `BloomFilter`s of different sizes, and that
+  used to end the `Quilter`. The warning carries what was thrown. An `Error` or a cancellation still goes through.
+- **A whole state says which of its sender's deltas are gone** (`collectedThrough`). A member that joins late may only ever get whole states with the new
+  thing in them. If the delta that it needs next is gone, it stops there. Otherwise it would ask for that one again, and get the whole state, at each
+  write. If the sender still has the delta, it must *not* stop: that sender may write nothing new, and only hold what another member wrote. One lost
+  delta would cut it off for good.
+- **A member that cannot read a sender's whole state asks it for deltas only** (`deltasOnly` in a `Resend`). A sender otherwise answers with its state
+  as soon as that weighs less than the deltas. It asks for a gap once, and then every half minute, and not again at each delta behind the gap.
+- **A sender replays a delta at most once in 5 seconds,** whoever asks. A replay goes to the whole room, and a small `Resend` can name all of them.
+- **A member remembers how far it had heard an author that it evicts,** for the last 256 of them. The author comes back with its old deltas gone and a state that
+  cannot be read, so nothing else can tell a delta that was heard from one that was missed.
 - **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
 - **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
   shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.
@@ -222,7 +233,21 @@ it every time, and not once. So the group also has to go on without it: still sh
 The floor build is the one that will be old, so it has to know this rule from the start:
 
 - **In `Quilter`,** each kind that carries a state has an optional number, `needs`, 0 when absent. If it is above what this build knows, the state is not read and not
-  acked, whatever the app's format skips. The app is told which peer is ahead, and can ask its user to update.
+  acked, whatever the app's format skips. The app is told which peer is ahead (`Quilter.peersAhead`), and can ask its user to update.
+  Nobody sends it the same state twice, but each write makes a new one, and the member asks for that. So while others write, it still gets one whole
+  state in about every round: seven newer members sent it 60 to 66 in an hour. In a quiet room each of them sends one, and that is all. In both,
+  once the member has written something, they ask for its whole state in about every other round. A later build can stop asking.
+
+  **What it can still lose for good, until it updates:** everything that another member writes, though it could read all of it. That happens if one delta is gone
+  before it was heard, and that member's states already hold something new. A member drops its deltas for those that it has not heard for five
+  minutes and that have left the room (`evictionAfter`). So it is enough that
+  - the old one is away that long, and the other writes something meanwhile;
+  - or the other one is, and writes something there;
+  - or the old app restarts from what it had saved, and no longer knows how far it had heard;
+  - or it joins when the first deltas are gone already.
+
+  An absence in which nobody wrote costs nothing. The app sees the other one in `peersAhead`, as it does each member whose state it could not read, and
+  its data stands still. The others still get what it writes. Once it has updated, it reads the next whole state and has everything.
 - **In Raft,** `LogEntry` has the same number. What is new in such an entry goes in its `command`, so an older node stores it and passes it on whole. It applies nothing
   from there on, tells the app, and does not stand for election, but still stores, acks and votes. Today it would hand the entry to the app as a move.
   The bytes of today's entries do not change. The stored log gets a new format version, which also reads the old one.
@@ -241,6 +266,7 @@ older one's frames so.
 | an operation that writes something else than before, but valid | reads it as any other | yes, if every build since the floor reads it alike |
 | refusing a state or message that was read before | goes on sending it, and is refused each time | yes, if no build since the floor can write it |
 | writing one that an older build refuses | loses it each time | no |
+| writing one that an older build reads but whose `piece` throws | counts it as one that it cannot read: warns, takes nothing more from its author, and keeps what it has | no, as in the row above |
 | another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write. Else only with a higher `needs`. The pairs of #4743 are not quite such states: a log exporter that restarts while its store refuses the index can still write one (#3521). |
 | another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`. |
 | a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
@@ -346,10 +372,13 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
-- **A known fault under the floor.** A key that is removed from an `ORMap` or a `JsonCrdt` and written again can
+- **A known fault under the floor.** A key that is removed from a `JsonCrdt` and written again can
   lose a write (#3126). The fix changes what is written or how it merges, so the floor would keep the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
-  `usage.md` has to say that all members of a room that use them run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
+  `usage.md` has to say that all members of a room that use it run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
   is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
+- **`ORMap` had the fault of #3126 too and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
+  ([`json-document.md`](json-document.md#ormap-keeps-only-values-that-can-safely-start-again)). A `GSet` is safe in it, and a register or an `LWWMap` is on the terms given there.
+  An `ORMap` of `JsonNode`s compiles, but can lose a write, so it is outside the floor as `JsonCrdt` is. For a type that a consumer marks `Restartable`, the promise is the consumer's.
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore
   does not need the log. If one is ever needed, a node can say in an optional field that it knows it, and the leader can wait until all have.
 

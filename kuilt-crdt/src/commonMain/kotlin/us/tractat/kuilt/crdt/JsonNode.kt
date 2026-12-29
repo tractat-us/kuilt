@@ -34,6 +34,11 @@ import kotlinx.serialization.encoding.encodeStructure
  * no observable indication that data was lost. This is a v1 simplification; a
  * future version may surface these conflicts as multi-valued entries.
  *
+ * **Not safe to remove and write again, whatever its supertype says.** A node is [Restartable] only
+ * because [Object] keeps its fields in an [ORMap]. A write to a field that was removed can be lost
+ * when somebody else writes to it at the same time (#3126). `docs/architecture/json-document.md`
+ * has the design that replaces this one.
+ *
  * **Serialization.** Use [JsonNode.serializer] to obtain a [KSerializer] that
  * handles the recursive structure correctly. The compiler-generated serializer
  * falls back to `PolymorphicSerializer(Any::class)` for the element types of the
@@ -43,7 +48,7 @@ import kotlinx.serialization.encoding.encodeStructure
  * `t` is `0` for [Object], `1` for [Array], `2` for [Leaf], and only the field
  * matching the variant is present.
  */
-public sealed class JsonNode : Quilted<JsonNode> {
+public sealed class JsonNode : Restartable<JsonNode> {
 
     /**
      * An ORMap-backed JSON object: keys are observed-remove, values recurse as [JsonNode].

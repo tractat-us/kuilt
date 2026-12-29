@@ -27,7 +27,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class QuilterChaosTest {
 
-    private val gcounterSer = QuiltMessage.serializer(GCounter.serializer())
+    private val gcounterSer = QuiltCodec(GCounter.serializer())
 
     // ---- helpers ----
 
@@ -40,7 +40,7 @@ class QuilterChaosTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = gcounterSer,
+        stateSerializer = gcounterSer.stateSerializer,
         scope = scope,
         config = config,
         clock = clock,
@@ -111,7 +111,7 @@ class QuilterChaosTest {
 
     // ---- scenario 2: reordered delivery ----
 
-    private val gSetSer = QuiltMessage.serializer(
+    private val gSetSer = QuiltCodec(
         GSet.serializer(kotlinx.serialization.serializer<String>()),
     )
 
@@ -138,7 +138,7 @@ class QuilterChaosTest {
             replica = ReplicaId(rawA.selfId.value),
             seam = chaosA,
             initial = GSet.empty<String>(),
-            messageSerializer = gSetSer,
+            stateSerializer = gSetSer.stateSerializer,
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -148,7 +148,7 @@ class QuilterChaosTest {
             replica = ReplicaId(rawB.selfId.value),
             seam = chaosB,
             initial = GSet.empty<String>(),
-            messageSerializer = gSetSer,
+            stateSerializer = gSetSer.stateSerializer,
             scope = backgroundScope,
             config = QuilterConfig(expectVirtualTime = true),
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -568,7 +568,7 @@ class QuilterChaosTest {
             replica = ReplicaId(rawA.selfId.value),
             seam = controllableA,
             initial = GCounter.ZERO,
-            messageSerializer = gcounterSer,
+            stateSerializer = gcounterSer.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = clock,
