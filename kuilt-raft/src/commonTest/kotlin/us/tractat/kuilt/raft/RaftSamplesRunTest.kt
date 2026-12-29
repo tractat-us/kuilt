@@ -63,5 +63,6 @@ class RaftSamplesRunTest {
         assertFalse(node.needsUpdate.value, "not before it has read its storage")
         sampleNeedsUpdate(node) { asked = true }
         assertTrue(asked)
+        assertEquals(0L, testScheduler.currentTime, "as soon as it has read its storage")
     }
 }
