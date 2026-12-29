@@ -336,9 +336,9 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **A build that is old is tested before it is released.** Once 0.8 is out, no test can mend what it does with a newer build. So the current build plays the older
   member against builds made up for the test: an unknown field, an unknown kind beside the old ones, a state and an entry with a higher `needs`, a clean-up that waits for
   silence. The group goes on, and the older member says when it stops. There is one such test for each "yes" in the tables. Rigs: the three above.
-- **A dump of every wire format is committed,** beside the ABI dumps: names, kinds, which fields are optional, enum values. Each type is marked as one that may
-  grow or one that is fixed. A growing one may gain optional fields, a fixed one may not change, and both are compared with the dump at the floor's tag.
-  Rig: a type that gains a required field.
+- **A dump of every wire format is committed,** beside the ABI dumps, in `<module>/api/wire`: names, kinds, which fields are optional, enum values. Each type
+  has a mark. A `fixed` one may not change, a `growing` one may gain optional fields, and an `open` one may gain kinds as well. All are compared with the dump at the
+  floor's tag, once there is one. Rig: a type that gains a required field. Enforcer: `checkWireFormats` and `verifyWireFormats`.
 - **Three changes are carried through the rules on paper first:** a state sent in parts, a fix for #4750, and a new kind of Raft entry. The first shows that a sender
   has to know what each peer reads. An optional number on `VectorDigest` can say so later, and absent it means the floor.
 

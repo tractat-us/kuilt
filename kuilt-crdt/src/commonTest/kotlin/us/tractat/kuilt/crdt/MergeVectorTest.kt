@@ -8,7 +8,6 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotEquals
 
 /**
  * What two states merge to, for each [Quilted] type (#4572).
@@ -28,15 +27,14 @@ class MergeVectorTest {
     fun everyMergeGivesItsCommittedBytesInBothOrders() =
         assertAll(*mergeCases().map { case -> { assertMerges(case) } }.toTypedArray())
 
-    /** So that no state covers the other, and a merge that returned one of them would be found out. */
+    /**
+     * Elsewhere each state has something to add, so a merge that returned one of them would be found out. In these three
+     * types one write wins whole, and [everyMergeGivesItsCommittedBytesInBothOrders] sees which.
+     */
     @Test
-    fun eachOfTheTwoStatesHasSomethingToAdd() = assertAll(
-        *mergeCases().map { it.name }.map { name ->
-            {
-                assertNotEquals(bytes(name, ONE), bytes(name, MERGED), "$name: one")
-                assertNotEquals(bytes(name, OTHER), bytes(name, MERGED), "$name: other")
-            }
-        }.toTypedArray(),
+    fun onlyARegisterMergesToOneOfTheTwoStates() = assertEquals(
+        listOf("LWWRegister", "Gauge", "JsonNode"),
+        mergeCases().map { it.name }.filter { bytes(it, MERGED) in listOf(bytes(it, ONE), bytes(it, OTHER)) },
     )
 
     @Test

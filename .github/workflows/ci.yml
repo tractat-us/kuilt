@@ -354,6 +354,19 @@ jobs:
           ) &
           echo "JSTACK_PID=$!" >> "$GITHUB_ENV"
 
+      # `verifyWireFormats`, in the build below, compares every wire format with the floor release's (#4572). This checkout
+      # has no tags. Before that release there is none to fetch, and git says so with status 2. Any other failure is one.
+      - name: Fetch the floor's tag, once there is one
+        run: |
+          floor="refs/tags/v$(sed -n 's/^kuiltFloor=//p' gradle.properties)"
+          status=0
+          git ls-remote --exit-code --tags origin "$floor" || status=$?
+          case "$status" in
+            0) git fetch --no-tags --depth=1 origin "$floor:$floor" ;;
+            2) echo "$floor is not there yet" ;;
+            *) exit "$status" ;;
+          esac
+
       - name: Build, lint, JVM/Android tests + coverage
         # Two coordinated levers keep peak memory inside the 16 GB runner.
         #
