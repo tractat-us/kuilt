@@ -1326,6 +1326,19 @@ public abstract class SeamConformanceSuite {
     public fun framesCrossOnceInOrderWhoeverHasAFeature(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) { runFramesCrossOnceInOrderWhoeverHasAFeature(this) }
 
+    internal suspend fun runWhatArrivesIsCounted(scope: TestScope) {
+        val looms = newLoomPair(scope)
+        val pacedHere = listOf(looms.first, looms.second).all { it.capability().features[Paced] is FeatureSupport.Shared }
+        scope.featurePair(looms) { host, joiner -> whatArrivesIsCounted(bothWays(host, joiner), pacedHere, pacedRig().stallBound * 6) }
+    }
+
+    /**
+     * What [Seam.arrivedFrom] promises, at either end. A seam that cannot tell may say so. But where kuilt itself paces the link it can, and
+     * a detector needs it to keep a peer whose large frame is still on its way (#3620).
+     */
+    @Test
+    public fun whatArrivesIsCounted(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runWhatArrivesIsCounted(this) }
+
     // ── (6b) live capability is honest about whether it is observed ─────────
     //
     // **Both ends are checked (#2601).** A seam says `Unknown` unless it has a real OS path
