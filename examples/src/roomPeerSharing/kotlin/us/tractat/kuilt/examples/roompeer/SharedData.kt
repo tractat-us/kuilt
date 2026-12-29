@@ -1,0 +1,219 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
+package us.tractat.kuilt.examples.roompeer
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Required
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.encoding.Encoder
+import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.crdt.LWWMap
+import us.tractat.kuilt.crdt.LWWRegister
+import us.tractat.kuilt.crdt.LWWTimestampSource
+import us.tractat.kuilt.crdt.Patch
+import us.tractat.kuilt.crdt.Quilted
+import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.crdt.Rga
+import us.tractat.kuilt.crdt.RgaOp
+import us.tractat.kuilt.quilter.Quilter
+import us.tractat.kuilt.quilter.QuilterConfig
+import us.tractat.kuilt.quilter.RgaGcCoordinator
+import us.tractat.kuilt.session.Room
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * What a member shares with its room: an [Rga] and an [LWWMap], each in a [Quilter] of its own. It says what they hold
+ * after each change: `list` with the elements an app reads, the number of elements that are still in the log, removed
+ * ones too, and `map` with its entries.
+ *
+ * [mute] is a kind of message that this kuilt never sends, and [mapFormat] is how it writes the map. Both make it into
+ * a kuilt that breaks a rule, for a test that has to go red.
+ */
+internal fun dataCommands(
+    room: Room,
+    scope: CoroutineScope,
+    mute: String?,
+    mapFormat: String?,
+    say: (String, String) -> Unit,
+): Map<String, suspend (String) -> Unit> = SharedData(room, scope, mute, mapFormat, say).commands
+
+private class SharedData(
+    room: Room,
+    private val scope: CoroutineScope,
+    mute: String?,
+    mapFormat: String?,
+    private val say: (String, String) -> Unit,
+) {
+    private val self = ReplicaId(room.selfId.value)
+    private val timestamps = LWWTimestampSource(System::currentTimeMillis)
+    private val strings = String.serializer()
+    private val list = Shared(WatchedSeam(room.channel("list"), mute), Rga.empty(), Rga.wireSerializer(strings))
+    private val map = Shared(WatchedSeam(room.channel("map"), mute), LWWMap.empty(), mapSerializer(mapFormat))
+
+    /** One [Quilter], and what it sends. */
+    private inner class Shared<S : Quilted<S>>(val seam: WatchedSeam, initial: S, serializer: KSerializer<S>) {
+        val quilter = Quilter(replica = self, seam = seam, initial = initial, stateSerializer = serializer, scope = scope, config = CONFIG)
+
+        /** Waits for [count] more digests to go out. What went wrong meanwhile, in words, with [name] in front, or nothing. */
+        suspend fun rounds(name: String, count: Int): List<String> {
+            val sent = seam.statesDuring(count)
+            val acked = quilter.universalAckFlow.value
+            return buildList {
+                if (sent > 0) add("$name:$SENDS_STATES")
+                if (acked < seam.numbered) add("$name:$NOT_ACKED")
+            }
+        }
+    }
+
+    init {
+        saying("list") { list.quilter.state.map { rga -> "${rga.toList().joinToString(",")} ${rga.operations().count { it is RgaOp.Insert }}" }.collect(it) }
+        saying("map") { map.quilter.state.map { held -> held.entries.entries.map { "${it.key}=${it.value}" }.sorted().joinToString(",") }.collect(it) }
+    }
+
+    private fun saying(word: String, collect: suspend ((String) -> Unit) -> Unit) =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { collect { say(word, it) } }
+
+    val commands: Map<String, suspend (String) -> Unit> = mapOf(
+        // Behind the last element.
+        "add" to { element -> list.quilter.mutate { rga -> patch(rga.insertAt(self, rga.toList().size, element).second) } },
+        "remove-last" to { list.quilter.mutate { rga -> patch(checkNotNull(rga.removeAt(rga.toList().lastIndex)).second) } },
+        // `key=value`.
+        "set" to { entry ->
+            map.quilter.mutate { held ->
+                timestamps.advancePast(held)
+                held.set(self, timestamps.next(), entry.substringBefore('='), entry.substringAfter('='))
+            }
+        },
+        // The next delta of the list is lost on the way, to everybody.
+        "lose" to { list.seam.loseNext { say("lost", "delta") } },
+        // From now on this member removes from the log what everybody has seen removed.
+        "purge" to { list.quilter.run { RgaGcCoordinator(state, cutFrontier, deliveredLocal, ::apply, scope = scope) } },
+        "rounds" to { count ->
+            val wrong = coroutineScope {
+                listOf(async { list.rounds("list", count.toInt()) }, async { map.rounds("map", count.toInt()) }).awaitAll().flatten()
+            }
+            say("rounds", wrong.joinToString(",").ifEmpty { "quiet" })
+        },
+    )
+
+    private fun patch(op: RgaOp<String>): Patch<Rga<String>> = Patch(Rga.empty<String>().apply(op))
+
+    companion object {
+        /** What can be wrong once nobody writes any more. */
+        const val SENDS_STATES = "sends-whole-states"
+        const val NOT_ACKED = "keeps-deltas"
+
+        /** Short rounds, so that a test sees many of them. Each other time that a member waits is a few rounds. */
+        private val CONFIG = QuilterConfig(
+            antiEntropyInterval = 100.milliseconds,
+            resendRetryInterval = 500.milliseconds,
+            dominatedDigestBackstop = 200.milliseconds,
+        )
+    }
+}
+
+/** A [Seam] that notes what its [Quilter] sends, never sends a [mute] message, and can lose a delta. */
+private class WatchedSeam(private val seam: Seam, private val mute: String?) : Seam by seam {
+    private val lock = Any()
+    private val deltas = mutableSetOf<List<Byte>>()
+    private var states = 0
+    private var digests = 0
+    private var waiting: Pair<Int, CompletableDeferred<Unit>>? = null
+
+    /** What to call when the next delta is lost. It is not lost while this is null. */
+    private var losing: (() -> Unit)? = null
+
+    fun loseNext(lost: () -> Unit) = synchronized(lock) { losing = lost }
+
+    /** How many deltas have been numbered. A replay is the same bytes again. */
+    val numbered: Int get() = synchronized(lock) { deltas.size }
+
+    override suspend fun broadcast(payload: ByteArray) {
+        if (passes(payload)) seam.broadcast(payload)
+    }
+
+    override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+        if (passes(payload)) seam.sendTo(peer, payload)
+    }
+
+    private fun passes(frame: ByteArray): Boolean = synchronized(lock) {
+        val kind = kindOf(frame)
+        when (kind) {
+            "delta" -> if (deltas.add(frame.asList())) losing?.let { lost ->
+                losing = null
+                lost()
+                return@synchronized false
+            }
+            "fullState", "stateReply" -> states++
+            "vectorDigest" -> {
+                digests++
+                waiting?.let { (until, done) -> if (digests >= until) done.complete(Unit) }
+            }
+        }
+        kind != mute
+    }
+
+    /** How many whole states go out while [count] digests do. */
+    suspend fun statesDuring(count: Int): Int {
+        val done = CompletableDeferred<Unit>()
+        val before = synchronized(lock) {
+            waiting = digests + count to done
+            states
+        }
+        done.await()
+        return synchronized(lock) { states - before }
+    }
+
+    /** A message is a CBOR list of its kind, as a text of fewer than 24 bytes, and its fields. */
+    private fun kindOf(frame: ByteArray): String = frame.decodeToString(2, 2 + (frame[1] - SHORT_TEXT))
+
+    private companion object {
+        const val SHORT_TEXT = 0x60
+    }
+}
+
+/** How a kuilt writes the map: as it is, or [backwards][BACKWARDS], or [with a field more][FIELD_MORE]. */
+private fun mapSerializer(format: String?): KSerializer<LWWMap<String, String>> {
+    val real = LWWMap.serializer(String.serializer(), String.serializer())
+    return when (format) {
+        null -> real
+        BACKWARDS -> Rewritten(real, Cells.serializer()) { it.copy(cells = it.cells.entries.reversed().associate { cell -> cell.toPair() }) }
+        FIELD_MORE -> Rewritten(real, CellsAndMore.serializer()) { CellsAndMore(it.cells) }
+        else -> error("no such format of a map: $format")
+    }
+}
+
+private const val BACKWARDS = "backwards"
+private const val FIELD_MORE = "field-more"
+
+/** An [LWWMap] on the wire. */
+@Serializable
+private data class Cells(val cells: Map<String, LWWRegister<String>>)
+
+@Serializable
+private data class CellsAndMore(val cells: Map<String, LWWRegister<String>>, @Required val more: Int = 1)
+
+/** Writes a map as [real] does, and then [change]d. It reads as [real] does. */
+private class Rewritten<W>(
+    private val real: KSerializer<LWWMap<String, String>>,
+    private val changed: KSerializer<W>,
+    private val change: (Cells) -> W,
+) : KSerializer<LWWMap<String, String>> by real {
+    override fun serialize(encoder: Encoder, value: LWWMap<String, String>) {
+        val cells = Cbor.decodeFromByteArray(Cells.serializer(), Cbor.encodeToByteArray(real, value))
+        encoder.encodeSerializableValue(changed, change(cells))
+    }
+}

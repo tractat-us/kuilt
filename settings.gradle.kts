@@ -51,6 +51,25 @@ dependencyResolutionManagement {
             }
         }
         mavenCentral()
+        // A kuilt that is not on Maven Central, for the tests that run an older one (`oldKuilt` in gradle.properties).
+        val oldKuilt = providers.gradleProperty("oldKuilt").getOrElse("")
+        val elsewhere = providers.gradleProperty("oldKuiltRepository").orNull
+        if (elsewhere != null || "-dev" in oldKuilt) {
+            exclusiveContent {
+                forRepository {
+                    maven(elsewhere ?: "s3://maven") {
+                        name = "OldKuilt"
+                        // The endpoint and its bucket are `org.gradle.s3.endpoint` in gradle.properties.
+                        if (url.scheme == "s3") credentials(AwsCredentials::class) {
+                            fun key(name: String) = providers.environmentVariable(name).orElse(providers.gradleProperty(name)).orNull
+                            accessKey = key("S3_BUILD_CACHE_ACCESS_KEY_ID")
+                            secretKey = key("S3_BUILD_CACHE_SECRET_KEY")
+                        }
+                    }
+                }
+                filter { includeVersionByRegex("us\\.tractat\\.kuilt", ".*", Regex.escape(oldKuilt)) }
+            }
+        }
     }
 }
 

@@ -98,6 +98,13 @@ private class Options(private val given: Map<String, String>) {
 
     /** `restored:rewoven!` writes the second word wherever this kuilt writes the first, as a later one might. */
     val misspell = given["misspell"]?.let { it.substringBefore(':').encodeToByteArray() to it.substringAfter(':').encodeToByteArray() }
+
+    /** `shared=yes`: this member shares data with the room ([dataCommands]). */
+    val sharesData = given["shared"] == "yes"
+
+    /** Two ways to break a rule of shared data: a kind of message that is never sent, and another way to write a map. */
+    val mute = given["mute"]
+    val mapFormat = given["mapFormat"]
 }
 
 private class RoomPeer(private val options: Options, private val scope: CoroutineScope, private val told: ReceiveChannel<String>) {
@@ -123,8 +130,8 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
     /**
      * What a test can ask for. The word after the command, if any, is its argument.
      *
-     * This file compiles against every kuilt in `roomPeerBuilds`, the one from before the floor too. So a command that
-     * needs what an older one lacks, such as one over `Quilter` or Raft, belongs in the `src/roomPeer<name>` of each.
+     * This file compiles against every kuilt in `roomPeerBuilds`, the one from before the floor too. A command that
+     * needs what that one lacks is in `src/roomPeerSharing`, which only those that share a room have.
      */
     private val commands: Map<String, suspend (String) -> Unit> = mapOf(
         "say" to { text -> room.broadcast(text.encodeToByteArray()) },
@@ -145,6 +152,7 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
         scope.launch(start = CoroutineStart.UNDISPATCHED) { room.incoming.collect { say("heard", it.sender.value, it.payload.decodeToString()) } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { room.events.collect(::sayEvent) }
         scope.launch { room.roster.collect { members -> say("roster", members.map { it.id.value + it.liveness.mark }.sorted().joinToString(",")) } }
+        val commands = if (options.sharesData) commands + dataCommands(room, scope, options.mute, options.mapFormat) { word, text -> say(word, text) } else commands
         for (line in told) commands.getValue(line.substringBefore(' '))(line.substringAfter(' ', ""))
     }
 

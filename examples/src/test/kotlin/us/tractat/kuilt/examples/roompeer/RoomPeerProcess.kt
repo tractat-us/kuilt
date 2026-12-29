@@ -52,12 +52,30 @@ internal class RoomPeers(private val limit: Duration = 3.minutes) : AutoCloseabl
     val changed = lock.newCondition()
     private val peers = mutableListOf<RoomPeerProcess>()
 
+    val all: List<RoomPeerProcess> get() = lock.withLock { peers.toList() }
+
     /** A host on [build], once it says its port. */
     fun host(id: String, build: KuiltBuild, vararg options: String): RoomPeerProcess =
         start(id, build, "role=host", *options).also { host -> host.until("its port") { host.port != null } }
 
     fun guest(id: String, build: KuiltBuild, of: RoomPeerProcess, vararg options: String): RoomPeerProcess =
         start(id, build, "role=guest", "port=${of.port}", *options)
+
+    /** Ann, who hosts, Bob, and Carol on Ann's kuilt, once each of them lists the two others. */
+    fun roomOfThree(
+        host: KuiltBuild,
+        guest: KuiltBuild,
+        hostOptions: List<String> = emptyList(),
+        guestOptions: List<String> = emptyList(),
+        carolsOptions: List<String> = emptyList(),
+    ): Triple<RoomPeerProcess, RoomPeerProcess, RoomPeerProcess> {
+        val ann = host("ann", host, "fabric=mesh", *hostOptions.toTypedArray())
+        val carol = guest("carol", host, of = ann, "fabric=mesh", *carolsOptions.toTypedArray())
+        val bob = guest("bob", guest, of = ann, "fabric=mesh", *guestOptions.toTypedArray())
+        val everybody = listOf(ann, bob, carol)
+        everybody.forEach { peer -> peer.until("everybody else") { peer.roster == everybody.minus(peer).ids() } }
+        return Triple(ann, bob, carol)
+    }
 
     private fun start(id: String, build: KuiltBuild, vararg options: String): RoomPeerProcess {
         val command = listOf(
@@ -93,6 +111,8 @@ internal class RoomPeers(private val limit: Duration = 3.minutes) : AutoCloseabl
     override fun close() = peers.forEach { it.stop() }
 }
 
+internal fun List<RoomPeerProcess>.ids(): Set<String> = map { it.id }.toSet()
+
 /** One child process, by the lines it says. */
 internal class RoomPeerProcess(val id: String, private val process: Process, private val peers: RoomPeers) {
     /** All of it, both streams, as it came. Under the lock of [peers], as is [openStreams]. */
@@ -126,6 +146,15 @@ internal class RoomPeerProcess(val id: String, private val process: Process, pri
 
     val jar: String? get() = last("running")
     val port: String? get() = last("port")
+
+    /** What its list holds: the elements in order, and how many are still in its log, removed ones too. */
+    val list: String? get() = last("list")
+
+    /** What its map holds, as `key=value` in the order of the keys. */
+    val map: String? get() = last("map")
+
+    /** What each `rounds` command found. */
+    val rounds: List<String> get() = said.filter { it.startsWith("rounds ") }.map { it.removePrefix("rounds ") }
 
     /** The code of the refusal it got, if it got one. */
     val refusal: String? get() = last("refused")?.substringBefore(' ')
