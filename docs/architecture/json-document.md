@@ -59,7 +59,7 @@ doc.edit(replica) {                doc[path]   doc.elements(path)   doc.content
 
 **All writes go through `edit`, and it returns one change for the whole block.** Two writes by one device on the same document would get the same name, so
 each would delete what the other wrote, and no error would say so. In a block each write is made on what the last one left. Two blocks on the
-same document still have that fault, so `Quilter.mutate` hands each block the newest document. `JsonEditorTest` shows both.
+same document still have that fault, so `Quilter.mutate` hands each block the newest document, and refuses a second `mutate` inside the first (#4819). `JsonEditorTest` shows both.
 
 `path` is made of keys and element ids, and `after` is an element id, or `null` for the front. `JsonNode` goes, and with it the way to build a value with a count of its own. That also ends the false conflicts of
 #3119 and #4113, and a nested write sends only itself (#2469).
