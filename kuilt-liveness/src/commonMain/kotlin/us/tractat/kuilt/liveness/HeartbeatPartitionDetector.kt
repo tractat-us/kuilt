@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -480,7 +481,7 @@ public class HeartbeatPartitionDetector(
         }
 
         private fun flushing(): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            runCatchingCancellable { link.flush(Duration.INFINITE) }
+            runCatchingCancellable { link.flushFromThisDevice(Duration.INFINITE) }
         }
     }
 

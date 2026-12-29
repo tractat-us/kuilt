@@ -169,7 +169,7 @@ channel up and calls `greeted`. These answer for a transport that is not a strea
 - **The browser says what this end may send, and not what the far end may.** Chrome names 256 KiB, and Firefox about 1 GiB. So
   each end says in its `Open` the largest frame it takes in: 16 MiB, or what it can send itself if that is more. The
   browser's own number limits a piece, and not a frame: two Chromes carry a frame of 16 MiB in pieces of 64 KiB (#3144).
-- **It cannot answer a flush.** `bufferedAmount` says what has not left yet, and not what arrived.
+- **It cannot answer a flush.** `bufferedAmount` says what has not left yet, and not what arrived. So the far end's reports answer.
 - **ICE ends a link that it gave up on.** `failed` and `closed` go through `LossSignalled` too. The browser leaves the data
   channel open after `failed`, so nothing else would end the seam. A mesh hears `LossSignalled` as well, and lets that one link go. While ICE is `disconnected` the stall clock stands
   still, and 30 s of that end a paced link ([`link-stall.md`](link-stall.md)).
@@ -234,6 +234,11 @@ from an earlier session. A mesh is made with no links, and takes one given at th
 - **Each peer has a queue of 4 MiB, and one writer.** `broadcast` returns once the frame is in every queue, and `sendTo` once the
   transport has it. The writer sends each frame on the link that is live by then, so the frames keep their order when a link is replaced.
   `flush` waits for the queues and `close` does not. [`nw-send.md`](nw-send.md#4572-step-5-kuilt-nw-moves-onto-the-shared-mesh) has the rules, in part 1.
+- **Where the transport can't answer a flush, the far end's reports do.** `flush` waits until they name every piece of each frame whose
+  `send` had returned before the call. Then the far end's kuilt has read them all, and nothing that a close does can lose one. The far end reports what its app
+  makes room for, so an app that has stopped reading holds the flush up, until it reads on or the stall bound ends the link. Not every
+  caller may wait for that. A heartbeat, an admission, a rejoin and `Quilter`'s anti-entropy ask only whether a frame has left this device, with
+  `flushFromThisDevice`, and such a link then says `Unsupported` at once.
 - **A dial that the far end does not let in fails.** `peerMesh` and the looms over it throw. They used to hand back a seam
   that ended at once.
 - **Of several links given at the start, each is read as it opens.** They are greeted at once, and the call returns when the last one
@@ -536,7 +541,5 @@ rare answer. Here one member answers for everything, in a release that breaks th
 
 ## Open
 
-- **A shared flush.** With `PACED`, a report says that the far end has a frame. So the shared layer could answer
-  `Drained` where a transport cannot.
 - **Whether `PACED`'s report should name #4481's frame number,** as `link-stall.md` suggests. That changes a feature's
   bytes, so it would be a new bit.

@@ -572,6 +572,9 @@ public suspend fun CoroutineScope.gameHost(
  * learner and waits until the host admits this peer as a voter. Returns the local [GameSession]
  * (its [GameSession.node] is the admitted follower) once admitted.
  *
+ * **Coming back.** A peer that returns with its old [storage] waits for the group too. That log can name it as a
+ * voter although it was evicted since, so its seat counts only once a leader has spoken to it in this run.
+ *
  * **Roster-full detection.** If the host has already filled all `peerCount` seats and published
  * an admission-closed signal, [gameJoin] throws [RosterFullException] instead of suspending
  * indefinitely. This is the host-authoritative path: the signal travels over the same presence
@@ -945,7 +948,7 @@ private fun <T> Flow<T>.firstMatchThenEmit(value: Boolean, predicate: (T) -> Boo
 /**
  * Races admission against roster-full signal, with a backstop timeout.
  *
- * Returns normally if [node] leaves [RaftRole.Learner] (admitted). Throws [RosterFullException]
+ * Returns normally once [node] has a seat from a leader ([asAdmissionFlow]). Throws [RosterFullException]
  * if [presence] signals admission-closed and [self] is not in the final voter set. Throws
  * [JoinTimeoutException] if [timeout] elapses before either signal arrives.
  */
@@ -957,7 +960,7 @@ private suspend fun awaitAdmissionOrThrow(
 ) {
     val admitted = withTimeoutOrNull(timeout) {
         merge(
-            node.role.asAdmissionFlow(),
+            node.asAdmissionFlow(self),
             presence.admissionClosed.asRejectionFlow(self),
         ).first()
     } ?: throw JoinTimeoutException()
@@ -966,11 +969,18 @@ private suspend fun awaitAdmissionOrThrow(
 }
 
 /**
- * Maps the role flow to a Boolean emission: `true` when this peer leaves [RaftRole.Learner]
- * (i.e. has been admitted as a voter).
+ * `true` once this node's config names [self] as a voter and a leader has spoken to the node in this run (#4921).
+ *
+ * The leader is asked for because the config alone can be an old log's, which still seats a player who was evicted
+ * since. A leader speaks to nobody outside its own config. [RaftNode.role] cannot answer this: it reads `Follower` on
+ * every node that has not read its storage yet.
+ *
+ * The config is the latest in the node's log, not the latest committed one, which [RaftNode] does not show. So a
+ * promotion that is undone because the host lost its leadership can still pass for a seat.
  */
-private fun Flow<RaftRole>.asAdmissionFlow(): Flow<Boolean> =
-    firstMatchThenEmit(true) { it !is RaftRole.Learner }
+private fun RaftNode.asAdmissionFlow(self: NodeId): Flow<Boolean> =
+    combine(membership, leader) { config, leader -> leader != null && self in config.voters }
+        .firstMatchThenEmit(true) { seated -> seated }
 
 /**
  * Maps the admission-closed flow to a Boolean emission: `false` when admission is closed and
