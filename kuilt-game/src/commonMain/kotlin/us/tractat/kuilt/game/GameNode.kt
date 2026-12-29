@@ -976,7 +976,9 @@ private suspend fun awaitAdmissionOrThrow(
  * every node that has not read its storage yet.
  *
  * The config is the latest in the node's log, not the latest committed one, which [RaftNode] does not show. So a
- * promotion that is undone because the host lost its leadership can still pass for a seat.
+ * promotion that is undone because the host lost its leadership can still pass for a seat. So can the old seat of a
+ * player who comes back with an empty log, while the host is seating him again: a long log arrives in several messages,
+ * and after an early one its latest config can be the one that seated him before (#4924).
  */
 private fun RaftNode.asAdmissionFlow(self: NodeId): Flow<Boolean> =
     combine(membership, leader) { config, leader -> leader != null && self in config.voters }
