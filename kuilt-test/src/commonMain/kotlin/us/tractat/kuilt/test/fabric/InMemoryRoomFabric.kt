@@ -73,7 +73,7 @@ public class InMemoryRoomFabric(
 ) {
     private val source = InMemoryConnectionSource()
 
-    /** A client that dials again is the same device with the same loom, so each peer id keeps one memory. */
+    /** The ids that clients have dialled with. */
     private val memories = LinkMemories()
 
     /** The server-side [Loom]: a [MuxServerLoom] whose per-room `host(pattern)` seams are isolated. */
