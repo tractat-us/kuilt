@@ -51,11 +51,11 @@ bob.mutate { doc ->
 }
 ```
 
-- **Never call `mutate` inside an `edit`,** also not through a helper such as `addVenue`. Both writes would be lost. Let the helper take the `JsonEditor`, and write with that.
+- **Do not call `mutate` inside an `edit`,** also not through a helper such as `addVenue`. It throws, because the two writes would delete each other. Let the helper take the `JsonEditor`, and write with that.
 - **Use the editor only on the thread that runs the block.**
 - **If the block throws, forget the ids that it got.** The next `edit` can give the same id to another element.
-- **One `edit` is one message.** The connection may have a limit, `Seam.maxPayloadBytes`. A larger `edit` is not sent, and the others get neither it nor what
-  you write after it. So write a very large document in several edits.
+- **One `edit` is one message.** The connection may have a limit, `Seam.maxPayloadBytes`. A larger `edit` does not arrive, and the others get neither it nor what
+  you write after it. The log has a warning then. So write a very large document in several edits.
 - If an `edit` often has nothing to write, use `mutateOrSkip` and return `null` then. `mutate` sends a small message even for an empty change.
 
 ## A tap that comes too late

@@ -25,6 +25,8 @@ fun start(seam: Seam, scope: CoroutineScope): Quilter<JsonCrdt> {
 **The new id at each start is what makes this safe.** The app can be killed between a write and the store. Then the others have a write that your file does not
 have. You get it back from them, and nothing is lost.
 
+Each id stays in the document for good, at about its own length. With an id of 71 bytes, 1,000 starts add 75 kB. If that is too much, keep one id.
+
 ## If you want to keep one id
 
 **Every write is named after the id that made it, and a name must never be used twice.** Take the case above, with the same id at the next start. Your file does not know
