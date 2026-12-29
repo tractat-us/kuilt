@@ -172,7 +172,7 @@ internal fun requireHops(hops: Long) {
  * There is no room left at the spot in a list where an element was to go. It takes hundreds of elements that were each put right
  * beside the last one. Nothing was changed.
  *
- * To go on, *one* device writes the whole list again, with [JsonCrdt.set]. That gives each element a short position. It also makes each a new element, so
+ * To go on, *one* device writes the whole list again, with [JsonEditor.set]. That gives each element a short position. It also makes each a new element, so
  * what somebody else changes meanwhile in an old one will stand beside the new one. The spot is full for everybody, so if two
  * devices do it at once, each element is there twice. An app should so let a person do it, or one device that all agree on.
  */

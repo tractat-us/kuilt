@@ -953,6 +953,7 @@ public final class us/tractat/kuilt/crdt/JsonCrdt : us/tractat/kuilt/crdt/Quilte
 	public static final field MAX_DEPTH I
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
+	public final fun edit-V4bVmxY (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lus/tractat/kuilt/crdt/Quilted;
 	public final fun elements (Lus/tractat/kuilt/crdt/JsonPath;)Ljava/util/List;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun get (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonContent;
@@ -960,17 +961,24 @@ public final class us/tractat/kuilt/crdt/JsonCrdt : us/tractat/kuilt/crdt/Quilte
 	public final fun getContent ()Lus/tractat/kuilt/crdt/JsonContent$Object;
 	public final fun getKeys ()Ljava/util/Set;
 	public fun hashCode ()I
-	public final fun insert-fjENvQQ (Ljava/lang/String;Lus/tractat/kuilt/crdt/JsonPath;Lus/tractat/kuilt/crdt/ElementId;Lus/tractat/kuilt/crdt/JsonContent;)Lus/tractat/kuilt/crdt/Quilted;
 	public fun piece (Lus/tractat/kuilt/crdt/JsonCrdt;)Lus/tractat/kuilt/crdt/JsonCrdt;
 	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
-	public final fun remove-V4bVmxY (Ljava/lang/String;Lus/tractat/kuilt/crdt/JsonPath;)Lus/tractat/kuilt/crdt/Quilted;
-	public final fun set-A2Ggm7A (Ljava/lang/String;Lus/tractat/kuilt/crdt/JsonPath;Lus/tractat/kuilt/crdt/JsonContent;)Lus/tractat/kuilt/crdt/Quilted;
 	public fun toString ()Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/crdt/JsonCrdt$Companion {
 	public final fun empty ()Lus/tractat/kuilt/crdt/JsonCrdt;
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/crdt/JsonEditor {
+	public final fun elements (Lus/tractat/kuilt/crdt/JsonPath;)Ljava/util/List;
+	public final fun get (Ljava/lang/String;)Lus/tractat/kuilt/crdt/JsonContent;
+	public final fun get (Lus/tractat/kuilt/crdt/JsonPath;)Lus/tractat/kuilt/crdt/JsonContent;
+	public final fun getContent ()Lus/tractat/kuilt/crdt/JsonContent$Object;
+	public final fun insert (Lus/tractat/kuilt/crdt/JsonPath;Lus/tractat/kuilt/crdt/ElementId;Lus/tractat/kuilt/crdt/JsonContent;)Lus/tractat/kuilt/crdt/ElementId;
+	public final fun remove (Lus/tractat/kuilt/crdt/JsonPath;)V
+	public final fun set (Lus/tractat/kuilt/crdt/JsonPath;Lus/tractat/kuilt/crdt/JsonContent;)V
 }
 
 public final class us/tractat/kuilt/crdt/JsonPath {

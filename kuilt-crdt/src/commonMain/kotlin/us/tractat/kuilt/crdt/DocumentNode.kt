@@ -21,7 +21,7 @@ internal class DocumentNode(
     val elements: DotMap<Position, DocumentNode> = DotMap(),
 ) : DotStore<DocumentNode> {
 
-    /** The stores in this one. No dot stands in two of them, and [CausalMap.apply] checks that. */
+    /** The stores in this one. No dot stands in two of them, and [CausalMap.changeTo] checks that. */
     val parts: List<DotStore<*>> get() = listOf(values, objects, fields, lists, elements)
 
     override val dots: Set<Dot> get() = values.dots + objectDots + listDots
@@ -51,6 +51,21 @@ internal class DocumentNode(
         is PathStep.Element -> elements.entries[step.position]
     }
 
+    /** This place with [node] at [step], or with nothing there if [node] is bottom. All else stays as it is. */
+    fun with(step: PathStep, node: DocumentNode): DocumentNode = when (step) {
+        is PathStep.Key -> DocumentNode(values, objects, fields.with(step.name, node), lists, elements)
+        is PathStep.Element -> DocumentNode(values, objects, fields, lists, elements.with(step.position, node))
+    }
+
+    /** What stands here under one of [some]. */
+    fun of(some: Set<Dot>): DocumentNode = DocumentNode(
+        DotFun(values.values.filterKeys { it in some }),
+        DotSet(objects.dots.intersect(some)),
+        fields.of(some),
+        DotSet(lists.dots.intersect(some)),
+        elements.of(some),
+    )
+
     /** The elements of the list here, first to last. */
     fun order(): List<Position> = elements.entries.keys.sorted()
 
@@ -79,6 +94,15 @@ internal class DocumentNode(
     override fun hashCode(): Int = parts.hashCode()
     override fun toString(): String = "DocumentNode($values, $objects, $fields, $lists, $elements)"
 }
+
+private fun <K> DotMap<K, DocumentNode>.with(key: K, node: DocumentNode): DotMap<K, DocumentNode> {
+    val changed = LinkedHashMap(entries)
+    if (node.isBottom) changed.remove(key) else changed[key] = node
+    return DotMap(changed)
+}
+
+private fun <K> DotMap<K, DocumentNode>.of(some: Set<Dot>): DotMap<K, DocumentNode> =
+    if (entries.isEmpty()) this else DotMap(entries.mapValues { it.value.of(some) }.filterValues { !it.isBottom })
 
 /** What can stand at a place. */
 internal enum class Kind { VALUE, OBJECT, LIST }

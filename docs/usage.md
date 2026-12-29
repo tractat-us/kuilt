@@ -473,16 +473,19 @@ propagates any `Quilted<S>` over a `Seam` with no application-level merge
 calls. For collaborative JSON documents, use `JsonCrdt`:
 
 ```kotlin
-// Write by path. What goes on the wire is the change, whatever else the document holds.
+// Write by path. All that the block writes goes on the wire as one change, whatever else the document holds.
 val venues = JsonPath("venues")
 quilter.mutate {
-    it.insert(replica, venues, after = it.elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value("Café")))
+    it.edit(replica) {
+        insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value("Café")))
+        set(JsonPath("title"), JsonContent.Value("Dinner"))
+    }
 }
 
 // Outside a replicator, absorb the change to hold the resulting document:
-val doc = JsonCrdt.empty().piece { it.set(replica, JsonPath("title"), JsonContent.Value("Hello")) }
+val doc = JsonCrdt.empty().piece { it.edit(replica) { set(JsonPath("title"), JsonContent.Value("Hello")) } }
 
-// Each write says who makes it. Reuse an earlier id only if `bytes` holds every write ever made
+// Each edit says who makes it. Reuse an earlier id only if `bytes` holds every write ever made
 // under it and nobody else is writing as it (the `ReplicaId` KDoc states the rule).
 val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
 ```

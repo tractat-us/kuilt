@@ -975,6 +975,7 @@ public class Quilter<S : Quilted<S>>(
      * same snapshot and max-joining each other's update away — the lost-update class that
      * bit same-replica counter increments. [transform] must be pure, fast, and
      * non-suspending: it runs inside the locked section (I/O stays outside, as everywhere).
+     * It runs once, so a value that it sets outside, such as the id of a new element, is of the change that was made.
      *
      * **[transform] must not write this replicator.** A write inside it would start from the same state as the patch that
      * [transform] returns. Both would name what they add alike, and the merge would then drop both (#4819). So it throws. Make
