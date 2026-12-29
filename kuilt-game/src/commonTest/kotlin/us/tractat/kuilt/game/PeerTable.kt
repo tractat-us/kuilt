@@ -52,7 +52,11 @@ internal class Life(val seam: Seam, private val scope: CoroutineScope, private v
 }
 
 /** Peers that come and go through the real entry points, each run on a scope and a link of its own. */
-internal class PeerTable(private val test: TestScope, private val livenessConfig: HeartbeatConfig? = fastLivenessConfig()) {
+internal class PeerTable(
+    private val test: TestScope,
+    private val livenessConfig: HeartbeatConfig? = fastLivenessConfig(),
+    private val scope: CoroutineScope = test.backgroundScope,
+) {
     private val loom = InMemoryLoom()
     private var runs = 0L
 
@@ -64,7 +68,7 @@ internal class PeerTable(private val test: TestScope, private val livenessConfig
         clockSetBack: Duration = Duration.ZERO,
     ): Life {
         val seam = loom.weave(Rendezvous.Existing(InMemoryTag(id), selfId = PeerId(id)))
-        val parent = test.backgroundScope.coroutineContext
+        val parent = scope.coroutineContext
         val scope = CoroutineScope(parent + SupervisorJob(parent.job))
         val seed = ++runs
         val wallClock = { START + test.testScheduler.currentTime.milliseconds - clockSetBack }

@@ -118,9 +118,8 @@ class RestartedPeerTest {
         )
     }
 
-    private fun withEitherWallClock(body: suspend PeerTable.(back: Duration) -> Unit) {
-        for (back in listOf(Duration.ZERO, 1.hours)) {
-            runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { PeerTable(this).body(back) }
+    private fun withEitherWallClock(body: suspend PeerTable.(back: Duration) -> Unit) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            inEachOf(0..1) { hours, round -> PeerTable(this, scope = round).body(hours.hours) }
         }
-    }
 }

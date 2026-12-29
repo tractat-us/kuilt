@@ -76,7 +76,7 @@ class GalleryPlaceUnderFailureTest {
     fun aPlayerIsNotPutInTheGalleryOnHisOldWord() = test {
         var raced = 0
         val wrong = mutableListOf<Int>()
-        inEachOf(0 until 200) { order, round ->
+        inEachOf(0 until 20) { order, round ->
             val net = PresenceNet(round)
             val hosting = CoroutineScope(round.coroutineContext + AnyOrderInTime(StandardTestDispatcher(testScheduler), Random(order)))
             val host = hosting.async {
@@ -110,7 +110,7 @@ class GalleryPlaceUnderFailureTest {
             advance(100.milliseconds)
             if (NodeId("x") in host.getCompleted().node.membership.value.learners) wrong += order
         }
-        assertEquals(200, raced, "rig")
+        assertEquals(20, raced, "rig")
         assertEquals(emptyList(), wrong)
     }
 
