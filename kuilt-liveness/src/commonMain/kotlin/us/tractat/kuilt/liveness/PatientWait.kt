@@ -42,7 +42,7 @@ import kotlin.time.Duration.Companion.seconds
  * @param flush returns once all that is queued at the call has left this device. It is called once for each question, if the seam can
  *   tell what arrives. It covers what goes to other peers too, so a peer that takes nothing can hold the time for the others. A seam
  *   that can't tell what is queued returns at once, as the host's end of a [MuxServerLoom][us.tractat.kuilt.core.MuxServerLoom] does.
- *   There the time runs on while the question waits.
+ *   That is enough there, because a send of its own returns only once the link has taken the frame.
  */
 @CoreInternalApi
 public class PatientWait(

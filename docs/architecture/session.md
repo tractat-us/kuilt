@@ -127,9 +127,6 @@ stand still until this end's own message has left the device. What this end send
 `Welcome`, and the host for the proof. Both use `PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't
 tell what arrives it is the plain 30 s.
 
-**The host's end of a `MuxServerLoom` can't tell yet what still waits on its device,** since `flush` is `Unsupported` there. A challenge
-that stands behind 30 s of the host's own frames is dropped, and the joiner has to try again.
-
 **A joiner whose host's app has hung gives up after 30 s if little else comes from that device.** The heartbeats of another room are
 little. A voice call is not, nor is a large frame, and there it can take the 5 minutes. The same goes for a room that nobody hosts.
 

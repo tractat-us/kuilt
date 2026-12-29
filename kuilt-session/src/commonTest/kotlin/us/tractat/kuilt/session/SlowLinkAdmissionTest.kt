@@ -119,6 +119,20 @@ class SlowLinkAdmissionTest {
         assertEquals(1, room.roster.value.size, "the joiner is in")
     }
 
+    /** The same on a hub. It can't be flushed, but a send of its own returns only once the link has taken the frame. */
+    @Test
+    fun aHubKeepsItsChallengeOpenWhileItStandsBehindItsOwnFrame() = slowTable {
+        joinerRoom().leave()
+        delay(1.seconds)
+        events.clear()
+        launchLarge(from = blobOfHost)
+        delay(1.seconds)
+        val room = joinerRoom()
+        delay(100.seconds)
+        assertEquals(emptyList(), against(), "nobody is given up")
+        assertEquals(1, room.roster.value.size, "the joiner is in")
+    }
+
     /** The heartbeats of another room, say. They come from the same device, and they are no answer. */
     @Test
     fun aJoinerGivesUpAfter30SecondsWhenTheHostsAppHangsAndAnotherChannelGoesOn() = slowTable(hostAnswers = false) {
