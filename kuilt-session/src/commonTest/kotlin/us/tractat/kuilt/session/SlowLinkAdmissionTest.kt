@@ -316,6 +316,7 @@ class SlowLinkAdmissionTest {
         val joinerId = PeerId("b")
         val events = mutableListOf<String>()
         lateinit var host: SeamRoom
+        private var dials = 0
         lateinit var link: Connection
         lateinit var blobOfHost: Seam
         lateinit var blobOfJoiner: Seam
@@ -323,7 +324,6 @@ class SlowLinkAdmissionTest {
         private val source = InMemoryConnectionSource()
         private val hub = MuxServerLoom(source, scope, PeerId("a"), RoomAuthorizer.AllowAll, dispatcher(), random = Random(0))
         private val memory = LinkMemory(joinerId)
-        private var dials = 0
         private val dialer = object : Loom {
             override fun capability(): TransportCapability = testCapability()
 
