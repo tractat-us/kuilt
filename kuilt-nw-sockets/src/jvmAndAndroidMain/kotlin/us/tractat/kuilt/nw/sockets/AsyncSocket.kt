@@ -1,6 +1,8 @@
 package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
 import java.net.InetAddress
@@ -68,6 +70,22 @@ internal class AsyncSocket(private val channel: AsynchronousSocketChannel) {
     /** Reads some bytes into [buffer]; returns how many, or `-1` once the peer has stopped sending. */
     suspend fun read(buffer: ByteArray): Int =
         awaitIo(channel) { channel.read(ByteBuffer.wrap(buffer), null, it) }
+
+    /**
+     * Starts a read into [buffer], and does not wait for it. The result is as [read]'s. Giving up the wait for it leaves
+     * the read going and the socket open, so whoever reads next must wait for this one first: a socket takes one at a time.
+     */
+    fun startRead(buffer: ByteArray): Deferred<Int> {
+        val outcome = CompletableDeferred<Int>()
+        try {
+            channel.read(ByteBuffer.wrap(buffer), null, Outcome(outcome))
+        } catch (failure: ShutdownChannelGroupException) {
+            outcome.completeExceptionally(DeadChannelGroupException(failure))
+        }
+        // As in [awaitIo]: a group that is shutting down may never finish it.
+        if (!channel.isOpen) outcome.completeExceptionally(ClosedChannelException())
+        return outcome
+    }
 
     suspend fun writeFully(bytes: ByteArray) {
         val remaining = ByteBuffer.wrap(bytes)
@@ -170,10 +188,25 @@ private class FirstOutcome<T>(
 
     override fun failed(failure: Throwable, attachment: Any?) {
         if (!isOver.compareAndSet(false, true)) return
-        // An accept wraps it, when it took a connection that the group then would not have.
-        val isDeadGroup = failure is ShutdownChannelGroupException || failure.cause is ShutdownChannelGroupException
-        continuation.resumeWithException(if (isDeadGroup) DeadChannelGroupException(failure) else failure)
+        continuation.resumeWithException(failure.orDeadGroup())
     }
+}
+
+/** Completes [result] with the outcome of a read, unless something else has. */
+private class Outcome(private val result: CompletableDeferred<Int>) : CompletionHandler<Int, Any?> {
+    override fun completed(count: Int, attachment: Any?) {
+        result.complete(count)
+    }
+
+    override fun failed(failure: Throwable, attachment: Any?) {
+        result.completeExceptionally(failure.orDeadGroup())
+    }
+}
+
+/** An accept wraps it, when it took a connection that the group then would not have. */
+private fun Throwable.orDeadGroup(): Throwable {
+    val isDeadGroup = this is ShutdownChannelGroupException || cause is ShutdownChannelGroupException
+    return if (isDeadGroup) DeadChannelGroupException(this) else this
 }
 
 /**

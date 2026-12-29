@@ -30,9 +30,9 @@ import kotlin.time.Duration
  * take twenty seconds to be found again. The loom then redials whoever it was connected to, and the session
  * comes back, now and then only after some more tries.
  *
- * **Close the loom when you are done with it**, after the seam. Its threads and sockets go within seconds, once
- * the peers have been told goodbye. A loom that is only dropped keeps them, and an open seam keeps the process
- * from ending. A process that is killed says no goodbye, and stays on other devices' lists for up to an hour.
+ * **Close the loom when you are done with it**, after the seam. It tells the peers goodbye. Its threads and sockets
+ * go once the peers have closed too, 60 seconds later at the latest. A loom that is only dropped keeps them, and an
+ * open seam keeps the process from ending. A process that is killed says no goodbye, and stays on other devices' lists for up to an hour.
  *
  * Weave on a real clock: the loom takes its own timeouts from whoever calls it.
  *

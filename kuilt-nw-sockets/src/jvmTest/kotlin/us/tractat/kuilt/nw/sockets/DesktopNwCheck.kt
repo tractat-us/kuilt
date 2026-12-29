@@ -62,6 +62,7 @@ fun main(args: Array<String>) {
     }
     val mine = { Thread.getAllStackTraces().keys.filter { it.name.startsWith(SOCKET_THREADS) || "JmDNS" in it.name } }
     val patience = TimeSource.Monotonic.markNow()
-    while (mine().isNotEmpty() && patience.elapsedNow() < 20.seconds) Thread.sleep(100)
+    while (mine().isNotEmpty() && patience.elapsedNow() < 75.seconds) // a peer that does not close holds them for 60 s
+        Thread.sleep(100)
     say("closed; threads left: ${mine().map { it.name }}")
 }
