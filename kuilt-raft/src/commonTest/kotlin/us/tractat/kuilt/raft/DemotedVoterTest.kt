@@ -2,12 +2,11 @@
 
 package us.tractat.kuilt.raft
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -281,7 +280,7 @@ class DemotedVoterTest {
     /** Every role that [node] takes, in order. The collector runs inside the assignment, so it sees one that lasts no time too. */
     private fun TestScope.everyRole(node: RaftNode): List<RaftRole> {
         val seen = mutableListOf<RaftRole>()
-        CoroutineScope(backgroundScope.coroutineContext + Dispatchers.Unconfined).launch { node.role.collect { seen += it } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { node.role.collect { seen += it } }
         return seen
     }
 
