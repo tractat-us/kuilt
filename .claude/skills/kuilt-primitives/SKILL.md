@@ -5,7 +5,7 @@ description: Use BEFORE writing networking, sync, telemetry or scheduling code o
 
 # kuilt primitives — check before you build
 
-kuilt very likely ships the thing you are about to write. The four below are the ones
+kuilt very likely ships the thing you are about to write. The five below are the ones
 written by hand most often, so they route from here. For anything else, open the one
 reference file your family names: it lists every route, row by row.
 
