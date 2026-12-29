@@ -108,7 +108,10 @@ internal interface JoinerResumeHost {
      */
     fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant)
 
-    /** The link still moves, so the reconnect now ends at [windowDeadline] at the earliest. Nothing happens if the host is back already. */
+    /**
+     * The link still moves, so the reconnect now ends at [windowDeadline] at the earliest. The host's `Welcome` may be handled on another
+     * thread meanwhile. So the room tells the new time only if it still holds its host as gone, and decides and tells it under its lock.
+     */
     fun onWindowMoved(hostId: PeerId, windowDeadline: Instant)
 
     /**
@@ -149,7 +152,7 @@ internal interface JoinerResumeHost {
  * @property reason the refuser's free text, verbatim.
  * @property attempt 1-based index of this refusal within the current reconnect episode.
  * @property elapsed time since the episode began, against [budget].
- * @property budget the [HeartbeatConfig.reconnectWindow] the whole episode is spending.
+ * @property budget the [HeartbeatConfig.reconnectWindow]. An episode on a slow link can last longer, so [elapsed] can be more.
  */
 internal data class ResumeRefusal(
     val host: PeerId,
@@ -476,8 +479,9 @@ internal class JoinerResumeMachine(
      *
      * **On a slow link the window moves (#3620).** The host's answer, or the Hello, can stand behind a large frame for longer than any
      * fixed time. So the window starts again while bytes come from the host fast enough, and stands still while a Hello still waits on
-     * this device ([PatientWait]), up to 32 MiB and [LONGEST_RETURN] for the whole return. Each move is told
-     * ([JoinerResumeHost.onWindowMoved]). One attempt waits for its answer by the same rule, with [HeartbeatConfig.resumeTimeout].
+     * this device ([PatientWait]), up to 32 MiB and [LONGEST_RETURN] for the whole return, or [HeartbeatConfig.reconnectWindow] if that is
+     * longer. Each move is told ([JoinerResumeHost.onWindowMoved]). One attempt waits for its answer by the same rule, with
+     * [HeartbeatConfig.resumeTimeout]. Once the host has refused in this episode, nothing moves any more. The time told last stands.
      *
      * **No dwell any more.** A `Resume` to a host that never saw the blip (#1637) was refused
      * `ResumeWindowNotYetOpen` until a dwell gave up on it. A Hello needs none: the host restores a
@@ -545,7 +549,7 @@ internal class JoinerResumeMachine(
         // written by the block below, and read only once that has ended, so it needs no lock.
         var failureReason: FailureReason = FailureReason.WindowExpired
         val whole = patientWait(heartbeatConfig.reconnectWindow)
-        val resumed = whole.orNull(onMoreTime = { left -> host.onWindowMoved(hostId, clock() + left) }) {
+        val resumed = whole?.orNull(onMoreTime = { left -> host.onWindowMoved(hostId, clock() + left) }) {
             var ok = false
             // The last refusal this loop has already reported, by its per-episode index. [refusal] is
             // sticky, so without this a single reject would be re-reported on every later iteration.
@@ -643,7 +647,7 @@ internal class JoinerResumeMachine(
                     // line would be invisible on exactly the hardware this exists to diagnose.
                     //
                     // Bounded by the retry cadence, not by traffic: at most one line per
-                    // [HeartbeatConfig.interval] of the [HeartbeatConfig.reconnectWindow] budget, and
+                    // [HeartbeatConfig.interval] for as long as the episode lasts, and
                     // only when a refusal was taken — a healthy session, a transient re-weave failure,
                     // and a silent host all add nothing.
                     if (refusalNow != null && refusalNow.attempt > reportedRefusals) {
@@ -895,17 +899,24 @@ internal class JoinerResumeMachine(
     private suspend fun awaitFlightBounded(
         deferred: CompletableDeferred<JoinerOutcome>,
     ): JoinerOutcome {
-        val wait = patientWait(heartbeatConfig.resumeTimeout)
+        val wait = patientWait(heartbeatConfig.resumeTimeout) ?: return settleOrAwait(deferred, JoinerOutcome.TimedOut)
         // The Hello has been sent, and may still be queued on this device. With this the wait looks whether it is.
         wait.asking { }
         return wait.orNull { awaitVerdictOrTear(deferred) } ?: settleOrAwait(deferred, JoinerOutcome.TimedOut)
     }
 
-    /** Waits for the host, and longer while a slow link still moves (#3620). The time between two attempts counts like any other. */
-    private fun patientWait(timeout: Duration) =
-        PatientWait(timeout, longest = maxOf(LONGEST_RETURN, timeout), peers = { setOfNotNull(host.hostPeer()) }, seam::arrivedFrom) {
-            seam.flush(Duration.INFINITE)
-        }
+    /**
+     * Waits for the host, and longer while a slow link still moves (#3620). The time between two attempts counts like any other. `null` if
+     * the [timeout] is zero or less, which leaves no time to wait.
+     */
+    private fun patientWait(timeout: Duration): PatientWait? {
+        if (!timeout.isPositive()) return null
+        val longest = maxOf(LONGEST_RETURN, timeout)
+        return PatientWait(timeout, longest, peers = { setOfNotNull(host.hostPeer()) }, ::arrivedWhileUnanswered) { seam.flush(Duration.INFINITE) }
+    }
+
+    /** `null` once the host has refused in this episode. Its answer got through, so the link is quick enough, and the time runs on. */
+    private fun arrivedWhileUnanswered(peer: PeerId): Long? = if (lock.withLock { refusal != null }) null else seam.arrivedFrom(peer)
 
     /**
      * Settle [deferred] as [result] if it still holds the slot, then return whatever it finally
