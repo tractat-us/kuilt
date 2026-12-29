@@ -10678,14 +10678,16 @@ tasks.register<Exec>("verifyCapabilityProbeManifest") {
     commandLine("python3", ".github/scripts/capability-probes.py", "--self-test")
 }
 
-// The marks in every committed `api/wire/<module>.wire`, and the comparison with the floor release (#4572). A kuilt
-// from the floor on shares rooms with every later one, so after that release a fixed type may not change, a growing
-// one may only gain optional fields, and an open one may also gain kinds. `checkWireFormats` keeps the files true to the
-// code, one module at a time; this reads the files alone. The rules and their positive controls are in
-// `:kuilt-wire-dump`'s tests.
+// The marks in every committed `api/wire/<module>.wire`, the golden vectors, and the comparison of both with every
+// release from the floor on (#4572). A kuilt from the floor on shares rooms with every later one, so after that release
+// a fixed type may not change, a growing one may only gain optional fields, and an open one may also gain kinds.
+// `checkWireFormats` keeps the files true to the code, one module at a time; this reads the files alone. The rules and
+// their positive controls are in `:kuilt-wire-dump`'s tests.
 //
-// Until somebody tags the floor there is nothing to compare with, and the task says so. ci.yml fetches the tag once it
-// exists, so the comparison starts by itself. To raise the floor, change `kuiltFloor`.
+// Until somebody tags the floor there is nothing to compare with, and the task says so. ci.yml fetches the releases, so
+// the comparison starts by itself. A `kuiltFloor` without a tag fails once a release has had a floor. To raise the
+// floor, release it and then change `kuiltFloor`. That this task and `checkWireFormats` run in the PR build at all is
+// arm 4 of .github/scripts/abi-gate-control.sh.
 val wireDump = configurations.create("wireDump") {
     isCanBeConsumed = false
     attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
@@ -10693,7 +10695,7 @@ val wireDump = configurations.create("wireDump") {
 dependencies { wireDump(project(":kuilt-wire-dump")) }
 val verifyWireFormats by tasks.registering(JavaExec::class) {
     group = "verification"
-    description = "Check the marks of every wire format, and what has changed since the floor release."
+    description = "Check the marks of every wire format, and what has changed since each release from the floor on."
     classpath(wireDump)
     mainClass.set("us.tractat.kuilt.wiredump.WireFormatsKt")
     args("verify", rootDir.path, "v" + providers.gradleProperty("kuiltFloor").get())
