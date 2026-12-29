@@ -537,6 +537,10 @@ public class MoveOp<V>(
  * Broadcast to peers so they can apply the same trim via [MovableTree.applyCompact].
  * Receiving the same [MoveTreeCompact] twice is idempotent.
  *
+ * **To send it in parts, keep the order.** [MovableTree.compact] gives [droppedDots] in the order in which the ops may
+ * go. So the first of them are a clean-up by themselves, however many. Others are not: without a dropped op, another one that
+ * is still there can take effect and move a node. Merging and storing do not keep the order.
+ *
  * The [droppedDots] are re-emitted by [MovableTree.causalDots] in the compacted tree so that the
  * Quilter's contiguous delivered frontier has no holes after GC removes raw ops from the log.
  */

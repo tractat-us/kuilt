@@ -120,6 +120,59 @@ class QuilterTooLargeWriteTest {
         notes.apply(noteOf(2, LIMIT))
     }
 
+    /** A mesh has no limit to tell without a link, and the peer most likely comes back with the one it had. */
+    @Test
+    fun `the last limit stays while nobody is there and also while a peer brings none`() = runTest {
+        val fake = roomOfTwo()
+        val seam = LimitedSeam(fake, LIMIT)
+        val notes = notes(seam)
+        runCurrent()
+        fun refuses(name: String) {
+            assertFailsWith<WriteTooLarge>(name) { notes.apply(noteOf(1, LIMIT)) }
+            runCurrent()
+            notes.apply(Patch(GSet.of(name)))
+            runCurrent()
+        }
+        refuses("before")
+        seam.maxPayloadBytes = null
+        fake.removePeer(PEER)
+        runCurrent()
+        refuses("away")
+        fake.addPeer(PEER)
+        runCurrent()
+        refuses("back")
+        seam.maxPayloadBytes = 2 * LIMIT
+        runCurrent()
+        refuses("one refusal")
+        notes.apply(noteOf(1, LIMIT))
+    }
+
+    /**
+     * Writes wait behind a send that hangs. With nobody there, the seam has no limit yet. If that counted as "no limit",
+     * they would be joined to one that the first peer's link does not carry.
+     */
+    @Test
+    fun `writes from before the first peer are not joined over the limit that it brings`() = runTest {
+        val fake = FakeSeam(selfId = SELF, initialPeers = setOf(SELF))
+        val seam = LimitedSeam(fake, null)
+        val gate = CompletableDeferred<Unit>()
+        val notes = notes(WaitingSeam(seam, gate))
+        runCurrent()
+        repeat(20) { n -> notes.apply(noteOf(n, LIMIT / 4)) }
+        runCurrent()
+        val held = notes.heldForTest.size
+        seam.maxPayloadBytes = LIMIT
+        fake.addPeer(PEER)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertAll(
+            { assertTrue(held > 5, "rig: $held writes were held") },
+            { assertTrue(seam.broadcasts.max() <= LIMIT, "the largest message: ${seam.broadcasts.max()}") },
+            { assertTrue(seam.broadcasts.size < 20, "rig: they are joined up to the limit") },
+        )
+    }
+
     /** A bonded link can come or go under a peer that stays. */
     @Test
     fun `a limit that rose while nobody came or went is seen after one refusal`() = runTest {

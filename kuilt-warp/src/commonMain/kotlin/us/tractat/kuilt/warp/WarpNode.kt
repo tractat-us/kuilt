@@ -1244,9 +1244,18 @@ public class WarpNode(
         // delta ships only this peer's own singleton — every other claimant reached the receiver
         // through that peer's own announcement, so nothing is uniquely carried by the sender's
         // merged set. See the #2086 note on [removeFromQueue] for the one race where that differs.
-        lock.withLock {
-            lock.mutate(intentQuilter) { intents -> intents.put(replica, taskId, GSet.of(selfId)) }
+        val announced = lock.withLock {
+            try {
+                lock.mutate(intentQuilter) { intents -> intents.put(replica, taskId, GSet.of(selfId)) }
+                true
+            } catch (tooLarge: WriteTooLarge) {
+                // Whoever queued it has a connection that carries more. This runs in the collector of the queue, which has to go on.
+                logger.warn { "WarpNode($selfId): not claiming $taskId, since nobody could be told: ${tooLarge.message}" }
+                inFlight.remove(taskId)
+                false
+            }
         }
+        if (!announced) return
 
         val mustSettle = lock.withLock {
             val sinceChange = clock() - lastRingChangeAt
@@ -1722,7 +1731,12 @@ public class WarpNode(
             } catch (tooLarge: WriteTooLarge) {
                 // The task ran, and would only run again to the same end. So it is over, and everybody can read why.
                 logger.warn { "WarpNode($selfId): the result of $taskId reaches nobody: ${tooLarge.message}" }
-                writeResult(taskId, OpResult.failure("the result is too large to share: ${tooLarge.message}"))
+                try {
+                    writeResult(taskId, OpResult.failure(RESULT_TOO_LARGE))
+                } catch (stillTooLarge: WriteTooLarge) {
+                    // The id alone is too long. The caller takes the task out of the queue all the same.
+                    logger.warn { "WarpNode($selfId): nor can anybody be told that $taskId is over: ${stillTooLarge.message}" }
+                }
             }
         }
     }
@@ -1783,6 +1797,9 @@ public class WarpNode(
 
         /** Mux-channel for the [CoordinationKind.Coordinated] task queue. */
         const val CHANNEL_COORD_QUEUE: Byte = 0x05
+
+        /** Short, since it has to fit where a result did not. */
+        const val RESULT_TOO_LARGE = "the result is too large to share"
 
         /** Mux-channel reserved for the node-owned [BobbinExchange] (lazy fetch-and-run). */
         const val CHANNEL_BOBBIN: Byte = 0x06

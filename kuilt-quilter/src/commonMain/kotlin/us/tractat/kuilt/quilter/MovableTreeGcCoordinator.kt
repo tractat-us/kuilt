@@ -111,6 +111,7 @@ public class MovableTreeGcCoordinator<V>(
                 "[movabletree-gc] compacting ${compactOp.droppedDots.size} op(s) at " +
                     "stableCut=${cut.stableCut} frontierMax=${cut.frontierMax}"
             }
+            // In the order that compact gives, so that a part is a clean-up by itself, here and at a peer that has only that.
             val allFit = compactInParts(compactOp.droppedDots.toList()) { part ->
                 applyCompaction(compactDelta(MoveTreeCompact(part.toSet())))
             }

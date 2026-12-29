@@ -4,6 +4,7 @@ package us.tractat.kuilt.quilter
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.getAndUpdate
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -279,6 +280,9 @@ public fun interface MonotonicMillis {
  * it to catch up stays behind. Both are logged as warnings, with the size and the limit (#3144).
  *
  * The limit used is the last one read: as peers come and go, with each send, and after a refusal.
+ * **With nobody connected the last limit stays.** A connection with no link has none to tell, and the peer that comes
+ * back most likely brings the old one. So an app hears of a write that is too large while it is offline, and not when it is
+ * too late to change. A new `Quilter` that has not met anybody has no limit yet.
  *
  * ## Peers on another build
  * Members of a room need not run the same version. A field or a kind of message this build does not
@@ -592,9 +596,10 @@ public class Quilter<S : Quilted<S>>(
     internal val heldForTest: List<S> get() = lock.section { held.map { it.delta } }
 
     /**
-     * [Seam.maxPayloadBytes] as last read, or `null` before the first read. A write never reads it itself,
-     * because a mesh takes its own lock to answer ([sendFullStateOrReplay]), and the writer may hold one of its
-     * own. It is read here, as [Seam.peers] changes, with each send, and after a refusal ([notePayloadLimit]).
+     * [Seam.maxPayloadBytes] as last read, or `null` before the first read. A write never reads it under [lock],
+     * because a mesh takes its own lock to answer ([sendFullStateOrReplay]). It is read here, as [Seam.peers]
+     * changes, with each send, and after a refusal ([notePayloadLimit]). On a dispatcher that runs at once, the last
+     * two are on the writer's thread, after it has let go of [lock].
      */
     private val payloadLimit = atomic(seam.maxPayloadBytes?.let(::PayloadLimit))
     private val knownPeers: MutableSet<PeerId> = mutableSetOf()
@@ -889,7 +894,7 @@ public class Quilter<S : Quilted<S>>(
 
         val peersJob = seam.peers
             .onEach { currentPeers ->
-                learnPayloadLimit()
+                notePayloadLimit()
                 onPeersChanged(currentPeers)
             }
             .launchIn(this.scope)
@@ -1610,7 +1615,7 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * The frame of a new local write, or [WriteTooLarge] when the seam does not carry it. Before the write has changed
+     * The frame of a new local write, or [WriteTooLarge] when the seam does not promise to carry it. Before the write has changed
      * anything, and with the highest seq it can get: each write held before it takes one at most. Under [lock].
      */
     private fun encodeToFit(delta: S): ByteArray {
@@ -1670,20 +1675,17 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Reads [payloadLimit]. A burst can be held before the first read, and is then kept write by write
-     * ([fitTogether]), so the first read joins it. A [keep] that saw no limit had [lock], so this waits
-     * for it and finds its write.
+     * Reads [payloadLimit]. A seam that says `null` changes no limit that was read before: most often its last
+     * link is gone, and the next one brings a limit again. Nor is that a first read while nobody is there.
+     *
+     * A burst can be held before the first read, and is then kept write by write ([fitTogether]), so the first
+     * read joins it. A [keep] that saw no limit had [lock], so this waits for it and finds its write.
      */
-    private fun notePayloadLimit() = notePayloadLimit(seam.maxPayloadBytes)
-
-    /** [notePayloadLimit] as peers come and go. A seam with nobody on it may have no limit yet, and that is not a first read. */
-    private fun learnPayloadLimit() {
+    private fun notePayloadLimit() {
         val bytes = seam.maxPayloadBytes
-        if (bytes != null || payloadLimit.value != null) notePayloadLimit(bytes)
-    }
-
-    private fun notePayloadLimit(bytes: Int?) {
-        if (payloadLimit.getAndSet(PayloadLimit(bytes)) != null) return
+        if (bytes == null && seam.peers.value.none { it != seam.selfId }) return
+        val before = payloadLimit.getAndUpdate { known -> if (bytes == null && known?.bytes != null) known else PayloadLimit(bytes) }
+        if (before != null) return
         lock.section {
             val separate = held.toList()
             held.clear()

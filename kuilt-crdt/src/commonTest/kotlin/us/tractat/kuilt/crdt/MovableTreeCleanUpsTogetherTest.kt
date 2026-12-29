@@ -122,6 +122,23 @@ class MovableTreeCleanUpsTogetherTest {
         })
     }
 
+    /** A link that carries little gets a clean-up in parts, and any part may be the last one that arrives. */
+    @Test
+    fun `the first moves that go can go by themselves`() {
+        var parts = 0
+        repeat(1_500) { seed ->
+            val log = randomLog(Random(seed), nodes = 3 + seed % 3, moves = 20)
+            val whole = droppedFrom(log).toList()
+            for (size in 1 until whole.size) {
+                val rest = whole.take(size).toSet().let { part -> log.filter { it.dot !in part } }
+                assertEquals(replayLog(log), replayLog(rest), "seed $seed, $size of ${whole.size}")
+                assertEquals(whole.toSet(), whole.take(size).toSet() + droppedFrom(rest), "seed $seed, $size of ${whole.size}, and the others go later")
+                parts++
+            }
+        }
+        assertTrue(parts > 10_000, "only $parts parts")
+    }
+
     @Test
     fun `it stops after so many steps and goes on from there`() {
         val log = randomLog(Random(1), nodes = 40, moves = 2_000)
@@ -142,7 +159,7 @@ class MovableTreeCleanUpsTogetherTest {
 
     /**
      * Rooms of three or four that write, hear each other in any order between authors, and clean up at what they know
-     * of the others. In half of them the members do not agree on who is here. Then a node can end elsewhere, as with a
+     * of the others, some of it in parts. In half of them the members do not agree on who is here. Then a node can end elsewhere, as with a
      * phone that left, but all copies stay equal.
      */
     @Test
@@ -229,7 +246,9 @@ class MovableTreeCleanUpsTogetherTest {
             stable[at] = stable[at].ceilWith(all.reduce(VersionVector::floorWith))
             val (_, cleanUp) = trees[at].compact(stable[at], all.reduce(VersionVector::ceilWith), mine) ?: return
             cleanUps++
-            send(at, MovableTree.empty<String>().applyCompact(cleanUp))
+            // Sometimes in parts, and sometimes the rest never follows.
+            val parts = cleanUp.droppedDots.chunked(if (random.nextBoolean()) cleanUp.droppedDots.size else 1 + random.nextInt(3))
+            parts.take(1 + random.nextInt(parts.size)).forEach { send(at, MovableTree.empty<String>().applyCompact(MoveTreeCompact(it.toSet()))) }
         }
     }
 

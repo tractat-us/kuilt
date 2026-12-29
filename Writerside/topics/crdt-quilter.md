@@ -22,6 +22,8 @@ Each write goes out as one message, and a connection limits how large a message 
 
 The limit can fall when somebody joins over a connection that carries less. A write from just before can then miss a peer, and that peer gets none of your later writes either. The same happens to a newcomer when the whole shared state has grown over the limit. `Quilter` logs a warning for both. So keep the state well under the limit of the smallest connection you expect.
 
+While nobody is connected, `Quilter` keeps the last limit it knew. A write that is too large for it is refused offline too. Before the first peer has joined there is no limit yet.
+
 ## Multiplexing multiple replicators over one Seam
 
 `Seam.incoming` is single-collection per the kuilt contract. If two replicators tried to collect the same `Seam` independently, one would starve. `MuxSeam` (`kuilt-core`) solves this: it wraps the underlying seam, owns the single collection via `shareIn`, and prefixes frames with a 1-byte channel tag:

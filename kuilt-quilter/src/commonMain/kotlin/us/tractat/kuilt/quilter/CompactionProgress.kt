@@ -2,6 +2,7 @@ package us.tractat.kuilt.quilter
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.StateFlow
+import us.tractat.kuilt.crdt.MoveTreeCompact
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.CompactionProgress")
 
@@ -29,8 +30,11 @@ internal fun <S> checkCompactionApplied(state: StateFlow<S>, before: S) {
 }
 
 /**
- * Applies a compaction of [items] with [apply], in halves where the whole is more than the connection carries in one
- * message ([WriteTooLarge]). Each item is droppable by itself, so any part of a compaction is one too.
+ * Applies a compaction of [items] with [apply], in halves where the whole is more than the connection promises to carry
+ * in one message ([WriteTooLarge]).
+ *
+ * The parts go in the order of [items], and any of them may be the last: the app closes, or no more fits. So what has gone
+ * by then must be a compaction by itself. In a list each element can go alone. In a tree the order decides ([MoveTreeCompact]).
  *
  * Returns `false` when not even one item fits. What was not applied then stays for a later evaluation.
  */

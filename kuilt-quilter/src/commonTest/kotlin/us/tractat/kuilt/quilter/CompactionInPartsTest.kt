@@ -36,9 +36,9 @@ class CompactionInPartsTest {
         val typed = (1..REMOVED).fold(Rga.empty<String>()) { list, n -> list.insertAfter(author, RgaId.HEAD, "$n").first }
         compacts(
             state = (1..REMOVED).fold(typed) { list, _ -> checkNotNull(list.removeAt(0)).first },
-            whole = { it.compact(vv, vv, vv)?.first },
+            whole = { it.compact(vv)?.first },
             sizeOf = { it.causalDots().size },
-        ) { state, scope, apply -> RgaGcCoordinator(state, covered, MutableStateFlow(vv), apply, scope = scope) }
+        ) { state, scope, apply -> RgaGcCoordinator(state, covered, apply, scope = scope) }
     }
 
     @Test
@@ -46,18 +46,22 @@ class CompactionInPartsTest {
         val typed = (1..REMOVED).fold(Fugue.empty<String>()) { list, n -> list.insertAt(author, 0, "$n").first }
         compacts(
             state = (1..REMOVED).fold(typed) { list, _ -> checkNotNull(list.removeAt(0)).first },
-            whole = { it.compact(vv, vv, vv)?.first },
+            whole = { it.compact(vv)?.first },
             sizeOf = { it.causalDots().size },
-        ) { state, scope, apply -> FugueGcCoordinator(state, covered, MutableStateFlow(vv), apply, scope = scope) }
+        ) { state, scope, apply -> FugueGcCoordinator(state, covered, apply, scope) }
     }
 
+    /** A goes under B, then B under A, which is skipped, then A to the root, again and again. Without the first of the three, the second counts. */
     @Test
     fun movableTree() {
-        val (tree, id) = MovableTree.empty<String>().addNode(author, 1L, MovableTree.ROOT_ID, "a")
+        val (withA, a) = MovableTree.empty<String>().addNode(author, parent = MovableTree.ROOT_ID, value = "a")
+        val (withBoth, b) = withA.addNode(author, parent = MovableTree.ROOT_ID, value = "b")
+        val moves = listOf(a to b, b to a, a to MovableTree.ROOT_ID)
         compacts(
-            state = (2L..REMOVED + 2L).fold(tree) { moved, time -> moved.move(author, time, id, MovableTree.ROOT_ID).first },
+            state = (0..REMOVED).fold(withBoth) { tree, n -> moves[n % 3].let { (node, to) -> tree.move(author, node = node, newParent = to).first } },
             whole = { it.compact(vv, vv, vv)?.first },
             sizeOf = { it.causalDots().size },
+            read = { tree -> listOf(a, b).map(tree::parentOf) },
         ) { state, scope, apply -> MovableTreeGcCoordinator(state, covered, MutableStateFlow(vv), apply, scope = scope) }
     }
 
@@ -65,6 +69,7 @@ class CompactionInPartsTest {
         state: S,
         whole: (S) -> S?,
         sizeOf: (S) -> Int,
+        read: (S) -> Any = { },
         coordinator: (StateFlow<S>, CoroutineScope, (Patch<S>) -> Unit) -> AutoCloseable,
     ): TestResult = runTest {
         val uncaught = mutableListOf<Throwable>()
@@ -81,6 +86,7 @@ class CompactionInPartsTest {
                 }
                 sizes += size
                 flow.value = flow.value.piece(patch.delta)
+                assertEquals(read(state), read(flow.value), "after each part")
             }.use { runCurrent() }
             return flow.value to sizes
         }

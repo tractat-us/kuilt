@@ -68,18 +68,29 @@ class MovableTreeCleanUpsInARoomTest {
     @Test
     fun `no node moves in a room whose members all clean up`() {
         var together = 0
-        repeat(ROOMS) { seed -> runTest { if (room(Random(seed), "seed $seed")) together++ } }
+        repeat(ROOMS) { seed -> runTest { if (room(Random(seed), "seed $seed").count { it > 0 } > 1) together++ } }
         assertTrue(together > ROOMS / 2, "only $together rooms where more than one member cleaned up")
     }
 
-    /** Returns whether more than one member cleaned up. */
-    private suspend fun TestScope.room(random: Random, name: String): Boolean {
+    /**
+     * The links carry little, so each clean-up goes in parts (#3144). The members begin one after the other, when some of
+     * the parts of the others are there and some are not.
+     */
+    @Test
+    fun `no node moves in a room where a clean-up goes in parts`() {
+        var inParts = 0
+        repeat(ROOMS) { seed -> runTest { if (room(Random(seed), "seed $seed", limit = 500, cleanUpLate = true).max() > 2) inParts++ } }
+        assertTrue(inParts > ROOMS / 2, "only $inParts rooms where a clean-up went in parts")
+    }
+
+    /** Returns how many clean-ups each member sent, or parts of one. */
+    private suspend fun TestScope.room(random: Random, name: String, limit: Int? = null, cleanUpLate: Boolean = false): List<Int> {
         val loom = InMemoryLoom()
         val cleanUps = IntArray(MEMBERS)
         val members = List(MEMBERS) { n ->
             val seam = if (n == 0) loom.host(Pattern("room")) else loom.join(InMemoryTag("m$n"))
             Quilter(
-                seam = LateLink(seam, Random(random.nextInt())),
+                seam = LateLink(LimitedSeam(seam, limit), Random(random.nextInt())),
                 initial = MovableTree.empty(),
                 valueSerializer = MovableTree.serializer(String.serializer()),
                 scope = backgroundScope,
@@ -87,10 +98,13 @@ class MovableTreeCleanUpsInARoomTest {
                 config = QuilterConfig(expectVirtualTime = true),
                 clock = MonotonicMillis { testScheduler.currentTime },
                 random = Random(random.nextInt()),
-            ).also { q ->
-                MovableTreeGcCoordinator(q.state, q.cutFrontier, q.deliveredLocal, { cleanUps[n]++; q.apply(it) }, backgroundScope)
-            }
+            )
         }
+        fun cleanUp(n: Int) {
+            val q = members[n]
+            MovableTreeGcCoordinator(q.state, q.cutFrontier, q.deliveredLocal, { q.apply(it); cleanUps[n]++ }, backgroundScope)
+        }
+        if (!cleanUpLate) members.indices.forEach(::cleanUp)
         var never = MovableTree.empty<String>() // hears every write and no clean-up
         val nodes = mutableListOf<String>()
         repeat(NODES) { n ->
@@ -102,12 +116,18 @@ class MovableTreeCleanUpsInARoomTest {
             member.mutate { tree -> tree.move(member.replica, node = nodes.random(random), newParent = (nodes + ROOT_ID).random(random)).second.also { never = never.piece(it.delta) } }
             testScheduler.advanceTimeBy(random.nextInt(400).milliseconds)
         }
+        if (cleanUpLate) {
+            for (n in members.indices) {
+                testScheduler.advanceTimeBy(random.nextInt(1_000).milliseconds)
+                cleanUp(n)
+            }
+        }
         testScheduler.advanceTimeBy(2.minutes)
 
         val expected = nodes.associateWith(never::parentOf)
         for (member in members) assertEquals(expected, nodes.associateWith(member.state.value::parentOf), "$name, ${member.replica}")
         assertEquals(1, members.map { it.state.value }.toSet().size, "$name: one state")
-        return cleanUps.count { it > 0 } > 1
+        return cleanUps.toList()
     }
 
     /** Each frame arrives up to 300 ms after the one before it. */
