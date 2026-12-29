@@ -29,6 +29,7 @@ import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -79,6 +80,12 @@ internal fun TestScope.advance(duration: Duration) {
 }
 
 internal fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
+
+/** [clock] as the wall clock of a presence board. */
+internal fun TestScope.virtualWallClock(): Clock = clock().asClock()
+
+/** A wall clock that stands at 0, so that a presence board counts its declarations from 1. */
+internal val STOPPED_WALL_CLOCK: Clock = { Instant.fromEpochMilliseconds(0) }.asClock()
 
 internal fun TestScope.monotonic() = MonotonicMillis { testScheduler.currentTime }
 
@@ -185,6 +192,7 @@ private fun TestScope.boardPeer(mux: MuxSeam, seed: Long) = GamePresence(
     expectVirtualTime = true,
     clock = monotonic(),
     random = Random(seed),
+    wallClock = virtualWallClock(),
 )
 
 /** A table with all [seatCount] seats taken by silent peers. */

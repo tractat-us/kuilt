@@ -41,6 +41,7 @@ import us.tractat.kuilt.raft.RaftRole
 import us.tractat.kuilt.raft.RaftStorage
 import us.tractat.kuilt.raft.SeamRaftTransport
 import kotlin.random.Random
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -435,11 +436,12 @@ internal fun CoroutineScope.bootstrapRosterGiven(
  *   automatic seat reclamation must pass a [HeartbeatConfig]. This is an explicit opt-in
  *   because the feature carries observable timing state; omitting it for sessions that have
  *   their own membership management (e.g. `gameNode`) is a supported use case.
- * @param clock Clock for heartbeat liveness measurements. **Required** — no wall-clock default,
+ * @param clock The time of day, for heartbeat liveness and for the count on what this host declares to the
+ *   lobby, so that it replaces what an earlier run under the same peer id left there. **Required** — no wall-clock default,
  *   so a virtual-time caller can never silently fall through to the system clock (the same
  *   "optional ≠ tuning" convention `clusterClient` follows). Production callers pass
- *   `{ kotlin.time.Clock.System.now() }`; tests inject a controllable clock. Read only when
- *   [livenessConfig] is non-null — still pass a clock when omitting liveness.
+ *   `{ kotlin.time.Clock.System.now() }`; tests inject a controllable clock.
+ *   Read with or without a [livenessConfig].
  * @param hostDeclarationTimeout Upper bound on the presence-convergence wait before the
  *   duplicate-host check proceeds regardless. This is genuine tuning, not a functional
  *   switch: a connected-but-silent peer (or a real fabric whose round-trip exceeds the
@@ -518,7 +520,7 @@ public suspend fun CoroutineScope.gameHost(
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
 
     val presence = checkNotDuplicateHost(
-        GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom),
+        GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom, clock.asClock()),
         presenceSeam,
         hostDeclarationTimeout,
     )
@@ -609,6 +611,10 @@ public suspend fun CoroutineScope.gameHost(
  *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
  *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
+ * @param presenceWallClock The time of day, so that what this peer declares replaces what an earlier run under the same
+ *   peer id left on the others' boards. Not [presenceClock], which starts again with each run. Production leaves the
+ *   default, [Clock.System]. Under a `TestDispatcher` this call throws while this is still the default, so a
+ *   test must pass a `Clock` that reads virtual time.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay so both sides speak
  *   the same broadcast envelope; Raft/heartbeat stay below the flood (#1370). See [gameNode].
@@ -629,6 +635,7 @@ public suspend fun CoroutineScope.gameJoin(
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.8.0") presenceWallClock: Clock = Clock.System,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameJoin")
@@ -640,6 +647,7 @@ public suspend fun CoroutineScope.gameJoin(
         randomParameter = "presenceRandom",
         random = presenceRandom,
     )
+    checkWallClockUnderTestDispatcher(this, entryPoint = "gameJoin", parameter = "presenceWallClock", presenceWallClock)
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -647,7 +655,7 @@ public suspend fun CoroutineScope.gameJoin(
     val self = NodeId(seam.selfId.value)
 
     // Announce presence (non-host) so the host's convergence wait sees us promptly.
-    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom)
+    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom, presenceWallClock)
     answerHeartbeatPings(mux.channel(HEARTBEAT_CHANNEL), presence)
     presence.declarePresent()
 
@@ -721,6 +729,10 @@ public suspend fun CoroutineScope.gameJoin(
  *   Production leaves the default, [Random.Default]. Under a `TestDispatcher` this call throws
  *   while this is still the default, so a test must pass a
  *   seeded `Random(seed)`.
+ * @param presenceWallClock The time of day, so that what this peer declares replaces what an earlier run under the same
+ *   peer id left on the others' boards. Not [presenceClock], which starts again with each run. Production leaves the
+ *   default, [Clock.System]. Under a `TestDispatcher` this call throws while this is still the default, so a
+ *   test must pass a `Clock` that reads virtual time.
  * @param overlay Optional gossip-flood wrapper for the broadcast plane (presence + app); `null`
  *   (default) gives a flat mux. When non-null it must match the host's overlay; Raft/heartbeat stay
  *   below the flood (#1370). See [gameNode].
@@ -738,6 +750,7 @@ public suspend fun CoroutineScope.gameSpectate(
     placement: ConsensusPlacement = ConsensusPlacement.SessionOwned,
     @IntroducedAt("0.7.9") presenceClock: MonotonicMillis = MonotonicMillis.System,
     @IntroducedAt("0.7.9") presenceRandom: Random = Random.Default,
+    @IntroducedAt("0.8.0") presenceWallClock: Clock = Clock.System,
     overlay: (CoroutineScope.(Seam) -> Seam)? = null,
 ): GameSession {
     requireSessionPeerSeating(placement, entryPoint = "gameSpectate")
@@ -749,6 +762,7 @@ public suspend fun CoroutineScope.gameSpectate(
         randomParameter = "presenceRandom",
         random = presenceRandom,
     )
+    checkWallClockUnderTestDispatcher(this, entryPoint = "gameSpectate", parameter = "presenceWallClock", presenceWallClock)
     val mux = MuxSeam(seam, this)
     val raftSeam = mux.channel(RAFT_CHANNEL)
     val (presenceSeam, appMux) = broadcastPlane(mux, overlay)
@@ -756,7 +770,7 @@ public suspend fun CoroutineScope.gameSpectate(
     val self = NodeId(seam.selfId.value)
 
     // Announce spectate intent so the host can enumerate spectator-intending replicas.
-    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom)
+    val presence = GamePresence(presenceSeam, this, raftConfig.expectVirtualTime, presenceClock, presenceRandom, presenceWallClock)
     presence.declareSpectate()
 
     // Start as a learner with no known voters. The host will commit a config that includes

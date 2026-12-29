@@ -27,13 +27,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
 
 /**
- * A peer whose own slot says it left, when it has not, says again what it last declared (#3684).
+ * A peer whose own slot says it left, when it has not, says again what it last declared (#3684). So does one whose
+ * slot holds an entry from the future, which an earlier life wrote before the wall clock was set back (#4828).
  *
- * The vacate it answers is an earlier life's, still on the other peers' boards at a higher clock than a
- * new board starts from. [RejoinBeforeEvictionTest] has what that means for a voter's seat.
+ * The vacate it answers is an earlier life's, still on the other peers' boards at a higher count than the new
+ * instance's own. A wall clock that moves would put the new one above it at once (#4828), so here it stands still. [RejoinBeforeEvictionTest] has what that means for a voter's seat.
  */
 class GamePresenceRejoinTest {
 
@@ -120,6 +125,7 @@ class GamePresenceRejoinTest {
                     raftConfig = fastRaftConfig(seed = 3L),
                     presenceClock = monotonic(),
                     presenceRandom = Random(3L),
+                    presenceWallClock = virtualWallClock(),
                 )
             }
             advance(FRAME_TIME)
@@ -135,15 +141,7 @@ class GamePresenceRejoinTest {
             val host = presence(hostSeam, seed = 1L)
             val victim = presence(victimSeam, seed = 2L)
             victim.declarePresent()
-            val forger = Quilter(
-                seam = forgerSeam,
-                initial = EphemeralMap.empty<String>(),
-                valueSerializer = EphemeralMap.serializer(String.serializer()),
-                scope = backgroundScope,
-                config = QuilterConfig(expectVirtualTime = true),
-                clock = monotonic(),
-                random = Random(3L),
-            )
+            val forger = rawBoard(forgerSeam, seed = 3L)
             advance(FRAME_TIME)
 
             assertTrue(forger.mutateOrSkip { board -> Patch(board.put(victim.replica, "vacate", FORGED_CLOCK)) }, "rig: forged")
@@ -153,10 +151,138 @@ class GamePresenceRejoinTest {
                 { assertEquals(EphemeralEntry("present", FORGED_CLOCK + 1), host.slotOf(victim.replica), "the victim outranks it") },
                 { assertFalse(victim.hasLeft(), "and never left") },
             )
+
+            forger.mutateOrSkip { board -> Patch(board.put(victim.replica, "vacate", FORGED_CLOCK * 2)) }
+            advance(FRAME_TIME)
+
+            assertEquals(EphemeralEntry("present", FORGED_CLOCK * 2 + 1), host.slotOf(victim.replica), "and does so every time")
         }
 
-    private fun TestScope.presence(seam: Seam, seed: Long) =
-        GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = monotonic(), random = Random(seed))
+    /** Nothing is above the highest count, and one more than it would wrap to the lowest. */
+    @Test
+    fun `a peer whose slot holds the highest count goes on and changes nothing`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val (hostSeam, victimSeam, forgerSeam) = seats(InMemoryLoom(), 3)
+            val host = presence(hostSeam, seed = 1L)
+            val victim = presence(victimSeam, seed = 2L)
+            victim.declarePresent()
+            val forger = rawBoard(forgerSeam, seed = 3L)
+            advance(FRAME_TIME)
+
+            forger.mutateOrSkip { board -> Patch(board.put(victim.replica, "vacate", Long.MAX_VALUE - 1)) }
+            advance(FRAME_TIME)
+            val answered = host.slotOf(victim.replica)
+            victim.declareSpectate()
+            advance(PAST_ANTI_ENTROPY)
+
+            assertAll(
+                { assertEquals(EphemeralEntry("present", Long.MAX_VALUE), answered, "the last count there is") },
+                { assertEquals(answered, host.slotOf(victim.replica)) },
+                { assertEquals(answered, victim.selfSlot(), "and his own board says what the others say") },
+            )
+        }
+
+    /** The clock was set back, and the old entry reaches this instance only after it has declared twice. */
+    @Test
+    fun `an old entry from the future is outranked with the last thing declared`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val loom = InMemoryLoom()
+            val (otherSeam, oldSeam) = seats(loom, 2)
+            val other = presence(otherSeam, seed = 1L)
+            val old = presence(oldSeam, seed = 2L, wallClock = at(1.hours))
+            old.declareHost()
+            old.declareSpectatorsClosed()
+            advance(FRAME_TIME)
+            val oldEntry = assertNotNull(other.slotOf(old.replica), "rig: the other peer holds the old entry")
+            oldSeam.close()
+
+            val successor = presence(loom.rejoin(oldSeam.selfId), seed = 3L, wallClock = at(0.hours))
+            successor.declareHost()
+            successor.declareAdmissionClosed(setOf(NodeId("new")))
+            val own = assertNotNull(successor.selfSlot())
+            assertTrue(own.clock < oldEntry.clock, "rig: both declarations lose to the old entry")
+            advance(FRAME_TIME)
+            val answered = other.slotOf(old.replica)
+            advance(PAST_ANTI_ENTROPY)
+
+            assertAll(
+                { assertEquals(EphemeralEntry(own.value, oldEntry.clock + 1), answered) },
+                { assertEquals(answered, other.slotOf(old.replica), "once") },
+                { assertEquals(answered, successor.selfSlot()) },
+                { assertFalse(other.spectatorsClosed.value, "nothing of the old instance is left") },
+            )
+        }
+
+    /**
+     * Two live instances under one id, whose wall clocks stand behind everything on the board. Each finds the other's
+     * entry in its future, and if each answered every such entry they would write for ever.
+     */
+    @Test
+    fun `two live instances with slow clocks come to rest`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val (otherSeam, firstSeam, secondSeam) = seats(InMemoryLoom(), 3)
+            val other = presence(otherSeam, seed = 1L)
+            val first = presence(firstSeam, seed = 2L)
+            val second = presence(SeamAs(firstSeam.selfId, secondSeam), seed = 3L)
+            assertEquals(first.replica, second.replica, "rig: both instances write one slot")
+
+            first.declarePresent()
+            advance(FRAME_TIME)
+            repeat(3) { round ->
+                second.declareSpectate()
+                advance(FRAME_TIME)
+                first.declarePresent()
+                advance(FRAME_TIME)
+                val settled = first.selfSlot()
+                advance(PAST_ANTI_ENTROPY)
+                assertAll(
+                    { assertEquals(settled, first.selfSlot(), "round $round: nobody wrote again") },
+                    { assertEquals(settled, second.selfSlot(), "round $round") },
+                    { assertEquals(settled, other.slotOf(first.replica), "round $round") },
+                )
+            }
+        }
+
+    /** An older build counts from 1 and knows no wall clock. It reads the higher count, whoever wrote it. */
+    @Test
+    fun `an older build's board takes the new entry over the old one`() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val loom = InMemoryLoom()
+            val (olderSeam, oldSeam) = seats(loom, 2)
+            val older = rawBoard(olderSeam, seed = 1L)
+            val before = rawBoard(oldSeam, seed = 2L)
+            val id = before.replica
+            listOf("host", "host:sc").forEachIndexed { i, value -> before.mutateOrSkip { Patch(it.put(id, value, i + 1L)) } }
+            advance(FRAME_TIME)
+            assertEquals(EphemeralEntry("host:sc", 2L), older.state.value.entries[id], "rig: the entry before the update")
+            oldSeam.close()
+
+            val updated = presence(loom.rejoin(oldSeam.selfId), seed = 3L, wallClock = at(1.hours))
+            updated.declarePresent()
+            advance(FRAME_TIME)
+
+            assertAll(
+                { assertEquals("present", older.state.value.entries[id]?.value) },
+                { assertEquals(updated.selfSlot(), older.state.value.entries[id]) },
+            )
+        }
+
+    private fun TestScope.presence(seam: Seam, seed: Long, wallClock: Clock = STOPPED_WALL_CLOCK) =
+        GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = monotonic(), random = Random(seed), wallClock = wallClock)
+
+    /** A wall clock that stands [afterEpoch] after 1970. */
+    private fun at(afterEpoch: Duration): Clock = { Instant.fromEpochSeconds(0) + afterEpoch }.asClock()
+
+    /** The replicated board with no [GamePresence] over it, for a forger or an older build: the test picks each count. */
+    private fun TestScope.rawBoard(seam: Seam, seed: Long) = Quilter(
+        seam = seam,
+        initial = EphemeralMap.empty<String>(),
+        valueSerializer = EphemeralMap.serializer(String.serializer()),
+        scope = backgroundScope,
+        config = QuilterConfig(expectVirtualTime = true),
+        clock = monotonic(),
+        random = Random(seed),
+    )
 
     private suspend fun InMemoryLoom.rejoin(id: PeerId): Seam =
         weave(Rendezvous.Existing(InMemoryTag("again"), selfId = id))

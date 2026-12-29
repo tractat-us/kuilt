@@ -185,6 +185,7 @@ public suspend fun CoroutineScope.gameJoinRoom(
         placement = placement,
         presenceClock = presenceClock,
         presenceRandom = presenceRandom,
+        presenceWallClock = clock.asClock(),
         overlay = { starOverlay(it, random, clock) },
     )
 }
