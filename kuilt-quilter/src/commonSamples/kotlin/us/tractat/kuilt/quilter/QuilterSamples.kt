@@ -10,13 +10,19 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.crdt.ElementGoneException
+import us.tractat.kuilt.crdt.ElementId
 import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.JsonContent
+import us.tractat.kuilt.crdt.JsonCrdt
+import us.tractat.kuilt.crdt.JsonPath
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.PNCounter
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
+import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlinx.serialization.serializer
@@ -110,6 +116,77 @@ internal fun sampleQuilterMutateOrSkip() = runTest(
     assertEquals(true, claim("north", "alice", 1L), "the seat was free — published")
     assertEquals(false, claim("north", "bob", 2L), "already taken — nothing published, no frame sent")
     assertEquals("alice", seats.state.value["north"])
+}
+
+// ── Quilter shared document ───────────────────────────────────────────────────
+
+/**
+ * A [JsonCrdt] that two phones share: add an element and keep its id, make two writes as one change, and
+ * handle a tap on an element that somebody else has just removed.
+ */
+@Suppress("unused")
+internal fun sampleQuilterSharedDocument() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    val loom = InMemoryLoom()
+    val seamAnn = loom.host(Pattern("dinner"))
+    val seamBob = loom.join(InMemoryTag("bob"))
+
+    val cfg = QuilterConfig(expectVirtualTime = true)
+    val virtualTime = MonotonicMillis { testScheduler.currentTime }
+    val ann = Quilter(
+        seamAnn, JsonCrdt.empty(), JsonCrdt.serializer(), backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 1),
+    )
+    val bob = Quilter(
+        seamBob, JsonCrdt.empty(), JsonCrdt.serializer(), backgroundScope,
+        config = cfg, clock = virtualTime, random = Random(seed = 2),
+    )
+    kotlinx.coroutines.delay(1)
+
+    val venues = JsonPath("venues")
+
+    // Ann adds a venue at the end of the list, and keeps its id to find it again.
+    fun addVenue(name: String): ElementId {
+        var added: ElementId? = null
+        ann.mutate { doc ->
+            val venue = JsonContent.Object("name" to JsonContent.Value(name))
+            doc.insert(ann.replica, venues, after = doc.elements(venues).lastOrNull(), venue)
+                .also { change -> added = change.delta.elements(venues).single() }
+        }
+        return checkNotNull(added)
+    }
+    val cafe = venues / addVenue("Café")
+    addVenue("Park")
+    kotlinx.coroutines.delay(10)
+
+    // Bob writes a new name and a price as one change, so nobody sees one without the other.
+    // The second write is made on the document that has the first in it.
+    bob.mutate { doc ->
+        val name = doc.set(bob.replica, cafe / "name", JsonContent.Value("Café Rosa"))
+        val price = doc.piece(name).set(bob.replica, cafe / "price", JsonContent.Value(20))
+        Patch(name.delta.piece(price.delta))
+    }
+    kotlinx.coroutines.delay(10)
+    val rosa = JsonContent.Object("name" to JsonContent.Value("Café Rosa"), "price" to JsonContent.Value(20))
+    assertEquals<JsonContent?>(rosa, ann.state.value[cafe])
+
+    // Bob taps a new price. Says whether the café was still there. Nothing is changed or sent if not.
+    fun tapPrice(price: Int): Boolean =
+        try {
+            bob.mutate { it.set(bob.replica, cafe / "price", JsonContent.Value(price)) }
+            true
+        } catch (gone: ElementGoneException) {
+            false // tell Bob that somebody removed the café
+        }
+    assertTrue(tapPrice(18))
+
+    // Ann removes it, that reaches Bob, and he taps once more.
+    ann.mutate { it.remove(ann.replica, cafe) }
+    kotlinx.coroutines.delay(10)
+    assertEquals(false, tapPrice(16))
+    assertEquals(ann.state.value, bob.state.value)
 }
 
 // ── Quilter teardown ──────────────────────────────────────────────────────────

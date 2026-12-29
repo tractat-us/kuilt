@@ -31,6 +31,9 @@ class QuilterSamplesRunTest {
     fun quilterMutateOrSkipHolds(): TestResult = sampleQuilterMutateOrSkip()
 
     @Test
+    fun quilterSharedDocumentHolds(): TestResult = sampleQuilterSharedDocument()
+
+    @Test
     fun quilterDrainAndCloseHolds(): TestResult = sampleQuilterDrainAndClose()
 
     @Test
