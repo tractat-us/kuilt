@@ -209,20 +209,12 @@ class RoomHubSeamSendToTest {
         )
     }
 
-    /** With nobody else to write to, the loom has had no turn to tear her link down when the broadcast returns. */
+    /** By hand, since a loom may notice first and take her out of the room itself. */
     @Test
     fun aBroadcastLetsADeadMemberGoAsASendDoes(): TestResult = test {
-        val room = loomRoom()
-        val alice = join(room, ALICE)
-        alice.link.onSend = { error("the link is dead") }
-
-        room.hub.broadcast(frame(1))
-
-        assertAll(
-            { assertEquals(1, alice.link.refused, "rig: the frame reached the dead link") },
-            { assertEquals(setOf(ALICE), room.loom.connectedPeers.value, "rig: the loom has not noticed") },
-            { assertEquals(setOf(SERVER), room.hub.peers.value) },
-        )
+        val hub = hubWith(DyingLink(lost = true))
+        hub.broadcast(frame(1))
+        assertEquals(setOf(SERVER), hub.peers.value)
     }
 
     /** Before #4572 the hub sent to its members in turn, and everyone after a stopped one waited for its link to go. */

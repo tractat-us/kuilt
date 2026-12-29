@@ -1158,10 +1158,12 @@ public class Quilter<S : Quilted<S>>(
      * separate from the delta/ack path. Skipped while the vector is empty (nothing yet
      * delivered, so no peer's matrix row gains information).
      *
-     * A recipient keeps only the last row it was sent, so behind a seam that waits, one is in
-     * flight and one is owed, the newest ([sendNewest]). A broadcast waits for its slowest peer, so
-     * while one peer is stalled the others hear the newest row when that send ends, and not before.
-     * Until then they hold an older row of ours, as they do when a frame is lost.
+     * A recipient keeps only the last row it was sent, so behind a seam whose broadcast waits, one is in
+     * flight and one is owed, the newest ([sendNewest]). Meanwhile the others hold an older row of ours, as they do
+     * when a frame is lost.
+     *
+     * **That holds nothing back over a seam with a queue for each peer,** a mesh or `:kuilt-nw`. Its broadcast returns once the row is
+     * queued, so a peer that is behind gets every row, until its queue is full. It costs traffic and room, and no wrong data (#4572).
      */
     private fun gossipDelivered() {
         val vector = truth.delivered

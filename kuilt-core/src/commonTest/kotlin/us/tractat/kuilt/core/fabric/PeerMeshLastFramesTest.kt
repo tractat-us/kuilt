@@ -23,6 +23,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -281,8 +282,10 @@ class PeerMeshLastFramesTest {
             // The first ones on the older link. So the peer has left, and its last frames wait behind that link's.
             far.addLink(links[0].second)
             for (n in 1..10) far.broadcast(byteArrayOf(n.toByte()))
+            far.flush(Duration.INFINITE)
             far.addLink(links[1].second)
             for (n in 11..30) far.broadcast(byteArrayOf(n.toByte()))
+            far.flush(Duration.INFINITE)
             far.close()
         }
         val us = testMesh(

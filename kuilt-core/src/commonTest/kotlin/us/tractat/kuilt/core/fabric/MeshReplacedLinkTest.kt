@@ -247,8 +247,8 @@ class MeshReplacedLinkTest {
             { assertEquals((7..22).toList(), run.lost, "handed over and never reported") },
             { assertTrue(run.lost.sumOf { run.weight } <= LinkWindow.DEFAULT.bytes, "a window at most") },
             { assertTrue((run.lost.size + 1) * run.weight > LinkWindow.DEFAULT.bytes, "rig: the window was full") },
-            { assertEquals(listOf(23), run.refused, "it was never handed over, and its sender is told") },
-            { assertEquals((24..30).toList(), run.takenOnNew) },
+            { assertEquals((23..30).toList(), run.takenOnNew, "23 was never handed over, so it goes on the new link") },
+            { assertEquals(emptyList(), run.refused) },
         )
     }
 
@@ -331,7 +331,7 @@ class MeshReplacedLinkTest {
         var from = 0L
         val hub = testMesh("hub", endsWithItsLastPeer = endsWithItsLastPeer, onDisplacement = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime - from })
         val old = join(hub, 0xFF, reports = sentBefore == 0)
-        repeat(sentBefore) { hub.broadcast(byteArrayOf(it.toByte())) }
+        repeat(sentBefore) { hub.sendTo(PeerId("a"), byteArrayOf(it.toByte())) }
         val new = join(hub, newNonce, reports = true, drops = farDrops)
         from = currentTime
         runCurrent()

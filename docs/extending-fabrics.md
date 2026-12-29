@@ -33,8 +33,8 @@ public interface Connection {
      * `ConnectionSendConformanceSuite` holds a transport to this only where that transport subclasses
      * it; a binding nobody wrote is not checked.
      *
-     * **Suspend rather than block the thread.** `MeshSeam` starts every link's send from the caller's
-     * thread, so one that blocks there holds up the links after it.
+     * **Suspend rather than block the thread.** Every link of a `MeshSeam` has a writer on the seam's own dispatcher, so one that
+     * blocks takes a thread from the others.
      *
      * Not for concurrent use: `MeshSeam` and `LinkSeam` send one frame at a time on a link.
      */
@@ -758,7 +758,7 @@ public suspend fun meshSeam(
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random = Random.Default,
-    // … further defaulted parameters: policy, admission, drainBound, orderingHoldCapacity, onDisplacement, stallBound
+    // … further defaulted parameters: policy, admission, drainBound, orderingHoldCapacity, onDisplacement
 ): Mesh
 ```
 

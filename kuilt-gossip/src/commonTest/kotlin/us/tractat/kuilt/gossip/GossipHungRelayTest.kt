@@ -194,7 +194,7 @@ class GossipHungRelayTest {
         }
 
     @Test
-    fun aFlushDoesNotCallFramesThatWereGivenUpDrained() =
+    fun aNeighbourThatLeavesDoesNotCountAgainstAFlush() =
         hungRelayTest {
             val rig = rig(RelayPolicy.InOrder)
             for (counter in 1..2) rig.seam.broadcast(entry(7, counter))
@@ -203,7 +203,7 @@ class GossipHungRelayTest {
             rig.base.removePeer(b)
             runCurrent()
             assertTrue(flush.isCompleted)
-            assertIs<FlushOutcome.Failed>(flush.await())
+            assertEquals(FlushOutcome.Drained, flush.await())
         }
 
     @Test
