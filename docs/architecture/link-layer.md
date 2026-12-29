@@ -49,6 +49,12 @@ These are the accepted design's. Each names the enforcer it gets, under *Future*
 | WebRTC | the greeting below | a far end without a Hello, such as a kuilt from before it |
 | a hub's rooms | `HubControl.Hello`: feature bits | nothing. The mux on top of a link sends it. |
 
+**On Nearby a number comes before each of them, and before every frame after them.** Nearby can lose a payload and
+carry on, and only the end that sent it may hear of that. So each payload starts with four bytes, big-endian: 0 for the
+first of a connection, one more for each, and 0 again after 2^32. A payload out of turn costs the link. Nothing follows
+the last one, so there the radio's word that it was lost costs the link instead, or, if the radio says nothing, the 10 s
+in which the far end has confirmed nothing. The four bytes count towards Nearby's 32 KiB.
+
 **No fabric goes round the kit.** #387 built `Connection`, `LinkSeam` and `MeshSeam`. TCP, WebSocket, mDNS,
 WebRTC, `:kuilt-nw` and `:kuilt-nearby` use them.
 
@@ -362,7 +368,7 @@ since somebody in the middle of a plain socket can clear a flag.
 | `MeshHello` | Done, with `ProtocolVersion` 23. Mesh links between old and new builds are refused at the first frame. It is in v0.7.9, and no page describes it for others. |
 | `NwHello` and the `Echo` frame | Done. The same, on `:kuilt-nw`. |
 | nothing, on a WebSocket between two peers | Done, with `ProtocolVersion` 27. Old kuilt clients and servers, and programs that are not kuilt, are refused, as ruled (#4565). |
-| the bare id on Nearby and WebRTC | Done. Old builds there. An old end may list a peer with a garbled name until the new end closes. Read, not run. The new end refuses the old one by name and lists nobody. |
+| the bare id on Nearby and WebRTC | Done. Old builds there. An old end may list a peer with a garbled name until the new end closes, and its session is over then. The new end refuses the old one by name and lists nobody. On Nearby they do not find each other: the new one puts `.mesh` behind the app's service id. |
 | `HubControl.Hello` | **Not replaced.** Whoever is above the link says it. A plain `NamedMux` cannot read a `RoomId`, and the link cannot know which mux is on top. |
 
 **The choice moves from nw's hello to `Open`.** `nw-rejoin.md` rejected a second frame that is always waited for,

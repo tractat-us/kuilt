@@ -117,13 +117,14 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.NearbyLoom")
  * leaving it and joining somebody else's left the `join` waiting forever.
  *
  * @param api               [NearbyApi] to use (real GMS or fake for tests).
- * @param serviceId         Nearby Connections service ID. Must match on both devices.
+ * @param serviceId         Names the app. Must match on both devices. Nearby gets [radioServiceId] of it.
  * @param policy            Delivery policy for every woven seam's inbound buffer. With
  *                          [us.tractat.kuilt.core.Overflow.FAIL], a frame that finds the buffer full ends
  *                          the session, and the log has a warning.
  * @param handshakeTimeout  Ceiling on ONE connection's handshake, forwarded to
  *                          [ConnectStateMachine]. **Not** a weave timeout — endpoint
- *                          discovery sits outside it (see [DEFAULT_HANDSHAKE_TIMEOUT]).
+ *                          discovery sits outside it (see [DEFAULT_HANDSHAKE_TIMEOUT]). kuilt's greeting, which comes last, has 10 s of its own
+ *                          as well, so a longer ceiling is only for the radio's part.
  */
 public class NearbyLoom(
     private val api: NearbyApi,
@@ -193,7 +194,7 @@ public class NearbyLoom(
         }
 
         try {
-            api.startAdvertising(config.sessionName, serviceId)
+            api.startAdvertising(config.sessionName, radioServiceId(serviceId))
             startedAdvertising.complete(true)
         } catch (failure: Throwable) {
             // Before the discard, whose close waits on the advertiser, which waits on this.
@@ -293,7 +294,7 @@ public class NearbyLoom(
             // (The fake emits EndpointFound synchronously from startDiscovery on shared flow.)
             val hostEndpointId = awaitFirstEndpointFoundThen {
                 try {
-                    api.startDiscovery(serviceId)
+                    api.startDiscovery(radioServiceId(serviceId))
                     ownsDiscovery = true
                 } catch (failure: Throwable) {
                     ownsDiscovery = failure.radioCallMayStillBeRunning()
@@ -397,7 +398,7 @@ public class NearbyLoom(
         internal val NEARBY_ROLES: Set<TransportRole> =
             NEARBY_BASE_ROLES + setOf(TransportRole.Bluetooth, TransportRole.WifiDirect)
 
-        /** Default Nearby Connections service ID. */
+        /** The service id of an app that names none. */
         public const val DEFAULT_SERVICE_ID: String = "us.tractat.kuilt.nearby"
 
         /**
@@ -413,6 +414,8 @@ public class NearbyLoom(
          * Naming it `weaveTimeout` would promise a bound on `weave` that no path delivers
          * (#1430). It belongs with the `handshakeTimeout` family — a ceiling on a single
          * connection — and moves independently of the shared rendezvous default.
+         *
+         * Of these 30 s the greeting gets 10 at most: the mesh gives up a far end that has not greeted by then.
          */
         public val DEFAULT_HANDSHAKE_TIMEOUT: Duration = 30.seconds
     }
@@ -477,6 +480,12 @@ private class LocalHandshakes {
     }
 }
 
+/**
+ * What Nearby is told to look for. It is not the app's own [serviceId], which kuilt 0.7 looks for. The two cannot talk to each other, and a phone
+ * with 0.7 that is dialled by this build would end its session over it.
+ */
+internal fun radioServiceId(serviceId: String): String = "$serviceId.mesh"
+
 /** What this fabric can do, before there is a session. A session says it of its link. */
 internal fun nearbyCapability(
     roles: Set<TransportRole>,
@@ -486,7 +495,7 @@ internal fun nearbyCapability(
     roles = roles,
     availability = availability,
     encrypted = Claim.No(NEARBY_NOT_ENCRYPTED),
-    confirmsFlush = Claim.No(NEARBY_FLUSH_GAP),
+    confirmsFlush = Claim.Yes,
     watchesPath = watchesPath,
     reach = Reach.DIRECT,
     features = LinkFeatures.of { FeatureSupport.Shared },

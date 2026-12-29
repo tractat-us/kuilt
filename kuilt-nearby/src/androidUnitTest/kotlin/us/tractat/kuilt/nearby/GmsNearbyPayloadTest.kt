@@ -2,6 +2,8 @@ package us.tractat.kuilt.nearby
 
 import com.google.android.gms.nearby.connection.ConnectionsClient
 import com.google.android.gms.nearby.connection.Payload
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate.Status
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -43,6 +45,20 @@ class GmsNearbyPayloadTest {
         gate.complete(Unit)
 
         assertEquals(List(COUNT) { it }, reading.await())
+        api.close()
+    }
+
+    /** `sendPayload` says only that the client has taken it. */
+    @Test
+    fun aPayloadThatDidNotArriveIsTold() = runTest {
+        val api = GmsNearbyApi(RuntimeEnvironment.getApplication(), backgroundScope)
+        val told = async(start = CoroutineStart.UNDISPATCHED) { api.payloadLost.take(2).toList() }
+
+        for (status in listOf(Status.IN_PROGRESS, Status.SUCCESS, Status.FAILURE, Status.CANCELED)) {
+            api.payloadCallback.onPayloadTransferUpdate("ep", PayloadTransferUpdate.Builder().setPayloadId(7).setStatus(status).build())
+        }
+
+        assertEquals(listOf(PayloadLost("ep", "failure of payload 7"), PayloadLost("ep", "cancel of payload 7")), told.await())
         api.close()
     }
 

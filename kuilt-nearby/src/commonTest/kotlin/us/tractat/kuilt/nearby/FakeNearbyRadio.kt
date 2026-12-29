@@ -183,12 +183,14 @@ internal class FakeNearbyApi(radio: FakeNearbyRadio) : NearbyApi {
     private val _connectionInitiated = MutableSharedFlow<ConnectionInitiated>(extraBufferCapacity = 2)
     private val _connectionResult = MutableSharedFlow<ConnectionResult>(extraBufferCapacity = 2)
     private val _payloadReceived = MutableSharedFlow<PayloadReceived>(extraBufferCapacity = 64)
+    private val _payloadLost = MutableSharedFlow<PayloadLost>()
     private val _endpointDisconnected = MutableSharedFlow<EndpointDisconnected>(extraBufferCapacity = 1)
 
     override val endpointFound: Flow<EndpointFound> = _endpointFound.asSharedFlow()
     override val connectionInitiated: Flow<ConnectionInitiated> = _connectionInitiated.asSharedFlow()
     override val connectionResult: Flow<ConnectionResult> = _connectionResult.asSharedFlow()
     override val payloadReceived: Flow<PayloadReceived> = _payloadReceived.asSharedFlow()
+    override val payloadLost: Flow<PayloadLost> = _payloadLost.asSharedFlow()
     override val endpointDisconnected: Flow<EndpointDisconnected> = _endpointDisconnected.asSharedFlow()
 
     // Starts `null` ("no observer has reported"), exactly as a binding with no radio observer does,

@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.assertAll
@@ -24,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** What the one link of a [NearbySeam] carries, whom it lets in, and when it is cut. */
@@ -91,20 +93,20 @@ class NearbySeamLinkTest {
 
     // ── when it is cut ────────────────────────────────────────────────────────────────────────────
 
-    /** A payload that the phone sends for a message of [bytes], and does not get to this end by itself. */
+    /** The frame of a payload that the phone sends for a message of [bytes], and does not get to this end by itself. */
     private fun TestScope.payloadOf(rig: SeamRig, bytes: Int): ByteArray {
         rig.phone.isHeld = true
         val before = rig.phone.said.size
         backgroundScope.launch { rig.phone.mesh.broadcast(ByteArray(bytes)) }
         runCurrent()
-        return rig.phone.said[before].also { assertEquals(MAX_PAYLOAD_BYTES, it.size, "rig: a full payload") }
+        return rig.phone.said[before].also { assertEquals(MAX_PAYLOAD_BYTES, it.size, "rig: a full payload") }.drop(NUMBER_BYTES).toByteArray()
     }
 
-    /** Put [payload] on the radio again and again, with [between] after each. Returns how often, until the seam was over. */
-    private fun SeamRig.flood(payload: ByteArray, between: () -> Unit): Int {
+    /** Put [frame] on the radio again and again, each time with the number that is next, and [between] after it. Returns how often, until the seam was over. */
+    private fun SeamRig.flood(frame: ByteArray, between: () -> Unit): Int {
         repeat(1_000) { nth ->
             if (seam.state.value is SeamState.Torn) return nth
-            api.payloads.tell(PayloadReceived(ENDPOINT, payload))
+            api.payloads.tell(PayloadReceived(ENDPOINT, numbered(NEXT + nth, frame)))
             between()
         }
         return 1_000
@@ -114,7 +116,7 @@ class NearbySeamLinkTest {
     @Test
     fun aFarEndThatIgnoresItsWindowIsCut() = nearbyTest {
         val rig = woven(DeliveryPolicy(capacity = 1))
-        val whole = payloadOf(rig, bytes = MAX_PAYLOAD_BYTES - 2)
+        val whole = payloadOf(rig, bytes = MAX_PAYLOAD_BYTES - NUMBER_BYTES - 2)
 
         val taken = rig.flood(whole) { runCurrent() }
 
@@ -143,7 +145,7 @@ class NearbySeamLinkTest {
     @Test
     fun aFloodThatComesAllAtOnceEndsTheSession() = nearbyTest {
         val rig = woven()
-        val whole = payloadOf(rig, bytes = MAX_PAYLOAD_BYTES - 2)
+        val whole = payloadOf(rig, bytes = MAX_PAYLOAD_BYTES - NUMBER_BYTES - 2)
 
         rig.flood(whole) {}
         runCurrent()
@@ -159,7 +161,7 @@ class NearbySeamLinkTest {
     fun aPayloadThatMeansNothingEndsTheSession() = nearbyTest {
         val rig = woven()
 
-        rig.api.payloads.tell(PayloadReceived(ENDPOINT, byteArrayOf(0, 0, 0, 7, 0, 5, 0, 6, 0xB)))
+        rig.api.payloads.tell(PayloadReceived(ENDPOINT, numbered(NEXT, byteArrayOf(0, 0, 0, 7, 0, 5, 0, 6, 0xB))))
         runCurrent()
 
         assertAll(
@@ -183,6 +185,122 @@ class NearbySeamLinkTest {
             { assertIs<SeamState.Woven>(before) },
             { assertIs<SeamState.Torn>(rig.seam.state.value) },
         )
+    }
+
+    /** The radio loses the piece [nth] of a message of 100,000 bytes. Whatever it says of that, no part of the message may pass for one. */
+    private fun assertALostPayloadCostsTheLink(nth: Int, ownsUp: Boolean) = nearbyTest {
+        val rig = woven()
+        val heard = mutableListOf<Int>()
+        backgroundScope.launch { rig.phone.mesh.incoming.collect { heard += it.toByteArray().size } }
+        rig.api.losesNth = nth
+        rig.api.ownsUpToLosses = ownsUp
+        val before = rig.api.sent.size
+
+        rig.seam.broadcast(ByteArray(100_000))
+        val flushed = rig.seam.flush(5.seconds)
+        advanceTimeBy(1.seconds)
+
+        assertAll(
+            { assertTrue(rig.api.sent.size > before + nth, "rig: that piece was sent") },
+            { assertEquals(emptyList(), heard) },
+            { assertIs<SeamState.Torn>(rig.seam.state.value) },
+            { assertIs<FlushOutcome.Failed>(flushed, "and this end is told that it did not arrive") },
+        )
+    }
+
+    /** Nearby need not say that it lost one. The far end sees by the next one's number that one is missing, and hangs up. */
+    @Test
+    fun aPayloadThatIsLostWithoutAWordCostsTheLinkAsTheNextOneComes() = assertALostPayloadCostsTheLink(nth = 1, ownsUp = false)
+
+    /** Nothing follows the last piece, so no number can show that it is missing. The radio's word has to. */
+    @Test
+    fun aLastPayloadThatTheRadioSaysItLostCostsTheLinkToo() = assertALostPayloadCostsTheLink(nth = 3, ownsUp = true)
+
+    /** If the radio says nothing of that either, the far end never confirms the frame, and is let go as one that takes nothing. */
+    @Test
+    fun aLastPayloadThatIsLostWithoutAWordCostsTheLinkAfterTenSeconds() = nearbyTest {
+        val rig = woven()
+        val heard = mutableListOf<Int>()
+        backgroundScope.launch { rig.phone.mesh.incoming.collect { heard += it.toByteArray().size } }
+        rig.api.losesNth = 3
+        rig.api.ownsUpToLosses = false
+
+        rig.seam.broadcast(ByteArray(100_000))
+        advanceTimeBy(9.seconds)
+        val before = rig.seam.state.value
+        advanceTimeBy(3.seconds)
+
+        assertAll(
+            { assertIs<SeamState.Woven>(before) },
+            { assertIs<SeamState.Torn>(rig.seam.state.value) },
+            { assertEquals(emptyList(), heard) },
+        )
+    }
+
+    @Test
+    fun aPayloadThatTheRadioLosesCostsTheLinkAndNoShortMessageArrives() = assertALostPayloadCostsTheLink(nth = 1, ownsUp = true)
+
+    /** Whatever was still on its way is lost as the far end hangs up. That is no fault of the link, and what had arrived still counts. */
+    @Test
+    fun aPayloadThatIsLostBecauseTheFarEndHangsUpCostsNothingThatArrived() = nearbyTest {
+        val rig = woven(DeliveryPolicy(capacity = 1))
+        rig.phone.say("1", "2", "3")
+        runCurrent()
+
+        rig.api.losses.tell(PayloadLost(ENDPOINT, "canceled"))
+        runCurrent()
+        rig.api.disconnects.tell(EndpointDisconnected(ENDPOINT))
+        advanceTimeBy(1.seconds)
+
+        val heard = rig.seam.incoming.toList().map { it.toByteArray().decodeToString() }
+        assertAll(
+            { assertEquals(listOf("1", "2", "3"), heard) },
+            { assertEquals(emptyList(), rig.api.disconnected, "there is nobody to hang up on") },
+        )
+    }
+
+    @Test
+    fun aPayloadLostOnAnotherEndpointIsNotThisSessions() = nearbyTest {
+        val rig = woven()
+
+        rig.api.losses.tell(PayloadLost("ep-other", "failure"))
+        advanceTimeBy(1.seconds)
+
+        assertIs<SeamState.Woven>(rig.seam.state.value)
+        rig.seam.close()
+    }
+
+    // ── when the far end goes ─────────────────────────────────────────────────────────────────────
+
+    /** The app has read none of 300 messages, which is more than its queue holds. It still learns that the phone has gone, and gets them all. */
+    @Test
+    fun aPhoneThatHasGoneLeavesAtOnceBehindAnyNumberOfUnreadMessages() = nearbyTest {
+        val rig = woven()
+        val sent = List(300) { "$it" }
+        rig.phone.say(*sent.toTypedArray())
+        advanceTimeBy(1.seconds)
+        val before = rig.seam.peers.value
+
+        rig.api.disconnects.tell(EndpointDisconnected(ENDPOINT))
+        advanceTimeBy(NearbySeam.LAST_PAYLOADS + 1.milliseconds)
+        val after = rig.seam.peers.value
+        val heard = rig.seam.incoming.toList().map { it.toByteArray().decodeToString() }
+
+        assertAll(
+            { assertEquals(setOf(self, remote), before, "rig: it was there") },
+            { assertEquals(setOf(self), after) },
+            { assertEquals(sent, heard) },
+            { assertIs<SeamState.Torn>(rig.seam.state.value) },
+        )
+    }
+
+    /** `flush` waits for the far end's word, since a disconnect throws away what the radio still holds (#4908). */
+    @Test
+    fun aFlushSaysThatTheFarEndHasItAll() = nearbyTest {
+        val rig = woven()
+        rig.seam.broadcast(ByteArray(100_000))
+        assertEquals(FlushOutcome.Drained, rig.seam.flush(5.seconds))
+        rig.seam.close()
     }
 
     // ── whom it lets in ───────────────────────────────────────────────────────────────────────────
@@ -211,7 +329,7 @@ class NearbySeamLinkTest {
         assertAll(
             { assertEquals(setOf(self), rig.seam.peers.value) },
             { assertIs<SeamState.Weaving>(rig.seam.state.value, "the next one may still come") },
-            { assertEquals(listOf(ENDPOINT), rig.api.disconnected) },
+            { assertEquals(listOf(ENDPOINT), (rig.api.disconnected + rig.hungUpOnUs).distinct(), "one of them hung up. The far end may refuse as well") },
         )
         rig.seam.close()
     }
@@ -249,13 +367,16 @@ class NearbySeamLinkTest {
         val failure = assertFailsWith<ConnectionFailedException> { rig.seam.open(link) }
 
         assertAll(
-            { assertTrue("Hello" in failure.message.orEmpty(), failure.message) },
+            { assertTrue("its kuilt is an older one" in failure.message.orEmpty(), failure.message) },
             { assertEquals(listOf(ENDPOINT), rig.api.disconnected) },
         )
         rig.seam.close()
     }
 
     private companion object {
+        /** The number of the first payload after a greeting, which is a Hello and a word that lets the far end in. */
+        const val NEXT = 2
+
         const val ENDPOINT = "ep-remote"
     }
 }

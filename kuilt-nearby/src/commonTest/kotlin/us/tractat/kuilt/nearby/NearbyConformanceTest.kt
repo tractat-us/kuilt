@@ -1,6 +1,7 @@
 package us.tractat.kuilt.nearby
 
 import us.tractat.kuilt.conformance.CapabilityGaps
+import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamConformanceSuite
@@ -113,6 +114,10 @@ class NearbyConformanceTest : SeamConformanceSuite() {
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     override fun payloadBudgetGap(): String? = null
+
+    /** The radio cannot tell, so the far end's reports answer (#4908). */
+    override fun flushFixture(): FlushFixture =
+        FlushFixture.CannotHold("the fake radio delivers a payload as it takes it, so nothing of this end's is ever on its way")
 
     /** #2591: the joiner starts at `{ selfId }` and grows only through the join path. */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =

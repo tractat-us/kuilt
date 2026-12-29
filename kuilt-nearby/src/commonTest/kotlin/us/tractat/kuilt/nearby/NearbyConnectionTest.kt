@@ -33,8 +33,8 @@ class NearbyConnectionTest {
 
     @Test
     fun whatArrivedIsReadBeforeTheEnd() = runTest {
-        link.received(byteArrayOf(1))
-        link.received(byteArrayOf(2, 3))
+        link.received(numbered(0, byteArrayOf(1)))
+        link.received(numbered(1, byteArrayOf(2, 3)))
         link.gone()
         link.ended()
 
@@ -56,13 +56,13 @@ class NearbyConnectionTest {
     @Test
     fun aFarEndThatNeverWaitsIsCutAndHoldsUpNobody() = runTest {
         val each = ByteArray(436) // 500 with what every payload counts for
-        assertNull(link.received(each))
-        assertNull(link.received(each))
-        val why = link.received(ByteArray(0))
+        assertNull(link.received(numbered(0, each)))
+        assertNull(link.received(numbered(1, each)))
+        val why = link.received(numbered(2, ByteArray(0)))
 
         assertAll(
             { assertIs<NearbyConnectionLostException>(why, "an empty payload takes room too") },
-            { assertNull(link.received(each), "and it is told once") },
+            { assertNull(link.received(numbered(3, each)), "and it is told once") },
         )
         assertEquals(why, link.awaitLoss())
     }
@@ -70,7 +70,7 @@ class NearbyConnectionTest {
     @Test
     fun whatHasBeenReadNoLongerCounts() = runTest {
         repeat(20) {
-            assertNull(link.received(ByteArray(900)), "payload $it")
+            assertNull(link.received(numbered(it, ByteArray(900))), "payload $it")
             link.incoming.first()
         }
     }
@@ -78,14 +78,90 @@ class NearbyConnectionTest {
     @Test
     fun aPayloadOverTheLimitLosesTheLink() = runTest {
         val roomy = NearbyConnection(ENDPOINT, api)
-        assertNull(roomy.received(ByteArray(MAX_PAYLOAD_BYTES)))
-        assertIs<NearbyConnectionLostException>(roomy.received(ByteArray(MAX_PAYLOAD_BYTES + 1)))
+        assertNull(roomy.received(numbered(0, ByteArray(MAX_PAYLOAD_BYTES - NUMBER_BYTES))))
+        assertIs<NearbyConnectionLostException>(roomy.received(numbered(1, ByteArray(MAX_PAYLOAD_BYTES - NUMBER_BYTES + 1))))
+    }
+
+    // ── the number in front of each payload ───────────────────────────────────────────────────────
+
+    @Test
+    fun aSendIsOnePayloadWithItsNumberInFront() = runTest {
+        link.send(byteArrayOf(9, 8))
+        link.send(byteArrayOf(7))
+        assertEquals(listOf(listOf<Byte>(0, 0, 0, 0, 9, 8), listOf<Byte>(0, 0, 0, 1, 7)), api.sent.map { it.toList() })
+    }
+
+    /** Hand it [payloads], and expect the last to cost the link while nothing of that one is read. */
+    private suspend fun assertTheLastCostsTheLink(vararg payloads: ByteArray) {
+        val told = payloads.map { link.received(it) }
+
+        assertAll(
+            { assertEquals(List(payloads.size - 1) { null }, told.dropLast(1), "rig: only the last is wrong") },
+            { assertIs<NearbyConnectionLostException>(told.last()) },
+        )
+        val read = mutableListOf<Int>()
+        val end = assertFailsWith<NearbyConnectionLostException> { link.incoming.collect { read += it.single().toInt() } }
+        assertAll(
+            { assertEquals(List(payloads.size - 1) { it }, read) },
+            { assertEquals(told.last()?.message, end.message) },
+        )
     }
 
     @Test
-    fun aSendIsOnePayload() = runTest {
-        link.send(byteArrayOf(9, 8))
-        assertContentEquals(byteArrayOf(9, 8), api.sent.single())
+    fun aHoleCostsTheLink() = runTest { assertTheLastCostsTheLink(numbered(0, byteArrayOf(0)), numbered(2, byteArrayOf(1))) }
+
+    @Test
+    fun aRepeatCostsTheLink() = runTest { assertTheLastCostsTheLink(numbered(0, byteArrayOf(0)), numbered(0, byteArrayOf(0))) }
+
+    /** The first payload may be the one that was lost. */
+    @Test
+    fun aConnectionStartsAtNought() = runTest { assertTheLastCostsTheLink(numbered(1, byteArrayOf(0))) }
+
+    @Test
+    fun aPayloadTooShortForANumberCostsTheLink() = runTest { assertTheLastCostsTheLink(byteArrayOf(0, 0, 0)) }
+
+    /** 2^32 payloads are 128 TiB. Still, what comes after them has to be said, and both ends have to mean the same. */
+    @Test
+    fun afterTheLastNumberComesNoughtAgain() = runTest {
+        val far = NearbyConnection("far", api, firstNumber = -2)
+        val near = NearbyConnection(ENDPOINT, api, firstNumber = -2)
+        repeat(4) { far.send(byteArrayOf(it.toByte())) }
+
+        val told = api.sent.map { near.received(it) }
+        near.ended()
+
+        assertAll(
+            { assertEquals(listOf(-2, -1, 0, 1), api.sent.map { payload -> payload.take(4).fold(0) { sum, byte -> (sum shl 8) or (byte.toInt() and 0xFF) } }) },
+            { assertEquals(listOf(null, null, null, null), told) },
+        )
+        assertEquals(listOf(0, 1, 2, 3), near.incoming.toList().map { it.single().toInt() })
+    }
+
+    /** The radio may have it or not. If not, the next one shows the far end that one is missing. */
+    @Test
+    fun aSendThatFailsUsesItsNumberUp() = runTest {
+        api.onSend = { throw IllegalStateException("no") }
+        assertFailsWith<IllegalStateException> { link.send(byteArrayOf(1)) }
+        api.onSend = {}
+        link.send(byteArrayOf(2))
+
+        assertContentEquals(numbered(1, byteArrayOf(2)), api.sent.single())
+    }
+
+    /** The heartbeat and a frame go out from two coroutines, and the radio may take its time with either. */
+    @Test
+    fun twoSendsAtOnceGoOutInTheOrderOfTheirNumbers() = runTest {
+        val slow = CompletableDeferred<Unit>()
+        api.onSend = { slow.await() }
+        val first = launch { link.send(byteArrayOf(1)) }
+        runCurrent()
+        api.onSend = {}
+        val second = launch { link.send(byteArrayOf(2)) }
+        runCurrent()
+        slow.complete(Unit)
+        listOf(first, second).forEach { it.join() }
+
+        assertEquals(listOf(0, 1), api.sent.map { it[3].toInt() })
     }
 
     @Test
@@ -162,7 +238,7 @@ class NearbyConnectionTest {
     @Test
     fun itSaysWhatTheRadioCanDo() {
         assertAll(
-            { assertEquals(FrameLimit.AtMost(32_768), link.traits.sends) },
+            { assertEquals(FrameLimit.AtMost(32_764), link.traits.sends, "with its number that is what Nearby takes") },
             { assertIs<FrameLimit.Unknown>(link.traits.receives, "or the far end would take it for a limit on whole frames") },
             { assertIs<Flush.No>(link.traits.flush) },
             { assertIs<Path.No>(link.traits.path) },

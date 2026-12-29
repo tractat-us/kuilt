@@ -111,6 +111,14 @@ public interface NearbyApi {
      */
     public val payloadReceived: Flow<PayloadReceived>
 
+    /**
+     * Emits when the radio took a payload and then gave it up, in either direction.
+     *
+     * [sendBytesPayload] returns once the radio has a payload, which is before it has gone anywhere. So this is the only sign that one was
+     * lost. Each session gives up its link then, because the far end would join the rest of the message as if it were whole.
+     */
+    public val payloadLost: Flow<PayloadLost>
+
     /** Emits when an endpoint disconnects. */
     public val endpointDisconnected: Flow<EndpointDisconnected>
 
@@ -178,6 +186,12 @@ public data class PayloadReceived(
         return result
     }
 }
+
+/** The radio gave up a payload to or from [endpointId], for [reason]. */
+public data class PayloadLost(
+    val endpointId: String,
+    val reason: String,
+)
 
 /** The endpoint [endpointId] has disconnected. */
 public data class EndpointDisconnected(val endpointId: String)

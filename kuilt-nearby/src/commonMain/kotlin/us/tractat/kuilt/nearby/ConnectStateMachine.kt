@@ -8,7 +8,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PumpFailure
@@ -23,6 +26,8 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nearby.ConnectStateMach
  * [run] is given. Suspends until the link is there, or throws.
  *
  * ## [handshakeTimeout] bounds ONE connection, not a rendezvous
+ * The greeting at its end has 10 s of its own as well, whatever [handshakeTimeout] says.
+ *
  * It covers exactly the span this machine drives. On the discoverer side that is from `requestConnection`, on an endpoint it has **already
  * found**. On the advertiser side the clock starts at `ConnectionInitiated`, because that is when there is a connection to bound: waiting
  * for a joiner to turn up is not a handshake, and a clock started at the host's open silently stopped a host listening while it went on
@@ -92,7 +97,8 @@ internal class ConnectStateMachine(
             }
             if (!isLinked) throw ConnectionFailedException(endpoint, "no handshake within $handshakeTimeout")
         } finally {
-            jobs.forEach { it.cancel() }
+            // Joined, because a listener that is past its checks may still be accepting. What it accepts has to be hung up after that, not before.
+            withContext(NonCancellable) { jobs.forEach { it.cancelAndJoin() } }
             if (!isLinked) handshake.abandon()?.close()
         }
     }
@@ -136,6 +142,8 @@ internal class ConnectStateMachine(
                     connected.completeExceptionally(ConnectionFailedException(event.endpointId, event.reason))
                 }
             },
+            // The seam reads these. Here they only fail the handshake if their stream does, since the greeting would wait for them in vain (#3072).
+            api.payloadReceived.listen("payload") {},
             // The peer has gone, so there is nothing left for the clock to wait for (#3072). Once connected, the greeting hears it.
             api.endpointDisconnected.listen("disconnected") { event ->
                 handshake.connectionTo(event.endpointId) ?: return@listen

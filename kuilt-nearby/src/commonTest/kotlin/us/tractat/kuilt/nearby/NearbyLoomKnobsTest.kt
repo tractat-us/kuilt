@@ -59,6 +59,7 @@ class NearbyLoomKnobsTest {
         override val connectionInitiated: Flow<ConnectionInitiated> = emptyFlow()
         override val connectionResult: Flow<ConnectionResult> = emptyFlow()
         override val payloadReceived: Flow<PayloadReceived> = emptyFlow()
+        override val payloadLost: Flow<PayloadLost> = emptyFlow()
         override val endpointDisconnected: Flow<EndpointDisconnected> = emptyFlow()
 
         override fun availability(): FabricAvailability = FabricAvailability.Available
@@ -100,6 +101,48 @@ class NearbyLoomKnobsTest {
                 "a lossy capacity-1 policy must reach the seam's Spool — the two older frames are " +
                     "dropped, so the first frame collected is the newest one sent",
             )
+        }
+
+    @Test
+    fun deliveryPolicyReachesTheJoinersInboundBufferToo() =
+        nearbyTest {
+            val loom = NearbyLoom(
+                api = FakeNearbyApi(FakeNearbyRadio()),
+                policy = DeliveryPolicy(capacity = 1, overflow = Overflow.DROP_OLDEST),
+            )
+            val host = loom.host(Pattern("device"))
+            val joiner = loom.join(NearbyTag("device", HOST_ENDPOINT))
+
+            for (n in 1..3) host.broadcast(byteArrayOf(n.toByte()))
+            runCurrent()
+
+            assertEquals(listOf<Byte>(3), joiner.incoming.first().toByteArray().toList())
+        }
+
+    // ── serviceId ─────────────────────────────────────────────────────────────
+
+    /** Both ends look for the same name, and not for the one that kuilt 0.7 has. */
+    @Test
+    fun bothEndsNameTheAppsServiceInAWayOfTheirOwn() =
+        nearbyTest {
+            val names = mutableListOf<String>()
+            val radio = FakeNearbyApi(FakeNearbyRadio())
+            val api = object : NearbyApi by radio {
+                override suspend fun startAdvertising(displayName: String, serviceId: String) {
+                    names += serviceId
+                    radio.startAdvertising(displayName, serviceId)
+                }
+
+                override suspend fun startDiscovery(serviceId: String) {
+                    names += serviceId
+                    radio.startDiscovery(serviceId)
+                }
+            }
+            val loom = NearbyLoom(api, serviceId = "com.example.app")
+            loom.host(Pattern("device"))
+            loom.join(NearbyTag("device", HOST_ENDPOINT))
+
+            assertEquals(listOf("com.example.app.mesh", "com.example.app.mesh"), names)
         }
 
     // ── handshakeTimeout ──────────────────────────────────────────────────────

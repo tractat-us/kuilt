@@ -40,6 +40,10 @@ internal fun nearbyTest(body: suspend TestScope.() -> Unit): TestResult {
 internal fun TestScope.seamScope(): CoroutineScope =
     CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
 
+/** [frame] as payload [number] of a connection. */
+internal fun numbered(number: Int, frame: ByteArray): ByteArray =
+    byteArrayOf((number ushr 24).toByte(), (number ushr 16).toByte(), (number ushr 8).toByte(), number.toByte()) + frame
+
 /** A radio on which nothing happens. */
 internal open class SilentNearbyApi : NearbyApi {
     override fun availability(): FabricAvailability = FabricAvailability.Available
@@ -56,6 +60,7 @@ internal open class SilentNearbyApi : NearbyApi {
     override val connectionInitiated: Flow<ConnectionInitiated> = emptyFlow()
     override val connectionResult: Flow<ConnectionResult> = emptyFlow()
     override val payloadReceived: Flow<PayloadReceived> = emptyFlow()
+    override val payloadLost: Flow<PayloadLost> = emptyFlow()
     override val endpointDisconnected: Flow<EndpointDisconnected> = emptyFlow()
 }
 
@@ -132,7 +137,9 @@ internal class FarPhone(
 internal class LinkedNearbyApi : SilentNearbyApi() {
     val payloads = RadioEvents<PayloadReceived>("payload") { it.bytes.size }
     val disconnects = RadioEvents<EndpointDisconnected>("disconnected")
+    val losses = RadioEvents<PayloadLost>("lost")
     override val payloadReceived: Flow<PayloadReceived> = payloads.events
+    override val payloadLost: Flow<PayloadLost> = losses.events
     override val endpointDisconnected: Flow<EndpointDisconnected> = disconnects.events
 
     val phones = mutableMapOf<String, FarPhone>()
@@ -141,12 +148,20 @@ internal class LinkedNearbyApi : SilentNearbyApi() {
     val sent = mutableListOf<ByteArray>()
     val disconnected = mutableListOf<String>()
 
+    /** Which payload the radio takes and then loses, counted from the next one. It says so at once, as it may. */
+    var losesNth: Int? = null
+
+    /** Whether it says so. Nearby promises no such word. */
+    var ownsUpToLosses: Boolean = true
+
     /** When set, hanging up takes until the test opens it. */
     var hangUpGate: CompletableDeferred<Unit>? = null
 
     override suspend fun sendBytesPayload(endpointId: String, bytes: ByteArray) {
         sent += bytes
-        phones[endpointId]?.hears(bytes)
+        val isLost = losesNth == 0
+        losesNth = losesNth?.minus(1)
+        if (!isLost) phones[endpointId]?.hears(bytes) else if (ownsUpToLosses) losses.tell(PayloadLost(endpointId, "failure"))
     }
 
     override suspend fun disconnect(endpointId: String) {
@@ -169,10 +184,22 @@ internal class SeamRig(
     lateinit var phone: FarPhone
         private set
 
+    /** The phones that have hung up on this one. */
+    val hungUpOnUs = mutableListOf<String>()
+
     /** Have the phone [id] at [endpoint] greet this seam. It throws what the seam does if there is no link. */
     @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun meet(endpoint: String, id: PeerId) {
-        phone = FarPhone(endpoint, id, test.backgroundScope, toUs = { api.payloads.tell(PayloadReceived(endpoint, it)) })
+        phone = FarPhone(
+            endpoint,
+            id,
+            test.backgroundScope,
+            toUs = { api.payloads.tell(PayloadReceived(endpoint, it)) },
+            hangUp = {
+                hungUpOnUs += endpoint
+                api.disconnects.tell(EndpointDisconnected(endpoint))
+            },
+        )
         api.phones[endpoint] = phone
         val link = seam.connecting(endpoint)
         phone.greet()

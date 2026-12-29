@@ -11,6 +11,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -135,11 +136,15 @@ class NearbyHostAcceptanceTest {
         /** [payloads]' subscribers at the moment of the dial — the rig for "the seam was live". */
         var payloadSubscribersDuringDial = -1
 
+        /** How many listen for an initiation, a result, a payload and a disconnect. */
+        fun listeners(): List<Int> = listOf(connInit, connResult, payloads, disconnects).map { it.subscriptionCount.value }
+
         override val endpointFound: Flow<EndpointFound> = found
         override val connectionInitiated: Flow<ConnectionInitiated> =
             if (failInitiatedStream == null) connInit else flow { throw failInitiatedStream }
         override val connectionResult: Flow<ConnectionResult> = connResult
         override val payloadReceived: Flow<PayloadReceived> = payloads
+        override val payloadLost: Flow<PayloadLost> = emptyFlow()
         override val endpointDisconnected: Flow<EndpointDisconnected> = disconnects
 
         override fun availability(): FabricAvailability = FabricAvailability.Available
@@ -423,6 +428,25 @@ class NearbyHostAcceptanceTest {
                 { assertTrue(SECOND_ENDPOINT in api.accepted, "rig: the next attempt really reached accept") },
                 { assertTrue(returning in host.peers.value, "the same id is admitted on the new endpoint") },
                 { assertIs<SeamState.Woven>(host.state.value, "and the host weaves to it") },
+            )
+        }
+
+    /** What a handshake listens to is of no use after it. The seam has listeners of its own, for as long as it lives. */
+    @Test
+    fun aHandshakeThatIsThroughListensNoMore() =
+        nearbyTest {
+            val hosting = ScriptedNearbyApi(backgroundScope)
+            val host = NearbyLoom(hosting, handshakeTimeout = TIMEOUT).host(Pattern("device"))
+            admitJoiner(hosting, FIRST_ENDPOINT, PeerId("joiner"))
+            val joining = ScriptedNearbyApi(backgroundScope, far = FarDevice.COMPLETES)
+            val joined = NearbyLoom(joining, handshakeTimeout = TIMEOUT).joinFar()
+            runCurrent()
+
+            assertAll(
+                { assertIs<SeamState.Woven>(host.state.value, "rig") },
+                { assertIs<SeamState.Woven>(joined.state.value, "rig") },
+                { assertEquals(SEAMS_OWN_LISTENERS, hosting.listeners(), "initiated, result, payload, disconnected: the host") },
+                { assertEquals(SEAMS_OWN_LISTENERS, joining.listeners(), "and the joiner") },
             )
         }
 
@@ -985,8 +1009,8 @@ class NearbyHostAcceptanceTest {
 
     /** What no kuilt does: put [bytes] on the radio at once, whatever its window says. */
     private suspend fun ScriptedNearbyApi.flood(endpoint: String, bytes: Long) {
-        val payload = ByteArray(MAX_PAYLOAD_BYTES)
-        repeat((bytes / payload.size).toInt() + 1) { payloads.emit(PayloadReceived(endpoint, payload)) }
+        val frame = ByteArray(MAX_PAYLOAD_BYTES - NUMBER_BYTES)
+        repeat((bytes / frame.size).toInt() + 1) { payloads.emit(PayloadReceived(endpoint, numbered(it, frame))) }
     }
 
     /** Any device may dial a host, so what one can make it hold has to have a limit. */
@@ -1409,6 +1433,9 @@ class NearbyHostAcceptanceTest {
 
         /** Well past any wait the fix permits; expiring it is what a hang looks like here. */
         val HANG_BOUND = 120.seconds
+
+        /** As [ScriptedNearbyApi.listeners] lists them. */
+        val SEAMS_OWN_LISTENERS = listOf(0, 0, 1, 1)
 
         /** The endpoint id [FakeNearbyRadio] hands the discoverer for the advertiser. */
         const val HOST_ENDPOINT = "ep-advertiser"

@@ -68,12 +68,14 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
     private val _connectionInitiated = RadioEvents<ConnectionInitiated>("initiated")
     private val _connectionResult = RadioEvents<ConnectionResult>("result")
     private val _payloadReceived = RadioEvents<PayloadReceived>("payload") { it.bytes.size }
+    private val _payloadLost = RadioEvents<PayloadLost>("lost")
     private val _endpointDisconnected = RadioEvents<EndpointDisconnected>("disconnected")
 
     override val endpointFound: Flow<EndpointFound> = _endpointFound.events
     override val connectionInitiated: Flow<ConnectionInitiated> = _connectionInitiated.events
     override val connectionResult: Flow<ConnectionResult> = _connectionResult.events
     override val payloadReceived: Flow<PayloadReceived> = _payloadReceived.events
+    override val payloadLost: Flow<PayloadLost> = _payloadLost.events
     override val endpointDisconnected: Flow<EndpointDisconnected> = _endpointDisconnected.events
 
     // The #1543 live-capability observer. Started eagerly so a seam woven immediately after
@@ -141,8 +143,15 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
                 }
             }
 
-            // BYTES payloads arrive whole, so transfer progress needs no handling.
-            override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {}
+            // A payload of bytes arrives whole, so only one that does not arrive is of interest. `sendPayload` has long said that all is well.
+            override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
+                val reason = when (update.status) {
+                    PayloadTransferUpdate.Status.FAILURE -> "failure"
+                    PayloadTransferUpdate.Status.CANCELED -> "cancel"
+                    else -> return
+                }
+                _payloadLost.tell(PayloadLost(endpointId, "$reason of payload ${update.payloadId}"))
+            }
         }
 
     private val discoveryCallback =
@@ -224,11 +233,12 @@ public class GmsNearbyApi(context: Context, scope: CoroutineScope) : NearbyApi {
  *
  * @param context           Android [Context]; only its `applicationContext` is retained.
  * @param scope             Radio observer owner; must contain a [Job] and outlive all woven seams.
- * @param serviceId         Nearby Connections service ID. Must match on both devices.
+ * @param serviceId         Names the app. Must match on both devices. Nearby gets it with `.mesh` behind it, which keeps kuilt 0.7 away.
  * @param policy            Delivery policy for every woven seam's inbound buffer. With
  *                          [us.tractat.kuilt.core.Overflow.FAIL], a frame that finds the buffer full ends
  *                          the session, and the log has a warning.
- * @param handshakeTimeout  Ceiling on one connection's handshake — not a weave timeout.
+ * @param handshakeTimeout  Ceiling on one connection's handshake — not a weave timeout. kuilt's greeting, which comes last, has 10 s of its own
+ *                          as well, so a longer ceiling is only for the radio's part.
  */
 public fun nearbyLoom(
     context: Context,

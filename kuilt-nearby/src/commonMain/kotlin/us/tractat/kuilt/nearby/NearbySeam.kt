@@ -128,7 +128,9 @@ internal class NearbySeam private constructor(
             if (failure is HelloFormatException && failure !is HelloAbsentException) {
                 log.warn { "nearby.seam.link-not-opened endpoint=${connection.endpointId} self=${selfId.value}: $failure" }
             }
-            throw ConnectionFailedException(connection.endpointId, failure.toString(), failure)
+            // It says more than that the link broke. A coroutine may have wrapped the mesh's exception in a copy of it.
+            val why = generateSequence<Throwable>(failure) { it.cause }.firstOrNull { it is NearbyConnectionLostException } ?: failure
+            throw ConnectionFailedException(connection.endpointId, why.toString(), failure)
         }
         if (answer !is AddedLink.Live) throw ConnectionFailedException(connection.endpointId, "it did not become a peer: $answer")
         log.info { "nearby.seam.link endpoint=${connection.endpointId} self=${selfId.value}: $answer" }
@@ -143,6 +145,16 @@ internal class NearbySeam private constructor(
         log.warn { "nearby.seam.link-cut endpoint=${event.endpointId} self=${selfId.value}: $why" }
     }
 
+    /** The far end may have hung up, and then its last payloads still count. That is known a little later. */
+    private fun payloadLost(event: PayloadLost) {
+        val link = linkTo(event.endpointId) ?: return
+        link.payloadLost(event.reason)
+        scope.launch {
+            delay(LAST_PAYLOADS)
+            link.lostForGood()?.let { log.warn { "nearby.seam.link-cut endpoint=${event.endpointId} self=${selfId.value}: $it" } }
+        }
+    }
+
     /** The radio says so on another stream than the payloads, so the last of them are waited for a little. */
     private fun disconnected(event: EndpointDisconnected) {
         val gone = linkTo(event.endpointId) ?: return
@@ -154,8 +166,9 @@ internal class NearbySeam private constructor(
     }
 
     override suspend fun broadcast(payload: ByteArray) {
-        if (peers.value.size == 1) log.warn { "nearby.send dropped — no connected peers selfId=${selfId.value} bytes=${payload.size}" }
+        val isAlone = peers.value.size == 1
         mesh.broadcast(payload)
+        if (isAlone) log.warn { "nearby.send dropped — no connected peers selfId=${selfId.value} bytes=${payload.size}" }
     }
 
     /**
@@ -176,7 +189,7 @@ internal class NearbySeam private constructor(
 
     /**
      * Read one of the radio's streams for the seam's life, and close the seam if it fails (#3072). Without its payloads a seam is deaf, and
-     * without its disconnects it never learns that its peer has gone. So neither may go on looking `Woven`.
+     * without the others it never learns that one was lost, or that its peer has gone. So neither may go on looking `Woven`.
      */
     private fun <T> Flow<T>.pumpOrClose(stream: String, body: (T) -> Unit): Job =
         pumpIn(
@@ -198,6 +211,7 @@ internal class NearbySeam private constructor(
     // All that listens to the radio is undispatched, so it is listening before this constructor returns: nothing there is told twice.
     init {
         api.payloadReceived.pumpOrClose("payload", ::received)
+        api.payloadLost.pumpOrClose("lost", ::payloadLost)
         api.endpointDisconnected.pumpOrClose("disconnected", ::disconnected)
         scope.launch(start = CoroutineStart.UNDISPATCHED) { api.radioState.collect { standing.value = it.standing() } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -208,7 +222,7 @@ internal class NearbySeam private constructor(
     }
 
     internal companion object {
-        /** How long the last payloads of an endpoint may still come. They are on their way through this process, and not the air. */
+        /** How long the last payloads of an endpoint may still come, and word that it has gone. They are on their way through this process, and not the air. */
         val LAST_PAYLOADS: Duration = 100.milliseconds
 
         /** What a seam with no advertising of its own waits for in [close]: nothing. */

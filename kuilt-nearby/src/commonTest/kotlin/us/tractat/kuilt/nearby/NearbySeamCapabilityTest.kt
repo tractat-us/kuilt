@@ -106,6 +106,7 @@ class NearbySeamCapabilityTest {
             override val connectionInitiated = emptyFlow<ConnectionInitiated>()
             override val connectionResult = emptyFlow<ConnectionResult>()
             override val payloadReceived = emptyFlow<PayloadReceived>()
+            override val payloadLost = emptyFlow<PayloadLost>()
             override val endpointDisconnected = emptyFlow<EndpointDisconnected>()
         }
         val seam = NearbySeam(selfId = PeerId("self"), api = inheriting, scope = seamScope())

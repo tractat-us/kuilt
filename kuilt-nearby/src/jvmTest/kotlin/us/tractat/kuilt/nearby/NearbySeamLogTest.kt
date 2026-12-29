@@ -50,7 +50,7 @@ class NearbySeamLogTest {
 
         assertAll(
             { assertEquals(emptyList(), afterTheMute) },
-            { assertEquals(1, lines.count { it.level == Level.WARN && "nearby.seam.link-not-opened endpoint=$ENDPOINT self=new" in it.formattedMessage }, "$lines") },
+            { assertEquals(1, lines.count { it.level == Level.WARN && "nearby.seam.link-cut endpoint=$ENDPOINT self=new" in it.formattedMessage && "its kuilt is an older one" in it.formattedMessage }, "$lines") },
         )
         rig.seam.close()
     }
