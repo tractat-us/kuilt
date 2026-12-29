@@ -76,7 +76,7 @@ class OlderDeliveredArrivesLateTest {
     @Test
     fun `a peer that starts again with less does not hold the clean-up up`() = runTest { startsAgain(ReplicaId("cy-2"), cleanedUp = true) }
 
-    /** Under its old id it may be the same run, whose move may still come. This ends once the peer writes again, or is evicted. */
+    /** Under its old id it may be the same run, whose move may still come. The move was its own, so this ends once it writes again, or is evicted. */
     @Test
     fun `a peer that starts again with less under its old replica id is still waited for`() = runTest { startsAgain(ReplicaId("cy"), cleanedUp = false) }
 

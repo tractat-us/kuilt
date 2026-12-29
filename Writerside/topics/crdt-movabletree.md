@@ -88,7 +88,15 @@ A clean-up moves no node. An overtaken move can still decide where another node 
 
 There is one exception. After a peer has left for good, the others do not wait for it. If a move of its arrives late after all, a node can end somewhere else than it would have without the clean-up. The same can happen while the members do not agree on who is in the room. A node still ends at the same place for everybody, and none is lost.
 
-**Over a star, run `MovableTreeGcCoordinator` on the hub only.** In a star every phone is connected to one host, the hub, and to nobody else. A phone then sees only the hub, so it would clean up without waiting for the other phones, all the time. The hub sees them all, and what it drops goes to every phone. This is only about `MovableTree`. The coordinators of `Rga` and `Fugue` can run on every device.
+**Run `MovableTreeGcCoordinator` only on a device that is linked to every other member.** It waits for the members that its own device has a link to, and for nobody else.
+
+- In a full mesh, every device can run it.
+- In a star every phone is connected to one host, the hub, and to nobody else. There, run it on the hub only.
+- In a partial gossip mesh, run it on a device that is linked to all others, if there is one. If there is none, do not run it. The log then only grows.
+
+One device that cleans up without a link to all is enough to move a node, because what it drops goes to everybody. This is only about `MovableTree`. The coordinators of `Rga` and `Fugue` can run on every device.
+
+**Let each start have a new replica id,** which is what `Quilter` does by default. A peer that comes back under its old id with an older state still counts as having all that it had before. A node can then end somewhere else, or the clean-up waits until that peer has been away long enough to be forgotten.
 
 ## When to use
 

@@ -32,11 +32,22 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
  * everything after the oldest op that it lacks. It also waits until nothing is on its way here,
  * `delivered.dominates(frontierMax)`. It does not wait for a peer that was evicted (#4829).
  *
- * **Over a star, run it on the hub only.** A spoke is connected to the hub alone, and its [us.tractat.kuilt.core.Seam.peers]
- * names nobody else. So it would clean up without waiting for the other spokes. A move from one of them
- * could then end somewhere else than it would have, though at the same place for everybody (#4871). The
- * hub waits for all of them, and what it drops goes to every spoke. [RgaGcCoordinator] and
- * [FugueGcCoordinator] can run on every device.
+ * **Run it only on a device that is linked to every other member,** one whose [us.tractat.kuilt.core.Seam.peers] names
+ * them all. It waits for nobody else. So a device that is not linked to some member can clean up before that member has
+ * all of it. A move from there could then end somewhere else than it would have, though at the same place for
+ * everybody (#4871). One such device is enough to do harm, since what it drops goes to everybody.
+ *
+ * - **Full mesh:** every device can run it.
+ * - **Star:** the hub only.
+ * - **Partial gossip mesh:** a device that is linked to all others, if there is one. If not, run it nowhere. The log
+ *   then only grows.
+ *
+ * [RgaGcCoordinator] and [FugueGcCoordinator] can run on every device.
+ *
+ * **It needs a new replica id at each start,** which is the default of [Quilter] ([freshReplicaId]). A peer that comes back
+ * under its old id with an older state still counts as having all that it told of before. Then a move of its can end
+ * somewhere else, again the same for everybody. Or the clean-up waits for a write that is lost, until that peer is
+ * evicted (#4863).
  *
  * This coordinator observes [Quilter.cutFrontier] (for cut and frontier) and
  * [Quilter.deliveredLocal] (this replica's contiguous delivered VV), then calls

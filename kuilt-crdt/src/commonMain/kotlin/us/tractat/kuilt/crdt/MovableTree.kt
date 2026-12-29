@@ -278,8 +278,9 @@ public class MovableTree<V> private constructor(
      * see. A move from there that arrives late can end somewhere else than it would have without the
      * clean-up. It ends at the same place for everybody, and no node is lost.
      *
-     * **In a star that is always so.** A spoke is connected to the hub alone, so its [stableCut] leaves out all the
-     * other spokes. There, only the hub should clean up (#4871).
+     * **In a room where not everybody is linked to everybody that is always so,** as in a star or a partial mesh. The
+     * [stableCut] of a member leaves out those that it has no link to. There, only a member that is linked to all others
+     * should clean up: in a star, the hub (#4871).
      *
      * A front that takes long is done in part, and a further call goes on from there.
      *

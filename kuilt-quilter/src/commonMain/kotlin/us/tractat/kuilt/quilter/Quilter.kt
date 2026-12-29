@@ -2602,8 +2602,12 @@ public class Quilter<S : Quilted<S>>(
      *
      * **Another replica id is another run, and replaces the row.** A peer that started again may have less, since each start
      * has a new id by default ([freshReplicaId]). Kept, the old row could name a write that died with the last run, and the clean-up would
-     * wait for it for ever (#4829). An app that passes one id of its own at each start has that wait until the peer has written as
-     * much again, or is evicted.
+     * wait for it for ever (#4829).
+     *
+     * **If an app passes one id of its own at each start,** the old row stays, also where the peer came back with less.
+     * If what it lacks is its own, the clean-up waits until it has written as much again. If it is the write of a third peer that nobody
+     * else got, the wait lasts until the peer that came back is evicted, or starts under a new id. And a row that names more
+     * than the peer has can let a tree be cleaned up too early (#4863).
      *
      * **What is left:** a [QuiltMessage.Delivered] from before a restart that arrives after the first one of the new run. It has
      * the old id, so it replaces the new row until the next one comes. If a write of the new run is late as well, a node can end somewhere
