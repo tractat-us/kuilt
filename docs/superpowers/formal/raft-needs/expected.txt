@@ -1,0 +1,55 @@
+# <variant> <scope> <property> <verdict>, checked by run-tlc.sh --matrix. TLC 2.19, tla2tools v1.7.4.
+# The design. Every scope of run-tlc.sh has a row here.
+design moves All holds
+design crashes All holds
+design flaps All holds
+design flapsCrash All holds
+design loses All holds
+design oldTerms All holds
+design twoOld All holds
+design twoOldCrashes All holds
+design threeBuilds All holds
+design snapshots All holds
+design fourVoters All holds
+design unevenLinks All holds
+design learner All holds
+design promotesNew All holds
+design removesNew All holds
+design randomFive All holds
+design randomFiveOld All holds
+design randomChange All holds
+# The limit of the design, and the states that the model must reach.
+design twoOld NeverWaits VIOLATED
+design moves NoCaretaker VIOLATED
+design moves NeverHandedOver VIOLATED
+design promotesNew NeverFinishes VIOLATED
+design removesNew NeverFinishes VIOLATED
+# The design as it was accepted, and what else a node that is too old could do.
+neverStands crashes Goes VIOLATED
+neverStands crashes Safe holds
+neverOnceCommitted crashes Goes VIOLATED
+leadsOn moves Goes VIOLATED
+leadsOn moves Safe holds
+# The caretaker without one of its rules.
+stepsDown twoOld Goes VIOLATED
+handsEarly moves Goes VIOLATED
+handsEarly twoOld Goes VIOLATED
+handsToAnyone twoOld Goes VIOLATED
+handsToTwo fourVoters Goes VIOLATED
+handsToTwo unevenLinks Goes VIOLATED
+sameAgain unevenLinks Goes VIOLATED
+# The caretaker that writes nothing at all, and one that never stands while a newer node could win.
+writesNothing twoOld All holds
+writesNothing crashes All holds
+writesNothing unevenLinks All holds
+alwaysLate twoOld All holds
+alwaysLate crashes All holds
+alwaysLate fourVoters All holds
+alwaysLate unevenLinks All holds
+# A message that does not say what it needs.
+snapshotSilent snapshots Safe VIOLATED
+forwardSilent moves Safe VIOLATED
+# Raft's own rules, taken out.
+noLogCheck moves Safe VIOLATED
+countsOldTerms oldTerms Safe VIOLATED
+votesTwice flapsCrash OneLeader VIOLATED
