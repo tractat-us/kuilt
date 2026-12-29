@@ -118,11 +118,10 @@ class CaretakerTest {
 
         val turns = g.turns
         assertAll(
-            { assertTrue(turns.size >= 6, "$turns") },
+            { assertTrue(turns.size >= 4, "$turns") },
             { assertEquals(setOf(n1, n2), turns.map { it.first }.toSet()) },
             { assertTrue(turns.zipWithNext().all { (a, b) -> a.first != b.first }, "in turn: $turns") },
             { assertTrue(turns.zipWithNext().all { (a, b) -> b.second - a.second >= 10 }, "an election timeout apart: $turns") },
-            { assertFalse(g.saidThatItWaits, "a hand-over is still to come") },
             { assertEquals(listOf(o), g.won) },
         )
         g.sim.checkInvariants()
@@ -359,6 +358,33 @@ class CaretakerTest {
         assertEquals(n2, g.idOf(leader))
         assertTrue(g.askedToStand.count { it == n1 } > 4, "the rig: n1 stood again and again, ${g.turns}")
         g.sim.checkInvariants()
+    }
+
+    /** `n1` never gets the message, so nothing ends `o`'s term. */
+    @Test
+    fun itAsksMoreAndMoreSeldomAndNeverGivesUp() = raftRunTest {
+        val g = group(listOf(n1, o), logs = mapOf(o to withX), onlyOWinsFirst = 1)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.awaitCaretaker(o)
+        delay(1500)
+        val apart = g.turns.zipWithNext { a, b -> b.second - a.second }
+
+        assertEquals(listOf(o), g.won)
+        listOf(10, 20, 40, 80, 160, 320, 320, 320).forEachIndexed { i, wait -> assertTrue(apart[i] in wait..wait + 3, "$apart") }
+        assertEquals(8, apart.size, "$apart")
+    }
+
+    /** What `n1` did in vain says nothing about a voter that comes back, and it need not wait. */
+    @Test
+    fun aVoterThatHadNoTurnIsAskedAtOnce() = raftRunTest {
+        val g = group(listOf(n1, n2, o), up = setOf(n1, o), logs = mapOf(o to withX), onlyOWinsFirst = 1)
+        g.losesToo = { it.to == n1 && it.message is RaftMessage.TimeoutNow }
+        g.sim.awaitTrue("the group waits") { g.sim.nodes.getValue(n1).groupWaitsForUpdate.value }
+        delay(200)
+        assertTrue(g.sim.nodes.getValue(n1).groupWaitsForUpdate.value)
+        g.sim.restart(n2)
+        g.sim.awaitTrue("n2 may take over", within = 5.milliseconds) { !g.sim.nodes.getValue(o).groupWaitsForUpdate.value }
+        assertEquals(n2, g.idOf(g.sim.awaitLeader(within = 20.milliseconds)))
     }
 
     /** `n1` can read the log, and only `o` hears it. So nobody can lead. The group stands still, and says so, and does not hold one election after another. */
@@ -721,7 +747,6 @@ class CaretakerTest {
 
         /** Until `o` has won this often, nobody else can ask for votes, unless it is told to stand. */
         var onlyOWinsFirst = 0
-        var saidThatItWaits = false
         var onSend: (InMemoryRaftNetwork.Sent) -> Unit = {}
 
         var losesToo: (InMemoryRaftNetwork.Sent) -> Boolean = { false }
@@ -750,7 +775,6 @@ class CaretakerTest {
             if (losesToo(sent)) return true
             val now = test.testScheduler.currentTime
             val message = sent.message
-            if (message is RaftMessage.AppendEntries && message.groupWaits) saidThatItWaits = true
             if (message is RaftMessage.PreVote && sent.from.value != "o" && won.count { it.value == "o" } < onlyOWinsFirst) return true
             if (message !is RaftMessage.TimeoutNow) return false
             val last = turns.lastOrNull()

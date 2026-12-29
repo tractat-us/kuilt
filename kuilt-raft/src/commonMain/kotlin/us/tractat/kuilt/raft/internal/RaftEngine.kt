@@ -509,7 +509,7 @@ internal class RaftEngine(
     )
 
     /** Whom this node hands over to while it is a caretaker. It outlives the term, see [SuccessorSearch]. */
-    private val successors = SuccessorSearch()
+    private val successors = SuccessorSearch(scope, shortestWait = raftConfig.electionTimeoutMax)
 
     // ── Metric instrumentation state (actor-only) ─────────────────────────────
 
@@ -2897,7 +2897,6 @@ internal class RaftEngine(
         if (!leads || m.term != state.currentTerm) return
         if (!isReplicationTarget(from)) return
         recentVoterContacts += from                // reachability signal for CheckQuorum
-        noteWhetherItCanTakeOver(from, hasAllOfTheLog = false, m.tooOld)
         readIndexTracker.recordAck(from, m.echoedRound)   // credit ACK to the round it actually responded to (BLOCKER 1a)
         confirmFreshReads()                        // ReadIndex: snapshot ACKs count as freshness evidence
         when (val outcome = snapshotSender.onAck(from, m.nextOffset, m.echoedRound)) {
@@ -3658,7 +3657,7 @@ internal class RaftEngine(
         if (!leads || m.term != state.currentTerm) return
         if (!isReplicationTarget(from)) return
         recentVoterContacts += from                 // reachability signal for CheckQuorum (success or failure)
-        noteWhetherItCanTakeOver(from, hasAllOfTheLog = m.success && m.matchIndex >= state.lastLogIndex, m.tooOld)
+        noteWhetherItCanTakeOver(from, m)
         readIndexTracker.recordAck(from, m.echoedRound)   // credit ACK to the round it actually responded to (BLOCKER 1a)
         confirmFreshReads()                         // ReadIndex: check if any pending reads can now be confirmed
         if (m.success) {
@@ -3690,9 +3689,9 @@ internal class RaftEngine(
     }
 
     /** A caretaker hears from each voter whether it can take over. While one that may be able to answers, the group does not wait for an update. */
-    private fun noteWhetherItCanTakeOver(from: NodeId, hasAllOfTheLog: Boolean, tooOld: Boolean) {
+    private fun noteWhetherItCanTakeOver(from: NodeId, m: RaftMessage.AppendEntriesResponse) {
         if (office !is Office.Caretaker || from !in otherVoters) return
-        successors.answered(from, hasAllOfTheLog, tooOld)
+        if (m.success && m.matchIndex >= state.lastLogIndex) successors.answered(from, m.tooOld)
         if (successors.mayTakeOver(from)) _groupWaitsForUpdate.value = false
     }
 
@@ -3703,9 +3702,10 @@ internal class RaftEngine(
      */
     private suspend fun handOverIfItIsNext(voter: NodeId) {
         if (office !is Office.Caretaker || transfer.inFlightTarget != null || voter !in otherVoters) return
-        if ((state.matchIndex[voter] ?: 0L) < state.lastLogIndex) return
-        if (!successors.isNext(voter, otherVoters, heardSince = recentVoterContacts)) return
-        successors.handedOverTo(voter)
+        val upToDate = otherVoters.filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) >= state.lastLogIndex }
+        if (voter !in upToDate || !successors.isNext(voter, upToDate, heardSince = recentVoterContacts)) return
+        val gettingASnapshot = otherVoters.filterTo(mutableSetOf()) { snapshotSender.goingTo(it) != null }
+        successors.handedOverTo(voter, gettingASnapshot, heardSince = recentVoterContacts)
         handOver(voter, response = null)
     }
 
@@ -4709,6 +4709,7 @@ internal class RaftEngine(
         val target = transfer.onTimeout(epoch) ?: return   // already resolved or superseded — ignore stale timer
         outboxes.withdrawTimeoutNow(target)
         debug { "onTransferTimeout: transfer to ${target.value} timed out — resuming normal operation" }
+        successors.turnIsOver()
         emitTrace(RaftTraceEvent.LeadershipTransferAbandoned(
             nextClock(), transport.selfId, target, LeadershipTransferAbandonReason.Timeout,
         ))
