@@ -7,18 +7,28 @@ import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.aSocket
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real socket's close, seen from the far end
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import java.io.DataInputStream
+import java.util.concurrent.Executors
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /** What the far end of a closed link still gets, whatever it sends meanwhile (#3111). */
 class TcpCloseTest {
@@ -98,12 +108,84 @@ class TcpCloseTest {
         )
     }
 
+    /** The far end neither closes nor sends. A link in use reads all the while, and that read has to end too. */
+    @Test
+    fun aCloseWaitsForNobody() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        val reading = async { runCatchingCancellable { link.incoming.collect { } } }
+        delay(100.milliseconds)
+        val closed = withTimeoutOrNull(BOUND) { link.close() }
+        val read = withTimeoutOrNull(BOUND) { reading.await() }
+        assertAll(
+            { assertNotNull(closed, "the close returned") },
+            { assertNotNull(read, "`incoming` ended") },
+            { assertTrue(dialed.socketContext.isActive, "rig: the socket still waits for the far end") },
+        )
+    }
+
+    @Test
+    fun aFarEndThatNeverClosesHoldsTheSocketForSoLong() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.seconds))
+        link.close()
+        delay(500.milliseconds)
+        val heldAtFirst = dialed.socketContext.isActive
+        val closed = closesWithin(BOUND)
+        assertAll({ assertTrue(heldAtFirst, "it was given time") }, { assertTrue(closed) })
+    }
+
+    @Test
+    fun aFarEndThatNeverStopsSendingHoldsTheSocketForSoMuch() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes, bytes = 1024 * 1024))
+        link.close()
+        farEnd.getOutputStream().write(ByteArray(512 * 1024))
+        delay(200.milliseconds)
+        val heldAtFirst = dialed.socketContext.isActive
+        val sending = launch { runCatchingCancellable { while (isActive) farEnd.getOutputStream().write(ByteArray(64 * 1024)) } }
+        val closed = closesWithin(BOUND)
+        farEnd.close()
+        sending.join()
+        assertAll({ assertTrue(heldAtFirst, "it was let finish") }, { assertTrue(closed) })
+    }
+
+    /** Most closes: the socket goes at once, with no limit to wait out. */
+    @Test
+    fun aFarEndThatClosesTooFreesTheSocketAtOnce() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        link.close()
+        farEnd.shutdownOutput()
+        assertTrue(closesWithin(BOUND))
+    }
+
+    @Test
+    fun anAbortCutsAClosedLinkThatStillWaits() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(time = 1.minutes))
+        link.close()
+        delay(100.milliseconds)
+        val waited = dialed.socketContext.isActive
+        link.abort()
+        val closed = closesWithin(BOUND)
+        assertAll({ assertTrue(waited, "rig: it was waiting for the far end") }, { assertTrue(closed) })
+    }
+
+    /** The dispatcher was shut down before the link, so nothing can wait for the far end. The socket is still closed. */
+    @Test
+    fun aDispatcherThatIsGoneStillFreesTheSocket() = real {
+        val io = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        val link = tcpConnection(dialed, io, Lateness(time = 1.minutes))
+        io.close()
+        link.close()
+        assertTrue(closesWithin(BOUND))
+    }
+
+    private suspend fun closesWithin(bound: Duration): Boolean = withTimeoutOrNull(bound) { dialed.socketContext.join() } != null
+
     private fun DataInputStream.readFrame(): ByteArray = ByteArray(readInt()).also(::readFully)
 
     private fun real(body: suspend CoroutineScope.() -> Unit) = runBlocking { scope.async(block = body).await() }
 
     private companion object {
         const val FRAMES = 100
+        val BOUND = 5.seconds
         const val MORE_THAN_KTOR_HOLDS = 1_300_000
     }
 }

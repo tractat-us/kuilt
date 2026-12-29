@@ -3,14 +3,22 @@ package us.tractat.kuilt.tcp
 import io.ktor.network.sockets.Socket
 import io.ktor.network.sockets.openReadChannel
 import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.cancel
-import io.ktor.utils.io.jvm.javaio.toInputStream
+import io.ktor.utils.io.discard
 import io.ktor.utils.io.jvm.javaio.toOutputStream
+import io.ktor.utils.io.readAvailable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
 import kotlinx.io.asSink
 import kotlinx.io.asSource
@@ -19,7 +27,13 @@ import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.Path
+import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.stream.DEFAULT_MAX_FRAME_SIZE
 import us.tractat.kuilt.stream.framed
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Adapt a connected Ktor [Socket] into a message [Connection].
@@ -31,11 +45,23 @@ import us.tractat.kuilt.stream.framed
  * collection — no hot-reader pump is needed. [incoming]'s blocking pull-reads are
  * pinned to [ioDispatcher] with [flowOn], so the seam's confinement dispatcher only
  * serialises state and never blocks on the wire.
+ *
+ * **A close is a half-close, and then a drain** (#3111). It ends this end's stream and returns. The socket stays open
+ * until the far end's stream has ended too, and what still comes in is read and thrown away. Closing it sooner would
+ * reset the connection as soon as the far end sent anything, and a paced far end sends a report for what it reads. Ktor's
+ * read channel drops what its app has not read when a reset arrives, so the far end would lose our last frames.
+ * [lateness] ends the wait for a far end that does not close.
  */
-internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): Connection {
+internal fun tcpConnection(
+    socket: Socket,
+    ioDispatcher: CoroutineDispatcher,
+    lateness: Lateness = Lateness(),
+): Connection {
     val reading = socket.openReadChannel()
     val writing = socket.openWriteChannel(autoFlush = true)
-    val source = reading.toInputStream().asSource().buffered()
+    val appReads = AppReads(reading)
+    val draining = AtomicBoolean(false)
+    val source = appReads.asSource().buffered()
     val sink = writing.toOutputStream().asSink().buffered()
     val framed = framed(source, sink)
     return object : Connection {
@@ -47,8 +73,8 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
         }
 
         // `framed`'s answer to a flush stops at the socket's write channel. That is enough for what a flush
-        // promises: `Socket.close` flushes that channel and lets the socket's writer finish it before
-        // it closes the socket, so an orderly close cannot lose what got this far.
+        // promises: a close ends that channel behind what is in it, and `Socket.close` lets the socket's writer
+        // finish before it closes the socket, so an orderly close cannot lose what got this far.
         override val traits: LinkTraits = framed.traits.copy(
             encrypted = Claim.No("a plain TCP socket encrypts nothing"),
             path = Path.No("a TCP socket is not told when the network under it goes"),
@@ -57,9 +83,26 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
         // Only the read side is re-dispatched.
         override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
 
+        // Ends the write channel, on which Ktor shuts the socket's output once the last byte is out, and takes the
+        // read side from the app.
         override suspend fun close() {
-            framed.close()
-            socket.close()
+            try {
+                framed.close()
+            } finally {
+                closeOnceTheFarEndHas()
+            }
+        }
+
+        /** A child of the socket's own job, so that it ends with the socket. An [abort] fails [reading], which ends it too. */
+        private fun closeOnceTheFarEndHas() {
+            if (!draining.compareAndSet(false, true)) return
+            CoroutineScope(socket.socketContext).launch(ioDispatcher) {
+                appReads.stop()
+                withTimeoutOrNull(lateness.time) {
+                    // A reset ends the wait as well as the end of the stream does.
+                    runCatchingCancellable { reading.discard(lateness.bytes) }
+                }
+            }.invokeOnCompletion { socket.close() } // Not in the coroutine: a dispatcher that is shut down never runs it.
         }
 
         // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
@@ -72,4 +115,40 @@ internal fun tcpConnection(socket: Socket, ioDispatcher: CoroutineDispatcher): C
             socket.close()
         }
     }
+}
+
+/**
+ * How long a closed link waits for its far end to close too, and for how much from it. Whichever is reached first
+ * closes the socket.
+ *
+ * @property time what the far end's own app may take to read our last frames, with a kuilt that is not paced.
+ * @property bytes one frame of the largest size, which the far end may be in the middle of.
+ */
+internal class Lateness(
+    val time: Duration = 10.seconds,
+    val bytes: Long = DEFAULT_MAX_FRAME_SIZE.toLong(),
+)
+
+/**
+ * The bytes of [channel] as the app reads them, until [stop]. A Ktor channel allows one reader, so the app's has to be
+ * out of it before a close can read on. Ktor's own `toInputStream` can only be stopped by failing the channel.
+ */
+private class AppReads(private val channel: ByteReadChannel) : InputStream() {
+    private val reads = Job()
+
+    override fun read(): Int = ByteArray(1).let { if (read(it, 0, 1) < 0) -1 else it[0].toInt() and 0xFF }
+
+    /** Blocks until there is something to read. The end of the stream once it is stopped. */
+    override fun read(into: ByteArray, offset: Int, length: Int): Int = try {
+        runBlocking(reads) { channel.readAvailable(into, offset, length) }
+    } catch (stopped: CancellationException) {
+        if (reads.isActive) throw stopped
+        -1
+    }
+
+    /** Ends a read that is waiting. It may still be on its way out: see [stop]. */
+    override fun close(): Unit = reads.cancel()
+
+    /** Returns once no read is left in [channel], and none can start. */
+    suspend fun stop(): Unit = reads.cancelAndJoin()
 }
