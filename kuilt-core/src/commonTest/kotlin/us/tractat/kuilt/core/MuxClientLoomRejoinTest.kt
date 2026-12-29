@@ -406,6 +406,7 @@ class MuxClientLoomRejoinTest {
             lifecycle.value = SeamState.Torn(reason)
         }
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 

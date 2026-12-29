@@ -289,6 +289,9 @@ private class InMemorySeam(
         factory.dispatch(sender = selfId, payload = payload, recipient = peer)
     }
 
+    // Frames arrive whole.
+    override fun arrivedFrom(peer: PeerId): Long? = null
+
     // No queue here: `sendTo` and `broadcast` return only once the frame is in the recipient's spool.
     override suspend fun flush(timeout: Duration): FlushOutcome =
         if (closed.value) FlushOutcome.Failed(SeamTorn("Seam for $selfId is closed")) else FlushOutcome.Drained

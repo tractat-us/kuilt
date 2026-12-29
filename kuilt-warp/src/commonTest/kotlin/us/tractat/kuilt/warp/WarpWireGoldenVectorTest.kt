@@ -37,7 +37,8 @@ import kotlin.time.Instant
  * `:kuilt-quilter` pin. [aNodeSendsTheCommittedBytes] and [anExchangeSendsTheCommittedBytes] find
  * the vectors in frames a real node and a real exchange sent, so a new codec at the sender shows.
  *
- * Every opaque `ByteArray` here is written as a list of numbers, two bytes for most values.
+ * The `ByteArray` in a task or a result is a byte string, as a `Quilter` writes it. In a fetch, which warp sends itself, it is a list of
+ * numbers, two bytes for most values.
  *
  * ## Changing a vector on purpose
  *
@@ -229,10 +230,12 @@ class WarpWireGoldenVectorTest {
     private fun FakeSeam.sent(hex: String): Boolean =
         (broadcasts + directed.map { it.second }).any { hex in it.toHexString() }
 
+    private val inAQuilter = Cbor { alwaysUseByteString = true }
+
     /** For the types a `Quilter` carries, in the `Cbor` it uses unless told otherwise. */
     private fun <T> assertBothWays(hex: String, serializer: KSerializer<T>, value: T) {
-        assertEquals(hex, Cbor.encodeToByteArray(serializer, value).toHexString(), "$value")
-        assertEquals(value, Cbor.decodeFromByteArray(serializer, hex.hexToByteArray()))
+        assertEquals(hex, inAQuilter.encodeToByteArray(serializer, value).toHexString(), "$value")
+        assertEquals(value, inAQuilter.decodeFromByteArray(serializer, hex.hexToByteArray()))
     }
 
     /** The variants of a sealed type whose tag is nowhere in [hex]. */
@@ -253,7 +256,7 @@ class WarpWireGoldenVectorTest {
         const val COMPILED_HASH = "6463643334"
 
         const val TASK =
-            "bf626f7066726573697a6564617267739f00171818187f387f20ff6b7472616365706172656e747030302d74726163652d73" +
+            "bf626f7066726573697a656461726773460017187f80ff6b7472616365706172656e747030302d74726163652d73" +
             "70616e2d30316b70696e6e65644f776e657266706565722d62646c616e6565626174636868616666696e6974799f78227573" +
             "2e747261637461742e6b75696c742e776172702e416666696e6974792e416e64bf657465726d739f9f782175732e74726163" +
             "7461742e6b75696c742e776172702e416666696e6974792e4f72bf657465726d739f9f782275732e747261637461742e6b75" +
@@ -261,9 +264,9 @@ class WarpWireGoldenVectorTest {
             "696c742e776172702e416666696e6974792e41747472bf636b657966726567696f6e6576616c75656775732d65617374ffff" +
             "ffffff9f782275732e747261637461742e6b75696c742e776172702e416666696e6974792e4e6f74bf647465726d9f782775" +
             "732e747261637461742e6b75696c742e776172702e416666696e6974792e416e797768657265bfffffffffffffffff"
-        const val SHORT_TASK = "bf626f7066726573697a6564617267739fffff"
-        const val RESULT = "bf6562797465739f00171818187f387f20ffff"
-        const val FAILED_RESULT = "bf6562797465739fff656572726f726a6e6f2073756368206f70ff"
+        const val SHORT_TASK = "bf626f7066726573697a65646172677340ff"
+        const val RESULT = "bf656279746573460017187f80ffff"
+        const val FAILED_RESULT = "bf65627974657340656572726f726a6e6f2073756368206f70ff"
         const val REQUEST =
             "9f782a75732e747261637461742e6b75696c742e776172702e46657463684d6573736167652e52657175657374bf64686173" +
             "686461623132ffff"

@@ -17,7 +17,7 @@ kotlin {
         commonMain.dependencies {
             implementation(project(":kuilt-crdt"))
             implementation(libs.kotlinx.serialization.core)
-            // encodedSize measures a delta with the codec Quilter defaults to (plain Cbor).
+            // encodedSize measures a delta with the codec Quilter defaults to.
             implementation(libs.kotlinx.serialization.cbor)
         }
         commonTest.dependencies {

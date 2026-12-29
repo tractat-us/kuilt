@@ -37,6 +37,8 @@ internal class SendOnlySeam(private val wire: Seam) {
 
     suspend fun flush(timeout: Duration): FlushOutcome = wire.flush(timeout)
 
+    fun arrivedFrom(peer: PeerId): Long? = wire.arrivedFrom(peer)
+
     suspend fun close(reason: CloseReason = CloseReason.Normal): Unit = wire.close(reason)
 
     /** [Seam.raceCollapse] over this seam. */

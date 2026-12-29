@@ -306,6 +306,8 @@ public class MuxServerLoom(
 
                     private val announcing = RoomIds()
 
+                    override val arrived: Long? get() = rawSeam.arrivedFrom(connPeerId)
+
                     /** On this link, not the room's channel: a [HubControl.RoomId] naming the room. */
                     override val wire: SpokeWire
                         get() = if (readsRoomIds.value) SpokeWire.ReadsRoomIds(announcing) else SpokeWire.Legacy

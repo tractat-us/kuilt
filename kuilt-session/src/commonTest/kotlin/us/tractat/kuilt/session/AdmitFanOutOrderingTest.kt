@@ -487,6 +487,7 @@ class AdmitFanOutOrderingTest {
         private fun AdmitMessage.isPresence(): Boolean =
             this is AdmitMessage.Notice
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
@@ -578,6 +579,7 @@ class AdmitFanOutOrderingTest {
         private fun AdmitMessage.isPresence(): Boolean =
             this is AdmitMessage.Notice
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 

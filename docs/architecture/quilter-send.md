@@ -53,7 +53,9 @@ added to it since. A digest does the same.
 - **`drainAndClose`** waits for held writes. A plain `close` drops them, as it drops a send still waiting.
 - **`Seam.maxPayloadBytes`.** A broadcast over it is dropped in silence, so a held delta stops growing there and another
   is begun. If the state itself is over the limit, the number of held deltas has no bound.
-- **Acks and `Delivered`** have their own limit: one of each waits, for each peer and author, and it is the newest.
+- **Acks and `Delivered`** have their own limit: one of each waits, and it is the newest. There is an ack for each peer
+  and author, and one `Delivered` for everybody. The next `Delivered` waits until `Seam.flush` says that the last one has gone, for
+  one anti-entropy interval at most. So a peer that never reads costs the others all but one `Delivered` for each interval.
 
 ## Open
 

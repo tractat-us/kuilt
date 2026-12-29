@@ -487,6 +487,9 @@ private class PeerlessSeam(override val selfId: PeerId) : Seam {
 
     override suspend fun close(reason: CloseReason): Unit = Unit
 
+    /** It has no peers, so there is nothing to tell. */
+    override fun arrivedFrom(peer: PeerId): Long? = null
+
     // It has no peers and sends nothing.
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

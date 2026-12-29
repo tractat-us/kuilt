@@ -105,6 +105,9 @@ internal class FormedLink private constructor(
     val streamEnded: Job,
     val stallBound: Duration,
 ) {
+    /** How much has come from the far end ([PacedConnection.arrived]), or `null` where the link is not paced here. */
+    val arrived: Long? get() = (connection as? PacedConnection)?.arrived
+
     /** Whether [awaitLost] can ever return. */
     val canTellLoss: Boolean get() = agreed.isNotEmpty() || transport != null
 

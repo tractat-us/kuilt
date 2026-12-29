@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.ArrivalTally
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.EmptyRoster
@@ -320,6 +321,16 @@ internal class CompositeSeam(
     // Only its roster is used: this seam's state is its plies', and [stateGate] holds it.
     private val roster = RosterGate(selfId, EmptyRoster.SaysNothing)
     override val peers: StateFlow<Set<PeerId>> = roster.peers
+
+    private val tally = ArrivalTally<PlyLink>(peers)
+
+    // A frame may come over any ply, so growth on any of them is a sign. The plies are foreign code, so they are asked outside [lock].
+    override fun arrivedFrom(peer: PeerId): Long? = tally.read(peer) {
+        val ways = lock.withLock {
+            links.waysTo(peer).mapNotNull { (link, at) -> live[at.first]?.let { Triple(link, it.seam, at.second) } }
+        }
+        ways.associate { (link, ply, transportId) -> link to ply.arrivedFrom(transportId) }
+    }
 
     // Peers recompute requests, drained by the single [peersWriter] coroutine. CONFLATED for the same
     // reason as [capabilityRecomputes]: every recompute reads current state, so only the latest request

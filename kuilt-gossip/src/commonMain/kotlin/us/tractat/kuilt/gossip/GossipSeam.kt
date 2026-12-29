@@ -566,6 +566,9 @@ public class GossipSeam(
         base.sendTo(peer, payload)
     }
 
+    /** The base's, so only a neighbour has one. A frame that was passed on counts for the neighbour that passed it on. */
+    override fun arrivedFrom(peer: PeerId): Long? = base.arrivedFrom(peer)
+
     /**
      * Waits for the frames queued for each neighbour, and then for [base]'s own flush, whose answer this
      * gives. So over a base that can't tell, it is [FlushOutcome.Unsupported], but only after this

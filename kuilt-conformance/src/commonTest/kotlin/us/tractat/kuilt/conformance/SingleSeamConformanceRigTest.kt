@@ -25,6 +25,8 @@ import us.tractat.kuilt.core.SeamTorn
 /** Each case of [SingleSeamConformanceSuite] fails on a wrapper that breaks it, and passes on one that adds nothing. */
 class SingleSeamConformanceRigTest {
 
+    private val differs = ObligationDeclaration.NotApplicable.ContractDiffers("on purpose")
+
     /** The suite over a wrapper that breaks one thing. Anonymous, so that no test runner finds it and runs it. */
     private fun rigged(
         declared: ObligationDeclaration = ObligationDeclaration.Proven,
@@ -38,6 +40,7 @@ class SingleSeamConformanceRigTest {
         override fun tornSendDeclaration() = declared
         override fun absentPeerDeclaration() = declared
         override fun oversizeDeclaration() = declared
+        override fun arrivedDeclaration() = declared
     }
 
     private fun reds(
@@ -56,6 +59,7 @@ class SingleSeamConformanceRigTest {
         val suite = rigged { under, _ -> object : Seam by under {} }
         suite.runSelfIsAlwaysListed(this)
         suite.runAListedPeerIsReached(this)
+        suite.runWhatArrivesIsPassedOn(this)
         suite.runASendToSelfIsRefused(this)
         suite.runASendToAnAbsentPeerIsReported(this)
         suite.runTheBudgetLeavesRoomForTheFraming(this)
@@ -87,6 +91,28 @@ class SingleSeamConformanceRigTest {
     fun aSendThatGoesNowhereIsCaught() = reds("arrive as it was sent", { runAListedPeerIsReached(it) }) { under, _ ->
         object : Seam by under {
             override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
+        }
+    }
+
+    @Test
+    fun aCountThatIsNotPassedOnIsCaught() = reds("answer of the seam underneath", { runWhatArrivesIsPassedOn(it) }) { under, _ ->
+        object : Seam by under {
+            override fun arrivedFrom(peer: PeerId): Long? = null
+        }
+    }
+
+    @Test
+    fun aCountForNobodyIsCaught() = reds("has a count", { runWhatArrivesIsPassedOn(it) }) { under, _ ->
+        object : Seam by under {
+            override fun arrivedFrom(peer: PeerId): Long? = under.arrivedFrom(PeerId("far"))
+        }
+    }
+
+    /** It declares that it cannot tell, and then says something. */
+    @Test
+    fun aDeclaredGapInTheCountThatIsMadeUpIsCaught() = reds("this is neither", { runWhatArrivesIsPassedOn(it) }, differs) { under, _ ->
+        object : Seam by under {
+            override fun arrivedFrom(peer: PeerId): Long? = under.arrivedFrom(peer)?.plus(1)
         }
     }
 
@@ -172,8 +198,6 @@ class SingleSeamConformanceRigTest {
     }
 
     // ── the declarations ──────────────────────────────────────────────────────
-
-    private val differs = ObligationDeclaration.NotApplicable.ContractDiffers("on purpose")
 
     @Test
     fun aWrapperThatDiffersAndSaysSoPasses() = runTest {
