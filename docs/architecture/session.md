@@ -232,7 +232,7 @@ The floor build is the one that will be old, so it has to know this rule from th
 #### Raft: a leader that is too old for its own log
 
 **If the phone that wrote something new leaves, and no phone still in the room can read it, the game pauses. It goes on when that phone comes back, or when one of the others
-updates, and nothing is lost.** In every other case the game goes on by itself, and the rest of this section says how.
+updates, and nothing is lost.** As long as somebody there can read it, and most of the phones are there, the game goes on by itself. The rest of this section says how.
 
 **This changes the design that was accepted on 2026-12-28. @keddie has not ruled on it yet, and there is no code.** That design said that a node never leads once its log
 holds an entry that it cannot read.
@@ -257,6 +257,7 @@ Waiting until a majority can read X does not help. Here a majority could. So:
 - **It serves nobody.** It takes no proposal and no read, begins no change of voters, and refuses `transferLeadership`.
 - **It hands over by itself.** Once a voter has all of its log and is not too old for it, that voter gets a `TimeoutNow`. This is `transferLeadership`, begun by the leader.
 - **To one voter at a time.** It tries another only after an election timeout. Two at once would split the vote, the caretaker could win again, and so on. The model found this.
+  Until that time is over it writes nothing either, as `transferLeadership` takes no proposals meanwhile. If it finished a change of voters then, the voter that it chose would lack that entry and lose. Whoever leads next finishes it.
 - **To each such voter once before it tries any again,** and it remembers this when it is elected again. It forgets it once it follows a leader that is no caretaker. Say five voters: caretaker C, two new ones T1 and T2, and two old ones. T1's link works
   only to C. C hands over to T1, which raises the term and so ends C's lead, but gets two votes of five. C wins again. If it chose T1 each time, this would never end, though T2 could win at once.
 - **If no such voter is up, it stays,** and keeps the log for whoever comes. It steps down without a majority, as any leader does.
@@ -336,7 +337,7 @@ the example. What it cannot show:
 3. *The caretaker.*
 
 Its tests all run through `RaftSimulation`, with a newer build made up for them: the example; a crash in the middle of a hand-over; a lost `TimeoutNow`; two voters to choose from among four; the five voters above; a target with an old tail in
-its log; a target that is too old and ignores `TimeoutNow`; a caretaker whose removal is in its log; a restart of a too-old node, which has to work it out again from disk; a snapshot with `needs` that a caretaker sends on; a refused `Forward`; the group that waits, with no new
+its log; a target that is too old and ignores `TimeoutNow`; a change of voters that becomes committed during a hand-over; a caretaker whose removal is in its log; a restart of a too-old node, which has to work it out again from disk; a snapshot with `needs` that a caretaker sends on; a refused `Forward`; the group that waits, with no new
 moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. That a too-old node gives its app nothing and serves nobody becomes an invariant with a
 check of its own when the code lands.
 

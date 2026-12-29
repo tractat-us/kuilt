@@ -53,19 +53,19 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 
 | Scope | Nodes | Moves | Crashes | And | States |
 |---|---|---|---|---|---|
-| `moves` | 2 new, 1 old | 2 | 1 | | 67,594 |
-| `crashes` | 2 new, 1 old | 1 | 2 | | 169,552 |
-| `flaps` | 2 new, 1 old | 1 | 0 | 1 flap | 11,372 |
-| `flapsCrash` | 2 new, 1 old | 1 | 1 | 1 flap | 305,019 |
-| `loses` | 2 new, 1 old | 1 | 1 | 1 `TimeoutNow` lost | 11,616 |
+| `moves` | 2 new, 1 old | 2 | 1 | | 73,870 |
+| `crashes` | 2 new, 1 old | 1 | 2 | | 196,152 |
+| `flaps` | 2 new, 1 old | 1 | 0 | 1 flap | 14,028 |
+| `flapsCrash` | 2 new, 1 old | 1 | 1 | 1 flap | 382,030 |
+| `loses` | 2 new, 1 old | 1 | 1 | 1 `TimeoutNow` lost | 12,393 |
 | `oldTerms` | 2 new, 1 old | 0 | 3 | | 109,805 |
-| `twoOld` | 1 new, 2 old | 1 | 1 | 1 `TimeoutNow` lost | 18,966 |
-| `twoOldCrashes` | 1 new, 2 old | 1 | 2 | | 278,852 |
-| `threeBuilds` | 1 of each of three builds | 2 | 1 | | 218,770 |
-| `snapshots` | 2 new, 1 old | 1 | 1 | 1 snapshot | 43,834 |
-| `fourVoters` | 2 new, 2 old | * | 1 | | 25,221 |
-| `unevenLinks` | 2 new, 2 old | * | 0 | one new node hears only one old one | @unevenLinks@ |
-| `learner` | voters: 1 new, 2 old; 1 new learner | 1 | 1 | | 135,816 |
+| `twoOld` | 1 new, 2 old | 1 | 1 | 1 `TimeoutNow` lost | 19,954 |
+| `twoOldCrashes` | 1 new, 2 old | 1 | 2 | | 335,156 |
+| `threeBuilds` | 1 of each of three builds | 2 | 1 | | 251,040 |
+| `snapshots` | 2 new, 1 old | 1 | 1 | 1 snapshot | 50,277 |
+| `fourVoters` | 2 new, 2 old | * | 1 | | 47,009 |
+| `unevenLinks` | 2 new, 2 old | * | 0 | one new node hears only one old one | 9,864 |
+| `learner` | voters: 1 new, 2 old; 1 new learner | 1 | 1 | | 171,916 |
 | `promotesNew` | voters: 1 new, 2 old; 1 new learner | * | 1 | the learner takes the place of an old voter | 559,443 |
 | `removesNew` | voters: 2 new, 1 old; 1 old learner | * | 1 | the learner takes the place of a new voter | 619,849 |
 
@@ -76,9 +76,9 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 
 | Scope | Voters | States seen |
 |---|---|---|
-| `randomFive` | 3 new, 2 old | 291,625 |
-| `randomFiveOld` | 2 new, 1 in between, 2 old | 286,319 |
-| `randomChange` | 3 new, 2 old; an old learner takes the place of a new voter, and up to 2 changes | 518,409 |
+| `randomFive` | 3 new, 2 old | 292,644 |
+| `randomFiveOld` | 2 new, 1 in between, 2 old | 287,995 |
+| `randomChange` | 3 new, 2 old; an old learner takes the place of a new voter, and up to 2 changes | 515,247 |
 
 **The limit: `NeverWaits` fails** (`twoOld`). One new node writes X and goes, and the two old ones have it. One of them is the caretaker until the new node comes back, or one is updated.
 Nothing is lost.
@@ -115,6 +115,8 @@ Each variant changes one rule:
 - **Several new nodes to choose from.** The first model let the caretaker hand over to two of them at once. Every scope with three voters held, and so did the random walks. `promotesNew`
   failed after 1.3 million states: the two split the vote, over and over. `fourVoters` now shows the same in a small scope.
 - **A new node that others do not hear.** `unevenLinks` has one. The caretaker is deposed by it, wins again, and then takes the other new node.
+- **A change of voters that becomes committed during a hand-over.** The caretaker finished it at once in an earlier form. The voter that it had chosen then lacked an entry and lost. It cost one election, and broke nothing. Now the caretaker writes nothing until
+  the hand-over is over.
 - **A learner or a change of voters.** A caretaker changes no voters. A learner cannot take over from it. A node that a change makes a voter can, once the caretaker has that change in its log. If it has not, the
   group may wait, and *able* leaves that case out.
 

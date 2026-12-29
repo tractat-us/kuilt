@@ -31,7 +31,6 @@ neverOnceCommitted crashes Goes VIOLATED
 leadsOn moves Goes VIOLATED
 leadsOn moves Safe holds
 # The caretaker without one of its rules.
-stepsDown moves Goes VIOLATED
 stepsDown twoOld Goes VIOLATED
 handsEarly moves Goes VIOLATED
 handsEarly twoOld Goes VIOLATED

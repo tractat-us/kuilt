@@ -199,14 +199,15 @@ StopLeading(l) ==
 Rivals(i) == (VotersOf(CfgOf(log[i])) \cap Reach(i)) \ {i}
 \* k may turn out to be fit: it is up, and has not said, with all of the log, that it is too old for it
 MayBeFit(i, k) == up[k] /\ ~(term[k] = term[i] /\ HasLogOf(k, i) /\ TooOld(k))
+\* The last one has had an election timeout: its TimeoutNow has arrived or is lost, and if it stood, the caretaker has heard of it.
+HandedToNobody(i) == \A k \in Up : tn[k] # term[i] /\ ~(role[k] = "C" /\ term[k] > term[i] /\ k \in Reach(i))
 Hand(i, j) ==
     /\ Caretaker(i) /\ LetsGo = "hands"
     /\ j \in Rivals(i) /\ up[j] /\ term[j] = term[i]
     /\ HandCaughtUp => HasLogOf(j, i)
     /\ HandToNewer => ~TooOld(j)
     /\ tn[j] # term[i]
-    \* The first one has had an election timeout: its TimeoutNow has arrived or is lost, and if it stood, the caretaker has heard of it.
-    /\ HandToOne => \A k \in Up : tn[k] # term[i] /\ ~(role[k] = "C" /\ term[k] > term[i] /\ k \in Reach(i))
+    /\ HandToOne => HandedToNobody(i)
     /\ GoesRound /\ j \in tried[i] => \A k \in Rivals(i) \ tried[i] : ~MayBeFit(i, k)
     /\ tried' = [tried EXCEPT ![i] = IF ~GoesRound THEN {} ELSE IF j \in @ THEN {j} ELSE @ \cup {j}]
     /\ tn' = [tn EXCEPT ![j] = term[i]]
@@ -275,7 +276,7 @@ ChangeVoters(i) ==
     /\ UNCHANGED <<moves, crashes, flaps, losses, compacts>>
 
 FinishChange(i) ==
-    /\ Ordinary(i) \/ (Caretaker(i) /\ AddsNoOp)
+    /\ Ordinary(i) \/ (Caretaker(i) /\ AddsNoOp /\ HandedToNobody(i))      \* or its last voter would lack this entry
     /\ CfgOf(log[i]).o # {} /\ Max(CfgIdx(log[i])) <= commit[i]
     /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], 0, 0, [o |-> {}, w |-> CfgOf(log[i]).w]))]
     /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost, budgets>>
