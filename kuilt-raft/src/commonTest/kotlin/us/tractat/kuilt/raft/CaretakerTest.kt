@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -232,6 +233,7 @@ class CaretakerTest {
 
         assertFailsWith<LogNeedsUpdateException> { old.propose(byteArrayOf(1)) }
         assertFailsWith<NotLeaderException> { old.readIndex() }
+        assertFailsWith<NotLeaderException>("it would wait for good, since its app never gets that far") { old.awaitRead(old.commitIndex) }
         assertFailsWith<NotLeaderException> { old.changeMembership(ClusterConfig(setOf(n2, o))) }
         assertFailsWith<NotLeaderException> { old.transferLeadership(n2) }
         assertAll(
@@ -257,6 +259,52 @@ class CaretakerTest {
         g.sim.settle()
         val answer = g.sim.network.sent.map { it.message }.filterIsInstance<RaftMessage.ForwardResponse>().single()
         assertEquals(ForwardOutcome.NotLeader, answer.outcome)
+    }
+
+    /**
+     * X is committed and the answer was lost. A caretaker does not say that X failed for good, so the retry goes on to the next leader. That one starts
+     * without a memory, as every new leader does, and writes X again under the same key, by which each app knows it.
+     */
+    @Test
+    fun aRetryOfACommittedXIsNotRefusedForGood() = raftRunTest {
+        val key = DedupKey(ClientId("n1's"), requestId = 7)
+        val g = group(listOf(n1, n2, o), up = setOf(n2, o), logs = mapOf(o to listOf(entry(1, 'a'), entry(2, 'X', needs = 1).copy(dedupKey = key))))
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.awaitCaretaker(o)
+        g.sim.awaitTheLogOf(n2, 2)
+        val x = RaftMessage.Forward(77, byteArrayOf('X'.code.toByte()), key, needs = 1)
+        suspend fun answerOf(id: NodeId): ForwardOutcome {
+            g.sim.network.sent.clear()
+            g.sim.network.recording = true
+            g.sim.network.deliver(from = n1, to = id, bytes = raftCbor.encodeToByteArray<RaftMessage>(x))
+            g.sim.settle()
+            return g.sim.network.sent.map { it.message }.filterIsInstance<RaftMessage.ForwardResponse>().single().outcome
+        }
+
+        val byTheCaretaker = answerOf(o)
+        g.loseTimeoutNowUntil = 0
+        val leader = g.sim.awaitLeader()
+        g.sim.awaitCommit(2, on = setOf(n2))
+
+        assertEquals(ForwardOutcome.NotLeader, byTheCaretaker)
+        assertEquals(n2, g.idOf(leader))
+        val again = assertIs<ForwardOutcome.Committed>(answerOf(n2)).index
+        assertEquals(key, g.sim.storages.getValue(n2).entries(again).first().dedupKey)
+    }
+
+    /** `o` cannot give its app what lies behind X, and what it commits there it does not remember. It would write a repeated request twice. */
+    @Test
+    fun aRepeatedRequestIsNotWrittenTwice() = raftRunTest {
+        val g = group(listOf(n1, o, o2), up = setOf(o, o2), logs = mapOf(o to withX, o2 to withX))
+        g.sim.awaitTrue("the group waits") { g.sim.nodes.getValue(o).groupWaitsForUpdate.value }
+        g.sim.restart(n1)
+        val back = g.sim.nodes.getValue(n1)
+
+        val first = back.propose(byteArrayOf('p'.code.toByte()), requestId = 70)
+        val again = back.propose(byteArrayOf('p'.code.toByte()), requestId = 70)
+
+        assertEquals(first.index, again.index)
+        assertEquals("aXp", g.applied(n1))
     }
 
     /** The app was told of no hand-over. If it could end one, the group could stay without a leader. */

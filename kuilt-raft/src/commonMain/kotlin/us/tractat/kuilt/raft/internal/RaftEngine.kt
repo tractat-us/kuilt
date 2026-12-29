@@ -3818,7 +3818,8 @@ internal class RaftEngine(
             _committed.emit(Committed.Entry(entry))
             // Best-effort leader cache: record on the leader only (a follower would accumulate
             // entries it never serves; the cache is leader-scoped and cleared on step-down). A leader that
-            // serves has served for its whole term, so it has remembered all of them, see [Office].
+            // serves has served for its whole term and can read all of its log, so every entry that commits comes by here (#4572).
+            // A caretaker misses those that it cannot read, and answers nobody, see [Office].
             if (serves) dedupCache.record(entry.dedupKey, entry)
         }
         _commitIndex.value = entry.index
