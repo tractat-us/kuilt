@@ -76,7 +76,8 @@ public abstract class SingleSeamConformanceSuite {
      * differs does not tear. */
     public open fun tearDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
-    /** Once the seam underneath has torn, either send is refused with [SeamTorn]. One that differs drops it. */
+    /** Once the seam underneath has torn, either send is refused with [SeamTorn]. One that
+     * differs drops it, or finds nobody there and throws [PeerNotConnected]. */
     public open fun tornSendDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     /** An addressed send to a peer that isn't there is reported, with [PeerNotConnected]. One that differs drops it. */
@@ -267,7 +268,8 @@ public abstract class SingleSeamConformanceSuite {
             failureOf { ends.near.broadcast(PAYLOAD) },
             failureOf { ends.near.sendTo(ends.far.selfId, PAYLOAD) },
         )
-        tornSendDeclaration().check("a send after a tear throws SeamTorn", refusals.all { it is SeamTorn }, differs = refusals.all { it == null }) {
+        val ignoresTheTear = refusals.all { it == null || it is PeerNotConnected }
+        tornSendDeclaration().check("a send after a tear throws SeamTorn", refusals.all { it is SeamTorn }, differs = ignoresTheTear) {
             "broadcast and sendTo gave $refusals"
         }
     }

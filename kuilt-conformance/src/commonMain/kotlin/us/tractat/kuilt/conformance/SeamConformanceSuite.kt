@@ -1691,10 +1691,8 @@ public abstract class SeamConformanceSuite {
 
     // **Both ends are checked (#2601).** The clause the previous paragraphs are all about — report the
     // TEAR, not the addressee — is a statement about the ORDER of two guards inside one `sendTo`, and
-    // a role-split fabric writes that method twice. The measured split above is itself the argument:
-    // thirteen implementations red on the identity clause and six on the older one, and `LinkSeam` (the
-    // JOINER on websocket, mdns, tcp and handshaking) is in a different list from `MeshSeam` (their
-    // HOST). Asserting on the host alone picked one of those two lists per harness, arbitrarily.
+    // a role-split fabric writes that method twice: `LinkSeam` is the JOINER on websocket, mdns and
+    // tcp, and `MeshSeam` their HOST. Asserting on the host alone would leave one of the two unseen.
     //
     // **The joiner half is a second phase appended AFTER the host half, whose sequence is left
     // byte-identical** — the shape `stateStaysTornAfterClose` adopted, for the reason #2601's delivery
@@ -1707,7 +1705,7 @@ public abstract class SeamConformanceSuite {
     // point still live would satisfy nothing, so `Torn` is pinned first and reds as its own arm.
     //
     // **Where the joiner arm can fail.** Nothing in a fixture supplies a refusal; it is the joiner's
-    // own `check(state !is Torn)`, and the identity clause additionally requires that check to sit
+    // own check for `Torn`, and the type additionally requires that check to sit
     // *ahead of* its roster lookup. The joiner's roster has by then collapsed to `{ selfId }` on
     // every fabric honouring `peersCollapseToSelfIdWhenTorn`, so a joiner that consults the roster
     // first has a live counterexample to hand: it blames the host for its own death. That is the same
