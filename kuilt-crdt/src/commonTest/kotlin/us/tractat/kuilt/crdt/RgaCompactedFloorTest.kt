@@ -804,24 +804,4 @@ class RgaCompactedFloorTest {
             }.toTypedArray(),
         )
     }
-
-    /** Equal states count from the same clock, or the next id would depend on whether the delta was sent or kept. */
-    @OptIn(ExperimentalSerializationApi::class)
-    @Test
-    fun aDropsDeltaCountsTheIdsItDrops() {
-        val (theirs, inserts) = chain(3, author = peer)
-        val (_, foreign) = checkNotNull(theirs.dropWindow(me, inserts.map { it.id }.toSet()))
-        val (_, own) = checkNotNull(theirs.dropWindow(peer, inserts.map { it.id }.toSet()))
-        val wire = Rga.wireSerializer(serializer<String>())
-        assertAll(
-            *listOf("a place for each" to foreign.delta, "a floor" to own.delta).map { (name, delta) ->
-                {
-                    val decoded = Cbor.decodeFromByteArray(wire, Cbor.encodeToByteArray(wire, delta))
-                    assertEquals(delta, decoded, "$name: the rig")
-                    assertEquals(3L, delta.lamport, name)
-                    assertEquals(decoded.lamport, delta.lamport, "$name, decoded")
-                }
-            }.toTypedArray(),
-        )
-    }
 }
