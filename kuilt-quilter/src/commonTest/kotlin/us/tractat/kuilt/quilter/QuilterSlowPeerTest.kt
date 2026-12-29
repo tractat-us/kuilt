@@ -30,6 +30,7 @@ import us.tractat.kuilt.test.fabric.inMemoryStarOf
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -55,6 +56,69 @@ class QuilterSlowPeerTest {
     fun `over a star overlay`() = assertHandful { near, far ->
         val (hub, spoke) = mesh(near, far)
         backgroundScope.starOverlay(hub, Random(1), EPOCH) to backgroundScope.starOverlay(spoke, Random(2), EPOCH)
+    }
+
+    /** One peer never reads. The writer waits for it with the next announcement, and with nothing else. */
+    @Test
+    fun `a peer that never reads holds up announcements alone`() = besideAPeerThatNeverReads { room ->
+        repeat(WRITES) {
+            room.quilter.write(WRITER, "w$it")
+            runCurrent()
+        }
+        val rows = room.rows()
+        room.heard.clear()
+        room.reader.sendTo(WRITER, codec.encode(codec.delta(ReplicaId(READER.value), seq = 1L, delta = Rga.empty<String>())))
+        room.reader.sendTo(WRITER, codec.encode(QuiltMessage.Resend(ReplicaId(READER.value), ReplicaId(WRITER.value), fromSeq = 2L, toSeq = 3L)))
+        runCurrent()
+        val answers = room.heard.toList()
+        val closing = backgroundScope.launch { room.quilter.drainAndClose() }
+        runCurrent()
+
+        assertAll(
+            { assertEquals(listOf(1L), rows, "rig: the announcement after the first waits") },
+            { assertEquals(WRITES, room.quilter.state.value.toList().size, "rig: all writes were made") },
+            { assertEquals(WRITES.toLong(), room.newestDelta, "every delta went to the peer that reads") },
+            { assertEquals(listOf(1L), answers.filterIsInstance<QuiltMessage.Ack>().map { it.seq }, "its own delta is acked") },
+            { assertEquals(listOf(2L, 3L), answers.filterIsInstance<QuiltMessage.Delta>().map { it.seq }, "what it asks for again is sent") },
+            { assertTrue(closing.isCompleted, "and the replica closes") },
+            { assertEquals(room.startedAt, testScheduler.currentTime, "all with no time gone") },
+        )
+    }
+
+    @Test
+    fun `a peer that never reads costs the others all but one announcement for each interval`() =
+        besideAPeerThatNeverReads { room ->
+            repeat(3) {
+                room.quilter.write(WRITER, "a$it")
+                runCurrent()
+            }
+            val before = room.rows()
+            advanceTimeBy(INTERVAL)
+            runCurrent()
+
+            assertAll(
+                { assertEquals(listOf(1L), before) },
+                { assertEquals(3L, room.rows().last(), "the newest goes out once the interval has passed") },
+                { assertTrue(room.rows().size <= HANDFUL, "${room.rows()}") },
+            )
+        }
+
+    @Test
+    fun `a peer that leaves ends the wait at once`() = besideAPeerThatNeverReads { room ->
+        repeat(3) {
+            room.quilter.write(WRITER, "a$it")
+            runCurrent()
+        }
+        val before = room.rows()
+        room.stuck.close()
+        runCurrent()
+
+        assertAll(
+            { assertEquals(listOf(1L), before, "rig: the wait was on") },
+            { assertFalse(STUCK in room.seam.peers.value, "rig: the peer has left") },
+            { assertEquals(listOf(1L, 3L), room.rows(), "the newest follows") },
+            { assertEquals(room.startedAt, testScheduler.currentTime, "with no time gone") },
+        )
     }
 
     /** A spoke has no link to the other, and only the hub passes its frames on. */
@@ -115,6 +179,41 @@ class QuilterSlowPeerTest {
             )
         }
 
+    private inner class Room(val seam: Seam, val quilter: Quilter<Rga<String>>, val reader: Seam, val stuck: Seam, val startedAt: Long) {
+        /** What the peer that reads has had. */
+        val heard = mutableListOf<QuiltMessage>()
+        var newestDelta = 0L
+
+        fun hear(message: QuiltMessage) {
+            heard += message
+            if (message is QuiltMessage.Delta) newestDelta = maxOf(newestDelta, message.seq)
+        }
+
+        fun rows(): List<Long> =
+            heard.filterIsInstance<QuiltMessage.Delivered>().map { it.vector[ReplicaId(WRITER.value)] }
+    }
+
+    /** A mesh of the writer, a peer that reads, and one whose link has stopped for good. */
+    private fun besideAPeerThatNeverReads(body: suspend TestScope.(Room) -> Unit) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val (toReader, fromReader) = connectionPair()
+            val (toStuck, fromStuck) = connectionPair()
+            val stopped = SlowConnection(toStuck)
+            val hub = async { hubMesh(LinkMemory(WRITER), listOf(toReader, stopped), dispatcher, Random(1)) }
+            val reader = async { hubMesh(LinkMemory(READER), listOf(fromReader), dispatcher, Random(2)) }
+            val stuck = hubMesh(LinkMemory(STUCK), listOf(fromStuck), dispatcher, Random(3))
+            val seam = hub.await()
+            val quilter = quilter(seam, seed = 1)
+            settle()
+            stopped.gate = CompletableDeferred()
+            val room = Room(seam, quilter, reader.await(), stuck, testScheduler.currentTime)
+            backgroundScope.launch { room.reader.incoming.collect { room.hear(codec.decode(it.toByteArray())) } }
+            runCurrent()
+            room.heard.clear()
+            body(room)
+        }
+
     private suspend fun TestScope.mesh(near: Connection, far: Connection): Pair<Seam, Seam> {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val hub = async { hubMesh(LinkMemory(WRITER), listOf(near), dispatcher, Random(1)) }
@@ -128,7 +227,7 @@ class QuilterSlowPeerTest {
         initial = Rga.empty(),
         stateSerializer = codec.stateSerializer,
         scope = backgroundScope,
-        config = QuilterConfig(antiEntropyInterval = 1.hours, fullStateRetryLimit = 0, expectVirtualTime = true),
+        config = QuilterConfig(antiEntropyInterval = INTERVAL, fullStateRetryLimit = 0, expectVirtualTime = true),
         clock = MonotonicMillis { testScheduler.currentTime },
         random = Random(seed),
     )
@@ -158,6 +257,8 @@ class QuilterSlowPeerTest {
     private companion object {
         val WRITER = PeerId("writer")
         val READER = PeerId("reader")
+        val STUCK = PeerId("stuck")
+        val INTERVAL = 1.hours
         val EPOCH = { Instant.fromEpochMilliseconds(0) }
         const val WRITES = 300
         const val HANDFUL = 3
