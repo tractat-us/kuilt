@@ -462,6 +462,14 @@ import us.tractat.kuilt.identity.VersionRange
  * release that has to be readable by later ones, so [MIN_SUPPORTED] moves up as well: a v32 joiner that comes over another link is refused with
  * [RejectCode.ProtocolMismatch], and a room's devices upgrade together.
  *
+ * ## Version 34 — how a link of the Apple mesh opens (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is every frame on a link of `:kuilt-nw` and `:kuilt-nw-sockets`: such a link now opens and
+ * goes on as every other link of a mesh does, and not in a way of its own. The rules are `docs/architecture/link-layer.md`.
+ *
+ * On such a link a v33 and a v34 build refuse each other at the first frame, so neither lists the other. Every other link works as before,
+ * which is why [MIN_SUPPORTED] stays.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -473,7 +481,7 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 33
+    public const val CURRENT: Int = 34
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
     public const val MIN_SUPPORTED: Int = 33

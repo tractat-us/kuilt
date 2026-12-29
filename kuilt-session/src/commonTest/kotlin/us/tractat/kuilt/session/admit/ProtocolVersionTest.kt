@@ -94,16 +94,19 @@ import kotlin.test.assertEquals
  * v33 (#4572) changes what the two ends of a mesh link say to choose between two links. The two cannot read each other there, and the floor
  * moves up with it.
  *
+ * v34 (#4572) changes how a link of the Apple mesh opens. The two do not meet there, and over every other link they let each other in, so the
+ * floor stays.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 33 and admits nothing older`() {
+    fun `the version line is 34 and admits a joiner from 33 on`() {
         assertAll(
-            { assertEquals(33, ProtocolVersion.CURRENT) },
+            { assertEquals(34, ProtocolVersion.CURRENT) },
             { assertEquals(33, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(33, 33), ProtocolVersion.SUPPORTED) },
+            { assertEquals(VersionRange(33, 34), ProtocolVersion.SUPPORTED) },
         )
     }
 }
