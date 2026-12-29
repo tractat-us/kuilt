@@ -4,6 +4,8 @@ package us.tractat.kuilt.raft
 import kotlinx.serialization.builtins.ByteArraySerializer
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.core.freshPeerId
+import us.tractat.kuilt.raft.internal.LeadsAs
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import us.tractat.kuilt.test.assertAll
@@ -27,10 +29,10 @@ import kotlin.test.assertTrue
  * ### Why a flat number could not be repaired by bounding the ClientId
  *
  * The envelope holds eight `Long`s and CBOR widens each from one byte to nine as the log grows, so
- * the headroom a 256 B reserve leaves an id is not a constant: 106 characters on a fresh log, 74 at
- * 1e9 entries, and 42 once every `Long` is at its widest, up to `MAX_PLAUSIBLE_INDEX` /
+ * the headroom a 256 B reserve leaves an id is not a constant: 125 characters on a fresh log, 93 at
+ * 1e9 entries, and 61 once every `Long` is at its widest, up to `MAX_PLAUSIBLE_INDEX` /
  * `MAX_PLAUSIBLE_TERM`. And the id is the consumer's: a durable one is whatever it persists, and
- * `ClientId.auto` embeds the consumer's `NodeId`, so it outgrows the reserve for any `NodeId` past 20
+ * `ClientId.auto` embeds the consumer's `NodeId`, so it outgrows the reserve for any `NodeId` past 39
  * characters. That is why the fix measures rather than bounds.
  * [aFlatReserveIsStillInsufficientAtThePlausibilityCeiling] keeps the premise under a test rather than
  * in prose — and #2160's short frame tags have already moved it once (the headroom at the ceiling was
@@ -106,8 +108,7 @@ class ProposeEnvelopeReserveTest {
             ),
             leaderCommit = index - 1,
             round = round,
-            caretaker = true,
-            groupWaits = true,
+            ct = LeadsAs.CaretakerOfAGroupThatWaits.ct,
         )
         return cbor.encodeToByteArray(RaftMessage.serializer(), frame).size
     }
@@ -385,6 +386,14 @@ class ProposeEnvelopeReserveTest {
         )
     }
 
+    /** A `PeerId` that kuilt makes by itself is a UUID, and most apps use it as their `NodeId`. So "the limit less 256" is right for them. */
+    @Test
+    fun theFlatReserveCoversTheAutoIdOfAUuid() {
+        val id = ClientId.auto(NodeId(freshPeerId().value), Random(1)).value
+        assertEquals(58, id.length)
+        assertTrue(worstCaseOverhead(id) <= headerBudget, "${worstCaseOverhead(id)} B")
+    }
+
     /**
      * The premise the measured enforcement exists for — kept under a test so it cannot quietly stop
      * being true.
@@ -398,7 +407,7 @@ class ProposeEnvelopeReserveTest {
      * framing did not move it — the overhead is `frame(empty) − wire(empty)`, and that change moves
      * both terms by the same byte. #2160's short frame tags did: they took 55 B off every
      * `AppendEntries`, so `ClientId.auto`'s **shortest possible** form, `"auto:" + a one-character
-     * NodeId + "-" + 16 hex`, fell from 268 B to 213 B at the ceiling (236 B since #4572) — inside the flat reserve. That
+     * NodeId + "-" + 16 hex`, fell from 268 B to 213 B at the ceiling (217 B since #4572) — inside the flat reserve. That
      * was this arm's id, and it was the sharpest statement of the refutation, because no
      * consumer-supplied value was involved. It no longer refutes anything.
      *
@@ -406,7 +415,7 @@ class ProposeEnvelopeReserveTest {
      * outgrow the flat reserve**, so no flat number is a bound. Both kinds do. A durable id is
      * whatever the consumer persists, and an auto id is `"auto:" + NodeId + "-" + 16 hex`, whose
      * `NodeId` is the consumer's too — the flat reserve now covers an auto id only for a `NodeId` of
-     * at most 20 characters at the ceiling. The arm pins one of each past it: this suite's own
+     * at most 39 characters at the ceiling. The arm pins one of each past it: this suite's own
      * durable id, and the auto id a Kubernetes StatefulSet's DNS name produces.
      */
     @Test

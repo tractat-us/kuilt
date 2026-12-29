@@ -189,13 +189,15 @@ public interface RaftNode {
 
     /**
      * `true` while the group stands still until somebody updates, or somebody with a newer kuilt comes back. The log holds something that a newer kuilt wrote, and
-     * no voter that is there can read it. So nobody can lead: [leader] is `null`, and [propose] waits. Nothing is lost.
+     * the voters that are there cannot read it. If one can, it has been asked to lead more than once and did not win, as when too few of the others can hear it.
+     * So nobody leads: [leader] is `null`, and [propose] waits. Nothing is lost.
      *
-     * On a node that can read the log itself, [needsUpdate] is `false` and this is `true`. It is a learner then, or a voter that has not caught up yet.
+     * On a node that can read the log itself, [needsUpdate] is `false` and this is `true`. It is a learner then, or such a voter.
      * Tell the user that the others have to update.
      *
-     * It is `false` while a voter that is there may still take over, and in a group that has lost its majority. A node that hears nothing for
-     * an election timeout goes back to `false`, since it cannot tell the two apart.
+     * **`false` does not promise a leader.** It is `false` as long as a voter that is there may still take over, also one that never gets all of the log, and
+     * in a group that has lost its majority. A node that hears nothing for an election timeout goes back to `false`, since it cannot tell a group that waits
+     * from one that it has lost.
      *
      * @sample us.tractat.kuilt.raft.sampleGroupWaitsForUpdate
      */

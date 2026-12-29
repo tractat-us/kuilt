@@ -4,6 +4,7 @@ package us.tractat.kuilt.raft
 
 import kotlinx.serialization.SerializationException
 import us.tractat.kuilt.raft.internal.ForwardOutcome
+import us.tractat.kuilt.raft.internal.LeadsAs
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.messageType
 import us.tractat.kuilt.raft.internal.raftCbor
@@ -74,8 +75,8 @@ class RaftFrameGoldenVectorTest {
             { assertEquals(null, preVote.follows) },
             { assertEquals(null, forward.dedupKey) },
             { assertEquals(0 to 0, install.needs to forward.needs) },
-            { assertFalse(append.caretaker || append.groupWaits || install.caretaker || install.groupWaits) },
-            { assertFalse(answer.tooOld || installed.tooOld) },
+            { assertEquals(LeadsAs.Leader to LeadsAs.Leader, append.leadsAs to install.leadsAs) },
+            { assertFalse(answer.tooOld) },
             { assertEquals(null, forwarded.knows) },
         )
     }
@@ -107,6 +108,13 @@ class RaftFrameGoldenVectorTest {
 
     /** `[tag, fields]` in CBOR: the array's opening byte, the tag's length, the tag. */
     private fun tagOf(frame: ByteArray): String = frame.copyOfRange(2, 2 + (frame[1].toInt() and 0xFF) - 0x60).decodeToString()
+
+    /** What a later build may have to add about a caretaker. */
+    @Test
+    fun aHigherNumberIsACaretakersToo() = assertAll(
+        *LeadsAs.entries.map { { assertEquals(it, RaftMessage.AppendEntries(7, 41, 6, emptyList(), 40, ct = it.ct).leadsAs) } }.toTypedArray(),
+        { assertEquals(LeadsAs.Caretaker, RaftMessage.AppendEntries(7, 41, 6, emptyList(), 40, ct = 3).leadsAs) },
+    )
 
     /** A new frame, outcome or field needs a vector, including a field whose default leaves the bytes alone. */
     @Test
@@ -165,19 +173,16 @@ class RaftFrameGoldenVectorTest {
             REQUEST_VOTE to RaftMessage.RequestVote(term = 7, lastLogIndex = 41, lastLogTerm = 6, leadershipTransfer = true),
             REQUEST_VOTE_RESPONSE to RaftMessage.RequestVoteResponse(term = 7, voteGranted = true),
             APPEND_ENTRIES to RaftMessage.AppendEntries(
-                term = 7, prevLogIndex = 41, prevLogTerm = 6, entries = listOf(fullEntry), leaderCommit = 40, round = 3,
-                caretaker = true, groupWaits = true,
+                term = 7, prevLogIndex = 41, prevLogTerm = 6, entries = listOf(fullEntry), leaderCommit = 40, round = 3, ct = 2,
             ),
             APPEND_ENTRIES_RESPONSE to RaftMessage.AppendEntriesResponse(
                 term = 7, success = true, matchIndex = 42, conflictIndex = 30, conflictTerm = 5, echoedRound = 3, tooOld = true,
             ),
             INSTALL_SNAPSHOT to RaftMessage.InstallSnapshot(
                 term = 7, lastIncludedIndex = 40, lastIncludedTerm = 6, offset = 96, data = payload, done = true,
-                config = jointConfig, round = 3, needs = 2, caretaker = true, groupWaits = true,
+                config = jointConfig, round = 3, needs = 2, ct = 2,
             ),
-            INSTALL_SNAPSHOT_RESPONSE to RaftMessage.InstallSnapshotResponse(
-                term = 7, nextOffset = 100, echoedRound = 3, tooOld = true,
-            ),
+            INSTALL_SNAPSHOT_RESPONSE to RaftMessage.InstallSnapshotResponse(term = 7, nextOffset = 100, echoedRound = 3),
             PRE_VOTE to RaftMessage.PreVote(term = 8, lastLogIndex = 41, lastLogTerm = 6, round = 3),
             PRE_VOTE_RESPONSE to RaftMessage.PreVoteResponse(term = 7, voteGranted = true, proposedTerm = 8, round = 3, follows = NodeId("v3")),
             TIMEOUT_NOW to RaftMessage.TimeoutNow(term = 7),
@@ -224,7 +229,7 @@ class RaftFrameGoldenVectorTest {
                 "6c64bf66766f746572739f627631627632ff686c6561726e6572739f626c31ffff636e6577bf66766f746572739f6276" +
                 "32627633ff686c6561726e6572739f626c32ffffff6864656475704b6579bf68636c69656e7449646b636c69656e742d" +
                 "6b696c6f697265717565737449641b0000000218711a00ff656e6565647302ffff6c6c6561646572436f6d6d69741828" +
-                "65726f756e6403696361726574616b6572f56a67726f75705761697473f5ffff"
+                "65726f756e640362637402ffff"
         const val APPEND_ENTRIES_RESPONSE =
             "9f63414552bf647465726d076773756363657373f56a6d61746368496e646578182a6d636f6e666c696374496e646578" +
                 "181e6c636f6e666c6963745465726d056b6563686f6564526f756e640366746f6f4f6c64f5ffff"
@@ -232,10 +237,9 @@ class RaftFrameGoldenVectorTest {
             "9f624953bf647465726d07716c617374496e636c75646564496e6465781828706c617374496e636c756465645465726d" +
                 "06666f666673657418606464617461460017187f80ff64646f6e65f566636f6e666967bf636f6c64bf66766f74657273" +
                 "9f627631627632ff686c6561726e6572739f626c31ffff636e6577bf66766f746572739f627632627633ff686c656172" +
-                "6e6572739f626c32ffffff65726f756e6403656e6565647302696361726574616b6572f56a67726f75705761697473f5" +
-                "ffff"
+                "6e6572739f626c32ffffff65726f756e6403656e656564730262637402ffff"
         const val INSTALL_SNAPSHOT_RESPONSE =
-            "9f63495352bf647465726d076a6e6578744f666673657418646b6563686f6564526f756e640366746f6f4f6c64f5ffff"
+            "9f63495352bf647465726d076a6e6578744f666673657418646b6563686f6564526f756e6403ffff"
         const val PRE_VOTE =
             "9f625056bf647465726d086c6c6173744c6f67496e64657818296b6c6173744c6f675465726d0665726f756e6403ffff"
         const val PRE_VOTE_RESPONSE =
