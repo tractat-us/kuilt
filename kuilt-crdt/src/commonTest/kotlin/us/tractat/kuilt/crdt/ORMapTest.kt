@@ -16,24 +16,24 @@ class ORMapTest {
 
     @Test
     fun emptyMap() {
-        assertNull(ORMap.empty<String, GCounter>()["nope"])
-        assertEquals(emptySet<String>(), ORMap.empty<String, GCounter>().keys)
+        assertNull(ORMap.empty<String, GSet<String>>()["nope"])
+        assertEquals(emptySet<String>(), ORMap.empty<String, GSet<String>>().keys)
     }
 
     @Test
     fun putThenContains() {
-        val m = ORMap.empty<String, GCounter>().piece { it.put(a, "votes", GCounter.of(a to 1L)) }
+        val m = ORMap.empty<String, GSet<String>>().piece { it.put(a, "votes", GSet.of("ann")) }
         assertTrue("votes" in m.keys)
-        assertEquals(1L, m["votes"]?.value)
+        assertEquals(GSet.of("ann"), m["votes"])
     }
 
     @Test
     fun valuesMergeViaTheirOwnPiece() {
-        // Alice and Bob each insert their own per-replica GCounter under "votes"; merge sums them.
-        val mA = ORMap.empty<String, GCounter>().piece { it.put(a, "votes", GCounter.of(a to 3L)) }
-        val mB = ORMap.empty<String, GCounter>().piece { it.put(b, "votes", GCounter.of(b to 5L)) }
+        // Alice and Bob each put a voter under "votes"; merge keeps both.
+        val mA = ORMap.empty<String, GSet<String>>().piece { it.put(a, "votes", GSet.of("ann")) }
+        val mB = ORMap.empty<String, GSet<String>>().piece { it.put(b, "votes", GSet.of("bob")) }
         val merged = mA.piece(mB)
-        assertEquals(8L, merged["votes"]?.value)
+        assertEquals(GSet.of("ann", "bob"), merged["votes"])
     }
 
     @Test
@@ -41,48 +41,48 @@ class ORMapTest {
         // A put is additive over the value lattice, including across the putter's *own* writes. The
         // second put supersedes the first's tag, so the fresh tag has to carry what that tag held —
         // drop that fold and a replica silently loses its own history on every re-put.
-        val m = ORMap.empty<String, GCounter>()
-            .piece { it.put(a, "votes", GCounter.of(a to 3L)) }
-            .piece { it.put(a, "votes", GCounter.of(b to 4L)) }
+        val m = ORMap.empty<String, GSet<String>>()
+            .piece { it.put(a, "votes", GSet.of("ann")) }
+            .piece { it.put(a, "votes", GSet.of("bob")) }
 
-        assertEquals(7L, m["votes"]?.value)
+        assertEquals(GSet.of("ann", "bob"), m["votes"])
         assertEquals(1, m.tagsOn("votes").size, "…while still leaving the replica one tag on the key")
     }
 
     @Test
     fun removeMakesKeyAbsent() {
-        val m = ORMap.empty<String, GCounter>().piece { it.put(a, "votes", GCounter.of(a to 1L)) }
+        val m = ORMap.empty<String, GSet<String>>().piece { it.put(a, "votes", GSet.of("ann")) }
         assertFalse("votes" in m.piece { it.remove("votes") }.keys)
         assertNull(m.piece { it.remove("votes") }["votes"])
     }
 
     @Test
     fun addWinsOverConcurrentRemove() {
-        // shared start: alice puts "votes" -> {a:1}
-        val start = ORMap.empty<String, GCounter>().piece { it.put(a, "votes", GCounter.of(a to 1L)) }
+        // shared start: alice puts "votes" -> {ann}
+        val start = ORMap.empty<String, GSet<String>>().piece { it.put(a, "votes", GSet.of("ann")) }
         val alice = start.piece { it.remove("votes") }            // alice removes what she saw
-        val bob = start.piece { it.put(b, "votes", GCounter.of(b to 1L)) } // bob concurrently re-puts
+        val bob = start.piece { it.put(b, "votes", GSet.of("bob")) } // bob concurrently re-puts
         val merged = alice.piece(bob)
         assertTrue("votes" in merged.keys) // add wins: bob's presence tag (B,1) survives
         // …and the value is bob's contribution alone. Alice's remove retired tag (A,1), and a tag
-        // takes the write made under it — so {a:1} goes with it, while bob's concurrent {b:1},
-        // whose tag she never saw, stays. Before #2086 this read 2: bob's put folded {a:1} into a
+        // takes the write made under it — so {ann} goes with it, while bob's concurrent {bob},
+        // whose tag she never saw, stays. Before #2086 this read both: bob's put folded {ann} into a
         // single entry-level value that alice's remove could no longer reach, which is exactly the
         // blend that made `piece` non-associative.
-        assertEquals(1L, merged["votes"]?.value)
+        assertEquals(GSet.of("bob"), merged["votes"])
     }
 
     @Test
     fun aRemoveTakesTheWholeFoldSittingOnTheTagItRetires() {
         // The same shape one step on: the key is put twice before the remove, so the tag the
         // remover retires is carrying a fold of two writes rather than one, and both go.
-        val start = ORMap.empty<String, GCounter>()
-            .piece { it.put(a, "votes", GCounter.of(a to 1L)) }
-            .piece { it.put(a, "votes", GCounter.of(a to 4L)) }
-        val bob = start.piece { it.put(b, "votes", GCounter.of(b to 2L)) }
+        val start = ORMap.empty<String, GSet<String>>()
+            .piece { it.put(a, "votes", GSet.of("ann")) }
+            .piece { it.put(a, "votes", GSet.of("cat")) }
+        val bob = start.piece { it.put(b, "votes", GSet.of("bob")) }
         val merged = start.piece { it.remove("votes") }.piece(bob)
 
-        assertEquals(2L, merged["votes"]?.value, "only the write the remover never observed survives")
+        assertEquals(GSet.of("bob"), merged["votes"], "only the write the remover never observed survives")
     }
 
     /**
@@ -90,9 +90,9 @@ class ORMapTest {
      * sitting on the tags the remover retired — and a re-put by their author moves them off those
      * tags first.
      *
-     * `A` writes `{a:1}` under tag `(A,1)`. `B` syncs and sees it. Concurrently `A` re-puts, which
+     * `A` writes `{ann}` under tag `(A,1)`. `B` syncs and sees it. Concurrently `A` re-puts, which
      * supersedes `(A,1)` and re-homes its write onto the fresh `(A,2)`, while `B` removes the key —
-     * retiring `(A,1)`, the only tag it knows. The merge keeps `{a:1}`: it is riding a tag `B` never
+     * retiring `(A,1)`, the only tag it knows. The merge keeps `{ann}`: it is riding a tag `B` never
      * saw, so `B`'s removal does not reach it.
      *
      * This is a deliberate consequence of a put being additive over the value lattice while leaving
@@ -103,14 +103,14 @@ class ORMapTest {
      */
     @Test
     fun aReplicasRePutCarriesItsEarlierWriteBeyondAConcurrentRemove() {
-        val start = ORMap.empty<String, GCounter>().piece { it.put(a, "votes", GCounter.of(a to 1L)) }
-        val alice = start.piece { it.put(a, "votes", GCounter.of(b to 4L)) } // supersedes (A,1), re-homes {a:1}
+        val start = ORMap.empty<String, GSet<String>>().piece { it.put(a, "votes", GSet.of("ann")) }
+        val alice = start.piece { it.put(a, "votes", GSet.of("bob")) } // supersedes (A,1), re-homes {ann}
         val bob = start.piece { it.remove("votes") }                         // retires (A,1) — all bob can see
 
         val merged = alice.piece(bob)
 
         assertAll(
-            { assertEquals(5L, merged["votes"]?.value, "the re-homed write outlives a remove of its original tag") },
+            { assertEquals(GSet.of("ann", "bob"), merged["votes"], "the re-homed write outlives a remove of its original tag") },
             {
                 assertEquals(
                     merged,
@@ -123,9 +123,9 @@ class ORMapTest {
 
     @Test
     fun mergeIsCommutative() {
-        val start = ORMap.empty<String, GCounter>().piece { it.put(a, "votes", GCounter.of(a to 1L)) }
+        val start = ORMap.empty<String, GSet<String>>().piece { it.put(a, "votes", GSet.of("ann")) }
         val alice = start.piece { it.remove("votes") }
-        val bob = start.piece { it.put(b, "votes", GCounter.of(b to 1L)) }
+        val bob = start.piece { it.put(b, "votes", GSet.of("bob")) }
         assertEquals(alice.piece(bob), bob.piece(alice))
     }
 
@@ -134,8 +134,8 @@ class ORMapTest {
         // An entry keys its contributions by Dot, so plain JSON needs the structured-key flag —
         // same as MVRegister and ResettableCounter. CBOR and Protobuf need nothing.
         val json = Json { allowStructuredMapKeys = true }
-        val m = ORMap.empty<String, GCounter>().piece { it.put(a, "votes", GCounter.of(a to 1L)) }
-        val ser = ORMap.serializer(String.serializer(), GCounter.serializer())
+        val m = ORMap.empty<String, GSet<String>>().piece { it.put(a, "votes", GSet.of("ann")) }
+        val ser = ORMap.serializer(String.serializer(), GSet.serializer(String.serializer()))
         assertEquals(m, json.decodeFromString(ser, json.encodeToString(ser, m)))
     }
 }

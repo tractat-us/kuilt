@@ -1,7 +1,7 @@
 package us.tractat.kuilt.conformance.lattice
 
 import kotlinx.serialization.builtins.serializer
-import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ORMap
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
@@ -15,33 +15,37 @@ import us.tractat.kuilt.crdt.piece
  */
 private const val FOCUS_KEY = "k-0"
 
-private const val HIGH_COUNT = 4L
-private const val LOW_COUNT = 1L
+private const val HIGH_COUNT = 4
+private const val LOW_COUNT = 1
 
-internal class ORMapConvergenceTest : LatticeLawSuite<ORMap<String, GCounter>>() {
-    override fun newHarness(): LatticeLawHarness<ORMap<String, GCounter>> = LatticeLawHarness(
+/** The first [count] voters of [replica]. More of them hold fewer, as a higher count holds a lower one. */
+private fun voters(replica: ReplicaId, count: Int): GSet<String> =
+    GSet.of(*Array(count) { "${replica.value}-$it" })
+
+internal class ORMapConvergenceTest : LatticeLawSuite<ORMap<String, GSet<String>>>() {
+    override fun newHarness(): LatticeLawHarness<ORMap<String, GSet<String>>> = LatticeLawHarness(
         initial = ORMap.empty(),
         // Declaration order is load-bearing: `defaultCriticalShapes` takes the first two ASSERT ops
         // and the first RETIRE, so this alphabet's default shape is `put-high · remove · put-low`
         // — the counterexample #2086 needs, in the only order that can see it.
         //
-        // `put-low` must be the SECOND assert, not the first. A `GCounter` join takes the max per
-        // author, so re-asserting 4 after retiring 1 lands on `{R0:4}` whether the retired
-        // contribution survived the join or not: measured 0 violations against a lattice provably
-        // broken in exactly this way. Re-asserting 1 after retiring 4 separates the two — `{R0:1}`
-        // if the retirement was honoured, `{R0:4}` if it was not — and finds it on every seed.
+        // `put-low` must be the SECOND assert, not the first. One replica's four voters hold its
+        // one, so re-asserting 4 after retiring 1 lands on four whether the retired contribution
+        // survived the join or not: measured 0 violations against a lattice provably broken in
+        // exactly this way. Re-asserting 1 after retiring 4 separates the two — one voter if the
+        // retirement was honoured, four if it was not — and finds it on every seed.
         alphabet = {
             op("put-high", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val r = ReplicaId("R$replicaIndex")
-                state.piece { it.put(r, FOCUS_KEY, GCounter.of(r to HIGH_COUNT)) }
+                state.piece { it.put(r, FOCUS_KEY, voters(r, HIGH_COUNT)) }
             }
             op("put-low", OpKind.ASSERT) { state, replicaIndex, _ ->
                 val r = ReplicaId("R$replicaIndex")
-                state.piece { it.put(r, FOCUS_KEY, GCounter.of(r to LOW_COUNT)) }
+                state.piece { it.put(r, FOCUS_KEY, voters(r, LOW_COUNT)) }
             }
             op("put-roam", OpKind.ASSERT) { state, replicaIndex, random ->
                 val r = ReplicaId("R$replicaIndex")
-                state.piece { it.put(r, "k-${random.nextInt(0, 3)}", GCounter.of(r to random.nextLong(1L, 4L))) }
+                state.piece { it.put(r, "k-${random.nextInt(0, 3)}", voters(r, random.nextInt(1, 4))) }
             }
             op("remove", OpKind.RETIRE) { state, _, _ ->
                 state.piece { it.remove(FOCUS_KEY) }
@@ -83,7 +87,7 @@ internal class ORMapConvergenceTest : LatticeLawSuite<ORMap<String, GCounter>>()
         //  - the leading assert removed from the pool builder: 15.8%, reds by 5.8 points.
         //  - retirement dead off replica 0 (#2158's shape): 17.6%, reds by 7.6 points.
         floors = VacuityFloors(maxNoOpSteps = 0.10),
-        serializer = ORMap.serializer(String.serializer(), GCounter.serializer()),
+        serializer = ORMap.serializer(String.serializer(), GSet.serializer(String.serializer())),
         replicaCount = 3,
         opsPerReplica = 8,
     )

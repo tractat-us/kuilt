@@ -23,7 +23,7 @@ import kotlinx.serialization.Serializable
  * instead of a silent asymmetry between `a ⊔ b` and `b ⊔ a`.
  */
 @Serializable(with = ORMapEntrySerializer::class)
-public class ORMapEntry<S : Quilted<S>>(
+public class ORMapEntry<S : Restartable<S>>(
     public val contributions: Map<Dot, S> = emptyMap(),
 ) : DotStore<ORMapEntry<S>> {
 
@@ -69,6 +69,10 @@ public class ORMapEntry<S : Quilted<S>>(
  * survives a `remove` (add-wins on the key), and a key's value is every
  * surviving write to it, pieced together.
  *
+ * **A value has to be [Restartable]**: an [LWWRegister], an [LWWMap] or a [GSet]. A removed key
+ * that is written again starts from an empty value, and an old copy may still arrive. A counter or
+ * an [ORSet] would then take the new write for one it already has, and lose it (#3126).
+ *
  * Built over `Causal<DotMap<K, ORMapEntry<S>>>`: an entry maps each of the key's presence tags to
  * the value written under it, and the key's value is the join of the tags that are still live. A
  * [remove] retires the tags it can see, so it takes their contributions with it; a write it never
@@ -88,7 +92,7 @@ public class ORMapEntry<S : Quilted<S>>(
  * @sample us.tractat.kuilt.crdt.sampleORMap
  */
 @Serializable
-public class ORMap<K, S : Quilted<S>> private constructor(
+public class ORMap<K, S : Restartable<S>> private constructor(
     private val causal: Causal<DotMap<K, ORMapEntry<S>>>,
 ) : Quilted<ORMap<K, S>> {
 
@@ -124,7 +128,7 @@ public class ORMap<K, S : Quilted<S>> private constructor(
      * **The delta carries [value], plus whatever this replica has already contributed to the key —
      * never the whole stored value.** The frame is flat in the size of the map and flat in the size
      * of *other* replicas' contributions, which is where the saving lives; on a nested
-     * `ORMap<K, ORSet<X>>` a peer adding one element ships one element, not the roster. What it
+     * `ORMap<K, GSet<X>>` a peer adding one element ships one element, not the roster. What it
      * cannot leave out is its own history, because the tag this put mints supersedes the sender's
      * older tags and therefore has to carry what they were holding. A replica that keeps growing
      * one key on its own pays for that: its deltas grow with its own contribution to that key. The
@@ -239,7 +243,7 @@ public class ORMap<K, S : Quilted<S>> private constructor(
 
     public companion object {
         /** The empty map. */
-        public fun <K, S : Quilted<S>> empty(): ORMap<K, S> =
+        public fun <K, S : Restartable<S>> empty(): ORMap<K, S> =
             ORMap(Causal(DotMap(), DotContext.EMPTY))
     }
 }

@@ -16,6 +16,8 @@ import kotlinx.serialization.Serializable
  * use [MVRegister]. Take timestamps from an [LWWTimestampSource], which never
  * repeats one.
  *
+ * Safe as the value of an [ORMap] on the same terms: see [Restartable].
+ *
  * @sample us.tractat.kuilt.crdt.sampleLWWRegister
  */
 @Serializable
@@ -24,7 +26,7 @@ public class LWWRegister<V> private constructor(
     public val timestamp: Long,
     private val origin: ReplicaId,
     public val value: V?,
-) : Quilted<LWWRegister<V>> {
+) : Restartable<LWWRegister<V>> {
 
     /**
      * Write [value] tagged with ([timestamp], [replica]).

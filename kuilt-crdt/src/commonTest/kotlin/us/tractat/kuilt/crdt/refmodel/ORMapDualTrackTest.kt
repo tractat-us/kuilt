@@ -2,7 +2,7 @@ package us.tractat.kuilt.crdt.refmodel
 
 import kotlin.random.Random
 import kotlin.test.Test
-import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ORMap
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.piece
@@ -11,11 +11,11 @@ import us.tractat.kuilt.crdt.piece
  * Dual-track test: runs [ORMap] (SUT) and [NaiveORMap] (reference model) in
  * lockstep across random operation sequences over 3 replicas, with random
  * pairwise merges interleaved with local put/remove ops. Asserts key-set and
- * per-key GCounter value equality at every step after every operation.
+ * per-key value equality at every step after every operation.
  *
- * Uses [ORMap]<String, [GCounter]> as the SUT with [NaiveORMap]<String, [GCounter]>
- * as the reference. GCounter per-replica increments are kept replica-local (each
- * replica only bumps its own slot) so GCounter.piece (elementwise max) is correct.
+ * Uses [ORMap]<String, [GSet]> as the SUT with [NaiveORMap]<String, [GSet]> as the
+ * reference. Every put adds a member that no other put adds, so a lost write and a
+ * kept one never look alike.
  *
  * A divergence is a real bug — the assertion captures seed + step + key detail.
  */
@@ -32,14 +32,14 @@ class ORMapDualTrackTest {
         val random = Random(seed)
         val replicaIndices = listOf(0, 1, 2)
         val ids = replicaIndices.map { ReplicaId("R$it") }
-        val sut = replicaIndices.map { ORMap.empty<String, GCounter>() }.toMutableList()
-        val ref = replicaIndices.map { NaiveORMap.empty<String, GCounter>() }.toMutableList()
+        val sut = replicaIndices.map { ORMap.empty<String, GSet<Int>>() }.toMutableList()
+        val ref = replicaIndices.map { NaiveORMap.empty<String, GSet<Int>>() }.toMutableList()
 
         repeat(50) { step ->
             val r = replicaIndices.random(random)
             val rId = ids[r]
             when (random.nextInt(0, 3)) {
-                0 -> applyPut(sut, ref, r, rId, random)
+                0 -> applyPut(sut, ref, r, rId, step, random)
                 1 -> applyRemove(sut, ref, r, random)
                 else -> applyMerge(sut, ref, r, replicaIndices, random)
             }
@@ -48,23 +48,22 @@ class ORMapDualTrackTest {
     }
 
     private fun applyPut(
-        sut: MutableList<ORMap<String, GCounter>>,
-        ref: MutableList<NaiveORMap<String, GCounter>>,
+        sut: MutableList<ORMap<String, GSet<Int>>>,
+        ref: MutableList<NaiveORMap<String, GSet<Int>>>,
         r: Int,
         rId: ReplicaId,
+        step: Int,
         random: Random,
     ) {
         val key = "k-${random.nextInt(0, 3)}"
-        val increment = random.nextLong(1L, 4L)
-        // Each replica only touches its own GCounter slot — avoids slot-ownership violations.
-        val delta = GCounter.of(rId to ((sut[r][key]?.count(rId) ?: 0L) + increment))
+        val delta = GSet.of(step)
         sut[r] = sut[r].piece { it.put(rId, key, delta) }
         ref[r] = ref[r].put(rId, key, delta)
     }
 
     private fun applyRemove(
-        sut: MutableList<ORMap<String, GCounter>>,
-        ref: MutableList<NaiveORMap<String, GCounter>>,
+        sut: MutableList<ORMap<String, GSet<Int>>>,
+        ref: MutableList<NaiveORMap<String, GSet<Int>>>,
         r: Int,
         random: Random,
     ) {
@@ -80,8 +79,8 @@ class ORMapDualTrackTest {
     }
 
     private fun applyMerge(
-        sut: MutableList<ORMap<String, GCounter>>,
-        ref: MutableList<NaiveORMap<String, GCounter>>,
+        sut: MutableList<ORMap<String, GSet<Int>>>,
+        ref: MutableList<NaiveORMap<String, GSet<Int>>>,
         r: Int,
         replicaIndices: List<Int>,
         random: Random,
@@ -92,8 +91,8 @@ class ORMapDualTrackTest {
     }
 
     private fun assertAllReplicasMatch(
-        sut: List<ORMap<String, GCounter>>,
-        ref: List<NaiveORMap<String, GCounter>>,
+        sut: List<ORMap<String, GSet<Int>>>,
+        ref: List<NaiveORMap<String, GSet<Int>>>,
         replicaIndices: List<Int>,
         seed: Long,
         step: Int,
@@ -107,12 +106,12 @@ class ORMapDualTrackTest {
                     "  REF.keys = $refKeys"
             }
             for (k in sutKeys) {
-                val sutVal = sut[i][k]?.value
-                val refVal = ref[i][k]?.value
+                val sutVal = sut[i][k]
+                val refVal = ref[i][k]
                 check(sutVal == refVal) {
                     "Value divergence at seed=$seed step=$step replica=$i key=$k:\n" +
-                        "  SUT[$k].value = $sutVal\n" +
-                        "  REF[$k].value = $refVal"
+                        "  SUT[$k] = $sutVal\n" +
+                        "  REF[$k] = $refVal"
                 }
             }
         }

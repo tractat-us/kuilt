@@ -26,13 +26,15 @@ import kotlinx.serialization.Serializable
  * Do that only with replicas whose clocks you trust: a timestamp far in the future pulls
  * this replica's along.
  *
+ * Safe as the value of an [ORMap] if its timestamps go on after a key is removed: see [Restartable].
+ *
  * @sample us.tractat.kuilt.crdt.sampleLWWMap
  */
 @Serializable
 public class LWWMap<K, V> private constructor(
     @Serializable(with = CanonicalMapSerializer::class)
     private val cells: Map<K, LWWRegister<V>>,
-) : Quilted<LWWMap<K, V>> {
+) : Restartable<LWWMap<K, V>> {
 
     /** All currently-set entries with their values. */
     public val entries: Map<K, V>

@@ -58,13 +58,9 @@ class ORMapDeltaMutatorLawTest {
 
     private val cbor = Cbor {}
     private val gsetMapSerializer = ORMap.serializer(String.serializer(), GSet.serializer(String.serializer()))
-    private val orsetMapSerializer = ORMap.serializer(String.serializer(), ORSet.serializer(String.serializer()))
 
     private fun bytes(map: ORMap<String, GSet<String>>): ByteArray =
         cbor.encodeToByteArray(gsetMapSerializer, map)
-
-    private fun nestedBytes(map: ORMap<String, ORSet<String>>): ByteArray =
-        cbor.encodeToByteArray(orsetMapSerializer, map)
 
     // ── the law ───────────────────────────────────────────────────────────────────
 
@@ -150,7 +146,7 @@ class ORMapDeltaMutatorLawTest {
      *
      * Shipping the sender's merged value still converges — no law here can see it — and it is
      * precisely the regression this test exists for: the delta would be O(stored value) again, and
-     * on a nested `ORMap<K, ORSet<X>>` that is most of the saving gone.
+     * on a nested `ORMap<K, GSet<X>>` that is most of the saving gone.
      *
      * The pin is that two states differing *only* in how much is already stored under the key
      * produce **byte-identical** deltas.
@@ -276,7 +272,7 @@ class ORMapDeltaMutatorLawTest {
 
     /**
      * …and flat in the size of the **value other replicas have stored under the key**, on the
-     * nested `ORMap<K, ORSet<X>>` shape where that term dominates.
+     * nested `ORMap<K, GSet<X>>` shape where that term dominates.
      *
      * This is the assertion that makes [putDeltaCarriesTheSuppliedValueNotTheLocallyMergedOne] a
      * performance guard rather than a stylistic one. Shipping the whole stored value converges
@@ -285,14 +281,14 @@ class ORMapDeltaMutatorLawTest {
      */
     @Test
     fun aPutDeltasFrameIsFlatInTheStoredValuesSize() {
-        val contributed = ORSet.empty<String>().addWhole(bravo, "fresh")
+        val contributed = GSet.of("fresh")
         val small = nestedMapWithValueOfSize(SMALL_STATE)
         val large = nestedMapWithValueOfSize(LARGE_STATE)
 
         assertFlat(
-            small = nestedBytes(small.put(bravo, KEY, contributed).delta),
-            large = nestedBytes(large.put(bravo, KEY, contributed).delta),
-            fullState = nestedBytes(large.putWhole(bravo, KEY, contributed)),
+            small = bytes(small.put(bravo, KEY, contributed).delta),
+            large = bytes(large.put(bravo, KEY, contributed).delta),
+            fullState = bytes(large.putWhole(bravo, KEY, contributed)),
             what = "put delta over a $SMALL_STATE-element vs a $LARGE_STATE-element nested value",
         )
     }
@@ -316,23 +312,14 @@ class ORMapDeltaMutatorLawTest {
      */
     @Test
     fun aPutDeltaCarriesTheSendersOwnRunningContributionToTheKey() {
-        // Each put contributes one element carrying a *fresh* inner dot. Handing `put` a series of
-        // `ORSet.empty().addWhole(…)` values instead would reuse `(replica, 1)` every time, and folding
-        // two of those retires both elements — a degenerate fixture that measures nothing.
-        fun grownBy(replica: ReplicaId, elements: Int): ORMap<String, ORSet<String>> {
-            var inner = ORSet.empty<String>()
-            var map = ORMap.empty<String, ORSet<String>>()
-            repeat(elements) { index ->
-                val patch = inner.add(replica, "own-$index")
-                inner = inner.piece(patch)
-                map = map.putWhole(replica, KEY, patch.delta)
+        fun grownBy(replica: ReplicaId, elements: Int): ORMap<String, GSet<String>> =
+            (0 until elements).fold(ORMap.empty()) { map, index ->
+                map.putWhole(replica, KEY, GSet.of("own-$index"))
             }
-            return map
-        }
 
-        val contributed = ORSet.empty<String>().addWhole(alpha, "fresh")
-        val afterOne = nestedBytes(grownBy(alpha, 1).put(alpha, KEY, contributed).delta).size.toLong()
-        val afterMany = nestedBytes(grownBy(alpha, LARGE_STATE).put(alpha, KEY, contributed).delta).size.toLong()
+        val contributed = GSet.of("fresh")
+        val afterOne = bytes(grownBy(alpha, 1).put(alpha, KEY, contributed).delta).size.toLong()
+        val afterMany = bytes(grownBy(alpha, LARGE_STATE).put(alpha, KEY, contributed).delta).size.toLong()
 
         assertAll(
             {
@@ -346,10 +333,10 @@ class ORMapDeltaMutatorLawTest {
             {
                 // …and one more replica's separate history does not add to it.
                 val alongsideBravo = grownBy(alpha, LARGE_STATE)
-                    .putWhole(bravo, KEY, ORSet.empty<String>().addWhole(bravo, "theirs"))
+                    .putWhole(bravo, KEY, GSet.of("theirs"))
                 assertEquals(
                     afterMany,
-                    nestedBytes(alongsideBravo.put(alpha, KEY, contributed).delta).size.toLong(),
+                    bytes(alongsideBravo.put(alpha, KEY, contributed).delta).size.toLong(),
                     "another replica's contribution to the same key must not appear in alpha's delta",
                 )
             },
@@ -452,93 +439,6 @@ class ORMapDeltaMutatorLawTest {
                 assertTrue(
                     bytes(sender).contentEquals(bytes(receiver)),
                     "sender and receiver must encode identically after the remove",
-                )
-            },
-        )
-    }
-
-    // ── nested values ─────────────────────────────────────────────────────────────
-
-    /**
-     * A nested value has its **own** dot space, unrelated to the map's tags. Here the inner
-     * [ORSet]'s dots are `(charlie,1)` and `(charlie,2)` — the very same `(replica, seq)` pairs
-     * that tag two *other* keys of the enclosing map. A delta that confused the two spaces would
-     * put those inner dots into the map's causal context and retire the two innocent keys on every
-     * receiver.
-     *
-     * This is the shape `JsonCrdt` is built on — `JsonNode.Object` wraps `ORMap<String, JsonNode>`
-     * — so a mistake here reaches a good deal further than [ORMap].
-     */
-    @Test
-    fun aNestedValuesDotSpaceDoesNotLeakIntoTheMapsContext() {
-        val innerByCharlie = ORSet.empty<String>().addWhole(charlie, "c1").addWhole(charlie, "c2")
-        val map = ORMap.empty<String, ORSet<String>>()
-            .putWhole(charlie, "other", ORSet.empty<String>().addWhole(alpha, "x"))   // map tag (charlie,1)
-            .putWhole(charlie, "third", ORSet.empty<String>().addWhole(alpha, "y"))   // map tag (charlie,2)
-            .putWhole(alpha, KEY, innerByCharlie)                                // map tag (alpha,1)
-
-        val contributed = ORSet.empty<String>().addWhole(bravo, "b1")            // one element, one inner dot
-        val patch = map.put(bravo, KEY, contributed)
-        val viaFull = map.putWhole(bravo, KEY, contributed)
-        val viaDelta = map.piece(patch)
-
-        assertAll(
-            {
-                assertEquals(
-                    setOf(KEY, "other", "third"),
-                    viaDelta.keys,
-                    "keys whose map tags collide with the nested value's dots must survive",
-                )
-            },
-            { assertEquals(viaFull, viaDelta, "nested put law by equality") },
-            {
-                assertTrue(
-                    nestedBytes(viaFull).contentEquals(nestedBytes(viaDelta)),
-                    "nested put law by bytes",
-                )
-            },
-            {
-                assertEquals(
-                    setOf("c1", "c2", "b1"),
-                    assertNotNull(viaDelta[KEY]).elements,
-                    "the receiver re-does the nested merge, so it holds every element",
-                )
-            },
-            {
-                assertEquals(
-                    setOf("b1"),
-                    assertNotNull(patch.delta[KEY]).elements,
-                    "the delta carries only the contributed value — this is where the saving lives",
-                )
-            },
-        )
-    }
-
-    /** Removing a nested key retires the map's tags for it and leaves every other key intact. */
-    @Test
-    fun removingANestedKeyRetiresOnlyItsMapTags() {
-        val map = ORMap.empty<String, ORSet<String>>()
-            .putWhole(charlie, "other", ORSet.empty<String>().addWhole(charlie, "x"))
-            .putWhole(alpha, KEY, ORSet.empty<String>().addWhole(charlie, "c1"))
-
-        val patch = map.remove(KEY)
-        val viaFull = map.removeWhole(KEY)
-        val viaDelta = map.piece(patch)
-
-        assertAll(
-            { assertEquals(setOf("other"), viaDelta.keys, "only the removed key goes") },
-            {
-                assertEquals(
-                    setOf("x"),
-                    assertNotNull(viaDelta["other"]).elements,
-                    "the surviving key's nested value is untouched",
-                )
-            },
-            { assertEquals(viaFull, viaDelta, "nested remove law by equality") },
-            {
-                assertTrue(
-                    nestedBytes(viaFull).contentEquals(nestedBytes(viaDelta)),
-                    "nested remove law by bytes",
                 )
             },
         )
@@ -840,12 +740,10 @@ class ORMapDeltaMutatorLawTest {
             map.putWhole(alpha, "k-$index", GSet.of("v-$index"))
         }
 
-    /** A one-key nested map whose value is an [ORSet] of [elementCount] elements. */
-    private fun nestedMapWithValueOfSize(elementCount: Int): ORMap<String, ORSet<String>> {
-        val value = (0 until elementCount).fold(ORSet.empty<String>()) { set, index ->
-            set.addWhole(charlie, "e-$index")
-        }
-        return ORMap.empty<String, ORSet<String>>().putWhole(alpha, KEY, value)
+    /** A one-key nested map whose value is a [GSet] of [elementCount] elements. */
+    private fun nestedMapWithValueOfSize(elementCount: Int): ORMap<String, GSet<String>> {
+        val value = GSet.of(*Array(elementCount) { "e-$it" })
+        return ORMap.empty<String, GSet<String>>().putWhole(alpha, KEY, value)
     }
 
     /**
