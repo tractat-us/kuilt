@@ -8,11 +8,15 @@ package us.tractat.kuilt.raft
  * discarded by compaction. `null` means the covered prefix carried no config change (the cluster was
  * still under its bootstrap configuration); a non-null [ConfigPayload] may be simple (`old == null`)
  * or joint (`old != null`), so a snapshot taken mid-transition resumes the joint phase on install.
+ *
+ * [needs] is at least the highest [LogEntry.needs] of any entry that the snapshot covers. The state is the app's, made from all of them. A
+ * node that knows less keeps the snapshot and gives its app nothing of it.
  */
 public data class SnapshotMeta(
     val lastIncludedIndex: Long,
     val lastIncludedTerm: Long,
     val config: ConfigPayload? = null,
+    val needs: Int = 0,
 )
 
 /** A persisted snapshot: its [meta] plus the opaque application [state] bytes. */
@@ -136,7 +140,8 @@ public interface RaftStorage {
     /**
      * Appends [entries] to the end of the persistent log.
      *
-     * Entries are assumed to be contiguous with whatever is already stored.
+     * Entries are assumed to be contiguous with whatever is already stored. Store each entry whole, [LogEntry.needs] too: a node that
+     * comes back without it would hand its app an entry that it is too old to read.
      * The engine never calls this with a gap.
      */
     public suspend fun appendEntries(entries: List<LogEntry>)

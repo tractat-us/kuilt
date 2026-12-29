@@ -24,16 +24,17 @@ import us.tractat.kuilt.raft.RaftMessageType
  *
  * kotlinx CBOR writes a sealed frame as `[tag, fields]`, and the tag is what the receiver decodes the
  * rest by. Each subtype therefore carries a short, explicit [SerialName] rather than the class's
- * fully-qualified name, which is what it carried before #2160:
+ * fully-qualified name, which is what it carried before #2160. From #2160 until 0.8 the tags were the same letters in lower case. They
+ * changed since a build from before 0.8 skips [LogEntry.needs], and would hand such an entry to its app (#4572):
  *
  * | frame | tag | | frame | tag |
  * |---|---|---|---|---|
- * | [RequestVote] | `rv` | | [RequestVoteResponse] | `rvr` |
- * | [AppendEntries] | `ae` | | [AppendEntriesResponse] | `aer` |
- * | [InstallSnapshot] | `is` | | [InstallSnapshotResponse] | `isr` |
- * | [PreVote] | `pv` | | [PreVoteResponse] | `pvr` |
- * | [TimeoutNow] | `tn` | | [Forward] | `fw` |
- * | [ForwardResponse] | `fwr` | | | |
+ * | [RequestVote] | `RV` | | [RequestVoteResponse] | `RVR` |
+ * | [AppendEntries] | `AE` | | [AppendEntriesResponse] | `AER` |
+ * | [InstallSnapshot] | `IS` | | [InstallSnapshotResponse] | `ISR` |
+ * | [PreVote] | `PV` | | [PreVoteResponse] | `PVR` |
+ * | [TimeoutNow] | `TN` | | [Forward] | `FW` |
+ * | [ForwardResponse] | `FWR` | | | |
  *
  * and [ForwardOutcome]'s `cm` / `nl` / `fl` / `ptl` / `ric`.
  *
@@ -69,7 +70,7 @@ internal sealed interface RaftMessage {
      * vote as an ordinary one, i.e. denying it under stickiness (the correct graceful degradation).
      */
     @Serializable
-    @SerialName("rv")
+    @SerialName("RV")
     data class RequestVote(
         val term: Long,
         val lastLogIndex: Long,
@@ -81,7 +82,7 @@ internal sealed interface RaftMessage {
     }
 
     @Serializable
-    @SerialName("rvr")
+    @SerialName("RVR")
     data class RequestVoteResponse(
         val term: Long,
         val voteGranted: Boolean,
@@ -91,7 +92,7 @@ internal sealed interface RaftMessage {
     // whose ByteArray command fields compare by reference in generated equals. It is only used as a
     // transport envelope decoded from the wire; identity equality is never meaningful here.
     @Serializable
-    @SerialName("ae")
+    @SerialName("AE")
     data class AppendEntries(
         val term: Long,
         val prevLogIndex: Long,
@@ -109,7 +110,7 @@ internal sealed interface RaftMessage {
 
     /** Response includes §5.3 fast-backup fields for efficient log reconciliation. */
     @Serializable
-    @SerialName("aer")
+    @SerialName("AER")
     data class AppendEntriesResponse(
         val term: Long,
         val success: Boolean,
@@ -123,6 +124,8 @@ internal sealed interface RaftMessage {
          * later round that the follower has not yet confirmed (BLOCKER 1a fix).
          */
         val echoedRound: Long = 0L,
+        /** The sender's log or snapshot holds what its kuilt is too old to read. See [LogEntry.needs]. */
+        val tooOld: Boolean = false,
     ) : RaftMessage
 
     /**
@@ -134,6 +137,8 @@ internal sealed interface RaftMessage {
      * Carried on every chunk (it is tiny relative to the state) so the installer can adopt it
      * regardless of which chunk it finalizes on; `null` when the covered prefix held no config change.
      *
+     * [needs] is [SnapshotMeta.needs], on every chunk as well.
+     *
      * [round] echoes the leader's [ReadIndexTracker.round] at send time; it is returned in
      * [InstallSnapshotResponse.echoedRound] so the leader can credit the ACK to the correct round
      * (BLOCKER 1a fix, same as [AppendEntries.round]).
@@ -142,7 +147,7 @@ internal sealed interface RaftMessage {
      * compares by reference. This is a transport envelope only; identity equality is never meaningful.
      */
     @Serializable
-    @SerialName("is")
+    @SerialName("IS")
     data class InstallSnapshot(
         val term: Long,
         val lastIncludedIndex: Long,
@@ -152,6 +157,7 @@ internal sealed interface RaftMessage {
         val done: Boolean,
         val config: ConfigPayload? = null,
         val round: Long = 0L,
+        val needs: Int = 0,
     ) : RaftMessage
 
     /**
@@ -164,13 +170,16 @@ internal sealed interface RaftMessage {
      * transfer in flight from a late one for an earlier transfer to the same follower
      * (`SnapshotSender.onAck`, #2843). That only works while the leader's round never goes backwards
      * within one leadership. If it did, a stale ack could complete a transfer the follower never received.
+     *
+     * [tooOld] is as in [AppendEntriesResponse].
      */
     @Serializable
-    @SerialName("isr")
+    @SerialName("ISR")
     data class InstallSnapshotResponse(
         val term: Long,
         val nextOffset: Long,
         val echoedRound: Long = 0L,
+        val tooOld: Boolean = false,
     ) : RaftMessage
 
     /**
@@ -184,7 +193,7 @@ internal sealed interface RaftMessage {
      * indistinguishable from one in the current cycle and can prematurely satisfy a quorum.
      */
     @Serializable
-    @SerialName("pv")
+    @SerialName("PV")
     data class PreVote(
         val term: Long,
         val lastLogIndex: Long,
@@ -206,7 +215,7 @@ internal sealed interface RaftMessage {
      * when its app is shown no leader.
      */
     @Serializable
-    @SerialName("pvr")
+    @SerialName("PVR")
     data class PreVoteResponse(
         val term: Long,
         val voteGranted: Boolean,
@@ -226,7 +235,7 @@ internal sealed interface RaftMessage {
      * currently recognises — see the banner above for why the frame carries no `leaderId` (#1912).
      */
     @Serializable
-    @SerialName("tn")
+    @SerialName("TN")
     data class TimeoutNow(
         val term: Long,
     ) : RaftMessage
@@ -238,13 +247,15 @@ internal sealed interface RaftMessage {
      * log, so committed entries are unchanged. [dedupKey] is the separate end-to-end §8 client-serial
      * identity stamped by the *originating* proposer; the leader appends it UNCHANGED (it never
      * re-stamps), so a retried forward maps to the same key. `null` for an unkeyed/legacy proposal.
+     * [needs] becomes the [LogEntry.needs] of the entry. A leader that knows less refuses the proposal.
      */
     @Serializable
-    @SerialName("fw")
+    @SerialName("FW")
     data class Forward(
         val clientRequestId: Long,
         val command: ByteArray,
         val dedupKey: DedupKey? = null,
+        val needs: Int = 0,
     ) : RaftMessage {
         // command is a ByteArray (reference equals in generated equals); this is a transport
         // envelope only — identity equality is never meaningful (same rationale as AppendEntries).
@@ -252,12 +263,18 @@ internal sealed interface RaftMessage {
         override fun hashCode(): Int = clientRequestId.hashCode()
     }
 
-    /** Leader's reply to [Forward]: the proposal's fate, correlated by [clientRequestId]. */
+    /**
+     * Leader's reply to [Forward]: the proposal's fate, correlated by [clientRequestId].
+     *
+     * [knows] is there only if the leader is too old for the proposal: the highest [LogEntry.needs] that it can read. The outcome is then
+     * [ForwardOutcome.Failed], since it would refuse the same proposal again.
+     */
     @Serializable
-    @SerialName("fwr")
+    @SerialName("FWR")
     data class ForwardResponse(
         val clientRequestId: Long,
         val outcome: ForwardOutcome,
+        val knows: Int? = null,
     ) : RaftMessage
 }
 

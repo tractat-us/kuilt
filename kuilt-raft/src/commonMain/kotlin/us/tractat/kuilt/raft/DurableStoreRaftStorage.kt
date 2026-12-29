@@ -101,10 +101,10 @@ import us.tractat.kuilt.store.StoreKey
  * borrowing their serializers, and is encoded by this file's own [Cbor] instance. The wire format
  * and the storage format are independent on purpose: a change to how the engine frames a
  * `RaftMessage` must not silently move the bytes on a consumer's disk. Changing the encoding means
- * bumping [FORMAT_VERSION] — `DurableStoreRaftStorageGoldenVectorTest` pins the current bytes, and
+ * bumping [FORMAT_VERSION] or [LOG_FORMAT_VERSION] — `DurableStoreRaftStorageGoldenVectorTest` pins the current bytes, and
  * a diff there is the signal, not a nuisance.
  *
- * A record that does not decode, or that carries a [FORMAT_VERSION] this build does not know,
+ * A record that does not decode, or that carries a version this build does not know,
  * raises [CorruptDurableStateException] from [open], naming the key. [open] performs **no** range
  * validation of its own — a term outside `0..2^60`, a log with a gap, terms that decrease — because
  * the adapter's job is faithfulness and the engine is the validation point (#1887).
@@ -225,13 +225,13 @@ public class DurableStoreRaftStorage private constructor(
          */
         public suspend fun open(store: DurableStore): DurableStoreRaftStorage {
             val meta = store.read(META_KEY)
-                ?.let { decode(META_KEY, it, StoredMeta.serializer()) }
+                ?.let { decode(META_KEY, it, StoredMeta.serializer(), newest = FORMAT_VERSION) }
                 ?: StoredMeta()
             val log = store.read(LOG_KEY)
-                ?.let { decode(LOG_KEY, it, StoredLog.serializer()) }
+                ?.let { decode(LOG_KEY, it, StoredLog.serializer(), newest = LOG_FORMAT_VERSION) }
                 ?.entries.orEmpty().map { it.toEntry() }
             val snapshot = store.read(SNAPSHOT_KEY)
-                ?.let { decode(SNAPSHOT_KEY, it, StoredSnapshotRecord.serializer()) }
+                ?.let { decode(SNAPSHOT_KEY, it, StoredSnapshotRecord.serializer(), newest = LOG_FORMAT_VERSION) }
                 ?.toSnapshot()
             return DurableStoreRaftStorage(store, meta, log, snapshot)
         }
@@ -276,8 +276,14 @@ public class DurableStoreRaftStorage private constructor(
 // kotlinx-serialization version bump could move either. The golden vectors are the tripwire, since
 // any change to the framing moves all three of them at once.
 
-/** The version stamped into every record. Bump it on any change to the encodings below. */
+/** The version stamped into [DurableStoreRaftStorage.META_KEY]'s record. Bump it on any change to its encoding below. */
 private const val FORMAT_VERSION: Int = 1
+
+/**
+ * The version of the log and of the snapshot. 2 since each entry and the snapshot say what they need (#4572). This build reads 1 too:
+ * nothing in such a record needs anything. A build that knows only 1 refuses 2 by name, and does not read past what it does not know.
+ */
+private const val LOG_FORMAT_VERSION: Int = 2
 
 /**
  * The storage codec.
@@ -356,13 +362,14 @@ private data class StoredEntry(
     val isNoOp: Boolean,
     val config: StoredConfig? = null,
     val dedupKey: StoredDedupKey? = null,
+    val needs: Int = 0,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other ||
             (
                 other is StoredEntry && index == other.index && term == other.term &&
                     command.contentEquals(other.command) && isNoOp == other.isNoOp &&
-                    config == other.config && dedupKey == other.dedupKey
+                    config == other.config && dedupKey == other.dedupKey && needs == other.needs
                 )
 
     override fun hashCode(): Int {
@@ -372,22 +379,24 @@ private data class StoredEntry(
         result = 31 * result + isNoOp.hashCode()
         result = 31 * result + config.hashCode()
         result = 31 * result + dedupKey.hashCode()
+        result = 31 * result + needs
         return result
     }
 }
 
 /** [DurableStoreRaftStorage.LOG_KEY]'s record: the whole retained log. */
 @Serializable
-private data class StoredLog(val version: Int = FORMAT_VERSION, val entries: List<StoredEntry>)
+private data class StoredLog(val version: Int = LOG_FORMAT_VERSION, val entries: List<StoredEntry>)
 
 /** [DurableStoreRaftStorage.SNAPSHOT_KEY]'s record. */
 @Serializable
 private data class StoredSnapshotRecord(
-    val version: Int = FORMAT_VERSION,
+    val version: Int = LOG_FORMAT_VERSION,
     val lastIncludedIndex: Long,
     val lastIncludedTerm: Long,
     val config: StoredConfig? = null,
     val state: ByteArray,
+    val needs: Int = 0,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other ||
@@ -395,7 +404,7 @@ private data class StoredSnapshotRecord(
                 other is StoredSnapshotRecord && version == other.version &&
                     lastIncludedIndex == other.lastIncludedIndex &&
                     lastIncludedTerm == other.lastIncludedTerm && config == other.config &&
-                    state.contentEquals(other.state)
+                    state.contentEquals(other.state) && needs == other.needs
                 )
 
     override fun hashCode(): Int {
@@ -404,6 +413,7 @@ private data class StoredSnapshotRecord(
         result = 31 * result + lastIncludedTerm.hashCode()
         result = 31 * result + config.hashCode()
         result = 31 * result + state.contentHashCode()
+        result = 31 * result + needs
         return result
     }
 }
@@ -443,6 +453,7 @@ private fun LogEntry.toStored(): StoredEntry = StoredEntry(
     isNoOp = isNoOp,
     config = config?.toStored(),
     dedupKey = dedupKey?.let { StoredDedupKey(it.clientId.value, it.requestId) },
+    needs = needs,
 )
 
 private fun StoredEntry.toEntry(): LogEntry = LogEntry(
@@ -452,6 +463,7 @@ private fun StoredEntry.toEntry(): LogEntry = LogEntry(
     isNoOp = isNoOp,
     config = config?.toPayload(),
     dedupKey = dedupKey?.let { DedupKey(ClientId(it.clientId), it.requestId) },
+    needs = needs,
 )
 
 private fun StoredSnapshot.toStored(): StoredSnapshotRecord = StoredSnapshotRecord(
@@ -459,10 +471,11 @@ private fun StoredSnapshot.toStored(): StoredSnapshotRecord = StoredSnapshotReco
     lastIncludedTerm = meta.lastIncludedTerm,
     config = meta.config?.toStored(),
     state = state,
+    needs = meta.needs,
 )
 
 private fun StoredSnapshotRecord.toSnapshot(): StoredSnapshot = StoredSnapshot(
-    SnapshotMeta(lastIncludedIndex, lastIncludedTerm, config?.toPayload()),
+    SnapshotMeta(lastIncludedIndex, lastIncludedTerm, config?.toPayload(), needs),
     state,
 )
 
@@ -504,7 +517,7 @@ private fun LogEntry.defensiveCopy(): LogEntry = copy(command = command.copyOf()
  * missed escape [open] as something other than [CorruptDurableStateException], which is the one
  * thing a consumer is told to expect.
  */
-private fun <T> decode(key: StoreKey, bytes: ByteArray, serializer: DeserializationStrategy<T>): T {
+private fun <T> decode(key: StoreKey, bytes: ByteArray, serializer: DeserializationStrategy<T>, newest: Int): T {
     val version = try {
         versionProbeCbor.decodeFromByteArray(StoredVersion.serializer(), bytes).version
     } catch (failure: Exception) {
@@ -513,10 +526,10 @@ private fun <T> decode(key: StoreKey, bytes: ByteArray, serializer: Deserializat
                 "(${bytes.size} bytes): $failure",
         )
     }
-    if (version != FORMAT_VERSION) {
+    if (version !in 1..newest) {
         throw CorruptDurableStateException(
             "durable Raft state under '${key.name}' carries storage format version $version, " +
-                "which this build does not know (it writes and reads version $FORMAT_VERSION). " +
+                "which this build does not know (it writes version $newest and reads 1 to $newest). " +
                 "It was most likely written by a newer build of kuilt.",
         )
     }

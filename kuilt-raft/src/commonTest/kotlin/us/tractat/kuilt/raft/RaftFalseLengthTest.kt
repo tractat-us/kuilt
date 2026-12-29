@@ -19,7 +19,7 @@ import kotlin.test.assertFailsWith
 class RaftFalseLengthTest {
     @Test
     fun appendEntriesClaimingTwoBillionEntriesIsRefused() {
-        val frame = byteArrayOf(0x82.toByte(), 0x62) + "ae".encodeToByteArray() +
+        val frame = byteArrayOf(0x82.toByte(), 0x62) + "AE".encodeToByteArray() +
             byteArrayOf(0xA1.toByte(), 0x67) + "entries".encodeToByteArray() +
             byteArrayOf(0x9A.toByte(), 0x7F, -1, -1, -1)
         assertFailsWith<SerializationException> { raftCbor.decodeFromByteArray<RaftMessage>(frame) }
