@@ -14,6 +14,9 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.raft.InMemoryRaftStorage
+import us.tractat.kuilt.raft.RaftNode
+import us.tractat.kuilt.raft.RaftStorage
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import kotlin.random.Random
@@ -43,6 +46,8 @@ internal class Life(val seam: Seam, private val scope: CoroutineScope, private v
         !game.isCompleted -> "still waiting"
         else -> game.getCompletionExceptionOrNull()?.let { it::class.simpleName } ?: IN_GAME
     }
+
+    fun node(): RaftNode = game.getCompleted().node
 
     fun voters(): Set<String> = game.getCompleted().node.membership.value.voters.map { it.value }.toSet()
 
@@ -106,9 +111,12 @@ internal class PeerTable(
         )
     }
 
-    fun watch(): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession = { seam, seed, wallClock ->
+    fun watch(
+        storage: RaftStorage = InMemoryRaftStorage(),
+    ): suspend CoroutineScope.(Seam, Long, () -> Instant) -> GameSession = { seam, seed, wallClock ->
         gameSpectate(
             seam,
+            storage = storage,
             raftConfig = fastRaftConfig(seed),
             presenceClock = test.monotonic(),
             presenceRandom = Random(seed),

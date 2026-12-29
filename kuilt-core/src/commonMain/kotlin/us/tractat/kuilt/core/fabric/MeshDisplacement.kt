@@ -54,7 +54,7 @@ public abstract class MeshDisplacement internal constructor() : MeshEvent() {
     }
 
     /**
-     * The hold for [peer] is full: [buffered] frames of its newer link wait until the app has read what arrived on an
+     * The hold for [peer] is full: [buffered] frames of its newer link, with [bufferedBytes] in all, wait until the app has read what arrived on an
      * older one. **The order stays, and nothing is lost.** The peer has to wait before it can send much more, so its
      * sends get slow. It means that the app reads slowly, or that the peer sends much while another link to it is still opening, for 2 s at most.
      *
@@ -65,7 +65,8 @@ public abstract class MeshDisplacement internal constructor() : MeshEvent() {
         override val peer: PeerId,
         public val buffered: Int,
         public val capacity: Int,
+        public val bufferedBytes: Long,
     ) : MeshDisplacement() {
-        override fun toString(): String = "OrderingHoldOverflowed(${peer.forLog()}, buffered=$buffered, capacity=$capacity)"
+        override fun toString(): String = "OrderingHoldOverflowed(${peer.forLog()}, buffered=$buffered, capacity=$capacity, bufferedBytes=$bufferedBytes)"
     }
 }

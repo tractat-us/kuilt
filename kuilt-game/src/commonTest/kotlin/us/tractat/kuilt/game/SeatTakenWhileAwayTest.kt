@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
@@ -29,6 +30,7 @@ import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftStorage
+import us.tractat.kuilt.raft.Snapshot
 import us.tractat.kuilt.raft.changeMembershipWithRetry
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -36,7 +38,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
@@ -62,6 +64,7 @@ class SeatTakenWhileAwayTest {
     private class Player(val id: String, val link: FaultySeam, private val scope: CoroutineScope, private val game: Deferred<GameSession>) {
         val session get() = game.getCompleted()
         val isIn get() = game.isCompleted && !game.isCancelled
+        val outcome get() = if (game.isCompleted) game.getCompletionExceptionOrNull() ?: "a seat" else "still waiting"
         val node get() = session.node
         val voters get() = node.membership.value.voters.map { it.value }.toSet()
         suspend fun dies() {
@@ -185,7 +188,7 @@ class SeatTakenWhileAwayTest {
         b.node.transferLeadership(NodeId("d"))
         test.advance(1.seconds)
         val back = if (itRestarts) join("h", storage = disk).also { test.advance(100.milliseconds) } else h
-        assertFalse("d" in back.voters, "the rig: the host has never heard of d")
+        assertTrue(disk.entries(0L).none { it.config?.new?.voters.orEmpty().contains(NodeId("d")) }, "the rig: the host has never heard of d")
         d.seats("b", "c", "d", "h")
         assertAMoveReaches(by = d, on = listOf(back, b, c, d))
     }
@@ -279,6 +282,59 @@ class SeatTakenWhileAwayTest {
         assertAll(
             { assertEquals(ClusterConfig(ids("h", "b"), ids("a")), waiting, "a waits for a seat") },
             { assertEquals(ClusterConfig(ids("h", "b", "c")), h.node.membership.value) },
+        )
+    }
+
+    /**
+     * d has a long log to read, and e takes the last seat meanwhile. d is told that there is none, and does not sit at the table
+     * without a vote.
+     */
+    private fun theLastSeatGoesToAFasterPlayer(slow: Duration) = table {
+        val h = host("h", seats = 4)
+        join("b")
+        join("c")
+        test.advance(1.seconds)
+        repeat(40) { h.node.propose(ByteArray(3_000)) }
+        val d = join("d", slow = slow)
+        test.advance(200.milliseconds)
+        val e = join("e")
+        test.advance(20.seconds)
+        assertAll(
+            { assertEquals(setOf("h", "b", "c", "e"), h.voters) },
+            { assertEquals("a seat", e.outcome) },
+            { assertIs<RosterFullException>(d.outcome) },
+        )
+    }
+
+    @Test
+    fun theLastSeatGoesToAPlayerWhoIsFasterThan300ms() = theLastSeatGoesToAFasterPlayer(300.milliseconds)
+
+    @Test
+    fun theLastSeatGoesToAPlayerWhoIsFasterThan800ms() = theLastSeatGoesToAFasterPlayer(800.milliseconds)
+
+    @Test
+    fun theLastSeatGoesToAPlayerWhoIsFasterThanTwoSeconds() = theLastSeatGoesToAFasterPlayer(2.seconds)
+
+    /** The app cuts a snapshot after each move, and there is a move every 200 ms. */
+    @Test
+    fun aSlowPlayerGetsItsSeatWhileTheHostCompactsAsItGoes() = table {
+        val h = host("h", seats = 3)
+        join("b")
+        test.advance(1.seconds)
+        test.backgroundScope.launch {
+            while (true) {
+                h.node.snapshots.value = Snapshot(h.node.propose(ByteArray(50)).index, ByteArray(200))
+                delay(200.milliseconds)
+            }
+        }
+        test.advance(2.seconds)
+        val floor = h.node.compactionFloor.value
+        val d = join("d", slow = 500.milliseconds)
+        test.advance(10.seconds)
+        assertAll(
+            { assertTrue(h.node.compactionFloor.value > floor + 20, "the rig: the host compacts") },
+            { assertEquals(setOf("h", "b", "d"), h.voters) },
+            { assertEquals("a seat", d.outcome) },
         )
     }
 

@@ -310,7 +310,9 @@ gets its vote later.
 The reason is that a new voter counts against the majority at once. One that is away could stop the group, and one that has never
 heard of the leader, or has read only up to older voters, can refuse it.
 
-A voter that stays one is not asked, so you can always remove a dead one. `gameHost` does all this for its players.
+The voters that stay count too: those that have caught up, the leader included, have to be a majority of the new voters. So you
+can remove a dead one, and another dead one can stay while you do. A leader elected a moment ago has heard from nobody yet, and
+`changeMembershipWithRetry` waits for that. `gameHost` does all this for its players.
 
 <!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleAddAVoter -->
 ```kotlin

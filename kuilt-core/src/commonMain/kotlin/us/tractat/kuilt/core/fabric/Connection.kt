@@ -80,7 +80,7 @@ public interface Connection {
  * same outcomes.
  *
  * [LinkTraits.flush] answers. A link that says [Flush.No] gives [FlushOutcome.Unsupported], and a seam over it
- * passes that up rather than claim a drain.
+ * passes that up rather than claim a drain. With [Paced] on, the link over it says [Flush.Confirms].
  */
 public suspend fun Connection.flush(timeout: Duration): FlushOutcome = when (val flush = traits.flush) {
     is Flush.Confirms -> flush.wait(timeout)

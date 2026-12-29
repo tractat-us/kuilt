@@ -19,7 +19,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.FabricAvailability
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FlushOutcome
+import us.tractat.kuilt.core.asksOnlyThisDevice
+import us.tractat.kuilt.core.flushWithin
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
@@ -132,11 +135,18 @@ internal class PacedConnection(
 
     private val maxReceivedFrameBytes: Int = own.largestFrame
 
-    // A `send` that has returned has given the transport its last piece, so the transport's answer to a flush is
-    // the whole answer.
+    // A `send` that has returned has given the transport its last piece, so where the transport can answer a flush, that is
+    // the whole answer. Where it cannot, the far end's reports do.
+    @OptIn(CoreInternalApi::class)
     override val traits: LinkTraits = delegate.traits.copy(
         sends = FrameLimit.AtMost(maxFrameBytes),
         receives = FrameLimit.AtMost(maxReceivedFrameBytes),
+        flush = when (val below = delegate.traits.flush) {
+            is Flush.Confirms -> below
+            is Flush.No -> Flush.Confirms { timeout ->
+                if (asksOnlyThisDevice()) FlushOutcome.Unsupported else flushWithin(timeout) { awaitReports() }
+            }
+        },
     )
 
     private val pieceBytes: Int =
@@ -174,6 +184,12 @@ internal class PacedConnection(
 
     /** Why nothing more can be sent, once that is so. */
     private var sendsOver: PacedLinkException? = null
+
+    /** How many pieces the frames had whose [send] has returned, for [awaitReports]. Guarded by [lock]. */
+    private var sentPieces = 0L
+
+    /** What the far end's reports have named, for [awaitReports]. Written under [lock]. */
+    private val confirmed = MutableStateFlow(Confirmed(pieces = 0, why = null))
     private var reportsOver = false
     private var lossTold = false
     private var closed = false
@@ -202,7 +218,7 @@ internal class PacedConnection(
      * Give [frame] its place on this link, behind all that was given before. It suspends nobody and wakes nobody, so it may be
      * called under the caller's lock. The caller then calls [GivenFrame.start] outside it.
      *
-     * @param last nothing follows it on this link, and it is of one piece. [awaitQuiet] does not wait for it: the far end learns
+     * @param last nothing follows it on this link, and it is of one piece. Neither [awaitQuiet] nor a flush waits for it: the far end learns
      *   as much from the end of the link.
      */
     fun give(frame: ByteArray, last: Boolean = false): GivenFrame {
@@ -278,6 +294,7 @@ internal class PacedConnection(
         }
         is PacedFrame.Report -> {
             val fault = pace.reportArrived(frame.count, time.now())
+            if (fault == null) lock.withLock { confirmed.value = confirmed.value.upTo(frame.count) }
             lookWhetherQuiet()
             writerWake.trySend(Unit)
             tickerWake.trySend(Unit)
@@ -363,7 +380,12 @@ internal class PacedConnection(
         when {
             refusal != null -> lose(LinkLoss.SendFailed(refusal))
             to == outgoing.frame.size -> {
-                lock.withLock { outbox.remove(outgoing) }
+                lock.withLock {
+                    outbox.remove(outgoing)
+                    // Only this coroutine offers pieces, so the last one so far is this frame's. A mesh's goodbye is nothing an app sent, and
+                    // on the dead link that it usually ends nobody will report it.
+                    if (!outgoing.last) sentPieces = pace.offeredSoFar()
+                }
                 lookWhetherQuiet()
                 outgoing.done.complete(Handover.Whole)
             }
@@ -386,6 +408,27 @@ internal class PacedConnection(
         }
     }
 
+    // ── a flush ────────────────────────────────────────────────────────────
+
+    /** @param why why no report can come any more, once that is so. */
+    private data class Confirmed(val pieces: Long, val why: PacedLinkException?) {
+        fun upTo(count: Long): Confirmed = copy(pieces = maxOf(pieces, count))
+        fun over(because: PacedLinkException): Confirmed = copy(why = why ?: because)
+    }
+
+    /**
+     * Suspends until the far end has reported every piece of each frame whose [send] had returned before this call, but for a last one ([give]). Its kuilt has then
+     * read them off the link, so nothing that a close does to the transport can lose one.
+     *
+     * It goes by the count that a report names. A frame behind them doesn't hold it up, begun or not, and a report that names the same
+     * count again doesn't end it. It has no bound but the caller's and the link's: a far end that takes nothing loses the link after the stall bound.
+     */
+    private suspend fun awaitReports(): FlushOutcome {
+        val before = lock.withLock { sentPieces }
+        val last = confirmed.first { it.pieces >= before || it.why != null }
+        return if (last.pieces >= before) FlushOutcome.Drained else FlushOutcome.Failed(checkNotNull(last.why))
+    }
+
     // ── a link that is being replaced ──────────────────────────────────────
 
     /** Null until [awaitQuiet] is first called. What it holds is written under [lock]. */
@@ -402,6 +445,15 @@ internal class PacedConnection(
         lookWhetherQuiet()
         tickerWake.trySend(Unit)
         said.first { it }
+    }
+
+    /**
+     * The far end's next frame waits for this end's app, and the app goes on taking others. The far end is told so by the last report once more,
+     * and starts its clock again (#4903). There has to be some time between two of these, a third of the stall bound say.
+     */
+    fun appGoesOn() {
+        pace.repeatReport()
+        writerWake.trySend(Unit)
     }
 
     /** This link may be dead: its far end has [within] to show that it is not ([LinkPace.doubt]). */
@@ -466,6 +518,7 @@ internal class PacedConnection(
         val waiting = lock.withLock {
             if (sendsOver == null) sendsOver = why
             reportsOver = true
+            confirmed.value = confirmed.value.over(why)
             pace.noMoreReports(time.now())
             outbox.map { it to Handover.Failed(why, mayHaveArrived = it.lastPieceOffered) }.also { outbox.clear() }
         }

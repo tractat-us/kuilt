@@ -109,8 +109,9 @@ public sealed interface Flush {
     }
 
     /**
-     * It cannot, because of [why]. So a returning send may mean written, or queued in a library that a close then
-     * empties. Say this too when the transport can drop a queued frame without a word, as an OkHttp WebSocket
+     * The transport cannot, because of [why]. So a returning send may mean written, or queued in a library that a close then
+     * empties. With [Paced] on the link can all the same, since the far end reports what it has read, and then its own traits say
+     * [Confirms]. Say this too when the transport can drop a queued frame without a word, as an OkHttp WebSocket
      * session does, however orderly its close looks.
      */
     public data class No(public val why: String) : Flush {

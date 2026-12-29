@@ -2,8 +2,11 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.raft.internal.RaftMessage
@@ -12,6 +15,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -157,22 +161,132 @@ class VoterCatchesUpFirstTest {
         val leader = lead(a)
         cutOff(d)
         change(ClusterConfig(voters, setOf(c, d)))
-        val through = leader.commitIndex.value
-        leader.snapshots.value = Snapshot(through, byteArrayOf(1))
-        awaitTrue("the leader has only the snapshot") { leader.compactionFloor.value == through }
+        compactAll(leader)
         assertRefused(ClusterConfig(voters + d, setOf(c)), missing = setOf(d))
         heal()
         delay(1.seconds)
         change(ClusterConfig(voters + d, setOf(c)))
     }
 
-    /** d refuses what the leader sends, and that comes through. */
+    /** d has missed three entries, so it refuses the first thing that b sends it. That comes through, and nothing else does. */
     @Test
     fun aRefusalIsNoAnswer() = group {
         lead(a)
-        network.loses = { (from, _, m) -> from == d && m is RaftMessage.AppendEntriesResponse && m.success }
+        cutOff(d)
+        repeat(3) { proposeOnLeader(byteArrayOf(1)) }
         lead(b)
+        var refusals = 0
+        network.loses = { (from, _, m) ->
+            if (from == d && m is RaftMessage.AppendEntriesResponse && !m.success) refusals++
+            from == d && m is RaftMessage.AppendEntriesResponse && m.success
+        }
+        heal()
+        delay(SHORT)
+        assertTrue(refusals > 0, "the rig: d has refused something")
         assertRefused(ClusterConfig(setOf(a, b, c, d), setOf(e)), missing = setOf(d))
+    }
+
+    /** d is up and reads everything, some rounds behind, and the app cuts a snapshot after each entry (#4906). */
+    @Test
+    fun aLearnerCatchesUpWithALeaderThatCompactsAsItGoes() = group {
+        val leader = lead(a)
+        change(ClusterConfig(setOf(a, b, c), setOf(d)))
+        delay(SHORT)
+        assertASlowLearnerGetsItsVote(leader)
+    }
+
+    /** The snapshot was all that a had of the present voters when it started again. */
+    @Test
+    fun soItDoesWithALeaderThatStartedFromASnapshot() = group {
+        change(ClusterConfig(setOf(a, b, c), setOf(d)))
+        compactAll(lead(a))
+        crash(a)
+        awaitLeader(among = setOf(b, c), within = 5.seconds)
+        restart(a)
+        delay(1.seconds)
+        assertASlowLearnerGetsItsVote(lead(a))
+    }
+
+    /** b was away, and read the present voters in a's snapshot. */
+    @Test
+    fun soItDoesWithALeaderThatWasSentASnapshot() = group {
+        val leader = lead(a)
+        cutOff(b)
+        change(ClusterConfig(setOf(a, b, c), setOf(d)))
+        val through = compactAll(leader)
+        heal()
+        delay(1.seconds)
+        assertEquals(through, nodes.getValue(b).compactionFloor.value, "the rig: b has a's snapshot")
+        assertASlowLearnerGetsItsVote(lead(b))
+    }
+
+    private suspend fun RaftSimulation.compactAll(leader: RaftNode): Long {
+        val through = leader.commitIndex.value
+        leader.snapshots.value = Snapshot(through, byteArrayOf(1))
+        awaitTrue("the leader has only the snapshot") { leader.compactionFloor.value == through }
+        return through
+    }
+
+    private suspend fun RaftSimulation.assertASlowLearnerGetsItsVote(leader: RaftNode) = coroutineScope {
+        val id = nodes.entries.single { it.value === leader }.key
+        network.setLinkLatency(id, d, 100.milliseconds)
+        network.setLinkLatency(d, id, 100.milliseconds)
+        val floor = leader.compactionFloor.value
+        val app = launch {
+            while (true) {
+                leader.snapshots.value = Snapshot(leader.propose(byteArrayOf(1)).index, byteArrayOf(1))
+                delay(50.milliseconds)
+            }
+        }
+        delay(2.seconds)
+        assertTrue(leader.compactionFloor.value > floor + 20, "the rig: the leader compacts")
+        leader.changeMembershipWithRetry(ClusterConfig(setOf(a, b, c, d)))
+        app.cancel()
+    }
+
+    /**
+     * e becomes a voter while it is up, and is away while the only voter it knows gives its seat up. With every node up again b goes
+     * on with c. A change to b and e alone would take c's vote away, and e refuses b.
+     */
+    @Test
+    fun aVoterThatKnowsNobodyAnyMoreCannotStopTheGroup() = group(voters = setOf(a)) {
+        cutOff(e)
+        change(ClusterConfig(setOf(b, c, e)))
+        delay(1.seconds)
+        heal()
+        delay(3.seconds)
+        assertRefused(ClusterConfig(setOf(b, e)), missing = setOf(e))
+        delay(10.seconds)
+        proposeOnLeader(byteArrayOf(2), within = 1.seconds)
+    }
+
+    /** d and e are down, and two of the three that stay are up. */
+    @Test
+    fun aDeadVoterCanBeRemovedWhileAnotherIsDownToo() = group(voters = everyone.toSet()) {
+        lead(a)
+        crash(d)
+        crash(e)
+        lead(b)
+        change(ClusterConfig(setOf(a, b, d)))
+        change(ClusterConfig(setOf(a, b)))
+        assertEquals(setOf(a, b), awaitLeader().membership.value.voters)
+    }
+
+    /** b has only just been elected, and an answer takes 40 ms. It refuses at first, and a caller that tries again never sees it. */
+    @Test
+    fun aLeaderThatHasHeardFromNobodyYetIsAskedAgain() = group {
+        lead(a)
+        for (x in everyone) for (y in everyone) if (x != y) network.setLinkLatency(x, y, 20.milliseconds)
+        val leader = nodes.getValue(b)
+        val target = ClusterConfig(setOf(a, b))
+        coroutineScope {
+            launch { nodes.getValue(a).transferLeadership(b) }
+            leader.role.first { it is RaftRole.Leader }
+            val refusal = assertFailsWith<VoterNotCaughtUpException> { leader.changeMembership(target) }
+            assertEquals(setOf(a), refusal.nodes)
+            leader.changeMembershipWithRetry(target)
+        }
+        assertEquals(target, leader.membership.value)
     }
 
     /** d has been down since before the term, and stays a voter in both changes. */

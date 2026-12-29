@@ -103,7 +103,8 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
      * then, and the caller tries again. This does not wait for it: the lock would hold up every other change,
      * and a joiner that is away may never catch up.
      *
-     * A joiner who was a spectator gives his place in the gallery up for the seat, and keeps it if every seat is taken.
+     * A joiner who was a spectator gives his place in the gallery up at the first try, and keeps it if every seat is taken by
+     * then. If the seats go to others while he catches up, he has neither.
      * He is taken out of the config first: he comes back with an empty log, and what the node remembers of the old
      * one must not count for a voter.
      *
@@ -145,8 +146,8 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     }
 
     /**
-     * Take out every learner that is on its way to a seat. When the seats are taken it has nothing to wait for, and it
-     * would go on reading the game without having asked to watch.
+     * Take out every learner that is on its way to a seat. It would go on reading the game without having asked to watch. If
+     * there is still a seat for it, the next loop that fills seats adds it again.
      */
     suspend fun dismissJoiners(): Unit = lock.withLock {
         commit { it.copy(learners = it.learners intersect _spectators.value) }

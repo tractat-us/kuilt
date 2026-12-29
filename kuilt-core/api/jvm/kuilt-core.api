@@ -237,6 +237,8 @@ public final class us/tractat/kuilt/core/FlushOutcome$Unsupported : us/tractat/k
 }
 
 public final class us/tractat/kuilt/core/FlushOutcomeKt {
+	public static final fun asksOnlyThisDevice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun flushFromThisDevice-8Mi8wO0 (Lus/tractat/kuilt/core/Seam;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun flushWithin-KLykuaI (JLkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -1285,14 +1287,16 @@ public final class us/tractat/kuilt/core/fabric/MeshDisplacement$Drained : us/tr
 }
 
 public final class us/tractat/kuilt/core/fabric/MeshDisplacement$OrderingHoldOverflowed : us/tractat/kuilt/core/fabric/MeshDisplacement {
-	public synthetic fun <init> (Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;IIJLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-PaHlmAU ()Ljava/lang/String;
 	public final fun component2 ()I
 	public final fun component3 ()I
-	public final fun copy-PW_baCY (Ljava/lang/String;II)Lus/tractat/kuilt/core/fabric/MeshDisplacement$OrderingHoldOverflowed;
-	public static synthetic fun copy-PW_baCY$default (Lus/tractat/kuilt/core/fabric/MeshDisplacement$OrderingHoldOverflowed;Ljava/lang/String;IIILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/MeshDisplacement$OrderingHoldOverflowed;
+	public final fun component4 ()J
+	public final fun copy-yd06jn4 (Ljava/lang/String;IIJ)Lus/tractat/kuilt/core/fabric/MeshDisplacement$OrderingHoldOverflowed;
+	public static synthetic fun copy-yd06jn4$default (Lus/tractat/kuilt/core/fabric/MeshDisplacement$OrderingHoldOverflowed;Ljava/lang/String;IIJILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/MeshDisplacement$OrderingHoldOverflowed;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBuffered ()I
+	public final fun getBufferedBytes ()J
 	public final fun getCapacity ()I
 	public fun getPeer-PaHlmAU ()Ljava/lang/String;
 	public fun hashCode ()I

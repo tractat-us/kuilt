@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -26,12 +27,13 @@ class PeerArrivalsTest {
     private val peer = PeerId("a")
 
     /**
-     * The most that the hold can keep: one window of the smallest frames is still unread, and the app is just fast enough for
-     * an extra frame after each one that it reads. `docs/architecture/nw-send.md` has the figure.
+     * One window of the smallest frames is still unread on the old link, and the app needs almost four hours for them. The far end hears all
+     * the time that the app goes on.
      */
     @Test
-    fun theHoldGrowsByNoMoreThanOneFrameForEachThatTheAppReads(): TestResult = test {
+    fun theHoldDoesNotGrowHoweverLongTheAppTakes(): TestResult = test {
         val tail = 4_032
+        var signs = 0
         val rig = rig(capacity = 256)
         rig.arrivals.joinLast("old")
         rig.arrivals.joinLast("new")
@@ -39,7 +41,7 @@ class PeerArrivalsTest {
             repeat(tail) { rig.arrivals.take("old", frame(it)) }
             rig.arrivals.leave("old")
         }
-        backgroundScope.launch { generateSequence(tail) { it + 1 }.forEach { rig.arrivals.take("new", frame(it)) } }
+        backgroundScope.launch { generateSequence(tail) { it + 1 }.forEach { rig.arrivals.take("new", frame(it)) { signs++ } } }
         runCurrent()
         rig.appTakesOneEvery(3_400.milliseconds)
         var most = 0
@@ -49,40 +51,87 @@ class PeerArrivalsTest {
             most = maxOf(most, rig.arrivals.heldFrames)
         }
         assertAll(
-            { assertTrue(most in tail..tail + 256, "held $most at most") },
+            { assertEquals(256, most) },
+            { assertTrue(signs in tail - 5..tail + 5, "$signs signs") },
             { assertEquals((0..tail).toList(), rig.got, "in order") },
         )
     }
 
     /** Nothing is left for the app to read, since the older link is slow. That is not an app that has stopped. */
     @Test
-    fun aFullHoldGoesOnTakingFramesWhileTheAppHasNothingToRead(): TestResult = test {
+    fun aFullHoldGivesSignsWhileTheAppHasNothingToRead(): TestResult = test {
         val rig = rig(capacity = 2)
+        rig.appTakesOneEvery(Duration.ZERO)
+        rig.arrivals.joinLast("old")
+        rig.arrivals.joinLast("new")
+        var signs = 0
+        backgroundScope.launch { repeat(9) { rig.arrivals.take("new", frame(it)) { signs++ } } }
+        advanceTimeBy(10.seconds + 10.milliseconds)
+        runCurrent()
+        assertAll(
+            { assertEquals(2, rig.arrivals.heldFrames) },
+            { assertEquals(3, signs, "one for each third of the bound") },
+            { assertEquals(emptyList(), rig.got) },
+        )
+    }
+
+    @Test
+    fun aFullHoldGivesNoSignsForAnAppThatHasStopped(): TestResult = test {
+        val rig = rig(capacity = 2)
+        rig.arrivals.joinLast("old")
+        rig.arrivals.joinLast("new")
+        var signs = 0
+        for (link in listOf("old", "new")) backgroundScope.launch { repeat(9) { rig.arrivals.take(link, frame(it)) { signs++ } } }
+        advanceTimeBy(60.seconds)
+        runCurrent()
+        assertAll({ assertEquals(2, rig.arrivals.heldFrames) }, { assertEquals(0, signs) })
+    }
+
+    /** Each frame here is 3 bytes with its header (#4897). */
+    @Test
+    fun theHoldIsLimitedInBytesToo(): TestResult = test {
+        val rig = rig(capacity = 256, maxBytes = 10)
         rig.appTakesOneEvery(Duration.ZERO)
         rig.arrivals.joinLast("old")
         rig.arrivals.joinLast("new")
         backgroundScope.launch { repeat(9) { rig.arrivals.take("new", frame(it)) } }
         runCurrent()
         val atOnce = rig.arrivals.heldFrames
-        advanceTimeBy(10.seconds + 10.milliseconds)
+        advanceTimeBy(3_400.milliseconds)
+        val later = rig.arrivals.heldFrames
+        rig.arrivals.leave("old")
         runCurrent()
         assertAll(
-            { assertEquals(2, atOnce) },
-            { assertEquals(5, rig.arrivals.heldFrames, "one more for each third of the bound") },
-            { assertEquals(emptyList(), rig.got) },
+            { assertEquals(3, atOnce) },
+            { assertEquals(3, later) },
+            { assertEquals(3, rig.full.first(), "it is told that the hold is full") },
+            { assertEquals((0 until 9).toList(), rig.got) },
         )
     }
 
     @Test
-    fun aFullHoldTakesNothingForAnAppThatHasStopped(): TestResult = test {
-        val rig = rig(capacity = 2)
-        rig.arrivals.joinLast("old")
-        rig.arrivals.joinLast("new")
-        backgroundScope.launch { repeat(9) { rig.arrivals.take("old", frame(it)) } }
-        backgroundScope.launch { repeat(9) { rig.arrivals.take("new", frame(it)) } }
-        advanceTimeBy(60.seconds)
-        runCurrent()
-        assertEquals(2, rig.arrivals.heldFrames)
+    fun whatTheAppHasTakesNoRoomInTheHold(): TestResult = test {
+        val rig = rig(capacity = 256, maxBytes = 10)
+        rig.appTakesOneEvery(Duration.ZERO)
+        val held = List(3) { round -> rig.fillsBehindAnOlderLink(round, bytesEach = 3).also { rig.arrivals.leave("old$round") } }
+        assertAll({ assertEquals(listOf(3, 3, 3), held) }, { assertEquals(listOf(3, 3, 3), rig.full, "it is told each time that the hold is full") })
+    }
+
+    /** The app's own policy refuses the first, and the rest goes with it. */
+    @Test
+    fun whatTheAppRefusedTakesNoRoomInTheHold(): TestResult = test {
+        val rig = rig(DeliveryPolicy(capacity = 1, overflow = Overflow.FAIL), capacity = 256, maxBytes = 10)
+        rig.arrivals.joinLast("first")
+        rig.arrivals.take("first", frame(0))
+        rig.arrivals.leave("first")
+        val held = List(3) { round -> rig.fillsBehindAnOlderLink(round, bytesEach = 3).also { rig.arrivals.leave("old$round") } }
+        assertEquals(listOf(3, 3, 3), held)
+    }
+
+    @Test
+    fun aFrameLargerThanTheHoldGoesInAlone(): TestResult = test {
+        val rig = rig(capacity = 256, maxBytes = 10)
+        assertEquals(1, rig.fillsBehindAnOlderLink(0, bytesEach = 11))
     }
 
     /** What arrives while the hold empties goes behind it, and a full hold is told of once. */
@@ -165,6 +214,18 @@ class PeerArrivalsTest {
     private class Rig(private val scope: TestScope, private val inbox: AppInbox, val arrivals: PeerArrivals<String>, val full: List<Int>) {
         val got = mutableListOf<Int>()
 
+        /** Nine frames come on a new link while an older one is open. Returns how many the hold takes. */
+        fun fillsBehindAnOlderLink(round: Int, bytesEach: Int): Int {
+            scope.runCurrent()
+            arrivals.joinLast("old$round")
+            arrivals.joinLast("new$round")
+            val sending = scope.backgroundScope.launch { repeat(9) { arrivals.take("new$round", ByteArray(bytesEach)) } }
+            scope.runCurrent()
+            sending.cancel()
+            arrivals.leave("new$round")
+            return arrivals.heldFrames
+        }
+
         fun appTakesOneEvery(pause: Duration) = scope.backgroundScope.launch {
             inbox.incoming.collect {
                 got += it.toByteArray().let { b -> (b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8) }
@@ -173,10 +234,14 @@ class PeerArrivalsTest {
         }
     }
 
-    private fun TestScope.rig(capacity: Int): Rig {
-        val inbox = AppInbox(DeliveryPolicy(capacity = 1))
+    private fun TestScope.rig(
+        policy: DeliveryPolicy = DeliveryPolicy(capacity = 1),
+        capacity: Int,
+        maxBytes: Long = unreadBytesFor(capacity),
+    ): Rig {
+        val inbox = AppInbox(policy, maxBytes, AppProgress(backgroundScope, 10.seconds / 3), MeshWire.TYPE_BYTES)
         val full = mutableListOf<Int>()
-        return Rig(this, inbox, PeerArrivals(peer, capacity, 10.seconds / 3, inbox, backgroundScope, onFull = { full += it }), full)
+        return Rig(this, inbox, PeerArrivals(peer, capacity, maxBytes, inbox, backgroundScope, onFull = { frames, _ -> full += frames }), full)
     }
 
     private fun frame(n: Int): ByteArray = MeshWire.encodeData(byteArrayOf(n.toByte(), (n shr 8).toByte()))

@@ -221,6 +221,21 @@ class MeshReplacedLinkTest {
         assertEquals(listOf(MeshDisplacement.Outcome.Bound to 30_000L), rig.ended)
     }
 
+    /** The far app goes on, and never comes to the frame on the old link. */
+    @Test
+    fun aRepeatedReportKeepsALinkForThirtySecondsAndNoLonger(): TestResult = test {
+        val rig = rig(sentBefore = 2)
+        backgroundScope.launch {
+            while (true) {
+                rig.old.send(PacedFrame.report(1))
+                delay(3.seconds)
+            }
+        }
+        advanceTimeBy(60.seconds)
+        runCurrent()
+        assertEquals(listOf(MeshDisplacement.Outcome.Bound to 30_000L), rig.ended)
+    }
+
     /** Two links are draining when the far end says so. The older one holds back both of the others. */
     @Test
     fun everyOlderLinkHasTwoSeconds(): TestResult = test {
