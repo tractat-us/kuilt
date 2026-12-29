@@ -60,8 +60,8 @@ internal data class PendingForward(
  * **Deferred completion is exactly-once — every [PendingForward] deferred is completed exactly once.**
  * A forward's deferred is completed by exactly one of: the engine on the [onResponse] resolve path
  * (leader replied); the local re-propose path (a [FlushAction.ReProposeLocally] hands the deferred to the
- * engine's propose path, which completes it via its own `pending` queue); or [failAll] on actor
- * teardown. Cancellation is safe throughout: [proposeWithRequestId]'s `finally` cancels the caller
+ * engine's propose path, which completes it via its own `pending` queue); [failWaiting] once this node is
+ * too old for its log; or [failAll] on actor teardown. Cancellation is safe throughout: [proposeWithRequestId]'s `finally` cancels the caller
  * deferred and asks the actor to run [reapCancelled], [flush] drops any entry whose deferred is already
  * completed (never re-sending a cancelled forward), and `completeExceptionally` on an already-cancelled
  * deferred is a harmless no-op. So a follower propose cancelled while parked in [waitingForLeader] is
@@ -235,6 +235,15 @@ internal class ProposalForwarder {
     fun failAll(cause: Throwable) {
         forwardedProposals.values.forEach { it.deferred.completeExceptionally(cause) }
         forwardedProposals.clear()
+        waitingForLeader.clear()
+    }
+
+    /**
+     * Fail the proposals that wait in [waitingForLeader] with [cause]. The ones that are with a leader stay, since only its answer says what became
+     * of them.
+     */
+    fun failWaiting(cause: Throwable) {
+        waitingForLeader.forEach { forwardedProposals.remove(it)?.deferred?.completeExceptionally(cause) }
         waitingForLeader.clear()
     }
 

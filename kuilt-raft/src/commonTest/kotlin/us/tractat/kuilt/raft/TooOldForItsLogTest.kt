@@ -19,6 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -230,8 +231,11 @@ class TooOldForItsLogTest {
         assertFailsWith<LogNeedsUpdateException>("a follower") { withTimeout(1.seconds) { old.propose(bytes("p")) } }
         assertFailsWith<LogNeedsUpdateException>("with a request id") { withTimeout(1.seconds) { old.propose(bytes("p"), requestId = 7) } }
         sim.partitionOff(v3)
-        sim.awaitNode(v3) { it.leader.value == null }
-        assertFailsWith<LogNeedsUpdateException>("without a leader") { withTimeout(1.seconds) { old.propose(bytes("p")) } }
+        sim.crash(v3)
+        sim.restart(v3)
+        val back = sim.awaitNode(v3) { it.needsUpdate.value }
+        assertNull(back.leader.value)
+        assertFailsWith<LogNeedsUpdateException>("without a leader") { withTimeout(1.seconds) { back.propose(bytes("p")) } }
         assertEquals(last, sim.storages.getValue(v3).entries().last().index)
     }
 
