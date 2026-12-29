@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
+import us.tractat.kuilt.core.internal.MappedStateFlow
 
 /**
  * A client [Loom] that weaves **one** base fabric and serves many logical sessions as
@@ -283,7 +284,8 @@ public class MuxClientLoom(
      *
      * - [selfId] is **frozen** at first resolution (stable across every heal).
      * - [state] and [peers] **follow** the handle across heals: a flow captured before a resume
-     *   switches to the fresh generation (see [FollowingStateFlow]).
+     *   switches to the fresh generation (see [FollowingStateFlow]). [peers] has the frozen [selfId] in it, and
+     *   not the id that the fresh generation goes by.
      * - [incoming] is **per-generation**: it binds at collection start and completes at that
      *   generation's [SeamState.Torn]; it does **not** follow a heal — re-collect after a resume.
      *
@@ -319,7 +321,10 @@ public class MuxClientLoom(
 
         override val selfId: PeerId = first.selfId
 
-        override val peers: StateFlow<Set<PeerId>> = FollowingStateFlow { it.peers }
+        /** The current generation's, with [selfId] for its own id: a base that is told no id gets a new one at each heal. */
+        override val peers: StateFlow<Set<PeerId>> = FollowingStateFlow { channel ->
+            MappedStateFlow(channel.peers) { if (channel.selfId == selfId) it else it - channel.selfId + selfId }
+        }
         override val state: StateFlow<SeamState> = FollowingStateFlow { it.state }
 
         /**

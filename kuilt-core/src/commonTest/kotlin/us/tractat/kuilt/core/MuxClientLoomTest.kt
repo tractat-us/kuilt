@@ -286,6 +286,27 @@ class MuxClientLoomTest {
         assertTrue(observed.last() is SeamState.Woven, "long-lived collector follows the heal to the post-heal Woven")
     }
 
+    /** A base that is told no id gets a new one each time, and a channel keeps its first. So it may not list the new one as a stranger. */
+    @Test
+    fun aHealedChannelListsItselfAndNotTheIdOfItsNewLink() = runTest(UnconfinedTestDispatcher()) {
+        val mesh = InMemoryLoom()
+        val client = muxClientLoom(mesh, backgroundScope)
+        val chan = client.join(InMemoryTag("a"))
+        val far = mesh.join(InMemoryTag("far"))
+        val seen = mutableListOf<Set<PeerId>>()
+        backgroundScope.launch { chan.peers.collect { seen.add(it) } }
+
+        client.closeBase()
+        client.join(InMemoryTag("a"))
+
+        assertTrue(chan.selfId !in far.peers.value, "rig: the new link has another id")
+        assertAll(
+            { assertEquals(setOf(chan.selfId, far.selfId), chan.peers.value) },
+            { assertEquals(emptyList(), seen.filter { chan.selfId !in it }, "what a collector was told, without the channel itself") },
+            { assertEquals(setOf(chan.selfId, far.selfId), seen.last()) },
+        )
+    }
+
     /**
      * A long-lived collector of `handle.peers` captured before a heal must (a) **follow** the
      * generation swap — observing the post-heal generation's live peer updates — and (b) honour the
@@ -299,8 +320,8 @@ class MuxClientLoomTest {
     fun longLivedPeersCollectorFollowsHealWithoutConsecutiveDuplicates() = runTest(UnconfinedTestDispatcher()) {
         val shared = PeerId("shared")
         val extra = PeerId("extra")
-        val gen1 = ScriptedSeam(PeerId("gen-1")).apply { peersFlow.value = setOf(shared) }
-        val gen2 = ScriptedSeam(PeerId("gen-2")).apply { peersFlow.value = setOf(shared) }
+        val gen1 = ScriptedSeam(PeerId("gen-1")).apply { peersFlow.value = setOf(selfId, shared) }
+        val gen2 = ScriptedSeam(PeerId("gen-2")).apply { peersFlow.value = setOf(selfId, shared) }
         val client = MuxClientLoom(
             base = ScriptedLoom(listOf(gen1, gen2)),
             baseRendezvous = Rendezvous.New(Pattern("base")),
@@ -312,18 +333,18 @@ class MuxClientLoomTest {
         val capturedPeers = chan.peers
         val observed = mutableListOf<Set<PeerId>>()
         backgroundScope.launch { capturedPeers.collect { observed.add(it) } }
-        assertEquals(setOf(shared), observed.last(), "collector sees the pre-heal peer set")
+        assertEquals(setOf(chan.selfId, shared), observed.last(), "collector sees the pre-heal peer set")
 
-        // Heal onto gen2, whose initial peer set equals gen1's — the duplicate-emission trap.
+        // Heal onto gen2, which has the same others under another id of its own — the duplicate-emission trap.
         client.closeBase()
         client.join(InMemoryTag("a"))
 
         // A live update on the POST-heal generation proves the captured collector followed the swap.
-        gen2.peersFlow.value = setOf(shared, extra)
-        withTimeout(1.seconds) { capturedPeers.first { it == setOf(shared, extra) } }
+        gen2.peersFlow.value = setOf(gen2.selfId, shared, extra)
+        withTimeout(1.seconds) { capturedPeers.first { extra in it } }
 
         assertAll(
-            { assertEquals(setOf(shared, extra), observed.last(), "long-lived peers collector follows the heal") },
+            { assertEquals(setOf(chan.selfId, shared, extra), observed.last(), "long-lived peers collector follows the heal") },
             {
                 val consecutiveDup = observed.zipWithNext().firstOrNull { (a, b) -> a == b }
                 assertTrue(consecutiveDup == null, "StateFlow contract: no consecutive duplicate across the swap, saw $observed")
