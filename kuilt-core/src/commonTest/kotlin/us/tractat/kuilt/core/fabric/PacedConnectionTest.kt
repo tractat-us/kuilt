@@ -544,6 +544,21 @@ class PacedConnectionTest {
     fun bigGoodbye(): TestResult = retired(frames = 3, bytes = 12 * MAX_PIECE_BYTES)
 
     /** One end has said goodbye long ago. Its reports keep the other's data moving. */
+    /** The far app goes on for a minute without coming to our frame, and then it stops. */
+    @Test
+    fun aFarEndThatRepeatsItsReportIsKeptUntilItStops(): TestResult = link { near, far ->
+        near.link.send(byteArrayOf(1))
+        repeat(20) {
+            delay(3.seconds)
+            far.report(0)
+        }
+        runCurrent()
+        val kept = near.losses.toList()
+        delay(10.seconds)
+        runCurrent()
+        assertAll({ assertEquals(emptyList(), kept) }, { assertEquals(listOf<LinkLoss>(LinkLoss.Stalled), near.losses) }, { assertEquals(70.seconds, now()) })
+    }
+
     @Test
     fun reportsGoOnAfterAGoodbye(): TestResult = pair { a, b ->
         b.read { delay(8.seconds) }

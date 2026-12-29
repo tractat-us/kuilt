@@ -85,8 +85,8 @@ code, and parts 1 and 4 changed in detail because of it.
    counts for its payload and 64 bytes. There is no separate limit in frames. A sender with a full window
    waits. Each end names its own window when the link opens, and keeps that much room for the link.
 3. **A clock.** While anything is unreported, a clock runs. Each report that names a higher count starts
-   it again. When it reaches `stallBound`, 10 s, the link is let go, as today: cut first, then the peer
-   leaves `peers`.
+   it again, and so does one that names the same count again (#4903). When it reaches `stallBound`, 10 s, the
+   link is let go, as today: cut first, then the peer leaves `peers`.
 4. **Data that arrives counts too, up to a window.** What arrives from the far end buys time on the
    clock: 64 KiB buys one `stallBound`, and less buys its share. A piece
    counts here as it does in the window, with its 64 bytes. The clock is never set back past zero.
@@ -274,6 +274,29 @@ So an app that pauses for more than 10 s on a healthy device is kept for as long
 After that it is let go, as it is today. What changes is the measure: the inbox, which the app chose,
 and not the kernel's buffers.
 
+**The same count again says "my app goes on, and your next piece has no room yet"** (#4903). Say Ann's inbox is full of other peers'
+frames, and her app takes one every second. Bob's frame has come, and waits behind twenty of them. Its last piece is not counted before it is in the inbox,
+so for 20 s Ann has no higher count to name, and Bob would let a healthy Ann go. So Ann may repeat her last report while a frame of his waits:
+
+- **only if her app has taken something since the last one.** An app that has stopped gives no sign, and Bob finds out;
+- **at most once in a third of the `stallBound`.** On a slow network more of them would hold up Ann's own data, and Bob's reports for it. The
+  model shows that this can cost a link (`piecesRepeatOften behindSlow`).
+
+For Bob the same count starts the clock again while he has something unreported, and else it changes nothing.
+
+| What else he counts | With the same count again |
+|---|---|
+| the window | makes no room |
+| a link that another has replaced | its clock starts again as with any report. It is no quieter by that: what was sent on it is still unread. `drainLimit`, 30 s, still ends it |
+| a link that the far end has cast doubt on (`drainBound`, 2 s) | the doubt is over, as after any report |
+| a path that is out | the outage is as long as it was, and `pathBound` still ends the link |
+| how long the link was good, for the back-off | good up to here |
+
+A lower count changes nothing, as before.
+
+**A build may rely on this from 0.8 on.** Every kuilt from 0.8 takes the same count as a sign, and no release before it sends reports at all. The rule changes
+no byte, so `ProtocolVersion` stays. Nothing in kuilt repeats a report yet: #4898 will.
+
 **The reader never writes.** The loop that reads a link notes that a report is owed. The link's one
 writer sends it, ahead of any data that is waiting, and between two pieces of a frame. If the reader
 wrote the report itself, two ends with full windows would each wait for the other to read: the model's
@@ -331,8 +354,8 @@ starting value for traffic made of messages. An app that moves large files over 
 that is being handed over counts as sent, because the far end can take it, and say so, before
 `Connection.send` returns here. A far end that sends past its window ends the link too. A far end that reports
 what it has not read gains only what a slow reader has by right: the sender waits for it. It can stretch
-that to one `stallBound` for each piece the window and the transport hold, and no further, because it
-cannot report what was never sent. An honest peer that takes one frame every nine seconds slows a mesh
+that to one `stallBound` for each piece the window and the transport hold, because it
+cannot report what was never sent. With the same count again it can stretch it for ever (`piecesRepeat liar`). An honest peer that takes one frame every nine seconds slows a mesh
 as much, for as long as it likes. Telling such a peer from a slow phone is a job for the room, not the
 link.
 
@@ -541,7 +564,7 @@ slow app stands for an inbox that is full and an app that frees one place at a t
 |---|---|---|
 | `Open` | `0x11`, then the window in bytes (4 bytes, at least 65,536) and the largest frame this end takes in (4 bytes, at least 9). With other features on, their settings follow: [`link-layer.md`](link-layer.md) has the layout. | first after the hello, each way, when this end starts to read the link |
 | `Data` | `0x12`, then up to 65,472 bytes of payload | a whole frame, or the last piece of one |
-| `Report` | `0x13`, then the count of pieces (8 bytes) | as above |
+| `Report` | `0x13`, then the count of pieces (8 bytes) | as above. The same count may come again, as a sign that the app goes on |
 | `More` | `0x14`, then 1 to 65,472 bytes of payload | a piece with more of the same frame to follow |
 
 The pieces of one frame follow each other on a link, with nothing between them but reports.
@@ -816,6 +839,9 @@ that refuses a report or a goodbye. The README has every row and its verdict.
 
 It has a far end that says late, or never, that its end is open, and a link that closes on the first
 goodbye it reads.
+
+And it has an app that takes the frames of other peers first. Then a healthy end is let go if a report can only name a higher count, and
+kept if the same count again is a sign (#4903).
 
 Not modelled: more than one link, so the turns between links, `buildMesh`'s order, and two links to one
 peer; pieces of different sizes, so the slowest pace and the smallest window; the hello; and the

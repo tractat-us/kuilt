@@ -28,7 +28,7 @@ if [ "${1:-}" = "--matrix" ]; then
 fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <rule> <scope> <property> | --matrix" >&2; exit 2; }
-pieces='"none"' afterbye=FALSE handclock=FALSE openrule='"handshake"' closeonbye=FALSE
+pieces='"none"' afterbye=FALSE handclock=FALSE openrule='"handshake"' closeonbye=FALSE repeat=FALSE often=FALSE
 case $1 in
     today|report|inline|standstill|window|windowWaits|windowCredit|windowAnyData) rule=$1 slices=TRUE ;;
     # The rule, with its clock read off the wall.
@@ -45,9 +45,13 @@ case $1 in
     # pieces, with a peer that is listed at its hello, before it has said that its end is open.
     piecesOpenWaits) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE openrule='"waits"' ;;
     piecesOpenClock) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE openrule='"clock"' ;;
+    # pieces, with a report that is repeated while a frame waits behind those of other peers.
+    piecesRepeat) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE ;;
+    # The same, with no pause between two of them.
+    piecesRepeatOften) rule=windowCredit slices=TRUE pieces='"join"' afterbye=TRUE handclock=TRUE repeat=TRUE often=TRUE ;;
     *) echo "rule: $1" >&2; exit 2 ;;
 esac
-step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5 sizea=1 sizeb=1 retire=FALSE late=FALSE
+step=3 a=6 b=0 far='{}' sleep=FALSE net=0 window=2 cap=3 bound=5 sizea=1 sizeb=1 retire=FALSE late=FALSE ahead=0
 case $2 in
     oneWay) ;;                                # a sends, b only reads
     fineSteps) step=1 ;;                      # the same, and room is reported one frame at a time
@@ -80,8 +84,20 @@ case $2 in
     # b says that its end is open when it likes. In openNever it may also freeze, before or after.
     openLate) a=3 b=2 late=TRUE ;;
     openNever) a=3 b=2 late=TRUE far='{"stopped"}' ;;
+    # b's app takes 3 frames of other peers before each of a's. That is 6 ticks, and 8 until it has a's: more than a bound.
+    behind) a=4 ahead=3 ;;
+    behindBig) a=2 sizea=3 ahead=3 ;;                       # frames of three pieces
+    behindBothWays) a=2 b=2 ahead=3 ;;
+    behindSlow) a=1 b=2 ahead=4 net=1 bound=8 cap=6 step=1 window=4 ;;   # 10 ticks, and the bound is 8
+    behindStops) a=4 ahead=3 far='{"stopped"}' ;;
+    behindHangs) a=4 ahead=3 far='{"deaf"}' ;;              # b's app stops, and its seam goes on
+    behindGoodbye) a=2 b=1 ahead=3 retire=TRUE ;;
+    behindSleeps) a=3 ahead=3 sleep=TRUE ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
+# A third of the bound, rounded up.
+gap=$(( (bound + 2) / 3 ))
+[ $often = TRUE ] && gap=0
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
 # concurrent, so each has a directory of its own for both.
 dir=$(mktemp -d "$OUT/$1-$2-$3.XXXXXX")
@@ -112,6 +128,9 @@ CONSTANTS
     LateOpen = $late
     OpenRule = $openrule
     CloseOnBye = $closeonbye
+    Ahead = $ahead
+    Gap = $gap
+    Repeat = $repeat
 INVARIANT $3
 CHECK_DEADLOCK FALSE
 CFG
