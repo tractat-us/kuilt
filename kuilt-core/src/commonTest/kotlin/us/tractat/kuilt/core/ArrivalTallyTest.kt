@@ -35,6 +35,38 @@ class ArrivalTallyTest {
             { assertEquals(null, read()) },
         )
 
+    /** Else all it ever counted would come in again as new. */
+    @Test
+    fun aSourceThatCannotTellForOnceIsNotANewOne() =
+        assertEquals(listOf<Long?>(12, 13, 14), listOf(read("a" to 10, "b" to 2), read("a" to null, "b" to 3), read("a" to 11, "b" to 3)))
+
+    /** Its count is older than the one taken meanwhile, and lower. That is no new start. */
+    @Test
+    fun aReadingThatWasOvertakenIsMadeAgain() {
+        read("a" to 10)
+        val counts = mutableListOf(15L, 21L)
+        val overtaken = tally.read(bob) {
+            val count = counts.removeAt(0)
+            if (count == 15L) read("a" to 20)
+            mapOf("a" to count)
+        }
+        assertAll(
+            { assertEquals(21, overtaken) },
+            { assertEquals(emptyList(), counts, "rig: it was read twice") },
+        )
+    }
+
+    @Test
+    fun itRemembersNobodyWhoHasLeft() {
+        val many = List(50) { PeerId("peer-$it") }
+        here.value = many.toSet() + bob
+        many.forEach { peer -> tally.read(peer) { mapOf("a" to 1L) } }
+        val while50 = tally.remembered
+        here.value = setOf(bob)
+        read("a" to 1)
+        assertEquals(listOf(50, 1), listOf(while50, tally.remembered))
+    }
+
     @Test
     fun aPeerThatIsNotHereHasNone() {
         here.value = setOf(PeerId("alice"))

@@ -751,10 +751,10 @@ private class MeshSeam(
 
     private val tally = ArrivalTally<Link>(peers)
 
-    // A link that has been replaced still brings the rest of what the peer wrote there.
-    override fun arrivedFrom(peer: PeerId): Long? = tally.read(peer) {
-        val its = lock.withLock { draining.keys.filter { it.remoteId == peer } + listOfNotNull(links[peer]) }
-        its.associateWith { it.arrived }
+    // A link that has been replaced still brings the rest of what the peer wrote there. Wholly under [lock], which a caller may
+    // hold already: `peers` is published under it, and a collector can run in place.
+    override fun arrivedFrom(peer: PeerId): Long? = lock.withLock {
+        tally.read(peer) { (draining.keys.filter { it.remoteId == peer } + listOfNotNull(links[peer])).associateWith { it.arrived } }
     }
 
     // Host-verified principals of currently-linked peers (PrincipalRoster). Updated ONLY under
