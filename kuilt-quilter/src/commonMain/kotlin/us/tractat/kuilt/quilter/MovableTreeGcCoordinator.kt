@@ -4,9 +4,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.ScopedCloseable
 import us.tractat.kuilt.crdt.MovableTree
 import us.tractat.kuilt.crdt.MoveTreeCompact
@@ -30,6 +32,12 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
  * everything after the oldest op that it lacks. It also waits until nothing is on its way here,
  * `delivered.dominates(frontierMax)`. It does not wait for a peer that was evicted (#4829).
  *
+ * **Over a star, run it on the hub only.** A spoke is connected to the hub alone, and its [us.tractat.kuilt.core.Seam.peers]
+ * names nobody else. So it would clean up without waiting for the other spokes. A move from one of them
+ * could then end somewhere else than it would have, though at the same place for everybody (#4871). The
+ * hub waits for all of them, and what it drops goes to every spoke. [RgaGcCoordinator] and
+ * [FugueGcCoordinator] can run on every device.
+ *
  * This coordinator observes [Quilter.cutFrontier] (for cut and frontier) and
  * [Quilter.deliveredLocal] (this replica's contiguous delivered VV), then calls
  * [MovableTree.compact] in a loop until nothing further qualifies. Each resulting
@@ -39,7 +47,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.MovableTreeGcCo
  * ## Loop-until-stable
  *
  * Compaction runs in a loop until [MovableTree.compact] returns `null`. One pass
- * may stop before the end of a long log, and the next goes on from there. [Quilter.apply]
+ * may stop before the end of a long log, and the next goes on from there. Between two passes other
+ * coroutines get their turn, and each pass reads everything again. [Quilter.apply]
  * updates [state] synchronously, so `state.value` reflects each application before the next
  * iteration. A callback that leaves [state] unchanged fails the GC job instead of repeating
  * the same compaction forever; see `checkCompactionApplied` for why the loop ends.
@@ -81,23 +90,19 @@ public class MovableTreeGcCoordinator<V>(
 
     init {
         gcJob = merge(cutFrontier, state)
-            .onEach { evaluate() }
+            .conflate() // Each pass changes the state, and one look at the end is enough for all of them.
+            .onEach { compactUntilStable() }
             .launchIn(this.scope)
     }
 
-    private fun evaluate() {
-        val cut = cutFrontier.value
-        val deliveredNow = delivered.value
-        val frontierComplete = deliveredNow.dominates(cut.frontierMax)
-        logger.debug {
-            "[movabletree-gc] stableCut=${cut.stableCut} frontierMax=${cut.frontierMax} " +
-                "delivered=$deliveredNow frontierComplete=$frontierComplete"
-        }
-        compactUntilStable(cut, deliveredNow)
-    }
-
-    private fun compactUntilStable(cut: CutFrontier, deliveredNow: VersionVector) {
+    private suspend fun compactUntilStable() {
         while (true) {
+            val cut = cutFrontier.value
+            val deliveredNow = delivered.value
+            logger.debug {
+                "[movabletree-gc] stableCut=${cut.stableCut} frontierMax=${cut.frontierMax} " +
+                    "delivered=$deliveredNow frontierComplete=${deliveredNow.dominates(cut.frontierMax)}"
+            }
             val current = state.value
             val (_, compactOp) = current.compact(
                 stableCut = cut.stableCut,
@@ -113,6 +118,7 @@ public class MovableTreeGcCoordinator<V>(
             }
             applyCompaction(compactDelta(compactOp))
             checkCompactionApplied(state, current)
+            yield()
         }
     }
 
