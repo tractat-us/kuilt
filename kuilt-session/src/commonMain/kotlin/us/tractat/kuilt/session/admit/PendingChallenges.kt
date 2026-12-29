@@ -93,7 +93,8 @@ internal class PendingChallenges(private val clock: () -> Instant) {
     fun open(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, deadline: Instant, principal: Principal?): Long {
         val now = clock()
         return lock.withLock {
-            entries.entries.filter { it.value.pending.expiredAt(now) }.forEach { remove(it.key) }
+            // The senders, not the map's entries: on Kotlin/Native an entry is a view into the map, and a removal spoils it.
+            entries.filterValues { it.pending.expiredAt(now) }.keys.toList().forEach(::remove)
             val generation = ++nextGeneration
             remove(sender)
             entries[sender] = Entry(Pending(generation, keyed, hostNonce.copyOf(), deadline, principal))

@@ -310,6 +310,15 @@ class PendingChallengesTest {
     }
 
     @Test
+    fun openSweepsOutEveryExpiredEntry() {
+        repeat(40) { table.open(PeerId("stranger-$it"), hello("stranger"), byteArrayOf(1), now + 30.seconds, principal = null) }
+        assertEquals(40, table.retained)
+        now += 30.seconds
+        table.open(alice, hello("alice"), byteArrayOf(2), now + 30.seconds, principal = null)
+        assertEquals(1, table.retained)
+    }
+
+    @Test
     fun extendMovesTheDeadlineOfAChallengeThatWaitsForItsProof() {
         val generation = table.open(alice, hello("alice"), byteArrayOf(7), now + 30.seconds, principal = null)
         val later = now + 60.seconds
