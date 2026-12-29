@@ -686,6 +686,8 @@ fabric keeps the dead one, the peer stays out. `deadLink()` says what yours does
   link so that only one end finds out.
   - `pair` makes two peers joined by one link. `meshDeadLinkPair` does it for a fabric over the shared mesh.
   - `strangers` makes two peers that have no link yet, and `meshStrangers` does that. The suite has both dial at one moment.
+  - `lateLoser` says what your fabric does when the link that loses opens last, after the winner has brought frames (`crossWithALateLoser`). Over the
+    shared mesh that is `KeepsTheOrder`. `ComesLate`, with the reason, is for a fabric that does not wait for the older link, and it is run too.
 - `NeverTwoLinks` or `CannotStage`, with the reason. Nothing is run for these.
 
 `TcpMeshConformanceTest` is a template over real sockets.

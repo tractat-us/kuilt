@@ -15,7 +15,7 @@ class MeshConformanceTest : MeshConformanceSuite() {
 
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
         DeadLinkRig(
-            MeshReturn.entries.toSet(), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds, inDoubt = RedialInDoubt.Wins,
+            MeshReturn.entries.toSet(), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds, inDoubt = RedialInDoubt.Wins, lateLoser = LateLoser.KeepsTheOrder,
             strangers = { favours -> meshStrangers(favours, DEFAULT_MESH_DRAIN_BOUND) { connectionPair() } },
         ) { favours, comesBack ->
             meshDeadLinkPair(favours, comesBack, DEFAULT_MESH_DRAIN_BOUND) { connectionPair() }

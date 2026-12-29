@@ -38,6 +38,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -707,6 +708,80 @@ public abstract class MeshConformanceSuite {
         assertAll(*runs.map { (what, wrong) -> { assertNull(wrong, "$what: $wrong") } }.toTypedArray())
     }
 
+    /**
+     * As [twoFirstLinksThatCross], and the link that loses opens last at one end, when the winner has brought it frames already. The far end had
+     * the loser first and wrote there. Those frames are older, and the app hears them first ([LateLoser]).
+     */
+    @Test
+    public fun aFirstLinkThatLosesAndOpensLast(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runAFirstLinkThatLosesAndOpensLast() }
+
+    internal suspend fun runAFirstLinkThatLosesAndOpensLast() {
+        val rig = when (val declared = deadLink()) {
+            is DeadLink.NeverTwoLinks, is DeadLink.CannotStage -> return
+            is DeadLink.LetsThePeerBack -> declared.rig
+            is DeadLink.KeepsThePeerOut -> declared.rig
+        }
+        if (rig.lateLoser is LateLoser.CannotStage) return
+        val runs = withContext(rig.context) {
+            Favours.entries.flatMap { favours -> listOf(true, false).map { async { lateLoserRun(rig, favours, readerIsAwake = it) } } }.awaitAll()
+        }.filterNotNull()
+        assertTrue(runs.isNotEmpty(), "rig: the reader's own link lost in every run, so nothing was seen")
+        assertAll(
+            *runs.map { run -> { assertTrue(run.heard.sorted() == run.sent, "not the frames that were sent: $run") } }.toTypedArray(),
+            {
+                when (rig.lateLoser) {
+                    is LateLoser.ComesLate ->
+                        assertTrue(runs.any { it.heard != it.sent }, "every frame came in order, so this harness should say ${LateLoser.KeepsTheOrder}")
+                    else -> assertEquals(emptyList(), runs.filter { it.heard != it.sent }, "not in the order they were sent")
+                }
+            },
+        )
+    }
+
+    private class LateLoserRun(private val what: String, val sent: List<Int>, val heard: List<Int>) {
+        override fun toString(): String = "$what heard $heard of ${sent.size}"
+    }
+
+    /** `null` if the link that opened last won, so that there was nothing to see. A machine that stood still gets another run. */
+    private suspend fun lateLoserRun(rig: DeadLinkRig, favours: Favours, readerIsAwake: Boolean): LateLoserRun? {
+        repeat(MOST_SLOW_RUNS) {
+            val (seen, run) = oneLateLoserRun(rig, favours, readerIsAwake)
+            if (seen != LateLoserSeen.TOO_SLOW) return run.takeIf { seen == LateLoserSeen.YES }
+        }
+        fail("rig: too slow in each of $MOST_SLOW_RUNS runs, so nothing was seen")
+    }
+
+    private suspend fun oneLateLoserRun(rig: DeadLinkRig, favours: Favours, readerIsAwake: Boolean): Pair<LateLoserSeen, LateLoserRun> = coroutineScope {
+        val pair = rig.strangers(favours)
+        val (reader, writer) = if (readerIsAwake) pair.awake to pair.asleep else pair.asleep to pair.awake
+        val heard = reading(reader)
+        val sent = mutableListOf<Int>()
+        val crossed = MutableStateFlow(false)
+        try {
+            val sending = launch(start = CoroutineStart.UNDISPATCHED) {
+                writer.peers.first { reader.selfId in it }
+                // Some of them on the loser, some on the winner before the loser is open, and a few after that.
+                var last = Int.MAX_VALUE
+                while (sent.size < last) {
+                    writer.sendTo(reader.selfId, "${sent.size}".encodeToByteArray())
+                    sent += sent.size
+                    if (last == Int.MAX_VALUE && crossed.value) last = sent.size + REDIAL_BURST
+                    delay(rig.step / 100)
+                }
+            }
+            val seen = pair.crossWithALateLoser(reader.selfId)
+            crossed.value = true
+            sending.join()
+            withTimeoutOrNull(rig.patience) { while (heard.texts().size < sent.size) delay(rig.step / 10) }
+            // Long enough for a frame that is repeated.
+            delay(rig.step)
+            seen to LateLoserRun("the draw favours $favours, ${reader.selfId.value}", sent, heard.texts().map { it.toInt() })
+        } finally {
+            heard.job.cancel()
+            withContext(NonCancellable) { pair.release() }
+        }
+    }
+
     /** What went wrong. Each end sends from the moment it lists the other. */
     private suspend fun crossingRun(rig: DeadLinkRig, favours: Favours): String? = coroutineScope {
         val pair = rig.strangers(favours)
@@ -911,6 +986,9 @@ public abstract class MeshConformanceSuite {
         const val DEAD_LINK_FRAMES: Int = 3
         const val REDIAL_FRAMES: Int = 200
         const val REDIAL_BURST: Int = 10
+
+        /** How many runs a machine that stands still gets. */
+        const val MOST_SLOW_RUNS: Int = 5
 
         /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
         const val STALL_FRAMES: Int = 1_536

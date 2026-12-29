@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.conformance.DeadLink
 import us.tractat.kuilt.conformance.DeadLinkRig
+import us.tractat.kuilt.conformance.LateLoser
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.MeshReturn
 import us.tractat.kuilt.conformance.RedialInDoubt
@@ -115,7 +116,8 @@ class WebSocketMeshConformanceTest : MeshConformanceSuite() {
 
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
         DeadLinkRig(
-            MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, inDoubt = RedialInDoubt.Wins, context = Dispatchers.Default,
+            MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, inDoubt = RedialInDoubt.Wins,
+            lateLoser = LateLoser.KeepsTheOrder, context = Dispatchers.Default,
             strangers = { favours -> meshStrangers(favours, drainBound = 100.milliseconds) { sessionPair() } },
         ) { favours, comesBack ->
             meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) { sessionPair() }
