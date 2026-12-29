@@ -45,13 +45,13 @@ val bob = ReplicaId("bob")
 
 // Shared initial state: root → A, root → B, root → C.
 val base = MovableTree.empty<String>()
-val (t1, idA) = base.addNode(alice, ts = 1L, parent = MovableTree.ROOT_ID, value = "A")
-val (t2, idB) = t1.addNode(alice, ts = 2L, parent = MovableTree.ROOT_ID, value = "B")
-val (t3, idC) = t2.addNode(alice, ts = 3L, parent = MovableTree.ROOT_ID, value = "C")
+val (t1, idA) = base.addNode(alice, parent = MovableTree.ROOT_ID, value = "A")
+val (t2, idB) = t1.addNode(alice, parent = MovableTree.ROOT_ID, value = "B")
+val (t3, idC) = t2.addNode(alice, parent = MovableTree.ROOT_ID, value = "C")
 
-// Alice moves A under B (ts=4); Bob moves A under C (ts=5). Both diverge from t3.
-val (aliceState, alicePatch) = t3.move(alice, ts = 4L, node = idA, newParent = idB)
-val (bobState, bobPatch)     = t3.move(bob,   ts = 5L, node = idA, newParent = idC)
+// Alice moves A under B. Bob moves A under C at the same time: both start from t3.
+val (aliceState, alicePatch) = t3.move(alice, node = idA, newParent = idB)
+val (bobState, bobPatch)     = t3.move(bob, node = idA, newParent = idC)
 
 // Each replica absorbs the other's delta.
 val mergedByAlice = aliceState.piece(bobPatch)
@@ -60,14 +60,17 @@ val mergedByBob   = bobState.piece(alicePatch)
 // Convergence guaranteed: both arrive at the same tree.
 check(mergedByAlice == mergedByBob)
 
-// Bob's ts=5 wins — A ends up under C.
+// Both moves have the same timestamp, so the larger replica id wins: A ends up under C.
 check(mergedByAlice.parentOf(idA) == idC)
 ```
 
-Here Bob's move has a higher timestamp (`ts=5` vs. `ts=4`), so A ends up under C
-on both replicas. Both moves remain in the log. Replay puts them in timestamp
-order and checks each move for cycles. In this example, Bob's later move
-determines A's final parent.
+Neither of the two had seen the other's move, so both moves have the timestamp 4. `bob` sorts after
+`alice`, so A ends up under C on both replicas. Both moves remain in the log. Replay puts them in
+order and checks each move for cycles.
+
+You don't pass a timestamp. A move gets one that is later than every move its writer has seen, so
+it always wins over those. If your app has a clock, pass `ts`: the move is then never earlier than that.
+It can be later, and the id of a new node holds the timestamp that it got.
 
 ## Cycle prevention in detail
 

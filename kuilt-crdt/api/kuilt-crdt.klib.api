@@ -807,7 +807,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/MovableTree : us.tractat.kui
     final val moveLogSize // us.tractat.kuilt.crdt/MovableTree.moveLogSize|{}moveLogSize[0]
         final fun <get-moveLogSize>(): kotlin/Int // us.tractat.kuilt.crdt/MovableTree.moveLogSize.<get-moveLogSize>|<get-moveLogSize>(){}[0]
 
-    final fun addNode(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/String, #A): us.tractat.kuilt.crdt/AddNodeResult<#A> // us.tractat.kuilt.crdt/MovableTree.addNode|addNode(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;1:0){}[0]
+    final fun addNode(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long = ..., kotlin/String, #A): us.tractat.kuilt.crdt/AddNodeResult<#A> // us.tractat.kuilt.crdt/MovableTree.addNode|addNode(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;1:0){}[0]
     final fun applyCompact(us.tractat.kuilt.crdt/MoveTreeCompact): us.tractat.kuilt.crdt/MovableTree<#A> // us.tractat.kuilt.crdt/MovableTree.applyCompact|applyCompact(us.tractat.kuilt.crdt.MoveTreeCompact){}[0]
     final fun causalDots(): kotlin.collections/Set<us.tractat.kuilt.crdt/Dot> // us.tractat.kuilt.crdt/MovableTree.causalDots|causalDots(){}[0]
     final fun childrenOf(kotlin/String): kotlin.collections/Set<kotlin/String> // us.tractat.kuilt.crdt/MovableTree.childrenOf|childrenOf(kotlin.String){}[0]
@@ -817,7 +817,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.crdt/MovableTree : us.tractat.kui
     final fun hasPathToRoot(kotlin/String): kotlin/Boolean // us.tractat.kuilt.crdt/MovableTree.hasPathToRoot|hasPathToRoot(kotlin.String){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.crdt/MovableTree.hashCode|hashCode(){}[0]
     final fun isAncestor(kotlin/String, kotlin/String): kotlin/Boolean // us.tractat.kuilt.crdt/MovableTree.isAncestor|isAncestor(kotlin.String;kotlin.String){}[0]
-    final fun move(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long, kotlin/String, kotlin/String): kotlin/Pair<us.tractat.kuilt.crdt/MovableTree<#A>, us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/MovableTree<#A>>> // us.tractat.kuilt.crdt/MovableTree.move|move(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;kotlin.String){}[0]
+    final fun move(us.tractat.kuilt.crdt/ReplicaId, kotlin/Long = ..., kotlin/String, kotlin/String): kotlin/Pair<us.tractat.kuilt.crdt/MovableTree<#A>, us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/MovableTree<#A>>> // us.tractat.kuilt.crdt/MovableTree.move|move(us.tractat.kuilt.crdt.ReplicaId;kotlin.Long;kotlin.String;kotlin.String){}[0]
     final fun parentOf(kotlin/String): kotlin/String? // us.tractat.kuilt.crdt/MovableTree.parentOf|parentOf(kotlin.String){}[0]
     final fun piece(us.tractat.kuilt.crdt/MovableTree<#A>): us.tractat.kuilt.crdt/MovableTree<#A> // us.tractat.kuilt.crdt/MovableTree.piece|piece(us.tractat.kuilt.crdt.MovableTree<1:0>){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.crdt/MovableTree.toString|toString(){}[0]
