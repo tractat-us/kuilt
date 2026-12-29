@@ -405,9 +405,25 @@ public interface RaftNode {
      * `Simple(C_new)` commits. If this leader is not a voter in C_new, it steps down once
      * C_new is durable.
      *
+     * ## A new voter is a learner first
+     *
+     * The leader makes a node a voter only once that node has accepted something from it in its current term. Only a
+     * member is sent anything, so add the node as a learner, then make it a voter in a second change:
+     *
+     * ```
+     * node.changeMembershipWithRetry(ClusterConfig(voters, learners = setOf(joiner)))
+     * node.changeMembershipWithRetry(ClusterConfig(voters + joiner))
+     * ```
+     *
+     * A node that is away then costs nobody anything. As a voter it would count against the majority at once, and one
+     * that has never heard of the leader can refuse it when it comes back, which could stop the group for good. A voter
+     * that stays one is not asked, so a change that removes a dead voter goes through.
+     *
      * ## Failure modes
      *
      * - [NotLeaderException] — this node is not the leader, or a leadership transfer is in flight.
+     * - [VoterHasNotAnsweredException] — a new voter has not answered this leader yet. Nothing was appended. It names
+     *   the nodes.
      * - [MembershipChangeInProgressException] — a config entry is already uncommitted;
      *   only one change may be in flight at a time. Its
      *   [reason][MembershipChangeInProgressException.reason] names which guard refused, as a

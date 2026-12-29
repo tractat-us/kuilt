@@ -47,6 +47,7 @@ import us.tractat.kuilt.raft.LeadershipTransferException
 import us.tractat.kuilt.raft.LogEntry
 import us.tractat.kuilt.raft.MembershipChangeInProgressException
 import us.tractat.kuilt.raft.MembershipRefusal
+import us.tractat.kuilt.raft.VoterHasNotAnsweredException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftConfig
@@ -4223,8 +4224,9 @@ internal class RaftEngine(
      * quorum shift, so no joint phase. A voter-set change appends a `Joint(old, new)` entry and
      * transitions through §6 joint consensus: dual majorities for commit/election until C_new commits,
      * at which point [onConfigCommitted] appends `Simple(new)` and completes the change. Rejected when
-     * not leader, when a change is already in progress, when the target voter set is empty, or when the
-     * config entry cannot fit the transport ([configRefusal]).
+     * not leader, when a change is already in progress, when the target voter set is empty, when a new
+     * voter has not answered this leader in its term (#4906), or when the config entry cannot fit the
+     * transport ([configRefusal]).
      */
     private suspend fun onChangeMembership(target: ClusterConfig, deferred: CompletableDeferred<ClusterConfig>) {
         if (_role.value !is RaftRole.Leader) {
@@ -4274,6 +4276,14 @@ internal class RaftEngine(
         if (current !is MembershipState.Simple) {
             debug { "onChangeMembership: rejected — joint transition in progress ($current)" }
             deferred.completeExceptionally(MembershipChangeInProgressException(MembershipRefusal.UnsettledJointConfig))
+            return
+        }
+        // Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole
+        // snapshot moves it off 0. A voter that stays one is not asked, or a dead one could never be removed.
+        val unanswered = (target.voters - current.config.voters).filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) == 0L }
+        if (unanswered.isNotEmpty()) {
+            debug { "onChangeMembership: rejected — no answer in term ${state.currentTerm} from $unanswered" }
+            deferred.completeExceptionally(VoterHasNotAnsweredException(unanswered))
             return
         }
         // Voter-set change → §6 joint consensus. Append Joint(old=current, new=target); on its
