@@ -1614,15 +1614,14 @@ internal class RaftEngine(
     // ── Role helper ───────────────────────────────────────────────────────────
 
     /**
-     * The non-leader role for this node: [RaftRole.Learner] if the effective membershipState
-     * classifies self as a learner, [RaftRole.Follower] otherwise. Learners replicate the log
-     * but never vote, so they must never be promoted to Follower.
+     * The non-leader role for this node: [RaftRole.Learner] if its configuration makes it a learner and it may not stand for
+     * election, [RaftRole.Follower] otherwise. A learner has no election timer.
      *
-     * Consults [membershipState] (not the static bootstrapConfig) so a node whose role changed
-     * via a config log entry correctly reflects its new classification.
+     * A voter that is made a learner stays a follower until it knows that to be committed (#3405), as a voter that is removed
+     * does: the group may need it to finish the change. See [promotable].
      */
     private val followerRole: RaftRole
-        get() = if (state.membershipState.isLearner(transport.selfId)) RaftRole.Learner else RaftRole.Follower
+        get() = if (state.membershipState.isLearner(transport.selfId) && !promotable) RaftRole.Learner else RaftRole.Follower
 
     /**
      * Whether this node may start an election or keep leading (#3123): false exactly when a configuration
@@ -1648,6 +1647,8 @@ internal class RaftEngine(
      * that names this node is a change involving it that may still need it, so it stays promotable until the
      * node learns that suffix is committed. A win in that window commits the suffix on its own term, and the
      * leader-side check in [advanceCommit] then steps it down.
+     *
+     * **A voter that is made a learner** is in the same place as one that is removed (#3405), and [followerRole] reads this too.
      *
      * A joint configuration counts both sides (§4.3). Votes and appends are answered whatever this says (§4.1).
      */
@@ -3144,6 +3145,7 @@ internal class RaftEngine(
         // joint phase. Falls through to log-based or bootstrapConfig when the snapshot carries no config.
         state.snapshotConfig = m.config
         recomputeMembership()
+        reevaluateSelfRole()
         _committed.emit(Committed.Install(Snapshot(m.lastIncludedIndex, bytes)))
         snapshotReceiver.reset()
         debug { "finalizeInstalledSnapshot($from): INSTALLED through=${m.lastIncludedIndex} term=${m.lastIncludedTerm} commit=${state.currentCommitIndex} logTail=${state.log.firstOrNull()?.index}..${state.log.lastOrNull()?.index} membershipState=${state.membershipState}" }
@@ -3485,6 +3487,8 @@ internal class RaftEngine(
             // by `AppendEntriesBatchBoundTest`.
             advanceCommit(minOf(m.leaderCommit, maxOf(lastNewIndex, state.currentCommitIndex)))
         }
+        // Once for the whole message, with the log and the commit index both where it leaves them. See [recomputeMembership].
+        reevaluateSelfRole()
 
         val acceptedMatchIndex = lastNewIndex
         debug { "onAppendEntries($from): ACCEPT prevLogIndex=${m.prevLogIndex} +${m.entries.size} entries → matchIndex=$acceptedMatchIndex commit=${state.currentCommitIndex}" }
@@ -3648,7 +3652,10 @@ internal class RaftEngine(
         // any readIndex() requests that were parked waiting for it.
         readIndexTracker.onNoOpCommitted(state.currentCommitIndex).forEach { it() }
         // Config-commit side effects AFTER commitIndex is bumped — safe to call appendConfigEntry.
-        committedConfigEntry?.let { onConfigCommitted(it) }
+        committedConfigEntry?.let {
+            onConfigCommitted(it)
+            reevaluateSelfRole()
+        }
         // §4.2.2 / §6.4.1: a leader steps down once a configuration excluding it as a voter is committed. This
         // is the ONE step-down site for that condition (#3123). [onConfigCommitted] used to carry a second copy
         // keyed on the window's last config entry; this one reads the condition from live state, so a leader
@@ -4102,8 +4109,7 @@ internal class RaftEngine(
      *
      * Resolution order: highest-index config entry in the live log, else snapshot config, else
      * Simple(bootstrapConfig). This is a deterministic function of (log, snapshot, bootstrap),
-     * plus self-role re-evaluation and a [RaftTraceEvent.ConfigChange] trace event on genuine
-     * transitions. The adopt-on-append and rollback model means there is no separate undo path;
+     * plus a [RaftTraceEvent.ConfigChange] trace event on genuine transitions. The adopt-on-append and rollback model means there is no separate undo path;
      * truncation simply removes entries and recomputing this function produces the correct
      * rolled-back config automatically.
      *
@@ -4111,6 +4117,10 @@ internal class RaftEngine(
      * the config justified by its current log state. Emits [RaftTraceEvent.ConfigChange] on both
      * the leader (via [appendConfigEntry]) and followers (via [onAppendEntries]), covering rollback
      * on truncate as well.
+     *
+     * **It leaves this node's role alone.** The role depends on the commit index too ([followerRole]), so a caller looks at it with
+     * [reevaluateSelfRole] once both have moved. In between, a former voter that gets a whole log at once would be a follower
+     * for a moment, though the log makes it a learner.
      */
     private suspend fun recomputeMembership() {
         val prior = state.membershipState
@@ -4129,7 +4139,6 @@ internal class RaftEngine(
         }
         val changed = newMembership != prior
         state.membershipState = newMembership
-        reevaluateSelfRole()
         if (changed) {
             prunePeerState()
             _membership.value = newMembership.effectiveConfig
@@ -4165,12 +4174,12 @@ internal class RaftEngine(
     }
 
     /**
-     * After recomputing [membershipState], re-evaluate this node's resting role.
+     * Re-evaluate this node's resting role, once the log and the commit index have both moved.
      *
      * A previously-learner node whose new config makes it a voter should leave [RaftRole.Learner]
      * and become election-eligible. A voter node whose new config makes it a learner should enter
-     * [RaftRole.Learner]. Only adjusts the follower/learner resting role — does not disturb an
-     * active [RaftRole.Candidate] or [RaftRole.Leader].
+     * [RaftRole.Learner] once it knows that config to be committed, see [followerRole]. Only adjusts the follower/learner
+     * resting role — does not disturb an active [RaftRole.Candidate] or [RaftRole.Leader].
      */
     private fun reevaluateSelfRole() {
         val current = _role.value
@@ -4180,9 +4189,7 @@ internal class RaftEngine(
             debug { "reevaluateSelfRole: $current → $desired" }
             _role.value = desired
             if (desired is RaftRole.Learner) {
-                // Learners do not participate in elections. This fires on APPEND, before the demotion
-                // commits, so a leader demoted rather than dropped cannot unwedge §4.2.2's Figure 4.6 the
-                // way [promotable] lets a dropped one: tracked by #3405.
+                // Learners do not stand for election.
                 electionJob?.cancel()
                 electionJob = null
             } else {
@@ -4602,7 +4609,7 @@ internal class RaftEngine(
             refuseFrame(from, m, RefusalGate.TimeoutNowSenderNotEstablishedLeader)
             return
         }
-        // A learner never votes and must never start an election.
+        // A learner must never start an election. (It does answer a request for its vote, §4.1.)
         if (_role.value is RaftRole.Learner) {
             debug { "onTimeoutNow: self is a learner — ignoring" }
             refuseFrame(from, m, RefusalGate.TimeoutNowSelfLearner)

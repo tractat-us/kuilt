@@ -76,7 +76,8 @@
  * ## Learners
  *
  * Nodes listed in [ClusterConfig.learners] are non-voting replicas. They receive
- * all log entries from the leader but never vote and never lead. [RaftNode.propose]
+ * all log entries from the leader, count toward no quorum and never lead. (One that was a
+ * voter until lately may stand for election: see [RaftRole].) [RaftNode.propose]
  * on a learner node forwards the command to the current leader (Raft §8) like any
  * non-leader; the committed entry replicates back through normal AppendEntries.
  *
@@ -110,8 +111,10 @@ public interface RaftNode {
      * The current [RaftRole] of this node — [RaftRole.Leader], [RaftRole.Follower],
      * [RaftRole.Candidate], or [RaftRole.Learner].
      *
-     * Collect this flow to react to leadership changes. The initial value is
-     * [RaftRole.Follower] for voters, [RaftRole.Learner] for learners.
+     * Collect this flow to react to leadership changes. The value is [RaftRole.Follower] on every
+     * node until it has read its storage. After that a voter starts as [RaftRole.Follower] and a
+     * learner as [RaftRole.Learner]. A learner that has been a voter, and still has that in its
+     * log, starts as [RaftRole.Follower] too: see [RaftRole].
      */
     public val role: StateFlow<RaftRole>
 
