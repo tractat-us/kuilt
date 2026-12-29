@@ -58,11 +58,11 @@ class GalleryPlaceUnderFailureTest {
 
     private suspend fun open(table: RiggedTable, id: String) = table.loom.weave(Rendezvous.Existing(InMemoryTag(id), selfId = PeerId(id)))
 
-    private fun TestScope.forger(net: PresenceNet): Quilter<EphemeralMap<String>> = Quilter(
-        seam = MuxSeam(net.open("forger"), backgroundScope).channel(PRESENCE_CHANNEL),
+    private fun TestScope.forger(net: PresenceNet, scope: CoroutineScope): Quilter<EphemeralMap<String>> = Quilter(
+        seam = MuxSeam(net.open("forger"), scope).channel(PRESENCE_CHANNEL),
         initial = EphemeralMap.empty(),
         valueSerializer = EphemeralMap.serializer(String.serializer()),
-        scope = backgroundScope,
+        scope = scope,
         config = QuilterConfig(expectVirtualTime = true),
         clock = monotonic(),
         random = Random(99),
@@ -73,46 +73,42 @@ class GalleryPlaceUnderFailureTest {
      * can run before the one that carries his new word. The table is full, so he must not be put in the gallery by the old one.
      */
     @Test
-    fun aPlayerIsNotPutInTheGalleryOnHisOldWord() {
+    fun aPlayerIsNotPutInTheGalleryOnHisOldWord() = test {
         var raced = 0
-        val wrong = (0 until 200).filter { seed ->
-            var bad = false
-            test {
-                val order = AnyOrderInTime(StandardTestDispatcher(testScheduler), Random(seed))
-                val net = PresenceNet(backgroundScope)
-                val hosting = CoroutineScope(backgroundScope.coroutineContext + order)
-                val host = hosting.async {
-                    hosting.gameHost(
-                        net.open("host"), peerCount = 2, returnAt = ReturnPolicy.Quorum, allowSpectators = true, maxSpectators = 1,
-                        raftConfig = fastRaftConfig(1), livenessConfig = fastLivenessConfig(), clock = clock(),
-                        presenceClock = monotonic(), presenceRandom = Random(1),
-                    )
-                }
-                val yan = net.open("yan")
-                backgroundScope.launch {
-                    backgroundScope.gameJoin(
-                        yan, raftConfig = fastRaftConfig(2), presenceClock = monotonic(), presenceRandom = Random(2), presenceWallClock = virtualWallClock(),
-                    )
-                }
-                advance(1.seconds)
-                val x = ReplicaId("x")
-                val relay = forger(net)
-                relay.mutateOrSkip { Patch(it.put(x, "spectate", 1)) }
-                advance(1.seconds)
-                val board = assertNotNull(host.getCompleted().lobbyPresence)
-                assertEquals("spectate", board.slotOf(x)?.value, "rig")
-                hosting.launch {
-                    while (board.slotOf(x)?.value != "present") yield()
-                    raced++
-                    net.open("x")
-                }
-                relay.mutateOrSkip { Patch(it.put(x, "present", 2)) }
-                // The yields spin at one instant until the frame is there.
-                runCurrent()
-                advance(100.milliseconds)
-                bad = NodeId("x") in host.getCompleted().node.membership.value.learners
+        val wrong = mutableListOf<Int>()
+        inEachOf(0 until 200) { order, round ->
+            val net = PresenceNet(round)
+            val hosting = CoroutineScope(round.coroutineContext + AnyOrderInTime(StandardTestDispatcher(testScheduler), Random(order)))
+            val host = hosting.async {
+                hosting.gameHost(
+                    net.open("host"), peerCount = 2, returnAt = ReturnPolicy.Quorum, allowSpectators = true, maxSpectators = 1,
+                    raftConfig = fastRaftConfig(1), livenessConfig = fastLivenessConfig(), clock = clock(),
+                    presenceClock = monotonic(), presenceRandom = Random(1),
+                )
             }
-            bad
+            val yan = net.open("yan")
+            round.launch {
+                round.gameJoin(
+                    yan, raftConfig = fastRaftConfig(2), presenceClock = monotonic(), presenceRandom = Random(2), presenceWallClock = virtualWallClock(),
+                )
+            }
+            advance(1.seconds)
+            val x = ReplicaId("x")
+            val relay = forger(net, round)
+            relay.mutateOrSkip { Patch(it.put(x, "spectate", 1)) }
+            advance(1.seconds)
+            val board = assertNotNull(host.getCompleted().lobbyPresence)
+            assertEquals("spectate", board.slotOf(x)?.value, "rig")
+            hosting.launch {
+                while (board.slotOf(x)?.value != "present") yield()
+                raced++
+                net.open("x")
+            }
+            relay.mutateOrSkip { Patch(it.put(x, "present", 2)) }
+            // The yields spin at one instant until the frame is there.
+            runCurrent()
+            advance(100.milliseconds)
+            if (NodeId("x") in host.getCompleted().node.membership.value.learners) wrong += order
         }
         assertEquals(200, raced, "rig")
         assertEquals(emptyList(), wrong)

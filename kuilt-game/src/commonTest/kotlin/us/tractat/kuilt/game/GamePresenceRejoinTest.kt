@@ -224,10 +224,10 @@ class GamePresenceRejoinTest {
     fun `two live instances come to rest and the later one has the last word`() = twoLiveInstances(secondClock = 1.hours)
 
     @Test
-    fun `two live instances on clocks an hour apart come to rest and the later one has the last word`() {
-        twoLiveInstances(secondClock = 0.hours)
-        twoLiveInstances(secondClock = 2.hours)
-    }
+    fun `the later one has the last word with a clock an hour behind`() = twoLiveInstances(secondClock = 0.hours)
+
+    @Test
+    fun `the later one has the last word with a clock an hour ahead`() = twoLiveInstances(secondClock = 2.hours)
 
     /** The first one's clock stands at 1 h. */
     private fun twoLiveInstances(secondClock: Duration) =
