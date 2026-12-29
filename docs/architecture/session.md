@@ -354,8 +354,11 @@ Waiting until a majority can read X does not help. Here a majority could. So:
 - **It hands over by itself.** Once a voter has all of its log and is not too old for it, that voter gets a `TimeoutNow`. This is `transferLeadership`, begun by the leader.
 - **To one voter at a time.** It tries another only after an election timeout. Two at once would split the vote, the caretaker could win again, and so on. The model found this.
   Until that time is over it writes nothing either, as `transferLeadership` takes no proposals meanwhile. If it finished a change of voters then, the voter that it chose would lack that entry and lose. Whoever leads next finishes it.
-- **To each such voter once before it tries any again,** and it remembers this when it is elected again. It forgets it once it follows a leader that is no caretaker. Say five voters: caretaker C, two new ones T1 and T2, and two old ones. T1's link works
-  only to C. C hands over to T1, which raises the term and so ends C's lead, but gets two votes of five. C wins again. If it chose T1 each time, this would never end, though T2 could win at once.
+- **A voter's first turn comes at once, and another one after a wait.** The wait begins at what a hand-over takes and doubles each time, up to 32 longest election timeouts. Then it asks the one whose last turn is longest ago. It
+  remembers all this when it is elected again, and forgets it once it follows a leader that is no caretaker. Say five voters: caretaker C, two new ones T1 and T2, and two old ones. T1's link works
+  only to C. C hands over to T1, which raises the term and so ends C's lead, but gets two votes of five. C wins again. If it chose T1 each time, this would never end, though T2 could win at once. And if T2 is there but never gets the rest of the log, C still asks T1 again, since T1's link may have come back.
+- **A snapshot begins again in each term,** since a follower cannot tell the snapshots of two leaders apart. A hand-over ends the caretaker's term, so a voter that needs long for its snapshot would never get it. While one is on its way
+  to a voter that had no turn yet, the wait goes on doubling past its limit. So that voter gets it in the end.
 - **If no such voter is up, it stays,** and keeps the log for whoever comes. It steps down without a majority, as any leader does.
 - **It stands late.** A node that is too old for its log waits one longest election timeout more than others before it asks for votes. So a node that can read the log usually wins first, and no hand-over is needed. The wait
   is added once, and nothing prolongs it that does not prolong everybody's. So where nobody else can win, it still stands.
@@ -376,8 +379,8 @@ the entries from the first unreadable one on, and will not until it updates. A m
 | a snapshot: `InstallSnapshot`, `SnapshotMeta` and what is stored | at least the highest `needs` of any entry in it | A new node may have compacted X away. An old one would give its app a state that it reads by halves. It keeps such a snapshot, passes it on, takes the voters from it, and gives its app nothing. |
 | `Forward`, a follower's proposal on its way to the leader | `needs` | An old leader would write it as an entry that anybody can read. |
 | `ForwardResponse`, when an old leader refuses that | the highest `needs` that the leader knows | The outcome is `Failed`, since trying again does not help while it leads. The number tells the new app why. |
-| the answers to `AppendEntries` and `InstallSnapshot` | "I am too old for my log" | It is how a caretaker knows that nobody who is up can take over. A later leader can also keep such a node a learner, or hold back a new entry. |
-| `AppendEntries` and `InstallSnapshot` | "I am a caretaker", and "nobody here can take over" | The others then show no leader, and can say that the group waits for an update. |
+| the answer to `AppendEntries` | "I am too old for my log" | It is how a caretaker knows whom it can hand over to. A later leader can also keep such a node a learner, or hold back a new entry. |
+| `AppendEntries` and `InstallSnapshot` | `ct`, a number: 1 is "I am a caretaker", and 2 is "I am one, and nobody here can take over". A higher one reads as 1. | The others then show no leader, and can say that the group waits for an update. |
 
 An app with a `RaftStorage` of its own has to store `needs`, in each entry and with the snapshot. `RaftStorageConformanceSuite` checks it.
 
@@ -397,12 +400,16 @@ in it, so a node keeps its log over the update. The bytes inside the messages do
 Beside `role` the app can read two more things:
 
 - **This node is too old for its log** (`RaftNode.needsUpdate`). That is true whoever leads, and it is the moment to ask for an update.
-- **The group waits for an update** (`RaftNode.groupWaitsForUpdate`). The caretaker says so when every other voter that answers it has all of the log and is too old for it. The others say what they heard from it. While a hand-over is still to come, nobody says it.
+- **The group waits for an update** (`RaftNode.groupWaitsForUpdate`). The caretaker says so when every other voter that answers it has all of the log, and either is too old for it or has had more than one turn in vain. An update of anybody helps
+  there. The others say what they heard from it. "No" does not promise a leader: a voter that never gets all of the log keeps it at "no".
 
 A member that hears no leader for an election timeout goes back to "no". It cannot tell a group that waits from one that it has lost. So it reads what it reads today in a group without a leader.
 
 **In a `GameSession`,** a player or spectator who comes back while the group waits gets the session, and the app reads there why nothing moves. So does one whose own app is too old, new or returning. A newcomer
-is seated only once somebody leads again, since a caretaker seats nobody. A host whose own log is too new for the app gets `LogNeedsUpdateException` from `gameHost`, for that node would never lead. The storage keeps the game for the updated app.
+is seated only once somebody leads again, since a caretaker seats nobody. Only the host's device seats and evicts. So while the host's own app is too old, the others play on if one of them can lead, but nobody is seated or evicted.
+
+A host that comes back with a log that is too new for its app gets `LogNeedsUpdateException` from `gameHost`, for that node would never lead. `gameHost` closes the node first, and takes back that this device is the host. So its
+vote is missing until the update. The storage keeps the game for the updated app.
 
 A proposal that waits has no time limit of its own. It stays for as long as its caller does, and goes to the next leader. In a group that waits for an update that can be long, and the second thing above tells the app so.
 

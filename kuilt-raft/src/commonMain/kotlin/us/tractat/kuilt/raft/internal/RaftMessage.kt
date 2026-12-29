@@ -106,11 +106,11 @@ internal sealed interface RaftMessage {
          * may have advanced during transit (round-slip bug, BLOCKER 1a).
          */
         val round: Long = 0L,
-        /** The sender leads and serves nobody, since it is too old for its own log. See [Office.Caretaker]. */
-        val caretaker: Boolean = false,
-        /** Said by a [caretaker]: no voter that answers it can take over. */
-        val groupWaits: Boolean = false,
-    ) : RaftMessage
+        /** [LeadsAs.ct]. */
+        val ct: Int = 0,
+    ) : RaftMessage {
+        val leadsAs: LeadsAs get() = LeadsAs.of(ct)
+    }
 
     /** Response includes §5.3 fast-backup fields for efficient log reconciliation. */
     @Serializable
@@ -141,7 +141,7 @@ internal sealed interface RaftMessage {
      * Carried on every chunk (it is tiny relative to the state) so the installer can adopt it
      * regardless of which chunk it finalizes on; `null` when the covered prefix held no config change.
      *
-     * [needs] is [SnapshotMeta.needs], on every chunk as well. [caretaker] and [groupWaits] are as in [AppendEntries].
+     * [needs] is [SnapshotMeta.needs], on every chunk as well. [ct] is [LeadsAs.ct].
      *
      * [round] echoes the leader's [ReadIndexTracker.round] at send time; it is returned in
      * [InstallSnapshotResponse.echoedRound] so the leader can credit the ACK to the correct round
@@ -162,9 +162,10 @@ internal sealed interface RaftMessage {
         val config: ConfigPayload? = null,
         val round: Long = 0L,
         val needs: Int = 0,
-        val caretaker: Boolean = false,
-        val groupWaits: Boolean = false,
-    ) : RaftMessage
+        val ct: Int = 0,
+    ) : RaftMessage {
+        val leadsAs: LeadsAs get() = LeadsAs.of(ct)
+    }
 
     /**
      * Follower's reply to [InstallSnapshot]: [nextOffset] is how many bytes it has stored, resyncing
@@ -176,8 +177,6 @@ internal sealed interface RaftMessage {
      * transfer in flight from a late one for an earlier transfer to the same follower
      * (`SnapshotSender.onAck`, #2843). That only works while the leader's round never goes backwards
      * within one leadership. If it did, a stale ack could complete a transfer the follower never received.
-     *
-     * [tooOld] is as in [AppendEntriesResponse].
      */
     @Serializable
     @SerialName("ISR")
@@ -185,7 +184,6 @@ internal sealed interface RaftMessage {
         val term: Long,
         val nextOffset: Long,
         val echoedRound: Long = 0L,
-        val tooOld: Boolean = false,
     ) : RaftMessage
 
     /**
@@ -454,4 +452,24 @@ internal sealed interface ForwardOutcome {
     @Serializable
     @SerialName("ric")
     data object RequestIdConflict : ForwardOutcome
+}
+
+/**
+ * What a leader says about its office with each message to a follower. It is one number, `ct`, and an ordinary leader leaves that out: each command has to leave
+ * room for it ([RaftEngine]'s measurements), so it is short.
+ *
+ * A build that has more to say about a caretaker writes a higher number, and this one still sees that it is a caretaker's.
+ */
+internal enum class LeadsAs(val ct: Int) {
+    Leader(0),
+
+    /** It serves nobody, since it is too old for its own log. See [Office.Caretaker]. */
+    Caretaker(1),
+
+    /** A [Caretaker] that finds nobody who can take over. */
+    CaretakerOfAGroupThatWaits(2);
+
+    companion object {
+        fun of(ct: Int): LeadsAs = entries.find { it.ct == ct } ?: Caretaker
+    }
 }

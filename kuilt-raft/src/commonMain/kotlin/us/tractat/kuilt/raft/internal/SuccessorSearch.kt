@@ -1,19 +1,41 @@
 package us.tractat.kuilt.raft.internal
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import us.tractat.kuilt.raft.NodeId
+import kotlin.time.Duration
 
 /**
  * Whom a caretaker ([Office.Caretaker]) hands over to, and whether there is anybody. It only decides. The engine sends and starts the hand-over,
  * and sees to it that there is one at a time ([LeadershipTransferMachine]).
  *
- * A voter can take over if it has all of the caretaker's log and is not too old for it. Each such voter gets one turn before any of them gets a second.
- * Otherwise a voter that only the caretaker can hear would be chosen for ever: it stands, cannot win, and ends the caretaker's term each time. Another one,
- * which could win at once, would never be asked. So the turns are remembered from one term of this node to the next, until [forget].
+ * A voter can take over if it has all of the caretaker's log and is not too old for it. **Its first turn comes at once.** That is so whoever else had one
+ * before, since the others may be voters that only the caretaker can hear. Such a voter stands, cannot win, and ends the caretaker's term each time.
  *
- * Like the rest of the engine's state it belongs to the actor alone.
+ * **Another turn comes after a wait,** and goes to the one that was asked longest ago. It does not wait for a voter that has only part of the log, since that
+ * one may never get the rest. The wait begins with the last hand-over, and at first is as long as a hand-over takes. It doubles with each turn that is not a
+ * voter's first, up to [LONGEST_WAITS] times that. So if nobody can win, the elections become few.
+ *
+ * **It may grow longer than that while a snapshot is on its way to a voter that had no turn yet.** A turn that ends the caretaker's term makes the snapshot
+ * begin again, and a wait with an end might never be enough for it.
+ *
+ * The turns and the wait are remembered from one term of this node to the next, until [forget].
+ *
+ * Like the rest of the engine's state it belongs to the actor alone. The coroutine that it starts in [scope] only waits.
  */
-internal class SuccessorSearch {
-    private val hadATurn = mutableSetOf<NodeId>()
+internal class SuccessorSearch(private val scope: CoroutineScope, private val shortestWait: Duration) {
+    /** Those that had a turn, and how many of its turns each has had in vain. The one that was asked longest ago comes first. */
+    private val inVain = mutableMapOf<NodeId, Int>()
+
+    /** Whose turn it is, until the turn is over. */
+    private var asked: NodeId? = null
+
+    private var wait = shortestWait
+
+    /** Runs while nobody may have another turn. */
+    private var waiting: Job? = null
 
     /** For each voter that has said it with all of the log in hand, whether it can read it. That stays true, since a caretaker writes only what everybody can read. */
     private val readsTheLog = mutableMapOf<NodeId, Boolean>()
@@ -21,36 +43,79 @@ internal class SuccessorSearch {
     /** Who answered in the time between the last two checks for a majority. */
     private var heardBefore: Set<NodeId> = emptySet()
 
-    /** A term as a caretaker begins. Nobody has had time to answer, so each of the [voters] may turn out to be there. */
+    /**
+     * A term as a caretaker begins. Nobody has had time to answer, so each of the [voters] may turn out to be there. One that had no turn yet gets the time
+     * to say so, before anybody has another.
+     */
     fun begin(voters: Set<NodeId>) {
         readsTheLog.clear()
         heardBefore = voters
+        val longer = waiting
+        waiting = scope.launch {
+            delay(shortestWait)
+            longer?.join()
+        }
     }
 
-    fun answered(voter: NodeId, hasAllOfTheLog: Boolean, tooOld: Boolean) {
-        if (hasAllOfTheLog) readsTheLog[voter] = !tooOld
+    /** [voter] has all of the log, and says whether it is too old for it. */
+    fun answered(voter: NodeId, tooOld: Boolean) {
+        readsTheLog[voter] = !tooOld
     }
 
-    fun mayTakeOver(voter: NodeId): Boolean = readsTheLog[voter] != false
+    /** Whether [voter] can take over, as far as is known, and has not had more than one turn in vain. */
+    fun mayTakeOver(voter: NodeId): Boolean = when (readsTheLog[voter]) {
+        null -> true
+        false -> false
+        true -> (inVain[voter] ?: 0) <= 1
+    }
 
-    /** Whether [voter], which has all of the log now, is the one to choose. [heardSince] are those that answered since the last check for a majority. */
-    fun isNext(voter: NodeId, others: Set<NodeId>, heardSince: Set<NodeId>): Boolean {
+    /**
+     * Whether [voter] is the one to choose. It is one of [upToDate], the voters that have all of the log now. [heardSince] are those that answered since the
+     * last check for a majority.
+     */
+    fun isNext(voter: NodeId, upToDate: Set<NodeId>, heardSince: Set<NodeId>): Boolean {
         if (readsTheLog[voter] != true) return false
-        if (voter !in hadATurn) return true
-        return others.none { it !in hadATurn && (it in heardBefore || it in heardSince) && mayTakeOver(it) }
+        if (voter !in inVain) return true
+        if (waiting?.isActive == true) return false
+        val before = inVain.keys.takeWhile { it != voter }
+        return upToDate.none { readsTheLog[it] == true && isThere(it, heardSince) && (it !in inVain || it in before) }
     }
 
-    fun handedOverTo(voter: NodeId) {
-        if (voter in hadATurn) hadATurn.clear()
-        hadATurn += voter
+    /** [gettingASnapshot] are the voters that a snapshot is on its way to, and [heardSince] is as in [isNext]. */
+    fun handedOverTo(voter: NodeId, gettingASnapshot: Set<NodeId>, heardSince: Set<NodeId>) {
+        val before = inVain.remove(voter)
+        inVain[voter] = before ?: 0
+        asked = voter
+        val longer = if (before == null) wait else wait * 2
+        val aNewOneIsComing = gettingASnapshot.any { it !in inVain && isThere(it, heardSince) }
+        val now = if (aNewOneIsComing) longer else minOf(longer, shortestWait * LONGEST_WAITS)
+        wait = now
+        waiting?.cancel()
+        waiting = scope.launch { delay(now) }
     }
 
-    /** The check for a majority: only [heard] have answered since the last one. Returns whether none of the [others] among them can take over. */
+    /** The voter that was asked has not taken over in time. That comes before this node can be elected again, since a node that is too old for its log stands late. */
+    fun turnIsOver() {
+        asked?.let { inVain[it] = inVain.getValue(it) + 1 }
+        asked = null
+    }
+
+    /** The check for a majority: only [heard] have answered since the last one. Returns whether none of the [others] among them [mayTakeOver]. */
     fun nobodyIsThere(heard: Set<NodeId>, others: Set<NodeId>): Boolean {
         heardBefore = heard
         return others.none { it in heard && mayTakeOver(it) }
     }
 
     /** This node follows a leader that can read the log. */
-    fun forget() = hadATurn.clear()
+    fun forget() {
+        inVain.clear()
+        asked = null
+        wait = shortestWait
+    }
+
+    private fun isThere(voter: NodeId, heardSince: Set<NodeId>) = voter in heardBefore || voter in heardSince
+
+    private companion object {
+        const val LONGEST_WAITS = 32
+    }
 }

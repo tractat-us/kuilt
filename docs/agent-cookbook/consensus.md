@@ -352,7 +352,8 @@ combine(node.needsUpdate, node.groupWaitsForUpdate) { thisOne, group ->
 }.distinctUntilChanged().collect(show)
 ```
 
-A host who comes back with a log that is too new for this app gets `LogNeedsUpdateException` from `gameHost`. Keep the storage: the game goes on from it after the update.
+A host who comes back with a log that is too new for this app gets `LogNeedsUpdateException` from `gameHost`. Close the seam, and keep the storage: the game goes on from it after the update. Until then this device
+takes no part, and nobody is seated or evicted.
 
 It is about kuilt's own format. An action of your app that an older version of it cannot read is for your app to notice.
 

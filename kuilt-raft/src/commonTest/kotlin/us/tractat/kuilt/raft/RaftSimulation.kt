@@ -15,6 +15,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.raft.internal.ForwardOutcome
+import us.tractat.kuilt.raft.internal.LeadsAs
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import kotlin.test.assertTrue
@@ -276,7 +277,7 @@ class RaftSimulation(
      * recognise [from] as the new leader. Defaults describe an empty heartbeat at the log origin.
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    suspend fun deliverAppendEntries(
+    internal suspend fun deliverAppendEntries(
         to: NodeId,
         from: NodeId,
         term: Long,
@@ -285,11 +286,10 @@ class RaftSimulation(
         entries: List<LogEntry> = emptyList(),
         leaderCommit: Long = 0L,
         round: Long = 0L,
-        caretaker: Boolean = false,
-        groupWaits: Boolean = false,
+        leadsAs: LeadsAs = LeadsAs.Leader,
     ) {
         val bytes = raftCbor.encodeToByteArray<RaftMessage>(
-            RaftMessage.AppendEntries(term, prevLogIndex, prevLogTerm, entries, leaderCommit, round, caretaker, groupWaits)
+            RaftMessage.AppendEntries(term, prevLogIndex, prevLogTerm, entries, leaderCommit, round, leadsAs.ct)
         )
         network.deliver(from = from, to = to, bytes = bytes)
     }
@@ -327,7 +327,7 @@ class RaftSimulation(
      * wire routes for a config the recipient adopts without appending an entry (#2663).
      */
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
-    suspend fun deliverInstallSnapshot(
+    internal suspend fun deliverInstallSnapshot(
         to: NodeId,
         from: NodeId,
         term: Long,
@@ -338,8 +338,7 @@ class RaftSimulation(
         round: Long = 0L,
         config: ConfigPayload? = null,
         needs: Int = 0,
-        caretaker: Boolean = false,
-        groupWaits: Boolean = false,
+        leadsAs: LeadsAs = LeadsAs.Leader,
     ) {
         val bytes = raftCbor.encodeToByteArray<RaftMessage>(
             RaftMessage.InstallSnapshot(
@@ -352,8 +351,7 @@ class RaftSimulation(
                 round = round,
                 config = config,
                 needs = needs,
-                caretaker = caretaker,
-                groupWaits = groupWaits,
+                ct = leadsAs.ct,
             )
         )
         network.deliver(from = from, to = to, bytes = bytes)
