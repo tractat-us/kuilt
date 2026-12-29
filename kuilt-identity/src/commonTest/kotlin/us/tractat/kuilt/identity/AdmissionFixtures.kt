@@ -6,6 +6,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
+// wire vectors: the run and the signature in the statements of a host
 /** A run of sixteen bytes, each visible in a vector. */
 internal const val RUN_HEX: String = "101112131415161718191a1b1c1d1e1f"
 
@@ -17,6 +18,7 @@ internal const val OTHER_POINT_HEX: String = "02bb5e9f71cd43e4452723479973d0326f
 
 /** A signer list of one: [GENERATOR_KEY]'s [PLACEHOLDER_SIGNATURE], as P-256. Written out, never derived. */
 internal val SOLE_SIGNER_HEX: String = "0001" + GENERATOR_COMPRESSED_HEX + "01" + "0040" + "5a".repeat(64)
+// end of wire vectors
 
 /** This, with its one [old] replaced by [new]. Throws when there is not exactly one, so no row tests the control twice. */
 internal fun String.swap(old: String, new: String): String {

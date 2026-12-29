@@ -1,0 +1,98 @@
+// The wire and stored formats of :kuilt-otel, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-otel:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+fixed us.tractat.kuilt.otel.ByteStringSerializer = String
+
+fixed us.tractat.kuilt.otel.CausalStamp = fields
+  dot: us.tractat.kuilt.crdt.Dot
+  predecessors: list<us.tractat.kuilt.crdt.Dot>
+
+fixed us.tractat.kuilt.otel.LogRecord = fields
+  recordId: String
+  severityNumber: Int? (optional)
+  severityText: String? (optional)
+  body: String? (optional)
+  attributes: map<String, String> (optional)
+  timestampEpochNanos: Long? (optional)
+  observedEpochNanos: Long? (optional)
+  traceId: String? (optional)
+  spanId: String? (optional)
+
+growing us.tractat.kuilt.otel.LogSegmentIndex = fields
+  sealedSegments: list<Long>
+  active: Long
+  next: Long
+  retired: list<Long> (optional)
+  lamportHighWater: Long (optional)
+  seqHighWater: Long (optional)
+
+// Only the metric tap of :kuilt-otel-tap sends it, and that module is outside the floor.
+outside us.tractat.kuilt.otel.MetricCatalog = fields
+  sums: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.GCounter> (optional)
+  doubleSums: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.GCounterDouble> (optional)
+  gauges: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.LWWRegister{timestamp: Long, origin: us.tractat.kuilt.crdt.ReplicaId, value: Double?}> (optional)
+  cardinalities: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.HyperLogLog> (optional)
+  histograms: map<us.tractat.kuilt.otel.MetricKey, us.tractat.kuilt.crdt.DDSketch> (optional)
+
+fixed us.tractat.kuilt.otel.MetricKey = fields
+  name: String
+  kind: us.tractat.kuilt.otel.MetricKind
+  attributes: map<String, String> (optional)
+
+fixed us.tractat.kuilt.otel.MetricKind = enum
+  SUM
+  GAUGE
+  CARDINALITY
+  EXPONENTIAL_HISTOGRAM
+
+growing us.tractat.kuilt.otel.PersistedClock = fields
+  seq: Long
+  frontier: list<us.tractat.kuilt.crdt.Dot>
+  author: us.tractat.kuilt.otel.StoredAuthor? (optional)
+
+fixed us.tractat.kuilt.otel.SpanKind = enum
+  INTERNAL
+  SERVER
+  CLIENT
+  PRODUCER
+  CONSUMER
+
+fixed us.tractat.kuilt.otel.SpanRecord = fields
+  traceId: String
+  spanId: String
+  parentSpanId: String?
+  name: String
+  kind: us.tractat.kuilt.otel.SpanKind
+  startEpochNanos: Long
+  endEpochNanos: Long
+  attributes: map<String, String> (optional)
+  status: us.tractat.kuilt.otel.SpanStatus (optional)
+  causalStamp: us.tractat.kuilt.otel.CausalStamp? (optional)
+
+fixed us.tractat.kuilt.otel.SpanStatus = one of
+  us.tractat.kuilt.otel.SpanStatus.Error = fields
+    message: String
+  us.tractat.kuilt.otel.SpanStatus.Ok = fields
+  us.tractat.kuilt.otel.SpanStatus.Unset = fields
+
+growing us.tractat.kuilt.otel.StoredAuthor = fields
+  replica: us.tractat.kuilt.crdt.ReplicaId
+  author: us.tractat.kuilt.crdt.ReplicaId
+
+growing us.tractat.kuilt.otel.StoredLogSegmentIndex = fields
+  sealedSegments: list<Long>
+  active: Long
+  next: Long
+  retired: list<Long> (optional)
+  lamportHighWater: Long (optional)
+  seqHighWater: Long (optional)
+
+growing us.tractat.kuilt.otel.StoredSpans = fields
+  spans: us.tractat.kuilt.crdt.ORSet{causal: us.tractat.kuilt.crdt.Causal{store: map<us.tractat.kuilt.otel.SpanRecord, list<us.tractat.kuilt.crdt.Dot>>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}}
+  ownHighWater: Long

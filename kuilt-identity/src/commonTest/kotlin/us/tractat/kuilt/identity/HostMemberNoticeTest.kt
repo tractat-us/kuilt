@@ -11,6 +11,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A host's signed notice about one member (#4426). The golden vector is written out by hand, field by
  * field, and never derived from the encoder. Every refusal carries a control that is accepted.
@@ -19,6 +21,7 @@ class HostMemberNoticeTest {
     /** The documented layout, byte for byte, for every kind of news, then the signer list. */
     @Test
     fun everyKindIsTheDocumentedBytes() = runTest {
+        // wire vectors: member notice, each kind of news
         val documented = mapOf<News, String>(
             News.Left to "0001" + "01" + "0000",
             News.Expired to "0001" + "02" + "0000",
@@ -26,6 +29,7 @@ class HostMemberNoticeTest {
             News.Paused(untilEpochMillis = 0x0102030405060708) to "0001" + "04" + "0008" + "0102030405060708",
             News.Unpaused to "0001" + "05" + "0000",
         )
+        // not wire vectors: made up for a test, or broken on purpose
         val rows = documented.map { (news, tail) ->
             val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
             val notice = HostMemberNotice.sign(host, "room", ADMISSION, "bob", 3, news)
@@ -133,6 +137,7 @@ class HostMemberNoticeTest {
     private class Row(val news: News, val layout: String, val notice: HostMemberNotice, val signed: String)
 
     private companion object {
+        // wire vectors: member notice, up to its news
         const val TAG = "kuilt/member-notice"
         const val TAG_HEX = "6b75696c742f6d656d6265722d6e6f74696365"
         const val HEAD = "0013" + TAG_HEX + "01" + // tag, version
@@ -142,5 +147,6 @@ class HostMemberNoticeTest {
             "0008" + "0000000000000007" + // admission 7
             "0003" + "626f62" + // peer id "bob"
             "0004" + "00000003" // notice 3
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

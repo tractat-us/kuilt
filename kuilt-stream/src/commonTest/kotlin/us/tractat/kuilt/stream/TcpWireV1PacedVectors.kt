@@ -1,5 +1,6 @@
 package us.tractat.kuilt.stream
 
+// wire vectors: a paced TCP link
 /**
  * A verbatim copy of `kuilt-stream/wire/tcp-wire-v1-paced.vectors.json`, the golden vectors of a paced TCP link.
  * It is kept in step the same way as [TCP_WIRE_V1_VECTORS].

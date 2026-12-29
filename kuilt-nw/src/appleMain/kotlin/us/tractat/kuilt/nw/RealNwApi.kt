@@ -129,6 +129,13 @@ import us.tractat.kuilt.nw.cinterop.kuilt_nw_connection_receive
 private val log = KotlinLogging.logger("us.tractat.kuilt.nw.RealNwApi")
 
 /**
+ * The Bonjour TXT-record key this fabric publishes its stable [PeerId] under (Option A, #1502). A
+ * wire identifier shared only between kuilt peers — kept short (TXT keys are length-bounded). A
+ * browser reads it back to key the discovered [NwEndpoint.id].
+ */
+internal const val TXT_KEY_PEER_ID: String = "pid"
+
+/**
  * Milliseconds since this file was first touched — a **monotonic** process-local stamp for the
  * `at=` field on `nw.api.advertised-name` (#2420).
  *
@@ -1837,13 +1844,6 @@ internal class RealNwApi(
                 ref.dispose()
                 rc.api.onReceiveComplete(rc.id, rc.connection, bytes, len, hasError, errDomain, errCode)
             }
-
-        /**
-         * The Bonjour TXT-record key this fabric publishes its stable [PeerId] under (Option A, #1502). A
-         * wire identifier shared only between kuilt peers — kept short (TXT keys are length-bounded). A
-         * browser reads it back via [readPeerIdFromTxt] to key the discovered [NwEndpoint.id].
-         */
-        private const val TXT_KEY_PEER_ID = "pid"
 
         /** Stable discovery id for the single synthesized loopback peer (loopback mode has no Bonjour name). */
         private const val LOOPBACK_PEER_ID = "loopback-peer"

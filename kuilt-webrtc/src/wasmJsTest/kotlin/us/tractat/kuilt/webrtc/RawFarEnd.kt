@@ -15,6 +15,8 @@ import us.tractat.kuilt.webrtc.internal.HandshakeRunner
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacade
 import us.tractat.kuilt.webrtc.internal.RtcPeerConnectionFacadeFactory
 
+// not wire vectors: frames for a far end, whose bytes are vectors in LinkWireVectorsTest
+
 internal val HOST_AS_ANN: Rendezvous =
     Rendezvous.New(Pattern("ann"), ChosenHostId(PeerId("ann"), ChosenHostId.OldClients.TellNothing))
 

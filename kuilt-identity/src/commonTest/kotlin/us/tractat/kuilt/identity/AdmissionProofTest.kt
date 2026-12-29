@@ -12,6 +12,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The joiner's signed Admission proof. Its golden vector is written out by hand, field by field, and
  * never derived from the encoder. Every refusal arm carries a control that is accepted, so each one
@@ -22,6 +24,7 @@ class AdmissionProofTest {
     fun layoutIsTheDocumentedBytes() = runTest {
         val joiner = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val proof = sign(joiner)
+        // wire vectors: admission proof
         val expected = (
             "0011" + "6b75696c742f61646d69742d70726f6f66" + // tag "kuilt/admit-proof"
                 "02" + // version
@@ -35,6 +38,7 @@ class AdmissionProofTest {
                 "0000" + // joiner persona: none, a device
                 "0000" // host persona: none, a host acting as its device
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val split = assertNotNull(Layout.split(proof.wire), "the wire splits")
         // The negative control: the reserved field's length byte changed, and the vector no longer decodes.
         val mutated = (expected + PLACEHOLDER_SIGNATURE).withLowBitFlipped(expected.size - 1)
@@ -209,6 +213,7 @@ class AdmissionProofTest {
     fun v2LayoutIsTheDocumentedBytesWithPersonas() = runTest {
         val joiner = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val proof = signV2(joiner, JOINER_PERSONA, HOST_PERSONA)
+        // wire vectors: admission proof with personas
         val expected = (
             "0011" + "6b75696c742f61646d69742d70726f6f66" + // tag "kuilt/admit-proof"
                 "02" + // version
@@ -222,6 +227,7 @@ class AdmissionProofTest {
                 "0020" + "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f" + // joiner persona: its hash
                 "0020" + "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f" // host persona: its hash
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val split = assertNotNull(Layout.split(proof.wire), "the wire splits")
         val decoded = assertNotNull(AdmissionProof.decode(expected + PLACEHOLDER_SIGNATURE), "the vector decodes")
         assertAll(
@@ -240,6 +246,7 @@ class AdmissionProofTest {
     fun v2LayoutIsTheDocumentedBytesWithoutPersonas() = runTest {
         val joiner = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val proof = signV2(joiner, joinerPersona = null, hostPersona = null)
+        // wire vectors: admission proof without personas
         val expected = (
             "0011" + "6b75696c742f61646d69742d70726f6f66" + "02" +
                 "0004" + "726f6f6d" + "0021" + GENERATOR_COMPRESSED_HEX + "0001" + "68" + "0001" + "6a" +
@@ -248,6 +255,7 @@ class AdmissionProofTest {
                 "0000" + // no joiner persona: it joins as its device
                 "0000" // no host persona: the host acts as its device
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val decoded = assertNotNull(AdmissionProof.decode(expected + PLACEHOLDER_SIGNATURE))
         assertAll(
             { assertEquals(expected.toHexString(), joiner.signed.single().toHexString(), "layout bytes") },

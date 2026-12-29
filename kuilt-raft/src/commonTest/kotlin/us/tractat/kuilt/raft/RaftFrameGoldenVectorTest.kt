@@ -165,6 +165,7 @@ class RaftFrameGoldenVectorTest {
             SHORT_FORWARD to RaftMessage.Forward(clientRequestId = 11, command = payload),
         )
 
+        // wire vectors: the frames of a log
         const val REQUEST_VOTE =
             "9f627276bf647465726d076c6c6173744c6f67496e64657818296b6c6173744c6f675465726d06726c65616465727368" +
                 "69705472616e73666572f5ffff"
@@ -220,5 +221,6 @@ class RaftFrameGoldenVectorTest {
         const val SHORT_FORWARD =
             "9f626677bf6f636c69656e745265717565737449640b67636f6d6d616e64460017187f80ffffff"
         const val SESSION_TABLE = "bf656d61726b73bf68636c69656e742d6119012c68636c69656e742d6202ffff"
+        // end of wire vectors
     }
 }

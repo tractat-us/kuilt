@@ -6,6 +6,8 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * [expandPoint] takes a platform's `y` only when it checks out (#4032). Each arm offers a `y` that is
  * wrong in one way, and counts the calls to the common root: a wrong offer must reach the root, and a

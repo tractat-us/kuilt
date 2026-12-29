@@ -22,6 +22,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A `did:key` names a P-256 public key: `did:key:z` + base58btc(`0x80 0x24` ‖ 33-byte compressed
  * point). Syntax is checked when the value is built; [DidKey.parse] and [DidKey.verify] also check
@@ -231,6 +233,7 @@ class DidKeyTest {
         const val COMPRESSED_SIZE = 33
         const val SIGNATURE_SIZE = 64
 
+        // wire vectors: did:key
         // The same fixed points CompressedPointProbeTest decodes on every target.
         const val EVEN_COMPRESSED = "02bb5e9f71cd43e4452723479973d0326f901ed963fee59f419bba6cd8649ffb17"
         const val ODD_COMPRESSED = "0339a9e222559fa1d3da385b00368b9d29258895752e83e3f9d34dfd29d957e296"
@@ -260,6 +263,7 @@ class DidKeyTest {
 
         // The first vector's compressed point, from its JWK: y is odd, so the lead byte is 0x03.
         const val W3C_FIRST_COMPRESSED = "038a0ac59a2d3086e8a12a78fd4773a6d52a0ca61ef6c1419e15a05bcc6dafce7b"
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }
 

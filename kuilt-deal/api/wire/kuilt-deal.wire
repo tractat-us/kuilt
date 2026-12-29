@@ -1,0 +1,69 @@
+// The wire and stored formats of :kuilt-deal, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-deal:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+outside us.tractat.kuilt.deal.CardOp = one of
+  us.tractat.kuilt.deal.CardOp.DepositKey = fields
+    player: us.tractat.kuilt.core.PeerId
+    escrowedKey: us.tractat.kuilt.deal.EncryptedKey
+  us.tractat.kuilt.deal.CardOp.Encrypt = fields
+    player: us.tractat.kuilt.core.PeerId
+    newCiphertext: list<Byte>
+    proof: us.tractat.kuilt.deal.EncryptProof
+    baseEncryptedBy: list<us.tractat.kuilt.core.PeerId>
+    baseStrippedBy: list<us.tractat.kuilt.core.PeerId>
+  us.tractat.kuilt.deal.CardOp.QuorumStrip = fields
+    player: us.tractat.kuilt.core.PeerId
+    forMember: us.tractat.kuilt.core.PeerId
+    newCiphertext: list<Byte>
+    proof: us.tractat.kuilt.deal.StripProof
+    baseTrackStrippedBy: list<us.tractat.kuilt.core.PeerId>
+  us.tractat.kuilt.deal.CardOp.Strip = fields
+    player: us.tractat.kuilt.core.PeerId
+    newCiphertext: list<Byte>
+    proof: us.tractat.kuilt.deal.StripProof
+    baseEncryptedBy: list<us.tractat.kuilt.core.PeerId>
+    baseStrippedBy: list<us.tractat.kuilt.core.PeerId>
+
+outside us.tractat.kuilt.deal.CardState = fields
+  ciphertext: list<Byte>
+  encryptedBy: us.tractat.kuilt.crdt.GSet{elements: list<us.tractat.kuilt.core.PeerId>}
+  strippedBy: us.tractat.kuilt.crdt.GSet{elements: list<us.tractat.kuilt.core.PeerId>}
+  visibilityQuorum: list<us.tractat.kuilt.core.PeerId>
+  allPlayers: list<us.tractat.kuilt.core.PeerId>
+  quorumTracks: map<us.tractat.kuilt.core.PeerId, us.tractat.kuilt.deal.QuorumTrack> (optional)
+
+outside us.tractat.kuilt.deal.DeckState = fields
+  cards: list<us.tractat.kuilt.deal.CardState>
+
+outside us.tractat.kuilt.deal.EncryptProof = fields
+  bytes: list<Byte>
+
+outside us.tractat.kuilt.deal.EncryptedKey = fields
+  bytes: list<Byte>
+
+outside us.tractat.kuilt.deal.FairRandomMessage = one of
+  us.tractat.kuilt.deal.FairRandomMessage.Commit = fields
+    hash: list<Byte>
+  us.tractat.kuilt.deal.FairRandomMessage.Reveal = fields
+    secret: list<Byte>
+    nonce: list<Byte>
+
+outside us.tractat.kuilt.deal.IndexedCardOp = fields
+  cardIndex: Int
+  op: us.tractat.kuilt.deal.CardOp
+
+outside us.tractat.kuilt.deal.QuorumTrack = fields
+  ciphertext: list<Byte>
+  strippedBy: us.tractat.kuilt.crdt.GSet{elements: list<us.tractat.kuilt.core.PeerId>}
+
+outside us.tractat.kuilt.deal.SchemeKey = fields
+  raw: list<Byte>
+
+outside us.tractat.kuilt.deal.StripProof = fields
+  bytes: list<Byte>

@@ -12,6 +12,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A host's signed pass that lets one device back in. The golden layouts are written out by hand,
  * field by field — never derived from the encoder — and every refusal arm sits beside a control the
@@ -22,6 +24,7 @@ class GrantTest {
     fun layoutIsTheDocumentedBytesForAKeyIssuingToAKey() = runTest {
         // Written as v1, which every build reads: bare points for issuer and subject.
         val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), GrantSubject.Key(SUBJECT), GrantScope.Room("room-7"), ISSUED_AT, NOT_AFTER, FIXED_ID)
+        // wire vectors: grant, key to key
         val expected = (
             "000b" + "6b75696c742f6772616e74" + // tag length, "kuilt/grant"
                 "01" + // version
@@ -33,11 +36,13 @@ class GrantTest {
                 "0010" + "000102030405060708090a0b0c0d0e0f" + // grant id
                 "0000" // parent grant: empty
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertLayout(grant, expected, version = 1)
     }
 
     @Test
     fun aKeyToKeyGrantWrittenAsV2StillDecodes() {
+        // wire vectors: grant, key to key as version 2
         // No build writes this today, but the v2 layout can carry it, so decode reads it as a key to a key.
         val v2 = (
             "000b" + "6b75696c742f6772616e74" +
@@ -50,6 +55,7 @@ class GrantTest {
                 "0010" + "000102030405060708090a0b0c0d0e0f" +
                 "0000"
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val decoded = assertNotNull(Grant.decode(v2 + FixedKey.SIGNATURE), "the documented key-to-key v2 bytes decode")
         assertAll(
             { assertEquals(GrantAuthority.Key(ISSUER), decoded.issuer, "issued by a key") },
@@ -63,6 +69,7 @@ class GrantTest {
     @Test
     fun layoutIsTheDocumentedBytesForAKeyIssuingToAPersona() = runTest {
         val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, FIXED_ID)
+        // wire vectors: grant, key to persona
         val expected = (
             "000b" + "6b75696c742f6772616e74" +
                 "02" +
@@ -74,12 +81,14 @@ class GrantTest {
                 "0010" + "000102030405060708090a0b0c0d0e0f" +
                 "0000"
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertLayout(grant, expected)
     }
 
     @Test
     fun layoutIsTheDocumentedBytesForAPersonaIssuingToAKey() = runTest {
         val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Persona(PERSONA_A, ISSUER), GrantSubject.Key(SUBJECT), GrantScope.Room("room-7"), ISSUED_AT, NOT_AFTER, FIXED_ID)
+        // wire vectors: grant, persona to key
         val expected = (
             "000b" + "6b75696c742f6772616e74" +
                 "02" +
@@ -91,12 +100,14 @@ class GrantTest {
                 "0010" + "000102030405060708090a0b0c0d0e0f" +
                 "0000"
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertLayout(grant, expected)
     }
 
     @Test
     fun layoutIsTheDocumentedBytesForAPersonaIssuingToAPersona() = runTest {
         val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Persona(PERSONA_A, ISSUER), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, Grant.NO_EXPIRY, FIXED_ID)
+        // wire vectors: grant, persona to persona
         val expected = (
             "000b" + "6b75696c742f6772616e74" +
                 "02" +
@@ -108,6 +119,7 @@ class GrantTest {
                 "0010" + "000102030405060708090a0b0c0d0e0f" +
                 "0000"
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertLayout(grant, expected)
     }
 
@@ -116,6 +128,7 @@ class GrantTest {
     fun layoutIsTheDocumentedBytesForAPassGivenOnADelegation() = runTest {
         val basis = GrantBasis(PERSONA_C, setOf(DelegatedScope("b"), DelegatedScope("a")))
         val grant = Grant.issue(FixedKey(ISSUER), GrantAuthority.Key(ISSUER), GrantSubject.Persona(PERSONA_B), GrantScope.AnyRoomOfIssuer, ISSUED_AT, NOT_AFTER, FIXED_ID, basis)
+        // wire vectors: grant on a delegation
         val expected = (
             "000b" + "6b75696c742f6772616e74" +
                 "02" +
@@ -127,6 +140,7 @@ class GrantTest {
                 "0010" + "000102030405060708090a0b0c0d0e0f" +
                 "0041" + "02" + HASH_C + SCOPES_A_B_HASH // the person, then SHA-256 of 03 0161 0162
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         assertLayout(grant, expected)
         assertAll(
             { assertEquals(basis, Grant.decode(grant.wire)?.basis) },
@@ -159,6 +173,7 @@ class GrantTest {
 
     @Test
     fun v1GrantStillDecodesAsKeyToKey() = runTest {
+        // wire vectors: grant, version 1
         // A v1 grant, as every build before personas wrote it: bare points for issuer and subject.
         val v1 = (
             "000b" + "6b75696c742f6772616e74" +
@@ -171,6 +186,7 @@ class GrantTest {
                 "0010" + "000102030405060708090a0b0c0d0e0f" +
                 "0000"
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val decoded = assertNotNull(Grant.decode(v1 + FixedKey.SIGNATURE), "the documented v1 bytes decode")
         // A real v1 pass a device stored before upgrading: signed over the v1 layout, it still verifies.
         val host = DeviceKey.generate()
@@ -578,6 +594,7 @@ class GrantTest {
     }
 
     private companion object {
+        // wire vectors: the keys and hashes in the grants
         /** The two fixed points of `CompressedPointProbeTest`, one of each parity. */
         const val EVEN_POINT = "02bb5e9f71cd43e4452723479973d0326f901ed963fee59f419bba6cd8649ffb17"
         const val ODD_POINT = "0339a9e222559fa1d3da385b00368b9d29258895752e83e3f9d34dfd29d957e296"
@@ -592,6 +609,7 @@ class GrantTest {
         const val HASH_C = "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
         /** SHA-256 of `03 0161 0162`, the scope field listing "a" and "b", computed outside this code. */
         const val SCOPES_A_B_HASH = "6ca8f8c6164adc971fad3bf94403948c93dd3fd1479a25e385a3e952d68be63f"
+        // not wire vectors: made up for a test, or broken on purpose
         val PERSONA_A = PersonaId.of(StatementHash(HASH_A.hexToByteArray()))
         val PERSONA_B = PersonaId.of(StatementHash(HASH_B.hexToByteArray()))
         val PERSONA_C = PersonaId.of(StatementHash(HASH_C.hexToByteArray()))

@@ -23,8 +23,8 @@ import kotlin.time.Duration.Companion.minutes
  * the time, up to [LONGEST].
  *
  * **A peer starts again from the beginning** in two ways:
- * - It came back and read on, for [stallBound] or longer. An app that hangs takes what fits in a buffer and stops. A peer whose
- *   network was out reads on as soon as it is back.
+ * - It came back and kept up, for [stallBound] or longer: it read on, or owed nothing. An app that hangs takes what fits in a buffer and
+ *   stops. A peer whose network was out keeps up as soon as it is back.
  * - It did not stop reading within [LONGEST] of being let back in. A stall is found a [stallBound] later.
  *
  * Only a stall counts. A link that broke, or was replaced, says nothing about the far end. Nor does one whose path was out,
@@ -48,12 +48,12 @@ internal class StalledPeers(private val stallBound: Duration, private val scope:
     private val _keptOut = MutableStateFlow(emptySet<PeerId>())
     val keptOut: StateFlow<Set<PeerId>> = _keptOut.asStateFlow()
 
-    /** [peer] has just been let go for a stall, on a link on which it had read on [for][readOnFor] so long. [wakes] starts the timer. */
-    fun add(peer: PeerId, readOnFor: Duration, wakes: Wakeups): Unit = lock.withLock {
+    /** [peer] has just been let go for a stall, on a link on which it had kept up [for][keptUpFor] so long. [wakes] starts the timer. */
+    fun add(peer: PeerId, keptUpFor: Duration, wakes: Wakeups): Unit = lock.withLock {
         val before = stalls[peer]
         before?.timer?.cancel()
         val keptOutFor =
-            if (before == null || readOnFor >= stallBound) Duration.ZERO
+            if (before == null || keptUpFor >= stallBound) Duration.ZERO
             else (before.keptOutFor * 2).coerceIn(stallBound, maxOf(LONGEST, stallBound))
         val stall = Stall(keptOutFor).also { stalls[peer] = it }
         if (keptOutFor.isPositive()) _keptOut.value += peer

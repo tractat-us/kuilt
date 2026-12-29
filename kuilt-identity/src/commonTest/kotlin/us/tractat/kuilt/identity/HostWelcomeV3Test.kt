@@ -10,6 +10,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The host's signed `Welcome` that lists who is present (#4425, #4426). The golden vector is written out by
  * hand, field by field, and never derived from the encoder. Every refusal carries a control that is accepted.
@@ -183,6 +185,7 @@ class HostWelcomeV3Test {
 
     private companion object {
         const val TAG = "kuilt/welcome"
+        // wire vectors: welcome
         const val TAG_HEX = "6b75696c742f77656c636f6d65"
         const val HASH_A = "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
         const val HASH_B = "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
@@ -224,5 +227,6 @@ class HostWelcomeV3Test {
             "0008" + "0000000000000001" + // one admission so far
             "0000" + // nobody else
             HOST
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

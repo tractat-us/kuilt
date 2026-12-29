@@ -26,6 +26,9 @@ import kotlin.random.Random
  */
 public const val OVERLAY_UNICAST_CHANNEL: String = "overlay-unicast"
 
+/** The [Room.channel][us.tractat.kuilt.session.Room.channel] that Raft's frames go on, between servers and clients. */
+internal const val RAFT_ROOM_CHANNEL: String = "raft"
+
 /**
  * One server's view of the two-tier overlay — the piece that survives a client's
  * **failover** to a different server (slice 5D).

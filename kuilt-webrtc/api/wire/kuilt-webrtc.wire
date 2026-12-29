@@ -1,0 +1,21 @@
+// The wire and stored formats of :kuilt-webrtc, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-webrtc:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+open us.tractat.kuilt.webrtc.SignalingMessage = one of
+  answer = fields
+    sdp: String
+  bye = fields
+  ice = fields
+    candidate: String
+    sdpMid: String? (optional)
+    sdpMLineIndex: Int? (optional)
+  offer = fields
+    sdp: String
+  role = fields
+    host: Boolean

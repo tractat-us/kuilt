@@ -205,6 +205,7 @@ class DDSketchAddBucketsTest {
         Cbor.encodeToByteArray(DDSketch.serializer(), sketch).joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
 
     private companion object {
+        // wire vectors: a DDSketch with two values in one bucket
         /**
          * Two values from r1 in the bucket holding 10.0 and nothing else. Decoded: `positive`
          * `{116 (0x1874): {counts: {"r1": 2}}}`, then an empty `negative` map, and `zeros` and
@@ -215,5 +216,6 @@ class DDSketchAddBucketsTest {
             "bf7072656c61746976654163637572616379fb3f847ae147ae147b6f6d696e496e646578656456616c7565fb3e112e0be826d6956f" +
                 "6d6178496e646578656456616c7565fb43abc16d674ec80068706f736974697665bf1874bf66636f756e7473bf62723102ffffff" +
                 "686e65676174697665bfff657a65726f73bf66636f756e7473bfffff696f766572666c6f7773bf66636f756e7473bfffffff"
+        // end of wire vectors
     }
 }
