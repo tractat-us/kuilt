@@ -470,6 +470,16 @@ import us.tractat.kuilt.identity.VersionRange
  * A v33 build does not read the field and does not send it. So where only v33 voters could tell, such a member stays outside, as it did
  * before. Nothing else differs between the two, so [MIN_SUPPORTED] stays at 33.
  *
+ * ## Version 35 — a Raft message says what its reader has to know (#4572)
+ *
+ * Nothing in the handshake above changes. What changes is every message of Raft. An entry, a snapshot and a forwarded proposal can now
+ * say that their reader has to know something newer, and a node that does not gives its app nothing from there on. An older
+ * build would skip that and hand its app what it cannot read, so every message has a new tag as well.
+ *
+ * An older member joins the room, but neither reads any Raft message of the other, so the two would never share a game. So [MIN_SUPPORTED]
+ * moves up to 35, and a v34 joiner is refused with [RejectCode.ProtocolMismatch]. Between two servers of a `:kuilt-cluster`
+ * nothing checks this number, so they upgrade together.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -481,10 +491,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 34
+    public const val CURRENT: Int = 35
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 33
+    public const val MIN_SUPPORTED: Int = 35
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
