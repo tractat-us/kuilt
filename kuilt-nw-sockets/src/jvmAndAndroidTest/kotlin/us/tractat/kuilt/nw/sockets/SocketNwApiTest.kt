@@ -456,7 +456,7 @@ class SocketNwApiTest {
             repeat(200) {
                 val doomed = AsynchronousChannelGroup.withFixedThreadPool(1, daemons)
                 val owner = CoroutineScope(Dispatchers.Default + Job(currentCoroutineContext()[Job]))
-                val api = SocketNwApi(PskSockets(key, doomed, SecureRandom()), chatty, InetAddress.getLoopbackAddress(), owner)
+                val api = SocketNwApi(PskSockets(key, doomed, SecureRandom(), owner), chatty, InetAddress.getLoopbackAddress(), owner)
                 api.startListening("host", SERVICE_TYPE)
                 api.listenerState.first { it == NwListenerState.Ready }
                 doomed.shutdownNow()

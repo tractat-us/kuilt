@@ -1,11 +1,18 @@
 package us.tractat.kuilt.nw.sockets
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import org.bouncycastle.tls.crypto.impl.bc.BcTlsCrypto
 import us.tractat.kuilt.test.assertAll
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousSocketChannel
 import java.security.SecureRandom
@@ -16,7 +23,10 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * How a link ends, against a peer these tests drive message by message, so that what arrives together
@@ -118,7 +128,7 @@ class PskSocketEndingsTest {
             socket.writeFully(tls.takeOutput())
             tls.offer(buffer, socket.read(buffer))
         }
-        val link = PskSocketLink(socket, tls, closeTimeout = 20.seconds)
+        val link = PskSocketLink(socket, tls, closeTimeout = 20.seconds, Lateness(), scope)
         val accepted = host.accepted.receive()
 
         coroutineScope {
@@ -131,15 +141,108 @@ class PskSocketEndingsTest {
             assertTrue(link.isOpen, "the goodbye had not gone out yet")
             channel.release()
         }
-        assertFalse(link.isOpen)
+        assertAll({ assertFalse(link.isOpen) }, { assertTrue(link.holdsSocket, "until the peer has closed too") })
         assertNull(accepted.receive(), "the peer must hear the goodbye")
+        link.awaitSocketGone()
         accepted.close()
         host.stop()
     }
 
+    // ── a closed link waits for its peer to close too (#4784) ────────────────
+
+    /** Closes a link to a peer that never closes, and gives [body] both. The peer has heard the goodbye by then. */
+    private suspend fun Loopback.closedTowardAPeerThatStays(
+        lateness: Lateness,
+        scope: CoroutineScope = this.scope,
+        body: suspend (PskSocketLink, AsyncSocket) -> Unit,
+    ) = acceptByHand { address, accept ->
+        coroutineScope {
+            val accepting = async { accept() }
+            val link = PskSockets(key, group, SecureRandom(), scope, lateness = lateness).dial(address)
+            val (peer, tls) = accepting.await()
+            link.close()
+            val buffer = ByteArray(4096)
+            while (!tls.isClosed) tls.offer(buffer, peer.read(buffer))
+            assertEquals(-1, peer.read(buffer), "our end of the stream comes right behind the goodbye")
+            assertAll({ assertFalse(link.isOpen) }, { assertTrue(link.holdsSocket) })
+            body(link, peer)
+            peer.close()
+        }
+    }
+
+    private suspend fun PskSocketLink.awaitSocketGone(): Duration {
+        val start = TimeSource.Monotonic.markNow()
+        while (holdsSocket) delay(5.milliseconds)
+        return start.elapsedNow()
+    }
+
+    @Test
+    fun aClosedLinkGivesUpOnAPeerThatIsSilent() = onLoopback {
+        closedTowardAPeerThatStays(Lateness(silence = 300.milliseconds, total = 50.seconds)) { link, _ ->
+            val took = link.awaitSocketGone()
+            assertTrue(took in 200.milliseconds..10.seconds, "$took")
+        }
+    }
+
+    @Test
+    fun aClosedLinkGivesUpOnAPeerThatGoesOnSending() = onLoopback {
+        closedTowardAPeerThatStays(Lateness(silence = 40.seconds, total = 1.seconds)) { link, peer ->
+            assertFailsWith<IOException> {
+                while (true) {
+                    peer.writeFully(ByteArray(10))
+                    delay(10.milliseconds)
+                }
+            }
+            assertFalse(link.holdsSocket)
+        }
+    }
+
+    @Test
+    fun aClosedLinkGivesUpOnAPeerThatSendsTooMuch() = onLoopback {
+        closedTowardAPeerThatStays(Lateness(silence = 40.seconds, total = 50.seconds, bytes = 100_000)) { link, peer ->
+            peer.writeFully(ByteArray(99_999))
+            delay(300.milliseconds)
+            assertTrue(link.holdsSocket, "one byte short of too much")
+            peer.writeFully(ByteArray(1))
+            link.awaitSocketGone()
+        }
+    }
+
+    @Test
+    fun droppingAClosedLinkEndsItsWait() = onLoopback {
+        closedTowardAPeerThatStays(Lateness(silence = 40.seconds, total = 50.seconds)) { link, _ ->
+            link.drop()
+            assertFalse(link.holdsSocket)
+        }
+    }
+
+    @Test
+    fun cancellingTheScopeEndsTheWaitOfAClosedLink() = onLoopback {
+        val owner = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
+        closedTowardAPeerThatStays(Lateness(silence = 40.seconds, total = 50.seconds), owner) { link, _ ->
+            owner.coroutineContext.job.cancelAndJoin()
+            assertFalse(link.holdsSocket)
+        }
+    }
+
+    @Test
+    fun closingInACancelledScopeHoldsNoSocket() = onLoopback {
+        val owner = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
+        acceptByHand { address, accept ->
+            coroutineScope {
+                val accepting = async { accept() }
+                val link = PskSockets(key, group, SecureRandom(), owner).dial(address)
+                owner.cancel()
+                link.close()
+                assertTrue(link.awaitSocketGone() < 5.seconds, "nothing waits for the peer in a scope that has gone")
+                accepting.await().first.close()
+            }
+        }
+    }
+
     @Test
     fun runningOutOfDescriptorsIsReportedLikeAnyOtherFailure() = onLoopback {
-        val starved = PskSockets(key, groupWithNoSocketsLeft(), SecureRandom())
+        val starved = PskSockets(key, groupWithNoSocketsLeft(), SecureRandom(), scope)
         val failure = assertFailsWith<PskSocketException> { starved.dial(InetSocketAddress("127.0.0.1", 9)) }
         assertTrue("Too many open files" in failure.allMessages(), failure.allMessages())
     }

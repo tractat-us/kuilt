@@ -173,7 +173,8 @@ internal class SocketNwApi(
     /**
      * Frees the port, says goodbye on every connection and stops. Everything afterwards is refused. Returns
      * before the last goodbye has gone out: the children of the scope given at construction can be waited on,
-     * and take as long as a goodbye may, or as withdrawing the advertisement does if that is longer.
+     * and take as long as a goodbye may, or as withdrawing the advertisement does if that is longer. The sockets
+     * wait for the peers to close too, in the scope of [sockets] and for as long as [Lateness] lets them.
      */
     override fun close() {
         val open = lock.withLock {
@@ -507,7 +508,7 @@ internal class SocketNwApi(
             work = scope.launch(start = CoroutineStart.LAZY) { run() }
             // Whichever way it ends, even if it never started.
             work.invokeOnCompletion {
-                link.drop()
+                if (link.isOpen) link.drop() // a link that has said its goodbye waits for its peer, and then closes itself
                 reportClosed(failure.takeUnless { isHangingUp })
             }
         }

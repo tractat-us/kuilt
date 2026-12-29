@@ -55,8 +55,9 @@ internal class Loopback(val group: AsynchronousChannelGroup, val scope: Coroutin
         key: NwPskMaterial,
         handshakeTimeout: Duration = 20.seconds,
         closeTimeout: Duration = 2.seconds,
+        lateness: Lateness = Lateness(),
         unfinishedLimit: HandshakeLimit = HandshakeLimit(total = 64, perAddress = 8),
-    ): PskSockets = PskSockets(key, group, SecureRandom(), handshakeTimeout, closeTimeout, unfinishedLimit)
+    ): PskSockets = PskSockets(key, group, SecureRandom(), scope, handshakeTimeout, closeTimeout, lateness, unfinishedLimit)
 
     /** A server socket bound to a port the system picked, handed over still bound. */
     fun boundServer(): AsynchronousServerSocketChannel = AsynchronousServerSocketChannel.open(group)

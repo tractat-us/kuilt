@@ -43,7 +43,7 @@ internal fun socketNwLoom(
     stallBound: Duration = NwLoom.DEFAULT_STALL_BOUND,
     replacementBound: Duration = NwLoom.DEFAULT_REPLACEMENT_BOUND,
 ): NwLoom {
-    val sockets = PskSockets(NwPsk.derive(roomKey, serviceType), group, secureRandom)
+    val sockets = PskSockets(NwPsk.derive(roomKey, serviceType), group, secureRandom, scope)
     val binding = SocketNwApi(sockets, discovery, listenAddress, scope)
     return NwLoom(
         binding, serviceType, selfId, policy, random, weaveTimeout, wovenPathGrace, weaveReturns,
