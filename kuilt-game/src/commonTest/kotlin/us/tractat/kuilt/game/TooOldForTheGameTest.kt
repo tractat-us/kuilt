@@ -22,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -102,6 +103,27 @@ class TooOldForTheGameTest {
             )
         }
 
+    /** The app gets an exception and no session, so it has nothing to close the node with. It may close its store next. */
+    @Test
+    fun `a host who was told so writes nothing more and is not the host any longer`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val peers = PeerTable(this)
+        val store = CountsWrites()
+        store.saveTermAndVotedFor(1, null)
+        store.appendEntries(listOf(LogEntry(index = 1, term = 1, command = "X".encodeToByteArray(), needs = 1)))
+        val old = peers.start("host", peers.host(peerCount = 2, storage = store))
+        peers.advance(10.milliseconds)
+        assertEquals("LogNeedsUpdateException", old.outcome())
+        val writes = store.writes
+        peers.advance(10.seconds)
+        val another = peers.start("zed", peers.host(peerCount = 1))
+        peers.advance(SETTLED)
+
+        assertAll(
+            { assertEquals(writes, store.writes) },
+            { assertEquals(IN_GAME, another.outcome(), "zed can host") },
+        )
+    }
+
     /** The whole group waits, so nobody shows a leader. The gallery is marked closed, and he has a place in it. */
     @Test
     fun `a spectator who comes back while the group waits for an update`() = playing { table ->
@@ -159,6 +181,14 @@ class TooOldForTheGameTest {
 
     private class FromANewerKuilt(private val store: InMemoryRaftStorage = InMemoryRaftStorage()) : RaftStorage by store {
         override suspend fun loadSnapshot(): StoredSnapshot? = store.loadSnapshot()?.let { StoredSnapshot(it.meta.copy(needs = 1), it.state) }
+    }
+
+    private class CountsWrites(private val store: InMemoryRaftStorage = InMemoryRaftStorage()) : RaftStorage by store {
+        var writes = 0
+            private set
+
+        override suspend fun saveTermAndVotedFor(term: Long, votedFor: NodeId?) = store.saveTermAndVotedFor(term, votedFor).also { writes++ }
+        override suspend fun appendEntries(entries: List<LogEntry>) = store.appendEntries(entries).also { writes++ }
     }
 
     /** The store as a newer kuilt sees it, which can read all of it. */
