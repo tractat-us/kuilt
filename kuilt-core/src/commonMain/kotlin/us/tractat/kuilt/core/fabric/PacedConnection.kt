@@ -218,7 +218,7 @@ internal class PacedConnection(
      * Give [frame] its place on this link, behind all that was given before. It suspends nobody and wakes nobody, so it may be
      * called under the caller's lock. The caller then calls [GivenFrame.start] outside it.
      *
-     * @param last nothing follows it on this link, and it is of one piece. [awaitQuiet] does not wait for it: the far end learns
+     * @param last nothing follows it on this link, and it is of one piece. Neither [awaitQuiet] nor a flush waits for it: the far end learns
      *   as much from the end of the link.
      */
     fun give(frame: ByteArray, last: Boolean = false): GivenFrame {
@@ -388,8 +388,9 @@ internal class PacedConnection(
             to == outgoing.frame.size -> {
                 lock.withLock {
                     outbox.remove(outgoing)
-                    // Only this coroutine offers pieces, so the last one so far is this frame's.
-                    sentPieces = pace.offeredSoFar()
+                    // Only this coroutine offers pieces, so the last one so far is this frame's. A mesh's goodbye is nothing an app sent, and
+                    // on the dead link that it usually ends nobody will report it.
+                    if (!outgoing.last) sentPieces = pace.offeredSoFar()
                 }
                 lookWhetherQuiet()
                 outgoing.done.complete(Handover.Whole)
@@ -422,7 +423,7 @@ internal class PacedConnection(
     }
 
     /**
-     * Suspends until the far end has reported every piece of each frame whose [send] had returned before this call. Its kuilt has then
+     * Suspends until the far end has reported every piece of each frame whose [send] had returned before this call, but for a last one ([give]). Its kuilt has then
      * read them off the link, so nothing that a close does to the transport can lose one.
      *
      * It goes by the count that a report names. A frame behind them doesn't hold it up, begun or not, and a report that names the same

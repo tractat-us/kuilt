@@ -7933,7 +7933,7 @@ internal class SeamRoom(
                 // The close that follows loses whatever the seam still has queued, this frame included.
                 seam.flush(Duration.INFINITE)
             }
-                ?: logger.info { "room.goodbye.dropped self=${selfId.value} budget=$goodbyeBudget: the seam did not take it" }
+                ?: logger.info { "room.goodbye.dropped self=${selfId.value} budget=$goodbyeBudget: the seam did not take it, or not every link confirmed it" }
         } catch (failure: Throwable) {
             logger.debug { "room.goodbye.failed self=${selfId.value}: $failure" }
         }

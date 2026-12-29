@@ -83,6 +83,10 @@ import kotlin.concurrent.Volatile
  * [disconnect] delivers `connectionClosed` to the OTHER device only (a peer that cancels its own
  * side tears it down directly; only the remote observes the close) and drops the link.
  *
+ * A device that has stopped both roles holds no link, as [NwApi] asks of every binding (#4367): the radio hangs up what it still has, and refuses
+ * each dial from it or to it until it listens or browses again. Without that a link could stay open for ever whose opening the seam had not yet
+ * read when it closed.
+ *
  * ## Chunked receive — [maxChunkBytes] / [betweenChunks] (#2479)
  * A real `nw_connection_receive` hands over **at most ~64 KiB per completion**, so a 16 MiB frame
  * reaches the far end as 256+ separate `bytesReceived` events. This fake delivered every payload
@@ -310,6 +314,17 @@ internal class FakeNwRadio {
     private val listening = mutableMapOf<String, Listening>()
     private val browsing = mutableMapOf<String, Browsing>()
 
+    /** The devices whose session is over: both roles have been stopped, and neither has begun again. A device that never had one is not here. */
+    private val ended = mutableSetOf<String>()
+
+    private val _leftToTheBinding = mutableListOf<NwConnectionId>()
+
+    /**
+     * The connections that a device still had when it stopped both roles, as that device names them. The radio hung them up. A closing seam hangs up
+     * all that it knows of, so these are ones that it never heard of. A test that asks whether the seam itself hung up looks here.
+     */
+    val leftToTheBinding: List<NwConnectionId> get() = lock.withLock { _leftToTheBinding.toList() }
+
     /**
      * Emitted-endpoint-id → the device ids advertising it, in advertise order, populated on
      * [markListening] (#1502/#2416). This is the fake twin of `RealNwApi.endpointsById`: when two devices
@@ -531,6 +546,7 @@ internal class FakeNwRadio {
         val deliveries = lock.withLock {
             val l = Listening(serviceName, serviceType, peerId, txtResolved)
             listening[deviceId] = l
+            ended -= deviceId
             // Register the id → device mappings (the fake twin of RealNwApi.endpointsById). Under a shared
             // serviceName with no peerId, a later listener OVERWRITES an earlier one on the same id — the
             // self/peer collapse Option A prevents.
@@ -601,6 +617,7 @@ internal class FakeNwRadio {
             deliveriesFor(gone, gone.serviceType)
         }
         for (d in deliveries) d.browser.emitEndpointLost(d.endpoint)
+        hangUpIfOver(deviceId)
     }
 
     /**
@@ -614,6 +631,7 @@ internal class FakeNwRadio {
     suspend fun markBrowsing(deviceId: String, serviceType: String, includeTxtRecord: Boolean = false) {
         val deliveries = lock.withLock {
             browsing[deviceId] = Browsing(serviceType, includeTxtRecord)
+            ended -= deviceId
             // Deliver every device already listening on the type to this browser — INCLUDING
             // itself if it also advertises `serviceType` (real mDNS returns self; see class KDoc / #1485).
             val browser = devices.getValue(deviceId)
@@ -624,8 +642,19 @@ internal class FakeNwRadio {
         for (d in deliveries) d.browser.emitEndpointFound(d.endpoint)
     }
 
-    fun markStopBrowsing(deviceId: String) {
+    suspend fun markStopBrowsing(deviceId: String) {
         lock.withLock { browsing.remove(deviceId) }
+        hangUpIfOver(deviceId)
+    }
+
+    /** What `RealNwApi` does in both of its stops: with neither role running, the session is over and nobody else can name what is left. */
+    private suspend fun hangUpIfOver(deviceId: String) {
+        val left = lock.withLock {
+            if (deviceId in listening || deviceId in browsing) return
+            ended += deviceId
+            links.values.filter { it.deviceId == deviceId }.map { it.connectionId }.also { _leftToTheBinding += it }
+        }
+        left.forEach { disconnect(deviceId, it) }
     }
 
     /** Whether [deviceId]'s browser is running right now (#4355). */
@@ -656,6 +685,9 @@ internal class FakeNwRadio {
                 else -> resolutionBias(endpoint.id, owners.toList())
             }
             require(accepterId in devices) { "no device for endpoint '${endpoint.id}'" }
+            // Under the lock that [hangUpIfOver] looks under, so that no link can come between the two.
+            if (dialerDeviceId in ended) throw NwConnectFailedException("no session is running, so endpoint '${endpoint.id}' was not dialled")
+            if (accepterId in ended) throw NwConnectFailedException("nobody listens at endpoint '${endpoint.id}'")
             val connIdDialer = nextConnId(dialerDeviceId)
             val connIdAccepter = nextConnId(accepterId)
             val link = Link(dialerDeviceId, connIdDialer, accepterId, connIdAccepter, endpoint.id)

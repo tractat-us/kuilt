@@ -8,6 +8,7 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -15,8 +16,8 @@ import kotlin.test.assertTrue
  * Closing a seam hangs up a link that is still opening (#4367). The far end may have it open already, and list us. If the link outlived us,
  * it would go on listing us: a ghost player.
  *
- * [FakeNwRadio] closes a link only when it is told to, so nothing but the seam's own [disconnect][NwApi.disconnect] can turn these green.
- * Apple's binding also hangs up by itself once it is stopped, which `NwStoppedHangsUpTest` covers.
+ * A binding also hangs up by itself once it is stopped, which `NwStoppedHangsUpTest` covers for Apple's. That is for a link the seam cannot name.
+ * [FakeNwRadio] does the same and keeps a list of them, so a link that the seam should have hung up itself shows there.
  */
 class NwCloseUnresolvedLinkTest {
 
@@ -50,7 +51,32 @@ class NwCloseUnresolvedLinkTest {
                 { assertEquals(setOf(leaver.selfId), listedByLeaver, "rig: it was still opening here") },
                 { assertEquals(setOf(stayer.selfId, leaver.selfId), listedByStayer, "rig: it was open at the far end") },
                 { assertFalse(radio.isLive(link.dialerConnectionId), "the link must be hung up") },
+                { assertEquals(emptyList(), radio.leftToTheBinding, "and by the seam itself") },
                 { assertEquals(setOf(stayer.selfId), stayer.peers.value, "the far end must stop listing us") },
             )
+        }
+
+    /** The seam closes before it has read that the link opened. It cannot name the link, so the binding hangs up, and later dials are refused. */
+    @Test
+    fun aLinkTheSeamHasNotHeardOfIsHungUpByTheBinding() =
+        nwTest {
+            val radio = FakeNwRadio()
+            val apiOfLeaver = FakeNwApi(radio, deviceId = "leaver", serviceName = "svc-leaver").apply { holdOpened = { true } }
+            val leaver = seam(apiOfLeaver, "leaver")
+            FakeNwApi(radio, deviceId = "stayer", serviceName = "svc-stayer")
+            val toStayer = NwEndpoint(id = "ep-stayer", serviceName = "svc-stayer")
+            val link = radio.connect("leaver", toStayer)
+            val wasLive = radio.isLive(link.dialerConnectionId)
+
+            leaver.close()
+
+            assertAll(
+                { assertTrue(wasLive, "rig: the link was open") },
+                { assertEquals(1, apiOfLeaver.heldOpenedCount, "rig: and the seam was not told") },
+                { assertFalse(radio.isLive(link.dialerConnectionId)) },
+                { assertEquals(listOf(link.dialerConnectionId), radio.leftToTheBinding) },
+            )
+            assertFailsWith<NwConnectFailedException> { radio.connect("leaver", toStayer) }
+            assertFailsWith<NwConnectFailedException> { radio.connect("stayer", NwEndpoint(id = "ep-leaver", serviceName = "svc-leaver")) }
         }
 }
