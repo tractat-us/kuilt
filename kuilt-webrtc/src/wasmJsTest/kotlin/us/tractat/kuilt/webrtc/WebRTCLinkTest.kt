@@ -266,6 +266,11 @@ class WebRTCLinkTest {
      */
     @Test
     fun aBrowserWithSmallMessagesSendsLargeFrames() = pair(maxMessageBytes = 16 * 1024, farMaxMessageBytes = 32 * MIB) { ann, bob ->
+        // First, since a broadcast over the budget is dropped in silence, and the wait below would then never end.
+        assertAll(
+            { assertEquals(16 * MIB, ann.maxPayloadBytes, "Ann's budget") },
+            { assertEquals(16 * MIB, bob.maxPayloadBytes, "Bob's budget") },
+        )
         val toAnn = async { ann.incoming.first() }
         val toBob = async { bob.incoming.first() }
         val large = ByteArray(16 * MIB) { (it % 251).toByte() }
@@ -273,7 +278,6 @@ class WebRTCLinkTest {
         bob.broadcast(large)
         val got = listOf(toBob.await(), toAnn.await())
         assertAll(
-            { assertEquals(listOf<Int?>(16 * MIB, 16 * MIB), listOf(ann.maxPayloadBytes, bob.maxPayloadBytes)) },
             { assertTrue(got.all { it.toByteArray().contentEquals(large) }, "each frame whole") },
             { assertEquals(listOf<SeamState>(SeamState.Woven, SeamState.Woven), listOf(ann.state.value, bob.state.value)) },
         )

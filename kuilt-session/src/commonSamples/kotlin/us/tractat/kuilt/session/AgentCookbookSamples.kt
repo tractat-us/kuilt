@@ -56,7 +56,7 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
     }
 
 /**
- * Chunk arbitrary bytes over a room channel, using the channel's published budget.
+ * Chunk arbitrary bytes over a room channel, within the channel's published budget and 64 KiB.
  *
  * The channel budget reserves space for both the relay envelope and the channel header. Sizing
  * to the fabric's own limit instead is the #2047 trap: it fits until the roster diverges and the
@@ -71,13 +71,15 @@ public suspend fun chunkToTheRoomsBudgetSample(room: Room, peer: PeerId, blob: B
         // it under you mid-blob. null means "this fabric names no ceiling" — unknown, not
         // unbounded; floored at 1 because the budget is legitimately 0 on a fabric whose ceiling is
         // under the relay and channel reservations.
-        val budget = (ch.maxPayloadBytes ?: DEFAULT_CHUNK_BYTES).coerceAtLeast(1)
-        val end = minOf(start + budget, blob.size)
+        // And no more than 64 KiB, whatever the budget is. A heartbeat waits behind the frame before
+        // it, so frames of 16 MiB on a slow link would make each end take the other for lost.
+        val chunk = minOf(ch.maxPayloadBytes ?: DEFAULT_CHUNK_BYTES, LARGEST_CHUNK_BYTES).coerceAtLeast(1)
+        val end = minOf(start + chunk, blob.size)
         // Index arithmetic, not `asSequence().chunked()` — the latter boxes every byte and builds
         // an ArrayList<Byte> per chunk. On a blob big enough to need chunking that is the point.
         // A frame that will not fit the wire makes sendTo report PayloadTooLarge (addressed sends
         // do) while broadcast drops it with a log (lossy by contract) — neither surfaces the
-        // fabric's own oversize error. A chunk at the budget fits on every route.
+        // fabric's own oversize error. A chunk within the budget fits on every route.
         ch.sendTo(peer, blob.copyOfRange(start, end))
         start = end
     }
@@ -85,6 +87,9 @@ public suspend fun chunkToTheRoomsBudgetSample(room: Room, peer: PeerId, blob: B
 
 /** A chunk size for a fabric that publishes no ceiling of its own. Small enough for any transport. */
 private const val DEFAULT_CHUNK_BYTES: Int = 16 * 1024
+
+/** Everything behind a chunk waits for the whole of it, and this much takes a slow link of 64 KiB/s one second. */
+private const val LARGEST_CHUNK_BYTES: Int = 64 * 1024
 
 /**
  * Read the per-session id both peers already agreed on, instead of minting one and replicating it.

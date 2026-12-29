@@ -244,6 +244,35 @@ class QuilterHeldWritesTest {
             )
         }
 
+    /** What is behind a frame waits for all of it. So a seam that carries more, or does not say, gets no larger frame for it. */
+    @Test
+    fun `held writes are joined to no more than 256 KiB where a frame may be 16 MiB`() = joinedTo256KiB(limit = 16 * 1024 * 1024)
+
+    @Test
+    fun `held writes are joined to no more than 256 KiB where the seam names no limit`() = joinedTo256KiB(limit = null)
+
+    /** Forty values of 10 kB are written three times over, so that what waits outweighs the state. One alone may be larger, since it cannot be split. */
+    private fun joinedTo256KiB(limit: Int?) =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val seam = WaitingBroadcasts(fake(), limit)
+            val quilter = quilterOn(seam, LWWMap.empty(), MAP_MESSAGES)
+            runCurrent()
+            repeat(120) { i -> quilter.mutate { it.set(self, i.toLong(), "key-${i % 40}", "$i".padEnd(10_000, 'x')) } }
+            quilter.mutate { it.set(self, 120L, "large", "x".repeat(400_000)) }
+            runCurrent()
+            seam.endAll()
+            runCurrent()
+
+            val arrived = seam.sent.map { MAP_MESSAGES.decode(it) }.filterIsInstance<QuiltMessage.Delta>()
+                .fold(LWWMap.empty<String, String>()) { all, delta -> all.piece(MAP_MESSAGES.decodeState(delta.delta)) }
+            val sizes = seam.sent.map { it.size }
+            assertAll(
+                { assertEquals(1, sizes.count { it > 256 * 1024 }, "only the large one: $sizes") },
+                { assertTrue(sizes.count { it in 200 * 1024..256 * 1024 } > 1, "rig: the others were joined: $sizes") },
+                { assertEquals(quilter.state.value, arrived, "every write was sent") },
+            )
+        }
+
     /** Overwrites replace each other, so far more of them fit one frame than their sizes add up to. */
     @Test
     fun `overwrites past the frame limit are still held as one delta`() =

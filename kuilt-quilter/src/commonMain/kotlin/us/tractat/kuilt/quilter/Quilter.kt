@@ -70,6 +70,12 @@ internal const val RECENT_ROOTS: Int = 16
  */
 internal val REPLAY_PAUSE: Duration = 5.seconds
 
+/**
+ * The most that writes held back are joined to, however much a frame may carry. Everything behind a frame
+ * waits for the whole of it, heartbeats too. One write alone may be larger, and so may a whole state.
+ */
+internal const val LARGEST_JOINED_BYTES: Int = 256 * 1024
+
 /** For how many evicted authors a [Quilter] remembers how far it had heard them: about 25 kB at most. */
 internal const val REMEMBERED_CURSORS: Int = 256
 
@@ -1722,14 +1728,14 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Whether [a] and [b] joined are sure to fit one frame. `false` before the limit was ever read
-     * ([notePayloadLimit]).
+     * Whether [a] and [b] joined are sure to fit one frame, of [LARGEST_JOINED_BYTES] at most. `false`
+     * before the limit was ever read ([notePayloadLimit]).
      *
      * The weights added are an upper bound that overwrites leave far too high, so [a] is encoded and
      * weighed afresh before the answer is no. Under [lock].
      */
     private fun fitTogether(a: HeldDelta<S>, b: HeldDelta<S>): Boolean {
-        val limit = (payloadLimit.value ?: return false).bytes ?: return true
+        val limit = minOf((payloadLimit.value ?: return false).bytes ?: Int.MAX_VALUE, LARGEST_JOINED_BYTES)
         if (a.weight + b.weight <= limit) return true
         a.weight = encodeDelta(nextSeq + 1, a.delta).size.toLong()
         return a.weight + b.weight <= limit

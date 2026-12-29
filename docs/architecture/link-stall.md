@@ -222,6 +222,9 @@ frame the app takes frees one place, and the links take turns for it. Each link 
 every five frames the app takes. The app must take five frames in 10 s to keep all five. An app that
 takes one frame in 10 s keeps one flooding peer, not five.
 
+**A frame may be 16 MiB, on WebRTC too.** An app whose inbox is full still has to free a place in 10 s, so an app that
+needs longer than that for one large frame is let go. Chunks of 64 KiB avoid it.
+
 **What counts as read.** A frame counts when the seam has taken it off the link and put it in the inbox
 that the app collects from. It does not wait for the app to collect it. A frame that the seam is holding
 back to keep order, as `:kuilt-nw` does while a link is replaced, counts when the hold takes it. A full hold
