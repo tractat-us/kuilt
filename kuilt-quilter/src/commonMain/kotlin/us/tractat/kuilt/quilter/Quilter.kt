@@ -520,7 +520,8 @@ public class Quilter<S : Quilted<S>>(
      *
      * A peer stays here until it is evicted ([QuilterConfig.evictionAfter]), also if a later state of
      * its can be read again. A state that the app's own serializer refuses adds nobody here: that is
-     * the app's own version, and it is logged as a warning.
+     * the app's own version, and it is logged as a warning. What an app does about that is in
+     * [`docs/usage.md`](https://github.com/tractat-us/kuilt/blob/main/docs/usage.md#when-people-in-a-room-run-different-versions-of-your-app).
      *
      * @sample us.tractat.kuilt.quilter.sampleQuilterPeersAhead
      */

@@ -278,7 +278,7 @@ older one's frames so.
 |---|---|---|
 | a new optional field in a `QuiltMessage` | skips it | yes, if the rest of the message is still true without it. A `FullState` that says "part 1 of 3" is not. A field inside a `VersionVector` is not one of these: such values follow the rule for a state. |
 | a new meaning for an old field | acts on the old one | no: use a new field |
-| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. |
+| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. A sender may leave the old kind out only once every member present has said, in a field, that it knows the new one. A member that joins counts as one that has not. What a member has said counts only until its link ends, since it may come back under the same id with an older app. |
 | a clean-up that needs to hear something new from every member | never says it | yes, if silence holds the clean-up back |
 | a new field in a CRDT's encoding, or another order | refuses the state; or never has the same root, so whole states go back and forth in every round | only with a higher `needs`, which stops older members; else a new type |
 | a new version of the CBOR library, or other settings of it, that writes the same state differently | never has the same root | no |
@@ -289,6 +289,9 @@ older one's frames so.
 | another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write. Else only with a higher `needs`. The pairs of #4743 are not quite such states: a log exporter that restarts while its store refuses the index can still write one (#3521). |
 | another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`. |
 | a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
+
+**A new optional field in a state is left out while it is not used.** It gets `@EncodeDefault(NEVER)`. Without that, an app whose format writes defaults sends the
+unused field too, and every older member refuses the state. It also gets a vector of a state that does not use it, and that vector is the old one.
 
 **Why the state stays strict.** An `Rga` that skipped `compactedBelow` could take purged entries back. An app's own values are no
 safer. Say a new phone writes a register whose value has a new field, and an old phone skips the field. Both now hold the same
@@ -326,17 +329,17 @@ field. An older member hands a `GossipFrame` with another version number to the 
 
 **What stays the app's job:** its own values, moves and snapshots. Until every member has updated, it must not write a value, propose an action or
 take a snapshot that an older version of the app cannot read, or change what an existing action does. New facts can go under a new key, or in a
-second `Quilter`. The settings of its `binaryFormat` are its job too: other settings write other bytes, and no root matches. `usage.md` has to say this, and what it costs to get it wrong:
+second `Quilter`. The settings of its `binaryFormat` are its job too: other settings write other bytes, and no root matches. `usage.md` says this, and what it costs to get it wrong:
 
 - *One value that an old member cannot read* costs it everything that its author writes afterwards, and every whole state with that value in it. No
   member can clean up any more, since the old one never says that it has caught up.
 - *One action that it cannot read* stops it there: `TurnSequencer.events` fails. That is right, since skipping a move would leave it with another game.
 
 **What a device has stored.** A newer build reads every format that a build since the floor has written: the Raft log, and an app's saved state. An older
-build refuses a newer format by name, as `DurableStoreRaftStorage` does. So a node that goes back past a change of format wipes its log and joins again.
+build refuses a newer format by name, as `DurableStoreRaftStorage` does and as a document does. Another CRDT has no format number, so there it fails with an unknown field or a missing one. A Raft node that goes back past a change of format wipes its log and joins again.
 
 **The numbers.** `ProtocolVersion` counts these frames too, from the PR that changes `Quilter`'s bytes. That PR raises the minimum to its own number. A
-later change that does not fit a table raises the floor. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
+later change that does not fit a table raises the floor. One that fits raises only `CURRENT`. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
 change to Raft must also give every message a new tag, as #2160 did, and no frame is then read by halves.
 
 **The tests:**
@@ -362,13 +365,14 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
   silence. The group goes on, and the older member says when it stops. There is one such test for each "yes" in the tables. Rigs: the three above.
 - **A dump of every wire format is committed,** beside the ABI dumps, in `<module>/api/wire`: names, kinds, which fields are optional, enum values. Each type
   has a mark. A `fixed` one may not change, a `growing` one may gain optional fields, and an `open` one may gain kinds as well. All are compared with the dump at
-  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A floor without a tag fails, once a release has had one. Rig: a type that
+  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A change with a higher `needs` will take a written exception that names
+  the type, the release and the `needs`. It is built with the first such change. A floor without a tag fails, once a release has had one. Rig: a type that
   gains a required field. Enforcer: `checkWireFormats` and `verifyWireFormats`.
 - **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
   is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
-- **Three changes are carried through the rules on paper first:** a state sent in parts, the fix of #4750, and a new kind of Raft entry. The first shows that a sender
-  has to know what each peer reads. An optional number on `VectorDigest` can say so later, and absent it means the floor.
+- **Three changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
+  parts, and a type that comes into the floor later. A new kind of Raft entry is still to come. The page also lists what the rules left open, and what was decided.
 
 **After the floor release, from its own jar:**
 
@@ -397,7 +401,7 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   old member would make every sender send each delta twice.
 - **Skip unknown fields in the state too.** See *Why the state stays strict*.
 - **The formats of `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` in the floor too.** They are strict formats of their own, and
-  @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
+  @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` says so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
 - **A known fault under the floor.** A key that was removed from a `JsonCrdt` and written again could
