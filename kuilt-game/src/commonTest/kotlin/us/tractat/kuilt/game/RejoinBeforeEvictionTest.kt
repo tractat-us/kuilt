@@ -59,13 +59,12 @@ class RejoinBeforeEvictionTest {
             advance(FRAME_TIME)
             assertEquals(1, table.node.attempts.size, "rig: Ada's eviction is in flight")
 
-            // Xavier leaves, and the watcher's two steps follow: his detector stops, his vacate is queued.
+            // Xavier leaves. The watcher stops his detector and queues his vacate.
             val stopped = assertNotNull(monitor.detectorJobForTest(xavier), "rig: a detector watches Xavier")
             oldBoard.declareVacate()
             advance(FRAME_TIME)
             assertTrue(vacating(), "rig: the host sees Xavier vacating when his vacate is queued")
-            stopped.cancel()
-            monitor.requestEvictionForTest(EvictionRequest.Vacated(xavier))
+            assertTrue(stopped.isCancelled, "rig: the watcher has seen his vacate")
             oldSeam.close()
             advance(FRAME_TIME)
             assertTrue(vacating(), "rig: and still does once his old link is gone")
