@@ -62,7 +62,7 @@ class SeatTakenWhileAwayTest {
 
         suspend fun join(id: String, storage: RaftStorage = InMemoryRaftStorage()) = player(id) { link, n ->
             gameJoin(
-                link, storage = storage, raftConfig = raft(n),
+                link, storage = storage, raftConfig = raft(n), joinAdmissionTimeout = 30.seconds,
                 presenceClock = test.monotonic(), presenceRandom = Random(n), presenceWallClock = test.virtualWallClock(),
             )
         }
@@ -173,6 +173,22 @@ class SeatTakenWhileAwayTest {
 
     @Test
     fun theHostComesBackWithItsStorage() = theHostComesBack(itRestarts = true)
+
+    /** Nobody can reach a when it takes its place at the table, and the host needs no word from it to go on (#4906). */
+    @Test
+    fun aPlayerThatIsAwayGetsItsSeatOnceItAnswers() = table {
+        val h = host("h", seats = 3)
+        val a = join("a").also { it.link.partition() }
+        test.advance(1.seconds)
+        val b = join("b")
+        test.advance(3.seconds)
+        assertAMoveReaches(by = h, on = listOf(h, b))
+        assertEquals(setOf("h", "b"), h.voters, "a has no vote while it is away")
+        a.link.heal()
+        test.advance(1.seconds)
+        assertAMoveReaches(by = a, on = listOf(h, a, b))
+        assertEquals(setOf("h", "a", "b"), h.voters)
+    }
 
     private companion object {
         val LIVENESS = HeartbeatConfig(interval = 500.milliseconds, timeout = 2.seconds, reconnectWindow = 60.seconds)

@@ -1,0 +1,133 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
+package us.tractat.kuilt.raft
+
+import kotlinx.coroutines.delay
+import us.tractat.kuilt.raft.internal.RaftMessage
+import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The leader makes a voter only of a node that has accepted something from it in its term (#4906).
+ *
+ * a, b and c start as voters unless a test says otherwise, d and e as learners.
+ */
+class VoterAnswersFirstTest {
+
+    private val a = NodeId("a")
+    private val b = NodeId("b")
+    private val c = NodeId("c")
+    private val d = NodeId("d")
+    private val e = NodeId("e")
+    private val everyone = listOf(a, b, c, d, e)
+
+    private fun group(voters: Set<NodeId> = setOf(a, b, c), body: suspend RaftSimulation.() -> Unit) = raftRunTest {
+        val sim = RaftSimulation(everyone, this, backgroundScope) { id, transport, storage, scope ->
+            scope.raftNode(
+                ClusterConfig(voters, everyone.toSet() - voters), transport, storage,
+                RaftConfig(expectVirtualTime = true, random = Random(RAFT_TEST_SEED + id.value[0].code)),
+            )
+        }
+        sim.awaitLeader(30.seconds)
+        delay(SHORT)
+        sim.body()
+    }
+
+    private suspend fun RaftSimulation.lead(id: NodeId): RaftNode {
+        if (leader() !== nodes.getValue(id)) awaitLeader().transferLeadership(id)
+        awaitRole(id, RaftRole.Leader, within = 5.seconds)
+        delay(SHORT)
+        return nodes.getValue(id)
+    }
+
+    private fun RaftSimulation.cutOff(id: NodeId) = partition(setOf(id), everyone.toSet() - id)
+
+    /** [target] is refused for want of [missing], nothing is appended, and the leader still commits. */
+    private suspend fun RaftSimulation.assertRefused(target: ClusterConfig, missing: Set<NodeId>) {
+        val leader = awaitLeader()
+        val id = nodes.entries.single { it.value === leader }.key
+        val before = storages.getValue(id).entries().size
+        val config = leader.membership.value
+        val refusal = assertFailsWith<VoterHasNotAnsweredException> { changeMembershipOnLeader(target, within = 5.seconds) }
+        assertAll(
+            { assertEquals(missing, refusal.nodes) },
+            { assertEquals(config, leader.membership.value) },
+        )
+        assertEquals(before, storages.getValue(id).entries().size, "the leader has appended something")
+        proposeOnLeader(byteArrayOf(1), within = 1.seconds)
+    }
+
+    /**
+     * c knows a alone, and is away while a hands over to b. b and c would then be a group in which c refuses b, and nobody
+     * is left to vouch for b. Without the refusal it stood still for good, with every node up.
+     */
+    @Test
+    fun aNodeThatIsAwayCannotStopTheGroup() = group(voters = setOf(a)) {
+        cutOff(c)
+        changeMembershipOnLeader(ClusterConfig(setOf(b)))
+        awaitRole(b, RaftRole.Leader, within = 5.seconds)
+        assertRefused(ClusterConfig(setOf(b, c)), missing = setOf(c))
+        heal()
+        delay(5.seconds)
+        proposeOnLeader(byteArrayOf(2), within = 1.seconds)
+    }
+
+    @Test
+    fun aNodeThatWasNeverALearnerIsRefused() = group {
+        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c), setOf(d)))
+        delay(SHORT)
+        assertRefused(ClusterConfig(setOf(a, b, c, d, e)), missing = setOf(e))
+    }
+
+    @Test
+    fun aLearnerThatHasAnsweredBecomesAVoter() = group {
+        val target = ClusterConfig(setOf(a, b, c), setOf(d))
+        changeMembershipOnLeader(target)
+        delay(SHORT)
+        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c, d)))
+        assertEquals(setOf(a, b, c, d), awaitLeader().membership.value.voters)
+    }
+
+    /** d has answered a. That says nothing to b, which leads the next term. */
+    @Test
+    fun anAnswerToTheLastLeaderDoesNotCount() = group {
+        lead(a)
+        cutOff(d)
+        lead(b)
+        assertRefused(ClusterConfig(setOf(a, b, c, d), setOf(e)), missing = setOf(d))
+        heal()
+        delay(1.seconds)
+        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c, d), setOf(e)))
+    }
+
+    /** d refuses what the leader sends, and that comes through. */
+    @Test
+    fun aRefusalIsNoAnswer() = group {
+        lead(a)
+        network.loses = { (from, _, m) -> from == d && m is RaftMessage.AppendEntriesResponse && m.success }
+        lead(b)
+        assertRefused(ClusterConfig(setOf(a, b, c, d), setOf(e)), missing = setOf(d))
+    }
+
+    /** d has been down since before the term, and stays a voter in both changes. */
+    @Test
+    fun aVoterThatStaysOneIsNotAsked() = group(voters = setOf(a, b, c, d)) {
+        lead(a)
+        crash(d)
+        lead(b)
+        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c, d, e)))
+        delay(SHORT)
+        changeMembershipOnLeader(ClusterConfig(setOf(a, b, d, e)))
+        changeMembershipOnLeader(ClusterConfig(setOf(a, b, e)))
+        assertEquals(setOf(a, b, e), awaitLeader().membership.value.voters)
+    }
+
+    private companion object {
+        val SHORT = 300.milliseconds
+    }
+}
