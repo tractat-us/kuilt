@@ -145,6 +145,14 @@ internal class HostMembership(private val node: RaftNode, self: NodeId) {
     }
 
     /**
+     * Take out every learner that is on its way to a seat. When the seats are taken it has nothing to wait for, and it
+     * would go on reading the game without having asked to watch.
+     */
+    suspend fun dismissJoiners(): Unit = lock.withLock {
+        commit { it.copy(learners = it.learners intersect _spectators.value) }
+    }
+
+    /**
      * Admit [spectator] as a permanent, non-voting learner. Every other member is kept.
      *
      * A seated voter is left alone, so nobody is a voter and a learner at once (#3684). It is checked

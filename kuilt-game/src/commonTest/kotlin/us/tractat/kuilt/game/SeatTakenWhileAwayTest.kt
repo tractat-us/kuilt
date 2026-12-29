@@ -21,6 +21,7 @@ import us.tractat.kuilt.raft.InMemoryRaftStorage
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftConfig
 import us.tractat.kuilt.raft.RaftStorage
+import us.tractat.kuilt.raft.changeMembershipWithRetry
 import us.tractat.kuilt.test.FaultySeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -67,7 +68,7 @@ class SeatTakenWhileAwayTest {
             )
         }
 
-        /** For a player that the app seats itself, with `changeMembership`. */
+        /** For a player that the app seats itself, with `changeMembershipWithRetry`. */
         suspend fun founder(id: String, voters: Set<String>) = player(id) { link, n ->
             gameNode(link, voterIds = voters.map(::NodeId).toSet(), storage = InMemoryRaftStorage(), raftConfig = raft(n))
         }
@@ -165,7 +166,7 @@ class SeatTakenWhileAwayTest {
         val all = ids.map(::NodeId).toSet()
         val now = node.membership.value.voters
         if ((all - now).isNotEmpty()) node.changeMembership(ClusterConfig(now, all - now))
-        node.changeMembership(ClusterConfig(all))
+        node.changeMembershipWithRetry(ClusterConfig(all))
     }
 
     @Test

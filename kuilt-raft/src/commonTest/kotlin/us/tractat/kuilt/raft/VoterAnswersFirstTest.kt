@@ -3,6 +3,7 @@
 package us.tractat.kuilt.raft
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -45,6 +46,9 @@ class VoterAnswersFirstTest {
         return nodes.getValue(id)
     }
 
+    /** As an app asks, and unlike [RaftSimulation.changeMembershipOnLeader], which adds a new voter as a learner first. */
+    private suspend fun RaftSimulation.change(target: ClusterConfig) = withTimeout(5.seconds) { awaitLeader().changeMembership(target) }
+
     private fun RaftSimulation.cutOff(id: NodeId) = partition(setOf(id), everyone.toSet() - id)
 
     /** [target] is refused for want of [missing], nothing is appended, and the leader still commits. */
@@ -53,7 +57,7 @@ class VoterAnswersFirstTest {
         val id = nodes.entries.single { it.value === leader }.key
         val before = storages.getValue(id).entries().size
         val config = leader.membership.value
-        val refusal = assertFailsWith<VoterHasNotAnsweredException> { changeMembershipOnLeader(target, within = 5.seconds) }
+        val refusal = assertFailsWith<VoterHasNotAnsweredException> { change(target) }
         assertAll(
             { assertEquals(missing, refusal.nodes) },
             { assertEquals(config, leader.membership.value) },
@@ -69,7 +73,7 @@ class VoterAnswersFirstTest {
     @Test
     fun aNodeThatIsAwayCannotStopTheGroup() = group(voters = setOf(a)) {
         cutOff(c)
-        changeMembershipOnLeader(ClusterConfig(setOf(b)))
+        change(ClusterConfig(setOf(b)))
         awaitRole(b, RaftRole.Leader, within = 5.seconds)
         assertRefused(ClusterConfig(setOf(b, c)), missing = setOf(c))
         heal()
@@ -79,7 +83,7 @@ class VoterAnswersFirstTest {
 
     @Test
     fun aNodeThatWasNeverALearnerIsRefused() = group {
-        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c), setOf(d)))
+        change(ClusterConfig(setOf(a, b, c), setOf(d)))
         delay(SHORT)
         assertRefused(ClusterConfig(setOf(a, b, c, d, e)), missing = setOf(e))
     }
@@ -87,9 +91,9 @@ class VoterAnswersFirstTest {
     @Test
     fun aLearnerThatHasAnsweredBecomesAVoter() = group {
         val target = ClusterConfig(setOf(a, b, c), setOf(d))
-        changeMembershipOnLeader(target)
+        change(target)
         delay(SHORT)
-        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c, d)))
+        change(ClusterConfig(setOf(a, b, c, d)))
         assertEquals(setOf(a, b, c, d), awaitLeader().membership.value.voters)
     }
 
@@ -102,7 +106,7 @@ class VoterAnswersFirstTest {
         assertRefused(ClusterConfig(setOf(a, b, c, d), setOf(e)), missing = setOf(d))
         heal()
         delay(1.seconds)
-        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c, d), setOf(e)))
+        change(ClusterConfig(setOf(a, b, c, d), setOf(e)))
     }
 
     /** d refuses what the leader sends, and that comes through. */
@@ -120,10 +124,10 @@ class VoterAnswersFirstTest {
         lead(a)
         crash(d)
         lead(b)
-        changeMembershipOnLeader(ClusterConfig(setOf(a, b, c, d, e)))
+        change(ClusterConfig(setOf(a, b, c, d, e)))
         delay(SHORT)
-        changeMembershipOnLeader(ClusterConfig(setOf(a, b, d, e)))
-        changeMembershipOnLeader(ClusterConfig(setOf(a, b, e)))
+        change(ClusterConfig(setOf(a, b, d, e)))
+        change(ClusterConfig(setOf(a, b, e)))
         assertEquals(setOf(a, b, e), awaitLeader().membership.value.voters)
     }
 

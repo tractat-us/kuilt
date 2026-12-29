@@ -4278,14 +4278,6 @@ internal class RaftEngine(
             deferred.completeExceptionally(MembershipChangeInProgressException(MembershipRefusal.UnsettledJointConfig))
             return
         }
-        // Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole
-        // snapshot moves it off 0. A voter that stays one is not asked, or a dead one could never be removed.
-        val unanswered = (target.voters - current.config.voters).filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) == 0L }
-        if (unanswered.isNotEmpty()) {
-            debug { "onChangeMembership: rejected — no answer in term ${state.currentTerm} from $unanswered" }
-            deferred.completeExceptionally(VoterHasNotAnsweredException(unanswered))
-            return
-        }
         // Voter-set change → §6 joint consensus. Append Joint(old=current, new=target); on its
         // commit, onConfigCommitted appends Simple(C_new) and the transition completes when that
         // entry commits. Commit and election require dual majorities throughout the joint phase.
@@ -4296,6 +4288,14 @@ internal class RaftEngine(
         if (tooLarge != null) {
             debug { "onChangeMembership: rejected — config entry over budget (${tooLarge.message})" }
             deferred.completeExceptionally(tooLarge)
+            return
+        }
+        // Every matchIndex is from this term ([RaftState.resetPeerIndices]), and only an accepted append or a whole
+        // snapshot moves it off 0. A voter that stays one is not asked, or a dead one could never be removed.
+        val unanswered = (target.voters - current.config.voters).filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) == 0L }
+        if (unanswered.isNotEmpty()) {
+            debug { "onChangeMembership: rejected — no answer in term ${state.currentTerm} from $unanswered" }
+            deferred.completeExceptionally(VoterHasNotAnsweredException(unanswered))
             return
         }
         pendingConfigChange = deferred

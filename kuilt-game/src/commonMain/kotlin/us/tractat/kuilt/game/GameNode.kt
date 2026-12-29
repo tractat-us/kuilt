@@ -1176,7 +1176,8 @@ private suspend fun freePlacesOfTheGone(seam: Seam, membership: HostMembership, 
  * which is asked again each time the peers or the voters change.
  *
  * A joiner that has not answered the host yet stays a learner (#4906). The others go first, and it is tried again every
- * [ANSWER_PAUSE]. So one that is away holds up neither the game nor the players behind it.
+ * [ANSWER_PAUSE]. So one that is away holds up neither the game nor the players behind it. Whoever still waits when
+ * the [target] is reached is no learner any more.
  *
  * The roster can fill without this loop, when a failed eviction turns out to have been undone (#4636).
  * This returns then, rather than seat one voter too many.
@@ -1202,6 +1203,7 @@ internal suspend fun admitVotersUntil(
             else -> skipped + joiner
         }
     }
+    membership.dismissJoiners()
 }
 
 /** How long the host waits before it asks again for a joiner that has not answered yet. */
