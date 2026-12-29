@@ -40,18 +40,21 @@ import kotlin.test.assertFalse
 class GamePresenceDeclareConcurrencyTest {
 
     /**
-     * Each declaration must advance this replica's slot clock by exactly one, so `N` concurrent
-     * declarations leave the clock at `N`.
+     * With the wall clock standing still, each declaration advances this replica's slot clock by one step from
+     * a seeded RNG. So `N` concurrent declarations leave the clock where `N` declarations in a row, with the same
+     * seed, leave it.
      *
      * That equality *is* the no-lost-update property. [us.tractat.kuilt.crdt.EphemeralMap]'s
-     * join breaks a same-replica tie by keeping the entry already applied, so two declarations
-     * that read the same clock `c` and both publish at `c + 1` converge to one survivor and the
-     * clock lands short — every unit the clock is short is one declaration the board never saw.
+     * join keeps the higher clock, so two declarations that read the same clock `c` converge to one
+     * survivor, and the clock lands short by the other one's step.
      */
     @Test
     fun concurrentDeclarationsEachAdvanceTheClock() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val seam = InMemoryLoom().host(Pattern("presence-declare-race"))
-        val presence = GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1), wallClock = STOPPED_WALL_CLOCK)
+        suspend fun board(name: String) =
+            GamePresence(InMemoryLoom().host(Pattern(name)), backgroundScope, expectVirtualTime = true, clock = MonotonicMillis { testScheduler.currentTime }, random = Random(1), wallClock = STOPPED_WALL_CLOCK)
+        val presence = board("presence-declare-race")
+        val inARow = board("presence-declare-in-a-row")
+        repeat(DECLARE_THREADS * DECLARES_PER_THREAD) { inARow.declarePresent() }
 
         val startLine = CyclicBarrier(DECLARE_THREADS)
         (0 until DECLARE_THREADS).map { t ->
@@ -66,14 +69,7 @@ class GamePresenceDeclareConcurrencyTest {
             }
         }.joinBounded()
 
-        val expected = (DECLARE_THREADS * DECLARES_PER_THREAD).toLong()
-        val clock = presence.selfSlot()?.clock
-        assertEquals(
-            expected,
-            clock,
-            "declarations were silently dropped — the slot clock reached $clock after $expected " +
-                "declarations, so ${expected - (clock ?: 0L)} never landed on the board",
-        )
+        assertEquals(inARow.selfSlot()?.clock, presence.selfSlot()?.clock, "a declaration never landed on the board")
     }
 
     /**

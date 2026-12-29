@@ -141,6 +141,8 @@ public suspend fun CoroutineScope.gameHostedRoom(
  *
  * Parameters are forwarded to [gameJoin] unchanged; see [gameJoin] for their semantics.
  *
+ * @param clock The time of day, for the room's relay overlay and, as `presenceWallClock` of [gameJoin], for the count on what this
+ *   player declares to the lobby. It has to move from one run to the next.
  * @param placement Must seat [AuthoritySeating.SessionPeers] (see [gameJoin]). To ride a
  *   server-core game as a learner use [gameNodeRoom] with [ConsensusPlacement.serverCore].
  * @param presenceClock The monotonic time the lobby presence replicator times peer eviction and

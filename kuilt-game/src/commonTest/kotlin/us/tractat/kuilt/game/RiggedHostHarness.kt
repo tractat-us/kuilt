@@ -84,7 +84,7 @@ internal fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(
 /** [clock] as the wall clock of a presence board. */
 internal fun TestScope.virtualWallClock(): Clock = clock().asClock()
 
-/** A wall clock that stands at 0, so that a presence board counts its declarations from 1. */
+/** A wall clock that stands at 0, so that a count on a presence board goes up by random steps alone. */
 internal val STOPPED_WALL_CLOCK: Clock = { Instant.fromEpochMilliseconds(0) }.asClock()
 
 internal fun TestScope.monotonic() = MonotonicMillis { testScheduler.currentTime }

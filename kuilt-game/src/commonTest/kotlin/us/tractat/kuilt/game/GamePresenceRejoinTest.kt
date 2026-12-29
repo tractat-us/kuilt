@@ -32,11 +32,12 @@ import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
  * A peer whose own slot says it left, when it has not, says again what it last declared (#3684). So does one whose
- * slot holds an entry from the future, which an earlier life wrote before the wall clock was set back (#4828).
+ * slot holds an entry of an earlier life, up to four times (#4828).
  *
  * The vacate it answers is an earlier life's, still on the other peers' boards at a higher count than the new
  * instance's own. A wall clock that moves would put the new one above it at once (#4828), so here it stands still. [RejoinBeforeEvictionTest] has what that means for a voter's seat.
@@ -58,7 +59,8 @@ class GamePresenceRejoinTest {
             old.declareVacate()
             advance(FRAME_TIME)
             fun slot() = host.slotOf(old.replica)
-            assertEquals(EphemeralEntry("vacate", 2L), slot(), "rig: the host holds the old instance's vacate")
+            val oldVacate = slot()
+            assertEquals("vacate", oldVacate?.value, "rig: the host holds the old instance's vacate")
 
             val successor = presence(SeamAs(oldSeam.selfId, newSeam), seed = 3L)
             assertEquals(old.replica, successor.replica, "rig: both instances write one slot")
@@ -74,9 +76,9 @@ class GamePresenceRejoinTest {
             advance(PAST_ANTI_ENTROPY)
 
             assertAll(
-                { assertEquals(EphemeralEntry("present", 3L), answered, "the successor answers the old vacate") },
+                { assertOutranks("present", oldVacate, answered, "the successor answers the old vacate") },
                 { assertEquals(answered, settled, "once") },
-                { assertEquals(EphemeralEntry("vacate", 4L), left, "its own leave outranks that") },
+                { assertOutranks("vacate", answered, left, "its own leave outranks that") },
                 { assertEquals(left, slot(), "and nobody takes it back") },
             )
         }
@@ -145,18 +147,17 @@ class GamePresenceRejoinTest {
             val forger = rawBoard(forgerSeam, seed = 3L)
             advance(FRAME_TIME)
 
-            assertTrue(forger.mutateOrSkip { board -> Patch(board.put(victim.replica, "vacate", FORGED_CLOCK)) }, "rig: forged")
-            advance(FRAME_TIME)
-
-            assertAll(
-                { assertEquals(EphemeralEntry("present", FORGED_CLOCK + 1), host.slotOf(victim.replica), "the victim outranks it") },
-                { assertFalse(victim.hasLeft(), "and never left") },
-            )
-
-            forger.mutateOrSkip { board -> Patch(board.put(victim.replica, "vacate", FORGED_CLOCK * 2)) }
-            advance(FRAME_TIME)
-
-            assertEquals(EphemeralEntry("present", FORGED_CLOCK * 2 + 1), host.slotOf(victim.replica), "and does so every time")
+            // More often than it answers an old entry that is no vacate.
+            repeat(OwnSlot.MAX_ANSWERS * 2) { n ->
+                var forged = 0L
+                forger.mutateOrSkip { board ->
+                    forged = assertNotNull(board.entries[victim.replica]).clock + 1
+                    Patch(board.put(victim.replica, "vacate", forged))
+                }
+                advance(FRAME_TIME)
+                assertOutranks("present", EphemeralEntry("vacate", forged), host.slotOf(victim.replica), "vacate $n")
+            }
+            assertFalse(victim.hasLeft(), "he never left")
         }
 
     /** Nothing is above the highest count, and one more than it would wrap to the lowest. */
@@ -207,7 +208,7 @@ class GamePresenceRejoinTest {
             advance(PAST_ANTI_ENTROPY)
 
             assertAll(
-                { assertEquals(EphemeralEntry(own.value, oldEntry.clock + 1), answered) },
+                { assertOutranks(own.value, oldEntry, answered, "the last thing declared") },
                 { assertEquals(answered, other.slotOf(old.replica), "once") },
                 { assertEquals(answered, successor.selfSlot()) },
                 { assertFalse(other.spectatorsClosed.value, "nothing of the old instance is left") },
@@ -215,33 +216,45 @@ class GamePresenceRejoinTest {
         }
 
     /**
-     * Two live instances under one id, whose wall clocks stand behind everything on the board. Each finds the other's
-     * entry in its future, and if each answered every such entry they would write for ever.
+     * Two live instances under one id. Each takes the other's entry for an old one, and if each answered every such entry
+     * they would write for ever. With as many answers left to each, the one that declared later has the last word.
      */
     @Test
-    fun `two live instances with slow clocks come to rest`() =
+    fun `two live instances come to rest and the later one has the last word`() = twoLiveInstances(secondClock = 1.hours)
+
+    @Test
+    fun `two live instances on clocks an hour apart come to rest and the later one has the last word`() {
+        twoLiveInstances(secondClock = 0.hours)
+        twoLiveInstances(secondClock = 2.hours)
+    }
+
+    /** The first one's clock stands at 1 h. */
+    private fun twoLiveInstances(secondClock: Duration) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val (otherSeam, firstSeam, secondSeam) = seats(InMemoryLoom(), 3)
             val other = presence(otherSeam, seed = 1L)
-            val first = presence(firstSeam, seed = 2L)
-            val second = presence(SeamAs(firstSeam.selfId, secondSeam, lag = FRAME_TIME), seed = 3L)
+            val first = presence(firstSeam, seed = 2L, wallClock = ticking(1.hours))
+            val second = presence(SeamAs(firstSeam.selfId, secondSeam, lag = FRAME_TIME), seed = 3L, wallClock = ticking(secondClock))
             assertEquals(first.replica, second.replica, "rig: both instances write one slot")
+            fun everywhere() = listOf(first.selfSlot(), second.selfSlot(), other.slotOf(first.replica))
 
             first.declarePresent()
-            advance(FRAME_TIME * 3)
-            repeat(3) { round ->
-                second.declareSpectate()
-                advance(FRAME_TIME * 3)
-                first.declarePresent()
-                advance(FRAME_TIME * 3)
-                val settled = first.selfSlot()
-                advance(PAST_ANTI_ENTROPY)
-                assertAll(
-                    { assertEquals(settled, first.selfSlot(), "round $round: nobody wrote again") },
-                    { assertEquals(settled, second.selfSlot(), "round $round") },
-                    { assertEquals(settled, other.slotOf(first.replica), "round $round") },
-                )
-            }
+            advance(SETTLED)
+            second.declareSpectate()
+            advance(SETTLED)
+            val settled = everywhere()
+            advance(FRAME_TIME * 10)
+            assertEquals(settled, everywhere(), "they are at rest")
+            advance(PAST_ANTI_ENTROPY)
+            assertAll(
+                { assertEquals(listOf("spectate", "spectate", "spectate"), settled.map { it?.value }, "the later one") },
+                { assertEquals(settled, everywhere(), "and stay so") },
+            )
+
+            // Neither has an answer left.
+            first.declareHost()
+            advance(SETTLED)
+            assertEquals(listOf("host", "host", "host"), everywhere().map { it?.value }, "and now it is the first one")
         }
 
     /** An older build counts from 1 and knows no wall clock. It reads the higher count, whoever wrote it. */
@@ -268,11 +281,20 @@ class GamePresenceRejoinTest {
             )
         }
 
+    private fun assertOutranks(value: String?, before: EphemeralEntry<String>?, after: EphemeralEntry<String>?, why: String) {
+        assertEquals(value, after?.value, why)
+        assertTrue(assertNotNull(after).clock > assertNotNull(before).clock, "$why: $after is above $before")
+    }
+
     private fun TestScope.presence(seam: Seam, seed: Long, wallClock: Clock = STOPPED_WALL_CLOCK) =
         GamePresence(seam, backgroundScope, expectVirtualTime = true, clock = monotonic(), random = Random(seed), wallClock = wallClock)
 
     /** A wall clock that stands [afterEpoch] after 1970. */
     private fun at(afterEpoch: Duration): Clock = { Instant.fromEpochSeconds(0) + afterEpoch }.asClock()
+
+    /** A wall clock that stood [afterEpoch] after 1970 when the test began. */
+    private fun TestScope.ticking(afterEpoch: Duration): Clock =
+        { Instant.fromEpochMilliseconds(testScheduler.currentTime) + afterEpoch }.asClock()
 
     /** The replicated board with no [GamePresence] over it, for a forger or an older build: the test picks each count. */
     private fun TestScope.rawBoard(seam: Seam, seed: Long) = Quilter(
@@ -309,7 +331,8 @@ class GamePresenceRejoinTest {
     }
 
     private companion object {
-        const val FORGED_CLOCK = 1_000L
+        /** Two instances have answered each other as often as they do. */
+        val SETTLED = 1.seconds
 
         /** Two rounds of the default interval, so a timer that would start an exchange has fired. */
         val PAST_ANTI_ENTROPY = 2.minutes

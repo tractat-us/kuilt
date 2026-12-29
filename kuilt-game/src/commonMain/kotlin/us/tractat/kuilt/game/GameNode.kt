@@ -1205,9 +1205,10 @@ private suspend fun nextVoterPeer(
         presence.playing,
         membership.voters,
         membership.spectators,
-    ) { peerSet, watching, playing, voters, spectators ->
-        val inTheGallery = spectators - playing.map { NodeId(it.value) }.toSet()
-        val allExcluded = voters + inTheGallery + excluded() + watching.map { NodeId(it.value) }
+    ) { peerSet, _, _, voters, spectators ->
+        // The board is read here: what its two flows deliver can be older than the peer that `peers` shows.
+        val inTheGallery = spectators - presence.players().map { NodeId(it.value) }.toSet()
+        val allExcluded = voters + inTheGallery + excluded() + presence.spectators().map { NodeId(it.value) }
         val full = voters.size >= target
         NextVoter(full, peerSet.map { NodeId(it.value) }.firstOrNull { !full && it !in allExcluded })
     }
@@ -1231,8 +1232,9 @@ private suspend fun nextSpectatorPeer(
 ): NodeId {
     // Combine spectator declarations with connected peers so the result stays fresh as
     // new declarations arrive, a returning peer's included, or new peers connect.
-    return combine(presence.spectating, seam.peers, excluded) { spectators, peerSet, excludedIds ->
-        val spectatorNodeIds = spectators.map { NodeId(it.value) }.toSet()
+    return combine(presence.spectating, seam.peers, excluded) { _, peerSet, excludedIds ->
+        // Read here, as in [nextVoterPeer].
+        val spectatorNodeIds = presence.spectators().map { NodeId(it.value) }.toSet()
         val connectedPeerIds = peerSet.map { NodeId(it.value) }.toSet()
         (spectatorNodeIds intersect connectedPeerIds - excludedIds).firstOrNull()
     }
