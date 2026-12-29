@@ -94,6 +94,19 @@ class RoomReservedPrefixTest {
         )
     }
 
+    /** Everything behind a chunk waits for the whole of it, so a large budget is no reason for large chunks. */
+    @Test
+    fun chunkingSampleSendsNoMoreThan64KiBAtOnce() = runTest(StandardTestDispatcher()) {
+        val star = relayStar()
+        star.host.wire.limitFrames(1024 * 1024)
+        val received = mutableListOf<Int>()
+        backgroundScope.launch { star.joinerB.room.channel("blob").incoming.collect { received += it.toByteArray().size } }
+        testScheduler.runCurrent()
+        chunkToTheRoomsBudgetSample(star.host.room, star.joinerBId, ByteArray(200 * 1024))
+        testScheduler.runCurrent()
+        assertEquals(listOf(64 * 1024, 64 * 1024, 64 * 1024, 8 * 1024), received)
+    }
+
     @Test
     fun channelsCarryEveryReservedPayloadThroughBothRoutes() = runTest(StandardTestDispatcher()) {
         val star = relayStar()

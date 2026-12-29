@@ -17,15 +17,20 @@ internal fun meshNonce(vararg leading: Byte): ByteArray =
 /** That of a far end that has a link and no doubt about it. A second link of its is a draw, so a test picks the nonces. */
 internal val TRUSTING = LinkStanding(number = 0, trustsNoLink = false)
 
-/** Says all that a mesh's greeting waits for, both frames at once. */
+/** Says all that a mesh's greeting waits for, both frames at once. The far end takes in what its [Connection.traits] say. */
 internal suspend fun Connection.greetMesh(id: PeerId, nonce: ByteArray, standing: LinkStanding = TRUSTING) =
-    meshGreeting(id, nonce, standing).forEach { send(it) }
+    meshGreeting(id, nonce, standing, takes = traits.largestPacedFrame).forEach { send(it) }
 
 /** The two frames of [greetMesh]: the Hello and the `Open`. */
-internal fun meshGreeting(id: PeerId, nonce: ByteArray, standing: LinkStanding = TRUSTING): List<ByteArray> {
+internal fun meshGreeting(
+    id: PeerId,
+    nonce: ByteArray,
+    standing: LinkStanding = TRUSTING,
+    takes: Int = DEFAULT_PACED_FRAME_BYTES,
+): List<ByteArray> {
     val settings = LinkSettings(offers = setOf(Paced, Replaceable), needs = emptySet())
     val hello = LinkHello(id, settings.offers)
-    val open = AgreedFeatures(hello, hello).open(OwnEnd(settings.window, DEFAULT_PACED_FRAME_BYTES, ReplaceableSettings(nonce, standing)))
+    val open = AgreedFeatures(hello, hello).open(OwnEnd(settings.window, takes, ReplaceableSettings(nonce, standing)))
     return listOf(Hello.encode(hello), requireNotNull(open))
 }
 
