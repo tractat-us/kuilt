@@ -1,9 +1,13 @@
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -69,20 +73,24 @@ class MovableTreeCleanUpsInARoomTest {
 
     /** Whole [Quilter]s. Each hears the others late, and each differently late, so each cleans up at its own cut. */
     @Test
-    fun `no node moves in a room whose members all clean up`() {
+    fun `no node moves in a room whose members all clean up`() = runTest {
         var together = 0
-        repeat(ROOMS) { seed -> runTest { if (room(Random(seed), "seed $seed")) together++ } }
+        repeat(ROOMS) { seed ->
+            val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+            if (room(scope, Random(seed), "seed $seed")) together++
+            scope.cancel()
+        }
         assertTrue(together > ROOMS / 2, "only $together rooms where more than one member cleaned up")
     }
 
     /** Returns whether more than one member cleaned up. */
-    private suspend fun TestScope.room(random: Random, name: String): Boolean {
+    private suspend fun TestScope.room(scope: CoroutineScope, random: Random, name: String): Boolean {
         val loom = InMemoryLoom()
         val cleanUps = IntArray(MEMBERS)
         val members = List(MEMBERS) { n ->
             val seam = if (n == 0) loom.host(Pattern("room")) else loom.join(InMemoryTag("m$n"))
-            quilter(LateLink(seam, Random(random.nextInt())), n, Random(random.nextInt())).also { q ->
-                MovableTreeGcCoordinator(q.state, q.cutFrontier, q.deliveredLocal, { cleanUps[n]++; q.apply(it) }, backgroundScope)
+            quilter(LateLink(seam, Random(random.nextInt())), n, Random(random.nextInt()), scope).also { q ->
+                MovableTreeGcCoordinator(q.state, q.cutFrontier, q.deliveredLocal, { cleanUps[n]++; q.apply(it) }, scope)
             }
         }
         var never = MovableTree.empty<String>() // hears every write and no clean-up
@@ -149,11 +157,11 @@ class MovableTreeCleanUpsInARoomTest {
         return if (ann.state.value.parentOf(y) == x) "X" else checkNotNull(ann.state.value.parentOf(y))
     }
 
-    private fun TestScope.quilter(seam: Seam, n: Int, random: Random) = Quilter(
+    private fun TestScope.quilter(seam: Seam, n: Int, random: Random, scope: CoroutineScope = backgroundScope) = Quilter(
         seam = seam,
         initial = MovableTree.empty(),
         valueSerializer = MovableTree.serializer(String.serializer()),
-        scope = backgroundScope,
+        scope = scope,
         replica = ReplicaId("m$n"),
         config = QuilterConfig(expectVirtualTime = true),
         clock = MonotonicMillis { testScheduler.currentTime },
