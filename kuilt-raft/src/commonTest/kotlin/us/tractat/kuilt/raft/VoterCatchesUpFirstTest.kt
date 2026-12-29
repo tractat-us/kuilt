@@ -5,7 +5,6 @@ package us.tractat.kuilt.raft
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withTimeout
@@ -281,7 +280,7 @@ class VoterCatchesUpFirstTest {
         val target = ClusterConfig(setOf(a, b))
         coroutineScope {
             launch { nodes.getValue(a).transferLeadership(b) }
-            leader.role.first { it is RaftRole.Leader }
+            awaitRole(b, RaftRole.Leader)
             val refusal = assertFailsWith<VoterNotCaughtUpException> { leader.changeMembership(target) }
             assertEquals(setOf(a), refusal.nodes)
             leader.changeMembershipWithRetry(target)
