@@ -199,6 +199,7 @@ class CausalMapTest {
             { assertEquals(mapOf("k" to holding(second)), start.piece(good).let { all -> all.keys.associateWith { all[it] } }) },
             { assertEquals(4L, start.piece(good).context.vv[a], "the first one was replaced at once, and is used all the same") },
             { assertFailsWith<IllegalArgumentException>("keeps what it retires") { change(mapOf("k" to holding(kept, first)), setOf(first), setOf(kept)) } },
+            { assertFailsWith<IllegalArgumentException>("writes what it retires") { change(mapOf("k" to holding(first)), setOf(first), setOf(kept, first)) } },
             { assertFailsWith<IllegalArgumentException>("drops what it does not retire") { change(mapOf("k" to holding(first)), setOf(first), emptySet()) } },
             { assertFailsWith<IllegalArgumentException>("holds what it did not mint") { change(mapOf("k" to holding(kept, first)), emptySet(), emptySet()) } },
             { assertFailsWith<IllegalArgumentException>("loses what it minted") { change(mapOf("k" to holding(first)), setOf(first, second), setOf(kept)) } },

@@ -74,12 +74,23 @@ public class JsonCrdt internal constructor(internal val document: Document) : Qu
      * }
      * ```
      *
-     * If [block] throws, there is no change at all. If it writes nothing, the change is empty. `quilter.mutate` still sends that, as a
+     * If [block] throws, there is no change at all, and the ids that its inserts returned mean nothing any more: the next edit can
+     * give the same id to another element. If it writes nothing, the change is empty. `quilter.mutate` still sends that, as a
      * small frame, so where it happens often take `quilter.mutateOrSkip`, and give it `null` when there is nothing to write.
      *
      * **Make each edit on the document that has the last one in it.** Two edits that one [replica] makes on the same document
      * count alike, so each deletes what the other wrote, and no error says so. `quilter.mutate` and `doc.piece { it.edit(…) { … } }`
-     * always take the newest document.
+     * take the newest document.
+     *
+     * **So never call `quilter.mutate` inside [block].** The inner one would get the document without what the block has written so
+     * far, and both would be lost. Give a helper that writes the [JsonEditor], and let it write with that.
+     *
+     * **One edit is one message.** If it is larger than the connection allows (`Seam.maxPayloadBytes`), it is not sent, and the others
+     * get neither this edit nor what this device writes after it. So write a very large document in several edits.
+     *
+     * A block with very many writes gets slow: each insert looks through its whole list, and each write copies the top level. On a JVM,
+     * 1,000 inserts into one list took 0.08 s and 5,000 took 2 s, and 4,000 new top-level keys took 0.14 s. For that long
+     * `quilter.mutate` lets nobody else write, and nothing that others send comes in.
      *
      * @param replica who writes.
      * @param block runs once, and before this returns. Its [JsonEditor] cannot be used afterwards.

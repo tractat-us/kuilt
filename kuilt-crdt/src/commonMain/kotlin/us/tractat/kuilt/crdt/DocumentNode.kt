@@ -21,7 +21,7 @@ internal class DocumentNode(
     val elements: DotMap<Position, DocumentNode> = DotMap(),
 ) : DotStore<DocumentNode> {
 
-    /** The stores in this one. No dot stands in two of them, and [CausalMap.apply] checks that. */
+    /** The stores in this one. No dot stands in two of them, and [CausalMap.changeTo] checks that. */
     val parts: List<DotStore<*>> get() = listOf(values, objects, fields, lists, elements)
 
     override val dots: Set<Dot> get() = values.dots + objectDots + listDots

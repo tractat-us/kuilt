@@ -7,6 +7,8 @@ package us.tractat.kuilt.crdt
  * A write that throws changes nothing. If the block catches that, what it wrote before stays, and it can go on.
  *
  * It ends with the block. A use after that throws an [IllegalStateException], because the change has left by then.
+ *
+ * **Use it only on the thread that runs the block.** On another one a write can get lost without an error, also after the block.
  */
 public class JsonEditor internal constructor(replica: ReplicaId, document: Document) {
     private val edit = DocumentEdit(document, replica)
@@ -50,9 +52,13 @@ public class JsonEditor internal constructor(replica: ReplicaId, document: Docum
      * insert(path, after = elements(path).lastOrNull(), content)
      * ```
      *
-     * If [after] is gone by now, the new element goes where that one stood. The list is made if it is missing. With `null` it
-     * takes the place of a plain value or an object. With an element it does not: that element was seen in a list, and if
+     * If [after] is gone by now, the new element goes where that one stood. That holds until somebody [set]s the whole list again: all its
+     * elements are new then, and an older id says nothing about where they stand. So read [elements] again after that.
+     *
+     * The list is made if it is missing. With `null` it takes the place of a plain value or an object. With an element it does not: that element was seen in a list, and if
      * something else has come in the list's place, this throws [ElementGoneException].
+     *
+     * If the block throws in the end, forget the id. The next edit can give the same one to another element.
      *
      * @throws ElementGoneException as [set] does, or if a plain value or an object stands where [after] was.
      * @throws ListSpotFullException if there is no room left right after [after]. That takes hundreds of elements, each put right beside the last one.

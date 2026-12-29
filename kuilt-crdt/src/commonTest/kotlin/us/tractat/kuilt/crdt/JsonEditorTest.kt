@@ -56,8 +56,11 @@ class JsonEditorTest {
             set(JsonPath("title"), text("Dinner"))
             remove(cafe)
             look()
+            remove(JsonPath("title"))
+            look()
         }
-        assertEquals(listOf(null, null, null, 2, text("Dinner"), text("Dinner"), text("Dinner"), 1), seen)
+        val dinner = text("Dinner")
+        assertEquals(listOf(null, null, null, 2, dinner, dinner, dinner, 1, null, null, null, 1), seen)
     }
 
     /** At random over all three kinds of write, on documents where two people have written at once. */
