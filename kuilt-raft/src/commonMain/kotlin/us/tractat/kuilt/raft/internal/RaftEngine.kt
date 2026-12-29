@@ -1914,7 +1914,7 @@ internal class RaftEngine(
         // product is diagnosability, and a direct contradiction of what this state reports. Ordering it
         // here also inherits the normal path's Learner handling: `restingOffice` re-derives the role from
         // live `membershipState`, so a demoted node is corrected before `resetElectionTimeout` reads
-        // `_role` to decide whether to re-arm at all (a learner must not).
+        // `office` to decide whether to re-arm at all (a learner must not).
         if (termPinnedAtCeiling()) {
             reportTermPinnedAtCeiling("pre-vote")
             resetElectionTimeout()
@@ -4591,7 +4591,7 @@ internal class RaftEngine(
         // role: [sendTimeoutNow] emits the *leader's own* currentTerm, and both call sites reach it only
         // once `isTargetCaughtUp` holds — matchIndex[target] >= lastLogIndex. matchIndex advances by
         // exactly two writes, [onAppendEntriesResponse] and [onInstallSnapshotResponse], both gated on
-        // `_role is Leader && m.term == currentTerm` and both fed by a responder that replies with its
+        // `leads && m.term == currentTerm` and both fed by a responder that replies with its
         // OWN post-adoption currentTerm. So a matchIndex value produced *this term* proves the target
         // already reached our term before the frame existed, and that causality survives arbitrary
         // reordering (the frame does not exist until the ACK lands).
