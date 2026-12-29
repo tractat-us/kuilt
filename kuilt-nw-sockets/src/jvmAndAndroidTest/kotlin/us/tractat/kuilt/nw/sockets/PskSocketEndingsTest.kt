@@ -204,7 +204,8 @@ class PskSocketEndingsTest {
             delay(300.milliseconds)
             assertTrue(link.holdsSocket, "one byte short of too much")
             peer.writeFully(ByteArray(1))
-            link.awaitSocketGone()
+            val took = link.awaitSocketGone()
+            assertTrue(took < 10.seconds, "no other limit is that near: $took")
         }
     }
 
