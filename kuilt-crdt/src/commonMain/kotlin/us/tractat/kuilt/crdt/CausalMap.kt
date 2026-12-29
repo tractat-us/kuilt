@@ -284,11 +284,14 @@ private fun <S : DotStore<S>> S.canonical(): S = join(empty, DotContext.EMPTY, D
 
 /**
  * Every dot in this store, once per position it occupies. [DotStore.dots] is a set, so it cannot
- * show a dot held under two keys. Recurses into [DotMap] only; any other store, a consumer's own
- * included, is counted as flat.
+ * show a dot held under two keys. Recurses into [DotMap] and [DocumentNode] only; any other store,
+ * a consumer's own included, is counted as flat.
  */
-private fun DotStore<*>.dotOccurrences(): List<Dot> =
-    if (this is DotMap<*, *>) entries.values.flatMap { it.dotOccurrences() } else dots.toList()
+private fun DotStore<*>.dotOccurrences(): List<Dot> = when (this) {
+    is DotMap<*, *> -> entries.values.flatMap { it.dotOccurrences() }
+    is DocumentNode -> parts.flatMap { it.dotOccurrences() }
+    else -> dots.toList()
+}
 
 private inline fun requireOneOccurrencePerDot(store: DotStore<*>, message: () -> String) {
     val occurrences = store.dotOccurrences()

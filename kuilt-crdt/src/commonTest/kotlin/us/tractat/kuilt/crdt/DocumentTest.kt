@@ -134,6 +134,17 @@ class DocumentTest {
         )
     }
 
+    /** [CausalMap] looks inside a place too, so a dot that is written twice there is refused. */
+    @Test
+    fun aDotCannotStandInTwoKindsAtOnePlace() {
+        assertFailsWith<IllegalArgumentException> {
+            start.apply(ann, "poll", DocumentNode()) { slot ->
+                val dot = slot.mint()
+                CausalMap.Change(DocumentNode(values = DotFun(mapOf(dot to JsonValue.Null)), objects = DotSet(setOf(dot))))
+            }
+        }
+    }
+
     @Test
     fun aPathNeedsAStepAndAValueNeedsACandidate() = assertAll(
         { assertFailsWith<IllegalArgumentException> { start.set(ann, emptyList(), text("1")) } },

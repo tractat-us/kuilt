@@ -3,7 +3,6 @@ package us.tractat.kuilt.crdt.recreate
 import us.tractat.kuilt.crdt.CausalMap
 import us.tractat.kuilt.crdt.Document
 import us.tractat.kuilt.crdt.DocumentNode
-import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.crdt.JsonContent
 import us.tractat.kuilt.crdt.JsonValue
 import us.tractat.kuilt.crdt.PathStep
@@ -20,14 +19,11 @@ internal object StoredDocument : DocumentUnderTest<Document> {
 
     override fun act(state: Document, replica: ReplicaId, edit: Edit): Document? {
         val path = edit.path.map { PathStep.Key((it as? Go.Key ?: return null).name) }
-        val delta = when (edit) {
+        return when (edit) {
             is Edit.Put -> state.set(replica, path, contentOf(edit.json) ?: return null)
             is Edit.Remove -> state.remove(replica, path)
             is Edit.Insert -> return null
         }.delta
-        val places = delta.keys.flatMap { dotsByPlace(checkNotNull(delta[it])) }
-        check(places.size == places.toSet().size) { "a dot stands in two places of $delta" }
-        return delta
     }
 
     override fun join(left: Document, right: Document): Document = left.piece(right)
@@ -40,9 +36,6 @@ internal object StoredDocument : DocumentUnderTest<Document> {
     /** Every value held here or below, also one that a reader does not see because an object stands over it. */
     private fun valuesIn(node: DocumentNode, here: List<String>): List<Pair<JsonValue, List<String>>> =
         node.values.values.values.map { it to here } + node.fields.entries.flatMap { (key, below) -> valuesIn(below, here + key) }
-
-    private fun dotsByPlace(node: DocumentNode): List<Dot> =
-        node.values.dots + node.objects.dots + node.fields.entries.values.flatMap(::dotsByPlace)
 
     private fun contentOf(json: Json): JsonContent? = when (json) {
         is Json.Value -> JsonContent.Value(json.candidates)

@@ -375,6 +375,19 @@ internal object Alphabets {
         Action.Remove(at("p", ELEMENT)),
     )
 
+    /** The sets for a document that has no lists: a value and an object at one key, and an object in an object. */
+    val withoutLists: Map<String, List<Action>> = mapOf(
+        "fields" to fields,
+        "a value and an object at one key" to listOf(
+            Action.Write(at("p")), Action.Write(at("p"), Shape.EMPTY), Action.Write(at("p"), Shape.OBJECT),
+            Action.Write(at("p", "q")), Action.Remove(at("p", "q")), drop,
+        ),
+        "an object in an object" to listOf(
+            Action.Write(at("p", "q")), Action.Write(at("p", "q", "v")), Action.Write(at("p", "q", "w")),
+            Action.Remove(at("p", "q", "v")), Action.Remove(at("p", "q")), drop,
+        ),
+    )
+
     val all: Map<String, List<Action>> = mapOf(
         "fields" to fields, "list" to list, "edits" to edits, "kinds" to kinds, "list in object" to listInObject, "inside elements" to insideElements,
     )
