@@ -303,6 +303,8 @@ class GamePresenceRejoinTest {
         initial = EphemeralMap.empty<String>(),
         valueSerializer = EphemeralMap.serializer(String.serializer()),
         scope = backgroundScope,
+        // As a [GamePresence] does, so that both write the slot of one player.
+        replica = ReplicaId(seam.selfId.value),
         config = QuilterConfig(expectVirtualTime = true),
         clock = monotonic(),
         random = Random(seed),
