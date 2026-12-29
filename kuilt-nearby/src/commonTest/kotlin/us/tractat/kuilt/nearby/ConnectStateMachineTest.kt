@@ -1,240 +1,165 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package us.tractat.kuilt.nearby
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.FabricAvailability
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.PeerIdentityRegistry
-import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
 import kotlin.time.Duration.Companion.seconds
 
-@OptIn(ExperimentalCoroutinesApi::class)
+/** The radio's handshake (initiate, accept, result), and then the greeting. [NearbyHostAcceptanceTest] drives it through the loom. */
 class ConnectStateMachineTest {
 
-    /**
-     * A [NearbyApi] whose event flows are driven manually, recording the
-     * side-effecting calls the state machine makes. Events are emitted from
-     * [ConnectStateMachine.run]'s `trigger` lambda, which runs only after the
-     * machine's collectors have subscribed (they launch UNDISPATCHED), so no
-     * event is dropped.
-     */
-    private class ControllableNearbyApi : NearbyApi {
-        val connInit = MutableSharedFlow<ConnectionInitiated>(extraBufferCapacity = 8)
-        val connResult = MutableSharedFlow<ConnectionResult>(extraBufferCapacity = 8)
-        val payloads = MutableSharedFlow<PayloadReceived>(extraBufferCapacity = 8)
-        val found = MutableSharedFlow<EndpointFound>(extraBufferCapacity = 8)
-        val disconnects = MutableSharedFlow<EndpointDisconnected>(extraBufferCapacity = 8)
+    private class ScriptedApi : SilentNearbyApi() {
+        override val connectionInitiated = MutableSharedFlow<ConnectionInitiated>(extraBufferCapacity = 8)
+        override val connectionResult = MutableSharedFlow<ConnectionResult>(extraBufferCapacity = 8)
+        override val endpointDisconnected = MutableSharedFlow<EndpointDisconnected>(extraBufferCapacity = 8)
 
-        val accepted = mutableListOf<String>()
-        val sent = mutableListOf<Pair<String, ByteArray>>()
+        /** What happened, in order. */
+        val log = mutableListOf<String>()
 
-        override fun availability(): FabricAvailability = FabricAvailability.Available
-        override suspend fun startAdvertising(displayName: String, serviceId: String) {}
-        override suspend fun stopAdvertising() {}
-        override suspend fun startDiscovery(serviceId: String) {}
-        override suspend fun stopDiscovery() {}
-        override suspend fun requestConnection(displayName: String, endpointId: String) {}
-        override suspend fun acceptConnection(endpointId: String) { accepted += endpointId }
-        override suspend fun disconnect(endpointId: String) {}
-        override suspend fun sendBytesPayload(endpointId: String, bytes: ByteArray) { sent += endpointId to bytes }
+        override suspend fun acceptConnection(endpointId: String) {
+            log += "accept $endpointId"
+        }
 
-        override val endpointFound: Flow<EndpointFound> = found
-        override val connectionInitiated: Flow<ConnectionInitiated> = connInit
-        override val connectionResult: Flow<ConnectionResult> = connResult
-        override val payloadReceived: Flow<PayloadReceived> = payloads
-        override val endpointDisconnected: Flow<EndpointDisconnected> = disconnects
+        override suspend fun disconnect(endpointId: String) {
+            log += "disconnect $endpointId"
+        }
+
+        suspend fun connects(endpointId: String) {
+            connectionInitiated.emit(ConnectionInitiated(endpointId, "far"))
+            connectionResult.emit(ConnectionResult(endpointId, success = true))
+        }
     }
 
-    @Test
-    fun happyPathResolvesWithRemoteIdentity() =
-        runTest(UnconfinedTestDispatcher()) {
-            val api = ControllableNearbyApi()
-            val machine = machineFor(api)
-
-            val link =
-                machine.run(backgroundScope) {
-                    api.connInit.emit(ConnectionInitiated("ep1", "host"))
-                    api.connResult.emit(ConnectionResult("ep1", success = true))
-                    api.payloads.emit(PayloadReceived("ep1", PeerId("remote").value.encodeToByteArray()))
-                }
-
-            assertEquals("ep1", link.endpointId)
-            assertEquals(PeerId("remote"), link.remotePeerId)
-            assertTrue("ep1" in api.accepted, "machine accepted the connection")
-            assertEquals(
-                PeerId("me").value,
-                api.sent.single().second.decodeToString(),
-                "machine sent its own identity after CONNECTED",
-            )
-        }
-
-    @Test
-    fun rejectionThrowsConnectionFailed() =
-        runTest(UnconfinedTestDispatcher()) {
-            val api = ControllableNearbyApi()
-            val machine = machineFor(api)
-
-            val outcome =
-                runCatchingCancellable {
-                    machine.run(backgroundScope) {
-                        api.connInit.emit(ConnectionInitiated("ep1", "host"))
-                        api.connResult.emit(ConnectionResult("ep1", success = false, reason = "rejected"))
-                    }
-                }
-
-            assertTrue(
-                outcome.exceptionOrNull() is ConnectionFailedException,
-                "expected ConnectionFailedException, got ${outcome.exceptionOrNull()}",
-            )
-        }
-
-    @Test
-    fun timesOutWhenNoResultArrives() =
-        runTest(UnconfinedTestDispatcher()) {
-            val api = ControllableNearbyApi()
-            val machine =
-                ConnectStateMachine(
-                    PeerId("me"),
-                    api,
-                    endpointId = "ep1",
-                    serviceId = "svc",
-                    handshakeTimeout = 1.seconds,
-                    registry = PeerIdentityRegistry(PeerId("me")),
-                )
-
-            // trigger emits nothing → the bound fires on the virtual clock. A plain failure and not a
-            // TimeoutCancellationException, which would cancel the caller rather than fail it (Loom.weave).
-            val outcome = runCatchingCancellable { machine.run(backgroundScope) {} }
-
-            assertTrue(
-                outcome.exceptionOrNull() is ConnectionFailedException,
-                "expected ConnectionFailedException, got ${outcome.exceptionOrNull()}",
-            )
-        }
-
-    // ── identity admission (#1821) ────────────────────────────────────────────
-    //
-    // The remote's [PeerId] arrives as the first BYTES payload off the radio — peer-supplied,
-    // unvalidated bytes. Every arm below drives the SAME happy-path handshake as
-    // [happyPathResolvesWithRemoteIdentity] and changes only those bytes, so what a failure names
-    // is the identity rule and nothing else.
-    //
-    // The rig is the fake's own [ControllableNearbyApi.payloads] flow, which can carry any byte
-    // sequence at all — including the ones a conforming peer never sends. That is what stops these
-    // from being vacuous: the fake CAN emit a blank id, an id equal to `selfId`, and invalid UTF-8,
-    // so "is it refused?" is a question with two possible answers. The two positive arms
-    // ([happyPathResolvesWithRemoteIdentity] above and [validNonAsciiRemoteIdentityIsAccepted]
-    // below) are what stops a guard that refused *everything* from passing.
-
-    private suspend fun ControllableNearbyApi.driveHandshake(identityBytes: ByteArray) {
-        connInit.emit(ConnectionInitiated("ep1", "host"))
-        connResult.emit(ConnectionResult("ep1", success = true))
-        payloads.emit(PayloadReceived("ep1", identityBytes))
-    }
-
-    private fun machineFor(api: ControllableNearbyApi) =
+    private fun machineFor(api: ScriptedApi, endpointId: String? = "ep") =
         ConnectStateMachine(
-            PeerId("me"),
-            api,
-            endpointId = "ep1",
-            serviceId = "svc",
-            handshakeTimeout = NearbyLoom.DEFAULT_HANDSHAKE_TIMEOUT,
-            registry = PeerIdentityRegistry(PeerId("me")),
+            selfId = PeerId("me"),
+            api = api,
+            endpointId = endpointId,
+            handshakeTimeout = TIMEOUT,
+            connect = {
+                api.log += "connect $it"
+                NearbyConnection(it, api)
+            },
         )
 
-    @Test
-    fun blankRemoteIdentityIsRefused() =
-        runTest(UnconfinedTestDispatcher()) {
-            val api = ControllableNearbyApi()
-            val outcome =
-                runCatchingCancellable {
-                    machineFor(api).run(backgroundScope) { api.driveHandshake(ByteArray(0)) }
-                }
-
-            assertTrue(
-                outcome.isFailure,
-                "an empty identity payload must fail the handshake, not resolve a link under the " +
-                    "blank PeerId(\"\") — a blank id is unaddressable and two blank remotes collapse " +
-                    "onto one roster entry. Resolved: ${outcome.getOrNull()}",
-            )
-        }
+    private suspend fun TestScope.run(
+        api: ScriptedApi,
+        endpointId: String? = "ep",
+        trigger: suspend () -> Unit = { api.connects("ep") },
+        greet: suspend (NearbyConnection) -> Unit = { api.log += "greet ${it.endpointId}" },
+    ) = machineFor(api, endpointId).run(backgroundScope, trigger, greet)
 
     @Test
-    fun remoteIdentityEqualToSelfIsRefused() =
-        runTest(UnconfinedTestDispatcher()) {
-            val api = ControllableNearbyApi()
-            val outcome =
-                runCatchingCancellable {
-                    machineFor(api).run(backgroundScope) {
-                        api.driveHandshake(PeerId("me").value.encodeToByteArray())
-                    }
-                }
+    fun aDialledEndpointIsGreetedOnceItIsConnected() = nearbyTest {
+        val api = ScriptedApi()
 
-            assertTrue(
-                outcome.isFailure,
-                "a remote announcing THIS peer's own id must fail the handshake — admitting it makes " +
-                    "the seam's own id a remote, and the eventual disconnect then evicts this peer " +
-                    "from its own roster (the #1466 signature). Resolved: ${outcome.getOrNull()}",
-            )
-        }
+        run(api)
+
+        assertEquals(listOf("connect ep", "accept ep", "greet ep"), api.log)
+    }
+
+    /** What an endpoint sends is kept from its connection's start on, so that has to come before the accept. */
+    @Test
+    fun anIncomingEndpointIsClaimedBeforeItIsAccepted() = nearbyTest {
+        val api = ScriptedApi()
+        backgroundScope.launch { api.connects("ep") }
+
+        run(api, endpointId = null, trigger = {})
+
+        assertEquals(listOf("connect ep", "accept ep", "greet ep"), api.log)
+    }
 
     @Test
-    fun invalidUtf8RemoteIdentityIsRefused() =
-        runTest(UnconfinedTestDispatcher()) {
-            val api = ControllableNearbyApi()
-            // A lone 0xC3 opens a two-byte sequence that never completes; a lone 0x80 is a
-            // continuation byte with no lead. Lossy decoding maps BOTH to U+FFFD, so two distinct
-            // remotes would collapse onto one identical id.
-            val truncatedLead =
-                runCatchingCancellable {
-                    machineFor(api).run(backgroundScope) { api.driveHandshake(byteArrayOf(0xC3.toByte())) }
-                }
-            val other = ControllableNearbyApi()
-            val strayContinuation =
-                runCatchingCancellable {
-                    machineFor(other).run(backgroundScope) { other.driveHandshake(byteArrayOf(0x80.toByte())) }
-                }
+    fun aRejectionFailsAndHangsUp() = nearbyTest {
+        val api = ScriptedApi()
 
-            assertAll(
-                {
-                    assertTrue(
-                        truncatedLead.isFailure,
-                        "an identity payload that is not valid UTF-8 must fail the handshake rather " +
-                            "than be decoded lossily. Resolved: ${truncatedLead.getOrNull()}",
-                    )
-                },
-                {
-                    assertTrue(
-                        strayContinuation.isFailure,
-                        "a second, DIFFERENT invalid sequence must also fail — lossy decoding maps " +
-                            "both to U+FFFD, silently merging two distinct devices onto one id. " +
-                            "Resolved: ${strayContinuation.getOrNull()}",
-                    )
-                },
-            )
+        assertFailsWith<ConnectionFailedException> {
+            run(api, trigger = {
+                api.connectionInitiated.emit(ConnectionInitiated("ep", "far"))
+                api.connectionResult.emit(ConnectionResult("ep", success = false, reason = "rejected"))
+            })
         }
 
-    /**
-     * The positive arm the refusals rest on: a valid, distinct, non-ASCII id is still admitted
-     * unchanged. Without this a guard that refused every identity payload would pass every test
-     * above.
-     */
+        assertEquals(listOf("connect ep", "accept ep", "disconnect ep"), api.log)
+    }
+
+    /** A plain failure and not a `TimeoutCancellationException`, which would cancel the caller rather than fail it (`Loom.weave`). */
     @Test
-    fun validNonAsciiRemoteIdentityIsAccepted() =
-        runTest(UnconfinedTestDispatcher()) {
-            val api = ControllableNearbyApi()
-            val link =
-                machineFor(api).run(backgroundScope) {
-                    api.driveHandshake("pêer-Ω-🧵".encodeToByteArray())
-                }
+    fun aHandshakeWithNoAnswerFailsAtItsBound() = nearbyTest {
+        val api = ScriptedApi()
 
-            assertEquals(PeerId("pêer-Ω-🧵"), link.remotePeerId, "a valid UTF-8 id round-trips unchanged")
-        }
+        assertFailsWith<ConnectionFailedException> { run(api, trigger = {}) }
+
+        assertAll(
+            { assertEquals(TIMEOUT.inWholeMilliseconds, currentTime) },
+            { assertEquals(listOf("connect ep", "disconnect ep"), api.log) },
+        )
+    }
+
+    /** The bound is on the whole of it. */
+    @Test
+    fun aGreetingWithNoAnswerFailsAtTheSameBound() = nearbyTest {
+        val api = ScriptedApi()
+
+        assertFailsWith<ConnectionFailedException> { run(api, greet = { awaitCancellation() }) }
+
+        assertAll(
+            { assertEquals(TIMEOUT.inWholeMilliseconds, currentTime) },
+            { assertEquals("disconnect ep", api.log.last()) },
+        )
+    }
+
+    /** The far end's greeting can be done as the clock runs out. The link is on the seam by then, so nobody may hang up. */
+    @Test
+    fun aGreetingThatReturnsAsTheClockRunsOutCounts() = nearbyTest {
+        val api = ScriptedApi()
+
+        run(api, greet = {
+            try {
+                awaitCancellation()
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                // As `addLink` does when it had the link already.
+            }
+        })
+
+        assertEquals(listOf("connect ep", "accept ep"), api.log)
+    }
+
+    @Test
+    fun aGreetingThatFailsHangsUpAndSaysWhy() = nearbyTest {
+        val api = ScriptedApi()
+
+        assertFailsWith<ConnectionFailedException> { run(api, greet = { throw ConnectionFailedException(it.endpointId, "no") }) }
+
+        assertEquals("disconnect ep", api.log.last())
+    }
+
+    /** A host with nobody there waits as long as it takes. */
+    @Test
+    fun theClockDoesNotRunBeforeThereIsAnEndpoint() = nearbyTest {
+        val api = ScriptedApi()
+        val running = backgroundScope.launch { run(api, endpointId = null, trigger = {}) }
+        runCurrent()
+
+        advanceTimeBy(TIMEOUT * 10)
+        api.connects("ep")
+        running.join()
+
+        assertEquals(listOf("connect ep", "accept ep", "greet ep"), api.log)
+    }
+
+    private companion object {
+        val TIMEOUT = 3.seconds
+    }
 }

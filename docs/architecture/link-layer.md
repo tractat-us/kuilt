@@ -6,10 +6,10 @@ each has its own copy of the code. Then the fix changes what the phones say to e
 has to update on the same day. This page ends both. A fabric brings a raw link and says what it can do. One
 shared layer does the rest, once, and a newer phone can still talk to an older one (#4572).
 
-> **Status: accepted 2026-12-27, and steps 1 to 5, 7 and 8 are built.** A link declares
+> **Status: accepted 2026-12-27, and steps 1 to 8 are built.** A link declares
 > what it can do. Every mesh over TCP or WebSocket opens its links with the shared greeting, and runs both features. WebRTC,
-> and TCP and WebSocket between two peers, open their one link the same way, and run `PACED`. `:kuilt-nw` runs on the shared mesh. Nearby still has
-> to move. *Future* is the design to build from, and *Settled*
+> and TCP and WebSocket between two peers, open their one link the same way, and run `PACED`. `:kuilt-nw` and
+> `:kuilt-nearby` run on the shared mesh. *Future* is the design to build from, and *Settled*
 > holds what was ruled. It finishes the fabric kit of #387 and is Track 2 of #2752. *Where the earlier work
 > goes* places every piece of both.
 
@@ -45,13 +45,18 @@ These are the accepted design's. Each names the enforcer it gets, under *Future*
 
 | Said on | First word | Refuses |
 |---|---|---|
-| TCP or WebSocket, two peers; a mesh link, `:kuilt-nw`'s too | `Hello`: magic, version, 16 flags, id. Then the greeting below. | another version |
+| TCP or WebSocket, two peers; a mesh link, `:kuilt-nw`'s and Nearby's too | `Hello`: magic, version, 16 flags, id. Then the greeting below. | another version |
 | WebRTC | the greeting below | a far end without a Hello, such as a kuilt from before it |
-| Nearby | the bare id, as text | nothing by version |
 | a hub's rooms | `HubControl.Hello`: feature bits | nothing. The mux on top of a link sends it. |
 
-**One seam still goes round the kit.** #387 built `Connection`, `LinkSeam` and `MeshSeam`. TCP, WebSocket, mDNS,
-WebRTC and `:kuilt-nw` use them. `NearbySeam` (504 lines) has its own lifecycle.
+**On Nearby a number comes before each of them, and before every frame after them.** Nearby can lose a payload and
+carry on, and only the end that sent it may hear of that. So each payload starts with four bytes, big-endian: 0 for the
+first of a connection, one more for each, and 0 again after 2^32. A payload out of turn costs the link. Nothing follows
+the last one, so there the radio's word that it was lost costs the link instead, or, if the radio says nothing, the 10 s
+in which the far end has confirmed nothing. The four bytes count towards Nearby's 32 KiB.
+
+**No fabric goes round the kit.** #387 built `Connection`, `LinkSeam` and `MeshSeam`. TCP, WebSocket, mDNS,
+WebRTC, `:kuilt-nw` and `:kuilt-nearby` use them.
 
 **What a link can do is said once, by `Connection.traits`.** Whoever makes a link writes a `LinkTraits`: the
 largest frame it sends and takes in, whether it is encrypted, whether it can answer a flush, whether it
@@ -272,7 +277,7 @@ roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
 | `SaysNothing` | nothing changes | a hub's mesh, `RoomHubSeam` |
 | `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh, which first [waits for frames that the app has still to read](nw-send.md#what-had-arrived-on-an-older-link-comes-first) |
 | `Waits` | `Weaving` until somebody comes, and again when the last one leaves | `:kuilt-nw` |
-| `WaitsThenEnds(reason)` | `Weaving` until somebody comes, and over when the last one leaves | nobody yet. Nearby takes it as it moves, and so keeps what it does today. |
+| `WaitsThenEnds(reason)` | `Weaving` until somebody comes, and over when the last one leaves | `:kuilt-nearby`, where a host takes one joiner |
 
 `TieredSeam` and `CompositeSeam` use its roster alone, since their state is that of what they wrap. `LinkSeam` needs none:
 its roster changes once, at the end. No lexical guard asks for it. In text, a seam's roster looks like any other
@@ -314,7 +319,7 @@ itself.
   that has it whatever program is at the far end, as TLS has encryption. No fabric here does.
 
 The shared layer works out every field of `TransportCapability` from the links, and no
-fabric on it writes them by hand. Today Nearby still does.
+fabric on it writes them by hand.
 
 - `Seam.maxPayloadBytes` stays. It moves as links come and go, so it is a reading. `Seam.flush` stays as the call.
 
@@ -348,8 +353,7 @@ links. Only the mesh sees more than one, so it has to live there.
 
 ### 3. The greeting
 
-Built, and in use on every mesh link, on WebRTC, and on TCP and WebSocket between two peers: see *One greeting* above. One fabric
-has still to move: Nearby.
+Built, and in use on every mesh link, on WebRTC, and on TCP and WebSocket between two peers: see *One greeting* above.
 
 **What a seam needs.** A two-peer link needs nothing: it offers `PACED` and runs without. A mesh needs these two, and
 refuses by name a Hello without one that its own link does not have natively. It needs no later one. So **one mesh runs links with different agreed
@@ -364,7 +368,7 @@ since somebody in the middle of a plain socket can clear a flag.
 | `MeshHello` | Done, with `ProtocolVersion` 23. Mesh links between old and new builds are refused at the first frame. It is in v0.7.9, and no page describes it for others. |
 | `NwHello` and the `Echo` frame | Done. The same, on `:kuilt-nw`. |
 | nothing, on a WebSocket between two peers | Done, with `ProtocolVersion` 27. Old kuilt clients and servers, and programs that are not kuilt, are refused, as ruled (#4565). |
-| the bare id on Nearby, and until step 4 on WebRTC | Old builds there. An old end may list a peer with a garbled name until the new end closes. Read, not run. The new end refuses the old one by name and lists nobody. |
+| the bare id on Nearby and WebRTC | Done. Old builds there. An old end may list a peer with a garbled name until the new end closes, and its session is over then. The new end refuses the old one by name and lists nobody. On Nearby they do not find each other: the new one puts `.mesh` behind the app's service id. |
 | `HubControl.Hello` | **Not replaced.** Whoever is above the link says it. A plain `NamedMux` cannot read a `RoomId`, and the link cannot know which mux is on top. |
 
 **The choice moves from nw's hello to `Open`.** `nw-rejoin.md` rejected a second frame that is always waited for,
@@ -437,7 +441,7 @@ The floor also covers the frames that `Quilter` and Raft send through a room, as
 | 3 | Built: every mesh link through them, and one roster latch in `:kuilt-core` (#2654). | mesh |
 | 4 | Built: WebRTC, the template that #2752 asks for, small and with two peers. | WebRTC |
 | 5 | Built: `:kuilt-nw` onto the mesh. | nw |
-| 6 | Nearby onto the mesh. `ChunkCodec` goes, since `PACED` cuts frames up. | Nearby |
+| 6 | Built: Nearby onto the mesh. `ChunkCodec` is gone, since `PACED` cuts frames up. | Nearby |
 | 7 | Built: TCP between two peers. | a flag |
 | 8 | Built: WebSocket between two peers (#4565). | that link |
 | 9 | Built: the range at admission, and the test that runs a released build. | the room's Hello and `Challenge` |
@@ -466,7 +470,7 @@ new link carries data. `NwLoom` keeps the dialling, the redials with their jitte
 | [`SeamStateGate`](../superpowers/specs/2026-07-10-seam-terminal-lifecycle-design.md) | Kept. The shared close routine it rejected stays rejected. |
 | [`TransportCapability`](../superpowers/specs/2026-07-18-transport-capability-api-design.md) | Becomes the one declaration. That spec kept it apart from the suite's flags. This page replaces that. |
 | #4546, #4565, #4543 | `PACED`, step 8 and a case of `REPLACEABLE`, all built |
-| #4526 | Done by `PACED` on every greeted link, so on WebRTC. Open for `identified` and Nearby. |
+| #4526 | Done by `PACED` on every greeted link, so on WebRTC and Nearby. Open for `identified`. |
 | #2439, #2642, #2654 | Steps 1 and 3 |
 | #4277, a roster that cannot lack its own id; #3048, a type for "this seam is torn" | Not needed here, but both break `Seam`. They ship in the same release, as ruled. |
 | #4481 | The first feature after the floor |

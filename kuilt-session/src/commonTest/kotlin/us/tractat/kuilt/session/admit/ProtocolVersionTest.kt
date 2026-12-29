@@ -99,16 +99,18 @@ import kotlin.test.assertEquals
  * v35 (#4572) changes how a link of the Apple mesh opens. The two do not meet there, and over every other link they let each other in, so the
  * floor stays.
  *
+ * v36 (#4572) does the same for a link over Nearby, so the floor stays again.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 35 and admits nothing older than 33`() {
+    fun `the version line is 36 and admits nothing older than 33`() {
         assertAll(
-            { assertEquals(35, ProtocolVersion.CURRENT) },
+            { assertEquals(36, ProtocolVersion.CURRENT) },
             { assertEquals(33, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(33, 35), ProtocolVersion.SUPPORTED) },
+            { assertEquals(VersionRange(33, 36), ProtocolVersion.SUPPORTED) },
         )
     }
 }

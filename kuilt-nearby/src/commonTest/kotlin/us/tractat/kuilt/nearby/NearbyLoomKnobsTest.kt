@@ -8,16 +8,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -62,6 +59,7 @@ class NearbyLoomKnobsTest {
         override val connectionInitiated: Flow<ConnectionInitiated> = emptyFlow()
         override val connectionResult: Flow<ConnectionResult> = emptyFlow()
         override val payloadReceived: Flow<PayloadReceived> = emptyFlow()
+        override val payloadLost: Flow<PayloadLost> = emptyFlow()
         override val endpointDisconnected: Flow<EndpointDisconnected> = emptyFlow()
 
         override fun availability(): FabricAvailability = FabricAvailability.Available
@@ -81,7 +79,7 @@ class NearbyLoomKnobsTest {
 
     @Test
     fun deliveryPolicyReachesTheWovenSeamsInboundBuffer() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nearbyTest {
             // capacity 1 + DROP_OLDEST: an undrained receiver keeps only the NEWEST frame. Under the
             // default (Reliable — capacity 256, SUSPEND) all three would queue and `first()` would
             // return frame 1, so this reds the moment the loom stops forwarding `policy`.
@@ -105,11 +103,53 @@ class NearbyLoomKnobsTest {
             )
         }
 
+    @Test
+    fun deliveryPolicyReachesTheJoinersInboundBufferToo() =
+        nearbyTest {
+            val loom = NearbyLoom(
+                api = FakeNearbyApi(FakeNearbyRadio()),
+                policy = DeliveryPolicy(capacity = 1, overflow = Overflow.DROP_OLDEST),
+            )
+            val host = loom.host(Pattern("device"))
+            val joiner = loom.join(NearbyTag("device", HOST_ENDPOINT))
+
+            for (n in 1..3) host.broadcast(byteArrayOf(n.toByte()))
+            runCurrent()
+
+            assertEquals(listOf<Byte>(3), joiner.incoming.first().toByteArray().toList())
+        }
+
+    // ── serviceId ─────────────────────────────────────────────────────────────
+
+    /** Both ends look for the same name, and not for the one that kuilt 0.7 has. */
+    @Test
+    fun bothEndsNameTheAppsServiceInAWayOfTheirOwn() =
+        nearbyTest {
+            val names = mutableListOf<String>()
+            val radio = FakeNearbyApi(FakeNearbyRadio())
+            val api = object : NearbyApi by radio {
+                override suspend fun startAdvertising(displayName: String, serviceId: String) {
+                    names += serviceId
+                    radio.startAdvertising(displayName, serviceId)
+                }
+
+                override suspend fun startDiscovery(serviceId: String) {
+                    names += serviceId
+                    radio.startDiscovery(serviceId)
+                }
+            }
+            val loom = NearbyLoom(api, serviceId = "com.example.app")
+            loom.host(Pattern("device"))
+            loom.join(NearbyTag("device", HOST_ENDPOINT))
+
+            assertEquals(listOf("com.example.app.mesh", "com.example.app.mesh"), names)
+        }
+
     // ── handshakeTimeout ──────────────────────────────────────────────────────
 
     @Test
     fun theSuppliedHandshakeCeilingIsTheOneEnforced() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nearbyTest {
             val loom = NearbyLoom(
                 api = StallingNearbyApi(announceEndpoint = true),
                 handshakeTimeout = 3.seconds,
@@ -137,7 +177,7 @@ class NearbyLoomKnobsTest {
      */
     @Test
     fun theHandshakeCeilingDoesNotBoundDiscovery() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nearbyTest {
             val loom = NearbyLoom(
                 api = StallingNearbyApi(announceEndpoint = false),
                 handshakeTimeout = 1.seconds,
@@ -165,7 +205,7 @@ class NearbyLoomKnobsTest {
      */
     @Test
     fun twoSeamsFromOneLoomMustNotShareAnIdentity() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nearbyTest {
             val loom = NearbyLoom(api = FakeNearbyApi(FakeNearbyRadio()))
 
             val host = loom.host(Pattern("device"))

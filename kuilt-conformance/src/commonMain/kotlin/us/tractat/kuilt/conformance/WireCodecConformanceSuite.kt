@@ -64,7 +64,7 @@ public class ExactWidthField(
  * obligation on every header or quietly relax the exact-width contract to "short is enough" — and
  * that relaxation is exactly how a fixed-width field stops being checked on its long side.
  *
- * @property name the header, as the codec names it (`ChunkCodec.HEADER_SIZE`).
+ * @property name the header, as the codec names it (`HEADER_SIZE`).
  * @property headerBytes the header's documented width, in bytes.
  * @property encodeFrameOfSize builds a frame of exactly the given total size whose header region is
  *   well-formed as far as it goes. Sizes below [headerBytes] are truncations of a valid header;
@@ -200,9 +200,9 @@ public enum class WireRejectionMode {
  *   field to a wire type means adding it here, in the same PR, exactly as adding a module means
  *   adding its row to `CLAUDE.md`.
  * - **Value ranges.** A `chunkCount` bound per-message and checked per-chunk (#1819) is a
- *   constraint on a field's *value*, not its width, and no arm of this suite reaches it. That is
- *   why `ChunkCodecWireCodecTest` declares `NotConstructible` on the exact-width obligation rather
- *   than dressing a value constraint up as a width one.
+ *   constraint on a field's *value*, not its width, and no arm of this suite reaches it. So
+ *   declare `NotConstructible` on the exact-width obligation there, rather than dress a value
+ *   constraint up as a width one.
  */
 public abstract class WireCodecConformanceSuite {
 

@@ -6,8 +6,8 @@ frozen takes nothing, and the others should carry on without it after a few seco
 a link tells the two apart (#4546).
 
 > **Status: accepted 2026-12-26, partly built.** Every mesh link runs on `PacedConnection`, over TCP and WebSocket, and so
-> does every WebRTC link, and a TCP or WebSocket link between two peers that both ask for it. There a slow reader stays and a stopped one goes ([`link-layer.md`](link-layer.md)). On `:kuilt-nw`
-> and on Nearby a person still sees what *Current design* describes.
+> does every WebRTC link, and a TCP or WebSocket link between two peers that both ask for it. There a slow reader stays and a stopped one goes ([`link-layer.md`](link-layer.md)). `:kuilt-nw` and
+> Nearby run on that mesh too.
 > *Future* is the design to build from. It was accepted, then checked against the code, which found three
 > places where it did not hold, and the answers to those were ruled the same day. All of it is under
 > *Settled*. #4372 is built ([`nw-rejoin.md`](nw-rejoin.md)), so this is
@@ -61,7 +61,7 @@ symptom.
 **So the rule cuts a slow reader, and still cannot be dropped.** Before it, one peer that stopped reading
 held up every broadcast for ever.
 
-**`LinkSeam` over a link that is not paced, and `:kuilt-nearby`, have no rule at all** (#4526). Over a WebSocket such a send never
+**`LinkSeam` over a link that is not paced has no rule at all** (#4526). Over a WebSocket such a send never
 waits, so frames for a stopped peer pile up in memory until a ping ends the session. Two kuilts of today always pace that link (#4509).
 
 ## Future
@@ -132,7 +132,7 @@ until its last byte is in. That is true of some fabrics and not of others.
 |---|---|---|
 | anything on `Connection`: a mesh, `LinkSeam` | No. `incoming` gives whole frames. Under TCP, `framed()` in `:kuilt-stream` waits for the whole body before it emits. Under WebSocket, Ktor gives whole messages. | No |
 | `:kuilt-nw` | Yes. The transport hands `NwFramer` raw bytes as they come, and the seam already notes that a frame has begun (`Heard.midFrame`). | No. A frame is written 64 KiB at a time, but nothing on the wire marks those writes, so nothing can go between them. |
-| `:kuilt-nearby` | Its own pieces, see below | Not paced in this build |
+| `:kuilt-nearby` | Then: its own pieces, see below. Now it is on `Connection`. | Not then |
 
 So on `:kuilt-nw` a receiver could count arriving bytes with no change to the wire, and on `Connection` it
 cannot without a new member that WebSocket could not supply. On neither can a report pass. And a report
@@ -140,10 +140,10 @@ must: arriving data buys a window's worth of time and no more, so an end that is
 frame has to get its report out. That needs a boundary on the wire, on every fabric. On `:kuilt-nw` the
 64 KiB write that exists becomes the piece.
 
-**Why a code and not a header.** `:kuilt-nearby` already cuts messages up. Its `ChunkCodec` gives each
-piece a message id, an index and a count, 8 bytes, because Nearby has no single writer and two messages'
-pieces can mix. That header is also where #1819 came from: the count in the first piece sized an array,
-a later piece named a different count, and 16 bytes from a peer left the seam deaf for good. It now needs
+**Why a code and not a header.** `:kuilt-nearby` cut messages up before this did. Its `ChunkCodec` gave each
+piece a message id, an index and a count, 8 bytes, because Nearby had no single writer and two messages'
+pieces could mix. That header is also where #1819 came from: the count in the first piece sized an array,
+a later piece named a different count, and 16 bytes from a peer left the seam deaf for good. It then needed
 a cap on unfinished messages and a list of dropped ids.
 
 A paced link has one writer and keeps order. So a piece needs no id, no index and no count, only "more
@@ -161,8 +161,7 @@ each piece is joined:
 
 **One shared type does the joining:** a small one in `:kuilt-core` beside `LinkPace`, with no IO, used by
 `PacedConnection` and by `NwSeam`. A sender cuts to 65,472 bytes, or to what the link below carries if
-that is less. Nearby keeps `ChunkCodec` and its wire for now. If it moves onto `Connection` (#4526) it gets these
-pieces with the rest, at the 32 KiB that Nearby carries, and `ChunkCodec` can go. Lifting `ChunkCodec`
+that is less. Nearby has these pieces too, at the 32 KiB that it carries, and `ChunkCodec` is gone. Lifting `ChunkCodec`
 itself into `:kuilt-core` was rejected: it solves mixing, which a paced link does not have, at the price
 of the header.
 
@@ -399,7 +398,7 @@ that pump's order at the end of a link: the frames already taken first, then the
 | WebSocket between two peers (`WebSocketSeam`) | the same `Hello` as TCP and the same flag, through `greeted` (#4565). Built. | The same as TCP. A frozen peer's messages no longer pile up (#4509). Older kuilt builds, and clients that are not kuilt, can no longer open this link. |
 | `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. See below for what else it needs. |
 | `:kuilt-webrtc` | `PacedConnection`, through `greeted`. Built. | A slow reader is kept, and a stopped one goes in 10 s. The browser itself never holds a send back. |
-| `:kuilt-nearby` | not in the first build | It is a seam straight over its SDK, and moves onto `Connection` first ([`link-layer.md`](link-layer.md)). |
+| `:kuilt-nearby` | `PacedConnection`, through the shared mesh. Built. | As over WebRTC. The radio never holds a reader back, so its payloads go straight into the window. |
 | `InMemoryLoom` | not at all | It has no link. Whether it lets a member go is still #4513. |
 | `CompositeSeam` | nothing to do | Its plies end their own links. "No timer in the composite" stands. |
 
@@ -785,7 +784,7 @@ to say. WebRTC and Nearby are not in this list: `link-layer.md` has their steps.
 
 | Issue | Effect |
 |---|---|
-| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done over TCP and WebSocket, when both ends carry the flag. WebRTC is done. Nearby stays open. |
+| #4526, `LinkSeam`, WebRTC and Nearby never end a link | `LinkSeam` is done over TCP and WebSocket, when both ends carry the flag. WebRTC and Nearby are done. |
 | #4509, WebSocket frames pile up | Done: at most one window waits for a peer, in a mesh and between two peers (#4565). |
 | #4513, `InMemoryLoom` | No change. |
 | #4540, the composite's limit in bytes | The case that held it back goes away on paced plies. A path that stalls with one frame on it is ended 10 s after that frame was sent, since the frame is never reported. So the 8 MiB limit is reached only by a sender that is truly that far ahead. One link can lead another by a queue and a window, 4 MiB and 256 KiB, before its caller waits. 8 MiB covers that. |

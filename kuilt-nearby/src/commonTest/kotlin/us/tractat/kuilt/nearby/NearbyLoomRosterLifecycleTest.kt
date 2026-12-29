@@ -2,11 +2,8 @@
 
 package us.tractat.kuilt.nearby
 
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,11 +21,8 @@ import kotlin.test.assertIs
  * loom fall outside it entirely — which is why a seam that reports a phantom roster and false-latches
  * `Woven` passes every conformance obligation today.
  *
- * The residue is what makes it observable. Every weave adds its own id to the loom's roster and
- * nothing ever takes one out: `close()` deliberately does not write the loom-wide flow (that write
- * was #1850, a peer reaching across and editing its counterparty's membership), and `disconnectLoop`
- * — the only remaining eviction — is cancelled by the very tear that would need it to run. So a
- * closed weave's id outlives it, and the next weave inherits a roster with a stranger in it.
+ * A loom that kept one roster for all its weaves had just that fault: a closed weave's id stayed in it, and the next weave started with a
+ * stranger on its roster.
  */
 class NearbyLoomRosterLifecycleTest {
 
@@ -40,7 +34,7 @@ class NearbyLoomRosterLifecycleTest {
      */
     @Test
     fun aSeamWovenAfterAnEarlierSeamClosedStartsAloneAndWeaving() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nearbyTest {
             val loom = NearbyLoom(FakeNearbyApi(FakeNearbyRadio()))
 
             val first = loom.host(Pattern("device"))
@@ -54,8 +48,7 @@ class NearbyLoomRosterLifecycleTest {
                 {
                     assertFalse(
                         firstId in second.peers.value,
-                        "a closed weave's id must not survive into the next weave's roster — nothing " +
-                            "prunes the loom-wide flow, so `close()` leaves ${firstId.value} in it forever",
+                        "a closed weave's id must not survive into the next weave's roster: ${firstId.value}",
                     )
                 },
                 {
@@ -89,7 +82,7 @@ class NearbyLoomRosterLifecycleTest {
      */
     @Test
     fun aSecondConcurrentWeaveDoesNotInheritTheFirstWeavesRoster() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nearbyTest {
             val loom = NearbyLoom(FakeNearbyApi(FakeNearbyRadio()))
 
             val first = loom.host(Pattern("device"))

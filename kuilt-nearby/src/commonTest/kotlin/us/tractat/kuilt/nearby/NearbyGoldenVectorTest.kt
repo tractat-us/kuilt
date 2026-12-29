@@ -1,15 +1,17 @@
 package us.tractat.kuilt.nearby
 
-import us.tractat.kuilt.test.assertAll
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The service two phones look for, and the pieces of a message between them (#4572). No serializer has them.
+ * The service two phones look for, and what stands in front of each frame (#4572). No serializer has them. The frames are the mesh's, and are
+ * pinned in `:kuilt-core`.
  *
  * ## Changing a vector
  *
- * Don't, once a release holds it. Two phones that differ here never find each other, or cannot read what they send.
+ * Don't, once a release holds it. Two phones that differ in the service never find each other, and two that differ in the number refuse each
+ * other's first payload.
  */
 class NearbyGoldenVectorTest {
 
@@ -17,14 +19,25 @@ class NearbyGoldenVectorTest {
     @Test
     fun theService() = assertEquals("us.tractat.kuilt.nearby", NearbyLoom.DEFAULT_SERVICE_ID)
 
+    /** 0.7 looked for the app's own name, and must not find this. */
     @Test
-    fun theChunksOfAMessage() = assertAll(
-        { assertEquals(listOf("0102030400000002aabb", "0102030400010002cc"), chunks("aabbcc")) },
-        { assertEquals(listOf("0102030400000001"), chunks("")) },
-        { assertEquals(DecodedChunk(0x01020304, 1, 2, "cc".hexToByteArray()), ChunkCodec.decodeChunk("0102030400010002cc".hexToByteArray())) },
-    )
-    // end of wire vectors
+    fun whatNearbyLooksFor() = assertEquals("com.example.app.mesh", radioServiceId("com.example.app"))
 
-    private fun chunks(payload: String): List<String> =
-        ChunkCodec.encode(payload.hexToByteArray(), msgId = 0x01020304, maxChunkPayload = 2).map { it.toHexString() }
+    /** A number of four bytes, big-endian, from 0 for each connection. */
+    @Test
+    fun aPayloadIsANumberAndAFrame() = runTest {
+        val sent = mutableListOf<ByteArray>()
+        val link = NearbyConnection(
+            "ep",
+            object : SilentNearbyApi() {
+                override suspend fun sendBytesPayload(endpointId: String, bytes: ByteArray) {
+                    sent += bytes
+                }
+            },
+        )
+        repeat(258) { link.send("ku".encodeToByteArray()) }
+
+        assertEquals(listOf("000000006b75", "000000016b75", "000001016b75"), listOf(sent[0], sent[1], sent[257]).map { it.toHexString() })
+    }
+    // end of wire vectors
 }

@@ -478,6 +478,15 @@ import us.tractat.kuilt.identity.VersionRange
  * On such a link a v34 and a v35 build refuse each other at the first frame, so neither lists the other. Every other link works as before,
  * which is why [MIN_SUPPORTED] stays.
  *
+ * ## Version 36 — how a link over Nearby opens (#4572)
+ *
+ * The same for `:kuilt-nearby`: a link opens and goes on as every other link of a mesh does. Before, a phone sent its id with nothing else, and
+ * cut a large frame in a way of its own. In front of each payload there is also its number, four bytes, because Nearby can lose one and go on.
+ *
+ * So a v35 and a v36 build cannot talk over Nearby. They do not find each other there either, since this one advertises and looks for a service
+ * name of its own. That matters to the older one: if it were dialled, it would list a peer with a garbled name, and its session would end as
+ * this one hung up. Every other link works as before, and [MIN_SUPPORTED] stays.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -489,7 +498,7 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 35
+    public const val CURRENT: Int = 36
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
     public const val MIN_SUPPORTED: Int = 33
