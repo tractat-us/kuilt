@@ -2,6 +2,7 @@ package us.tractat.kuilt.nw.sockets
 
 import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: real loopback sockets, which no test scheduler can drive
 import us.tractat.kuilt.conformance.CapabilityGaps
+import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.PacedRig
@@ -37,6 +38,10 @@ class SocketNwConformanceTest : SeamConformanceSuite() {
     )
 
     override fun payloadBudgetGap(): String? = null
+
+    /** The transport cannot tell, so the far end's reports answer (#4908). */
+    override fun flushFixture(): FlushFixture =
+        FlushFixture.CannotHold("real TLS sockets leave no test-side hook between the mesh and the kernel. The burst runs here, over the real close")
 
     override suspend fun injectMidSessionDeath(host: Seam, joiner: Seam): Boolean {
         check(host.state.value is SeamState.Woven && joiner.state.value is SeamState.Woven) {

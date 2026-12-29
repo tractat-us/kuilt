@@ -242,8 +242,8 @@ from an earlier session. A mesh is made with no links, and takes one given at th
 - **Each peer has a queue of 4 MiB, and one writer.** `broadcast` returns once the frame is in every queue, and `sendTo` once the
   transport has it. The writer sends each frame on the link that is live by then, so the frames keep their order when a link is replaced.
   `flush` waits for the queues and `close` does not. [`nw-send.md`](nw-send.md#how-a-mesh-sends) has the rules.
-- **Where the transport can't answer a flush, the far end's reports do.** `flush` waits until they name every piece offered before
-  the call. Then the far end's kuilt has read them all, and nothing that a close does can lose one. The far end reports what its app
+- **Where the transport can't answer a flush, the far end's reports do.** `flush` waits until they name every piece of each frame whose
+  `send` had returned before the call. Then the far end's kuilt has read them all, and nothing that a close does can lose one. The far end reports what its app
   makes room for, so an app that has stopped reading holds the flush up, until it reads on or the stall bound ends the link. Not every
   caller may wait for that. A heartbeat, an admission, a rejoin and `Quilter`'s anti-entropy ask only whether a frame has left this device, with
   `flushFromThisDevice`, and such a link then says `Unsupported` at once.

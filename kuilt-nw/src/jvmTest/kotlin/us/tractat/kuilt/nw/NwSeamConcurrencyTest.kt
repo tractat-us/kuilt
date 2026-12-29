@@ -64,6 +64,7 @@ class NwSeamConcurrencyTest {
     @Test
     fun nothingEscapesWhileConnectionsComeAndGo() = runConcurrencyStress { stage ->
         var linksOpened = 0
+        var leftToTheBinding = 0
         val changesSeen = AtomicInteger()
         repeat(CHURN_ROUNDS) { round ->
             val radio = FakeNwRadio()
@@ -113,6 +114,8 @@ class NwSeamConcurrencyTest {
             for (node in nodes) node.seam.tornDown.await()
 
             linksOpened += radio.openedLinkCount
+            // A dial of the last moment, whose opening a seam had not read when it closed. The binding hangs those up, and most rounds have none.
+            leftToTheBinding += radio.leftToTheBinding.size
             assertAll(
                 { assertNothingEscaped(nodes, round, radio) },
                 { assertEquals(0, radio.liveLinkCount, "a connection was left open: ${dump(round, radio, nodes)}") },
@@ -120,7 +123,7 @@ class NwSeamConcurrencyTest {
             )
             apps.cancel()
         }
-        println("nw-probe.rig-receipt test=churn rounds=$CHURN_ROUNDS linksOpened=$linksOpened changesSeen=$changesSeen")
+        println("nw-probe.rig-receipt test=churn rounds=$CHURN_ROUNDS linksOpened=$linksOpened leftToTheBinding=$leftToTheBinding changesSeen=$changesSeen")
         assertAll(
             { assertEquals(CHURN_ROUNDS * PEERS * (REDIALS + 1), linksOpened, "a dial opened no link") },
             { assertTrue(changesSeen.get() >= CHURN_ROUNDS, "the table of connections hardly changed under load: $changesSeen times") },

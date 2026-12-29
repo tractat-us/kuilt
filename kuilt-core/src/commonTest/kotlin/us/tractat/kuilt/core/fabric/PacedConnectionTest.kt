@@ -640,8 +640,8 @@ class PacedConnectionTest {
         )
         val told = outcome { near, far ->
             far.report(1)
-            runCurrent()
-            near.link.close()
+            // Queued behind the link's reader and ahead of the flush that it wakes. So the flush finds frames that were reported, and a link that is over.
+            launch { near.link.close() }
         }
         assertAll(
             *lost.map { (how, said) -> { assertIs<PacedLinkException>(assertIs<FlushOutcome.Failed>(said, how).cause, how); Unit } }.toTypedArray(),

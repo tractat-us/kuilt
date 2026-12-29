@@ -100,10 +100,6 @@ abstract class WebRTCConformance internal constructor(
         return host.promising(hostSettings) to joiner.promising(joinerSettings)
     }
 
-    /**
-     * The joiner's tag. [WebRTCPeerLinkFactory] ignores [Tag.peerKey] and uses its
-     * own pinned [room]; [Tag.sessionName] is used only for peer-id labelling.
-     */
     /** The browser cannot tell, so it takes a far end that reports what it has read. */
     override fun flushFixture(): FlushFixture =
         if (hostSettings === WITH_ALL && joinerSettings === WITH_ALL) {
@@ -112,6 +108,10 @@ abstract class WebRTCConformance internal constructor(
             FlushFixture.Unsupported(CapabilityGaps.FLUSH)
         }
 
+    /**
+     * The joiner's tag. [WebRTCPeerLinkFactory] ignores [Tag.peerKey] and uses its
+     * own pinned [room]; [Tag.sessionName] is used only for peer-id labelling.
+     */
     override fun joinTag(): Tag = object : Tag {
         override val sessionName = "host"
         override val peerKey = room

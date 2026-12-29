@@ -220,6 +220,8 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
     /**
      * Suspends until the far end's stream has ended and the app keeps this link's reader from finding out. Returns why it ended, or `null`
      * for a good end. A transport that paces by itself does not say.
+     *
+     * With nothing kept back the reader says it itself, once it has left the line of arrivals. Then a peer mesh ends as its last peer leaves, in one step.
      */
     suspend fun awaitEndNotSeen(): Throwable? {
         val why = (conn as? PacedConnection ?: awaitCancellation()).awaitEnd()
@@ -1114,8 +1116,8 @@ private class MeshSeam(
         // The loop itself would not notice a lost link while the app is not collecting.
         val watching = scope.launch {
             launch {
-                val end = link.awaitEndNotSeen()
-                letGo(link, (end as? PacedLinkException)?.loss, end)
+                val why = link.awaitEndNotSeen()
+                if (why == null) letGo(link, loss = null) else losePeerFor(link, why)
             }
             letGo(link, link.awaitLost())
             endDrain(link, MeshDisplacement.Outcome.LinkLoss)
@@ -1366,12 +1368,19 @@ private class MeshSeam(
         leastCertain(held.map { link -> { flushed(link) } }) ?: FlushOutcome.Drained
     }
 
-    /** What [link]'s transport says. One that ended meanwhile is no longer this seam's to close. */
+    /**
+     * What [link]'s transport says. One that ended meanwhile is no longer this seam's to close, unless the seam is over with it: a peer
+     * mesh whose last link ended with frames unreported may say so only later, and must not say that all is well before.
+     */
     private suspend fun flushed(link: Link): FlushOutcome {
         val answer = link.conn.flush(Duration.INFINITE)
-        // The roster can be later than the link to say that it has ended.
-        if ((answer as? FlushOutcome.Failed)?.cause is PacedLinkException) return FlushOutcome.Drained
-        val isOver = lock.withLock { links[link.remoteId] !== link && draining[link]?.takeIf { it.outcome == null } == null }
-        return if (isOver) FlushOutcome.Drained else answer
+        val hasEnded = (answer as? FlushOutcome.Failed)?.cause as? PacedLinkException
+        // The link's reader does so as well, and can be later than this.
+        hasEnded?.let { losePeerFor(link, it) }
+        return lock.withLock {
+            val isOver = hasEnded != null || links[link.remoteId] !== link && draining[link]?.takeIf { it.outcome == null } == null
+            val endsTheSeam = overWhenEmpty != null && links.isEmpty()
+            if (isOver && !endsTheSeam) FlushOutcome.Drained else answer
+        }
     }
 }

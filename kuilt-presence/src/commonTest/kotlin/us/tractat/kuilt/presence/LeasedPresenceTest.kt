@@ -1,4 +1,4 @@
-@file:OptIn(TestOnlyKeyScheme::class, ExperimentalCoroutinesApi::class)
+@file:OptIn(TestOnlyKeyScheme::class, ExperimentalCoroutinesApi::class, CoreInternalApi::class)
 
 package us.tractat.kuilt.presence
 
@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.withTimeoutOrNull
+import us.tractat.kuilt.core.CoreInternalApi
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.NamedMux
@@ -23,6 +25,7 @@ import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.asksOnlyThisDevice
 import us.tractat.kuilt.identity.DeviceKey
 import us.tractat.kuilt.identity.test.FakeKeyOperation
 import us.tractat.kuilt.identity.test.FakeKeyScheme
@@ -180,6 +183,7 @@ class LeasedPresenceTest {
         maxPayloadBytes: Int? = null,
         private val beforeSign: suspend () -> Unit = {},
         private val beforeSend: suspend (PeerId) -> Unit = {},
+        private val onFlush: suspend () -> FlushOutcome = { FlushOutcome.Unsupported },
     ) {
         val signedAt = mutableListOf<Long>()
         val sentAt = mutableListOf<Long>()
@@ -188,6 +192,8 @@ class LeasedPresenceTest {
         val base = FakeSeam(PeerId("self"), setOf(PeerId("self")) + (1..peers).map { PeerId("peer-$it") })
         private val channel = object : Seam by base {
             override val maxPayloadBytes: Int? = maxPayloadBytes
+
+            override suspend fun flush(timeout: Duration): FlushOutcome = onFlush()
 
             override suspend fun sendTo(
                 peer: PeerId,
@@ -348,6 +354,18 @@ class LeasedPresenceTest {
                 { assertEquals(setOf(key.id), before, "rig: there was a row") },
                 { assertEquals(emptySet(), bob.live.value.keys) },
             )
+        }
+
+    /** The link can't tell what a close would lose. There the neighbour's kuilt says what it has read, and that takes a moment (#4908). */
+    @Test
+    fun leavingWaitsForTheNeighbourToHaveTheDeparture() =
+        presenceTest {
+            val speaker = Speaker(this, onFlush = { if (asksOnlyThisDevice()) FlushOutcome.Unsupported else FlushOutcome.Drained.also { delay(2.seconds) } })
+            speaker.ready()
+            speaker.publish()
+            val began = currentTime
+            speaker.presence.leave()
+            assertEquals(2_000L, currentTime - began)
         }
 
     /** One neighbour of two stops reading for good (#4482). */

@@ -546,11 +546,12 @@ public suspend fun perMemberFramesSample(room: Room, member: PeerId, onFrame: su
 **Keep your `delay` or an acknowledgement until your fabric answers.** Some rooms today answer `Unsupported`, and deleting a working `delay` on one of them just loses the frame sooner. What confirms a drain today, a list that only grows:
 
 - `LinkSeam` (`greeted()`, `identified()`) and a mesh (`peerMesh`, `hubMesh`), over a WebSocket, TCP or WebRTC. A mesh waits for every peer.
+- `NwSeam`, the mesh over Apple's Network.framework. It waits for every peer too.
 - `InMemoryLoom`.
 
-An OkHttp client and a browser's data channel cannot tell what they still hold. There the far end's kuilt reports what it has read, and `flush` waits for that: a round trip and up to 0.1 s more. So a member whose app has stopped reading can hold it up. Without such reports, from a far end that does not pace the link, it is `Unsupported`.
+An OkHttp client, a browser's data channel and Network.framework cannot tell what they still hold. There the far end's kuilt reports what it has read, and `flush` waits for that: a round trip and up to 0.1 s more. So a member whose app has stopped reading can hold it up. Without such reports, from a far end that does not pace the link, it is `Unsupported`.
 
-Everything else answers `Unsupported`, including a room on `RoomHubSeam` or `NwSeam`. Most do so straight away. `NwSeam` first waits until the transport has taken what the seam had queued, so call it before you leave anyway: a close throws that queue away.
+Everything else answers `Unsupported`, including a room on `RoomHubSeam`. Most do so straight away. Call it before you leave anyway: a seam with a queue of its own empties that first, and a close throws the queue away.
 
 <!-- verbatim from kuilt-session/src/commonSamples/kotlin/us/tractat/kuilt/session/AgentCookbookSamples.kt#flushThenLeaveSample -->
 ```kotlin
