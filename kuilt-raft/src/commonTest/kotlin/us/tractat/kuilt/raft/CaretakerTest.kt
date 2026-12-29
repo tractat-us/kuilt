@@ -180,6 +180,20 @@ class CaretakerTest {
         assertEquals(emptyList(), begun)
     }
 
+    /** `o2` has got the log only as far as X, which comes to it in a later message. What it says until then tells nothing about X. */
+    @Test
+    fun itDoesNotHandOverToAVoterThatHasNotGotAllOfTheLog() = raftRunTest {
+        val g = group(listOf(o, o2, o3), up = setOf(o, o3), logs = mapOf(o to withX, o3 to withX), onlyOWinsFirst = 1)
+        val begun = mutableListOf<RaftTraceEvent.LeadershipTransferStarted>()
+        backgroundScope.launch { g.sim.nodes.getValue(o).trace.collect { if (it is RaftTraceEvent.LeadershipTransferStarted) begun += it } }
+        g.sim.awaitNode(o) { it.groupWaitsForUpdate.value }
+        g.sim.deliverAppendEntriesResponse(to = o, from = o2, term = g.sim.storages.getValue(o).term(), success = true, matchIndex = 1)
+        g.sim.settle()
+
+        assertFalse(g.sim.nodes.getValue(o).groupWaitsForUpdate.value, "the rig: o has heard it, and it may turn out to read the log")
+        assertEquals(emptyList(), begun)
+    }
+
     /** Then the group has moved on. When `o` has to hand over the next time, everybody may be asked again. */
     @Test
     fun itForgetsWhomItAskedOnceAnotherOneHasLed() = raftRunTest {
@@ -588,6 +602,21 @@ class CaretakerTest {
         g.sim.deliverAppendEntries(to = n2, from = n1, term = 7)
         g.sim.settle()
         assertEquals(n1, node.leader.value)
+    }
+
+    /** The last thing that `n2` heard from `o` is that the group waits. */
+    @Test
+    fun whoeverTakesOverDoesNotSayAnyMoreThatTheGroupWaits() = raftRunTest {
+        val g = group(listOf(n1, n2, o), up = setOf(n1, n2))
+        val node = g.sim.nodes.getValue(n2)
+        g.sim.settle()
+        g.sim.deliverAppendEntries(to = n2, from = o, term = 5, caretaker = true, groupWaits = true)
+        g.sim.settle()
+        assertTrue(node.groupWaitsForUpdate.value, "the rig")
+        g.sim.deliverTimeoutNow(to = n2, from = o, term = 5)
+        g.sim.settle()
+        assertEquals(n2, node.leader.value)
+        assertFalse(node.groupWaitsForUpdate.value)
     }
 
     // ── The rig ───────────────────────────────────────────────────────────────
