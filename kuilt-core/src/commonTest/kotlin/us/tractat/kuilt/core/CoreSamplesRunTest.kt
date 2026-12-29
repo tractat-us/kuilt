@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.TestResult
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRoster
 import us.tractat.kuilt.core.discovery.sampleDiscoveryRosterSourceFailure
 import us.tractat.kuilt.core.fabric.sampleLinkMemory
+import us.tractat.kuilt.core.fabric.sampleRedial
 import kotlin.test.Test
 
 /**
@@ -97,4 +98,7 @@ class CoreSamplesRunTest {
 
     @Test
     fun linkMemoryHolds(): TestResult = sampleLinkMemory()
+
+    @Test
+    fun redialHolds(): TestResult = sampleRedial()
 }

@@ -1,7 +1,12 @@
 package us.tractat.kuilt.conformance
 
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -13,6 +18,7 @@ import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.OneSidedLink
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
+import kotlin.random.Random
 import kotlin.time.Duration
 
 /**
@@ -50,6 +56,29 @@ internal suspend fun meshDeadLinkPair(
 
 private val AWAKE = PeerId("awake")
 
+/** [draws], and none that the other end draws too. Two links that open at one moment would otherwise tie in full, which no real draw does. */
+private class OtherNonces(private val draws: Random) : Random() {
+    override fun nextBits(bitCount: Int): Int = draws.nextBits(bitCount)
+    override fun nextBytes(array: ByteArray, fromIndex: Int, toIndex: Int): ByteArray =
+        draws.nextBytes(array, fromIndex, toIndex).also { for (i in fromIndex until toIndex) it[i] = (it[i] + 100).toByte() }
+}
+
+/** Lets the far end's `Hello` through and holds its `Open`, the second frame, until [letOpen]. So the far end has the link open first. */
+private class OpensLate(private val base: Connection) : Connection by base {
+    private val mayOpen = CompletableDeferred<Unit>()
+    override val incoming: Flow<ByteArray> = flow {
+        var frames = 0
+        base.incoming.collect { frame ->
+            if (++frames == 2) mayOpen.await()
+            emit(frame)
+        }
+    }
+
+    fun letOpen() {
+        mayOpen.complete(Unit)
+    }
+}
+
 private class MeshPair(
     favours: Favours,
     private val comesBack: MeshReturn,
@@ -60,7 +89,7 @@ private class MeshPair(
     private val dispatcher: CoroutineContext,
 ) : DeadLinkPair {
     private val nonces = favours.nonces()
-    private val asleepNonces = favours.nonces()
+    private val asleepNonces = OtherNonces(favours.nonces())
     private lateinit var first: OneSidedLink
     private lateinit var awakeMesh: Mesh
     private lateinit var asleepMesh: Mesh
@@ -83,9 +112,33 @@ private class MeshPair(
 
     override suspend fun die() = first.die()
 
+    override suspend fun dieUnnoticed() = first.dieUnnoticed()
+
     override suspend fun dialAgain() {
         val (near, far) = links()
         join(near, far)
+    }
+
+    override suspend fun redialInDoubt(): Unit = coroutineScope {
+        val (near, far) = links()
+        launch { asleepMesh.addLink(far) }
+        awakeMesh.addLink(near, redialOf = asleepMesh.selfId)
+    }
+
+    override suspend fun redialFromBothEnds(): Unit = coroutineScope {
+        val (awakesNear, awakesFar) = links()
+        val (asleepsNear, asleepsFar) = links()
+        val lateAtAsleep = OpensLate(awakesFar)
+        val lateAtAwake = OpensLate(asleepsFar)
+        // Each end has opened its own link, and cannot open the other's before it is let.
+        val own = listOf(
+            async { awakeMesh.addLink(awakesNear, redialOf = asleepMesh.selfId) },
+            async { asleepMesh.addLink(asleepsNear, redialOf = awakeMesh.selfId) },
+        )
+        val others = listOf(async { asleepMesh.addLink(lateAtAsleep) }, async { awakeMesh.addLink(lateAtAwake) })
+        own.awaitAll()
+        listOf(lateAtAsleep, lateAtAwake).forEach { it.letOpen() }
+        others.awaitAll()
     }
 
     private suspend fun join(near: Connection, far: Connection): Unit = coroutineScope {

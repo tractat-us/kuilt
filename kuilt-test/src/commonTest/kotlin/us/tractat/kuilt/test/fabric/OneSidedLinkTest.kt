@@ -1,10 +1,14 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
 package us.tractat.kuilt.test.fabric
 
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestResult
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.runCatchingCancellable
@@ -54,6 +58,23 @@ class OneSidedLinkTest {
         sending.cancel()
         sending.join()
         assertFalse(wentOn)
+    }
+
+    @Test
+    fun onlyTheEndThatIsAwakeHearsOfADeath(): TestResult = runTest {
+        for (unnoticed in listOf(false, true)) {
+            val (near, far) = connectionPair()
+            val link = OneSidedLink(near, far)
+            val readers = listOf(link.awake, link.asleep).map { end -> backgroundScope.launch { end.incoming.collect { } } }
+            runCurrent()
+            if (unnoticed) link.dieUnnoticed() else link.die()
+            runCurrent()
+            val sends = listOf(link.awake, link.asleep).map { runCatchingCancellable { it.send(FRAME) }.isSuccess }
+            assertAll(
+                { assertEquals(listOf(unnoticed, true), sends, "the send looks good") },
+                { assertEquals(listOf(unnoticed, true), readers.map { it.isActive }, "the stream goes on") },
+            )
+        }
     }
 
     private class NeverTakesAFrame(private val delegate: Connection) : Connection by delegate {

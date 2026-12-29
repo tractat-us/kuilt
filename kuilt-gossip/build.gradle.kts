@@ -19,7 +19,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         jvmTest.dependencies {
-            runtimeOnly(libs.logback)
+            // On the compile classpath, so that a test can read what was logged (HostedMeshKeptOutLogTest).
+            implementation(libs.logback)
         }
         androidUnitTest.dependencies {
             runtimeOnly(libs.logback)
