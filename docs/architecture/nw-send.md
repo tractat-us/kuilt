@@ -391,7 +391,10 @@ awake. The two look alike at the first stall and not after it. So the first one 
 when the path had been out. A second within two minutes refuses the peer for 10 s, and each one after that doubles it, up to
 2 minutes. In the runs on real phones, a woken phone had to wait for the back-off to end, and was back 4 to 11 s after it woke. Now
 it waits for the next dial, at most about 6 s. The refusal comes before `Open`, so the
-far end never lists us, and the fabric is told until when, so that it does not dial in vain.
+far end never lists us, and the mesh says whom it refuses (`Mesh.refused`), so that the fabric does not dial in vain.
+
+"Within two minutes" runs from the end of the last refusal, as on nw today. Counted from the stall itself, a peer that had been refused for
+two minutes would be forgiven for them. The app's own policy is asked first, so a stranger who names a refused peer hears what any stranger hears.
 
 This does not keep a hanging app out for good. It is listed for 10 s or more between two refusals, as on nw today. The record is the
 mesh's, so it works where one mesh outlives a link: nw, `hostedMesh` and `hostedOverlay`. A `MuxServerLoom` makes a mesh for each link, and
@@ -406,7 +409,7 @@ stays without a back-off, as now.
    that the others go on hearing while one peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
 4. The way in for a fabric, with nw's stall, rejoin and replaced-link cases brought over as mesh tests. An end that dials a peer it still lists counts
-   a drop first, and `MeshConformanceSuite` gets the case of a link that neither end knows is dead.
+   a drop first, and `MeshConformanceSuite` gets the case of a link that neither end knows is dead. **Built so far:** the back-off from the second stall, in every mesh.
 5. `:kuilt-nw` moves, and the old classes go in the same PR. Each test of `NwSeam` moves, or the PR says what covers it now.
 6. Two iPhones and a Mac run `spike/stalled-reader.sh` again, before the release. It measures how long a woken phone takes, and how fast one large
    transfer is.
@@ -502,7 +505,7 @@ short says in which way, and the test checks that claim. What was measured on 20
   steadily stays (#4546, [`link-stall.md`](link-stall.md)). A `sendTo`
   whose link is dropped or fails throws `PeerNotConnected` (#4519). A queue was rejected for it then, since `broadcast` would
   mean "queued" and need a real `flush`, a back-off and a rule for replaced links. Step 5 above overturned that: nw needs all three, and moves
-  onto it. The back-off is still to come.
+  onto it. All three are built.
 - **Between two peers over WebSocket a send never waits.** Ktor's outgoing queue has no limit by default, so the frames for a
   stalled peer pile up in memory until something ends its session. On a mesh link at most one window waits there. That is a Netty server's write timeout
   after 10 s, or on any engine `KtorConnectionSource`'s ping after two periods, 30 s by default. A dialler
