@@ -2903,6 +2903,7 @@ internal class RaftEngine(
         recentVoterContacts += from                // reachability signal for CheckQuorum
         readIndexTracker.recordAck(from, m.echoedRound)   // credit ACK to the round it actually responded to (BLOCKER 1a)
         confirmFreshReads()                        // ReadIndex: snapshot ACKs count as freshness evidence
+        if (office is Office.Caretaker && from in otherVoters) successors.hasOfItsSnapshot(from, m.nextOffset)
         when (val outcome = snapshotSender.onAck(from, m.nextOffset, m.echoedRound)) {
             SnapshotSender.AckOutcome.NoTransfer -> return
             SnapshotSender.AckOutcome.Stale -> {
@@ -3708,8 +3709,7 @@ internal class RaftEngine(
         if (office !is Office.Caretaker || transfer.inFlightTarget != null || voter !in otherVoters) return
         val upToDate = otherVoters.filterTo(mutableSetOf()) { (state.matchIndex[it] ?: 0L) >= state.lastLogIndex }
         if (voter !in upToDate || !successors.isNext(voter, upToDate, heardSince = recentVoterContacts)) return
-        val gettingASnapshot = otherVoters.filterTo(mutableSetOf()) { snapshotSender.goingTo(it) != null }
-        successors.handedOverTo(voter, gettingASnapshot, heardSince = recentVoterContacts)
+        successors.handedOverTo(voter)
         handOver(voter, response = null)
     }
 

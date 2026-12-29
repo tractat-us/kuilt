@@ -37,7 +37,8 @@ class SuccessorSearchTest {
         val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
         val search = SuccessorSearch(scope, shortestWait = 1.seconds)
         search.begin(setOf(voter))
-        repeat(6) { search.handedOverTo(voter, gettingASnapshot = emptySet(), heardSince = setOf(voter)) }
+        search.hasOfItsSnapshot(NodeId("n2"), bytes = 1)
+        repeat(6) { search.handedOverTo(voter) }
         assertTrue(running(scope) > 0, "the rig: it waits")
         return search to scope
     }
