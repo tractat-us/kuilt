@@ -444,6 +444,44 @@ class ORMapDeltaMutatorLawTest {
         )
     }
 
+    // ── nested values ─────────────────────────────────────────────────────────────
+
+    /**
+     * A nested value has its **own** dot space, unrelated to the map's tags. Here `bravo` puts an
+     * object that `charlie` made, whose fields carry `(charlie,1)` and `(charlie,2)` — the very same `(replica, seq)` pairs that
+     * tag two *other* keys of the enclosing map. A delta that confused the two spaces would put those
+     * inner dots into the map's causal context and retire the two innocent keys on every receiver.
+     *
+     * [JsonNode] is the only value of an [ORMap] with dots of its own. The test goes when it does.
+     */
+    @Test
+    fun aNestedValuesDotSpaceDoesNotLeakIntoTheMapsContext() {
+        fun leaf(by: ReplicaId, value: String): JsonNode =
+            JsonNode.Leaf(MVRegister.empty<JsonValue>().set(by, JsonValue.Str(value)))
+        fun fields(by: ReplicaId, vararg names: String): JsonNode.Object =
+            JsonNode.Object(names.fold(ORMap.empty<String, JsonNode>()) { map, name -> map.putWhole(by, name, leaf(by, name)) })
+
+        val map = ORMap.empty<String, JsonNode>()
+            .putWhole(charlie, "other", leaf(alpha, "x"))        // map tag (charlie,1)
+            .putWhole(charlie, "third", leaf(alpha, "y"))        // map tag (charlie,2)
+            .putWhole(alpha, KEY, fields(alpha, "a1", "a2"))     // map tag (alpha,1)
+        val patch = map.put(bravo, KEY, fields(charlie, "c1", "c2"))
+        val viaFull = map.putWhole(bravo, KEY, fields(charlie, "c1", "c2"))
+        val viaDelta = map.piece(patch)
+
+        fun encoded(state: ORMap<String, JsonNode>): List<Byte> =
+            cbor.encodeToByteArray(ORMap.serializer(String.serializer(), JsonNode.serializer()), state).asList()
+        fun fieldsAt(state: ORMap<String, JsonNode>): Set<String>? = (state[KEY] as? JsonNode.Object)?.map?.keys
+
+        assertAll(
+            { assertEquals(setOf(KEY, "other", "third"), viaDelta.keys, "keys whose tags collide with inner dots survive") },
+            { assertEquals(viaFull, viaDelta, "nested put law by equality") },
+            { assertEquals(encoded(viaFull), encoded(viaDelta), "nested put law by bytes") },
+            { assertEquals(setOf("a1", "a2", "c1", "c2"), fieldsAt(viaDelta), "the receiver re-does the nested merge") },
+            { assertEquals(setOf("c1", "c2"), fieldsAt(patch.delta), "the delta carries only the contributed value") },
+        )
+    }
+
     // ── delivery-order independence ───────────────────────────────────────────────
 
     /**
