@@ -276,7 +276,7 @@ older one's frames so.
 |---|---|---|
 | a new optional field in a `QuiltMessage` | skips it | yes, if the rest of the message is still true without it. A `FullState` that says "part 1 of 3" is not. A field inside a `VersionVector` is not one of these: such values follow the rule for a state. |
 | a new meaning for an old field | acts on the old one | no: use a new field |
-| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. A sender may leave the old kind out only once every member present has said, in a field, that it knows the new one. A member that joins counts as one that has not. |
+| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. A sender may leave the old kind out only once every member present has said, in a field, that it knows the new one. A member that joins counts as one that has not. What a member has said counts only until its link ends, since it may come back under the same id with an older app. |
 | a clean-up that needs to hear something new from every member | never says it | yes, if silence holds the clean-up back |
 | a new field in a CRDT's encoding, or another order | refuses the state; or never has the same root, so whole states go back and forth in every round | only with a higher `needs`, which stops older members; else a new type |
 | a new version of the CBOR library, or other settings of it, that writes the same state differently | never has the same root | no |
@@ -337,7 +337,7 @@ second `Quilter`. The settings of its `binaryFormat` are its job too: other sett
 build refuses a newer format by name, as `DurableStoreRaftStorage` does and as a document does. Another CRDT has no format number, so there it fails with an unknown field or a missing one. A Raft node that goes back past a change of format wipes its log and joins again.
 
 **The numbers.** `ProtocolVersion` counts these frames too, from the PR that changes `Quilter`'s bytes. That PR raises the minimum to its own number. A
-later change that does not fit a table raises the floor. One that fits raises only `CURRENT`, if a later build could want to know that the other end has it. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
+later change that does not fit a table raises the floor. One that fits raises only `CURRENT`. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
 change to Raft must also give every message a new tag, as #2160 did, and no frame is then read by halves.
 
 **The tests:**
@@ -363,7 +363,8 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
   silence. The group goes on, and the older member says when it stops. There is one such test for each "yes" in the tables. Rigs: the three above.
 - **A dump of every wire format is committed,** beside the ABI dumps, in `<module>/api/wire`: names, kinds, which fields are optional, enum values. Each type
   has a mark. A `fixed` one may not change, a `growing` one may gain optional fields, and an `open` one may gain kinds as well. All are compared with the dump at
-  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A floor without a tag fails, once a release has had one. Rig: a type that
+  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A change with a higher `needs` will take a written exception that names
+  the type, the release and the `needs`. It is built with the first such change. A floor without a tag fails, once a release has had one. Rig: a type that
   gains a required field. Enforcer: `checkWireFormats` and `verifyWireFormats`.
 - **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field

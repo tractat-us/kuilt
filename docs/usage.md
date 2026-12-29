@@ -752,18 +752,21 @@ reading it.
 | Don't | What it costs |
 |---|---|
 | write a value that an older version of your app cannot read | One such value is enough. Bob's phone cannot use the change that holds it, nor anything else that its author writes after it. It cannot catch up from a whole copy either, as the value is in there too. |
-| add a field to a value that you share, or a word to its enum | The same: by default Bob's phone refuses a field that it does not know. Set to skip it, his phone keeps the value without the field, and hands that on. The two copies then never agree again. |
+| add a field to a value that you share, or a word to its enum | The same: by default Bob's phone refuses a field that it does not know. Set to skip it, his phone keeps the value without the field, and hands that on. The two copies then never agree again. In a list the entry even disappears from the phones that *have* updated. |
 | change the settings of the `binaryFormat` that you give a `Quilter` | The same data gets other bytes. The phones take each other for out of step, and send whole copies back and forth for as long as both are there. |
 
-Nobody can clean up meanwhile. A room drops what was deleted only when every member says that it has caught up, and Bob's
-phone never does. Your app sees none of this as an error. It is one warning in the log for each person whose data cannot be read.
+Your app sees none of this as an error. **The log shows only the first kind:** one warning on Bob's phone for each person
+whose data it cannot read. The room cannot clean up either until he updates or leaves. It drops what was deleted only when every
+member says that it has caught up, and his phone never does. A skipped field and changed settings leave no trace in the log.
 
 ### What to do instead
 
-- **Put something new beside the old, never inside it:** under a new key, if Bob's version ignores keys that it does not
-  know, or else in a second `Quilter` on a channel of its own. Bob's phone never opens that channel.
+- **Put something new beside the old, never inside it.** It may go under a new key if the key is plain text, and the value is of a
+  type that Bob's version already reads. His version must also ignore a key that it does not know. Anything of a new shape goes in a second `Quilter`, on a channel of its own.
+- **Know what that second `Quilter` costs while Bob is there.** His phone never opens its channel, but he counts as somebody who still has
+  to catch up. So the others keep every change in memory, and clean up nothing in it. That ends when Bob updates or leaves.
 - **Release the reading first, and the writing later.** The version that can read a new value goes out some weeks before the first
-  one that writes it.
+  one that writes it. If it opens the new channel too, the second `Quilter` costs nothing extra.
 - **Let each phone say which version it runs,** in the shared data. kuilt does not tell your app what the others run. Then
   the app can wait with the new thing until everybody there knows it. Somebody with an old version can still come in later.
 
@@ -789,18 +792,26 @@ kuilt's version. If one version of *your* app cannot read what another wrote, no
 A newer build reads what a build since 0.8 has stored. The other way round does not work: an older build may refuse
 what a newer one wrote. So keep an app that was set back to an old version from opening the new files, or let it start afresh.
 
+A stored `JsonCrdt` is the exception, and kuilt cannot convert one. An app can
+[carry its content over](architecture/json-document.md#what-an-app-has-stored).
+
 ### Where everybody needs the same build
 
 The promise above does not cover these. If a room uses one, all in it run the same version of kuilt:
 
-- **`JsonCrdt`,** and an `ORMap` that holds `JsonNode`s, until [#3126](https://github.com/tractat-us/kuilt/issues/3126) is fixed;
+- **`JsonCrdt`,** until its format is final;
 - **card dealing, fair-share scheduling, reading another device's log, and warp:** `:kuilt-deal`, `:kuilt-heddle`,
   `:kuilt-otel-tap` and `:kuilt-warp`;
 - **an agreed order of moves:** `:kuilt-raft`, and `:kuilt-game` and `:kuilt-cluster` on top of it. See
   [its module page](../kuilt-raft/module.md#every-peer-in-a-group-runs-the-same-version).
 
-To keep versions apart, put a number in the name that the phones look for. Phones with different numbers then never
-meet. What a later kuilt may change, and why, is in
+To keep versions apart, put a number where the phones look for each other:
+
+- On the local network that is the `serviceType`, such as `_myapp2._tcp` in place of `_myapp._tcp`. The name that people see on a room keeps
+  nobody apart.
+- A WebSocket room has no such name. Put the number in the address that the phones dial, such as `wss://example.com/v2/room`.
+
+What a later kuilt may change, and why, is in
 [`architecture/session.md`](architecture/session.md#the-version-range-at-admission).
 
 ## Consuming kuilt from Swift
