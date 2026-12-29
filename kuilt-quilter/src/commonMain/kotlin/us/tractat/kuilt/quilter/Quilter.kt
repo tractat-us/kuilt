@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -1187,17 +1188,23 @@ public class Quilter<S : Quilted<S>>(
      * separate from the delta/ack path. Skipped while the vector is empty (nothing yet
      * delivered, so no peer's matrix row gains information).
      *
-     * A recipient keeps only the last row it was sent, so behind a seam whose broadcast waits, one is in
-     * flight and one is owed, the newest ([sendNewest]). Meanwhile the others hold an older row of ours, as they do
-     * when a frame is lost.
+     * A recipient keeps only the last row it was sent. So the next one waits until [Seam.flush] says that this one has gone
+     * to everybody, and only the newest is owed meanwhile ([sendNewest]). [Seam.broadcast] alone does not wait: over a
+     * seam with a queue it returns once the row is queued, and a peer that is behind would get every row (#4572).
      *
-     * **That holds nothing back over a seam with a queue for each peer,** a mesh or `:kuilt-nw`. Its broadcast returns once the row is
-     * queued, so a peer that is behind gets every row, until its queue is full. It costs traffic and room, and no wrong data (#4572).
+     * **A peer that never reads costs the others time.** The wait ends after [QuilterConfig.antiEntropyInterval], so they get one row for
+     * each interval, for as long as that peer is there. (A mesh lets a peer go that takes nothing for ten seconds.) The cut
+     * is the minimum over all peers, so it waits for that peer anyway. Nothing else waits: deltas, acks, resends and [close] go on.
+     *
+     * A seam that answers [FlushOutcome.Unsupported] does not hold the next row back.
      */
     private fun gossipDelivered() {
         val vector = truth.delivered
         if (vector.entries.isEmpty()) return
-        sendNewest(NewestKey.Delivered, QuiltMessage.Delivered(sender = replica, vector = vector)) { seam.broadcast(it) }
+        sendNewest(NewestKey.Delivered, QuiltMessage.Delivered(sender = replica, vector = vector)) {
+            seam.broadcast(it)
+            seam.flush(config.antiEntropyInterval)
+        }
     }
 
     /**

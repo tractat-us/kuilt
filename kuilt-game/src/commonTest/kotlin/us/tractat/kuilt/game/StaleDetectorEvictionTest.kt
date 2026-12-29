@@ -93,11 +93,9 @@ class StaleDetectorEvictionTest {
 
     /**
      * A vacate is the voter's own word, so it frees a watched voter's seat whatever detector is
-     * watching him. Asked for directly: the room-level vacate path is rarely reached, since the
-     * watcher re-reads the vacaters only when the presence key set changes.
+     * watching him.
      *
-     * Xavier really leaves first, and the host's board shows it, because a vacate counts only while
-     * he is still vacating (#3684). Leaving stops him answering pings, so his detector would lose him
+     * Leaving stops Xavier answering pings, so his detector would lose him
      * one loss window later. The seat is freed well inside that window, so it was the vacate.
      */
     @Test
@@ -113,7 +111,6 @@ class StaleDetectorEvictionTest {
             t.xSession.leave()
             awaitVacating(t, vacating = true)
 
-            t.monitor.requestEvictionForTest(EvictionRequest.Vacated(t.xavier))
             val freed = withTimeoutOrNull(t.liveness.reconnectWindow) { left.await() } != null
             // Measured only when freed: the bound above caps the clock, so an unfreed seat would pass.
             val freedAfterMs = if (freed) testScheduler.currentTime - leftAt else null
@@ -141,7 +138,7 @@ class StaleDetectorEvictionTest {
      * the loop reaches Xavier's vacate, which no longer holds: he keeps his seat, and a detector watches
      * him again.
      *
-     * The watcher stops a vacater's detector when it sees the vacate, so the test stops it too.
+     * The watcher stops a vacater's detector when it sees the vacate.
      * Xavier says he is present again on the same presence instance, which keeps his leave latch, so
      * he answers no pings, and the detector the loop starts for him loses him one loss window later.
      * The test reads the seat at the moment the loop acts, which is inside that window.
@@ -167,13 +164,11 @@ class StaleDetectorEvictionTest {
             advance(FRAME_TIME)
             assertEquals(1, table.node.attempts.size, "rig: Ada's eviction is in flight")
 
-            // Xavier leaves, and the watcher's two steps follow: his detector stops, his vacate is queued.
+            // Xavier leaves. The watcher stops his detector and queues his vacate.
             val stopped = assertNotNull(monitor.detectorJobForTest(xavier), "rig: a detector watches Xavier")
             board.declareVacate()
             advance(FRAME_TIME)
             val vacatingWhenQueued = vacating()
-            stopped.cancel()
-            monitor.requestEvictionForTest(EvictionRequest.Vacated(xavier))
 
             // He takes it back before the loop reaches it.
             board.declarePresent()
@@ -186,6 +181,7 @@ class StaleDetectorEvictionTest {
 
             assertAll(
                 { assertTrue(vacatingWhenQueued, "rig: Xavier was vacating when his vacate was queued") },
+                { assertTrue(stopped.isCancelled, "rig: and the watcher had seen it") },
                 { assertFalse(vacatingWhenActedOn, "rig: and was not once he said he was present") },
                 {
                     assertEquals(

@@ -36,7 +36,6 @@ class VoterReturnsToWatchTest {
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val t = seated(seatCount = 3, maxSpectators = 1)
             val ada = t.table.peers.first()
-            val monitor = assertNotNull(t.table.session.livenessMonitor, "rig: the host monitors its voters")
             val commit = CompletableDeferred<Unit>()
             t.table.node.onChange = { commit.await() }
             t.table.session.lose(ada)
@@ -44,8 +43,6 @@ class VoterReturnsToWatchTest {
             assertEquals(1, t.table.node.attempts.size, "rig: Ada's eviction is in flight")
 
             leave(t)
-            assertNotNull(monitor.detectorJobForTest(t.xavier), "rig: a detector watches Xavier").cancel()
-            monitor.requestEvictionForTest(EvictionRequest.Vacated(t.xavier))
             returnToWatch(t)
             assertTrue(t.xavier in t.table.node.membership.value.voters, "rig: he is seated as he comes back")
 
@@ -55,12 +52,12 @@ class VoterReturnsToWatchTest {
             t.assertOnlyWatching(voters = setOf(t.table.hostId))
         }
 
-    /** Nothing queued his vacate. A spectator answers no pings, so his detector loses him, and that frees the seat. */
+    /** His link went and he never said that he leaves. A spectator answers no pings, so his detector loses him, and that frees the seat. */
     @Test
-    fun `with no vacate queued he is in the gallery once his detector loses him`() =
+    fun `a voter who did not leave is in the gallery once his detector loses him`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val t = seated(seatCount = 2, maxSpectators = 1)
-            leave(t)
+            t.oldSeam.close()
             returnToWatch(t)
             assertTrue(t.xavier in t.table.node.membership.value.voters, "rig: he is seated as he comes back")
 
@@ -100,7 +97,7 @@ class VoterReturnsToWatchTest {
     fun `a closed gallery turns him away while he is still seated`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val t = seated(seatCount = 2, maxSpectators = 0)
-            leave(t)
+            t.oldSeam.close()
             returnToWatch(t)
 
             assertAll(

@@ -85,8 +85,9 @@ internal class OwnSlot(private val replica: ReplicaId, private val random: Rando
      * another peer wrote.
      * - **A vacate** is answered each time (#3684). An instance that has left does not answer, so two instances cannot go on for ever.
      * - **Anything else** is answered [MAX_ANSWERS] times in all (#4828). Two live instances under one id take each other's entries
-     *   for old ones. The limit brings them to rest, and with as many answers left to each, the one that declared later
-     *   has the last word.
+     *   for old ones. The limit brings them to rest. With as many answers left to each, the one whose first entry had
+     *   the higher count has the last word. That is the one that declared later, unless its clock was behind and it
+     *   had not met the other's entry yet.
      */
     fun answer(board: EphemeralMap<String>, now: Long): Patch<EphemeralMap<String>>? {
         settle(board)

@@ -379,6 +379,59 @@ internal fun sampleJsonCrdt() {
     check(refused)
 }
 
+/** A shared checklist, read as an app shows it: a text and a tick for each row. */
+@Suppress("unused")
+internal fun sampleJsonCrdtRead() {
+    val ann = ReplicaId("Ann")
+    val bob = ReplicaId("Bob")
+    val items = JsonPath("items")
+    fun item(text: String) = JsonContent.Object("text" to JsonContent.Value(text), "done" to JsonContent.Value(false))
+    val start = JsonCrdt.empty().piece { it.edit(ann) { set(items, JsonContent.List(item("milk"), item("bread"))) } }
+    val (milk, bread) = start.elements(items)
+    val removed = start.edit(ann) { remove(items / bread) }
+    val ticked = start.edit(bob) {
+        set(items / milk / "done", JsonContent.Value(true))
+        set(items / bread / "done", JsonContent.Value(true))
+    }
+    val doc = start.piece(removed).piece(ticked)
+
+    // The text at a place. If two people wrote one at the same time, all phones take the same of the two.
+    fun JsonContent?.text(): String? =
+        (this as? JsonContent.Value)?.candidates?.firstNotNullOfOrNull { (it as? JsonValue.Str)?.value }
+
+    // Ticked, if at least one of them ticked it.
+    fun JsonContent?.isTicked(): Boolean =
+        (this as? JsonContent.Value)?.candidates.orEmpty().contains(JsonValue.Bool(true))
+
+    // Somebody ticked the bread while somebody else removed it, so it is there without its text.
+    val rows = doc.elements(items).map { id -> (doc[items / id / "text"].text() ?: "?") to doc[items / id / "done"].isTicked() }
+    check(rows == listOf("milk" to true, "?" to true))
+}
+
+/** What two people get who write at the same place at the same time: a list each, a list and an object, a tick and an untick. */
+@Suppress("unused")
+internal fun sampleJsonCrdtAtOnce() {
+    val ann = ReplicaId("Ann")
+    val bob = ReplicaId("Bob")
+    val items = JsonPath("items")
+    val list = JsonContent.List(JsonContent.Value("milk"), JsonContent.Value("bread"))
+
+    // Each phone starts with a list of its own. Then everything is there twice.
+    val byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(items, list) } }
+    val byBob = JsonCrdt.empty().piece { it.edit(bob) { set(items, list) } }
+    check(byAnn.piece(byBob)[items] == JsonContent.List(list.elements + list.elements))
+
+    // One writes an object where the other writes a list. Everybody sees the object, and the list is hidden.
+    val asObject = JsonCrdt.empty().piece { it.edit(bob) { set(items / "milk", JsonContent.Value(true)) } }
+    check(byAnn.piece(asObject)[items] == JsonContent.Object("milk" to JsonContent.Value(true)))
+
+    // Two ticks are one tick. A tick and an untick are both there, and the app decides what it shows.
+    val done = JsonPath("done")
+    fun tick(who: ReplicaId, on: Boolean) = JsonCrdt.empty().piece { it.edit(who) { set(done, JsonContent.Value(on)) } }
+    check(tick(ann, true).piece(tick(bob, true))[done] == JsonContent.Value(true))
+    check(tick(ann, true).piece(tick(bob, false))[done] == JsonContent.Value(setOf(JsonValue.Bool(true), JsonValue.Bool(false))))
+}
+
 // ── BoundedCounter ────────────────────────────────────────────────────────────
 
 /** Each replica spends within its own quota; transfers redistribute budget. */
