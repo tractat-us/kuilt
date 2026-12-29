@@ -120,6 +120,9 @@ kotlin {
             implementation(libs.kotlinx.atomicfu)
         }
         commonTest.dependencies {
+            // `assertAll` in every target, `RealThreadTestScope` for MDNSServiceDiscovererIosTest (#4423), and
+            // `runConcurrencyStress` for PeerRosterConcurrencyTest.
+            implementation(project(":kuilt-test"))
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
         }
@@ -151,7 +154,6 @@ kotlin {
         // pumped, and a runTest body on Kotlin/Native occupies the thread that would pump it.
         iosTest.dependencies {
             implementation(project(":kuilt-conformance"))
-            implementation(project(":kuilt-test")) // RealThreadTestScope for MDNSServiceDiscovererIosTest (#4423)
         }
         jvmMain.dependencies {
             implementation(project(":kuilt-websocket"))
@@ -161,11 +163,9 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(project(":kuilt-conformance"))
-            // `runConcurrencyStress` / `assertAll` for PeerRosterConcurrencyTest, plus the
-            // `DebugProbes` that harness installs to dump *coroutine* stacks on a hang (#1784) — a
-            // thread dump shows only threads, and a suspended coroutine has none. Confined to
-            // jvmTest so nothing published sees either.
-            implementation(project(":kuilt-test"))
+            // The `DebugProbes` that `runConcurrencyStress` installs to dump *coroutine* stacks on a
+            // hang (#1784) — a thread dump shows only threads, and a suspended coroutine has none.
+            // Confined to jvmTest so nothing published sees it.
             implementation(libs.kotlinx.coroutines.debug)
             implementation(libs.kotlin.testJunit)
             implementation(libs.kotlinx.coroutines.test)
