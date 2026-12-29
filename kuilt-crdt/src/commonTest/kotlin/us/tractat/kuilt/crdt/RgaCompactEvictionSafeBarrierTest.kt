@@ -185,7 +185,7 @@ class RgaCompactEvictionSafeBarrierTest {
     // NEW — eviction-then-rejoin. Safe throughout; unpins for the RIGHT reason.
     // ---------------------------------------------------------------------
     @Test
-    fun probeRejoin_evictThenReconnect_safe_thenUnpinsViaLocalSuccessor() {
+    fun probeRejoin_evictThenReconnect_safe_thenUnpinsWithoutMovingTheSuccessor() {
         val (aTomb, opI, opJ) = scenario()
         val seqI = opI.id.seq
         val seqJ = opJ.id.seq
@@ -211,7 +211,7 @@ class RgaCompactEvictionSafeBarrierTest {
         )
         assertNull(compactV3(aTomb, rejoined), "still refused — live frontier carries J, A hasn't delivered it")
 
-        // A now delivers J (C's FullState forwards it). I's tombstone gains a LOCAL successor.
+        // A now delivers J (C's FullState forwards it). I has a LOCAL successor.
         val aWithJ = aTomb.apply(opJ)
         val caughtUp = Matrix(
             delivered = mapOf(a to seqI, c to seqJ),
@@ -220,11 +220,9 @@ class RgaCompactEvictionSafeBarrierTest {
                 c to mapOf(a to seqI, c to seqJ),
             ),
         )
-        assertNull(
-            compactV3(aWithJ, caughtUp),
-            "caught up, but Insert(J, after=I) survives locally — condition 4 refuses for the RIGHT reason",
-        )
-        assertEquals(listOf("J"), aWithJ.toList(), "J reachable through retained-but-tombstoned I; no loss ever")
+        assertEquals(listOf("J"), aWithJ.toList(), "J reachable through retained-but-tombstoned I")
+        val (compacted, _) = assertNotNull(compactV3(aWithJ, caughtUp), "caught up, so I goes although J stands after it")
+        assertEquals(listOf("J"), compacted.toList(), "J reachable through the place of I; no loss ever")
     }
 
     // ---------------------------------------------------------------------

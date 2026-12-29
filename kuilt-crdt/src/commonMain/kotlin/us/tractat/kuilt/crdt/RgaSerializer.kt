@@ -69,10 +69,7 @@ internal class RgaSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Rga<V
     /**
      * Sort ops in a canonical, delivery-order-independent order before encoding:
      * - [RgaOp.Insert] and [RgaOp.Remove] sort by their [RgaId] ascending.
-     * - [RgaOp.Compact] ops sort last (they carry no id of their own).
-     * - Multiple [RgaOp.Compact] ops sort by the full sorted [RgaOp.Compact.positions] key-list,
-     *   compared lexicographically, to achieve a deterministic order even under a malformed
-     *   remote that violates the disjoint-keys invariant (see [compareCompactPositions]).
+     * - The log's one [RgaOp.Compact] sorts last (it carries no id of its own).
      *
      * [Rga.lamport] is omitted from the wire; it is derived on decode via [deriveLamport].
      */
@@ -147,12 +144,10 @@ internal class RgaSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Rga<V
 
     /**
      * A [Comparator] that orders [RgaOp]s canonically:
-     * Insert and Remove ops sort by their [RgaId]; Compact ops sort last, then by
-     * the full sorted key-list of their [RgaOp.Compact.positions] maps.
+     * Insert and Remove ops sort by their [RgaId], and the log's one Compact op last.
      *
      * The op-type ordinal is the **primary** key, so an [RgaOp.Insert] and the
-     * [RgaOp.Remove] that tombstones it — which share an id — can never tie. See
-     * [compareCompactPositions] for the Compact-vs-Compact tiebreak and its rationale.
+     * [RgaOp.Remove] that tombstones it — which share an id — can never tie.
      */
     private fun opComparator(): Comparator<RgaOp<*>> = Comparator { a, b ->
         val typeA = opTypeOrdinal(a)
@@ -161,7 +156,7 @@ internal class RgaSerializer<V>(vSerializer: KSerializer<V>) : KSerializer<Rga<V
         when (a) {
             is RgaOp.Insert -> a.id.compareTo((b as RgaOp.Insert).id)
             is RgaOp.Remove<*> -> a.id.compareTo((b as RgaOp.Remove<*>).id)
-            is RgaOp.Compact -> compareCompactPositions(a.positions, (b as RgaOp.Compact).positions)
+            is RgaOp.Compact -> 0
         }
     }
 
