@@ -172,7 +172,8 @@ class VoterReconnectionSupervisorTest {
         advanceTimeBy(600.seconds)
         val before = dials.size
         mesh.refuse(p)
-        advanceTimeBy(1.hours)
+        // By the back-off the next dial would come after 137 s.
+        advanceTimeBy(20.seconds)
         val whileRefused = dials.size
         val backAt = testScheduler.currentTime
         mesh.letBackIn(p)
