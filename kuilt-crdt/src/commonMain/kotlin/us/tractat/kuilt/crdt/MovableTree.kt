@@ -506,7 +506,7 @@ public class MovableTree<V> private constructor(
  *
  * Supports three-element destructuring:
  * ```kotlin
- * val (tree, nodeId, patch) = base.addNode(alice, ts = 1L, parent = ROOT_ID, value = "A")
+ * val (tree, nodeId, patch) = base.addNode(alice, parent = ROOT_ID, value = "A")
  * // ship `patch` to peers; they absorb with `peer.piece(patch)`
  * ```
  *
