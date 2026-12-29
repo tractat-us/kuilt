@@ -36,7 +36,8 @@ import us.tractat.kuilt.math.plusOrNull
  * present exactly when its store is not bottom; there are no per-key tags and no tombstones, and a
  * removed key costs nothing once the context compacts.
  *
- * **Writing goes through [apply] only.** A nested mutator gets a [Slot]: the key's current store
+ * **Writing goes through [apply] only.** (A [JsonCrdt] writes in a way of its own, with the same checks.)
+ * A nested mutator gets a [Slot]: the key's current store
  * and a [Slot.mint] that draws from the shared context. It returns a [Change]: the new store
  * fragment and the dots it retires. [apply] builds the delta's context itself, from exactly those
  * dots, and checks the change before shipping it — see [apply] for the checks. A mutator never
@@ -141,6 +142,37 @@ public class CausalMap<K, V : DotStore<V>> private constructor(
         return Patch(CausalMap(Causal(DotMap(), DotContext.witnessing(held.dots))))
     }
 
+    /**
+     * Many writes as **one change**. [after] says what each key that they touched holds now, and `null` that it is gone. The writes
+     * minted [minted] and took away [retired]. [part] gives what stands in a store under some of its dots.
+     *
+     * A dot that was minted and then retired by a later one of the writes is in the change's context too, so nobody uses it again.
+     *
+     * The change is checked as that of [apply] is, and once for all the writes. So many writes in one cost little more than one.
+     */
+    internal fun changeTo(after: Map<K, V?>, minted: Set<Dot>, retired: Set<Dot>, part: (V) -> V): Patch<CausalMap<K, V>> {
+        val context = DotContext.witnessing(retired + minted)
+        val written = LinkedHashMap<K, V>()
+        val held = HashSet<Dot>()
+        val left = HashSet<Dot>()
+        for ((key, now) in after) {
+            val before = causal.store.entries[key]
+            before?.let { held += it.dots }
+            now?.let { left += it.dots }
+            val fragment = now?.let(part)?.takeUnless { it.isBottom }?.also { written[key] = it }
+            val bottom = (before ?: now ?: continue).empty
+            val forward = (before ?: bottom).join(fragment ?: bottom, causal.context, context)
+            val backward = (fragment ?: bottom).join(before ?: bottom, context, causal.context)
+            require(forward == (now ?: bottom) && forward == backward) { "absorbing the change at $key gives $forward, and not $now" }
+        }
+        val change = DotMap(written)
+        requireOneOccurrencePerDot(change) { "a change may write each dot at one position only" }
+        require(retired.all { it in held || it in minted }) { "a change may retire only dots held under its keys; not held: ${retired - held - minted}" }
+        require(retired.none { it in left }) { "a change may not retire a dot it also writes: ${retired.intersect(left)}" }
+        require(minted.all { it in left || it in retired }) { "every minted dot must be written; minted and dropped: ${minted - left - retired}" }
+        return Patch(CausalMap(Causal(change, context)))
+    }
+
     private fun checkedDelta(key: K, held: V, change: Change<V>, minted: List<Dot>): Causal<DotMap<K, V>> {
         val store = change.store.canonical()
         val written = store.dots
@@ -243,6 +275,13 @@ public class CausalMap<K, V : DotStore<V>> private constructor(
             val dot = Dot(replica, seq)
             mintedDots += dot
             return dot
+        }
+
+        /** Takes back all but the first [count] dots. Nothing may hold one of the others. */
+        fun takeBack(count: Int) {
+            if (count == mintedDots.size) return
+            next = mintedDots[count].seq
+            mintedDots.subList(count, mintedDots.size).clear()
         }
 
         fun close() {

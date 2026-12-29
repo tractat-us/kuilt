@@ -18,10 +18,12 @@ internal object StoredDocument : DocumentUnderTest<JsonCrdt> {
                 is Go.Index -> way / state.elements(way)[step.index]
             }
         }
-        return when (edit) {
-            is Edit.Put -> state.set(replica, path, contentOf(edit.json))
-            is Edit.Insert -> state.insert(replica, path, state.elements(path).getOrNull(edit.index - 1), contentOf(edit.json))
-            is Edit.Remove -> state.remove(replica, path)
+        return state.edit(replica) {
+            when (edit) {
+                is Edit.Put -> set(path, contentOf(edit.json))
+                is Edit.Insert -> insert(path, elements(path).getOrNull(edit.index - 1), contentOf(edit.json))
+                is Edit.Remove -> remove(path)
+            }
         }.delta
     }
 

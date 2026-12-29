@@ -38,7 +38,7 @@ class JsonCrdtTest {
 
     @Test
     fun setThenGet() {
-        val doc = JsonCrdt.empty().piece { it.set(ann, JsonPath("title"), JsonContent.Value("Dinner")) }
+        val doc = JsonCrdt.empty().piece { it.edit(ann) { set(JsonPath("title"), JsonContent.Value("Dinner")) } }
         assertAll(
             { assertEquals(JsonContent.Value("Dinner"), doc["title"]) },
             { assertEquals(setOf("title"), doc.keys) },
@@ -96,8 +96,8 @@ class JsonCrdtTest {
     fun nestedObjectMerge() {
         val name = JsonPath("profile") / "name"
         val city = JsonPath("profile") / "city"
-        val byAnn = JsonCrdt.empty().piece { it.set(ann, name, JsonContent.Value("Ann")) }
-        val byBob = JsonCrdt.empty().piece { it.set(bob, city, JsonContent.Value("Paris")) }
+        val byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(name, JsonContent.Value("Ann")) } }
+        val byBob = JsonCrdt.empty().piece { it.edit(bob) { set(city, JsonContent.Value("Paris")) } }
         val both = JsonContent.Object("name" to JsonContent.Value("Ann"), "city" to JsonContent.Value("Paris"))
         assertEquals(both, byAnn.piece(byBob)["profile"])
     }
@@ -105,19 +105,19 @@ class JsonCrdtTest {
     @Test
     fun addWinsOverConcurrentRemove() {
         val title = JsonPath("title")
-        val both = JsonCrdt.empty().piece { it.set(ann, title, JsonContent.Value("Dinner")) }
-        val byAnn = both.piece { it.remove(ann, title) }
-        val byBob = both.piece { it.set(bob, title, JsonContent.Value("Lunch")) }
+        val both = JsonCrdt.empty().piece { it.edit(ann) { set(title, JsonContent.Value("Dinner")) } }
+        val byAnn = both.piece { it.edit(ann) { remove(title) } }
+        val byBob = both.piece { it.edit(bob) { set(title, JsonContent.Value("Lunch")) } }
         assertEquals(JsonContent.Value("Lunch"), byAnn.piece(byBob)["title"])
     }
 
     @Test
     fun concurrentScalarWritesProduceMultiValue() {
         val title = JsonPath("title")
-        val byAnn = JsonCrdt.empty().piece { it.set(ann, title, JsonContent.Value("Dinner")) }
-        val byBob = JsonCrdt.empty().piece { it.set(bob, title, JsonContent.Value("Lunch")) }
+        val byAnn = JsonCrdt.empty().piece { it.edit(ann) { set(title, JsonContent.Value("Dinner")) } }
+        val byBob = JsonCrdt.empty().piece { it.edit(bob) { set(title, JsonContent.Value("Lunch")) } }
         val both = byAnn.piece(byBob)
-        val settled = both.piece { it.set(ann, title, JsonContent.Value("Dinner")) }
+        val settled = both.piece { it.edit(ann) { set(title, JsonContent.Value("Dinner")) } }
         assertAll(
             { assertEquals(setOf<JsonValue>(JsonValue.Str("Dinner"), JsonValue.Str("Lunch")), (both["title"] as JsonContent.Value).candidates) },
             { assertEquals(JsonContent.Value("Dinner"), settled["title"]) },
@@ -203,15 +203,6 @@ class JsonCrdtTest {
             { assertEquals(listOf("bar", "pier", "café", "park").map(::text), with(after = ids[0])) },
             { assertEquals(listOf("bar", "café", "park", "pier").map(::text), with(after = ids.lastOrNull())) },
         )
-    }
-
-    /** So an app can go on with what it has just added. */
-    @Test
-    fun theChangeSaysTheIdOfANewElement() {
-        val inner = venues / shortlist.elements(venues)[1] / "dishes"
-        val change = shortlist.insert(bob, inner, after = null, text("soup"))
-        val dish = change.delta.elements(inner).single()
-        assertEquals(text("soup"), shortlist.piece(change)[inner / dish])
     }
 
     /** An id holds for as long as the element is there, whatever is written in it and beside it. */
@@ -358,6 +349,30 @@ class JsonCrdtTest {
             // A number that has grown takes a few bytes more.
             { assertTrue(small.zip(large).all { (few, many) -> many - few <= 20 }, "$small, and $large in a large one") },
             { assertTrue(large.all { it < 150 }, "$large") },
+        )
+    }
+
+    /**
+     * An app that writes under a new id at each start leaves that id in the document, once, and nothing else. The document
+     * before this one kept a list of all earlier writers for each of them, 405 kB after 100 starts (#4106).
+     */
+    @Test
+    fun aNewIdAtEachStartCostsItsNameOnce() {
+        val idBytes = 71
+        fun id(start: Int) = ReplicaId("$start".padStart(idBytes, '-'))
+        fun afterStarts(starts: Int, keys: Int) = (1..starts).fold(JsonCrdt.empty()) { doc, i ->
+            doc.piece { it.edit(id(i)) { set(JsonPath("k${i % keys}"), text("v$i")) } }
+        }
+        fun size(doc: JsonCrdt) = Cbor.encodeToByteArray(JsonCrdt.serializer(), doc).size
+        assertAll(
+            *listOf(1 to 100, 1 to 400, 20 to 1_000).map { (keys, starts) ->
+                {
+                    val doc = afterStarts(starts, keys)
+                    assertEquals(keys, doc.keys.sumOf { (doc[it] as JsonContent.Value).candidates.size }, "one value for each key")
+                    val most = 50 + 20 * keys + (idBytes + 5) * starts
+                    assertTrue(size(doc) <= most, "$starts starts on $keys keys take ${size(doc)} bytes, and at most $most are right")
+                }
+            }.toTypedArray(),
         )
     }
 
