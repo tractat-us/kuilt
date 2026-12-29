@@ -577,7 +577,7 @@ class MeshPeerQueueTest {
             val wanted = if (pacesItself) setOf(Replaceable) else setOf(Paced, Replaceable)
             val settings = LinkSettings(offers = wanted, needs = wanted)
             val always = Always(ByteArray(ReplaceableSettings.NONCE_BYTES) { nonce.toByte() })
-            FormedLink.greet(theirEnd, LinkMemory(peer), settings, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), always).connection
+            FormedLink.greet(theirEnd, peer, settings, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), always).connection
         }
         hub.addLink(far)
         backgroundScope.launch {

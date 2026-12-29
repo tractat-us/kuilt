@@ -78,6 +78,7 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         DeadLinkRig(
             setOf(MeshReturn.ON_THE_SAME_SEAM), step = NwSeam.DEFAULT_DRAIN_BOUND * 2, patience = 60.seconds,
             inDoubt = RedialInDoubt.LeftToTheDraw("a seam cannot be told that a link is in doubt. It can on the shared mesh (#4572, step 5)"),
+            strangers = { favours -> NwPair(favours).also { it.start() } },
         ) { favours, _ -> NwPair(favours).also { it.dialAgain() } },
     )
 
@@ -104,14 +105,16 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         override lateinit var asleep: Seam
         private val draws = List(2) { favours.nonces() }
 
+        suspend fun start() {
+            val own = CoroutineScope(currentCoroutineContext().minusKey(Job) + scope.coroutineContext[Job]!!)
+            awake = NwSeam(PeerId("awake"), OnTheAir(awakeApi), own, draws[0])
+            asleep = NwSeam(PeerId("asleep"), OnTheAir(asleepApi), own, draws[1])
+            yield() // so that both hear the radio
+        }
+
         /** Also how the pair first meets. */
         override suspend fun dialAgain() {
-            if (!::awake.isInitialized) {
-                val own = CoroutineScope(currentCoroutineContext().minusKey(Job) + scope.coroutineContext[Job]!!)
-                awake = NwSeam(PeerId("awake"), OnTheAir(awakeApi), own, draws[0])
-                asleep = NwSeam(PeerId("asleep"), OnTheAir(asleepApi), own, draws[1])
-                yield() // so that both hear the radio
-            }
+            if (!::awake.isInitialized) start()
             link = radio.connect("awake", NwEndpoint(id = "ep-asleep", serviceName = "asleep"))
         }
 

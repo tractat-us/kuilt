@@ -139,12 +139,12 @@ class MeshReplacedLinkTest {
         )
     }
 
-    // ── the far end has let a peer go since the old link opened ──
+    // ── the far end says that it has no link to us that it trusts ──
 
     /** The peer let us go, and we had written on the old link. Were it kept for the stall bound, the new one would wait for 10 s. */
     @Test
     fun aDeadLinkWithFramesOutIsLetGoAfterTwoSeconds(): TestResult = test {
-        val rig = rig(sentBefore = 3, farDrops = 1)
+        val rig = rig(sentBefore = 3, inDoubt = true)
         rig.new.send(meshData(byteArrayOf(1, 2)))
         advanceTimeBy(1_999.milliseconds)
         runCurrent()
@@ -158,10 +158,10 @@ class MeshReplacedLinkTest {
         )
     }
 
-    /** It had let somebody else go. */
+    /** The far end doubted a healthy link. */
     @Test
     fun aSlowLinkThatShowsAReportInTimeIsKept(): TestResult = test {
-        val rig = rig(sentBefore = 3, farDrops = 1)
+        val rig = rig(sentBefore = 3, inDoubt = true)
         for (count in 1L..3L) {
             delay(1_800.milliseconds)
             rig.old.send(PacedFrame.report(count))
@@ -173,7 +173,7 @@ class MeshReplacedLinkTest {
 
     @Test
     fun oneReportGivesALinkItsFullTimeAgain(): TestResult = test {
-        val rig = rig(sentBefore = 3, farDrops = 1)
+        val rig = rig(sentBefore = 3, inDoubt = true)
         delay(1_800.milliseconds)
         rig.old.send(PacedFrame.report(1))
         delay(9.seconds)
@@ -185,7 +185,7 @@ class MeshReplacedLinkTest {
 
     @Test
     fun reportsDoNotKeepALinkPastThirtySeconds(): TestResult = test {
-        val rig = rig(sentBefore = 40, farDrops = 1)
+        val rig = rig(sentBefore = 40, inDoubt = true)
         backgroundScope.launch {
             for (count in 1L..40L) {
                 delay(1_800.milliseconds)
@@ -197,11 +197,11 @@ class MeshReplacedLinkTest {
         assertEquals(listOf(MeshDisplacement.Outcome.Bound to 30_000L), rig.ended)
     }
 
-    /** Two links are draining when the higher count comes. The older one holds back both of the others. */
+    /** Two links are draining when the far end says so. The older one holds back both of the others. */
     @Test
     fun everyOlderLinkHasTwoSeconds(): TestResult = test {
         val rig = rig(sentBefore = 3, newNonce = 1)
-        val newest = join(rig.hub, 0, reports = true, drops = 1)
+        val newest = join(rig.hub, 0, reports = true, inDoubt = true)
         newest.send(meshData(byteArrayOf(1, 2)))
         advanceTimeBy(2.seconds)
         runCurrent()
@@ -215,7 +215,7 @@ class MeshReplacedLinkTest {
         rig.new.close()
         runCurrent()
         assertEquals(emptySet(), rig.hub.peers.value - rig.hub.selfId, "rig: the live link is lost")
-        val newest = join(rig.hub, 0, reports = true, drops = 1)
+        val newest = join(rig.hub, 0, reports = true, inDoubt = true)
         newest.send(meshData(byteArrayOf(1, 2)))
         advanceTimeBy(2.seconds)
         runCurrent()
@@ -224,11 +224,11 @@ class MeshReplacedLinkTest {
 
     /** The old link has shown that it is alive, and the next link says nothing new. */
     @Test
-    fun theSameCountOnALaterLinkIsNoNewDoubt(): TestResult = test {
-        val rig = rig(sentBefore = 3, farDrops = 1, newNonce = 1)
+    fun aLaterLinkThatSaysNothingOfTheKindIsNoNewDoubt(): TestResult = test {
+        val rig = rig(sentBefore = 3, inDoubt = true, newNonce = 1)
         rig.old.send(PacedFrame.report(1))
         runCurrent()
-        join(rig.hub, 0, reports = true, drops = 1)
+        join(rig.hub, 0, reports = true)
         advanceTimeBy(5.seconds)
         runCurrent()
         // The link in between never says goodbye.
@@ -236,12 +236,33 @@ class MeshReplacedLinkTest {
     }
 
     /**
-     * **What the rule can cost.** The far end let somebody else go. Its old link to us is healthy and full, and its app takes
+     * Two first links cross. The far end says on the second that it has no link, since the first was not open there yet. That one is
+     * healthy, and is not doubted.
+     */
+    @Test
+    fun aFirstLinkThatIsReplacedByOneThatCrossesItIsNotInDoubt(): TestResult = test {
+        val ended = mutableListOf<Pair<MeshDisplacement.Outcome, Long>>()
+        val hub = testMesh("hub", onDisplacement = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime })
+        val (mine, theirs) = connectionPair()
+        val (hello, open) = meshGreeting(PeerId("a"), meshNonce(0), LinkStanding.NEW)
+        backgroundScope.launch { hub.addLink(mine) }
+        theirs.send(hello)
+        runCurrent()
+        join(hub, 0xFF, reports = false)
+        hub.sendTo(PeerId("a"), byteArrayOf(1))
+        theirs.send(open)
+        advanceTimeBy(60.seconds)
+        runCurrent()
+        assertEquals(listOf(MeshDisplacement.Outcome.LinkLoss to 10_000L), ended, "it has the full stall bound for its report")
+    }
+
+    /**
+     * **What the rule can cost.** The far end doubts its old link to us and dials again. That link is healthy and full, and its app takes
      * nothing for 3 s. The link is cut after 2 s, and what had been handed over and not reported is lost. That is a window at most.
      */
     @Test
     fun aHealthyLinkWhoseAppPausesLosesOneWindowAtMost(): TestResult = test {
-        val run = pausingApp(farDrops = 1)
+        val run = pausingApp(inDoubt = true)
         assertAll(
             { assertEquals((1..6).toList(), run.takenOnOld, "what its app had taken before") },
             { assertEquals((7..22).toList(), run.lost, "handed over and never reported") },
@@ -252,10 +273,10 @@ class MeshReplacedLinkTest {
         )
     }
 
-    /** The same far end, and it let nobody go. This is what [aHealthyLinkWhoseAppPausesLosesOneWindowAtMost] is to be compared with. */
+    /** The same far end, and it doubts nothing. This is what [aHealthyLinkWhoseAppPausesLosesOneWindowAtMost] is to be compared with. */
     @Test
-    fun aHealthyLinkWhoseAppPausesLosesNothingWhenNobodyWasLetGo(): TestResult = test {
-        val run = pausingApp(farDrops = 0)
+    fun aHealthyLinkWhoseAppPausesLosesNothingWhenNobodyDoubtsIt(): TestResult = test {
+        val run = pausingApp(inDoubt = false)
         assertAll(
             { assertEquals((1..23).toList(), run.takenOnOld) },
             { assertEquals(emptyList(), run.lost) },
@@ -271,7 +292,7 @@ class MeshReplacedLinkTest {
      * We send 1 to 30, each once the one before it was handed over. The far app takes six, and then nothing until 3 s after its new link
      * is there. A cut link's frames that it has not taken are gone, as with a transport that throws its buffers away.
      */
-    private suspend fun TestScope.pausingApp(farDrops: Long): PausingApp {
+    private suspend fun TestScope.pausingApp(inDoubt: Boolean): PausingApp {
         val hub = testMesh("hub")
         val arrived = ArrayDeque<Int>()
         var cut = false
@@ -298,7 +319,7 @@ class MeshReplacedLinkTest {
         runCurrent()
         appTakes(6)
         val takenOnNew = mutableListOf<Int>()
-        join(hub, 0, reports = true, drops = farDrops) { takenOnNew += it }
+        join(hub, 0, reports = true, inDoubt = inDoubt) { takenOnNew += it }
         delay(3.seconds)
         runCurrent()
         if (!cut) while (arrived.isNotEmpty()) appTakes(1)
@@ -326,13 +347,13 @@ class MeshReplacedLinkTest {
         }
     }
 
-    private suspend fun TestScope.rig(sentBefore: Int = 0, farDrops: Long = 0, newNonce: Int = 0, endsWithItsLastPeer: Boolean = false): Rig {
+    private suspend fun TestScope.rig(sentBefore: Int = 0, inDoubt: Boolean = false, newNonce: Int = 0, endsWithItsLastPeer: Boolean = false): Rig {
         val ended = mutableListOf<Pair<MeshDisplacement.Outcome, Long>>()
         var from = 0L
         val hub = testMesh("hub", endsWithItsLastPeer = endsWithItsLastPeer, onDisplacement = { if (it is MeshDisplacement.Drained) ended += it.outcome to currentTime - from })
         val old = join(hub, 0xFF, reports = sentBefore == 0)
         repeat(sentBefore) { hub.sendTo(PeerId("a"), byteArrayOf(it.toByte())) }
-        val new = join(hub, newNonce, reports = true, drops = farDrops)
+        val new = join(hub, newNonce, reports = true, inDoubt = inDoubt)
         from = currentTime
         runCurrent()
         assertNull(ended.firstOrNull(), "rig: the old link is still open")
@@ -340,21 +361,21 @@ class MeshReplacedLinkTest {
     }
 
     /**
-     * Opens a link from a peer that draws a nonce of this byte. The lower one wins, unless the peer has let others go meanwhile ([drops]).
+     * Opens a link from a peer that draws a nonce of this byte. The lower one wins, unless the peer says that it trusts no link of ours ([inDoubt]).
      * Returns the peer's end, which [reports] what it gets. [onFrame] is given the first byte of each payload.
      */
     private fun TestScope.join(
         hub: Mesh,
         nonce: Int,
         reports: Boolean,
-        drops: Long = 0,
+        inDoubt: Boolean = false,
         onEnd: () -> Unit = {},
         onFrame: (Int) -> Unit = {},
     ): Connection {
         val (mine, theirs) = connectionPair()
         backgroundScope.launch { hub.addLink(mine) }
         backgroundScope.launch {
-            theirs.greetMesh(PeerId("a"), ByteArray(ReplaceableSettings.NONCE_BYTES) { nonce.toByte() }, drops)
+            theirs.greetMesh(PeerId("a"), ByteArray(ReplaceableSettings.NONCE_BYTES) { nonce.toByte() }, LinkStanding(number = 0, trustsNoLink = inDoubt))
             var pieces = 0L
             theirs.incoming.collect {
                 if (it.first() != PIECE) return@collect

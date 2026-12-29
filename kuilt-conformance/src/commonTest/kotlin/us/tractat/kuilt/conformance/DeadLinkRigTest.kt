@@ -7,8 +7,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
@@ -20,28 +20,26 @@ import kotlin.time.Duration.Companion.seconds
  * The **positive control** for [MeshConformanceSuite.aLinkThatOneEndKnowsIsDead]: it goes red on a fabric that keeps
  * the peer out, on one that lets it back and then breaks a promise, and on a harness that staged nothing.
  *
- * The fabric that meets the rule is a mesh that keeps its [LinkMemory]. The one that breaks it makes a new one for each
- * seam.
+ * The fabric that meets the rule is a mesh. The one that breaks it is a mesh whose dialling end does not say that it has lost the other.
  */
 class DeadLinkRigTest {
 
     @Test
-    fun aMeshThatRemembersPasses(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun aMeshPasses(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         harness(DeadLink.LetsThePeerBack(rig())).runALinkThatOneEndKnowsIsDead()
     }
 
     /**
-     * A loom whose memory lives in the seam. The peer that starts a new seam starts at nothing, as #4543 was. Its count
-     * ties with the dead link's, and the draw decides.
+     * The new link ties with the dead one, as in #4543, and the draw decides.
      */
     @Test
-    fun aMemoryThatEndsWithTheSeamIsRefused(): TestResult =
-        refused("never both back", DeadLink.LetsThePeerBack(forgetful(MeshReturn.ON_A_NEW_SEAM)))
+    fun aLossThatIsNotSaidIsRefused(): TestResult =
+        refused("never both back", DeadLink.LetsThePeerBack(quiet(MeshReturn.ON_A_NEW_SEAM)))
 
-    /** What such a loom has to declare: the draw decides, and nothing else does. */
+    /** What such a fabric has to declare: the draw decides, and nothing else does. */
     @Test
-    fun aMemoryThatEndsWithTheSeamKeepsThePeerOutWhenTheDrawIsAgainstIt(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        harness(DeadLink.KeepsThePeerOut(forgetful(MeshReturn.ON_A_NEW_SEAM), "it forgets")).runALinkThatOneEndKnowsIsDead()
+    fun aLossThatIsNotSaidKeepsThePeerOutWhenTheDrawIsAgainstIt(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.KeepsThePeerOut(quiet(MeshReturn.ON_A_NEW_SEAM), "it does not say so")).runALinkThatOneEndKnowsIsDead()
     }
 
     /** The day a fabric starts to meet the rule, its old declaration has to go. */
@@ -52,7 +50,7 @@ class DeadLinkRigTest {
     /** A fabric that keeps the peer out whatever the draw has another fault than the one it declares. */
     @Test
     fun aFabricThatNeverLetsThePeerBackIsRefused(): TestResult =
-        refused("not what the harness declares", DeadLink.KeepsThePeerOut(forgetful(MeshReturn.ON_A_NEW_SEAM) { Favours.THE_OLDER_LINK }, "a reason"))
+        refused("not what the harness declares", DeadLink.KeepsThePeerOut(quiet(MeshReturn.ON_A_NEW_SEAM) { Favours.THE_OLDER_LINK }, "a reason"))
 
     @Test
     fun aFabricThatRepeatsAFrameIsRefused(): TestResult = refused(
@@ -116,6 +114,21 @@ class DeadLinkRigTest {
     fun aFabricThatMissesThePeerWhileItRedialsIsRefused(): TestResult =
         refused("an end missed the other", DeadLink.LetsThePeerBack(spoiled { LetsGoFirst(it) })) { runAHealthyLinkThatIsDialledAgain() }
 
+    // ── two first links ──
+
+    @Test
+    fun aMeshLosesNothingWhileItsFirstLinksCross(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.LetsThePeerBack(rig())).runTwoFirstLinksThatCross()
+    }
+
+    @Test
+    fun aFabricThatRepeatsAFrameWhileItsFirstLinksCrossIsRefused(): TestResult =
+        refused("heard", DeadLink.LetsThePeerBack(rig { SaysItTwice(it) })) { runTwoFirstLinksThatCross() }
+
+    @Test
+    fun aPairThatHasMetBeforeIsNoPairOfStrangers(): TestResult =
+        refused("rig: they have met", DeadLink.LetsThePeerBack(met())) { runTwoFirstLinksThatCross() }
+
     @Test
     fun aHarnessThatLetsAnEndFindOutIsCaught(): TestResult = refusedInDoubt("rig: an end found out", spoiled { Tells(it) })
 
@@ -136,24 +149,40 @@ class DeadLinkRigTest {
         }
     }
 
-    private fun rig(over: suspend (Seam) -> Seam = { it }) = DeadLinkRig(MeshReturn.entries.toSet(), STEP, PATIENCE, RedialInDoubt.Wins) { favours, returns ->
+    private fun rig(over: suspend (Seam) -> Seam = { it }) = DeadLinkRig(
+        MeshReturn.entries.toSet(), STEP, PATIENCE, RedialInDoubt.Wins,
+        strangers = { favours -> meshStrangers(favours, DEFAULT_MESH_DRAIN_BOUND, over) { connectionPair() } },
+    ) { favours, returns ->
         meshDeadLinkPair(favours, returns, DEFAULT_MESH_DRAIN_BOUND, over) { connectionPair() }
     }
 
-    /** Each seam of the end that dials starts with a memory of its own. */
-    private fun forgetful(returns: MeshReturn, favours: (Favours) -> Favours = { it }) =
-        DeadLinkRig(setOf(returns), STEP, PATIENCE, RedialInDoubt.Wins) { asked, comesBack ->
-            meshDeadLinkPair(favours(asked), comesBack, DEFAULT_MESH_DRAIN_BOUND, { it }, { connectionPair() }) { LinkMemory(it) }
+    /** The end that dials never says on a link that it has lost the other. */
+    private fun quiet(returns: MeshReturn, favours: (Favours) -> Favours = { it }) =
+        DeadLinkRig(setOf(returns), STEP, PATIENCE, RedialInDoubt.Wins, strangers = rig().strangers) { asked, comesBack ->
+            meshDeadLinkPair(favours(asked), comesBack, DEFAULT_MESH_DRAIN_BOUND) { connectionPair().let { (near, far) -> SaysNoLoss(near) to far } }
         }
 
+    /** The second frame of a link is its `Open`. The last byte of that says whether this end has a link to the other that it trusts. */
+    private class SaysNoLoss(private val base: Connection) : Connection by base {
+        private var frames = 0
+        override suspend fun send(frame: ByteArray) =
+            base.send(if (++frames == 2) frame.copyOf().also { it[it.lastIndex] = 0 } else frame)
+    }
+
     /** The end that dials says nothing of its doubt. It dials on the seam it has, since a new one would not miss the other. */
-    private fun silent(declared: RedialInDoubt) = DeadLinkRig(setOf(MeshReturn.ON_THE_SAME_SEAM), STEP, PATIENCE, declared) { favours, returns ->
+    private fun silent(declared: RedialInDoubt) = DeadLinkRig(setOf(MeshReturn.ON_THE_SAME_SEAM), STEP, PATIENCE, declared, strangers = rig().strangers) { favours, returns ->
         KeepsItToItself(rig().pair(favours, returns))
     }
 
     private fun spoiled(inDoubt: RedialInDoubt = RedialInDoubt.Wins, how: (DeadLinkPair) -> DeadLinkPair): DeadLinkRig {
         val honest = rig()
-        return DeadLinkRig(honest.returns, STEP, PATIENCE, inDoubt) { favours, returns -> how(honest.pair(favours, returns)) }
+        return DeadLinkRig(honest.returns, STEP, PATIENCE, inDoubt, strangers = { how(honest.strangers(it)) }) { favours, returns -> how(honest.pair(favours, returns)) }
+    }
+
+    private fun met(): DeadLinkRig {
+        val honest = rig()
+        val pair: suspend (Favours) -> DeadLinkPair = { honest.pair(it, MeshReturn.ON_THE_SAME_SEAM) }
+        return DeadLinkRig(honest.returns, STEP, PATIENCE, RedialInDoubt.Wins, strangers = pair, pair = honest.pair)
     }
 
     private fun harness(declared: DeadLink): MeshConformanceSuite = object : MeshConformanceSuite() {

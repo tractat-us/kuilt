@@ -9,6 +9,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -68,7 +69,7 @@ class MeshAddedLinkTest {
         )
     }
 
-    /** The mesh let the peer go after this link had said its count. The next dial is good. */
+    /** The mesh let the peer go after this link had said that it was there. The next dial is good. */
     @Test
     fun aLinkFromBeforeItsPeerWasLetGoIsStale(): TestResult = test {
         val hub = Hub(this)
@@ -82,6 +83,17 @@ class MeshAddedLinkTest {
             { assertEquals(AddedLink.Stale(a), late) },
             { assertEquals(AddedLink.Live(a), next) },
         )
+    }
+
+    /** This end has still to say how it stands with the peer, and says that the other link is lost. */
+    @Test
+    fun aLinkOnWhichTheLossCanStillBeSaidIsLive(): TestResult = test {
+        val hub = Hub(this)
+        hub.dial(a, nonce = LOW)
+        val opening = hub.startDialAndHold(a, nonce = HIGH, inAdmission = true)
+        hub.loseItsLink()
+        hub.letGo.complete(Unit)
+        assertEquals(AddedLink.Live(a), opening.await())
     }
 
     /** The far end ranks the two alike, so it moves to the new one as well. */
@@ -173,7 +185,6 @@ class MeshAddedLinkTest {
         advanceTimeBy(60.seconds)
         assertAll(
             { assertEquals(AddedLink.Live(a), answer) },
-            { assertEquals(1, hub.memory.drops, "counted once") },
             { assertEquals(emptyList(), changes, "the peer stays all the time") },
         )
     }
@@ -193,7 +204,7 @@ class MeshAddedLinkTest {
         )
     }
 
-    /** The far end finds out while the redial greets. It has told an older count there, and the redial outranks the dead link all the same. */
+    /** The far end finds out while the redial greets. It has said there that it had the other, and the redial outranks the dead link all the same. */
     @Test
     fun aRedialIsKeptIfTheFarEndFindsTheOldLinkDeadMeanwhile(): TestResult = test {
         val phone = testMesh("a")
@@ -214,35 +225,44 @@ class MeshAddedLinkTest {
         )
     }
 
-    /** The far end has lost its count, so the first redial can lose to the dead link. It hears its count there, and the second wins. */
+    /** The far end remembers nothing of the link that this one still holds. The draw is against each dial. */
     @Test
-    fun aFarEndThatStartedAgainIsReachedAtTheSecondRedial(): TestResult = test {
-        val phone = testMesh("a")
-        val counted = LinkMemory(me).also { memory -> repeat(5) { memory.dropped() } }
+    fun aFarEndThatStartedAgainIsReachedAtTheFirstRedial(): TestResult = test {
+        val phone = testMesh("a", Always(meshNonce(HIGH)))
         val old = connectionPair().let { (near, far) -> OneSidedLink(near, far) }
-        meet(phone to old.awake, testMesh(counted) to old.asleep)
+        meet(phone to old.awake, testMesh("hub", Always(meshNonce(LOW))) to old.asleep)
         old.dieUnnoticed()
-        val startedAgain = testMesh("hub")
-        val answers = List(2) {
-            val (near, far) = connectionPair()
-            backgroundScope.launch { startedAgain.addLink(far) }
-            phone.addLink(near, redialOf = me).also { advanceTimeBy(DEFAULT_MESH_DRAIN_BOUND * 2) }
-        }
+        val startedAgain = testMesh("hub", Always(meshNonce(HIGH)))
+        val (near, far) = connectionPair()
+        backgroundScope.launch { startedAgain.addLink(far) }
+        val answer = phone.addLink(near, redialOf = me)
+        runCurrent()
         assertAll(
-            { assertEquals(listOf(AddedLink.Duplicate(me), AddedLink.Live(me)), answers) },
+            { assertEquals(AddedLink.Live(me), answer) },
             { assertEquals(setOf(me, a), startedAgain.peers.value) },
         )
     }
 
-    /** It has been let go, and that has been counted. */
+    /** The mesh has lost one link and then another while this one opened. It had said here that the first was lost, and not the second. */
     @Test
-    fun aRedialOfAPeerThatIsNotListedCountsNothing(): TestResult = test {
+    fun aLinkFromBeforeTheLastLossIsStaleThoughItSaidThatAnEarlierOneWasLost(): TestResult = test {
         val hub = Hub(this)
-        val answer = hub.dial(a, redialOf = a)
-        assertAll(
-            { assertEquals(AddedLink.Live(a), answer) },
-            { assertEquals(0, hub.memory.drops) },
-        )
+        hub.dial(a)
+        hub.loseItsLink()
+        val (mine, theirs) = connectionPair()
+        val (hello, open) = meshGreeting(a, meshNonce(HIGH))
+        val opening = async { hub.mesh.addLink(mine) }
+        theirs.send(hello)
+        runCurrent()
+        hub.dial(a, nonce = LOW)
+        hub.loseItsLink()
+        theirs.send(open)
+        assertEquals(AddedLink.Stale(a), opening.await())
+    }
+
+    @Test
+    fun aRedialOfAPeerThatIsNotListedIsAnOrdinaryDial(): TestResult = test {
+        assertEquals(AddedLink.Live(a), Hub(this).dial(a, redialOf = a))
     }
 
     @Test
@@ -257,16 +277,16 @@ class MeshAddedLinkTest {
     }
 
     private inner class Hub(private val scope: TestScope) {
-        val memory = LinkMemory(me)
         val letGo = CompletableDeferred<Unit>()
         private var held = false
+        private var opensLate = false
         private var last: Link? = null
         val mesh: Mesh = scope.unconnectedMesh()
 
         private fun TestScope.unconnectedMesh(): Mesh {
             val building = async {
                 buildMesh(
-                    memory, emptyList(), StandardTestDispatcher(testScheduler), Always(ByteArray(16) { MIDDLE }),
+                    LinkMemory(me), emptyList(), StandardTestDispatcher(testScheduler), Always(ByteArray(16) { MIDDLE }),
                     DeliveryPolicy.Reliable, { _, _ -> if (held) letGo.await(); true },
                     latchTornWhenDrained = false, DEFAULT_MESH_DRAIN_BOUND, DEFAULT_MESH_ORDERING_HOLD_CAPACITY, onDisplacement = {},
                     DEFAULT_MESH_STALL_BOUND, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
@@ -279,13 +299,18 @@ class MeshAddedLinkTest {
         suspend fun dial(peer: PeerId, nonce: Byte = LOW, redialOf: PeerId? = null): AddedLink =
             mesh.addLink(linkTo(peer, nonce), redialOf).also { scope.runCurrent() }
 
-        /** [peer] dials, and its link stays in the greeting until [letGo] completes. */
-        fun startDialAndHold(peer: PeerId, nonce: Byte = LOW, redialOf: PeerId? = null): Deferred<AddedLink> {
-            held = true
+        /**
+         * [peer] dials, and its link stays in the greeting until [letGo] completes: the far end's `Open` is late, so this end has written its
+         * own. With [inAdmission] this end has not written it either.
+         */
+        fun startDialAndHold(peer: PeerId, nonce: Byte = LOW, redialOf: PeerId? = null, inAdmission: Boolean = false): Deferred<AddedLink> {
+            held = inAdmission
+            opensLate = !inAdmission
             val link = last
             return scope.async { mesh.addLink(linkTo(peer, nonce), redialOf) }.also {
                 scope.runCurrent()
                 held = false
+                opensLate = false
                 last = link
             }
         }
@@ -321,12 +346,20 @@ class MeshAddedLinkTest {
                     // It was not let in.
                 }
             }
-            return Link(mine).also { last = it }
+            return Link(mine, mayOpen = letGo.takeIf { opensLate }).also { last = it }
         }
     }
 
-    private class Link(private val delegate: Connection) : Connection by delegate {
+    /** The far end's second frame, its `Open`, gets here once [mayOpen] completes. */
+    private class Link(private val delegate: Connection, mayOpen: CompletableDeferred<Unit>?) : Connection by delegate {
         var onSend: suspend () -> Unit = {}
+        override val incoming: Flow<ByteArray> = if (mayOpen == null) delegate.incoming else flow {
+            var frames = 0
+            delegate.incoming.collect { frame ->
+                if (++frames == 2) mayOpen.await()
+                emit(frame)
+            }
+        }
 
         override suspend fun send(frame: ByteArray) {
             onSend()
