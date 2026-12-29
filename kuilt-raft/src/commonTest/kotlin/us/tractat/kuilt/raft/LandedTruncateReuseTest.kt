@@ -139,9 +139,15 @@ class LandedTruncateReuseTest {
      * stop the leader's engine for a reason that has nothing to do with this suite (#4662).
      */
     @Test
-    fun noCommitRestsOnAnAcknowledgementOfDroppedEntries() = raftRunTest {
+    fun noCommitRestsOnAnAcknowledgementOfDroppedEntries() = everyCommitIsOnDisk(0 until SEEDS / 2)
+
+    /** The other half of the seeds: all of them in one test come close to its limit on Apple targets (#4703). */
+    @Test
+    fun noCommitRestsOnAnAcknowledgementOfDroppedEntriesInTheOtherSeeds() = everyCommitIsOnDisk(SEEDS / 2 until SEEDS)
+
+    private fun everyCommitIsOnDisk(seeds: IntRange) = raftRunTest {
         val total = Tally()
-        repeat(SEEDS) { seed -> total += explore(seed) }
+        for (seed in seeds) total += explore(seed)
         assertAll(
             { assertEquals(emptyList(), total.violations, "every commit is on disk at a majority: $total") },
             { assertTrue(total.landedTruncates > 0, "rig: truncates landed and threw: $total") },
@@ -149,7 +155,7 @@ class LandedTruncateReuseTest {
             { assertTrue(total.attestedDropped > 0, "rig: and acknowledged entries not on disk: $total") },
             { assertTrue(total.landedInstalls > 0, "rig: snapshot installs were cut short: $total") },
             { assertTrue(total.configCommits > 0, "rig: membership changes committed: $total") },
-            { assertTrue(total.leaderTerms > SEEDS, "rig: leadership changed hands: $total") },
+            { assertTrue(total.leaderTerms > seeds.count(), "rig: leadership changed hands: $total") },
         )
     }
 

@@ -259,11 +259,11 @@ abstract class OlderMemberSessions {
 
 class OlderMemberRandomTest : OlderMemberSessions() {
 
-    /**
-     * The last five are sessions that fail if an evicted author's place is forgotten (34, 36, 43), or if
-     * a sender ignores [QuiltMessage.Resend.deltasOnly] (119, 138). Some of the first eight fail if an
-     * unreadable whole state always stops its author or never does, and if replays have no pause.
-     */
+    /** Some of these fail if an unreadable whole state always stops its author or never does, and if replays have no pause. */
     @Test
-    fun theOlderMemberHoldsEveryDeltaItCanReadWhateverTheNetworkDoes() = holdsInSessions((1..8) + listOf(34, 36, 43, 119, 138))
+    fun theOlderMemberHoldsEveryDeltaItCanReadWhateverTheNetworkDoes() = holdsInSessions((1..8).toList())
+
+    /** They fail if an evicted author's place is forgotten (34, 36, 43), or if a sender ignores [QuiltMessage.Resend.deltasOnly] (119, 138). */
+    @Test
+    fun soItDoesInTheSessionsThatOnceFailed() = holdsInSessions(listOf(34, 36, 43, 119, 138))
 }
