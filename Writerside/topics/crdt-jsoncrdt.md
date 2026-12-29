@@ -141,7 +141,7 @@ More of each, as tests:
 
 - **A new id at each start of the app.** This is the one to choose. A `Quilter` takes the id of its connection, unless you give it another.
 - **The same id again, if you store each write before you send it.** Make the change, store the document with the change in it, and then hand
-  the change to `quilter.apply`. Storing after `mutate` is too late: that call has sent the write already.
+  the change to `quilter.apply`, with no other edit in between. Storing after `mutate` is too late: that call has sent the write already.
 
 To store a document, encode it with `JsonCrdt.serializer()`.
 
