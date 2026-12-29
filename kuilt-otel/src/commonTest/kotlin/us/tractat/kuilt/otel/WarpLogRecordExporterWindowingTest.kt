@@ -86,15 +86,15 @@ class WarpLogRecordExporterWindowingTest {
     @Test
     fun theOpLogIsBoundedOnTheExportPathButNotOnTheMergePath() = runTest {
         // The class KDoc's bound has two arms and only ONE of them is a bound — which is the
-        // whole reason this measures opCount rather than size. `Rga.dropWindow` folds THIS
+        // whole reason this measures ops and compacted ids rather than size. `Rga.dropWindow` folds THIS
         // replica's dropped dots into its own compaction floor (O(authors)), but it cannot
         // raise a foreign author's floor entry — that would annihilate dots the author may not
         // have minted yet — so foreign dots keep an explicit `RgaOp.Compact` instead, and
         // nothing ever prunes one. Same 200 records, same 5-record window, both paths, so the
         // two endpoints are directly comparable.
         //
-        // opCount UNDERSTATES the merge arm: a `Compact` is one op however many
-        // `(RgaId -> RgaId)` pairs it carries, and the residue here is 200 pairs. The SHAPE is
+        // opCount is blind to the merge arm: a log has one `Compact` however many
+        // places it carries, and the residue here is 200 places. So that arm counts them. The SHAPE is
         // what is pinned — the constants deliberately are not.
         val batches = 40
         val perBatch = 5
@@ -106,13 +106,13 @@ class WarpLogRecordExporterWindowingTest {
         // A cap above everything it will ever hold, so the peer never windows its own log and
         // every batch really does hand `merging` `perBatch` elements it has not seen.
         val peer = exporterFor(replica = replicaB, maxRecords = batches * perBatch, segmentOps = 64)
-        var opsEarly = 0
+        var placesEarly = 0
         repeat(batches) { batch ->
             repeat(perBatch) { i -> peer.export(record(1_000 + batch * perBatch + i)) }
             merging.merge(peer.snapshot())
-            if (batch == batches / 4) opsEarly = merging.snapshot().opCount
+            if (batch == batches / 4) placesEarly = merging.snapshot().compactedIds.size
         }
-        val opsLate = merging.snapshot().opCount
+        val placesLate = merging.snapshot().compactedIds.size
 
         // Re-merging a log that adds no new element must add nothing: the residue tracks
         // foreign elements windowed away, not the number of merge calls.
@@ -130,16 +130,16 @@ class WarpLogRecordExporterWindowingTest {
             },
             {
                 assertTrue(
-                    opsLate > opsEarly,
-                    "merge path: the op-log GROWS with the number of foreign batches windowed away " +
-                        "— that is what the class KDoc claims. Got $opsEarly -> $opsLate. If this " +
+                    placesLate > placesEarly,
+                    "merge path: the op-log GROWS with the number of foreign records windowed away " +
+                        "— that is what the class KDoc claims. Got $placesEarly -> $placesLate. If this " +
                         "reddened because the merge path became bounded, correct the KDoc.",
                 )
             },
             {
                 assertEquals(
-                    opsLate,
-                    merging.snapshot().opCount,
+                    placesLate,
+                    merging.snapshot().compactedIds.size,
                     "re-merging the same log grew the op-log; the residue must track foreign elements, " +
                         "not merge calls",
                 )

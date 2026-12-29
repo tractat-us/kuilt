@@ -41,6 +41,7 @@ class HubRefusalTest {
     /** The codes are wire values, written out here as numbers so a change to the enum cannot move both sides. */
     @Test
     fun theWireCodesAreFixed() {
+        // wire vectors: the codes a hub refuses with
         assertEquals(
             mapOf<HubCloseCode, Short>(
                 HubCloseCode.GraphMalformed to 4400,
@@ -51,6 +52,7 @@ class HubRefusalTest {
             ),
             HubCloseCode.entries.associateWith { it.code },
         )
+        // end of wire vectors
     }
 
     /** On a dial that sent a persona's graph, every hub code is its own refusal. */

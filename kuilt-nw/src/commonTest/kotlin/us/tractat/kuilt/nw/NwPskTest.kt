@@ -60,6 +60,7 @@ class NwPskTest {
      */
     @Test
     fun knownAnswerVector() {
+        // wire vectors: the key of an Apple room
         val m = NwPsk.derive("swatch-oyster-42", "_kuilt._tcp")
         assertAll(
             { assertEquals("16a4dda7f5f049c8344d983475f8694fe2c97b85e7eccf7ff2c04137944d8f25", m.psk.toHexString()) },
@@ -68,6 +69,7 @@ class NwPskTest {
             // vector's purpose (catching cross-platform HMAC drift) is unchanged.
             { assertEquals("b005a19f5f3fe1e48a3259e3a547ca9ce4d1a41f85587625824e836970c34c87", m.identity.decodeToString()) },
         )
+        // end of wire vectors
     }
 
     /** The default `toString` prints `hashCode`, which this class computes from the key bytes. */

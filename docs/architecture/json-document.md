@@ -372,6 +372,10 @@ The PRs, in order. Each has tests first.
 
 **0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` is outside until a release has the new format ([session.md](session.md)), which is then fixed.
 
+**The last PR before the tag of that release** takes `JsonCrdt` into the floor. In `kuilt-crdt.wire` its mark becomes `fixed`. In `DocumentSerializerTest` the golden vectors get a `// wire vectors:` name.
+In `MergeCases.kt` the set `OUTSIDE_THE_FLOOR` becomes empty, and `updateMergeVectors` then writes its vector among the fixed ones. The sentences here and in [session.md](session.md) that say it is outside go.
+From then on none of these bytes can change, and neither can what two documents merge to.
+
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.
 That design put the removal and the content in one payload, whose merge could fail and stop a replica. Here the list is made of the
 stores that `:kuilt-crdt` has, and merging does not throw. As in every type here, it gives all the same document only if no name is used twice. `Rga` stays as it is, for logs.

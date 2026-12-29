@@ -13,6 +13,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The statements that change a persona after its inception: endorsement, revocation, amendment,
  * retirement and abandoned. Each refusal sits beside a control of the same shape that decodes, so a
@@ -24,6 +26,7 @@ import kotlin.test.assertTrue
  * `0x44…`, and a context of `(EVEN, 0, 0x33…)` then `(G, 1, 0x44…)`, sorted by point.
  */
 class PersonaStatementsTest {
+    // wire vectors: persona statements
     @Test
     fun endorsementGoldenVector() = runTest {
         val statement = Endorsement.signed(PERSONA, DEVICE_CAUSAL, OTHER_KEY, SEALING_KEY, DeviceRank.Trusted, listOf(FIXED_G))
@@ -101,6 +104,7 @@ class PersonaStatementsTest {
         assertEquals(abandoned, assertIs<Abandoned>(decoded).abandoned)
     }
 
+    // not wire vectors: made up for a test, or broken on purpose
     @Test
     fun prevIsEmptyExactlyAtSeqOne() = runTest {
         val key = DeviceKey.generate()
@@ -526,6 +530,7 @@ class PersonaStatementsTest {
     }
 
     private companion object {
+        // wire vectors: the bytes of the persona statements
         val PERSONA: PersonaId = PersonaId.of(StatementHash(countingBytes(0x80, 32)))
         const val PERSONA_FIELD: String = "0020808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
 
@@ -562,6 +567,7 @@ class PersonaStatementsTest {
         const val RETIRE_LAYOUT: String = "00146b75696c742f706572736f6e612d72657469726501" + PERSONA_FIELD + DEVICE_CAUSAL_HEX
         const val ABANDON_LAYOUT: String = "00156b75696c742f706572736f6e612d6162616e646f6e01" + PERSONA_FIELD + DEVICE_CAUSAL_HEX +
             "0020a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+        // not wire vectors: made up for a test, or broken on purpose
 
         /** Each arm's tag with a well-formed set of its own fields, for statements built by hand. */
         val ARMS: List<Pair<String, List<ByteArray>>> = listOf(

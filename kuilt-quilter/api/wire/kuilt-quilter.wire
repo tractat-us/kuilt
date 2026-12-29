@@ -1,0 +1,52 @@
+// The wire and stored formats of :kuilt-quilter, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-quilter:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+open us.tractat.kuilt.quilter.BoundedCounterCoordMessage = one of
+  transferRequest = fields
+    requester: us.tractat.kuilt.crdt.ReplicaId
+    amount: Long
+
+open us.tractat.kuilt.quilter.QuiltMessage = one of
+  ack = fields
+    acker: us.tractat.kuilt.crdt.ReplicaId
+    sender: us.tractat.kuilt.crdt.ReplicaId
+    seq: Long
+  delivered = fields
+    sender: us.tractat.kuilt.crdt.ReplicaId
+    vector: us.tractat.kuilt.crdt.VersionVector
+  delta = fields
+    sender: us.tractat.kuilt.crdt.ReplicaId
+    seq: Long
+    delta: list<Byte> @ByteString
+    needs: Int (optional)
+  fullState = fields
+    sender: us.tractat.kuilt.crdt.ReplicaId
+    state: list<Byte> @ByteString
+    upThrough: Long (optional)
+    needs: Int (optional)
+    collectedThrough: Long (optional)
+  fullStateRequest = fields
+    requester: us.tractat.kuilt.crdt.ReplicaId
+    sender: us.tractat.kuilt.crdt.ReplicaId
+  resend = fields
+    requester: us.tractat.kuilt.crdt.ReplicaId
+    sender: us.tractat.kuilt.crdt.ReplicaId
+    fromSeq: Long
+    toSeq: Long
+    deltasOnly: Boolean (optional)
+  stateReply = fields
+    sender: us.tractat.kuilt.crdt.ReplicaId
+    state: list<Byte> @ByteString
+    upThrough: Long
+    needs: Int (optional)
+    collectedThrough: Long (optional)
+  vectorDigest = fields
+    sender: us.tractat.kuilt.crdt.ReplicaId
+    root: Long
+    seen: us.tractat.kuilt.crdt.VersionVector

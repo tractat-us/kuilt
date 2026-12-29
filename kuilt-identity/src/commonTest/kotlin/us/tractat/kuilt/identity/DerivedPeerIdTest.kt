@@ -17,11 +17,13 @@ import kotlin.test.assertFailsWith
 class DerivedPeerIdTest {
     @Test
     fun goldenVectors() {
+        // wire vectors: derived peer id
         assertAll(
             { assertEquals("kp-2qoABH6idowN7sb7x6Xx7J", derivedPeerIdValue(K1, ByteArray(0)), "nothing dialled") },
             { assertEquals("kp-Qac8baNvYEhRZ2P1U7B1nG", derivedPeerIdValue(K1, "abc".encodeToByteArray()), "first key, abc") },
             { assertEquals("kp-R3GL7jZgEngAdfFAfV27oF", derivedPeerIdValue(K2, "abc".encodeToByteArray()), "second key, abc") },
         )
+        // end of wire vectors
     }
 
     @Test
@@ -31,7 +33,9 @@ class DerivedPeerIdTest {
     }
 
     private companion object {
+        // wire vectors: the keys behind the derived peer ids
         val K1 = DidKey("did:key:zDnaerx9CtbPJ1q36T5Ln5wYt3MQYeGRG5ehnPAmxcf5mDZpv")
         val K2 = DidKey("did:key:zDnaerDaTF5BXEavCrfRZEk316dpbLsfPDZ3WJ5hRTPFU2169")
+        // end of wire vectors
     }
 }

@@ -1977,7 +1977,7 @@ public abstract class SeamConformanceSuite {
         scope.forEachHeldEnd { sender, receiver, hold ->
             val received = async { receiver.incoming.first().decodeToString() }
             hold.hold()
-            sender.sendTo(receiver.selfId, "held".encodeToByteArray())
+            sender.broadcast("held".encodeToByteArray())
             val flush = async { sender.flush(Duration.INFINITE) }
             delay(FLUSH_SETTLE)
             assertAll(
@@ -1997,7 +1997,7 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.first().decodeToString() }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "held".encodeToByteArray())
+                sender.broadcast("held".encodeToByteArray())
                 assertEquals(FlushOutcome.TimedOut, sender.flush(FLUSH_SETTLE))
                 assertAll(
                     { assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE) },
@@ -2019,10 +2019,10 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.take(2).toList().map { it.decodeToString() } }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "before".encodeToByteArray())
+                sender.broadcast("before".encodeToByteArray())
                 val flush = async { sender.flush(FLUSH_SETTLE * 10) }
                 delay(FLUSH_SETTLE)
-                sender.sendTo(receiver.selfId, "after".encodeToByteArray())
+                sender.broadcast("after".encodeToByteArray())
                 delay(FLUSH_SETTLE)
                 assertAll(
                     { assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE) },
@@ -2043,7 +2043,7 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.take(1).toList().map { it.decodeToString() } }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "last".encodeToByteArray())
+                sender.broadcast("last".encodeToByteArray())
                 val closer = launch {
                     assertEquals(FlushOutcome.Drained, sender.flush(Duration.INFINITE))
                     sender.close()
@@ -2068,7 +2068,7 @@ public abstract class SeamConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             forEachHeldEnd { sender, receiver, hold ->
                 hold.hold()
-                sender.sendTo(receiver.selfId, "lost".encodeToByteArray())
+                sender.broadcast("lost".encodeToByteArray())
                 val flush = async { sender.flush(Duration.INFINITE) }
                 delay(FLUSH_SETTLE)
                 assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE)
@@ -2086,7 +2086,7 @@ public abstract class SeamConformanceSuite {
         runTest(timeout = TEST_WEDGE_BACKSTOP) {
             forEachHeldEnd { sender, receiver, hold ->
                 hold.hold()
-                sender.sendTo(receiver.selfId, "lost".encodeToByteArray())
+                sender.broadcast("lost".encodeToByteArray())
                 delay(FLUSH_SETTLE)
                 assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE)
                 // Nothing releases the hold, so a close that drained would wedge to the backstop here.
@@ -2102,7 +2102,7 @@ public abstract class SeamConformanceSuite {
             forEachHeldEnd { sender, receiver, hold ->
                 val received = async { receiver.incoming.first().decodeToString() }
                 hold.hold()
-                sender.sendTo(receiver.selfId, "held".encodeToByteArray())
+                sender.broadcast("held".encodeToByteArray())
                 val flush = launch { sender.flush(Duration.INFINITE) }
                 delay(FLUSH_SETTLE)
                 assertEquals(1, hold.parkedSends, FLUSH_RIG_DID_NOT_FIRE)
@@ -2124,7 +2124,13 @@ public abstract class SeamConformanceSuite {
     private val FlushFixture.joinerConfirmsADrain: Boolean
         get() = this is FlushFixture.CannotHold || this is FlushFixture.Holdable
 
-    /** Run [block] sending from each end in turn, over a fresh pair each time. No-op unless holdable. */
+    /**
+     * Run [block] sending from each end in turn, over a fresh pair each time. No-op unless holdable.
+     *
+     * The frame it holds is a broadcast, which returns with the frame still queued on every seam that can
+     * be held. A `sendTo` need not: a mesh's returns once the transport has the frame, so it would wait for
+     * the very hold it is meant to leave behind.
+     */
     private suspend fun TestScope.forEachHeldEnd(
         block: suspend CoroutineScope.(sender: Seam, receiver: Seam, hold: SendHold) -> Unit,
     ) {

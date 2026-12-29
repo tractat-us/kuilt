@@ -101,7 +101,8 @@ public open class GameSession internal constructor(
      * **Distinct from [close].** [leave] is a graceful cluster departure: it signals the
      * host and then returns; the caller is responsible for calling [close] afterward to tear
      * down the local session. [close] is always a hard local teardown with no cluster
-     * signalling.
+     * signalling, and it can throw away a signal that is still queued on this device. To wait for
+     * it, call `flush` on the seam in between.
      *
      * **Spectators and roster-given sessions.** Calling [leave] on a spectator or on a session
      * created by [gameNode] (no presence channel) is a no-op — those sessions are not voter

@@ -455,6 +455,7 @@ class DocumentSerializerTest {
     }
 
     private companion object {
+        // not wire vectors: a document is outside the floor until a release has it (#3126)
         const val OLD_EMPTY = "bf6663617573616cbf6573746f7265bfff67636f6e74657874bf627676bfff65636c6f75649fffffffff"
         const val OLD =
             "bf6663617573616cbf6573746f7265bf646e616d65bfbf677265706c69636163616e6e6373657102ffbf617402616cbf6663" +

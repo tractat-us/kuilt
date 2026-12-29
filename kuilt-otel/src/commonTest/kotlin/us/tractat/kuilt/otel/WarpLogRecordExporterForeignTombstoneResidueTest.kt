@@ -18,7 +18,7 @@ import kotlin.test.assertTrue
  * leave it when the author's own window pass over them arrives by [WarpLogRecordExporter.merge].
  *
  * An ordinary local pass is not allowed to cut them. Doing so is a `Compact`; its dependants
- * re-root through the run's predecessor, to HEAD once that is floored. So a peer that still holds
+ * hang from the place of the run, and that from HEAD once its predecessor is floored. So a peer that still holds
  * those ids visible may append after one, and that record sorts ahead of older records and is the
  * one DROP_OLDEST evicts. Three attempts on #3533 each reordered records
  * that way. These arms pin the behaviour as it stands, so a fourth attempt has to move them on

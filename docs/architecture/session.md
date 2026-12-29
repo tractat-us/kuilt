@@ -325,8 +325,13 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **Every kind of frame, with a field nobody knows, reads as if the field were absent.** The kinds are listed from the sealed serializer, so a
   new one cannot be left out. Rig: today's strict codec.
 - **A state with a field nobody knows is refused.** Rig: a codec that skips it, on an `Rga` with purged entries.
-- **The golden vectors of the floor release are never edited.** Those of #2557 are the start. They pin bytes and not results. So each `Quilted` type in
+- **A golden vector is never edited once a release has it.** Those of #2557 are the start. They pin bytes and not results. So each `Quilted` type in
   kuilt also gets two states with the bytes of their `piece`, in both orders, and the bytes after a clean-up if it has one. Rig: another winner at a tie.
+  A line above the vectors names them, `// wire vectors: <name>`, and what a released name covers may grow and lose nothing. A line `// not wire vectors:
+  <reason>` exempts the ones that may change. A long hex string under neither line fails. Shorter ones and numbers cannot be told from other
+  test data, so there the reviewer looks. Enforcer: `verifyWireFormats`.
+- **A name or a number that goes on the wire or into a store without a serializer has a vector too:** a channel, a store key, a file, a tag, a hash seed. The dump
+  below cannot see it, and two builds that differ in one often do not fail but never hear each other. Enforcer: review for a new one.
 - **The released-build test also shares data and a log.**
   - *Data:* both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
   - *Log:* each build leads in turn, commits, takes a move forwarded by the other, answers a read, hands over, and sends a snapshot. A voter and a learner
@@ -336,10 +341,14 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **A build that is old is tested before it is released.** Once 0.8 is out, no test can mend what it does with a newer build. So the current build plays the older
   member against builds made up for the test: an unknown field, an unknown kind beside the old ones, a state and an entry with a higher `needs`, a clean-up that waits for
   silence. The group goes on, and the older member says when it stops. There is one such test for each "yes" in the tables. Rigs: the three above.
-- **A dump of every wire format is committed,** beside the ABI dumps: names, kinds, which fields are optional, enum values. Each type is marked as one that may
-  grow or one that is fixed. A growing one may gain optional fields, a fixed one may not change, and both are compared with the dump at the floor's tag.
-  Rig: a type that gains a required field.
-- **Three changes are carried through the rules on paper first:** a state sent in parts, a fix for #4750, and a new kind of Raft entry. The first shows that a sender
+- **A dump of every wire format is committed,** beside the ABI dumps, in `<module>/api/wire`: names, kinds, which fields are optional, enum values. Each type
+  has a mark. A `fixed` one may not change, a `growing` one may gain optional fields, and an `open` one may gain kinds as well. All are compared with the dump at
+  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A floor without a tag fails, once a release has had one. Rig: a type that
+  gains a required field. Enforcer: `checkWireFormats` and `verifyWireFormats`.
+- **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
+  one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
+  is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
+- **Three changes are carried through the rules on paper first:** a state sent in parts, the fix of #4750, and a new kind of Raft entry. The first shows that a sender
   has to know what each peer reads. An optional number on `VectorDigest` can say so later, and absent it means the floor.
 
 **After the floor release, from its own jar:**
@@ -372,11 +381,12 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
-- **Two known faults under the floor.** Compacting a `Fugue` or an `Rga` can swap visible elements (#4750, [`list-compaction.md`](list-compaction.md)), and a key that was removed from a `JsonCrdt` and written again could
-  lose a write (#3126). Both fixes change what is written or how it merges, so the floor would keep the faults. @keddie ruled on 2026-12-28 that neither is covered until it is fixed.
-  `usage.md` has to say that all members of a room that use one of these three run one build.
-  **`JsonCrdt` is fixed, with a format of its own** ([`json-document.md`](json-document.md)). It joins the floor with the first release that has it, and is outside until then.
-- **`ORMap` had the second fault and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
+- **A known fault under the floor.** A key that was removed from a `JsonCrdt` and written again could
+  lose a write (#3126). The fix changes what is written and how it merges, so the floor would have kept the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
+  **It is fixed, with a format of its own** ([`json-document.md`](json-document.md)). `JsonCrdt` joins the floor with the first release that has it, and is outside until then.
+  `usage.md` has to say that all members of a room that use it run one build. The ruling named a second fault, that compacting a list could swap visible elements (#4750). It
+  is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
+- **`ORMap` had the fault of #3126 too and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
   ([`json-document.md`](json-document.md#ormap-keeps-only-values-that-can-safely-start-again)). A `GSet` is safe in it, and a register or an `LWWMap` is on the terms given there.
   For a type that a consumer marks `Restartable`, the promise is the consumer's.
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore

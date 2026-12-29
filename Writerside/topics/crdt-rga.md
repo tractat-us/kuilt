@@ -10,13 +10,13 @@ Every element gets a globally unique id = `(lamportTimestamp, replicaId)`. Inser
 
 ## Tombstone-based removal
 
-`remove(id)` adds a tombstone to the op-log; it does not delete the element's op. This is required: a later `insert(newId, after = removedId)` needs to find the predecessor to place itself correctly. Deleting the removed element would break that insertion.
+`remove(id)` adds a tombstone to the op-log; it does not delete the element's op. A later `insert(newId, after = removedId)` still needs to know where the removed element stood.
 
 `toList()` renders only non-tombstoned elements in sequence order.
 
 ## History windowing
 
-For long-running sequences (e.g. a chat log), the `RgaGcCoordinator` + `WindowPolicy.byCount(n)` combination drops the leading visible prefix beyond `n` elements via a `Compact` operation. The op-log is bounded to the window size:
+For long-running sequences (e.g. a chat log), the `RgaGcCoordinator` + `WindowPolicy.byCount(n)` combination drops the leading visible prefix beyond `n` elements via a `Compact` operation. Their values go, and each leaves its place behind, in a few bytes:
 
 ```kotlin
 // see RgaWindowByCountIntegrationTest.byCountDropsLeadingPrefixAndWindowRenders
@@ -26,13 +26,17 @@ coordinator.start()
 // a late joiner receives the windowed FullState and never materialises the dropped prefix.
 ```
 
-A late joiner receives the windowed state via `FullState` and never materialises the dropped prefix — the op-log stays bounded.
+A late joiner receives the windowed state via `FullState` and never materialises the dropped prefix. The places in it still grow, by a few bytes for each element there ever was. Only what a replica drops
+of its own with `Rga.dropWindow` leaves nothing, since one number for each author covers all of it. The elements after it can then change places.
 
 ## Causal stability and GC
 
-Tombstones accumulate over time. `RgaGcCoordinator` implements a distributed garbage-collection protocol: once a tombstone is *causally stable* (every peer has seen the remove op), the coordinator emits a `Compact` patch that evicts the tombstone from the op-log. This keeps the op-log bounded under continuous insert/remove workloads.
+Tombstones accumulate over time. `RgaGcCoordinator` implements a distributed garbage-collection protocol: once a tombstone is *causally stable* (every peer has seen the remove op), the coordinator emits a `Compact` patch that takes the element's value and its tombstone out of the op-log.
 
-See `docs/adr-003-rga-tombstone-gc-history-windowing.md` in the repository for the full design.
+The element's place stays for good, in 2 to 15 bytes, so the elements that are left never move. The log is therefore much smaller than without it, but it has no upper limit: it
+grows a little with every element there ever was.
+
+See `docs/architecture/list-compaction.md` in the repository for what stays and why, and `docs/adr-003-rga-tombstone-gc-history-windowing.md` for the protocol.
 
 ## The values you put in
 

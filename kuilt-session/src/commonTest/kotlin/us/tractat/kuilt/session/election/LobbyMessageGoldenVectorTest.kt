@@ -80,6 +80,7 @@ class LobbyMessageGoldenVectorTest {
     private fun ByteArray.leadingTag(): String = decodeToString(3, 3 + (this[2] - 0x60))
 
     private companion object {
+        // wire vectors: the messages of a lobby
         const val FREEZE =
             "659f66667265657a65bf66686f7374496466706565722d6166726f737465729f66706565722d6266706565722d61ff65" +
                 "65706f636807ffff"
@@ -90,5 +91,6 @@ class LobbyMessageGoldenVectorTest {
         const val COMMIT = "659f66636f6d6d6974bf66686f7374496466706565722d616565706f636807ffff"
         const val REOPEN = "659f6672656f70656ebf6565706f636807ffff"
         const val PRIORITY = "659f687072696f72697479bf687072696f726974791903e8ffff"
+        // end of wire vectors
     }
 }

@@ -1,5 +1,7 @@
 package us.tractat.kuilt.identity
 
+// not wire vectors: what real authenticators sign, in a format that kuilt does not define
+
 /**
  * WebAuthn assertions made outside this module, in Python with pyca/cryptography 51.0.0, from the
  * WebAuthn Level 3 shapes and nothing in kuilt: the authenticator data is `SHA-256(rpId) ‖ flags ‖

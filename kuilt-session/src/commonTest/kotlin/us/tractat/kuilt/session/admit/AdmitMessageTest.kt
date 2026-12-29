@@ -18,6 +18,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: frames of builds from before the floor, which this one refuses
+
 @OptIn(HelloWireForm::class) // the codec carries whatever it is given, a Hello no host admits included
 class AdmitMessageTest {
     @Test

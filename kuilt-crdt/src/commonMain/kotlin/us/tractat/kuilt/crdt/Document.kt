@@ -64,7 +64,7 @@ internal fun Document.set(replica: ReplicaId, path: List<PathStep>, content: Jso
 /**
  * Add an element with [content] to the list at [path]. It goes right behind the element at [after], or
  * where that one stood if it is gone by now. Without [after] it goes to the front. The list is made if
- * it is missing, and takes the place of a plain value or an object.
+ * it is missing. It takes the place of a plain value or an object only without [after].
  *
  * A spot between two elements can run full, after some hundreds of elements that were each put right beside the last one.
  * Then nothing is changed, and [ListSpotFullException] says how to go on.
@@ -75,6 +75,8 @@ internal fun Document.set(replica: ReplicaId, path: List<PathStep>, content: Jso
  */
 internal fun Document.insert(replica: ReplicaId, path: List<PathStep>, after: Position?, content: JsonContent): Patch<Document> =
     change(replica, path) {
+        // Whoever names an element had a list on the screen, and must not take away what stands in its place by now.
+        if (after != null && store.shows != Kind.LIST && store.shows != null) throw ElementGoneException(ElementId(after))
         val next = store.order().firstOrNull { after == null || it > after }
         val (position, element) = element(content, path.size + 1, after, next)
         throughList(position, Change(element))
