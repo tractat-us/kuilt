@@ -58,6 +58,14 @@ private val EMPTY_ADVERTISED_NAME: StateFlow<String?> =
 public class NwSendFailedException(message: String) : Exception(message)
 
 /**
+ * Thrown by [NwApi.connect] when the dial did not become a connection: the endpoint is not one that this binding has seen, the
+ * far end refused, or the session ended first.
+ *
+ * A plain [Exception], as [NwSendFailedException] is, and for the same reason.
+ */
+public class NwConnectFailedException(message: String) : Exception(message)
+
+/**
  * Abstracts the slice of Apple's Network.framework needed by `NwLoom`.
  *
  * Implementations: `FakeNwApi` (tests, commonTest) and the real `RealNwApi`
@@ -101,7 +109,17 @@ public interface NwApi {
     /** Stop browsing. No-op if not browsing. With listening stopped too, the session is over: see [NwApi]. */
     public suspend fun stopBrowsing()
 
-    /** Dial a discovered [endpoint], establishing a new outbound connection. */
+    /**
+     * Dial a discovered [endpoint], and wait until the new connection has opened. [connectionOpened] names it.
+     *
+     * **It may wait for ever**, since a dial to a phone that sleeps gets no answer. Whoever calls it sets the limit. Cancelling the
+     * caller gives the dial up: nothing of it may open later.
+     *
+     * A binding of yours that cannot tell may return as soon as the dial is under way. `NwLoom` then dials again after its back-off,
+     * whether or not that dial is still in progress.
+     *
+     * @throws NwConnectFailedException if it did not open. A binding may throw another ordinary exception, but no cancellation.
+     */
     public suspend fun connect(endpoint: NwEndpoint)
 
     /** Tear down the connection identified by [connectionId]. No-op if already closed. */

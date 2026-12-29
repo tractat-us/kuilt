@@ -348,8 +348,13 @@ public class BridgeNwApi internal constructor(
     }
 
     override suspend fun connect(endpoint: NwEndpoint) {
-        // connect uses only the endpoint id (RealNwApi resolves it in its own registry).
-        withContext(dispatcher) { runtime.call(::refuseReleased) { nw_connect(it, endpoint.id) } }
+        withContext(dispatcher) {
+            // connect uses only the endpoint id (RealNwApi resolves it in its own registry).
+            val dial = runtime.call(::refuseReleased) { nw_connect(it, endpoint.id) }
+            if (dial < 0) throw NwConnectFailedException("nothing was dialled for endpoint '${endpoint.id}'")
+            // In the same block: a caller cancelled in between would lose the number, and with it the way to give the dial up.
+            awaitDialled(NwConnectionId("$CONNECTION_ID_PREFIX$dial"))
+        }
     }
 
     override suspend fun disconnect(connectionId: NwConnectionId) {
