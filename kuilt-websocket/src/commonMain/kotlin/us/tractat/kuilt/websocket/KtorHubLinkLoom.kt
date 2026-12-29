@@ -108,7 +108,7 @@ import kotlin.random.Random
  * @param weft supplies each dial: who the link is, and what its upgrade carries. Called once per
  *   [weave], so a reconnect proves its key afresh and may dial as someone else.
  * @param random source of each link's mesh nonce; a test passes a seeded one.
- * @param policy delivery policy for each spoke seam's inbound spool.
+ * @param policy how much may wait for the app on each spoke seam, in frames and in bytes.
  * @param keyedHub whether the hub this loom dials admits only ids keyed under the key a link proves,
  *   as one admitting by [keyed] does. Off by default; see "A keyed hub, declared by the app" above.
  * @param derivedIds how far a persona's derived id reaches over this loom: [DerivedIdScope.PerRoom],
@@ -143,6 +143,7 @@ public class KtorHubLinkLoom(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             watchesPath = Claim.No("this loom takes no connectivity observer"),
             features = LinkFeatures.of { FeatureSupport.Shared },
+            confirmsFlush = Claim.Yes,
         ).copy(keyedPeerIds = keyedHub, derivedIdScope = derivedIdScope)
 
     /**

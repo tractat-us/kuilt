@@ -20,6 +20,7 @@ import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkTime
 import us.tractat.kuilt.core.fabric.LinkTraits
@@ -390,6 +391,22 @@ class HeartbeatPartitionDetectorSlowLinkTest {
         )
     }
 
+    /** Its kuilt has the ping, behind frames that the app has still to read. So the ping is not on this device any more, and the time runs. */
+    @Test
+    fun anAppThatIsSlowToReadIsNotExcused() = slowTest {
+        val (near, far) = Net(bytesPerSecond = 1024 * KIB).mesh(this)
+        backgroundScope.launch { far.incoming.collect { delay(5.seconds) } }
+        repeat(400) { near.sendTo(target, ByteArray(1)) }
+        val began = currentTime / 1_000
+        val seen = watch(near)
+        delay(40.seconds)
+        val flushed = near.flush(1.seconds)
+        assertAll(
+            { assertEquals(FlushOutcome.TimedOut, flushed, "rig: some of it is unread") },
+            { assertEquals(listOf("${began + 15}s Timeout"), seen) },
+        )
+    }
+
     /** The device's own network is out too, and the link does not blame the far end for that before 30 s have gone. */
     @Test
     fun aPeerThatIsGoneWhileTheNetworkIsOutIsLostWithin90Seconds() = slowTest {
@@ -491,7 +508,7 @@ class HeartbeatPartitionDetectorSlowLinkTest {
     private fun TestScope.sendsAllTheTime(seam: Seam, bytes: Int) = backgroundScope.launch {
         while (true) {
             if (runCatchingCancellable { seam.sendTo(target, ByteArray(bytes)) }.isFailure) awaitCancellation()
-            seam.flush(Duration.INFINITE)
+            seam.flushFromThisDevice(Duration.INFINITE)
         }
     }
 

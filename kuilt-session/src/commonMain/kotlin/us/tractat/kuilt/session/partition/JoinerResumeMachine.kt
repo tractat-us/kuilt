@@ -912,7 +912,7 @@ internal class JoinerResumeMachine(
     private fun patientWait(timeout: Duration): PatientWait? {
         if (!timeout.isPositive()) return null
         val longest = maxOf(LONGEST_RETURN, timeout)
-        return PatientWait(timeout, longest, peers = { setOfNotNull(host.hostPeer()) }, ::arrivedWhileUnanswered) { seam.flush(Duration.INFINITE) }
+        return PatientWait(timeout, longest, peers = { setOfNotNull(host.hostPeer()) }, ::arrivedWhileUnanswered) { seam.flushFromThisDevice(Duration.INFINITE) }
     }
 
     /** `null` once the host has refused in this episode. Its answer got through, so the link is quick enough, and the time runs on. */

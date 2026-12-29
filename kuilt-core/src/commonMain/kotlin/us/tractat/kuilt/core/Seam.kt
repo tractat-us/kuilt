@@ -379,8 +379,10 @@ public interface Seam {
      * **Some seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam` and `NwSeam` among
      * them. `NwSeam` first waits until its transport has taken what it had queued. On all of them, deleting a working `delay` just loses the frame sooner, so keep it or
      * an acknowledgement until your fabric answers. What confirms a drain, a list that only grows:
-     * a `LinkSeam` or a mesh whose links are WebSockets, except from an OkHttp client, or `framed()` (so TCP), and
-     * `InMemoryLoom`. A mesh waits for the queue of every peer, and one that leaves meanwhile does not count. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
+     * a `LinkSeam` or a mesh over WebSockets, TCP or WebRTC, and `InMemoryLoom`. Some of those transports cannot tell, such as WebRTC's, and
+     * then the far end's kuilt has to have read the frames ([FlushOutcome.Drained]). In a link of two it may be one that does not report. Then the answer is
+     * [FlushOutcome.Unsupported] too.
+     * A mesh waits for every peer, and one that leaves meanwhile does not count. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
      * and gives the least certain answer.
      *
      * @sample us.tractat.kuilt.core.flushThenCloseSample
@@ -427,8 +429,9 @@ public interface Seam {
      * [flushWithin] discharges it.
      *
      * @param timeout how long to wait. [kotlin.time.Duration.INFINITE] waits as long as it takes, so it
-     *   ends only when the barrier is reached, the seam tears, or the caller is cancelled. Zero or less
-     *   does not wait.
+     *   ends only when the barrier is reached, the seam tears, or the caller is cancelled. **That can take as long as the slowest app at
+     *   a far end needs to make room,** which may be minutes: a link that waits for reports ([FlushOutcome.Drained]) is kept while that app reads on. So name a
+     *   limit if a [close] is to follow. Zero or less does not wait.
      */
     public suspend fun flush(timeout: Duration): FlushOutcome
 

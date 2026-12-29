@@ -33,7 +33,6 @@ import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
-import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
@@ -75,9 +74,8 @@ import us.tractat.kuilt.core.SeamTorn
  * between that and the queue, or while the send waits for room. Then the queue says that the frame is lost, and
  * the caller gets the same [SeamTorn] as from the first check.
  *
- * **Inbox backpressure.** Inbound frames are delivered through a [Spool] whose capacity
- * and overflow behaviour are governed by [policy] (default [DeliveryPolicy.Reliable],
- * capacity [DeliveryPolicy.DEFAULT_CAPACITY], overflow [us.tractat.kuilt.core.Overflow.SUSPEND]).
+ * **What waits for the app.** [policy] says how many frames may, and what becomes of the next one. Their bytes are limited
+ * too, to 4 MiB with the default: see [DeliveryPolicy.capacity].
  *
  * **Outbox.** What waits to be sent is limited to [DEFAULT_MESH_MAX_QUEUED_BYTES], as it is for each peer of a mesh (#4834).
  * Each frame counts for 128 bytes more than its own. While the queue is full, `broadcast` and `sendTo` wait, and nothing is
@@ -87,8 +85,8 @@ import us.tractat.kuilt.core.SeamTorn
  *   `Dispatchers.Default.limitedParallelism(1)`; test callers pass a
  *   `TestCoroutineDispatcher` derived from the test scheduler so that the seam's
  *   read/write loops share the same virtual clock as the test's `withTimeout`.
- * @param policy Governs the inbox [Spool]'s capacity and overflow behaviour.
- *   Defaults to [DeliveryPolicy.Reliable] (bounded, backpressured, lossless).
+ * @param policy how much may wait for the app, in frames and in bytes, and what becomes of the next frame.
+ *   Defaults to [DeliveryPolicy.Reliable], which makes the far end wait and drops nothing.
  */
 public fun identified(
     conn: Connection,
@@ -143,7 +141,7 @@ internal class LinkSeam(
 
     override fun arrivedFrom(peer: PeerId): Long? = if (peer == remoteId && peer in _peers.value) link.arrived else null
 
-    private val inbox = Spool<Swatch>(policy)
+    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), AppProgress(scope, signEvery(link.stallBound)))
     override val incoming: Flow<Swatch> = inbox.incoming
 
     /** Guards [outbox]. */
@@ -166,7 +164,7 @@ internal class LinkSeam(
     /** How many frames the link has given. More than [delivered] while one waits for room in the inbox. */
     private val seq = atomic(0L)
 
-    /** How many frames have found room in the inbox. It stands still while the app takes nothing. */
+    /** How many frames have found room in the inbox. */
     private val delivered = atomic(0L)
 
     // Single-shot latch for `conn.close()`: whichever path flips it closes the conn, and completes
@@ -369,8 +367,9 @@ internal class LinkSeam(
                 if (state.value !is SeamState.Torn) {
                     // deliver suspends under SUSPEND-overflow policy — this is intentional: the
                     // readLoop pauses until the consumer drains, propagating backpressure from the
-                    // inbox spool back to the wire. No lock is held here, so suspension is safe.
-                    inbox.deliver(Swatch(payload = bytes, sender = remoteId, sequence = seq.incrementAndGet()))
+                    // inbox back to the wire. No lock is held here, so suspension is safe.
+                    seq.incrementAndGet()
+                    inbox.deliver(remoteId, bytes, onAppGoesOn = link::appGoesOn)
                     delivered.incrementAndGet()
                 }
             }
@@ -417,11 +416,13 @@ internal class LinkSeam(
         ).first()
         if (closedFirst) return
         if (!linkEndsAfterAFailedSend()) return endWithout("took no more of what this end sent, and its link did not end")
-        var before = delivered.value
+        // A large frame may wait while the app takes many small ones, and then nothing goes in.
+        fun moves() = delivered.value + inbox.progress.takenSoFar
+        var before = moves()
         var still = 0
         while (still < APP_SLICES) {
             if (withTimeoutOrNull(link.stallBound / APP_SLICES) { awaitTorn() } != null) return
-            val now = delivered.value
+            val now = moves()
             still = if (now == before) still + 1 else 0
             before = now
         }

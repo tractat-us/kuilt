@@ -722,9 +722,7 @@ public abstract class MeshConformanceSuite {
             is DeadLink.KeepsThePeerOut -> declared.rig
         }
         if (rig.lateLoser is LateLoser.CannotStage) return
-        val runs = withContext(rig.context) {
-            Favours.entries.flatMap { favours -> listOf(true, false).map { async { lateLoserRun(rig, favours, readerIsAwake = it) } } }.awaitAll()
-        }.filterNotNull()
+        val runs = withContext(rig.context) { lateLoserRuns(rig) }
         assertTrue(runs.isNotEmpty(), "rig: the reader's own link lost in every run, so nothing was seen")
         assertAll(
             *runs.map { run -> { assertTrue(run.heard.sorted() == run.sent, "not the frames that were sent: $run") } }.toTypedArray(),
@@ -740,6 +738,18 @@ public abstract class MeshConformanceSuite {
 
     private class LateLoserRun(private val what: String, val sent: List<Int>, val heard: List<Int>) {
         override fun toString(): String = "$what heard $heard of ${sent.size}"
+    }
+
+    /**
+     * Over a real transport an end's two links take their draws in whichever order they get to it. So chance can have the link that opens last win
+     * for either draw and either reader, and then all of it is done again.
+     */
+    private suspend fun lateLoserRuns(rig: DeadLinkRig): List<LateLoserRun> = coroutineScope {
+        repeat(MOST_BLIND_ROUNDS) {
+            val seen = Favours.entries.flatMap { favours -> listOf(true, false).map { async { lateLoserRun(rig, favours, readerIsAwake = it) } } }.awaitAll().filterNotNull()
+            if (seen.isNotEmpty()) return@coroutineScope seen
+        }
+        emptyList()
     }
 
     /** `null` if the link that opened last won, so that there was nothing to see. A machine that stood still gets another run. */
@@ -989,6 +999,9 @@ public abstract class MeshConformanceSuite {
 
         /** How many runs a machine that stands still gets. */
         const val MOST_SLOW_RUNS: Int = 5
+
+        /** How often a rig may see nothing in all four of its runs. */
+        const val MOST_BLIND_ROUNDS: Int = 5
 
         /** Together 24 MiB, and more frames than the 256 each buffer on the way holds by default. */
         const val STALL_FRAMES: Int = 1_536
