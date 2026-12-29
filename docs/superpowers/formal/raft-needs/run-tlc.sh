@@ -35,13 +35,16 @@ if [ "${1:-}" = "--matrix" ]; then
 fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
-stand=caretaker letsGo=hands caughtUp=TRUE toNewer=TRUE toOne=TRUE noOp=FALSE snap=TRUE forward=TRUE logCheck=TRUE ownTerm=TRUE
+stand=caretaker letsGo=hands caughtUp=TRUE toNewer=TRUE toOne=TRUE round=TRUE late=FALSE noOp=TRUE once=TRUE snap=TRUE forward=TRUE logCheck=TRUE ownTerm=TRUE
 case $1 in
     design) ;;
     neverStands) stand=never ;;
     neverOnceCommitted) stand=neverOnceCommitted ;;
     leadsOn) stand=leadsOn ;;
-    addsNoOp) noOp=TRUE ;;
+    writesNothing) noOp=FALSE ;;
+    sameAgain) round=FALSE ;;
+    alwaysLate) late=TRUE ;;
+    votesTwice) once=FALSE ;;
     stepsDown) letsGo=stepsDown ;;
     handsEarly) caughtUp=FALSE ;;
     handsToAnyone) toNewer=FALSE ;;
@@ -53,7 +56,7 @@ case $1 in
     *) echo "variant: $1" >&2; exit 2 ;;
 esac
 # n1 to n4 know everything, m1 knows less, and o1 to o3 the least.
-nodes="n1, n2, o1" old="o1" mid="" first= next= learners="" same="n1, n2"
+nodes="n1, n2, o1" old="o1" mid="" first= next= learners="" cut="" same="n1, n2"
 moves=2 crashes=2 flaps=0 losses=0 compacts=0 changes=0 terms=9 begun=NoNode
 case $2 in
     moves) crashes=1 ;;
@@ -67,6 +70,7 @@ case $2 in
     threeBuilds) nodes="n1, m1, o1" mid="m1" same="n1" crashes=1 ;;
     snapshots) moves=1 crashes=1 compacts=1 ;;
     fourVoters) nodes="n1, n2, o1, o2" old="o1, o2" same="o1, o2" begun=n1 moves=0 crashes=1 ;;
+    unevenLinks) nodes="n1, n2, o1, o2" old="o1, o2" same="n1" cut="{n1, n2}, {n1, o2}" begun=n1 moves=0 crashes=0 ;;
     learner) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" learners="n2" same="n1" moves=1 crashes=1 ;;
     promotesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" next="n1, n2, o1" learners="n2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
     removesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, n2, o1" next="n1, o1, o2" learners="o2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
@@ -90,6 +94,7 @@ cp "$here/RaftNeeds.tla" "$dir/"
     echo "cNodes == {$nodes}"
     echo "cOld == {$old}"
     echo "cMid == {$mid}"
+    echo "cCut == {$cut}"
     echo "cFirst == {${first:-$nodes}}"
     echo "cNext == {$next}"
     echo "cLearners == {$learners}"
@@ -106,6 +111,7 @@ cp "$here/RaftNeeds.tla" "$dir/"
     Nodes <- cNodes
     Old <- cOld
     Mid <- cMid
+    Cut <- cCut
     FirstVoters <- cFirst
     NextVoters <- cNext
     Learners <- cLearners
@@ -121,6 +127,9 @@ cp "$here/RaftNeeds.tla" "$dir/"
     HandCaughtUp = $caughtUp
     HandToNewer = $toNewer
     HandToOne = $toOne
+    GoesRound = $round
+    StandsLate = $late
+    VotesOnce = $once
     AddsNoOp = $noOp
     SnapSays = $snap
     ForwardSays = $forward

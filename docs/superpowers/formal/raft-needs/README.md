@@ -16,8 +16,8 @@ The design is [`session.md`](../../../architecture/session.md#raft-a-leader-that
 
 `neverOnceCommitted` lets O stand until it knows that X is committed. It ends the same way if O has heard that before N1 goes.
 
-**So O stands, and leads as a *caretaker*.** It writes nothing and commits nothing. It copies its log to the others. Then it hands over with `TimeoutNow` to a voter that has all of
-that log and is not too old, and to one at a time.
+**So O stands, and leads as a *caretaker*.** It serves nobody and gives its app nothing new. It copies its log to the others. Then it hands over with `TimeoutNow` to a voter that has all of
+that log and is not too old: to one at a time, and to each such voter once before it tries any again.
 
 ## What is modelled
 
@@ -27,6 +27,7 @@ that log and is not too old, and to one at a time.
 - **Commits by majority,** only through an entry of the leader's own term. An answer may be counted after its sender went down.
 - **Crashes at any point,** the hand-over included. Term, vote, log and snapshot survive, the rest is lost. A node that is down may stay down for ever.
 - **Elections that nobody needed,** begun by a slow network while there is a leader (*flaps*), and a `TimeoutNow` that is lost.
+- **Uneven links:** two nodes that never hear each other, though others hear both. This is in one scope only.
 - **Learners, and a change of voters** through a joint configuration, which takes effect once it is in the log.
 
 | Property | Says |
@@ -41,7 +42,7 @@ that log and is not too old, and to one at a time.
 | `All` | `Safe` and `Goes` |
 | `NeverWaits` | `NoDeadEnd`, for every group with a majority up |
 
-*Able* means that a majority is up, that somebody could be elected, and that whoever could be has a voter in its configuration that is up and knows every entry in any log.
+*Able* means that somebody could be elected, and that whoever could be has a voter that it can reach, that could win, and that knows every entry in the log of the one elected.
 
 There is no temporal property. Each step that a group takes by itself moves something forward or starts an election, and that raises a term. So `NoDeadEnd` and
 `Room` together say that the group gets there. If elections could go round between two caretakers, a term would reach 9.
@@ -63,11 +64,12 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 | `threeBuilds` | 1 of each of three builds | 2 | 1 | | 218,770 |
 | `snapshots` | 2 new, 1 old | 1 | 1 | 1 snapshot | 43,834 |
 | `fourVoters` | 2 new, 2 old | * | 1 | | 25,221 |
+| `unevenLinks` | 2 new, 2 old | * | 0 | one new node hears only one old one | @unevenLinks@ |
 | `learner` | voters: 1 new, 2 old; 1 new learner | 1 | 1 | | 135,816 |
 | `promotesNew` | voters: 1 new, 2 old; 1 new learner | * | 1 | the learner takes the place of an old voter | 559,443 |
 | `removesNew` | voters: 2 new, 1 old; 1 old learner | * | 1 | the learner takes the place of a new voter | 619,849 |
 
-\* These three begin with a new leader that has already written an entry which only the new nodes know, and nobody has it yet. Nobody writes after that. From an empty log and with one move more, `promotesNew` and
+\* These four begin with a new leader that has already written an entry which only the new nodes know, and nobody has it yet. Nobody writes after that. From an empty log and with one move more, an earlier form of `promotesNew` and
 `removesNew` passed 1.1 million states without an end, and that is no result.
 
 **Random walks,** 4,000 in each scope, at most 600 steps long. They have up to 4 moves, 5 crashes, 3 flaps, 2 lost `TimeoutNow` and 2 snapshots, and terms up to 40. No walk broke `All`:
@@ -92,23 +94,27 @@ Each variant changes one rule:
 | `handsEarly` | it hands over to a node that lacks part of its log | `Goes` | that node cannot win, and the terms go round |
 | `handsToAnyone` | it hands over to another old node too | `Goes` | two old nodes hand over to each other for ever |
 | `handsToTwo` | it hands over to a second node without waiting for the first | `Goes` | with four voters, the two split the vote, the caretaker wins again, and the terms go round |
+| `sameAgain` | it may hand over to the same node each time | `Goes` | one new node hears only the caretaker, stands, and cannot win. It is chosen again and again, though the other new node could win |
 | `snapshotSilent` | a snapshot does not say what it needs | `Safe` | an old app is given a snapshot of what it cannot read |
 | `forwardSilent` | a forwarded proposal does not say it either | `Safe` | an old leader writes it as an entry that anybody may read |
 | `noLogCheck` | a voter does not compare logs | `Safe` | a committed entry is lost. This is Raft's own rule, and shows that the model can lose one |
 | `countsOldTerms` | a leader commits an entry of an earlier term by counting its copies | `Safe` | the same, and why a caretaker does not commit |
-| `addsNoOp` | the caretaker writes the empty entry of a new leader | nothing | it holds in `twoOld` and in `crashes` (195,696 states) |
+| `votesTwice` | a voter does not remember its vote | `OneLeader` | two leaders in one term. Raft's own rule too |
+| `writesNothing` | the caretaker writes no empty entry, commits nothing and finishes no change of voters | nothing | it is as safe, and the code would need a second kind of leader |
+| `alwaysLate` | a node that is too old does not stand at all while one that is not could win | nothing | so standing late cannot leave the group with nobody who stands |
 
-`NoCaretaker` and `NeverHandedOver` must fail too. They show that the model reaches a caretaker, and a hand-over that worked.
+`NoCaretaker`, `NeverHandedOver` and `NeverFinishes` must fail too. They show that the model reaches a caretaker, a hand-over that worked, and a caretaker that finishes a change of voters.
 
 ### What was asked of the model
 
 - **A caretaker crashes in the middle of a hand-over.** What it copied stays in the logs, and an ordinary election follows.
-- **It hands over to a node that is itself behind.** The rule does not allow that, and `handsEarly` shows why. The caretaker cannot be wrong about it: nobody else writes in its term, and it
-  writes nothing.
+- **It hands over to a node that is itself behind.** The rule does not allow that, and `handsEarly` shows why. The caretaker cannot be wrong about it: nobody else writes in its term, and
+  what it writes itself says 0.
 - **Two caretakers in turn.** That happens: the first crashes, and the other old node wins. The terms stay bounded, because each hands over as soon as a new node has the log.
-- **An entry of the caretaker's own term.** It needs none, since it copies without committing. The next leader's empty entry commits all of it. `addsNoOp` finds no fault in writing one, but the group gains nothing.
+- **An entry of the caretaker's own term.** It is the empty entry of any new leader. With it the caretaker commits what older leaders left, and finishes a change of voters whose first half is committed. `All` holds in every scope, so also while voters change.
 - **Several new nodes to choose from.** The first model let the caretaker hand over to two of them at once. Every scope with three voters held, and so did the random walks. `promotesNew`
   failed after 1.3 million states: the two split the vote, over and over. `fourVoters` now shows the same in a small scope.
+- **A new node that others do not hear.** `unevenLinks` has one. The caretaker is deposed by it, wins again, and then takes the other new node.
 - **A learner or a change of voters.** A caretaker changes no voters. A learner cannot take over from it. A node that a change makes a voter can, once the caretaker has that change in its log. If it has not, the
   group may wait, and *able* leaves that case out.
 
@@ -134,8 +140,11 @@ The matrix takes about ten minutes with five runs at once (`JOBS=5`) on a busy l
 - **Five voters in a full search.** They are only walked at random.
 - **Messages on their way.** Copying, voting and answering are one step each. Only a `TimeoutNow` travels. That late and repeated messages do no harm is Raft's own rule, and is not checked here.
 - **A node that is updated,** or goes back to an older build. An update only makes it know more. Going back means that it wipes its log and joins again.
-- **Reads, forwards that wait, and what the app is told.** `session.md` says what they do.
-- **How the caretaker learns who is too old.** It is told in the answer to a copy, and nobody but the caretaker writes to that log in its term. So the answer stays true.
+- **Links that come and go,** and a link that works one way only.
+- **Time.** "One at a time" is a timer in the code. The model takes it that the caretaker has heard from the first voter by then, if that voter stood. If the request comes later than that, two can stand at once and split the vote. Random timeouts make that
+  unlikely to go on, and not impossible. In the same way it does not say how late a too-old node stands.
+- **Reads, proposals that wait, and what the app is told.** `session.md` says what they do.
+- **The fields that say who is too old, and who is a caretaker.** The model looks at the other node itself. In the code the answer to a copy says it, and nobody but the caretaker writes to that log in its term. So the answer stays true.
 - **A group that today's Raft leaves stuck as well.** `randomChange` found one, with no entry in it that is too new for anybody. A leader wrote a change that makes a learner a voter, and only it has that change. Another leader's
   entry reached only the learner. Then two of the five voters are down, that other leader among them. The first leader now needs the learner's vote, and the learner refuses, since its own log is newer. The other two that are
   up have no majority without the first leader. It ends when either of the two comes back. *Able* leaves this out, and the caretaker does not change it.

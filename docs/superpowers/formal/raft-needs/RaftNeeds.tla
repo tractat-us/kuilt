@@ -20,16 +20,20 @@ CONSTANTS
     Nodes, Old, Mid,              \* Old nodes know 0, Mid nodes 1, the others 2
     FirstVoters, NextVoters,      \* the voters, and those after a membership change
     Learners,                     \* get copies without a vote, unless a config makes them voters
+    Cut,                          \* pairs of nodes that never hear each other
     MaxMoves, MaxCrashes, MaxFlaps, MaxLosses, MaxCompacts, MaxChanges, MaxTerm,
     Stand,          \* a node that is too old: "caretaker", "never", "neverOnceCommitted", "leadsOn"
     LetsGo,         \* a caretaker: "hands", or "stepsDown" and lets anybody stand
     HandCaughtUp,   \* it hands over only to a node that has its whole log
     HandToNewer,    \* it hands over only to a node that is not too old itself
     HandToOne,      \* it hands over to a second node only once an election timeout has passed
-    AddsNoOp,       \* it adds an entry of its own term, as any new leader does
+    GoesRound,      \* it hands over to each such voter once before it tries any of them again
+    StandsLate,     \* a node that is too old does not stand while one that is not could be elected
+    AddsNoOp,       \* it adds an entry of its own term, as any new leader does, and so commits, and finishes a change of voters
     SnapSays,       \* a snapshot says what a reader of it has to know
     ForwardSays,    \* so does a forwarded proposal, and a leader that knows less refuses it
     LogCheck,       \* a vote goes only to a log as good as the voter's
+    VotesOnce,      \* a voter gives one vote in a term
     OwnTermOnly,    \* a leader counts copies only of entries of its own term
     Begun,          \* the leader that the group has when the search begins, with an entry that only the newest know; or NoNode
     NoNode
@@ -37,11 +41,12 @@ CONSTANTS
 VARIABLES
     term, voted, log, base, snap, \* durable.  base: how much of log is only in the snapshot.  snap: what that says it needs
     up, role, votes, commit,      \* lost in a crash
+    tried,                        \* tried[i]: whom caretaker i has handed over to since a leader that was none
     tn,                           \* tn[j]: the term of the TimeoutNow on its way to j, or 0
     chosen, lost,                 \* ghosts: the longest log ever committed, and whether another one was
     moves, crashes, flaps, losses, compacts, changes
 
-raft == <<term, voted, log, base, snap, up, role, votes, commit, tn, chosen, lost>>
+raft == <<term, voted, log, base, snap, up, role, votes, commit, tn, tried, chosen, lost>>
 budgets == <<moves, crashes, flaps, losses, compacts, changes>>
 vars == <<raft, budgets>>
 
@@ -64,6 +69,7 @@ VotersOf(c) == c.o \cup c.w
 Majority(S, V) == 2 * Cardinality(S \cap V) > Cardinality(V)
 Quorum(S, c) == Majority(S, c.w) /\ (c.o = {} \/ Majority(S, c.o))
 Targets(i) == (VotersOf(CfgOf(log[i])) \cup Learners) \ {i}
+Reach(i) == {j \in Nodes : {i, j} \notin Cut}
 
 \* RaftEngine.promotable: named by the latest committed configuration, or by one after it
 Promotable(i) ==
@@ -107,7 +113,7 @@ Init ==
     /\ base = [i \in Nodes |-> 0] /\ snap = [i \in Nodes |-> 0]
     /\ up = [i \in Nodes |-> TRUE] /\ role = [i \in Nodes |-> IF i = Begun THEN "L" ELSE "F"]
     /\ votes = [i \in Nodes |-> {}] /\ commit = [i \in Nodes |-> 0] /\ tn = [i \in Nodes |-> 0]
-    /\ chosen = <<>> /\ lost = FALSE
+    /\ tried = [i \in Nodes |-> {}] /\ chosen = <<>> /\ lost = FALSE
     /\ moves = 0 /\ crashes = 0 /\ flaps = 0 /\ losses = 0 /\ compacts = 0 /\ changes = 0
 
 (* Elections *)
@@ -120,27 +126,30 @@ Campaign(i, t) ==
     /\ UNCHANGED <<log, base, snap, up, commit, chosen, lost>>
 
 CouldVote(c, v) ==
-    /\ up[v] /\ LogOk(c, v)
-    /\ term[v] < term[c] \/ (term[v] = term[c] /\ voted[v] \in {NoNode, c} /\ role[v] # "L")
+    /\ up[v] /\ v \in Reach(c) /\ LogOk(c, v)
+    /\ term[v] < term[c] \/ (term[v] = term[c] /\ (voted[v] \in {NoNode, c} \/ ~VotesOnce) /\ role[v] # "L")
 CanWin(c) == Quorum(votes[c] \cup {v \in Nodes : CouldVote(c, v)}, CfgOf(log[c]))
-Hears(v) == \E l \in Nodes : Leads(l) /\ term[l] >= term[v] /\ (v = l \/ v \in Targets(l))
-PreVotes(i) == {v \in Up : LogOk(i, v)}
+Hears(v) == \E l \in Nodes : Leads(l) /\ term[l] >= term[v] /\ (v = l \/ v \in Targets(l) \cap Reach(l))
+PreVotes(i) == {v \in Up \cap Reach(i) : LogOk(i, v)}
+\* Those that a majority of those that are up would make a leader, if they stood
+Electable == {i \in Up : Promotable(i) /\ Quorum(PreVotes(i), CfgOf(log[i]))}
 NextTerm == Max({term[v] : v \in Up}) + 1
 
 \* A time limit passes, and a pre-vote says that a majority would agree.  Random time limits are why no rival stands.
 Timeout(i) ==
     /\ up[i] /\ role[i] # "L" /\ MayStand(i) /\ NextTerm <= MaxTerm
     /\ Quorum({v \in PreVotes(i) : ~Hears(v)}, CfgOf(log[i]))
+    /\ StandsLate /\ TooOld(i) => \A j \in Electable : TooOld(j)
     /\ \A c \in Up : role[c] = "C" => ~CanWin(c)
     /\ \A j \in Up : tn[j] = 0 \/ tn[j] # term[j] \/ role[j] # "F"
-    /\ Campaign(i, NextTerm) /\ UNCHANGED <<tn, budgets>>
+    /\ Campaign(i, NextTerm) /\ UNCHANGED <<tn, tried, budgets>>
 
 \* The same, though there is a leader or a rival: the network was slow
 Flap(i) ==
     /\ flaps < MaxFlaps /\ up[i] /\ role[i] # "L" /\ MayStand(i) /\ NextTerm <= MaxTerm
     /\ Quorum(PreVotes(i), CfgOf(log[i]))
     /\ Campaign(i, NextTerm) /\ flaps' = flaps + 1
-    /\ UNCHANGED <<tn, moves, crashes, losses, compacts, changes>>
+    /\ UNCHANGED <<tn, tried, moves, crashes, losses, compacts, changes>>
 
 Follow(v, t) ==      \* v learns of a later term
     /\ term' = [term EXCEPT ![v] = t]
@@ -163,55 +172,60 @@ Vote(i, v) ==
           /\ IF won THEN Wins(i, from) ELSE log' = log
     /\ term' = [term EXCEPT ![v] = term[i]]
     /\ voted' = [voted EXCEPT ![v] = i]
-    /\ UNCHANGED <<base, snap, up, commit, tn, chosen, lost, budgets>>
+    /\ UNCHANGED <<base, snap, up, commit, tn, tried, chosen, lost, budgets>>
 
 \* v has a later term than leader or candidate i, or refuses it a vote and takes its term
 Learns(i, v) ==
-    /\ up[i] /\ up[v] /\ role[i] = "C" /\ ~LogOk(i, v) /\ term[v] < term[i] /\ v \in VotersOf(CfgOf(log[i]))
+    /\ up[i] /\ up[v] /\ v \in Reach(i) /\ role[i] = "C" /\ ~LogOk(i, v) /\ term[v] < term[i] /\ v \in VotersOf(CfgOf(log[i]))
     /\ Follow(v, term[i]) /\ voted' = [voted EXCEPT ![v] = NoNode]
-    /\ UNCHANGED <<log, base, snap, up, commit, tn, chosen, lost, budgets>>
+    /\ UNCHANGED <<log, base, snap, up, commit, tn, tried, chosen, lost, budgets>>
 Deposed(l, v) ==
-    /\ Leads(l) /\ up[v] /\ v \in Targets(l) /\ term[v] > term[l]
+    /\ Leads(l) /\ up[v] /\ v \in Targets(l) \cap Reach(l) /\ term[v] > term[l]
     /\ Follow(l, term[v]) /\ voted' = [voted EXCEPT ![l] = NoNode]
-    /\ UNCHANGED <<log, base, snap, up, commit, tn, chosen, lost, budgets>>
+    /\ UNCHANGED <<log, base, snap, up, commit, tn, tried, chosen, lost, budgets>>
 
 StopLeading(l) ==
     /\ Leads(l)
-    /\ \/ ~Quorum(Up, CfgOf(log[l]))                                  \* CheckQuorum
+    /\ \/ ~Quorum(Up \cap Reach(l), CfgOf(log[l]))                    \* CheckQuorum
        \/ ~Promotable(l)                                              \* removed, and that is committed
        \/ ~MayStand(l)                                                \* learned that it is too old
        \/ /\ Caretaker(l) /\ LetsGo = "stepsDown"
           /\ \E j \in Up \cap VotersOf(CfgOf(log[l])) : HasLogOf(j, l) /\ ~TooOld(j)
     /\ role' = [role EXCEPT ![l] = "F"]
-    /\ UNCHANGED <<term, voted, log, base, snap, up, votes, commit, tn, chosen, lost, budgets>>
+    /\ UNCHANGED <<term, voted, log, base, snap, up, votes, commit, tn, tried, chosen, lost, budgets>>
 
 (* A caretaker hands over *)
 
+Rivals(i) == (VotersOf(CfgOf(log[i])) \cap Reach(i)) \ {i}
+\* k may turn out to be fit: it is up, and has not said, with all of the log, that it is too old for it
+MayBeFit(i, k) == up[k] /\ ~(term[k] = term[i] /\ HasLogOf(k, i) /\ TooOld(k))
 Hand(i, j) ==
     /\ Caretaker(i) /\ LetsGo = "hands"
-    /\ j # i /\ up[j] /\ j \in VotersOf(CfgOf(log[i])) /\ term[j] = term[i]
+    /\ j \in Rivals(i) /\ up[j] /\ term[j] = term[i]
     /\ HandCaughtUp => HasLogOf(j, i)
     /\ HandToNewer => ~TooOld(j)
     /\ tn[j] # term[i]
-    \* By then the first one's election is over, or it never began.  So nobody is about to stand, and no candidate can still win.
-    /\ HandToOne => \A k \in Up : tn[k] # term[i] /\ (role[k] = "C" => ~CanWin(k))
+    \* The first one has had an election timeout: its TimeoutNow has arrived or is lost, and if it stood, the caretaker has heard of it.
+    /\ HandToOne => \A k \in Up : tn[k] # term[i] /\ ~(role[k] = "C" /\ term[k] > term[i] /\ k \in Reach(i))
+    /\ GoesRound /\ j \in tried[i] => \A k \in Rivals(i) \ tried[i] : ~MayBeFit(i, k)
+    /\ tried' = [tried EXCEPT ![i] = IF ~GoesRound THEN {} ELSE IF j \in @ THEN {j} ELSE @ \cup {j}]
     /\ tn' = [tn EXCEPT ![j] = term[i]]
     /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, chosen, lost, budgets>>
 
 TakeOver(j) ==
     /\ up[j] /\ role[j] = "F" /\ tn[j] # 0 /\ tn[j] = term[j] /\ MayStand(j) /\ term[j] < MaxTerm
     /\ Campaign(j, term[j] + 1) /\ tn' = [tn EXCEPT ![j] = 0]
-    /\ UNCHANGED budgets
+    /\ UNCHANGED <<tried, budgets>>
 
 Lose(j) ==
     /\ losses < MaxLosses /\ tn[j] # 0 /\ tn' = [tn EXCEPT ![j] = 0] /\ losses' = losses + 1
-    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, chosen, lost>>
+    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, commit, tried, chosen, lost>>
     /\ UNCHANGED <<moves, crashes, flaps, compacts, changes>>
 
 (* The log *)
 
 Copy(i, j) ==
-    /\ Leads(i) /\ up[j] /\ j \in Targets(i) /\ term[j] <= term[i]
+    /\ Leads(i) /\ up[j] /\ j \in Targets(i) \cap Reach(i) /\ term[j] <= term[i]
     /\ LET same == Common(log[i], log[j])
            installs == same < base[i]
            ends == IF installs THEN {base[i]}
@@ -220,10 +234,11 @@ Copy(i, j) ==
             /\ log' = [log EXCEPT ![j] = IF same = Len(log[i]) THEN @ ELSE SubSeq(log[i], 1, k)]
             /\ base' = [base EXCEPT ![j] = IF installs THEN base[i] ELSE @]
             /\ snap' = [snap EXCEPT ![j] = IF installs THEN snap[i] ELSE @]
+            /\ tried' = IF Ordinary(i) THEN [tried EXCEPT ![j] = {}] ELSE tried
             /\ commit' = [commit EXCEPT ![j] = Max({@, Min(commit[i], k), IF installs THEN base[i] ELSE 0})]
     /\ Follow(j, term[i])
     /\ voted' = IF term[j] < term[i] THEN [voted EXCEPT ![j] = NoNode] ELSE voted
-    /\ <<term, role, log, base, snap, commit>>' # <<term, role, log, base, snap, commit>>
+    /\ <<term, role, log, base, snap, commit, tried>>' # <<term, role, log, base, snap, commit, tried>>
     /\ UNCHANGED <<up, tn, chosen, lost, budgets>>
 
 \* `from` are those whose copies count.  A copy counts from the moment it is there.
@@ -237,7 +252,7 @@ CommitFrom(i, from) ==
           /\ LET now == SubSeq(log[i], 1, Max(ks)) IN
                /\ lost' = (lost \/ ~Agree(chosen, now))
                /\ chosen' = IF Len(now) > Len(chosen) THEN now ELSE chosen
-    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, tn, budgets>>
+    /\ UNCHANGED <<term, voted, log, base, snap, up, role, votes, tn, tried, budgets>>
 
 \* A caretaker takes no proposal.  A newer node's proposal reaches an old leader through Forward.
 Propose(i) ==
@@ -247,7 +262,7 @@ Propose(i) ==
         /\ r > Knows(i) => ~ForwardSays
         /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], IF r > Knows(i) THEN 0 ELSE r, r, NoCfg))]
     /\ moves' = moves + 1
-    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, chosen, lost>>
+    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost>>
     /\ UNCHANGED <<crashes, flaps, losses, compacts, changes>>
 
 ChangeVoters(i) ==
@@ -256,13 +271,14 @@ ChangeVoters(i) ==
     /\ CfgOf(log[i]).o = {}
     /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], 0, 0, [o |-> CfgOf(log[i]).w, w |-> NextVoters]))]
     /\ changes' = changes + 1
-    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, chosen, lost>>
+    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost>>
     /\ UNCHANGED <<moves, crashes, flaps, losses, compacts>>
 
 FinishChange(i) ==
-    /\ Ordinary(i) /\ CfgOf(log[i]).o # {} /\ Max(CfgIdx(log[i])) <= commit[i]
+    /\ Ordinary(i) \/ (Caretaker(i) /\ AddsNoOp)
+    /\ CfgOf(log[i]).o # {} /\ Max(CfgIdx(log[i])) <= commit[i]
     /\ log' = [log EXCEPT ![i] = Append(@, Entry(term[i], 0, 0, [o |-> {}, w |-> CfgOf(log[i]).w]))]
-    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, chosen, lost, budgets>>
+    /\ UNCHANGED <<term, voted, base, snap, up, role, votes, commit, tn, tried, chosen, lost, budgets>>
 
 \* The app has applied everything that is committed, and takes a snapshot
 Compact(i) ==
@@ -270,18 +286,18 @@ Compact(i) ==
     /\ base' = [base EXCEPT ![i] = commit[i]]
     /\ snap' = [snap EXCEPT ![i] = IF SnapSays THEN Max({@} \cup {log[i][k].n : k \in 1..commit[i]}) ELSE 0]
     /\ compacts' = compacts + 1
-    /\ UNCHANGED <<term, voted, log, up, role, votes, commit, tn, chosen, lost>>
+    /\ UNCHANGED <<term, voted, log, up, role, votes, commit, tn, tried, chosen, lost>>
     /\ UNCHANGED <<moves, crashes, flaps, losses, changes>>
 
 Crash(i) ==
     /\ crashes < MaxCrashes /\ up[i]
     /\ up' = [up EXCEPT ![i] = FALSE] /\ role' = [role EXCEPT ![i] = "F"]
-    /\ votes' = [votes EXCEPT ![i] = {}] /\ commit' = [commit EXCEPT ![i] = base[i]]
+    /\ votes' = [votes EXCEPT ![i] = {}] /\ commit' = [commit EXCEPT ![i] = base[i]] /\ tried' = [tried EXCEPT ![i] = {}]
     /\ tn' = [tn EXCEPT ![i] = 0] /\ crashes' = crashes + 1
     /\ UNCHANGED <<term, voted, log, base, snap, chosen, lost, moves, flaps, losses, compacts, changes>>
 Restart(i) ==
     /\ ~up[i] /\ up' = [up EXCEPT ![i] = TRUE]
-    /\ UNCHANGED <<term, voted, log, base, snap, role, votes, commit, tn, chosen, lost, budgets>>
+    /\ UNCHANGED <<term, voted, log, base, snap, role, votes, commit, tn, tried, chosen, lost, budgets>>
 
 -----------------------------------------------------------------------------
 Quiet ==
@@ -316,15 +332,13 @@ Works == \E i \in Nodes : Leads(i) /\ ~TooOld(i) /\ \E k \in 1..commit[i] : log[
 
 BestUp == {i \in Up : \A j \in Up : \/ LastTerm(log[i]) > LastTerm(log[j])
                                     \/ LastTerm(log[i]) = LastTerm(log[j]) /\ Len(log[i]) >= Len(log[j])}
-\* Those that a majority of those that are up would make a leader, if they stood
-Electable == {i \in Up : Promotable(i) /\ Quorum(PreVotes(i), CfgOf(log[i]))}
-KnowsAll(j) == \A i \in Nodes : \A k \in 1..Len(log[i]) : log[i][k].n <= Knows(j)
+KnowsLog(j, l) == \A k \in 1..Len(l) : l[k].n <= Knows(j)
 \* What a group may be asked for: a majority is up, somebody could be elected, and whoever leads it has a voter that knows everything there is in any log.
 \* A node that a change makes a voter does not count for a leader that has not heard of the change.
 Able ==
-    /\ \E b \in BestUp : Quorum(Up, CfgOf(log[b]))
     /\ Electable # {}       \* fails only in a change of voters, and then in today's Raft too: README.md, What it leaves out
-    /\ \A b \in Electable : \E j \in Up \cap VotersOf(CfgOf(log[b])) : KnowsAll(j)
+    /\ \A b \in Electable : \E j \in Up \cap VotersOf(CfgOf(log[b])) \cap Reach(b) :
+         KnowsLog(j, log[b]) /\ Quorum(Up \cap Reach(j), CfgOf(log[b]))
 
 NoDeadEnd == Able /\ ~Works => ENABLED Quiet
 Room == \A i \in Nodes : term[i] < MaxTerm
@@ -336,5 +350,6 @@ NeverWaits == (\E b \in BestUp : Quorum(Up, CfgOf(log[b]))) /\ ~Works => ENABLED
 
 (* These must fail: they show that the model gets there *)
 NoCaretaker == \A i \in Nodes : ~Caretaker(i)
+NeverFinishes == \A i \in Nodes : Caretaker(i) => \A k \in CfgIdx(log[i]) : log[i][k].t < term[i]
 NeverHandedOver == ~\E i, j \in Nodes : Leads(i) /\ ~TooOld(i) /\ Works /\ i # j /\ up[j] /\ TooOld(j) /\ voted[j] = i
 =============================================================================
