@@ -78,6 +78,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Reporting a failure that will be retried](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/otel.md#reporting-a-failure-that-will-be-retried)
 - [Replication](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md)
 - [Replicated data](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#replicated-data)
+- [A shared document people edit](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#a-shared-document-people-edit)
 - [Scaling to many peers](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#scaling-to-many-peers)
 - [Dealing cards nobody can peek at](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#dealing-cards-nobody-can-peek-at)
 - [Sealed boxes](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/replication.md#sealed-boxes)

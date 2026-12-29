@@ -183,8 +183,9 @@ internal fun sampleQuilterSharedDocument() = runTest(
             false // tell Bob that somebody removed the café
         }
     assertTrue(tapPrice(18))
+    kotlinx.coroutines.delay(10)
 
-    // Ann removes it, that reaches Bob, and he taps once more.
+    // Ann has seen that price and removes the café. That reaches Bob, and he taps once more.
     ann.mutate { doc -> doc.edit(ann.replica) { remove(cafe) } }
     kotlinx.coroutines.delay(10)
     assertEquals(false, tapPrice(16))
