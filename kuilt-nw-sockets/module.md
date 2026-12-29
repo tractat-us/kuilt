@@ -115,7 +115,8 @@ Everything else is `internal`.
   that stops without one throws, because bytes may be missing.
 - **A closed link keeps its socket until the peer closes too.** The peer may still be sending, and a socket
   closed under it would answer with a reset. That could cost the peer our last bytes. What comes in is thrown
-  away. The wait ends after 10 seconds of silence, after 60 seconds in all, or after 16 MiB.
+  away. The wait ends after 10 seconds of silence, after 60 seconds in all, or after 17 MiB.
+  So a closed loom keeps its threads and sockets until its peers have closed too, 60 seconds at the latest.
 - **Bytes that fail their check end the link.** What arrived intact before them is delivered first, and
   every later `receive` throws.
 - **A vanished peer is not noticed.** The link stays open until a send fails. Liveness belongs above it.

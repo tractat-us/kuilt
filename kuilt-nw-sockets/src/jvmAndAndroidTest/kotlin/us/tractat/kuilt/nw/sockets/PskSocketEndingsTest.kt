@@ -11,13 +11,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import org.bouncycastle.tls.crypto.impl.bc.BcTlsCrypto
+import us.tractat.kuilt.stream.DEFAULT_MAX_FRAME_SIZE
 import us.tractat.kuilt.test.assertAll
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.nio.channels.AsynchronousSocketChannel
 import java.security.SecureRandom
 import kotlin.experimental.xor
+import kotlin.random.Random
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -207,6 +210,55 @@ class PskSocketEndingsTest {
             val took = link.awaitSocketGone()
             assertTrue(took < 10.seconds, "no other limit is that near: $took")
         }
+    }
+
+    @Test
+    fun theDefaultLimitsAreTheOnesThatAreDocumented() {
+        val limits = Lateness()
+        assertAll(
+            { assertEquals(10.seconds, limits.silence) },
+            { assertEquals(60.seconds, limits.total, "what `desktopNwLoom` and `androidNwLoom` say a closed loom can take") },
+            { assertEquals(17L * 1024 * 1024, limits.bytes) },
+        )
+    }
+
+    /** The frame takes more on the wire than its size, and more can follow it before the peer reads our last bytes. */
+    @Test
+    fun aPeerInTheMiddleOfTheLargestFrameGetsTheLastBytes() = onLoopback {
+        val host = host(sockets(key))
+        val link = sockets(key).dial(host.address)
+        val peer = host.accepted.receive()
+        val last = Random(4).nextBytes(200_000)
+        link.send(last)
+        link.close()
+
+        peer.send(ByteArray(DEFAULT_MAX_FRAME_SIZE + 4)) // with the length in front of it
+        delay(200.milliseconds)
+        peer.send(ByteArray(1_000))
+        delay(20.milliseconds) // for a reset to arrive, if there is one
+        assertContentEquals(last, peer.receiveExactly(last.size))
+        assertNull(peer.receive())
+        host.stop()
+    }
+
+    /** The close is still waiting to say goodbye, so the first receive leaves the socket open, and its read on it. */
+    @Test
+    fun aReceiveAfterACancelledOneDuringAClose() = onLoopback {
+        val host = host(sockets(key))
+        val link = sockets(key).dial(host.address)
+        val peer = host.accepted.receive()
+        val sending = scope.launch { assertFailsWith<PskSocketException> { link.send(ByteArray(32 * 1024 * 1024)) } }
+        delay(500.milliseconds)
+        assertTrue(sending.isActive, "the peer reads nothing, so the send must be stuck, or the close has nothing to wait for")
+        val closing = scope.launch(start = CoroutineStart.UNDISPATCHED) { link.close() }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { link.receive() }.cancelAndJoin()
+        assertTrue(link.isOpen, "the goodbye had not gone out yet")
+
+        assertNull(link.receive())
+        closing.join()
+        sending.join()
+        peer.drop()
+        host.stop()
     }
 
     @Test

@@ -23,7 +23,8 @@ import kotlin.time.Duration
  * @param listenAddress where to accept peers.
  * @param group the threads that complete socket operations. The caller owns it, and shuts it down only once
  *   what ran in [scope] has ended.
- * @param scope what the binding runs in, and on. Its work ends soon after the loom is closed.
+ * @param scope what the binding runs in, and on. After the loom is closed its work ends
+ *   once the peers have closed too, or [Lateness] has run out. Cancelling it ends that wait.
  */
 internal fun socketNwLoom(
     serviceType: String,

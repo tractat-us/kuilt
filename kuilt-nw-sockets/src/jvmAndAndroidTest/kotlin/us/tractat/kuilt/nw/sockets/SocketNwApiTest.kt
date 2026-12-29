@@ -615,6 +615,26 @@ class SocketNwApiTest {
         host.session.cancelAndJoin()
     }
 
+    /** Its last bytes wait for a reader, so nothing is at the socket for the cancellation to close it by. */
+    @Test
+    fun cancellingTheScopeCutsOffAConnectionThatIsWaitingToBeRead() = onLoopback {
+        val network = InMemoryNetwork()
+        val owner = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
+        val host = Peer(binding(network, scope = owner), scope)
+        host.reading = CompletableDeferred()
+        host.api.startListening("host", SERVICE_TYPE)
+        val link = sockets(key).dial(network.awaitListed("host").addresses.single())
+        val connection = host.opened.receive()
+        link.send("not taken".encodeToByteArray())
+        delay(200.milliseconds)
+
+        owner.cancel()
+        val cut = assertFailsWith<PskSocketException> { withTimeoutOrNull(5.seconds) { link.receive() } }
+        assertEquals("the connection was cut without a TLS goodbye", cut.message)
+        host.api.awaitClosed(connection)
+        host.session.cancelAndJoin()
+    }
+
     /** A handshake that finishes just as the scope goes must not be recorded as open, since nothing will close it. */
     @Test
     fun nothingIsLeftOpenWhenTheScopeIsCancelledDuringAHandshake() = onLoopback {

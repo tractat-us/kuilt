@@ -26,7 +26,8 @@ private const val SOCKET_THREAD_COUNT = 2
 
 /**
  * An [NwLoom] with threads of its own, which finds peers with [discovery]. The desktop's and Android's public
- * loom are both this one. Closing it gives back its threads and sockets, once the goodbyes are said.
+ * loom are both this one. Closing it gives back its threads and sockets, once the peers
+ * have closed too or [Lateness] has run out.
  *
  * @param listenAddress where to accept peers: every address there is, so that a change of network needs no new port.
  */
@@ -66,7 +67,7 @@ internal fun loomOver(
         stallBound = stallBound,
         replacementBound = replacementBound,
     )
-    // It now waits for nothing but the binding, whose own work ends once the loom is closed and the goodbyes are said.
+    // It now waits for nothing but the binding. That is done once the loom is closed and so is every link to it, on both sides.
     work.complete()
     work.invokeOnCompletion { group.shutdown() }
     return loom

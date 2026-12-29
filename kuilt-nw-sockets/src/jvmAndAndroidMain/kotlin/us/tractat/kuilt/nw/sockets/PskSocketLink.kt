@@ -66,13 +66,13 @@ internal class PskSocketLink(
     /** Whether the link still holds its socket. */
     val holdsSocket: Boolean get() = socket.isOpen
 
-    /** Which of this machine's addresses it runs on, or `null` once it is closed. */
+    /** Which of this machine's addresses it runs on, or `null` once the socket is closed. */
     val ownAddress: InetAddress? get() = socket.ownAddress
 
-    /** This end's address and port, or `null` once it is closed. */
+    /** This end's address and port, or `null` once the socket is closed. */
     val ownEnd: InetSocketAddress? get() = socket.ownEnd
 
-    /** The peer's address and port, or `null` once it is closed or the peer has gone. */
+    /** The peer's address and port, or `null` once the socket is closed or the peer has gone. */
     val peerEnd: InetSocketAddress? get() = socket.peerEnd
 
     /**
@@ -182,7 +182,7 @@ internal class PskSocketLink(
     /** How many bytes came, or `null` once [close] has said goodbye. The read is then left to whoever waits for the peer. */
     private suspend fun read(): Int? = reading.withLock {
         if (over.isCompleted) return null
-        val read = socket.startRead(incoming).also { unfinishedRead = it }
+        val read = unfinishedRead ?: socket.startRead(incoming).also { unfinishedRead = it }
         try {
             select<Int?> {
                 read.onAwait { it }
@@ -233,15 +233,16 @@ internal class PskSocketLink(
 
 /**
  * How long a closed link waits for its peer to close too, and for how much from it. Whichever is reached first closes
- * the socket.
+ * the socket. Nothing limits how many closed links wait at once: only peers that hold the room key can add to them.
  *
- * @property silence of the peer that ends the wait. One that is still reading what we sent, and is paced, reports what it
- *   takes.
+ * @property silence of the peer that ends the wait. A paced peer that is still reading what we sent reports what it takes.
+ *   `:kuilt-nw` does not pace yet, so its peer can read slowly and say nothing. After this long it can lose our last bytes.
  * @property total for a peer that goes on sending.
- * @property bytes one frame of the largest size, which the peer may be in the middle of.
+ * @property bytes one frame of the largest size, which the peer may be in the middle of, and 1 MiB for what TLS adds to it
+ *   and for what was sent around it.
  */
 internal class Lateness(
     val silence: Duration = 10.seconds,
     val total: Duration = 60.seconds,
-    val bytes: Long = DEFAULT_MAX_FRAME_SIZE.toLong(),
+    val bytes: Long = DEFAULT_MAX_FRAME_SIZE + 1024L * 1024,
 )
