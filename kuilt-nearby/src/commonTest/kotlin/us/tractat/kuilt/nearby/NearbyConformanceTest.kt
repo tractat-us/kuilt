@@ -40,6 +40,16 @@ import us.tractat.kuilt.core.SeamState
  * `runTest`'s wall-clock backstop, and it would do so on every common target (jvm, Android,
  * iosSimulatorArm64, macosArm64). [NearbySeamCapabilityTest] pins that unseeded-floor behaviour
  * directly, so the claim this comment rests on is asserted rather than merely asserted-about.
+ *
+ * ## A link that only one end knows is dead (#4543)
+ *
+ * **Nearby never has two links to the same peer.** A host takes one joiner and then stops advertising, a joiner dials one
+ * host, and the session ends with its link. So a peer that has lost its link and comes back never meets the old link, and there
+ * is nothing to choose between. It waits until the host notices too and hosts again, and then joins a new session.
+ *
+ * It is said here because [us.tractat.kuilt.conformance.MeshConformanceSuite] builds meshes of three peers, and a Nearby
+ * session has two. There the answer would be [us.tractat.kuilt.conformance.DeadLink.NeverTwoLinks], for which nothing is run. Here
+ * [NearbyHostAcceptanceTest.aHostNeverHasTwoLinksToAPeerThatComesBack] holds it.
  */
 class NearbyConformanceTest : SeamConformanceSuite() {
 
