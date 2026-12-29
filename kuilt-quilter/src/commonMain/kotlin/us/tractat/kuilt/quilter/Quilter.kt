@@ -1188,7 +1188,7 @@ public class Quilter<S : Quilted<S>>(
      * separate from the delta/ack path. Skipped while the vector is empty (nothing yet
      * delivered, so no peer's matrix row gains information).
      *
-     * A recipient keeps only the last row it was sent. So the next one waits until [Seam.flush] says that this one has gone
+     * The newest row says all that the ones before it said. So the next one waits until [Seam.flush] says that this one has gone
      * to everybody, and only the newest is owed meanwhile ([sendNewest]). [Seam.broadcast] alone does not wait: over a
      * seam with a queue it returns once the row is queued, and a peer that is behind would get every row (#4572).
      *
