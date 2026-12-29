@@ -81,12 +81,15 @@ internal class ArrivingBytes(private val most: Long = MOST_BYTES_WITHOUT_A_FRAME
             sinceFrame = 0
         }
         if (nowArrived == null) return false
-        val more = if (nowArrived < arrived) nowArrived else nowArrived - arrived
+        val more = moreThan(arrived, nowArrived)
         arrived = nowArrived
         if (!whole) sinceFrame += more
         return more > 0 && areASign(sinceFrame, (now - frameAt).milliseconds, most)
     }
 }
+
+/** How much a seam's count has grown from [before] to [now]. One that is lower than before has started again from zero. */
+internal fun moreThan(before: Long, now: Long): Long = if (now < before) now else now - before
 
 /**
  * How long a peer has been silent, without the time in which a ping of ours was still waiting on this device. A peer cannot answer

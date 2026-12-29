@@ -138,6 +138,28 @@ class LinkSeamFullQueueTest {
         )
     }
 
+    /** They share one place in the queue, and one that gives up takes it from nobody. */
+    @Test
+    fun aFlushThatIsCancelledLeavesTheOthersWaiting() = runTest {
+        val far = FarEnd()
+        val seam = seamOver(far)
+        seam.broadcast(byteArrayOf(0))
+        val flushes = List(1_000) { async { seam.flush(Duration.INFINITE) } }
+        runCurrent()
+        val stays = flushes[500]
+        (flushes - stays).forEach { it.cancelAndJoin() }
+        runCurrent()
+        val waits = stays.isActive
+        far.takesAll()
+        runCurrent()
+        assertAll(
+            { assertTrue(waits, "its frame has not gone") },
+            { assertTrue(stays.isCompleted, "and now it has") },
+        )
+        assertEquals(FlushOutcome.Drained, stays.await())
+        seam.close()
+    }
+
     @Test
     fun aCloseWithAFullQueueDropsItAndLetsEverySenderGo() = runTest {
         val far = FarEnd()
