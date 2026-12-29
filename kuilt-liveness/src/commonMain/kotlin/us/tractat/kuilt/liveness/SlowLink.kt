@@ -29,7 +29,8 @@ internal val LONGEST_WITHOUT_A_FRAME: Duration = 10.minutes
 
 /**
  * How fast bytes must come, on average, once [NO_RATE_BEFORE] has passed: 3 KiB/s. It is about half of the slowest link that is kept, of
- * 6.5 KB/s. A large frame fills its link, so it comes faster than that. The heartbeats of another room come to a few bytes a second.
+ * 6.5 KB/s while one end sends. While both do, a link needs 13 KB/s. A large frame fills its link, so it comes faster than that. The
+ * heartbeats of another room come to a few bytes a second.
  */
 internal const val LEAST_BYTES_PER_SECOND: Long = 3L * 1024
 
@@ -50,7 +51,7 @@ internal fun areASign(bytes: Long, time: Duration, most: Long = MOST_BYTES_WITHO
  * It is a backstop for one ping that waits that long, since a ping that has gone out ends the excuse ([Silence]). The excuse holds only
  * while some link counts what arrives, and such a link lets its far end go by itself after 10 s in which it takes nothing.
  *
- * An hour is what the default queue, a frame of 16 MiB and 4 MiB behind it, needs on the slowest link that is kept, of 6.5 KB/s.
+ * An hour is what the default queue, a frame of 16 MiB and 4 MiB behind it, needs on the slowest link that is kept, of 6.5 KB/s while one end sends.
  */
 internal val LONGEST_EXCUSE: Duration = 1.hours
 
