@@ -30,6 +30,7 @@ import us.tractat.kuilt.core.PumpFailure
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
@@ -250,7 +251,7 @@ internal class NearbySeam(
      * that gap sees a state that is still `Weaving` and publishes `Woven` while `closed == true`. The
      * terminal `Torn` still lands immediately after — the seam does not wedge — but a consumer woken
      * by `state.first { it is Woven }` would call [broadcast] on a closed seam and get the
-     * [checkNotClosed] `IllegalStateException`. Keying on the latch as well as the value makes the
+     * [checkNotClosed] `SeamTorn`. Keying on the latch as well as the value makes the
      * "never revive a seam" promise true of the *decision* to tear, not merely of the published
      * state, and costs one volatile read. `closed` only ever moves `false → true`, so re-reading it
      * on each CAS retry is monotonic.
@@ -661,7 +662,7 @@ internal class NearbySeam(
     }
 
     private fun checkNotClosed() {
-        check(!closed.value) { "NearbySeam for $selfId is closed" }
+        if (closed.value) throw SeamTorn("NearbySeam for $selfId is closed")
     }
 
     // NearbyApi does not say when a payload has left, nor what a disconnect does to it.

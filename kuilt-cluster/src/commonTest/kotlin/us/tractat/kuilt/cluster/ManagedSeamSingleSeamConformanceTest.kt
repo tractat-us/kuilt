@@ -14,6 +14,7 @@ class ManagedSeamSingleSeamConformanceTest : SingleSeamConformanceSuite() {
     override fun closeDeclaration() = OUTLIVES_ITS_SEAM
     override fun incomingEndDeclaration() = OUTLIVES_ITS_SEAM
     override fun tearDeclaration() = OUTLIVES_ITS_SEAM
+    override fun tornSendDeclaration() = DROPS_WHAT_IS_REFUSED
     override fun absentPeerDeclaration() = DROPS_WHAT_IS_REFUSED
     override fun oversizeDeclaration() = DROPS_WHAT_IS_REFUSED
 

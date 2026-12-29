@@ -28,6 +28,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.mapCapability
 
@@ -118,8 +119,8 @@ public class FaultySeam(
      * a window the new profile will never fill (#2882): each outbound frame goes to its own route,
      * each inbound frame to [incoming], in the order they arrived. This function cannot suspend, so
      * the release runs in the seam's scope — a frame sent straight after the swap can overtake it.
-     * An outbound [IllegalStateException] counts in [framesDropped] only if the delegate is
-     * [SeamState.Torn] when the failure is handled; otherwise it is rethrown in the seam's scope.
+     * An outbound [SeamTorn] counts in [framesDropped]. A plain [IllegalStateException] does only if the
+     * delegate is [SeamState.Torn] when the failure is handled; otherwise it is rethrown in the seam's scope.
      * Cancellation of the release coroutine is checked first and still propagates.
      */
     public fun setFaultProfile(profile: FaultProfile) {
@@ -285,7 +286,7 @@ public class FaultySeam(
                 // CancellationException is an IllegalStateException too: our own cancellation
                 // must stop the release, not count as a drop and carry on with the next frame.
                 currentCoroutineContext().ensureActive()
-                if (delegate.state.value !is SeamState.Torn) throw refused
+                if (refused !is SeamTorn && delegate.state.value !is SeamState.Torn) throw refused
                 _framesDropped.incrementAndGet()
             }
         }

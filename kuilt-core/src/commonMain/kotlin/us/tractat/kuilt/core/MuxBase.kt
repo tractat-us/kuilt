@@ -248,7 +248,7 @@ internal class MuxBase<K>(
      * ## Consequence: a torn view refuses sends rather than swallowing them
      *
      * Publishing `Torn` subscribes this view to the rest of what `Torn` means. [Seam]'s contract is
-     * explicit — *"Either call when `Torn`: throws [IllegalStateException]"* — so [broadcast] and
+     * explicit — *"Either call when `Torn`: throws [SeamTorn]"* — so [broadcast] and
      * [sendTo] now refuse instead of silently dropping. The old swallow was defensible only while the
      * view also claimed to be `Woven`: a seam that has told its holder it is torn owes that holder the
      * failure rather than the appearance of a delivery.
@@ -551,10 +551,12 @@ internal class MuxBase<K>(
          * holds the check against the very id this view publishes.
          */
         private fun checkLive() {
-            check(state.value !is SeamState.Torn) {
-                "this channel view is closed — its own close() latched Torn. The base seam may well " +
-                    "still be live for its other channels (per-channel close), but this view cannot " +
-                    "deliver: open a fresh channel rather than sending on a closed one."
+            if (state.value is SeamState.Torn) {
+                throw SeamTorn(
+                    "this channel view is closed — its own close() latched Torn. The base seam may well " +
+                        "still be live for its other channels (per-channel close), but this view cannot " +
+                        "deliver: open a fresh channel rather than sending on a closed one.",
+                )
             }
         }
 

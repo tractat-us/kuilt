@@ -40,6 +40,7 @@ import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
@@ -1671,79 +1672,22 @@ public abstract class SeamConformanceSuite {
     public fun incomingCompletesWhenSeamCloses(): TestResult =
         runTest(timeout = TEST_WEDGE_BACKSTOP) { runIncomingCompletesWhenSeamCloses(this) }
 
-    // ── (13) send on a Torn seam throws IllegalStateException ────────────────
+    // ── (13) send on a Torn seam throws SeamTorn ─────────────────────────────
     //
-    // Contract from Seam KDoc: once the seam is Torn, `broadcast`/`sendTo` reject the frame with
-    // an `IllegalStateException` rather than silently dropping it — a torn transport cannot deliver,
-    // and swallowing the send hides the failure from the caller. Every core fabric enforces this
-    // with `check(state !is Torn)` (LinkSeam, MeshSeam, CompositeSeam, TieredSeam, InMemoryLoom,
-    // RoomHubSeam). This assertion exists so no fabric can silently regress to a warn-drop.
+    // Contract from Seam KDoc: once the seam is Torn, `broadcast`/`sendTo` refuse the frame with a `SeamTorn` rather than
+    // silently dropping it. A torn transport cannot deliver, and swallowing the send hides the failure from the caller.
     //
-    // The Multipeer JVM
-    // bridge and the Gossip overlay's `broadcast` were the historical non-conformers (#1390),
-    // since fixed — every fabric in-tree passes this today.
+    // The TYPE is the obligation, and not merely `IllegalStateException` (#3048). A programming error and a cancellation
+    // are that too, so a caller handed the plain type has to read `state` to tell them apart, and a seam over other seams can
+    // refuse while its own `state` still reads live. `PeerNotConnected` is no `SeamTorn` either: it blames the addressee for
+    // this seam's own death, and a caller that believes it retries against a corpse (#2448). So the Torn check
+    // comes ahead of the roster lookup. On most fabrics that order is what this property reds on. `InMemoryLoom` cannot
+    // show it, since its roster is a shared registry that still names the addressee.
     //
-    // That last clause used to be worth exactly as much as the harness coverage behind it, and it
-    // was wrong for months (#2444): #1390 fixed the Multipeer *JVM* bridge, and `MultipeerConformanceTest`
-    // is a `jvmTest`, so the Apple `MCSessionLink` that actually ships to iPhones was never reached
-    // by any harness and never got the guard. It read "every fabric passes" while meaning "every
-    // fabric a harness can see passes". Binding the Apple link (#2441) is what made the claim
-    // testable, and #2444 is what made it true again — the #1871 shape.
-    //
-    // The addressed half also asserts the throwable's IDENTITY, not just its supertype (#2448).
-    // `PeerNotConnected` IS an `IllegalStateException`, so until this the property passed on a seam
-    // that blamed the *addressee* for its own death — a statement about the peer, which a caller may
-    // reasonably answer by re-resolving the roster and retrying, sending it chasing a peer that was
-    // never the problem while the dead seam goes unreplaced. That is not cosmetic: the misleading
-    // line is the most legible thing in the log at exactly the moment someone is reading an outage.
-    //
-    // Blast radius, measured before landing (the #1859 order) across all 19 in-tree harnesses on
-    // jvm / macosArm64 / iosSimulatorArm64 / wasmJs-browser: ZERO reds. So the strengthening costs
-    // nothing.
-    //
-    // WHERE THE NEW CLAUSE ACTUALLY BITES, measured by deleting each impl's `sendTo` Torn check and
-    // reading which assertion reds. It is NOT everywhere, and the earlier claim that it was — "every
-    // fabric places its Torn check ahead of the roster lookup" — was false at six harnesses:
-    //
-    //  - Reds on THIS clause (the guard is what separates tear from blame): `LinkSeam` (Handshaking,
-    //    Identified, Tcp, WebSocket, MDNS), `MeshSeam`, `RoomHubSeam`, `CompositeSeam`, `TieredSeam`,
-    //    `NwSeam` (all three harnesses), `MCSessionLink`. Thirteen.
-    //  - Reds on the PRE-EXISTING `IllegalStateException` arm instead (spelled `assertFailsWith` when
-    //    this was measured), because deleting the guard lets the send
-    //    COMPLETE: `InMemoryLoom`, `ControllableSeam`, `GossipSeam` (pure delegation to an InMemoryLoom
-    //    base — it has no Torn check of its own), `NearbySeam`, `BridgePeerLink`, and WebRTC's own link, since replaced by `LinkSeam`. Six.
-    //
-    // The discriminator is whether the roster `sendTo` consults COLLAPSES on a local tear. Where it
-    // does not — `InMemoryLoom`/`ControllableSeam` read a SHARED registry that `close()` removes only
-    // *self* from; WebRTC's own link recomputed from a completed deferred and never read the `_peers`
-    // that its `tear()` collapsed — the addressee is still named, so nothing refuses. Those six are held
-    // by the older obligation, not this one, and #2456 tracks making them read their own `peers`.
-    //
-    // Note what the reference implementation is doing in that second list: `InMemoryLoom` structurally
-    // CANNOT reach the failure this clause names, so a property written only against it would look
-    // discriminating and test nothing. That is the #2240/#2247 shape — a TCK stops testing any failure
-    // its reference cannot reach — arriving once more, and it is why the split above is measured per
-    // implementation rather than argued from one exception message. (Message is exactly what misled the
-    // first pass: `LinkSeam`, `InMemoryLoom` and `ControllableSeam` all render "Seam for … is closed",
-    // so three unrelated impls folded into one row and four of them were miscounted as proven.)
-    //
-    // The rig also covers the REAL transport and not just the fakes: `NwLoopbackConformanceTest`
-    // (`RealNwApi`, real Network.framework + TLS-PSK) and `NwBridgeLoopbackConformanceTest` (via
-    // `libkuilt.dylib`) both red on this clause, so those greens are satisfied rather than merely
-    // unfalsifiable — on a Torn seam the state check and the registry lookup both precede `api.send`,
-    // which is never reached.
-    //
-    // This used to add "which matters here specifically because `RealNwApi.send` is documented
-    // fire-and-forget and CANNOT throw". #2455 made that false the day after it was written — an unknown
-    // or closed `connectionId` now throws `NwSendFailedException` — so it is corrected here rather than
-    // left as a claim a reader would trust. It was never load-bearing: what makes the red meaningful is
-    // that `api.send` is unreachable on a Torn seam, and both guards ahead of it are unchanged. Whether
-    // the transport underneath could have thrown does not enter the argument.
-    //
-    // What it still does NOT cover: a fabric that RE-FORMS rather than tears. `NwSeam` answers a
-    // peer eviction with `Woven → Weaving` (#1513, deliberate), so a locally-dead link reports
-    // `PeerNotConnected` from a non-`Torn` seam and never reaches this property at all — #2454, and
-    // out of reach of any assertion keyed on `Torn`.
+    // What it does NOT cover: a fabric that RE-FORMS rather than tears. `NwSeam` answers a peer eviction with
+    // `Woven → Weaving` (#1513, deliberate), so a locally-dead link reports `PeerNotConnected` from a non-`Torn` seam and
+    // never reaches this property at all (#2454). Nor a refusal passed on from a seam underneath one that is still live: that
+    // needs a tear between a check and a send, which `TornSeamRaftNodeTest` forces.
 
     // **Both ends are checked (#2601).** The clause the previous paragraphs are all about — report the
     // TEAR, not the addressee — is a statement about the ORDER of two guards inside one `sendTo`, and
@@ -1791,27 +1735,19 @@ public abstract class SeamConformanceSuite {
 
             assertAll(
                 {
-                    assertIs<IllegalStateException>(
+                    assertIs<SeamTorn>(
                         loopback,
-                        "broadcast on a Torn seam must throw — a torn transport cannot deliver, and " +
+                        "broadcast on a Torn seam must throw SeamTorn — a torn transport cannot deliver, and " +
                             "swallowing the send hides the failure. Got: " +
                             "${loopback ?: "no exception — the send completed"}",
                     )
                 },
                 {
-                    assertIs<IllegalStateException>(
+                    assertIs<SeamTorn>(
                         addressed,
-                        "sendTo on a Torn seam must throw. Got: " +
+                        "sendTo on a Torn seam must throw SeamTorn: report the TEAR, not blame the addressee. For a " +
+                            "PeerNotConnected, move the Torn check ahead of the roster lookup. Got: " +
                             "${addressed ?: "no exception — the send completed"}",
-                    )
-                },
-                {
-                    assertFalse(
-                        addressed is PeerNotConnected,
-                        "sendTo on a Torn seam must report the TEAR, not blame the addressee — " +
-                            "PeerNotConnected is a claim about the PEER, and a caller that believes " +
-                            "it re-resolves the roster and retries against a corpse. Move the Torn " +
-                            "check ahead of the roster lookup",
                     )
                 },
                 {
@@ -1824,29 +1760,21 @@ public abstract class SeamConformanceSuite {
                     )
                 },
                 {
-                    assertIs<IllegalStateException>(
+                    assertIs<SeamTorn>(
                         joinerLoopback,
-                        "broadcast on a Torn JOINER must throw too (#2601) — a role-split fabric " +
+                        "broadcast on a Torn JOINER must throw SeamTorn too (#2601) — a role-split fabric " +
                             "ships a different Seam on each end, and a joiner that warn-drops leaves " +
                             "the joining device believing every send after the tear was delivered. " +
                             "Got: ${joinerLoopback ?: "no exception — the send completed"}",
                     )
                 },
                 {
-                    assertIs<IllegalStateException>(
+                    assertIs<SeamTorn>(
                         joinerAddressed,
-                        "sendTo on a Torn JOINER must throw too (#2601). Got: " +
+                        "sendTo on a Torn JOINER must throw SeamTorn too (#2601): report the TEAR, not blame the host. The " +
+                            "joiner's roster has collapsed to { selfId } by now, so one that consults it before its " +
+                            "own Torn check answers with a claim about a healthy peer. Got: " +
                             "${joinerAddressed ?: "no exception — the send completed"}",
-                    )
-                },
-                {
-                    assertFalse(
-                        joinerAddressed is PeerNotConnected,
-                        "the JOINER's sendTo on a Torn seam must report the TEAR, not blame the host " +
-                            "(#2601) — the joiner's roster has collapsed to { selfId } by now, so a " +
-                            "joiner that consults it before its own Torn check answers a dead seam " +
-                            "with a claim about a healthy peer. Move the Torn check ahead of the " +
-                            "roster lookup on THIS end too",
                     )
                 },
             )

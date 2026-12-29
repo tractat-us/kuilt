@@ -32,6 +32,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * What a [Seam] owes its caller when it wraps another one and no [us.tractat.kuilt.core.Loom] weaves it (#2439).
@@ -74,6 +75,9 @@ public abstract class SingleSeamConformanceSuite {
     /** When the seam underneath tears, so does the wrapper, and nobody is left in `peers` but itself. One that
      * differs does not tear. */
     public open fun tearDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
+
+    /** Once the seam underneath has torn, either send is refused with [SeamTorn]. One that differs drops it. */
+    public open fun tornSendDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     /** An addressed send to a peer that isn't there is reported, with [PeerNotConnected]. One that differs drops it. */
     public open fun absentPeerDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
@@ -249,6 +253,23 @@ public abstract class SingleSeamConformanceSuite {
         ends.underNear.close(CloseReason.Normal)
         val torn = settles { ends.near.awaitEnd() }
         tearDeclaration().check("a tear underneath leaves the seam Torn(Normal), with only itself in peers", torn, ends.near.isUp()) { ends.near.describe() }
+    }
+
+    /** A wrapper passes on the type of the refusal, or refuses with it itself. See [tornSendDeclaration]. */
+    @Test
+    public fun aSendAfterATearIsRefusedAsOne(): TestResult = runTest { runASendAfterATearIsRefusedAsOne(this) }
+
+    internal suspend fun runASendAfterATearIsRefusedAsOne(scope: TestScope): Unit = scope.overOneLink { ends ->
+        ends.nearListsFar()
+        ends.underNear.close(CloseReason.Normal)
+        settles { ends.near.awaitEnd() }
+        val refusals = listOf(
+            failureOf { ends.near.broadcast(PAYLOAD) },
+            failureOf { ends.near.sendTo(ends.far.selfId, PAYLOAD) },
+        )
+        tornSendDeclaration().check("a send after a tear throws SeamTorn", refusals.all { it is SeamTorn }, differs = refusals.all { it == null }) {
+            "broadcast and sendTo gave $refusals"
+        }
     }
 
     // ── how it is done ────────────────────────────────────────────────────────

@@ -115,7 +115,7 @@ internal suspend fun Seam.flushBelow(timeout: Duration, drain: suspend () -> Flu
             val torn = async { state.first { it is SeamState.Torn } }
             val answer = async { drain() }
             select<FlushOutcome> {
-                torn.onAwait { FlushOutcome.Failed(IllegalStateException("Seam for $selfId is closed")) }
+                torn.onAwait { FlushOutcome.Failed(SeamTorn("Seam for $selfId is closed")) }
                 answer.onAwait { it }
             }.also {
                 torn.cancel()

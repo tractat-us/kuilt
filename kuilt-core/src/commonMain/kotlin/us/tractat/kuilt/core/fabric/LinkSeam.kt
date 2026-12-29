@@ -43,6 +43,7 @@ import us.tractat.kuilt.core.internal.MappedStateFlow
 import us.tractat.kuilt.core.runCatchingCancellable
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * A byte-transparent 2-peer [Seam] over a [Connection] whose two identities are known.
@@ -70,7 +71,7 @@ import kotlin.time.Duration
  * state off `Torn`. `readLoop`/`broadcast`/`sendTo` read `state.value`; because the
  * suspending `outbox.send()` is an inherent check-then-send TOCTOU against a concurrent
  * teardown that closes the channel, they convert a `ClosedSendChannelException` into the same
- * clean closed-seam [IllegalStateException] the pre-check produces — a closed seam never
+ * clean [SeamTorn] the pre-check produces — a closed seam never
  * leaks a raw channel exception.
  *
  * **Inbox backpressure.** Inbound frames are delivered through a [Spool] whose capacity
@@ -205,7 +206,7 @@ internal class LinkSeam(
     // caller was told had been accepted. The wire is fine; `framed().send` checks before writing.
 
     override suspend fun broadcast(payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // Best-effort by contract: an over-budget payload is dropped, not reported. Its most common
         // caller is a timer-driven replication loop a throw would kill.
         if (conn.oversizeOrNull(payload) != null) return
@@ -213,7 +214,7 @@ internal class LinkSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // A 2-peer link's roster is { selfId, remoteId } and its wire has exactly one addressee, so
         // without this the frame went to the REMOTE — a misdelivery, reported as success (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
@@ -234,7 +235,7 @@ internal class LinkSeam(
         } catch (_: ClosedSendChannelException) {
             false
         }
-        check(queued) { closedMessage }
+        if (!queued) throw SeamTorn(closedMessage)
     }
 
     /**
@@ -264,7 +265,7 @@ internal class LinkSeam(
         if (answer == FlushOutcome.Drained && state.value is SeamState.Torn) ended() else answer
     }
 
-    private fun ended() = FlushOutcome.Failed(writeFailure.value ?: IllegalStateException(closedMessage))
+    private fun ended() = FlushOutcome.Failed(writeFailure.value ?: SeamTorn(closedMessage))
 
     /**
      * [conn]'s answer, or [ended] once the seam tears. A close from elsewhere ends a pending flush at

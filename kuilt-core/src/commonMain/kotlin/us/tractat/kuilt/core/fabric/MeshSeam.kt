@@ -52,6 +52,7 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * A [Seam] over a fully-connected N-peer mesh of point-to-point [Connection]s, with support for
@@ -712,7 +713,7 @@ private class MeshSeam(
     private suspend fun take(conn: Connection): Boolean {
         var unowned: Connection? = conn
         try {
-            check(state.value !is SeamState.Torn) { closedMessage }
+            if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
             // The greeting cuts the link on every way out without one. From then on this guard has it, until a refusal
             // or the seam does.
             unowned = null
@@ -873,7 +874,7 @@ private class MeshSeam(
     // carry perfectly well. See `Connection.oversizeOrNull`.
 
     override suspend fun broadcast(payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // Snapshot the live links under the lock, then send OUTSIDE it. `links` never names a
         // draining link (#2474), so "a drained loser is never written to" is structural here.
         val targets = lock.withLock { links.values.toList() }
@@ -890,7 +891,7 @@ private class MeshSeam(
     }
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { closedMessage }
+        if (state.value is SeamState.Torn) throw SeamTorn(closedMessage)
         // Ahead of the `links` lookup on purpose: `links` holds remotes only, so without this a
         // self-send fell out as PeerNotConnected — false, since `peers` names selfId (#2428).
         require(peer != selfId) { "Cannot send to self — use broadcast if you intend to loop back" }
@@ -900,7 +901,7 @@ private class MeshSeam(
         // Losing the peer can take a while, and a caller cancelled meanwhile is owed its own cancellation.
         currentCoroutineContext().ensureActive()
         // Not `state`: losing the last peer tears a peer mesh, and that is still news about the peer (#2448).
-        check(!closedHere.value) { closedMessage }
+        if (closedHere.value) throw SeamTorn(closedMessage)
         throw PeerNotConnected(peer)
     }
 
