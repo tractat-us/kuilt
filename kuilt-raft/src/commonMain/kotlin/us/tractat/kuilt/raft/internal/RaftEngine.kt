@@ -572,6 +572,9 @@ internal class RaftEngine(
      */
     private var snapshotEnvelopeOverBudgetWarnLogged: Boolean = false
 
+    /** Whether [noteWhetherTooOld] has warned. Once per node, as with [ceilingWarnLogged]. */
+    private var needsUpdateWarnLogged: Boolean = false
+
     // ── Wedge detection (#1898) ───────────────────────────────────────────────
     /**
      * How many leader→peer frames this node has refused in a row, without accepting one and without
@@ -1129,8 +1132,6 @@ internal class RaftEngine(
                 "nothing from there on, and its proposals fail, until this app is updated. Nothing is lost."
         }
     }
-
-    private var needsUpdateWarnLogged = false
 
     private fun startActor() {
         scope.launch {
