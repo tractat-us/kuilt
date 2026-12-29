@@ -46,7 +46,7 @@ internal class SnapshotSenderOnItsWayTest {
         assertEquals(listOf(false, true), listOf(8L, 9L).map { sender.lost(peer, echoedRound = it) }, "the copy counts from its own round")
     }
 
-    /** The first copy was only late. The second is still on its way, and its answer is the one that counts. */
+    /** The first copy was only late. Its answer says that the peer has the chunk, and the second copy's says nothing new. */
     @Test
     fun twoCopiesOfAChunkBringTheNextOneOnce() = raftRunTest {
         val sender = sender()
@@ -56,13 +56,40 @@ internal class SnapshotSenderOnItsWayTest {
         val toTheFirst = sender.onAck(peer, 4L, echoedRound = 5L)
         val afterTheFirst = sender.offsetSentIn(round = 7L)
         val toTheSecond = sender.onAck(peer, 4L, echoedRound = 6L)
+        val afterTheSecond = sender.offsetSentIn(round = 8L)
 
         assertAll(
-            { assertEquals(SnapshotSender.AckOutcome.Stale, toTheFirst) },
-            { assertNull(afterTheFirst) },
-            { assertEquals(SnapshotSender.AckOutcome.SendNext, toTheSecond) },
+            { assertEquals(SnapshotSender.AckOutcome.SendNext, toTheFirst) },
+            { assertEquals(4L, afterTheFirst) },
+            { assertEquals(SnapshotSender.AckOutcome.Stale, toTheSecond) },
+            { assertNull(afterTheSecond, "the next chunk is on its way") },
         )
-        assertEquals(4L, sender.offsetSentIn(round = 7L))
+    }
+
+    /** What the peer held before that copy went is no news, and less than that may no longer be so. */
+    @Test
+    fun anAnswerToAnEarlierCopyThatSaysNothingNewDoesNotCount() = raftRunTest {
+        val sender = sender()
+        sender.lost(peer, echoedRound = 6L)
+        sender.offsetSentIn(round = 6L)
+
+        val answer = sender.onAck(peer, 0L, echoedRound = 5L)
+        val afterIt = sender.offsetSentIn(round = 7L)
+
+        assertAll(
+            { assertEquals(SnapshotSender.AckOutcome.Stale, answer) },
+            { assertNull(afterIt) },
+        )
+    }
+
+    /** Then the copy that is on its way does not matter any more. */
+    @Test
+    fun anAnswerToAnEarlierCopyOfTheLastChunkEndsTheTransfer() = raftRunTest {
+        val sender = sender()
+        sender.lost(peer, echoedRound = 6L)
+        sender.offsetSentIn(round = 6L)
+
+        assertEquals(SnapshotSender.AckOutcome.Complete(42L), sender.onAck(peer, 10L, echoedRound = 5L))
     }
 
     @Test

@@ -107,6 +107,28 @@ class WhatALaterLeaderMaySendTest {
         )
     }
 
+    /**
+     * Another leader may have other bytes for the same place in the log. Its first chunk is lost here, so nothing says
+     * that a new collection begins but the term. If the follower went on with what it has, it would install a mix.
+     */
+    @Test
+    fun aNewLeaderWhoseFirstChunkIsLost() = raftRunTest {
+        val rig = Rig(this)
+        val ofTheOther = ByteArray(state.size) { -1 }
+        rig.chunks(0..1000, 1000..2000, of = ofTheOther)
+        rig.anotherLeads()
+        rig.chunks(null, 1000..2000, 2000..3000, 3000..5000)
+        val answers = rig.answers()
+        val meanwhile = rig.node.commitIndex.value
+        rig.chunks(0..5000)
+
+        assertAll(
+            { assertEquals(listOf(Held(1000, 1), Held(2000, 2), Held(0, 4), Held(0, 5), Held(0, 6)), answers) },
+            { assertEquals(0L, meanwhile) },
+            { assertContentEquals(state, rig.applied()) },
+        )
+    }
+
     /** Once it has all that a snapshot covers it says so, and does not collect any of it again. */
     @Test
     fun aChunkOfWhatTheFollowerHasAlready() = raftRunTest {
@@ -156,8 +178,10 @@ class WhatALaterLeaderMaySendTest {
     /** One real follower of three voters. The other two are only names, so nobody but [chunks] and [entries] speaks to it. */
     private inner class Rig(private val test: TestScope) {
         private val me = NodeId("follower")
-        private val leader = NodeId("leader")
-        private val voters = ClusterConfig(setOf(me, leader, NodeId("third")))
+        private val third = NodeId("third")
+        private var leader = NodeId("leader")
+        private var term = 1L
+        private val voters = ClusterConfig(setOf(me, leader, third))
         private val sim = RaftSimulation(listOf(me), test, test.backgroundScope) { _, transport, storage, scope ->
             scope.raftNode(voters, transport, storage, patient())
         }
@@ -168,19 +192,25 @@ class WhatALaterLeaderMaySendTest {
             sim.network.recording = true
         }
 
+        /** What comes from now on is from another voter, in the next term. */
+        fun anotherLeads() {
+            leader = third
+            term++
+        }
+
         /** One after another without a pause, each from one offset up to another. A null is a message that is lost. */
-        suspend fun chunks(vararg parts: IntRange?, through: Long = BOUNDARY) = inARow(parts) { part ->
-            val data = state.copyOfRange(part.first, part.last)
+        suspend fun chunks(vararg parts: IntRange?, through: Long = BOUNDARY, of: ByteArray = state) = inARow(parts) { part ->
+            val data = of.copyOfRange(part.first, part.last)
             RaftMessage.InstallSnapshot(
-                term = 1L, lastIncludedIndex = through, lastIncludedTerm = 1L, offset = part.first.toLong(),
-                data = data, done = part.last == state.size, round = round,
+                term = term, lastIncludedIndex = through, lastIncludedTerm = 1L, offset = part.first.toLong(),
+                data = data, done = part.last == of.size, round = round,
             )
         }
 
         suspend fun entries(vararg batches: LongRange?) = inARow(batches) { batch ->
             val before = batch.first - 1
             RaftMessage.AppendEntries(
-                term = 1L, prevLogIndex = before, prevLogTerm = if (before == 0L) 0L else 1L,
+                term = term, prevLogIndex = before, prevLogTerm = if (before == 0L) 0L else 1L,
                 entries = batch.map { LogEntry(it, term = 1L, command = ByteArray(KIB)) }, leaderCommit = 0L, round = round,
             )
         }
