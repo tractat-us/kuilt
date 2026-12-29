@@ -143,6 +143,7 @@ public class KtorHubLinkLoom(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             watchesPath = Claim.No("this loom takes no connectivity observer"),
             features = LinkFeatures.of { FeatureSupport.Shared },
+            confirmsFlush = Claim.Yes,
         ).copy(keyedPeerIds = keyedHub, derivedIdScope = derivedIdScope)
 
     /**

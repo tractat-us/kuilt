@@ -117,7 +117,7 @@ public class WebRTCPeerLinkFactory
                 roles = WEBRTC_ROLES,
                 availability = FabricAvailability.Available,
                 encrypted = Claim.Yes,
-                confirmsFlush = Claim.Yes,
+                confirmsFlush = Claim.No("that takes a far end that reports what it has read"),
                 watchesPath = Claim.Yes,
                 reach = Reach.DIRECT,
                 features = LinkFeatures.of { feature ->
