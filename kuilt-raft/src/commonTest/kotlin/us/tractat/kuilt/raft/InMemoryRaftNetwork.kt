@@ -129,18 +129,22 @@ class InMemoryRaftNetwork(
                 stopped[id to peer]?.await()
                 if ((id to peer) in dropped || loses?.invoke(decoded()) == true) return
                 paced[id to peer]?.let { return it.send(RaftEnvelope(id, message)) }
-                val latency = latencies[id to peer]
-                if (latency == null) {
-                    channels[peer]?.send(RaftEnvelope(id, message))
-                } else {
-                    // Delayed delivery off the sender's actor loop, so latency never stalls the
-                    // engine. Constant per-link latency + FIFO virtual-time scheduling preserves
-                    // per-link message order.
-                    checkNotNull(deliveryScope).launch {
-                        delay(latency)
-                        channels[peer]?.send(RaftEnvelope(id, message))
-                    }
-                }
+                handOver(id, peer, RaftEnvelope(id, message))
+            }
+        }
+    }
+
+    private suspend fun handOver(from: NodeId, to: NodeId, message: RaftEnvelope) {
+        val latency = latencies[from to to]
+        if (latency == null) {
+            channels[to]?.send(message)
+        } else {
+            // Delayed delivery off the sender's actor loop, so latency never stalls the
+            // engine. Constant per-link latency + FIFO virtual-time scheduling preserves
+            // per-link message order.
+            checkNotNull(deliveryScope).launch {
+                delay(latency)
+                channels[to]?.send(message)
             }
         }
     }
@@ -167,13 +171,13 @@ class InMemoryRaftNetwork(
     /**
      * Give the directed link `from → to` a pace. Its messages go one after another, each for as long as its size takes at
      * [bytesPerSecond]. `sendTo` returns once the link has taken the message, as a paced `Seam` does: it takes [window]
-     * bytes ahead, and one message of any size when nothing else is on its way.
+     * bytes ahead, and one message of any size when nothing else is on its way. A [setLinkLatency] comes on top.
      */
     fun setLinkPace(from: NodeId, to: NodeId, bytesPerSecond: Int, window: Int = 256 * 1024) {
         val scope = checkNotNull(deliveryScope) { "setLinkPace requires a deliveryScope" }
         paced[from to to] = PacedLink(bytesPerSecond, window) {
             arrived(Sent(from, to, raftCbor.decodeFromByteArray(RaftMessage.serializer(), it.bytes)))
-            channels[to]?.send(it)
+            handOver(from, to, it)
         }.also { scope.launch { it.carry() } }
     }
 
