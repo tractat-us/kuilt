@@ -174,7 +174,7 @@ internal class LinkSeam(
 
     init {
         // A cancellation minted by `conn.send` ends the writer with no tear, and nothing else would ever
-        // reach a marker behind it. On the job, so it covers every way the writer can end.
+        // reach a barrier behind it. On the job, so it covers every way the writer can end.
         scope.launch { writeLoop() }.invokeOnCompletion { cause ->
             writeFailure.compareAndSet(expect = null, update = cause)
             torn.complete(Unit)
@@ -239,13 +239,14 @@ internal class LinkSeam(
      *
      * The timer covers both steps. [conn] gets no second bound of its own, and it is cancellable.
      *
-     * **`Drained` is decided by reading [state] last, and by nothing else.** A connection may drop a
-     * frame after its own close and return normally, so the writer can reach a barrier just after a
-     * close, with the frames ahead of it gone. Every path calls [tearDown] before it closes [conn], and
-     * [SeamStateGate.tear] returns to a path only with `Torn` already written, whether that path won or
-     * lost. So a frame dropped that way means `Torn` is readable here, and a seam still not torn at this
-     * read has dropped nothing the barrier passed. A tear after the read closes behind those frames, which
-     * is what `Drained` says.
+     * **Two reads of [state] guard `Drained`.** A connection may drop a frame after its own close and
+     * return normally, so a send that returned does not show that its frame went. Every path calls [tearDown] before
+     * it closes [conn], and [SeamStateGate.tear] returns to a path only with `Torn` already written, whether that path won
+     * or lost. So a frame dropped that way means `Torn` is readable. The writer reads it before it takes the next entry, and ends the queue
+     * instead of passing the barrier. This reads it last, for a tear since then. A tear after that closes behind those
+     * frames, which is what `Drained` says.
+     *
+     * A flush can say `Failed` though its frames all went, if the far end leaves just after the barrier was reached.
      *
      * [torn] cannot carry this. A `CompletableDeferred` with two or more waiters goes through an
      * intermediate state, and a second `complete` returns `false` while the first is still inside it, with
