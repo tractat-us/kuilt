@@ -33,7 +33,7 @@ class NearbySeamLogTest {
         val line = lines.single { "nearby.seam.link-lost self=strict" in it.formattedMessage }
         assertAll(
             { assertEquals(Level.WARN, line.level) },
-            { assertTrue("talker" in line.formattedMessage && "buffer full" in line.formattedMessage, line.formattedMessage) },
+            { assertTrue("talker" in line.formattedMessage && "FrameOverflow" in line.formattedMessage, line.formattedMessage) },
         )
     }
 
