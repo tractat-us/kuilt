@@ -11,6 +11,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -107,22 +108,29 @@ class PeerArrivalsTest {
         )
     }
 
-    /** What the hold let go of makes room again, whether the app has it or it went with its link. */
+    @Test
+    fun whatTheAppHasTakesNoRoomInTheHold(): TestResult = test {
+        val rig = rig(capacity = 256, maxBytes = 10)
+        rig.appTakesOneEvery(Duration.ZERO)
+        val held = List(3) { round -> rig.fillsBehindAnOlderLink(round, bytesEach = 3).also { rig.arrivals.leave("old$round") } }
+        assertEquals(listOf(3, 3, 3), held)
+    }
+
+    /** The app's own policy refuses the first, and the rest goes with it. */
+    @Test
+    fun whatTheAppRefusedTakesNoRoomInTheHold(): TestResult = test {
+        val rig = rig(DeliveryPolicy(capacity = 1, overflow = Overflow.FAIL), capacity = 256, maxBytes = 10)
+        rig.arrivals.joinLast("first")
+        rig.arrivals.take("first", frame(0))
+        rig.arrivals.leave("first")
+        val held = List(3) { round -> rig.fillsBehindAnOlderLink(round, bytesEach = 3).also { rig.arrivals.leave("old$round") } }
+        assertEquals(listOf(3, 3, 3), held)
+    }
+
     @Test
     fun aFrameLargerThanTheHoldGoesInAlone(): TestResult = test {
-        val rig = rig(capacity = 256, maxBytes = 2)
-        rig.appTakesOneEvery(Duration.ZERO)
-        repeat(3) { round ->
-            rig.arrivals.joinLast("old$round")
-            rig.arrivals.joinLast("new$round")
-            backgroundScope.launch { repeat(2) { rig.arrivals.take("new$round", frame(2 * round + it)) } }
-            runCurrent()
-            assertEquals(1, rig.arrivals.heldFrames)
-            rig.arrivals.leave("old$round")
-            runCurrent()
-            rig.arrivals.leave("new$round")
-        }
-        assertEquals((0 until 6).toList(), rig.got)
+        val rig = rig(capacity = 256, maxBytes = 10)
+        assertEquals(1, rig.fillsBehindAnOlderLink(0, bytesEach = 11))
     }
 
     /** What arrives while the hold empties goes behind it, and a full hold is told of once. */
@@ -205,6 +213,18 @@ class PeerArrivalsTest {
     private class Rig(private val scope: TestScope, private val inbox: AppInbox, val arrivals: PeerArrivals<String>, val full: List<Int>) {
         val got = mutableListOf<Int>()
 
+        /** Nine frames come on a new link while an older one is open. Returns how many the hold takes. */
+        fun fillsBehindAnOlderLink(round: Int, bytesEach: Int): Int {
+            scope.runCurrent()
+            arrivals.joinLast("old$round")
+            arrivals.joinLast("new$round")
+            val sending = scope.backgroundScope.launch { repeat(9) { arrivals.take("new$round", ByteArray(bytesEach)) } }
+            scope.runCurrent()
+            sending.cancel()
+            arrivals.leave("new$round")
+            return arrivals.heldFrames
+        }
+
         fun appTakesOneEvery(pause: Duration) = scope.backgroundScope.launch {
             inbox.incoming.collect {
                 got += it.toByteArray().let { b -> (b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8) }
@@ -213,8 +233,12 @@ class PeerArrivalsTest {
         }
     }
 
-    private fun TestScope.rig(capacity: Int, maxBytes: Int = DEFAULT_MESH_MAX_UNREAD_BYTES): Rig {
-        val inbox = AppInbox(DeliveryPolicy(capacity = 1), maxBytes, 10.seconds / 3, MeshWire.TYPE_BYTES)
+    private fun TestScope.rig(
+        policy: DeliveryPolicy = DeliveryPolicy(capacity = 1),
+        capacity: Int,
+        maxBytes: Int = DEFAULT_MESH_MAX_UNREAD_BYTES,
+    ): Rig {
+        val inbox = AppInbox(policy, maxBytes, 10.seconds / 3, MeshWire.TYPE_BYTES)
         val full = mutableListOf<Int>()
         return Rig(this, inbox, PeerArrivals(peer, capacity, maxBytes, 10.seconds / 3, inbox, backgroundScope, onFull = { frames, _ -> full += frames }), full)
     }

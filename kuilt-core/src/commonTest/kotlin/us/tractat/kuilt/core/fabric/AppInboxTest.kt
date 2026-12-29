@@ -102,6 +102,36 @@ class AppInboxTest {
         )
     }
 
+    /** Nothing has gone in, but the app has taken one. Whoever judges by [AppInbox.appGoesOnSince] sees that at once. */
+    @Test
+    fun anAppThatReadsWhileALargeFrameWaitsGoesOn(): TestResult = test {
+        val inbox = inbox()
+        deliverAll(inbox, 5, 5, 50)
+        runCurrent()
+        val mark = inbox.movesSoFar
+        val before = inbox.appGoesOnSince(mark)
+        inbox.incoming.first()
+        assertAll(
+            { assertTrue(!before) },
+            { assertTrue(inbox.appGoesOnSince(mark)) },
+        )
+    }
+
+    /** A frame that waits for a place among the frames takes no bytes meanwhile. */
+    @Test
+    fun aFrameThatWaitsForAPlaceTakesNoBytes(): TestResult = test {
+        val inbox = inbox(capacity = 2)
+        val went = deliverAll(inbox, 1, 1, 2, 8)
+        runCurrent()
+        val atOnce = went.size
+        repeat(2) { inbox.incoming.first() }
+        runCurrent()
+        assertAll(
+            { assertEquals(2, atOnce) },
+            { assertEquals(4, went.size) },
+        )
+    }
+
     /** Frames from several links wait. Each has its time from when it came, so they do not add up. */
     @Test
     fun theWaitOfOneFrameIsNotAddedToThatOfTheNext(): TestResult = test {
@@ -189,7 +219,8 @@ class AppInboxTest {
         assertEquals(1, inbox.incoming.toList().size)
     }
 
-    private fun inbox(overflow: Overflow = Overflow.SUSPEND) = AppInbox(DeliveryPolicy(overflow = overflow), MOST, EXTRA_EVERY)
+    private fun inbox(overflow: Overflow = Overflow.SUSPEND, capacity: Int = DeliveryPolicy.DEFAULT_CAPACITY) =
+        AppInbox(DeliveryPolicy(capacity, overflow), MOST, EXTRA_EVERY)
 
     /** One after another, as a link's reader does. Returns those that have gone in, as they do. */
     private fun TestScope.deliverAll(inbox: AppInbox, vararg sizes: Int): List<Int> = mutableListOf<Int>().also { went ->

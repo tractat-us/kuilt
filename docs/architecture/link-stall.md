@@ -187,6 +187,16 @@ the app. A frozen app is still noticed, because the last piece of each frame is 
 The reading loop joins no piece of the next frame while a whole frame waits for the inbox. So there is
 never a second frame being rebuilt. A far end that sends pieces past `maxFrameBytes` with no end is cut.
 
+**What has been read and is not with the app yet** is limited too, to 4 MiB or 256 frames, whichever comes first (#4897). A mesh keeps that much
+in the app's inbox, which all its links share, and as much again in [each peer's hold](nw-send.md#what-had-arrived-on-an-older-link-comes-first).
+A link of two has the inbox only. One larger frame goes in when nothing else is there. An app that sets another limit names
+`MeshLimits.maxUnreadBytes`. Until #4897 only the frames were counted, so an app that read nothing could have 4 GiB there.
+
+**A full inbox lets one more frame in now and then.** Say 200 small frames wait for a slow app, and then one of 16 MiB comes. It would wait until the app
+has read all 200. Its link would show no progress for so long, and the far end would cut it. So a frame that has waited for a third of
+the `stallBound` goes in, if the app has taken a frame since the last went in. The number of frames never grows by
+that, but the bytes can. If all 200 go to an app that takes one frame every 4 s, and 200 of 16 MiB come instead, they are 3 GiB (calculated, not run).
+
 **Why the window, when the ruling asked only for the report.** A report travels on the same link as
 data, in the other direction. Suppose both ends send more than the other reads. Then each end's report
 sits behind the other end's unread data, and arrives late by however long that data takes to read. With
@@ -258,7 +268,7 @@ takes few: [`nw-send.md`](nw-send.md#what-had-arrived-on-an-older-link-comes-fir
 |---|---|
 | reads slowly but steadily | Reports keep coming. It is kept, at any pace down to one frame in 10 s for each link. |
 | pauses, with room in its inbox | Frames go into the inbox and are reported. Nothing happens. |
-| pauses for good, and the inbox fills (256 frames by default) | The next frame is not reported. 10 s later the peer is let go. |
+| pauses for good, and the inbox fills (256 frames or 4 MiB by default) | The next frame is not reported. 10 s later the peer is let go. |
 | is frozen with its whole process | The same, from the first piece it does not take. |
 
 So an app that pauses for more than 10 s on a healthy device is kept for as long as its inbox has room.

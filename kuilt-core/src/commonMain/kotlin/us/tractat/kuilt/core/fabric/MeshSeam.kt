@@ -415,8 +415,8 @@ public const val DEFAULT_MESH_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
  * **Full, it is as with 256 frames.** The peer's next frame waits and what it sends then waits at its own end. A peer is kept as long as the
  * app goes on reading, however slowly. One whose frames an app has not read for [DEFAULT_MESH_STALL_BOUND] lets this device go.
  *
- * **It can be passed by a little,** so that a far end hears of progress while the app reads slowly: a frame that has waited for a third of
- * the stall bound goes in though the limit is reached. `docs/architecture/nw-send.md` has the rule (#4897).
+ * **An app that reads slowly can have more there.** A frame that has waited for a third of the stall bound goes in though the limit is reached, one for
+ * each that the app takes. The far end would hear of no progress otherwise. `docs/architecture/link-stall.md` has the rule (#4897).
  */
 public const val DEFAULT_MESH_MAX_UNREAD_BYTES: Int = 4 * 1024 * 1024
 

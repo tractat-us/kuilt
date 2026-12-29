@@ -471,14 +471,14 @@ frame. An app that takes none of the waiting frames for 10 s ends it as well, wi
 came back. With nothing else left, the seam ends at once, and what had arrived from the lost peer goes with it. The seam gives the same reason either way:
 it has never said whether its last peer left or was lost.
 
-**What the hold does.** It keeps 256 frames for each peer, and a frame counts as read once the hold has it. When the hold is full, the next frame waits in the
+**What the hold does.** It keeps 256 frames or 4 MiB for each peer, whichever comes first, and a frame counts as read once the hold has it. When the hold is full, the next frame waits in the
 link's own room and does not count. The far end then sees no progress, and cuts the link after 10 s. So how the hold empties and what
 it does when full decide whether a healthy link lives.
 
 - **It empties one frame at a time.** What arrives meanwhile goes behind. No lock of the whole seam is held while a frame waits for the app.
 - **Full, it still takes one more frame now and then:** every third of this seam's own `stallBound`, about 3 s. The far end then
   hears of progress, and keeps the link.
-- **But not when the app has stopped.** It takes the extra frame only if a frame has gone to the app since the last one, or none was waiting to. So an app
+- **But not when the app has stopped.** It takes the extra frame only if a frame has gone to the app or been read by it since the last one, or none was waiting to. So an app
   that has stopped is found out 10 s after the last report, as on any link.
 
 **Which of two replaced links is older.** The two ends have to agree on it, so no clock is asked. Each link has a number that both ends make
@@ -500,7 +500,7 @@ frames, and the frame that was in hand.
 | one frame each 3.4 s, and seven other members are as busy | 30 hours | about 32,500 |
 
 **So there is no fixed limit,** in frames or in bytes. The hold grows by one frame each third of `stallBound` at most, for as long as the tail lasts. A tail lasts
-longer with a slower app, and with every other link that takes its turn. If the newer link ends as well, what it left is one more tail.
+longer with a slower app, and with every other link that takes its turn. Such a frame may have 16 MiB, though the hold has 4 MiB already. If the newer link ends as well, what it left is one more tail.
 
 **The limit.** The far end cuts by its own `stallBound`. If that is much shorter than ours, 3 s say, it can still cut a healthy link while the hold is
 full.
@@ -538,9 +538,9 @@ lock for up to 0.5 s. It now takes 0.6 s and 7 ms, as it does without the rule.
 **Only the frames wait.** The peer is in `peers`, the dial returns, sends go out, and the path is watched. For the far end a frame that waits here is read,
 as any frame in the hold:
 
-- **The far end hears of progress until the hold is full,** at 256 frames. After that it hears of one more frame every 300 ms, or each third of our `stallBound`
-  if that is less. So a far end whose own `stallBound` is 1 s keeps the link, though ours is 10 s.
-- **A far end that has 4 MiB queued** sends 256 frames and one window of 256 KiB into the wait, and the rest stays in its queue. A `broadcast` there may wait up to 2 s
+- **The far end hears of progress until the hold is full,** at 256 frames or 4 MiB. After that it hears of one more frame every 300 ms, or each third of our `stallBound`
+  if that is less. So a far end whose own `stallBound` is 1 s keeps the link, though ours is 10 s. With frames of 16 MiB up to seven are held after 2 s, 112 MiB (calculated).
+- **A far end that has 4 MiB queued** sends 256 frames, or all of it if its frames are larger than 16 KiB, into the wait, and the rest stays in its queue. A `broadcast` there may wait up to 2 s
   longer for room.
 - **A far end that never finishes a link** costs each new link of its own 2 s, and nobody else's. An honest one can do that too: one of two paths dies
   just after the `Hello`s, or its app takes its time to admit the second link. If the link is a redial, the peer goes silent for up to 2 s though its
