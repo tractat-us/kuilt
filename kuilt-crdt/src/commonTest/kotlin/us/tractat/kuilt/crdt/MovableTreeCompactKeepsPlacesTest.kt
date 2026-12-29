@@ -61,7 +61,7 @@ class MovableTreeCompactKeepsPlacesTest {
             .move(alice, ts = 4L, node = x, newParent = ROOT_ID).first
         val (_, cleanUp) = assertNotNull(members.compactAll())
         // The members did not know of this move. It is skipped while X is under Y.
-        val onPhone = members.move(phone, ts = 3L, node = y, newParent = x).first
+        val onPhone = members.piece(withY.tree.move(phone, ts = 3L, node = y, newParent = x).first)
         assertEquals(ROOT_ID, onPhone.parentOf(y), "the fixture: skipped before the clean-up")
 
         val applied = onPhone.applyCompact(cleanUp)
