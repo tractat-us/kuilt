@@ -5781,11 +5781,12 @@ object UnreturnedRunTestScanner {
     }
 
     private val returned = Regex("""\breturn\s+$""")
-    private val declaration = Regex("""(?m)^([ \t]*)((?:@\w+(?:\([^)\n]*\))?\s+|[a-z]+[ \t]+)*)fun\s+(?:<[^>\n]*>\s*)?(?:[\w<>?]+\.)?(\w+)\s*\(""")
-    private val bodyStart = Regex("""\s*(?::[^={\n]+)?\s*([={])""")
-    private val callee = Regex("""(?<![\w.])(\w+)[ \t]*(?=[({])""")
+    private val declaration = Regex("""\bfun\b""")
+    private val word = Regex("""\w+""")
+    private val bodyStart = Regex("""\s*(?::[^={\n]+)?(?:\s*\bwhere\s[^={\n]+(?:(?<=,)\n[^={\n]+)*)?\s*([={])""")
+    private val callee = Regex("""(?<![\w.])(\w+)(?:[ \t]*(?=[({])|(?=<))""")
     private val delegation = Regex("""\bby\s+$""")
-    private val backticked = Regex("""\bfun\s+`[^`\n]+`""")
+    private val backticked = Regex("""(\bfun\s[^`(\n]*)`[^`\n]+`""")
 
     /** Every `runTest`, or call of a helper that returns one, that is not returned. */
     fun hits(sources: List<Source>): List<Hit> {
@@ -5815,19 +5816,59 @@ object UnreturnedRunTestScanner {
     /** `stripNonCode` takes the apostrophe in a test's name for a char literal and drops the rest of the line. */
     private fun withPlainNames(raw: String): String {
         var n = 0
-        return backticked.replace(raw) { "fun backticked${n++}" }
+        return backticked.replace(raw) { "${it.groupValues[1]}backticked${n++}" }
     }
 
     private fun functionsIn(code: String): List<Function> = declaration.findAll(code).mapNotNull { match ->
-        val open = match.range.last
+        val name = nameAfter(code, match.range.last + 1) ?: return@mapNotNull null
+        val open = code.indexOf('(', name.range.last)
         val close = closing(code, open)
         val start = bodyStart.matchAt(code, close + 1) ?: return@mapNotNull null
         val isExpression = start.groupValues[1] == "="
         val from = start.range.last + 1
-        val to = if (isExpression) endOfExpression(code, from, match.groupValues[1].length) else closing(code, start.range.last)
-        val name = match.groups[3]!!
-        Function(name.value, name.range.first, "private" in match.groupValues[2], code.substring(open + 1, close).isBlank(), from until to, isExpression)
+        val line = code.substring(code.lastIndexOf('\n', match.range.first) + 1, match.range.first)
+        val to = if (isExpression) endOfExpression(code, from, line.length - line.trimStart().length) else closing(code, start.range.last)
+        val isPrivate = "private" in word.findAll(line.substring(line.indexOfLast { it in "{};" } + 1)).map { it.value }
+        Function(name.value, name.range.first, isPrivate, code.substring(open + 1, close).isBlank(), from until to, isExpression)
     }.toList()
+
+    /** The name in a head that goes on at [from], after the type parameters and the receiver. None if it is not a named function's. */
+    private fun nameAfter(code: String, from: Int): MatchResult? {
+        var at = afterTypes(code, from)
+        while (at < code.length) {
+            if (code[at] == '(') {
+                // The receiver is a function type.
+                at = afterSpace(code, closing(code, at) + 1)
+            } else {
+                val name = word.matchAt(code, at) ?: return null
+                at = afterSpace(code, name.range.last + 1)
+                if (code.startsWith("(", at)) return name
+                at = afterTypes(code, at)
+            }
+            if (code.startsWith("?", at)) at++
+            if (!code.startsWith(".", at)) return null
+            at = afterSpace(code, at + 1)
+        }
+        return null
+    }
+
+    private fun afterSpace(code: String, from: Int): Int = (from until code.length).firstOrNull { !code[it].isWhitespace() } ?: code.length
+
+    /** The next thing after [from] that is no space, and is not in the `<…>` there, if there is one. */
+    private fun afterTypes(code: String, from: Int): Int {
+        val open = afterSpace(code, from)
+        if (!code.startsWith("<", open)) return open
+        var depth = 0
+        for (k in open until code.length) {
+            when (code[k]) {
+                '<' -> depth++
+                '>' -> if (code[k - 1] != '-' && --depth == 0) return afterSpace(code, k + 1)
+                // Not types, but a comparison.
+                '{', '}', ';', '=' -> return open
+            }
+        }
+        return open
+    }
 
     /** An expression body ends before the first line that is indented no deeper than its function and closes nothing. */
     private fun endOfExpression(code: String, from: Int, indent: Int): Int {
@@ -5845,7 +5886,8 @@ object UnreturnedRunTestScanner {
     private fun callsIn(code: String, declared: Set<Int>): List<Call> = callee.findAll(code).mapNotNull { match ->
         val at = match.range.first
         if (at in declared || delegation.containsMatchIn(code.substring(maxOf(0, at - 8), at))) return@mapNotNull null
-        val open = match.range.last + 1
+        val open = afterTypes(code, match.range.last + 1)
+        if (code.getOrNull(open) != '(' && code.getOrNull(open) != '{') return@mapNotNull null
         val passesNothing = code[open] == '(' && closing(code, open).let { close ->
             code.substring(open + 1, close).isBlank() && code.drop(close + 1, 40).trimStart(' ', '\t').firstOrNull() != '{'
         }
@@ -5934,7 +5976,32 @@ object UnreturnedRunTestScanner {
             "a/src/commonTest/H.kt" to "private fun test(body: () -> Unit) = runTest { body() }\n",
         ),
         Arm("prose and strings", emptyList(), TEST to "/** `fun t() { runTest { } }` */\nval s = \"runTest { }\" // runTest { }\n"),
-    )
+        Arm(
+            "a call with type arguments",
+            listOf("$TEST:2"),
+            TEST to "fun <S> h(s: S) = runTest { }\nfun t() { h<Q<Int>>(1) }\nfun u() = h<Q<Int>>(1)\n",
+        ),
+        Arm("a name in backticks after type parameters", listOf("$TEST:1"), TEST to "fun <S> `a peer's board`() { runTest { } }\n"),
+    ) + listOf(
+        "nested type parameters" to "private fun <S : Q<S>> h(s: S): TestResult",
+        "a function type as a bound" to "fun <S : (Q<S>) -> Unit> h(s: S)",
+        "a receiver with nested type arguments" to "fun Foo<Bar<X>, Y>.h(n: Int)",
+        "a receiver with a dot in it" to "fun Outer.Inner?.h(n: Int)",
+        "a function as the receiver" to "fun (() -> Unit).h(n: Int)",
+        "a where clause" to "fun <S> h(s: S): TestResult where S : Q<S>",
+        "a where clause over two lines" to "fun <S> h(s: S): TestResult\n    where S : Q<S>,\n          S : Any",
+        "a where clause and no return type" to "fun <S> h(s: S) where S : Any",
+        "a function type with a default" to "fun h(n: Int, body: (Int) -> Map<Int, Int> = { mapOf(it to (1)) })",
+        "an annotation with a call in it" to "@Foo(bar(1), [2]) private fun h(n: Int)",
+        "an annotation with a dot and type arguments" to "@a.Foo<Int>(1) fun h(n: Int)",
+    ).flatMap { (name, head) ->
+        // The `runTest` in a function with this head is returned, and a test that drops a call of it is a hit.
+        val line = head.count { it == '\n' } + 2
+        listOf(
+            Arm("$name, returned", emptyList(), TEST to "$head = runTest { }\nfun t() = h(1)\n"),
+            Arm("$name, dropped", listOf("$TEST:$line"), TEST to "$head = runTest { }\nfun t() { h(1) }\n"),
+        )
+    }
 
     val armCount: Int get() = arms.size
 
@@ -5970,6 +6037,7 @@ object UnreturnedRunTestScanner {
 // WHAT IT DOES NOT SEE:
 //   * A `runTest` under an import alias or its full name, or passed on as a reference (`::runTest`).
 //   * A helper that is called on a receiver (`rig.test { }`), or by a name in backticks.
+//   * A `return runTest { … }` in a function without a name (`fun(n: Int): TestResult { … }`), which counts as its function's.
 //   * A helper that returns a `runTest` in another way than the two above. The `runTest` in it is a hit, so it cannot get in.
 //     For the same reason `= if (c) runTest { … } else …` is a hit, though it is right. Put the `if` inside.
 //   * Another function that returns a promise, such as Ktor's `testApplication`. No source set in scope uses it.
