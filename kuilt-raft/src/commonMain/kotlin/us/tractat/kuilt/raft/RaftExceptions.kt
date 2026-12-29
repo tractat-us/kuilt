@@ -39,7 +39,8 @@ public class ForwardedProposalFailedException(
 /**
  * Thrown by [RaftNode.propose] on a node whose log holds something that its kuilt is too old to read. See [RaftNode.needsUpdate].
  *
- * Nothing was sent. The same call fails until the app is updated, so do not retry it: ask for the update.
+ * This call sent nothing. An earlier try with the same request id can have committed all the same. The call goes on failing while
+ * [RaftNode.needsUpdate] is `true`, so do not retry it in a loop: ask for the update.
  */
 public class LogNeedsUpdateException(
     message: String = "the log holds an entry from a newer kuilt that this one cannot read: update this app",
