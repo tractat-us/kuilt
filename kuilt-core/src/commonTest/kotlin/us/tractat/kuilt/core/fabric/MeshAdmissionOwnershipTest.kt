@@ -73,8 +73,8 @@ class MeshAdmissionOwnershipTest {
         // The hold fills up while the drain is open, so its callback runs as the new link's first frames are read.
         val mesh = hubMesh(
             PeerId("hub"), emptyList(), StandardTestDispatcher(testScheduler), Random(0),
-            orderingHoldCapacity = 1, drainBound = 1.hours,
-            onDisplacement = {
+            limits = MeshLimits(orderingHoldCapacity = 1, drainBound = 1.hours),
+            onEvent = {
                 when (it) {
                     is MeshDisplacement.OrderingHoldOverflowed -> {
                         overflows += it
@@ -84,6 +84,7 @@ class MeshAdmissionOwnershipTest {
                         testScheduler.advanceTimeBy(2.seconds)
                     }
                     is MeshDisplacement.Drained -> drained += it
+                    else -> Unit
                 }
             },
         )
@@ -148,8 +149,8 @@ class MeshAdmissionOwnershipTest {
         // The app reads nothing yet: one frame is in its inbox, and the reader of the first link waits with the next.
         val mesh = hubMesh(
             PeerId("hub"), emptyList(), dispatcher, Random(0), policy = DeliveryPolicy(capacity = 1),
-            drainBound = 1.hours,
-            onDisplacement = { if (it is MeshDisplacement.Drained) drained += it },
+            limits = MeshLimits(drainBound = 1.hours),
+            onEvent = { if (it is MeshDisplacement.Drained) drained += it },
         )
         val (rawA, remoteA) = connectionPair()
         val (rawB, remoteB) = connectionPair()

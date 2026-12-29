@@ -25,7 +25,7 @@ import kotlin.test.assertIs
  * peer — the hub — goes away. This regression pins that the spoke honours the
  * `incoming`-completes-on-Torn contract when the hub drops the link mid-session.
  *
- * Before #1436 the loom built its spoke seam with `meshSeam` (hub semantics: never self-torns on
+ * Before #1436 the loom built its spoke seam as a hub mesh (never self-torns on
  * drain), so a hub disconnect left the spoke stuck `Woven` forever with `incoming` never
  * completing — #1386's violation in a shipping production path. After the migration to `peerMesh`
  * the spoke latches [SeamState.Torn] and completes [incoming] the instant its last link drops.

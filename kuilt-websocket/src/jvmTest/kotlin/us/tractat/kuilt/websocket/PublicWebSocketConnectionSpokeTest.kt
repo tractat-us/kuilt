@@ -21,7 +21,7 @@ import us.tractat.kuilt.core.fabric.hubMesh
  * the adapter — the headline use case of [WebSocketConnection]'s public visibility.
  *
  * The test mirrors exactly the downstream pattern from the KDoc:
- * open a client WebSocket session and pass it to [meshSeam] via [WebSocketConnection]. Asserts
+ * open a client WebSocket session and pass it to [peerMesh] via [WebSocketConnection]. Asserts
  * that the mesh preamble completes: hub sees the client in its peer set and vice-versa.
  */
 class PublicWebSocketConnectionSpokeTest {

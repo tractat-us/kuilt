@@ -23,7 +23,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * [LinkAdmission] enforcement inside [Mesh.addLink] / [meshSeam] construction, and the
+ * [LinkAdmission] enforcement inside [Mesh.addLink] / [peerMesh] construction, and the
  * [us.tractat.kuilt.core.PrincipalRoster] the mesh maintains atomically with its link set.
  *
  * The check runs BETWEEN the greeting and link publication — the only point where
@@ -183,7 +183,7 @@ class MeshAdmissionTest {
     /**
      * Construction applies the policy per link and **rejects-and-continues**: given a batch of
      * concurrently-handshaking connections — one attested (admitted), one unattested (rejected) —
-     * `meshSeam` does NOT throw, does NOT cancel the sibling handshake, and returns a live mesh
+     * `peerMesh` does NOT throw, does NOT cancel the sibling handshake, and returns a live mesh
      * built from the survivor. One unauthorized joiner never tears down the concurrent legitimate
      * handshake or the seam.
      */

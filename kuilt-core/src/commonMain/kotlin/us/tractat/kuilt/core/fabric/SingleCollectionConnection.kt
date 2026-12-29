@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
@@ -30,12 +32,13 @@ import kotlin.coroutines.CoroutineContext
  * pump coroutine that republishes frames through a bounded [Spool]. Every reader
  * — the preamble read via [firstFrame] and the subsequent read loop — draws from that
  * one spool, so the upstream is never collected twice. Both `greeted` (2-peer)
- * and `meshSeam` (N-peer) wrap each conn with this before reading.
+ * and `peerMesh` (N-peer) wrap each conn with this before reading.
  *
  * **A read error is surfaced, not folded into a clean end (#2898).** When the delegate's
  * [Connection.incoming] throws — a stream cut inside a frame, an oversize length prefix — the
  * wrapper's [Connection.incoming] delivers every frame that arrived first and then throws the same
- * exception. Only a normal completion of the delegate completes it normally. A reader can therefore
+ * exception. Only a normal completion of the delegate completes it normally. One that ends with a `CancellationException` of
+ * its own has failed too, and the reader gets that wrapped in an [IllegalStateException]. A reader can therefore
  * tell a cut stream from a clean close, which the TCP wire contract requires (`docs/tcp-wire.md` § 5).
  *
  * @param dispatcher Scopes the pump coroutine, so the preamble drain shares the seam's
@@ -76,12 +79,14 @@ internal class SingleCollectionConnection(
         streamEnded = scope.launch {
             // A wire close completes the delegate normally; a cut or refused stream throws. Record a
             // throw so `incoming` can re-raise it after the frames that preceded it (#2898). A
-            // cancellation — our own close cancels this pump — propagates and records nothing. The
+            // cancellation of this pump, which is our own close, propagates and records nothing. One that the
+            // transport made up is a failure like any other, and is wrapped, since a reader that got it would take it for its own. The
             // spool is closed in `finally` so `incoming` ends on every exit path.
             try {
                 delegate.incoming.collect { inbox.deliver(it) }
             } catch (e: CancellationException) {
-                throw e
+                currentCoroutineContext().ensureActive()
+                readFailure.value = IllegalStateException("the transport cancelled its own stream: ${e.message}", e)
             } catch (e: Throwable) {
                 readFailure.value = e
             } finally {

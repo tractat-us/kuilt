@@ -19,4 +19,5 @@ Rows pair `;`-separated groups in order.
 |a `MutableStateFlow<Set<PeerId>>` for a seam's `peers`; a closed seam that still lists peers|`RosterGate` + `EmptyRoster`|`fabrics.md#who-a-seam-can-reach`|
 |a drop counter or timestamp so that a hub drops the dead link and not the new one|a plain dial, which wins|`fabrics.md#a-peer-that-comes-back`|
 |a redial of a peer still in `peers`, since the app came back or the network changed; closing the old link first|`Mesh.addLink(conn, redialOf = peer)`, and its `AddedLink`|`fabrics.md#a-peer-that-comes-back`|
+|a timeout round `broadcast`, a queue in front of a mesh, a guess from `peers` why somebody left|`MeshLimits`, and `MeshEvent` in the mesh's `onEvent`|`fabrics.md#how-long-a-mesh-waits-and-what-it-did`|
 |bytes outliving the process, an `fsync`-rename dance; wiping a browser store; which kuilt wrote them|`DurableStore` + `StoreKey` (`InMemoryDurableStore`, one per platform); `IndexedDbDurableStore.clear`, `.drop`; `KuiltVersion.VERSION` (`:kuilt-base`)|`fabrics.md#durable-storage`|

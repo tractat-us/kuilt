@@ -303,8 +303,8 @@ public final class us/tractat/kuilt/core/MuxSeam {
 }
 
 public final class us/tractat/kuilt/core/MuxServerLoom : us/tractat/kuilt/core/ScopedCloseable, us/tractat/kuilt/core/Loom {
-	public synthetic fun <init> (Lus/tractat/kuilt/core/fabric/ConnectionSource;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/core/RoomAuthorizer;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lus/tractat/kuilt/core/fabric/ConnectionSource;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/core/RoomAuthorizer;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/fabric/ConnectionSource;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/core/RoomAuthorizer;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;JLus/tractat/kuilt/core/fabric/MeshLimits;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lus/tractat/kuilt/core/fabric/ConnectionSource;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/core/RoomAuthorizer;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;JLus/tractat/kuilt/core/fabric/MeshLimits;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun availability ()Lus/tractat/kuilt/core/FabricAvailability;
 	public fun capability ()Lus/tractat/kuilt/core/TransportCapability;
 	public final fun getConnectedPeers ()Lkotlinx/coroutines/flow/StateFlow;
@@ -873,7 +873,7 @@ public final class us/tractat/kuilt/core/fabric/AcceptPumpKt {
 public abstract class us/tractat/kuilt/core/fabric/AcrossLinks : us/tractat/kuilt/core/fabric/LinkFeature {
 }
 
-public abstract interface class us/tractat/kuilt/core/fabric/AddedLink {
+public abstract class us/tractat/kuilt/core/fabric/AddedLink {
 }
 
 public final class us/tractat/kuilt/core/fabric/AddedLink$Duplicate : us/tractat/kuilt/core/fabric/AddedLink {
@@ -1222,8 +1222,7 @@ public final class us/tractat/kuilt/core/fabric/Mesh$DefaultImpls {
 	public static fun getPlies (Lus/tractat/kuilt/core/fabric/Mesh;)Lkotlinx/coroutines/flow/StateFlow;
 }
 
-public abstract interface class us/tractat/kuilt/core/fabric/MeshDisplacement {
-	public abstract fun getPeer-PaHlmAU ()Ljava/lang/String;
+public abstract class us/tractat/kuilt/core/fabric/MeshDisplacement : us/tractat/kuilt/core/fabric/MeshEvent {
 }
 
 public final class us/tractat/kuilt/core/fabric/MeshDisplacement$Arm : java/lang/Enum {
@@ -1275,21 +1274,73 @@ public final class us/tractat/kuilt/core/fabric/MeshDisplacement$Outcome : java/
 	public static fun values ()[Lus/tractat/kuilt/core/fabric/MeshDisplacement$Outcome;
 }
 
+public abstract class us/tractat/kuilt/core/fabric/MeshEvent {
+	public abstract fun getPeer-PaHlmAU ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/MeshEvent$FramesLost : us/tractat/kuilt/core/fabric/MeshEvent {
+	public synthetic fun <init> (Ljava/lang/String;IJLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-PaHlmAU ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun copy-PW_baCY (Ljava/lang/String;IJ)Lus/tractat/kuilt/core/fabric/MeshEvent$FramesLost;
+	public static synthetic fun copy-PW_baCY$default (Lus/tractat/kuilt/core/fabric/MeshEvent$FramesLost;Ljava/lang/String;IJILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/MeshEvent$FramesLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBytes ()J
+	public final fun getFrames ()I
+	public fun getPeer-PaHlmAU ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/MeshEvent$LinkLost : us/tractat/kuilt/core/fabric/MeshEvent {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-PaHlmAU ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Throwable;
+	public final fun copy-t5-yf_A (Ljava/lang/String;Ljava/lang/Throwable;)Lus/tractat/kuilt/core/fabric/MeshEvent$LinkLost;
+	public static synthetic fun copy-t5-yf_A$default (Lus/tractat/kuilt/core/fabric/MeshEvent$LinkLost;Ljava/lang/String;Ljava/lang/Throwable;ILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/MeshEvent$LinkLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getPeer-PaHlmAU ()Ljava/lang/String;
+	public final fun getWhy ()Ljava/lang/Throwable;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/MeshEvent$Stalled : us/tractat/kuilt/core/fabric/MeshEvent {
+	public synthetic fun <init> (Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-PaHlmAU ()Ljava/lang/String;
+	public final fun component2-UwyO8pc ()J
+	public final fun copy-gWjOxaw (Ljava/lang/String;J)Lus/tractat/kuilt/core/fabric/MeshEvent$Stalled;
+	public static synthetic fun copy-gWjOxaw$default (Lus/tractat/kuilt/core/fabric/MeshEvent$Stalled;Ljava/lang/String;JILjava/lang/Object;)Lus/tractat/kuilt/core/fabric/MeshEvent$Stalled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getPeer-PaHlmAU ()Ljava/lang/String;
+	public final fun getRefusedFor-UwyO8pc ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/core/fabric/MeshLimits {
+	public fun <init> ()V
+	public synthetic fun <init> (JIJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDrainBound-UwyO8pc ()J
+	public final fun getMaxQueuedBytes ()I
+	public final fun getOrderingHoldCapacity ()I
+	public final fun getStallBound-UwyO8pc ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/core/fabric/MeshSeamKt {
 	public static final field DEFAULT_MESH_MAX_QUEUED_BYTES I
 	public static final field DEFAULT_MESH_ORDERING_HOLD_CAPACITY I
 	public static final fun getDEFAULT_MESH_DRAIN_BOUND ()J
 	public static final fun getDEFAULT_MESH_STALL_BOUND ()J
-	public static final fun hubMesh-5THJiFI (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun hubMesh-5THJiFI$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun hubMesh-ndAFiu8 (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;JILkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun hubMesh-ndAFiu8$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;JILkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun meshSeam-5THJiFI (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun meshSeam-5THJiFI$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun peerMesh-5THJiFI (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun peerMesh-5THJiFI$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
-	public static final fun peerMesh-ndAFiu8 (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;JILkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public static synthetic fun peerMesh-ndAFiu8$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;JILkotlin/jvm/functions/Function1;JILkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun hubMesh-IYU3aU4 (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun hubMesh-IYU3aU4$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun peerMesh-IYU3aU4 (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun peerMesh-IYU3aU4$default (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/CoroutineContext;Lkotlin/random/Random;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/core/fabric/LinkAdmission;Lus/tractat/kuilt/core/fabric/MeshLimits;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 }
 
 public abstract class us/tractat/kuilt/core/fabric/OnOneLink : us/tractat/kuilt/core/fabric/LinkFeature {

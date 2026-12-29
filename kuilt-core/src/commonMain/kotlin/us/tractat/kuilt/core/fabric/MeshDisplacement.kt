@@ -1,22 +1,17 @@
 package us.tractat.kuilt.core.fabric
 
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 
 /**
- * Something the mesh's duplicate-link dedup did that a consumer's own logger should be able to see.
- *
- * `kuilt-core` is logger-free by contract, so a mesh takes an `onDisplacement` callback the way
- * [CompositeLoom] takes `onPlyFailure`: the seam raises the event, the consumer records it. Both
- * cases below are *conditions*, not faults — the mesh keeps working through either — but each is
- * the only externally visible trace of a decision that moved a peer's frames between links.
+ * What a mesh did where a peer had more than one link. Both cases are *conditions* and not faults: the mesh keeps working through
+ * either. But each is the only trace of a decision that moved a peer's frames between links.
  *
  * Every field is an identity or a state, never a size alone: a count says *that* something happened,
  * the identities say *what*.
  */
-public sealed interface MeshDisplacement {
-
-    /** The peer whose links were involved. */
-    public val peer: PeerId
+@OptIn(CoreInternalApi::class) // The far end chose its id, so a log line takes no more than [forLog] of it.
+public abstract class MeshDisplacement internal constructor() : MeshEvent() {
 
     /** Which arm of the dedup produced the drained link. */
     public enum class Arm {
@@ -54,7 +49,9 @@ public sealed interface MeshDisplacement {
         public val arm: Arm,
         public val outcome: Outcome,
         public val framesDrained: Int,
-    ) : MeshDisplacement
+    ) : MeshDisplacement() {
+        override fun toString(): String = "Drained(${peer.forLog()}, arm=$arm, outcome=$outcome, framesDrained=$framesDrained)"
+    }
 
     /**
      * The hold for [peer] is full: [buffered] frames of its newer link wait until the app has read what arrived on an
@@ -68,5 +65,7 @@ public sealed interface MeshDisplacement {
         override val peer: PeerId,
         public val buffered: Int,
         public val capacity: Int,
-    ) : MeshDisplacement
+    ) : MeshDisplacement() {
+        override fun toString(): String = "OrderingHoldOverflowed(${peer.forLog()}, buffered=$buffered, capacity=$capacity)"
+    }
 }

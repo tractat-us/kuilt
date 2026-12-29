@@ -103,7 +103,7 @@ tests all use the complete graph because it represents the highest-connectivity 
 
 ### Layer B — real TCP (opt-in, never in CI by default)
 
-The TCP layer assembles N*(N−1)/2 `TcpLoom` 2-peer links into per-node `meshSeam`s over
+The TCP layer assembles N*(N−1)/2 `TcpLoom` 2-peer links into per-node `peerMesh`s over
 real localhost sockets. It sweeps N over {3, 5, 7, 10}, reports wall-clock convergence
 time and socket counts, and validates that the in-memory predictions hold over real IO.
 

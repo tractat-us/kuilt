@@ -205,8 +205,8 @@ class MeshBackOffTest {
     /** The peer reads on, on the link that replaced this one. */
     @Test
     fun aStallOnAReplacedLinkDoesNotCount(): TestResult = test {
-        val ended = mutableListOf<MeshDisplacement>()
-        val hub = hub(onDisplacement = { ended += it })
+        val ended = mutableListOf<MeshEvent>()
+        val hub = hub(onEvent = { ended += it })
         hub.stall(a)
         val old = hub.dial(a, nonce = meshNonce(9))
         old.onSend = { NEVER.await() }
@@ -408,8 +408,8 @@ class MeshBackOffTest {
         admission: LinkAdmission = LinkAdmission.AcceptAll,
         stallBound: Duration = STALL_BOUND,
         endsWithItsLastPeer: Boolean = false,
-        onDisplacement: (MeshDisplacement) -> Unit = {},
-    ) = Hub(this, testMesh("hub", Random(1), endsWithItsLastPeer, onDisplacement = onDisplacement, stallBound = stallBound, admission = admission), stallBound)
+        onEvent: (MeshEvent) -> Unit = {},
+    ) = Hub(this, testMesh("hub", Random(1), endsWithItsLastPeer, onEvent = onEvent, limits = MeshLimits(stallBound = stallBound), admission = admission), stallBound)
 
     private fun TestScope.dispatcher() = StandardTestDispatcher(testScheduler)
 

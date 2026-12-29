@@ -936,6 +936,25 @@ Never dial like that each time discovery sights the peer, since every such dial 
 This is about two links in one mesh: `hostedMesh`, `hostedOverlay`, or a mesh of your own. A `MuxServerLoom` gives each link a mesh
 of its own, and writes to the link it last heard the peer on. So a new link takes over with its first frame.
 
+## How long a mesh waits, and what it did
+
+**Intent:** let go of a peer that has stopped reading sooner or later than after 10 s, keep less queued for each client, or find out why a peer went.
+**Primitive:** `MeshLimits` and `MeshEvent` (`:kuilt-core`): the `limits` and `onEvent` of `peerMesh` and `hubMesh`. Do not put a timeout of your own round
+`broadcast`, a queue of your own in front of it, or a watcher that guesses from `peers` why somebody left.
+
+<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/MeshSeam.kt#hubMesh -->
+```kotlin
+val mesh = hubMesh(
+    selfId, emptyList(), dispatcher,
+    limits = MeshLimits(maxQueuedBytes = 1024 * 1024),
+    onEvent = { logger.info { "mesh: $it" } },
+)
+```
+
+`onEvent` is for a log line, and must return soon. Do not keep a roster from it: a peer that leaves in good order is no event, and neither is a socket
+that was closed without an error. `KtorMeshClientLoom`, `KtorHubLinkLoom`, `MuxServerLoom`, `hostedMesh` and `hostedOverlay` take `limits` and no `onEvent`.
+[Tuning a mesh](../extending-fabrics.md#tuning-a-mesh-and-logging-what-it-does) has the events.
+
 ## Durable storage
 
 **Intent:** keep a blob of bytes under a name so it is still there after a restart or a crash — "save this to disk", "persist it across launches", "write it somewhere it won't be lost". Don't hand-roll a write-temp-then-`fsync`-then-atomic-rename dance, an `expect`/`actual` file helper per platform, or an IndexedDB wrapper.

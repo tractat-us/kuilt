@@ -16,7 +16,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 /**
- * The flat in-memory mesh ([meshSeam]) satisfies the principal-attestation contract: a link admitted
+ * The flat in-memory mesh ([peerMesh]) satisfies the principal-attestation contract: a link admitted
  * carrying a [Principal] (via [withPrincipal]) is reported on the mesh's [PrincipalRoster], updates on
  * reconnect, and clears on drop/close.
  *

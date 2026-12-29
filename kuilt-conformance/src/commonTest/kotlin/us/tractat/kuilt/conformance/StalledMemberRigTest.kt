@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -158,7 +159,7 @@ class StalledMemberRigTest {
             ends[i] += mine
             ends[j] += theirs
         }
-        ends.mapIndexed { i, links -> async { hubMesh(PeerId("peer-$i"), links, dispatcher, maxQueuedBytes = 1) } }.awaitAll()
+        ends.mapIndexed { i, links -> async { hubMesh(PeerId("peer-$i"), links, dispatcher, limits = MeshLimits(maxQueuedBytes = 1)) } }.awaitAll()
     }
 
     private fun harness(sender: (Seam) -> Seam, declared: () -> StalledMember): MeshConformanceSuite =

@@ -12,7 +12,7 @@ Three pieces, two of them topology builders:
 
 - **`Connection`** — the SPI one duplex link implements.
 - **`identified()`** — one `Connection` → a 2-peer `Seam`.
-- **`meshSeam()`** — N `Connection`s → one fully-connected N-peer `Seam`.
+- **`peerMesh()`** — N `Connection`s → one fully-connected N-peer `Seam`.
 
 See [Composing a Seam](composing-a-seam.md) for how these sit alongside
 `CompositeLoom` (multipath) and `MuxSeam` (channel splitting) on the
@@ -76,22 +76,22 @@ and delivery from the remote, proven by the contract test:
 (`connectionPair()` is a test helper that returns the two ends of an in-memory `Connection`;
 production supplies a real link.)
 
-## `meshSeam()` — an N-peer mesh
+## `peerMesh()` — an N-peer mesh
 
-Given one `Connection` to each prospective peer, `meshSeam()` weaves them into a single
+Given one `Connection` to each prospective peer, `peerMesh()` weaves them into a single
 fully-connected N-peer `Seam`. Unlike `identified()` it does **not** need you to
 name the remotes: it greets the far end of each link to learn the remote `PeerId`. Two
 peers that dial each other at the same moment end up on the same single link with no
 coordination.
 
 ```kotlin
-val mesh: Mesh = meshSeam(me, connections = listOf(connectionToB, connectionToC), dispatcher)
+val mesh: Mesh = peerMesh(me, connections = listOf(connectionToB, connectionToC), dispatcher)
 ```
 
 Say your phone's link dies and you dial again. The other end may still
 hold the old link. Your new one says that you have no other, so both ends take it. You keep nothing from one dial to the next.
 
-`meshSeam()` suspends until every greeting completes, then returns a `Mesh` (a
+`peerMesh()` suspends until every greeting completes, then returns a `Mesh` (a
 `Seam` plus `addLink`). Each peer's roster includes itself and every reachable
 remote:
 

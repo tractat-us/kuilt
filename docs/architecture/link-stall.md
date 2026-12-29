@@ -351,7 +351,7 @@ that pump's order at the end of a link: the frames already taken first, then the
 
 | Fabric | How it gets the rule | What it gains |
 |---|---|---|
-| a mesh, over TCP or WebSocket | `PacedConnection`, through `meshSeam` | A slow reader is kept. Over WebSocket, at most one window waits in Ktor's queue, and a stopped peer goes in 10 s, with or without a ping. |
+| a mesh, over TCP or WebSocket | `PacedConnection`, through `peerMesh` | A slow reader is kept. Over WebSocket, at most one window waits in Ktor's queue, and a stopped peer goes in 10 s, with or without a ping. |
 | TCP between two peers (`TcpLoom`) | `PacedConnection`, through `greeted`, when both Hellos ask. Built. | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as before. |
 | WebSocket between two peers (`WebSocketSeam`) | the same `Hello` as TCP and the same flag, through `greeted` (#4565). Built. | The same as TCP. A frozen peer's messages no longer pile up (#4509). Older kuilt builds, and clients that are not kuilt, can no longer open this link. |
 | `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. See below for what else it needs. |
@@ -377,7 +377,7 @@ does today, in the clear. Then, on every link, at construction or later:
    the step that `MeshSeam.admitOrReject` does today straight after the hello.
 3. **Waiting for the far `Open` belongs to forming the link,** before the seam owns it. The caller who
    is forming the link bounds the wait and closes the link if it gives up: the accept pump's
-   `handshakeTimeout`, or whoever called `meshSeam`.
+   `handshakeTimeout`, or whoever called `peerMesh`.
 
 So nothing is ever sent to, or waits on, a link whose far end has not opened.
 
@@ -413,7 +413,7 @@ so today too, with the hello. Read in `MeshSeam`, and not run:
   design does not make it cheaper.
 
 **A mesh built from several links takes each one as it opens.** `buildMesh` builds the seam first, with no
-links, greets them all at once, and takes each link by the steps above. `meshSeam` returns when every link has been taken or has
+links, greets them all at once, and takes each link by the steps above. `peerMesh` returns when every link has been taken or has
 failed. If it waited for every far `Open` before reading any link, one far end that was slow to open
 would cost another its place: that other would have listed this end, sent to it, and had nothing counted.
 

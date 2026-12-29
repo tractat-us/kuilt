@@ -19,7 +19,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /**
- * [meshSeam] bounded-backpressure behaviour — mirrors [us.tractat.kuilt.core.InMemoryLoomPolicyTest]
+ * [peerMesh] bounded-backpressure behaviour — mirrors [us.tractat.kuilt.core.InMemoryLoomPolicyTest]
  * for the mesh fabric.
  *
  * The backpressure point in MeshSeam is the read-loop: when the spool is full, `spool.deliver`

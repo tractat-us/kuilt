@@ -293,7 +293,7 @@ class MeshSeamStallTest {
 
     @Test
     fun aLimitOfNothingIsRefused(): TestResult = test {
-        assertFailsWith<IllegalArgumentException> { hubMesh(me, emptyList(), testScheduler, stallBound = ZERO) }
+        assertFailsWith<IllegalArgumentException> { hubMesh(me, emptyList(), testScheduler, limits = MeshLimits(stallBound = ZERO)) }
     }
 
     private fun test(body: suspend TestScope.() -> Unit): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { body() }
@@ -303,7 +303,7 @@ class MeshSeamStallTest {
     private suspend fun TestScope.rig(stallBound: Duration = DEFAULT_MESH_STALL_BOUND, theirNonce: Byte = 0): Rig {
         val links = listOf(a, b).map { link(it, theirNonce) }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val mesh = async { hubMesh(me, links, dispatcher, Random(1), stallBound = stallBound) }.await()
+        val mesh = async { hubMesh(me, links, dispatcher, Random(1), limits = MeshLimits(stallBound = stallBound)) }.await()
         links.forEach { it.recording = true }
         return Rig(mesh, links[0], links[1])
     }

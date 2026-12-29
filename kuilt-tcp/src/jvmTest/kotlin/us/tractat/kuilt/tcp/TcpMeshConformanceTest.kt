@@ -24,6 +24,7 @@ import us.tractat.kuilt.conformance.meshStrangers
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -68,7 +69,7 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
             links[i] += tcpConnection(atI, Dispatchers.IO)
             links[j] += tcpConnection(atJ, Dispatchers.IO)
         }
-        links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i), stallBound = STALL_BOUND) } }.awaitAll()
+        links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i), limits = MeshLimits(stallBound = STALL_BOUND)) } }.awaitAll()
     }
 
     /** The end that dialed, whose receive buffer is fixed, and the end that accepted. One at a time, since the next one accepted is taken to be this one. */

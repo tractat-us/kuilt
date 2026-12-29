@@ -38,7 +38,7 @@ import kotlin.time.Instant
 
 /**
  * Gating integration test for the hosted-game hub: prove **prompt, in-order** RGA chat
- * forward-flow under [gameHost] over a star-shaped `meshSeam`, and that the cluster **survives**
+ * forward-flow under [gameHost] over a star-shaped `peerMesh`, and that the cluster **survives**
  * a client dropping off the fabric (no crash, survivors keep replicating).
  *
  * These are the first tests to drive [gameHost]/[gameJoin] over a star where the hub is the only
@@ -173,7 +173,7 @@ class HostedHubReplicationTest {
     /**
      * One holder for a started star + hosted game: the [hub] Seam, its [source] (so reconnect
      * tests can admit a fresh link via `source.offer(hubEnd)`), the chat [Quilter]s on the host
-     * and each client, and the dispatcher (so reconnect can build a fresh `meshSeam` on the same
+     * and each client, and the dispatcher (so reconnect can build a fresh `peerMesh` on the same
      * virtual clock).
      */
     private inner class HostedStarGame(
