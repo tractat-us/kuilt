@@ -221,6 +221,10 @@ final class us.tractat.kuilt.nw/NwBytesReceived { // us.tractat.kuilt.nw/NwBytes
     final fun toString(): kotlin/String // us.tractat.kuilt.nw/NwBytesReceived.toString|toString(){}[0]
 }
 
+final class us.tractat.kuilt.nw/NwConnectFailedException : kotlin/Exception { // us.tractat.kuilt.nw/NwConnectFailedException|null[0]
+    constructor <init>(kotlin/String) // us.tractat.kuilt.nw/NwConnectFailedException.<init>|<init>(kotlin.String){}[0]
+}
+
 final class us.tractat.kuilt.nw/NwConnectionClosed { // us.tractat.kuilt.nw/NwConnectionClosed|null[0]
     constructor <init>(us.tractat.kuilt.nw/NwConnectionId, kotlin/String? = ...) // us.tractat.kuilt.nw/NwConnectionClosed.<init>|<init>(us.tractat.kuilt.nw.NwConnectionId;kotlin.String?){}[0]
 
