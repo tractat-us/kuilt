@@ -118,7 +118,7 @@ look as if it received newer reports.** Here is what holds it up, and what does 
 
 ## Unsupported shapes, and how each one fails
 
-- **A scalar input has no identity.** `LWWRegister`, `ORMap`, `MVRegister` and `JsonNode.Leaf`
+- **A scalar input has no identity.** `LWWRegister`, `ORMap`, `MVRegister` and `JsonCrdt`
   contribute no dots (`Quilted.causalDots()` defaults to empty), so nothing stored in one can be
   named in a basis or counted as missing. The failure is silent: a budget kept in a register would
   be invisible to review. By construction, the prototype stores a preference as an appended

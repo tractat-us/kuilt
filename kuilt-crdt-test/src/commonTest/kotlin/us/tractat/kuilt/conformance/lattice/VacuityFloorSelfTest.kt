@@ -246,13 +246,9 @@ internal class VacuityFloorSelfTest {
      * dead still gets drawn, and every draw of it is now a step that changes nothing. The retirement
      * floor cannot see it, because replica 0's shape plus replica 0's own exploration clear 10% on
      * their own (see [VacuityFloors]).
-     *
-     * `JsonCrdt` is excluded and the exclusion is the honest part: its healthy and crippled rates
-     * are 11.5% and 13.7%, 2.2 points apart, and a ceiling between them would red on any generator
-     * edit. Its constant targets the leading-assert pin instead, and its binding comment says so.
      */
     @Test
-    fun retirementDeadOffReplicaZeroBreachesEveryBindingThatCanSeparateIt() {
+    fun retirementDeadOffReplicaZeroBreachesEveryRetiringBinding() {
         assertAll(
             *bindingsWhoseCeilingCatchesDeadRetirement().map { (name, harness) ->
                 {
@@ -314,8 +310,7 @@ internal class VacuityFloorSelfTest {
     }
 
     /**
-     * Every retiring binding whose ceiling is set to separate the crippled arm — all twelve except
-     * `JsonCrdt`, for the reason given on the test above.
+     * Every retiring binding whose ceiling is set to separate the crippled arm: all twelve.
      *
      * Listed rather than derived. A registry that walked the package would silently shrink to
      * nothing if the derivation broke, and a test that asserts over an empty list is the vacuity
@@ -326,6 +321,7 @@ internal class VacuityFloorSelfTest {
         "CausalDotSet" to CausalDotSetConvergenceTest().newHarness(),
         "EphemeralMap" to EphemeralMapConvergenceTest().newHarness(),
         "Fugue" to FugueConvergenceTest().newHarness(),
+        "JsonCrdt" to JsonCrdtConvergenceTest().newHarness(),
         "LWWMap" to LWWMapConvergenceTest().newHarness(),
         "LWWRegister" to LWWRegisterConvergenceTest().newHarness(),
         "MovableTree" to MovableTreeConvergenceTest().newHarness(),
