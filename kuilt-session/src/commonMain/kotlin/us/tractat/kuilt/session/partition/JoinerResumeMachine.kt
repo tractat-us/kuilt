@@ -32,7 +32,7 @@ import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.session.partition.JoinerResumeMachine")
 
-/** When a joiner gives up its return at the latest, whatever arrives (#3620). A frame of 16 MiB at 40 KiB/s takes 6.8 minutes. */
+/** When a joiner gives up its return at the latest, whatever arrives (#3620), unless its `reconnectWindow` is longer. A frame of 16 MiB at 40 KiB/s takes 6.8 minutes. */
 internal val LONGEST_RETURN: Duration = 10.minutes
 
 /**

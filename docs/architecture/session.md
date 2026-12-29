@@ -144,8 +144,15 @@ Enforcer: tests, `SlowLinkAdmissionTest`.
 
 **A large frame of the host's costs a returning joiner nothing (#3620).** Its Hello goes ahead, the host gives the seat back, and the
 `Welcome` waits behind the frame. So the joiner's window of 60 s and the 15 s of each attempt start again while bytes come from the
-host, by the same `PatientWait` as in an admission. The return ends after 10 minutes, whatever arrives. Each time the window moves,
+host at 3 KiB/s or more, and they stand still until the joiner's own Hello has left the device. It is the same `PatientWait` as in an
+admission. The return ends after 10 minutes, whatever arrives, or after `reconnectWindow` if that is longer. Each time the window moves,
 the joiner's room says so with another `WindowOpened`.
+
+**Once the host has refused, the window moves no more.** The refusal got through, so the link is quick enough. What was announced last
+stands, and the joiner says Hello again until then.
+
+**A host whose app has left the room can cost the joiner the 10 minutes.** If another channel of the same link goes on, a voice call
+say, its bytes look like those of a slow answer. Without them the joiner gives up after 60 s.
 
 **A large frame of the joiner's own, ahead of its Hello, can cost it the seat.** The host holds a seat for `reconnectWindow`, and until
 it reads the Hello it can't know that this link wants the room back. When the Hello comes later than that, the joiner is let in as a
