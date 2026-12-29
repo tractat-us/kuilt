@@ -158,7 +158,8 @@ public interface RaftNode {
     public val membership: StateFlow<ClusterConfig>
 
     /**
-     * The index of the highest log entry known to be committed by a quorum.
+     * The index of the highest log entry known to be committed by a quorum. While [needsUpdate] is `true`, only the entries
+     * before the first one that this node cannot read count here.
      *
      * Advances monotonically. An entry at index `i` is safe to apply to a
      * state machine once `commitIndex >= i`.
@@ -301,8 +302,11 @@ public interface RaftNode {
      * @throws LeadershipLostException if a forwarded proposal is rejected by the target leader
      *   (e.g. the leader stepped down); the caller may retry on the new leader.
      * @throws ForwardedProposalFailedException if the leader a proposal was forwarded to reports it
-     *   failed for a non-retryable reason. Do not retry the same command. No leader in this release
-     *   reports one (#2922).
+     *   failed for a non-retryable reason. Do not retry the same command. A leader whose kuilt is too old
+     *   to read the command reports one.
+     * @throws LogNeedsUpdateException while [needsUpdate] is `true`, and if it becomes `true` while the
+     *   call still waits for a leader. The command was not sent. A call whose command is already with a
+     *   leader goes on waiting for the answer.
      * @throws NotLeaderException only in terminal cases: the node is [close]d, or the leader
      *   is rejecting proposals because a leadership transfer is in flight. A torn transport seam
      *   is not one of them: the call suspends instead (see above, #3053).

@@ -19,6 +19,7 @@ import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.DedupKey
 import us.tractat.kuilt.raft.LogEntry
+import us.tractat.kuilt.raft.LogNeedsUpdateException
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.NotLeaderException
 import us.tractat.kuilt.raft.RaftNode
@@ -85,6 +86,9 @@ public class FakeRaftNode(
 
     private val _commitIndex = MutableStateFlow(initialCommitIndex)
     override val commitIndex: StateFlow<Long> = _commitIndex.asStateFlow()
+
+    private val _needsUpdate = MutableStateFlow(false)
+    override val needsUpdate: StateFlow<Boolean> = _needsUpdate.asStateFlow()
 
     private val committedChannel = Channel<Committed>(
         capacity = DeliveryPolicy.DEFAULT_CAPACITY,
@@ -172,7 +176,8 @@ public class FakeRaftNode(
     /**
      * Behavior of [propose]. Defaults to contract-faithful: throws [NotLeaderException]
      * unless [role] is [RaftRole.Leader], otherwise appends the command to [committed]
-     * and returns the resulting [LogEntry].
+     * and returns the resulting [LogEntry]. While [needsUpdate] is `true`, every proposal fails with
+     * [LogNeedsUpdateException] before this runs.
      *
      * Override to inject specific outcomes:
      * ```kotlin
@@ -216,6 +221,7 @@ public class FakeRaftNode(
      * copied onto whatever entry it returns.
      */
     private suspend fun proposeStamped(command: ByteArray, requestId: Long): LogEntry {
+        if (_needsUpdate.value) throw LogNeedsUpdateException()
         _proposals.add(command)
         val key = DedupKey(clientId, requestId)
         stampForNextCommit = key
@@ -252,6 +258,14 @@ public class FakeRaftNode(
     /** Set [commitIndex] to [index]. Does not push any entry onto [committed]. */
     public fun setCommitIndex(index: Long) {
         _commitIndex.value = index
+    }
+
+    /**
+     * Set [needsUpdate], as on a node that is too old for its log. A real node also stops [committed] and [commitIndex]
+     * there, so push nothing more while it is `true`.
+     */
+    public fun setNeedsUpdate(needed: Boolean) {
+        _needsUpdate.value = needed
     }
 
     /**

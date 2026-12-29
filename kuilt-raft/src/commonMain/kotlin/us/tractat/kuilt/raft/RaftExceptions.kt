@@ -27,9 +27,10 @@ public class LeadershipLostException(message: String = "leadership lost while pr
  * not catch this one: the leader judged the failure permanent, and sending the same command again
  * would fail the same way. Surface it to the caller instead of retrying.
  *
- * No leader in this release reports such a failure. A reused request id with changed command bytes
- * is reported as [RequestIdConflictException] instead, on the leader and the forwarder alike. This
- * type exists so that the receiving side already honours the wire's meaning when a leader does.
+ * A leader reports it when its kuilt is too old to read the command, which a newer kuilt wrote. The message
+ * then says so, and helps nobody but a developer: the leader's device needs the update, or another leader.
+ * A reused request id with changed command bytes is reported as [RequestIdConflictException] instead, on
+ * the leader and the forwarder alike.
  */
 public class ForwardedProposalFailedException(
     message: String = "the leader reported the forwarded proposal failed for a non-retryable reason",
