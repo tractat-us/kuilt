@@ -398,9 +398,10 @@ class RoutedRaftTransportTest {
         assertTrue(budgeted < innerLimit, "the relay must reserve room for its envelope")
         assertTrue(innerLimit - budgeted >= RELAY_HEADER_BUDGET, "reserve at least the header budget")
 
-        // A ceiling-sized chunk plus its envelope must still fit the inner frame limit.
-        val dest = NodeId("another-realistic-length-destination-node-id")
-        val wire = RaftRelay.encode(RaftRelay(self, dest, ByteArray(budgeted)))
+        // A ceiling-sized chunk plus its envelope must still fit the inner frame limit, whatever the ids and the bytes.
+        // 0x62 would cost two bytes in a list of numbers, where a zero costs one and hides that (#2747).
+        val chunk = ByteArray(budgeted) { 0x62 }
+        val wire = RaftRelay.encode(RaftRelay(NodeId("o".repeat(100)), NodeId("d".repeat(100)), chunk))
         assertTrue(wire.size <= innerLimit, "chunk + envelope (${wire.size}) must fit inner limit ($innerLimit)")
     }
 

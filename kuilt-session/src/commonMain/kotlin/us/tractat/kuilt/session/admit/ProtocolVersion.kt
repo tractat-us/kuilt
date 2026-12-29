@@ -423,6 +423,15 @@ import us.tractat.kuilt.identity.VersionRange
  * member reads the list and another does not, they stop sharing it. So [MIN_SUPPORTED] moves up to 29, and a v28 joiner is
  * refused with [RejectCode.ProtocolMismatch].
  *
+ * ## Version 30 — a relayed message is a byte string (#2747)
+ *
+ * Nothing in the handshake above changes. What changes are the two envelopes in which the servers of a `:kuilt-cluster` hand on what is
+ * for somebody else, a Raft message or a unicast: the message in it is a byte string, where it used to be a list of numbers.
+ *
+ * An older client joins a server's room, but neither reads what the other relays, so it would never get the log. So [MIN_SUPPORTED]
+ * moves up to 30, and a v29 joiner is refused with [RejectCode.ProtocolMismatch]. Between two servers there is no room and nothing
+ * checks this number, so the servers of a cluster upgrade together.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -434,10 +443,10 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 29
+    public const val CURRENT: Int = 30
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
-    public const val MIN_SUPPORTED: Int = 29
+    public const val MIN_SUPPORTED: Int = 30
 
     /**
      * The versions this build speaks, from [MIN_SUPPORTED] to [CURRENT]. A joiner states it in its Hello,
