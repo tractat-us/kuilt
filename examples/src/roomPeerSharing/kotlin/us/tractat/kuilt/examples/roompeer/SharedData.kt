@@ -69,6 +69,8 @@ private class SharedData(
     private val list = Shared(WatchedSeam(room.channel("list"), broken?.mutes), Rga.empty(), listSerializer(broken))
     private val map = Shared(WatchedSeam(room.channel("map"), broken?.mutes), LWWMap.empty(), mapSerializer(broken))
 
+    private var cleaning: RgaGcCoordinator<String>? = null
+
     /** One [Quilter], and what it sends. */
     private inner class Shared<S : Quilted<S>>(val seam: WatchedSeam, initial: S, serializer: KSerializer<S>) {
         val quilter = Quilter(replica = self, seam = seam, initial = initial, stateSerializer = serializer, scope = scope, config = CONFIG)
@@ -105,8 +107,12 @@ private class SharedData(
         },
         // The next delta of the list is lost on the way, to everybody.
         "lose" to { list.seam.loseNext { say("lost", "delta") } },
-        // From now on this member removes from the log what everybody has seen removed.
-        "purge" to { list.quilter.run { RgaGcCoordinator(state, cutFrontier, deliveredLocal, ::apply, scope = scope) } },
+        // From now on, and until `rest`, this member removes from the log what everybody has seen removed.
+        "purge" to { cleaning = list.quilter.run { RgaGcCoordinator(state, cutFrontier, deliveredLocal, ::apply, scope = scope) } },
+        "rest" to {
+            checkNotNull(cleaning).close()
+            say("rests", "")
+        },
         "rounds" to { count ->
             val wrong = coroutineScope {
                 listOf(async { list.rounds("list", count.toInt()) }, async { map.rounds("map", count.toInt()) }).awaitAll().flatten()

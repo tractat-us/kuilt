@@ -88,6 +88,9 @@ class ReleasedBuildDataTest {
             cleaner.tell("purge")
             val patience = if (cleaner == ann && breaks != null) BROKEN_CLEAN_UP else peers.limit
             peers.agree("that ${cleaner.id} took it out of the log", patience) { it.kept == left }
+            // Else the next clean-up could be this one's.
+            cleaner.tell("rest")
+            cleaner.until("its rest") { "rests " in cleaner.said }
         }
         everybody.forEach { it.tell("add ${it.id}-5") }
         peers.agree("on what came after the clean-up") { peer -> everybody.all { "${it.id}-5" in peer.elements } }
