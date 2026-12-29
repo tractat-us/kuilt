@@ -8,7 +8,7 @@
 #       no row for the design.
 #
 # A variant is the design, or the design with one rule changed. A scope whose name starts with "random" is
-# not searched: each of the WORKERS takes WALKS random walks through it (2000), each of at most 600 steps. A run that LIMIT (900
+# not searched: each of the WORKERS takes WALKS random walks through it (2000), each of at most 600 steps. A run that LIMIT (2400
 # seconds) stops before it is done says UNFINISHED, and that is no result.
 # JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2, and
 # WORKERS, the threads of each, to 2. Each run gets a fresh directory under OUT, and leaves its log there.
@@ -141,7 +141,7 @@ CFG
     [ -n "$mode" ] || echo "SYMMETRY Symmetry"
 } > "$dir/Run.cfg"
 workers=${WORKERS:-2}
-limit=${LIMIT:-900}
+limit=${LIMIT:-2400}
 (cd "$dir" && timeout "$limit" "$JAVA" -Xmx3g -XX:+UseParallelGC -XX:ActiveProcessorCount="$workers" \
     -Djava.io.tmpdir="$dir/tmp" -cp "$TLA2TOOLS" tlc2.TLC -nowarning -workers "$workers" $mode \
     -metadir "$dir/meta" Run.tla > "$dir/log" 2>&1) || true

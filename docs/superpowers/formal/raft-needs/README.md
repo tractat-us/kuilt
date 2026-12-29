@@ -66,8 +66,8 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 | `fourVoters` | 2 new, 2 old | * | 1 | | 47,009 |
 | `unevenLinks` | 2 new, 2 old | * | 0 | one new node hears only one old one | 9,864 |
 | `learner` | voters: 1 new, 2 old; 1 new learner | 1 | 1 | | 171,916 |
-| `promotesNew` | voters: 1 new, 2 old; 1 new learner | * | 1 | the learner takes the place of an old voter | 559,443 |
-| `removesNew` | voters: 2 new, 1 old; 1 old learner | * | 1 | the learner takes the place of a new voter | 619,849 |
+| `promotesNew` | voters: 1 new, 2 old; 1 new learner | * | 1 | the learner takes the place of an old voter | 1,044,073 |
+| `removesNew` | voters: 2 new, 1 old; 1 old learner | * | 1 | the learner takes the place of a new voter | 1,084,775 |
 
 \* These four begin with a new leader that has already written an entry which only the new nodes know, and nobody has it yet. Nobody writes after that. From an empty log and with one move more, an earlier form of `promotesNew` and
 `removesNew` passed 1.1 million states without an end, and that is no result.
@@ -78,7 +78,7 @@ The design holds `All` in every scope. `expected.txt` has every verdict.
 |---|---|---|
 | `randomFive` | 3 new, 2 old | 292,644 |
 | `randomFiveOld` | 2 new, 1 in between, 2 old | 287,995 |
-| `randomChange` | 3 new, 2 old; an old learner takes the place of a new voter, and up to 2 changes | 515,247 |
+| `randomChange` | 3 new, 2 old; an old learner takes the place of a new voter, and up to 2 changes | 512,585 |
 
 **The limit: `NeverWaits` fails** (`twoOld`). One new node writes X and goes, and the two old ones have it. One of them is the caretaker until the new node comes back, or one is updated.
 Nothing is lost.
@@ -98,10 +98,10 @@ Each variant changes one rule:
 | `snapshotSilent` | a snapshot does not say what it needs | `Safe` | an old app is given a snapshot of what it cannot read |
 | `forwardSilent` | a forwarded proposal does not say it either | `Safe` | an old leader writes it as an entry that anybody may read |
 | `noLogCheck` | a voter does not compare logs | `Safe` | a committed entry is lost. This is Raft's own rule, and shows that the model can lose one |
-| `countsOldTerms` | a leader commits an entry of an earlier term by counting its copies | `Safe` | the same, and why a caretaker does not commit |
+| `countsOldTerms` | a leader commits an entry of an earlier term by counting its copies | `Safe` | the same |
 | `votesTwice` | a voter does not remember its vote | `OneLeader` | two leaders in one term. Raft's own rule too |
-| `writesNothing` | the caretaker writes no empty entry, commits nothing and finishes no change of voters | nothing | it is as safe, and the code would need a second kind of leader |
-| `alwaysLate` | a node that is too old does not stand at all while one that is not could win | nothing | so standing late cannot leave the group with nobody who stands |
+| `writesNothing` | the caretaker writes no empty entry, commits nothing and finishes no change of voters | nothing in `twoOld`, `crashes` and `unevenLinks` | it is as safe, and the code would need a second kind of leader |
+| `alwaysLate` | a node that is too old does not stand at all while one that is not could win | nothing in those three and `fourVoters` | so standing late cannot leave the group with nobody who stands |
 
 `NoCaretaker`, `NeverHandedOver` and `NeverFinishes` must fail too. They show that the model reaches a caretaker, a hand-over that worked, and a caretaker that finishes a change of voters.
 
@@ -117,7 +117,7 @@ Each variant changes one rule:
 - **A new node that others do not hear.** `unevenLinks` has one. The caretaker is deposed by it, wins again, and then takes the other new node.
 - **A change of voters that becomes committed during a hand-over.** The caretaker finished it at once in an earlier form. The voter that it had chosen then lacked an entry and lost. It cost one election, and broke nothing. Now the caretaker writes nothing until
   the hand-over is over.
-- **A learner or a change of voters.** A caretaker changes no voters. A learner cannot take over from it. A node that a change makes a voter can, once the caretaker has that change in its log. If it has not, the
+- **A learner or a change of voters.** A caretaker begins no change of voters. A learner cannot take over from it. A node that a change makes a voter can, once the caretaker has that change in its log. If it has not, the
   group may wait, and *able* leaves that case out.
 
 `holds` means none within the scope, not a proof.
@@ -134,7 +134,7 @@ docs/superpowers/formal/raft-needs/run-tlc.sh neverStands crashes Goes
 docs/superpowers/formal/raft-needs/run-tlc.sh --matrix
 ```
 
-The matrix takes about ten minutes with five runs at once (`JOBS=5`) on a busy laptop. Neither Gradle nor CI runs it. A `VIOLATED` run leaves its trace in the log under `OUT`.
+The matrix takes about 45 minutes with four runs at once (`JOBS=4`) on a busy laptop. `promotesNew` and `removesNew` take most of it, about a quarter of an hour each with `WORKERS=4`. Neither Gradle nor CI runs it. A `VIOLATED` run leaves its trace in the log under `OUT`.
 
 ## What it leaves out
 
