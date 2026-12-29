@@ -1,11 +1,10 @@
-package us.tractat.kuilt.crdt.recreate
+package us.tractat.kuilt.crdt
 
-import us.tractat.kuilt.crdt.Dot
-import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class PositionTest {
@@ -46,5 +45,38 @@ class PositionTest {
                 { assertEquals(list.toList(), list.sorted()) },
             )
         }
+    }
+
+    /**
+     * Bob types, Ann adds something after it, and Bob hears of that and types on. His next element goes on with
+     * his own run, though hers is the newer neighbour. Hung beside hers, it would be a piece of its own.
+     */
+    @Test
+    fun whoeverHearsOfAnotherWhileTypingGoesOnWithTheirOwnRun() {
+        val (ann, bob) = people
+        for (backwards in listOf(false, true)) {
+            fun beside(own: Position, others: Position?, dot: Dot) =
+                if (backwards) Position.between(others, own, dot) else Position.between(own, others, dot)
+            val first = Position.between(null, null, Dot(bob, 1)).let { beside(it, null, Dot(bob, 2)) }
+            val hers = beside(first, null, Dot(ann, 1))
+            val next = beside(first, hers, Dot(bob, 3))
+            assertAll(
+                { assertTrue(hers.age > first.age, "hers is the newer neighbour") },
+                { assertEquals(first.hops.map { it.author to it.run }, next.hops.map { it.author to it.run }, "backwards=$backwards") },
+            )
+        }
+    }
+
+    /** No age is too high to go on from, though no real list gets there. */
+    @Test
+    fun theHighestAgeStillLeavesRoom() {
+        val old = Position(Position.between(null, null, Dot(people[0], 1)).hops, age = Long.MAX_VALUE)
+        val next = Position.between(old, null, Dot(people[1], 1))
+        assertAll({ assertTrue(old < next) }, { assertEquals(Long.MAX_VALUE, next.age) })
+    }
+
+    @Test
+    fun aPositionNeedsAStep() {
+        assertFailsWith<IllegalArgumentException> { Position(emptyList(), age = 1) }
     }
 }

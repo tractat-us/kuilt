@@ -1,5 +1,6 @@
 package us.tractat.kuilt.crdt.recreate
 
+import us.tractat.kuilt.crdt.Document
 import us.tractat.kuilt.crdt.ReplicaId
 import kotlin.random.Random
 
@@ -78,29 +79,29 @@ internal class RunsStayWhole<L>(private val type: ListUnderTest<L>, private val 
     }
 }
 
-/** The list in a [ProposedDocument]. */
-internal object ProposedList : ListUnderTest<Document> {
+/** The list in a [StoredDocument]. */
+internal object StoredList : ListUnderTest<Document> {
     private val path = listOf(Go.Key("p"))
-    override val empty: Document = ProposedDocument.empty
+    override val empty: Document = StoredDocument.empty
     override fun insert(list: Document, author: ReplicaId, index: Int, value: Int): Document = list.piece(inserted(list, author, index, value))
     override fun remove(list: Document, author: ReplicaId, index: Int): Document = list.piece(removed(list, author, index))
     override fun merge(left: Document, right: Document): Document = left.piece(right)
     override fun read(list: Document): List<Int> =
-        (ProposedDocument.view(list)["p"] as Json.List?)?.elements.orEmpty().map { stampOf((it as Json.Value).candidates.single()) }
+        (StoredDocument.view(list)["p"] as Json.List?)?.elements.orEmpty().map { stampOf((it as Json.Value).candidates.single()) }
 
     fun inserted(list: Document, author: ReplicaId, index: Int, value: Int): Document =
-        ProposedDocument.act(list, author, Edit.Insert(path, index, stamped(value)))
-    fun removed(list: Document, author: ReplicaId, index: Int): Document = ProposedDocument.act(list, author, Edit.Remove(path + Go.Index(index)))
+        StoredDocument.act(list, author, Edit.Insert(path, index, stamped(value)))
+    fun removed(list: Document, author: ReplicaId, index: Int): Document = StoredDocument.act(list, author, Edit.Remove(path + Go.Index(index)))
 }
 
 /** The same list as the changes that somebody has, some of which may be missing though others build on them. */
-internal object ProposedListWithGaps : ListUnderTest<Set<Document>> {
+internal object StoredListWithGaps : ListUnderTest<Set<Document>> {
     override val empty: Set<Document> = emptySet()
     override fun insert(list: Set<Document>, author: ReplicaId, index: Int, value: Int): Set<Document> =
-        list + ProposedList.inserted(whole(list), author, index, value)
-    override fun remove(list: Set<Document>, author: ReplicaId, index: Int): Set<Document> = list + ProposedList.removed(whole(list), author, index)
+        list + StoredList.inserted(whole(list), author, index, value)
+    override fun remove(list: Set<Document>, author: ReplicaId, index: Int): Set<Document> = list + StoredList.removed(whole(list), author, index)
     override fun merge(left: Set<Document>, right: Set<Document>): Set<Document> = left + right
-    override fun read(list: Set<Document>): List<Int> = ProposedList.read(whole(list))
+    override fun read(list: Set<Document>): List<Int> = StoredList.read(whole(list))
     override fun part(list: Set<Document>, random: Random): Set<Document> = list.filterTo(mutableSetOf()) { random.nextInt(3) != 0 }
-    private fun whole(changes: Set<Document>): Document = changes.fold(ProposedList.empty, Document::piece)
+    private fun whole(changes: Set<Document>): Document = changes.fold(StoredList.empty, Document::piece)
 }

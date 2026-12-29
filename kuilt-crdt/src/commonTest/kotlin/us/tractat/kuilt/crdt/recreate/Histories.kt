@@ -270,7 +270,7 @@ internal class HistorySearch<D : Any>(
 }
 
 /**
- * Long histories, drawn at random: [actions] by [people], over nested objects and [lists]. What cannot be done, such as
+ * Long histories, drawn at random: [actions] by [people], over nested objects and lists. What cannot be done, such as
  * a remove where nothing is, is drawn again. So [Findings.histories] tells how long they came out. After each action
  * three readers with a random part of the changes merge them in pairs, some of them twice.
  */
@@ -279,7 +279,6 @@ internal class RandomHistories<D : Any>(
     private val people: Int,
     private val actions: Int,
     private val gaps: Boolean,
-    private val lists: Boolean = true,
 ) {
     private val findings = Findings()
     private val judge = Judge(document, findings)
@@ -323,12 +322,11 @@ internal class RandomHistories<D : Any>(
 
     private fun action(random: Random): Action {
         val path = mutableListOf<Way>(Way.Key(if (random.nextInt(4) == 0) "s" else "p"))
-        while (path.size < 5 && random.nextInt(5) > 1) path += if (lists && random.nextBoolean()) Way.Nth(random.nextInt(8)) else Way.Key(if (random.nextBoolean()) "x" else "y")
-        val shape = Shape.entries[random.nextInt(Shape.entries.size + 4) % Shape.entries.size]
-            .let { if (random.nextInt(3) == 0 && (lists || it != Shape.LIST)) it else Shape.VALUE }
+        while (path.size < 5 && random.nextInt(5) > 1) path += if (random.nextBoolean()) Way.Nth(random.nextInt(8)) else Way.Key(if (random.nextBoolean()) "x" else "y")
+        val shape = Shape.entries[random.nextInt(Shape.entries.size + 4) % Shape.entries.size].let { if (random.nextInt(3) == 0) it else Shape.VALUE }
         return when (random.nextInt(10)) {
             in 0..2 -> Action.Write(path, shape)
-            in 3..6 -> if (lists) Action.Insert(path, random.nextInt(6), shape) else Action.Write(path, shape)
+            in 3..6 -> Action.Insert(path, random.nextInt(6), shape)
             else -> Action.Remove(path)
         }
     }
@@ -382,20 +380,12 @@ internal object Alphabets {
         Action.Remove(at("p", ELEMENT)),
     )
 
-    /** The sets for a document that has no lists: a value and an object at one key, and an object in an object. */
-    val withoutLists: Map<String, List<Action>> = mapOf(
-        "fields" to fields,
-        "a value and an object at one key" to listOf(
-            Action.Write(at("p")), Action.Write(at("p"), Shape.EMPTY), Action.Write(at("p"), Shape.OBJECT),
-            Action.Write(at("p", "q")), Action.Remove(at("p", "q")), drop,
-        ),
-        "an object in an object" to listOf(
-            Action.Write(at("p", "q")), Action.Write(at("p", "q", "v")), Action.Write(at("p", "q", "w")),
-            Action.Remove(at("p", "q", "v")), Action.Remove(at("p", "q")), drop,
-        ),
+    val objectInObject: List<Action> = listOf(
+        Action.Write(at("p", "q")), Action.Write(at("p", "q", "v")), Action.Write(at("p", "q", "w")),
+        Action.Remove(at("p", "q", "v")), Action.Remove(at("p", "q")), drop,
     )
 
     val all: Map<String, List<Action>> = mapOf(
-        "fields" to fields, "list" to list, "edits" to edits, "kinds" to kinds, "list in object" to listInObject, "inside elements" to insideElements,
+        "fields" to fields, "object in object" to objectInObject, "list" to list, "edits" to edits, "kinds" to kinds, "list in object" to listInObject, "inside elements" to insideElements,
     )
 }
