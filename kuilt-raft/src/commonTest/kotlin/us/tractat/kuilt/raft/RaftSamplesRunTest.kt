@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * Runs every `@sample` in `:kuilt-raft`. Mirrors `StoreSamplesRunTest`.
@@ -34,5 +35,18 @@ class RaftSamplesRunTest {
     @Test
     fun noPeerRaftTransportHolds(): TestResult = raftRunTest {
         sampleNoPeerRaftTransport(backgroundScope, fastRaftConfig())
+    }
+
+    @Test
+    fun addAVoterHolds(): TestResult = raftRunTest {
+        val (a, b, c) = listOf(NodeId("a"), NodeId("b"), NodeId("c"))
+        val sim = RaftSimulation(listOf(a, b, c), this, backgroundScope) { id, transport, storage, scope ->
+            scope.raftNode(ClusterConfig(setOf(a), setOf(b, c) - id), transport, storage, fastRaftConfig())
+        }
+        sim.crash(c)
+        val leader = sim.awaitLeader(among = setOf(a))
+        sampleAddAVoter(leader, joiner = b)
+        sampleAddAVoter(leader, joiner = c)
+        assertEquals(ClusterConfig(setOf(a, b), setOf(c)), leader.membership.value, "b is a voter, and c, which is away, is not")
     }
 }

@@ -411,12 +411,8 @@ public interface RaftNode {
      * ## A new voter is a learner first
      *
      * The leader makes a node a voter only once that node has accepted something from it in its current term. Only a
-     * member is sent anything, so add the node as a learner, then make it a voter in a second change:
-     *
-     * ```
-     * node.changeMembershipWithRetry(ClusterConfig(voters, learners = setOf(joiner)))
-     * node.changeMembershipWithRetry(ClusterConfig(voters + joiner))
-     * ```
+     * member is sent anything, so add the node as a learner, then make it a voter in a second change. The sample below
+     * does it, with [changeMembershipWithRetry] to wait for the answer.
      *
      * A node that is away then costs nobody anything. As a voter it would count against the majority at once, and one
      * that has never heard of the leader can refuse it when it comes back, which could stop the group for good. A voter
@@ -439,6 +435,8 @@ public interface RaftNode {
      *   helps only if the transport's budget grows.
      * - [LeadershipLostException] — leadership was lost mid-transition; the change may
      *   or may not have committed on some nodes.
+     *
+     * @sample us.tractat.kuilt.raft.sampleAddAVoter
      */
     public suspend fun changeMembership(target: ClusterConfig): ClusterConfig {
         throw NotLeaderException("changeMembership: not the current leader")

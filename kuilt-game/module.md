@@ -26,7 +26,8 @@ val session = backgroundScope.gameNode(seam, voterIds, raftConfig = raftConfig)
 Exactly one peer calls `gameHost`; every other peer calls `gameJoin`. The host
 bootstraps a singleton-voter cluster, detects duplicate-host declarations via lobby
 presence (`DuplicateHostException`), and admits each connecting peer as
-learner → voter until the cluster reaches `peerCount` voters.
+learner → voter until the cluster reaches `peerCount` voters. A joiner that is
+away gets its seat when it answers, and the others play on without its vote meanwhile.
 
 `gameHost` requires a wall `clock`, for heartbeat liveness and lobby presence. `gameJoin` and
 `gameSpectate` take the wall clock as `presenceWallClock`. With it, a player that restarts under the

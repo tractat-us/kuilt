@@ -296,3 +296,32 @@ val second = restarted.propose("deal".encodeToByteArray())
 check(second.index > first.index)
 check(restarted.leader.value == self)
 ```
+
+## Adding a voter to a running Raft group
+
+**Intent:** let one more device vote, or replace one that is gone, while the group goes on.
+**Primitive:** `RaftNode.changeMembershipWithRetry` (`:kuilt-raft`), twice: as a learner, then as a voter.
+
+**One step is refused.** The leader makes a node a voter only once that node has accepted something from it in its term, and it
+sends to members alone. Until then it throws `VoterHasNotAnsweredException`, which names the nodes, and changes nothing. A node that
+is no learner can never answer, so for one of those no retry helps.
+
+The reason is that a new voter counts against the majority at once. One that is away could stop the group, and one that has never
+heard of the leader can refuse it when it comes back.
+
+A voter that stays one is not asked, so you can always remove a dead one. `gameHost` does all this for its players.
+
+<!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleAddAVoter -->
+```kotlin
+val now = leader.membership.value
+
+// A learner first. The leader sends it the log, and it counts toward no majority. A joiner that never comes costs nobody anything.
+leader.changeMembershipWithRetry(ClusterConfig(now.voters, now.learners + joiner))
+
+// Then a voter. This tries for about four seconds, until the joiner has answered.
+try {
+    leader.changeMembershipWithRetry(ClusterConfig(now.voters + joiner, now.learners - joiner))
+} catch (e: VoterHasNotAnsweredException) {
+    // It is away. The group goes on without its vote, and `e.nodes` says who is missing. Try again when it is back.
+}
+```
