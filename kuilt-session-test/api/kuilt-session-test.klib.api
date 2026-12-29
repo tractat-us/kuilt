@@ -81,6 +81,7 @@ final class us.tractat.kuilt.session.test/FakeRoom : us.tractat.kuilt.session/Ro
         final val state // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.state|{}state[0]
             final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.state.<get-state>|<get-state>(){}[0]
 
+        final fun arrivedFrom(us.tractat.kuilt.core/PeerId): kotlin/Long? // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.arrivedFrom|arrivedFrom(us.tractat.kuilt.core.PeerId){}[0]
         final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
         final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
         final suspend fun deliver(us.tractat.kuilt.core/PeerId, kotlin/ByteArray) // us.tractat.kuilt.session.test/FakeRoom.FakeChannelSeam.deliver|deliver(us.tractat.kuilt.core.PeerId;kotlin.ByteArray){}[0]
