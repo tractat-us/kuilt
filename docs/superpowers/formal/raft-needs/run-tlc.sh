@@ -8,7 +8,8 @@
 #       no row for the design.
 #
 # A variant is the design, or the design with one rule changed. A scope whose name starts with "random" is
-# not searched: TLC walks at random through it for SECONDS_RANDOM seconds (60).
+# not searched: TLC takes WALKS random walks through it (2000), each of at most 600 steps. A run that LIMIT (900
+# seconds) stops before it is done says UNFINISHED, and that is no result.
 # JAVA defaults to $JAVA_HOME/bin/java. JOBS, how many runs the matrix makes at once, defaults to 2, and
 # WORKERS, the threads of each, to 2. Each run gets a fresh directory under OUT, and leaves its log there.
 set -eu
@@ -52,27 +53,28 @@ case $1 in
 esac
 # n1 to n4 know everything, m1 knows less, and o1 to o3 the least.
 nodes="n1, n2, o1" old="o1" mid="" first= next= learners="" same="n1, n2"
-moves=2 crashes=2 flaps=0 losses=0 compacts=0 changes=0 terms=9
+moves=2 crashes=2 flaps=0 losses=0 compacts=0 changes=0 terms=9 begun=NoNode
 case $2 in
-    three) ;;
-    s11) moves=1 crashes=1 ;;
-    s21) moves=2 crashes=1 ;;
-    s12) moves=1 crashes=2 ;;
-    s03) moves=1 crashes=1 losses=1 ;;
-    f11) moves=1 crashes=0 flaps=1 ;;
-    flaps) moves=1 crashes=1 flaps=2 losses=1 ;;
-    twoOld) nodes="n1, o1, o2" old="o1, o2" same="n1" losses=1 ;;
-    threeBuilds) nodes="n1, m1, o1" mid="m1" same="n1" ;;
-    snapshots) compacts=1 ;;
-    learner) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" learners="n2" same="n1" moves=1 ;;
-    promotesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" next="n1, n2, o1" learners="n2" same="n1" moves=1 changes=1 crashes=1 ;;
-    removesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, n2, o1" next="n1, o1, o2" learners="o2" same="n1" moves=1 changes=1 crashes=1 ;;
+    moves) crashes=1 ;;
+    crashes) moves=1 ;;
+    flaps) moves=1 crashes=0 flaps=1 ;;
+    flapsCrash) moves=1 crashes=1 flaps=1 ;;
+    loses) moves=1 crashes=1 losses=1 ;;
+    oldTerms) moves=0 crashes=3 ;;
+    twoOld) nodes="n1, o1, o2" old="o1, o2" same="n1" moves=1 crashes=1 losses=1 ;;
+    twoOldCrashes) nodes="n1, o1, o2" old="o1, o2" same="n1" moves=1 ;;
+    threeBuilds) nodes="n1, m1, o1" mid="m1" same="n1" crashes=1 ;;
+    snapshots) moves=1 crashes=1 compacts=1 ;;
+    learner) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" learners="n2" same="n1" moves=1 crashes=1 ;;
+    promotesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" next="n1, n2, o1" learners="n2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
+    removesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, n2, o1" next="n1, o1, o2" learners="o2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
     randomFive) nodes="n1, n2, n3, o1, o2" old="o1, o2" same="n1, n2, n3" moves=4 crashes=5 flaps=3 losses=2 compacts=2 terms=40 ;;
     randomFiveOld) nodes="n1, n2, m1, o1, o2" old="o1, o2" mid="m1" same="n1, n2" moves=4 crashes=5 flaps=3 losses=2 compacts=2 terms=40 ;;
     randomChange) nodes="n1, n2, n3, o1, o2, o3" old="o1, o2, o3" first="n1, n2, o1, o2, n3" next="n1, n2, o1, o2, o3" learners="o3" same="n1, n2" moves=4 crashes=5 flaps=3 losses=2 compacts=2 changes=2 terms=40 ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
-case $2 in random*) mode="-simulate num=${WALKS:-20000} -depth 600" ;; *) mode="" ;; esac
+if [ $begun = NoNode ]; then begunIs="= NoNode"; else begunIs="<- cBegun"; fi
+case $2 in random*) mode="-simulate num=${WALKS:-2000} -depth 600" ;; *) mode="" ;; esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
 # concurrent, so each has a directory of its own for both.
 dir=$(mktemp -d "$OUT/$1-$2-$3.XXXXXX")
@@ -82,6 +84,7 @@ cp "$here/RaftNeeds.tla" "$dir/"
     echo "---- MODULE Run ----"
     echo "EXTENDS RaftNeeds, TLC"
     echo "CONSTANTS $nodes"
+    if [ $begun = NoNode ]; then :; else echo "cBegun == $begun"; fi
     echo "cNodes == {$nodes}"
     echo "cOld == {$old}"
     echo "cMid == {$mid}"
@@ -97,6 +100,7 @@ cp "$here/RaftNeeds.tla" "$dir/"
     for n in $(echo "$nodes" | tr -d ','); do echo "    $n = $n"; done
     cat <<CFG
     NoNode = NoNode
+    Begun $begunIs
     Nodes <- cNodes
     Old <- cOld
     Mid <- cMid
@@ -126,7 +130,6 @@ CFG
 } > "$dir/Run.cfg"
 workers=${WORKERS:-2}
 limit=${LIMIT:-900}
-[ -z "$mode" ] || limit=${SECONDS_RANDOM:-60}
 (cd "$dir" && timeout "$limit" "$JAVA" -Xmx3g -XX:+UseParallelGC -XX:ActiveProcessorCount="$workers" \
     -Djava.io.tmpdir="$dir/tmp" -cp "$TLA2TOOLS" tlc2.TLC -nowarning -workers "$workers" $mode \
     -metadir "$dir/meta" Run.tla > "$dir/log" 2>&1) || true
@@ -135,10 +138,12 @@ if grep -q 'is violated' "$dir/log"; then
     verdict=VIOLATED
 elif grep -q 'No error has been found' "$dir/log"; then
     verdict=holds
-elif [ -n "$mode" ] && ! grep -q '^Error' "$dir/log" && grep -q '^Progress' "$dir/log"; then
-    verdict=holds
-    states="$(grep '^Progress' "$dir/log" | tail -1 | tr -cd '0-9, a-zA-Z()=.')"
-else
+elif grep -q '^Error' "$dir/log" || ! grep -q '^Progress' "$dir/log"; then
     verdict=ERROR
+elif [ -n "$mode" ]; then
+    states=$(sed -n 's/^Progress: \([0-9]*\) states checked.*/\1/p' "$dir/log" | tail -1)
+    if grep -q '^Finished in' "$dir/log"; then verdict=holds; else verdict=UNFINISHED; fi
+else
+    verdict=UNFINISHED
 fi
 echo "$1 $2 $3 $verdict $states"

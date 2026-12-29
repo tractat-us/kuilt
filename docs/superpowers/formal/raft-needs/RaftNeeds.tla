@@ -30,6 +30,7 @@ CONSTANTS
     ForwardSays,    \* so does a forwarded proposal, and a leader that knows less refuses it
     LogCheck,       \* a vote goes only to a log as good as the voter's
     OwnTermOnly,    \* a leader counts copies only of entries of its own term
+    Begun,          \* the leader that the group has when the search begins, with an entry that only the newest know; or NoNode
     NoNode
 
 VARIABLES
@@ -99,9 +100,11 @@ Up == {i \in Nodes : up[i]}
 
 -----------------------------------------------------------------------------
 Init ==
-    /\ term = [i \in Nodes |-> 0] /\ voted = [i \in Nodes |-> NoNode]
-    /\ log = [i \in Nodes |-> <<>>] /\ base = [i \in Nodes |-> 0] /\ snap = [i \in Nodes |-> 0]
-    /\ up = [i \in Nodes |-> TRUE] /\ role = [i \in Nodes |-> "F"]
+    /\ term = [i \in Nodes |-> IF Begun = NoNode THEN 0 ELSE 1]
+    /\ voted = [i \in Nodes |-> IF i \in FirstVoters THEN Begun ELSE NoNode]
+    /\ log = [i \in Nodes |-> IF i = Begun THEN <<NoOp(1), Entry(1, 2, 2, NoCfg)>> ELSE <<>>]
+    /\ base = [i \in Nodes |-> 0] /\ snap = [i \in Nodes |-> 0]
+    /\ up = [i \in Nodes |-> TRUE] /\ role = [i \in Nodes |-> IF i = Begun THEN "L" ELSE "F"]
     /\ votes = [i \in Nodes |-> {}] /\ commit = [i \in Nodes |-> 0] /\ tn = [i \in Nodes |-> 0]
     /\ chosen = <<>> /\ lost = FALSE
     /\ moves = 0 /\ crashes = 0 /\ flaps = 0 /\ losses = 0 /\ compacts = 0 /\ changes = 0
@@ -310,18 +313,22 @@ Works == \E i \in Nodes : Leads(i) /\ ~TooOld(i) /\ \E k \in 1..commit[i] : log[
 
 BestUp == {i \in Up : \A j \in Up : \/ LastTerm(log[i]) > LastTerm(log[j])
                                     \/ LastTerm(log[i]) = LastTerm(log[j]) /\ Len(log[i]) >= Len(log[j])}
-\* What a group may be asked for: a majority is up, and a voter among them knows everything there is in any log
+\* Those that a majority of those that are up would make a leader, if they stood
+Electable == {i \in Up : Promotable(i) /\ Quorum(PreVotes(i), CfgOf(log[i]))}
+KnowsAll(j) == \A i \in Nodes : \A k \in 1..Len(log[i]) : log[i][k].n <= Knows(j)
+\* What a group may be asked for: a majority is up, and whoever leads it has a voter that knows everything there is in any log.
+\* A node that a change makes a voter does not count for a leader that has not heard of the change.
 Able ==
-    /\ Up # {}
-    /\ \E b \in BestUp :
-        LET c == CfgOf(log[b]) IN
-        /\ Quorum(Up, c)
-        /\ \E j \in Up \cap VotersOf(c) : \A i \in Nodes : \A k \in 1..Len(log[i]) : log[i][k].n <= Knows(j)
+    /\ \E b \in BestUp : Quorum(Up, CfgOf(log[b]))
+    /\ \A b \in Electable : \E j \in Up \cap VotersOf(CfgOf(log[b])) : KnowsAll(j)
 
 NoDeadEnd == Able /\ ~Works => ENABLED Quiet
 Room == \A i \in Nodes : term[i] < MaxTerm
 Goes == NoDeadEnd /\ Room
 All == Safe /\ Goes
+
+(* This fails, and that is the limit of the design: with a majority up, the group may still wait for a node that knows enough *)
+NeverWaits == (\E b \in BestUp : Quorum(Up, CfgOf(log[b]))) /\ ~Works => ENABLED Quiet
 
 (* These must fail: they show that the model gets there *)
 NoCaretaker == \A i \in Nodes : ~Caretaker(i)
