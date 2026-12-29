@@ -115,7 +115,12 @@ subclassing `MeshConformanceSuite`.)
 A peer that errors or disconnects is dropped from `peers` and the mesh keeps
 running — it stays `Woven` until you call `close()`. A peer that dials in *after*
 construction is admitted live with `Mesh.addLink(connection)`, which runs the same
-greeting and dedup before adding it to the roster.
+greeting and dedup before adding it to the roster. It answers what became of the link:
+in use, a duplicate, or turned away and for how long.
+
+If you doubt the link to a peer that `peers` still lists, because your app has come back
+to the front, say, dial it again with `addLink(connection, redialOf = peer)`. Then the new
+link wins at both ends, and the peer never leaves `peers`.
 
 ## Beyond two topologies
 

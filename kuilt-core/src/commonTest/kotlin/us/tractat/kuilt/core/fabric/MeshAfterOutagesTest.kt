@@ -58,12 +58,17 @@ class MeshAfterOutagesTest {
 
     private var down = false
 
-    /** Three voters as a server cluster wires them: a mesh each for life, the lower id dials the higher, 200 ms to 30 s between dials. */
+    /**
+     * Three voters as a server cluster wires them: a mesh each for life, the lower id dials the higher, 200 ms to 30 s between dials.
+     *
+     * The first is the leader. **The other two say nothing to each other while they hear from it,** as in Raft. So nobody sees either of
+     * them read on.
+     */
     private fun votersAfter(outages: Int): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val waits = SEEDS.map { seed ->
             val meshes = List(3) { i -> testMesh("v$i", Random(seed * 10 + i)) }
             val jobs = meshes.flatMapIndexed { i, mesh ->
-                listOf(talk(mesh)) + meshes.drop(i + 1).mapIndexed { j, target ->
+                listOf(if (i == 0) talk(mesh) else follow(mesh, meshes[0].selfId)) + meshes.drop(i + 1).mapIndexed { j, target ->
                     backgroundScope.launch { keepDialling(mesh, target, backOff(seed * 100 + i * 10 + j)) }
                 }
             }
@@ -118,9 +123,12 @@ class MeshAfterOutagesTest {
         return waited
     }
 
-    /** Without any refusal it is 8 s: what is left of a dial's 10 s that began in the outage. */
+    /**
+     * Without any refusal it is 8 s to 10.1 s: what is left of the 10 s of a dial that began in the outage. The followers notice it only
+     * after 2 s, and so they dial just before its end.
+     */
     private fun assertSoon(waits: List<Duration>, after: String) {
-        assertEquals(emptyList(), waits.filter { it > 10.seconds }, "back after $waits, with $after")
+        assertEquals(emptyList(), waits.filter { it > 11.seconds }, "back after $waits, with $after")
     }
 
     /** An app that reads all and says something ten times a second. */
@@ -128,6 +136,18 @@ class MeshAfterOutagesTest {
         launch { mesh.incoming.collect {} }
         while (true) {
             runCatchingCancellable { mesh.broadcast(ByteArray(50)) }
+            delay(100.milliseconds)
+        }
+    }
+
+    /** An app that answers its leader ten times a second, and turns to everybody once it has heard nothing for 2 s. */
+    private fun TestScope.follow(mesh: Mesh, leader: PeerId): Job = backgroundScope.launch {
+        var heardAt = testScheduler.currentTime
+        launch { mesh.incoming.collect { heardAt = testScheduler.currentTime } }
+        while (true) {
+            runCatchingCancellable {
+                if (testScheduler.currentTime - heardAt < 2_000) mesh.sendTo(leader, ByteArray(50)) else mesh.broadcast(ByteArray(50))
+            }
             delay(100.milliseconds)
         }
     }

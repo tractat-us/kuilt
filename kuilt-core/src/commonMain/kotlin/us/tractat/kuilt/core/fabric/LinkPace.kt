@@ -114,9 +114,9 @@ internal class LinkPace(
     private val unreported = ArrayDeque<Long>()
     private var unreportedWeight = 0L
 
-    // For [readOnFor].
+    // For [wasGoodFor].
     private var start: Duration? = null
-    private var lastReport: Duration? = null
+    private var lastGood = ZERO
 
     // What this end takes.
     private val uncounted = ArrayDeque<Long>()
@@ -198,7 +198,7 @@ internal class LinkPace(
         if (count <= reported) return@withLock null
         repeat((count - reported).toInt()) { unreportedWeight -= unreported.removeFirst() }
         reported = count
-        lastReport = now
+        lastGood = now
         patience = stallBound
         restart()
         null
@@ -285,14 +285,10 @@ internal class LinkPace(
     fun isQuiet(): Boolean = lock.withLock { reported >= (owed ?: offered) && !insideTheirFrame && uncounted.isEmpty() }
 
     /**
-     * How long the far end has been seen to read on: from the first event here, as the link opens, to the last report that
-     * named a higher count. Zero if none has.
+     * How long the far end gave no cause for complaint: from the first event here, as the link opens, to when its silence began. That
+     * is the last report that named a higher count, or the last hand-over that began when it owed no report.
      */
-    fun readOnFor(): Duration = lock.withLock {
-        val from = start ?: return@withLock ZERO
-        val to = lastReport ?: return@withLock ZERO
-        (to - from).coerceAtLeast(ZERO)
-    }
+    fun wasGoodFor(): Duration = lock.withLock { start?.let { (lastGood - it).coerceAtLeast(ZERO) } ?: ZERO }
 
     /** The path under the link is [out], or it is back. Saying the same twice changes nothing. */
     fun path(out: Boolean, now: Duration): Unit = lock.withLock {
@@ -324,6 +320,7 @@ internal class LinkPace(
         check(handOver == null) { "$handOver is still being handed over" }
         passTo(now)
         if (!isCounting()) restart()
+        if (!awaitsTheirReport()) lastGood = now
         handOver = what
     }
 

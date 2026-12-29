@@ -219,9 +219,9 @@ class DocumentTest {
         assertAll(
             { assertEquals(start, without.remove(bob, gone).delta) },
             { assertNull(without.read(gone)) },
-            { assertFailsWith<IllegalArgumentException> { without.set(bob, gone, text("bar")) } },
-            { assertFailsWith<IllegalArgumentException> { without.set(bob, gone + PathStep.Key("price"), text("1")) } },
-            { assertFailsWith<IllegalArgumentException> { without.insert(bob, gone, null, text("1")) } },
+            { assertFailsWith<ElementGoneException> { without.set(bob, gone, text("bar")) } },
+            { assertFailsWith<ElementGoneException> { without.set(bob, gone + PathStep.Key("price"), text("1")) } },
+            { assertFailsWith<ElementGoneException> { without.insert(bob, gone, null, text("1")) } },
         )
     }
 

@@ -776,6 +776,34 @@ rest. A late joiner that dials in after construction is admitted with
 (`kuilt-core/.../MeshSeam.kt`), which runs the same greeting and
 dedup, then launches the new link's read loop.
 
+`addLink` answers with an `AddedLink`, which tells whoever dials what to do next. A link that fails to open is an exception instead,
+and the mesh goes on without it.
+
+| Answer | What became of the link | What to do |
+|---|---|---|
+| `Live` | It is in use. | Nothing. |
+| `Duplicate` | Another link to that peer is in use. | Nothing. After a `redialOf`, see below. |
+| `Itself` | It led back to this mesh. | Leave that address out. |
+| `Stale` | The peer was let go while this link was still opening. | Dial again now. |
+| `Refused` | The peer stalled twice and is kept out for `wait`. | Dial once `Mesh.refused` no longer has it. |
+| `SeamOver`, or a `SeamTorn` thrown | The mesh ended: while the link was opening, or before. | Stop. |
+
+| Exception | What happened | What to do |
+|---|---|---|
+| `LinkNotOpenedException` | The link broke, or the far end did not let you in. It may be keeping you out after a stall, and does not say for how long. | Dial again, with a back-off. |
+| `HelloFormatException` | Whoever answered said no Hello within 10 s, or a bad one. A dead address looks like that, and so does another program. | Dial again, with a back-off. |
+| `LinkRejectedException` | Your own mesh's `LinkAdmission` turned the peer away. | Do not dial it again until that policy changes. |
+
+**If you dial a peer that the mesh still lists, say so:** `addLink(connection, redialOf = peer)`. A phone comes back to the front, say,
+and doubts the link it has. Without `redialOf` a random draw chooses between the two links, and can choose the dead one. With it the
+new one wins at both ends.
+
+- **Do it for a reason, such as those two, and never each time that discovery sights the peer.** Each such dial that opens replaces the link, a
+  healthy one too.
+- **For each reason, name the peer on every dial until one opens.** A dial that failed has settled nothing.
+- **If the answer is `Duplicate`, dial once more in the same way.** The far end may have started again since the old link opened. It has then
+  forgotten its count, and the first new link can lose to the dead one. It hears its count on that link, so the second wins.
+
 **A deduplicated loser is drained, not dropped — at construction and via `addLink`
 alike — so your `Connection.close` owes the mesh nothing.** Whichever link loses the
 tiebreak stays open and keeps being read
@@ -825,8 +853,9 @@ close the socket under the stream instead, so that a write stuck on another thre
 `tcpConnection` is the example. A wrapper written by hand has to pass `abort()` on.
 
 The peer may dial again at once, since a phone that froze is healthy when it wakes. One that stops reading again within two
-minutes is refused for 10 seconds, and each further time doubles that, up to two minutes. A peer that came back and read on for 10 seconds
-starts again from the beginning. Whoever dials for a mesh should leave out the peers in `Mesh.refused`.
+minutes is refused for 10 seconds, and each further time doubles that, up to two minutes. A peer that came back and kept up for 10 seconds
+starts again from the beginning: it read on, or was sent nothing. Whoever dials for a mesh should leave out the peers in `Mesh.refused`.
+A dial that is made all the same is answered with `AddedLink.Refused`.
 
 **Say when your path is out, if you can** (`LinkTraits.path`). While it is, the mesh does not blame the peer. Without that, an outage of 10 seconds
 with data on its way counts as a peer that stopped reading, at both ends.
