@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import us.tractat.kuilt.test.assertAll
+import us.tractat.kuilt.test.fabric.connectionPair
 import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -322,6 +323,31 @@ class MeshSeamConcurrencyTest {
                 { assertEquals(setOf(self, last), listed.toSet(), "iter=$iter: a link got in after the last peer had left") },
                 { assertEquals(emptyList(), lateConns.filter { !it.isClosed }.map { it.remoteId }, "iter=$iter: a refused link was left open") },
             )
+        }
+    }
+
+    /**
+     * The peer of a mesh of two leaves, and the app has all that it sent. Two coroutines see the link end, and only the one that reads
+     * it may take the peer out then. The other would leave a live seam with nobody in it for a moment (#4913).
+     */
+    @Test
+    fun aPeerThatLeavesNothingBehindEndsTheSeamInOneStep() = runConcurrencyStress { stage ->
+        repeat(2_000) { iter ->
+            val (ours, theirs) = connectionPair()
+            coroutineScope {
+                val us = async { peerMesh(self, listOf(ours), Dispatchers.Default) }
+                val far = async { peerMesh(PeerId("peer-far"), listOf(theirs), Dispatchers.Default) }.await()
+                val seam = us.await()
+                val seen = ConcurrentLinkedQueue<SeamState>()
+                stage.at("iter=$iter the peer leaves") { "state=${seam.state.value} peers=${seam.peers.value}" }
+                // Unconfined, so that it runs inside the change.
+                val watching = launch(Dispatchers.Unconfined) { seam.peers.collect { if (it.size == 1) seen += seam.state.value } }
+                far.close()
+                awaitTorn(seam)
+                seam.peers.first { it.size == 1 }
+                watching.cancel()
+                assertEquals(emptyList(), seen.filter { it !is SeamState.Torn }, "iter=$iter: the peer had gone and the seam had not ended")
+            }
         }
     }
 

@@ -2,14 +2,10 @@
 
 package us.tractat.kuilt.nw
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.SeamState
@@ -20,26 +16,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * An [NwSeam]'s `peers` and `state` are never observable in a combination the seam never held (#4395).
+ * A reader of `peers` and `state` never finds a pair that the seam never held (#4395). There are three: `Weaving` and `Torn` with only itself in
+ * `peers`, and `Woven` with somebody else. A weave once returned a seam that had a peer and still said `Weaving`.
  *
- * The combinations it can hold are three: `Weaving` with only itself in `peers`, `Woven` with at least
- * one remote, and `Torn` with only itself. CI read a fourth: `NwLoom.weave` returned a seam with a
- * remote in `peers` that still read `Weaving`, because the roster and the lifecycle were two
- * `StateFlow` writes and a reader on another thread landed between them.
- *
- * ### The probe, and why it is deterministic
- * Two collectors, one on `peers` and one on `state`, run on an [UnconfinedTestDispatcher], so each
- * resumes **inline** inside the write that woke it (the rig `NwCloseCollapseOrderTest` measured
- * 200 of 200). Each records the value it was woken with beside the OTHER flow's `value` read at that
- * instant. If the two halves of a transition are two writes, the collector woken by the first one
- * reads the second half's old value, every time — so a two-write seam is red on every run, not on
- * an unlucky one, and a single repetition is the whole verdict. Reading `value` takes no lock, so
- * the inline read cannot deadlock against the seam's `lock` the write is under.
- *
- * ### One test per transition, each asserting it happened
- * The three ways the pair changes — the first remote arriving, the last remote leaving, and the
- * close — are written by three different paths in [NwSeam], so each is its own test and its own red.
- * Each asserts its rig reached the transition: a probe that never saw the after-state cannot fail.
+ * One collector watches `peers` and another `state`, both on an [UnconfinedTestDispatcher]. So each runs inside the very write that wakes it, and
+ * reads the other value there. If a change were two writes, the one woken by the first would read the old half, every time.
  */
 class NwPeersStatePairTest {
 
@@ -105,7 +86,7 @@ class NwPeersStatePairTest {
     }
 
     @Test
-    fun theFirstRemoteAndWovenBecomeObservableTogether() = runTest(StandardTestDispatcher()) {
+    fun theFirstRemoteAndWovenBecomeObservableTogether() = nwTest {
         val rig = Rig(this)
         val mark = rig.observed.size
         rig.weave()
@@ -132,7 +113,7 @@ class NwPeersStatePairTest {
     }
 
     @Test
-    fun losingTheLastRemoteAndReformingBecomeObservableTogether() = runTest(StandardTestDispatcher()) {
+    fun losingTheLastRemoteAndReformingBecomeObservableTogether() = nwTest {
         val rig = Rig(this)
         rig.weave()
         val wovenBefore = rig.seams[0].state.value
@@ -165,7 +146,7 @@ class NwPeersStatePairTest {
     }
 
     @Test
-    fun theCollapsedRosterAndTornBecomeObservableTogether() = runTest(StandardTestDispatcher()) {
+    fun theCollapsedRosterAndTornBecomeObservableTogether() = nwTest {
         val rig = Rig(this)
         rig.weave()
         val wovenBefore = rig.seams[0].state.value
@@ -192,19 +173,5 @@ class NwPeersStatePairTest {
                 )
             },
         )
-    }
-
-    private companion object {
-        fun TestScope.seamScope(): CoroutineScope =
-            CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-
-        /** Bounded pump — never `advanceUntilIdle()`, whose idle state these re-arming loops never reach. */
-        fun TestScope.pumpUntil(maxPumps: Int = 500, cond: () -> Boolean): Boolean {
-            repeat(maxPumps) {
-                if (cond()) return true
-                testScheduler.runCurrent()
-            }
-            return cond()
-        }
     }
 }

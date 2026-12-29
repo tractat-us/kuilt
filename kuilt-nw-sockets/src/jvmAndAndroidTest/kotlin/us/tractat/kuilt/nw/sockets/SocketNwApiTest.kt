@@ -332,6 +332,35 @@ class SocketNwApiTest {
         second.close()
     }
 
+    /**
+     * A seam that closes hangs up what it knows of, stops reading, and stops both roles. A connection whose opening it had not read yet is this
+     * binding's to hang up (#4367). Here nobody was told of the one, and the other comes after the end.
+     */
+    @Test
+    fun aConnectionTheSeamNeverHeardOfIsHungUpWithItsSession() = onLoopback {
+        val network = InMemoryNetwork()
+        val host = binding(network)
+        val reading = scope.launch(start = CoroutineStart.UNDISPATCHED) { host.bytesReceived.collect {} }
+        host.startListening("host", SERVICE_TYPE)
+        host.startBrowsing(SERVICE_TYPE)
+        val address = network.awaitListed("host").addresses.single()
+        val unheard = sockets(key).dial(address)
+        val open = host.connectionStates.first { it.isNotEmpty() }
+
+        reading.cancel()
+        host.stopListening()
+        host.stopBrowsing()
+
+        val farEndHears = withTimeoutOrNull(5.seconds) { unheard.receive() == null }
+        assertAll(
+            { assertEquals(listOf<NwConnState>(NwConnState.Viable), open.values.toList(), "rig: it was open") },
+            { assertEquals(true, farEndHears, "the far end must hear that it is over") },
+        )
+        assertEquals(1, host.awaitAllClosed(round = 0))
+        unheard.close()
+        host.close()
+    }
+
     @Test
     fun aSecondReaderIsRefused() = onLoopback {
         val peer = peer(InMemoryNetwork())

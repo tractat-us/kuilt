@@ -1,6 +1,7 @@
 package us.tractat.kuilt.nw
 
 import us.tractat.kuilt.conformance.CapabilityGaps
+import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
 import us.tractat.kuilt.conformance.SeamConformanceSuite
@@ -120,6 +121,13 @@ class NwConformanceTest : SeamConformanceSuite() {
      * exactly the budget arrives as 256+ chunks, which is what the lossy receive path could not survive.
      */
     override fun payloadBudgetGap(): String? = null
+
+    /** The transport cannot tell, so the far end's reports answer (#4908). */
+    override fun flushFixture(): FlushFixture =
+        FlushFixture.CannotHold(
+            "the fake radio takes every send at once, so nothing waits where a hold could be. PeerMeshFlushByReportConformanceTest " +
+            "holds a send on the same mesh, over a transport that cannot tell",
+        )
 
     /**
      * Drop every live link the radio holds, so both seams observe their remote go away with no

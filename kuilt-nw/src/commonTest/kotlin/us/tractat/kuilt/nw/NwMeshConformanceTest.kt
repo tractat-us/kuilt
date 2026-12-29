@@ -35,6 +35,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
 
 /**
  * Verifies that a full mesh of [NwLoom]s satisfies every invariant in [MeshConformanceSuite] —
@@ -81,52 +82,53 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
     /** A queue and a stall timer for each link (#4368), so [NwLoom.DEFAULT_STALL_BOUND] is all it can cost. */
     override fun stalledMember(): StalledMember = StalledMember.IsLetGo(StallRig(patience = NwLoom.DEFAULT_STALL_BOUND * 2))
 
-    /** The count in each hello decides before the nonce does (#4372). */
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
         DeadLinkRig(
-            setOf(MeshReturn.ON_THE_SAME_SEAM), step = NwSeam.DEFAULT_DRAIN_BOUND * 2, patience = 60.seconds,
-            inDoubt = RedialInDoubt.LeftToTheDraw("a seam cannot be told that a link is in doubt. It can on the shared mesh (#4572, step 5)"),
-            lateLoser = LateLoser.ComesLate("a seam waits for no link that is still opening. The shared mesh does (#4572, step 5)"),
+            setOf(MeshReturn.ON_THE_SAME_SEAM), step = DEFAULT_MESH_DRAIN_BOUND * 2, patience = 60.seconds,
+            inDoubt = RedialInDoubt.LeftToTheDraw("NwLoom does not tell the mesh that it doubts a link"), lateLoser = LateLoser.KeepsTheOrder,
             strangers = { favours -> NwPair(favours).also { it.start() } },
         ) { favours, _ -> NwPair(favours).also { it.dialAgain() } },
     )
 
+    private class Raised(private val draws: Random) : Random() {
+        override fun nextBits(bitCount: Int): Int = draws.nextBits(bitCount)
+        override fun nextBytes(array: ByteArray, fromIndex: Int, toIndex: Int): ByteArray =
+            draws.nextBytes(array, fromIndex, toIndex).also { for (i in fromIndex until toIndex) it[i] = (it[i] + 100).toByte() }
+    }
+
     /** Two seams on one radio. `NwLoom` would dial again by itself, so this has the seams alone. */
     private class NwPair(favours: Favours) : DeadLinkPair {
         private val radio = FakeNwRadio()
-        private val awakeApi = FakeNwApi(radio, deviceId = "awake", serviceName = "awake")
-        private val asleepApi = FakeNwApi(radio, deviceId = "asleep", serviceName = "asleep")
-        private val awakesAir = OnTheAir(awakeApi)
-        private val asleepsAir = OnTheAir(asleepApi)
+        private val awakesAir = OnTheAir(FakeNwApi(radio, deviceId = "awake", serviceName = "awake"))
+        private val asleepsAir = OnTheAir(FakeNwApi(radio, deviceId = "asleep", serviceName = "asleep"))
         private lateinit var link: Link
+
+        /** The radio takes what is sent on these and it goes nowhere, as on a phone that has not noticed yet. The fake would refuse it. */
         private val dead = mutableSetOf<NwConnectionId>()
 
-        /** What is sent on these waits. The hello is the first of it, so the far end has the link later. */
+        /** What is sent on these waits, from the first byte on. So the far end has the link later. */
         private val held = mutableMapOf<NwConnectionId, CompletableDeferred<Unit>>()
 
-        /** The fake refuses a send on a dead link, so an end that sends would find out. A real one takes it for a while. */
-        private inner class OnTheAir(private val api: NwApi) : NwApi by api {
+        private inner class OnTheAir(val api: FakeNwApi) : NwApi by api {
+            /** All but the greeting's first frame waits here until [letOpen], so this end has the link later than the far one. */
             private val late = mutableMapOf<NwConnectionId, MutableList<NwBytesReceived>>()
             private val here = Channel<NwBytesReceived>(Channel.UNLIMITED)
-
-            /** How many chunks have come on each link. */
-            val chunksIn = mutableMapOf<NwConnectionId, Int>()
 
             override val bytesReceived: Flow<NwBytesReceived> = channelFlow {
                 launch { for (chunk in here) send(chunk) }
                 api.bytesReceived.collect { chunk ->
-                    chunksIn[chunk.connectionId] = (chunksIn[chunk.connectionId] ?: 0) + 1
-                    late[chunk.connectionId]?.add(chunk) ?: here.send(chunk)
+                    val waiting = late[chunk.connectionId]
+                    waiting?.add(chunk)
+                    if (waiting == null || waiting.size == 1) here.send(chunk)
                 }
             }
 
-            /** What comes on this link stays outside until [letIn]. */
-            fun holdBack(connectionId: NwConnectionId) {
+            fun opensLate(connectionId: NwConnectionId) {
                 late[connectionId] = mutableListOf()
             }
 
-            fun letIn(connectionId: NwConnectionId) {
-                late.remove(connectionId)?.forEach { here.trySend(it) }
+            fun letOpen(connectionId: NwConnectionId) {
+                late.remove(connectionId)?.drop(1)?.forEach { here.trySend(it) }
             }
 
             override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
@@ -135,9 +137,11 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
             }
         }
         private val scope = CoroutineScope(SupervisorJob())
-        override lateinit var awake: Seam
-        override lateinit var asleep: Seam
-        private val draws = List(2) { favours.nonces() }
+        override lateinit var awake: NwSeam
+        override lateinit var asleep: NwSeam
+
+        /** The two draw different ones. Two links that open at one moment would otherwise tie in full, which no real draw does. */
+        private val draws = listOf(favours.nonces(), Raised(favours.nonces()))
 
         suspend fun start() {
             val own = CoroutineScope(currentCoroutineContext().minusKey(Job) + scope.coroutineContext[Job]!!)
@@ -149,8 +153,10 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
         /** Also how the pair first meets. */
         override suspend fun dialAgain() {
             if (!::awake.isInitialized) start()
-            link = radio.connect("awake", NwEndpoint(id = "ep-asleep", serviceName = "asleep"))
+            link = dial("awake", "asleep")
         }
+
+        private suspend fun dial(from: String, to: String): Link = radio.connect(from, NwEndpoint(id = "ep-$to", serviceName = to))
 
         override suspend fun redialInDoubt() = dialAgain()
 
@@ -158,34 +164,36 @@ class NwMeshConformanceTest : MeshConformanceSuite() {
             val gate = CompletableDeferred<Unit>()
             for ((from, to) in listOf("awake" to "asleep", "asleep" to "awake")) {
                 // Before the seams have heard of it.
-                held[checkNotNull(radio.connect(from, NwEndpoint(id = "ep-$to", serviceName = to)).endOn(from))] = gate
+                held[checkNotNull(dial(from, to).endOn(from))] = gate
             }
-            delay(NwSeam.DEFAULT_DRAIN_BOUND / 10)
+            delay(DEFAULT_MESH_DRAIN_BOUND / 10)
             gate.complete(Unit)
         }
 
         override suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen {
-            val (writes, reads) = if (reader.value == "asleep") "awake" to "asleep" else "asleep" to "awake"
-            val (writers, readers) = if (reader.value == "asleep") awakesAir to asleepsAir else asleepsAir to awakesAir
-            val writersLink = radio.connect(writes, NwEndpoint(id = "ep-$reads", serviceName = reads))
-            val readersLink = radio.connect(reads, NwEndpoint(id = "ep-$writes", serviceName = writes))
-            // Before the seams have heard of them.
-            val loserHere = checkNotNull(writersLink.endOn(reads)).also { readers.holdBack(it) }
-            val winnerThere = checkNotNull(readersLink.endOn(writes)).also { writers.holdBack(it) }
-            // A hello, and a frame behind it.
-            while ((readers.chunksIn[loserHere] ?: 0) < 2) delay(1.milliseconds)
-            writers.letIn(winnerThere)
-            // A hello, and more than a goodbye.
-            val moved = withTimeoutOrNull(NwSeam.DEFAULT_DRAIN_BOUND / 2) {
-                while ((readers.chunksIn[checkNotNull(readersLink.endOn(reads))] ?: 0) < 4) delay(1.milliseconds)
-            }
-            readers.letIn(loserHere)
-            return if (moved != null) LateLoserSeen.YES else LateLoserSeen.NO
+            val (writer, readers) = if (reader == asleep.selfId) awake to asleep else asleep to awake
+            val (writersAir, readersAir) = if (reader == asleep.selfId) awakesAir to asleepsAir else asleepsAir to awakesAir
+            // Before the seams have heard of either.
+            val loser = checkNotNull(dial(writer.selfId.value, reader.value).endOn(reader.value)).also { readersAir.opensLate(it) }
+            val winner = checkNotNull(dial(reader.value, writer.selfId.value).endOn(writer.selfId.value)).also { writersAir.opensLate(it) }
+            until { writer.links().any { it.isLive && it.framesOut > 0 } }
+            writersAir.letOpen(winner)
+            until { writer.formationSnapshot().connections.none { it.answer == "OPENING" } }
+            val moves = writer.formationSnapshot().connections.single { it.connId == winner.value }.answer.startsWith("Live")
+            if (moves) until { readers.links().any { it.isLive && it.framesIn >= 3 } }
+            readersAir.letOpen(loser)
+            return if (moves) LateLoserSeen.YES else LateLoserSeen.NO
         }
 
-        override suspend fun die() = dieUnseenBy("asleep" to asleepApi)
+        private fun NwSeam.links() = formationSnapshot().links
 
-        override suspend fun dieUnnoticed() = dieUnseenBy("awake" to awakeApi, "asleep" to asleepApi)
+        private suspend fun until(isSo: () -> Boolean) {
+            while (!isSo()) delay(1.milliseconds)
+        }
+
+        override suspend fun die() = dieUnseenBy("asleep" to asleepsAir.api)
+
+        override suspend fun dieUnnoticed() = dieUnseenBy("awake" to awakesAir.api, "asleep" to asleepsAir.api)
 
         private suspend fun dieUnseenBy(vararg ends: Pair<String, FakeNwApi>) {
             for ((name, api) in ends) {

@@ -229,10 +229,9 @@ public abstract class MeshConformanceSuite {
     // the class KDoc). The in-window guarantee is what a fixed-count take can honestly give.
     //
     // Nor does it see the failure the property it replaced was NAMED for. A surviving duplicate link
-    // only becomes duplicate delivery in a fabric that fans out over LINKS; `NwSeam` — the one place a
-    // genuine double-dial happens — fans out over `registry`, one connection per peer, so its second
-    // link carries no application frames at all. Deleting `NwSeam`'s dedup outright (row 4 below) is
-    // green across the whole suite, and the branch is genuinely reached. Dedup-to-one-link is
+    // only becomes duplicate delivery in a fabric that fans out over LINKS; a mesh fans out over PEERS, so
+    // its second link carries no application frames at all. Deleting the dedup that `NwSeam` had of its
+    // own (row 4 below) was green across the whole suite, and the branch was genuinely reached. Dedup-to-one-link is
     // therefore still unheld by this TCK; what is held now is the observable the issue named.
     //
     // ## Mutation receipt (#2309)
@@ -244,10 +243,10 @@ public abstract class MeshConformanceSuite {
     // | # | Mutation | Kind | this property | pre-existing suite |
     // |---|----------|------|---------------|--------------------|
     // | 1 | `MeshSeam.broadcast` sends every frame twice per link | real (fabric) | **RED — `MeshConformanceTest`, 1 of 6** | **green — all 5 mesh obligations**; 2 of 637 elsewhere in `:kuilt-conformance`, both `SeamConformanceSuite.incomingPreservesSendOrderToSingleCollector` |
-    // | 2 | `NwSeam.broadcast` sends every frame twice per link | real (fabric) | **RED — `NwMeshConformanceTest`, 1 of 6** | green — all 5 mesh obligations (6 of 186 elsewhere in `:kuilt-nw`) |
+    // | 2 | `NwSeam.broadcast`, before it was the shared mesh's (#4572), sends every frame twice per link | real (fabric) | **RED — `NwMeshConformanceTest`, 1 of 6** | green — all 5 mesh obligations (6 of 186 elsewhere in `:kuilt-nw`) |
     // | 3 | `InMemoryLoom.dispatch` delivers every frame twice | real (reference) | RED — in-memory mesh; **green — composite mesh (correct: `PlyLinkTable` absorbs it)** | RED — 6, blast radius |
     // | 3b | row 3 **plus** `PlyLinkTable` stops dropping duplicates | real (fabric) | RED — composite mesh too | RED — 8, blast radius |
-    // | 4 | `NwSeam.resolveIdentity` does no dedup — BOTH links survive, neither is disconnected | real (fabric) | **green** | **green — all 186** |
+    // | 4 | the same `NwSeam` does no dedup — BOTH links survive, neither is disconnected | real (fabric) | **green** | **green — all 186** |
     // | 5 | duplication starts at the 2nd frame; `PAYLOADS` = 3 | rig | RED | green |
     // | 6 | same defect as row 5; `PAYLOADS` = **1** | rig | **green** | green |
     // | 7 | only the LAST payload is duplicated; sentinel in the window | rig | RED | green |

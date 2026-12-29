@@ -11,7 +11,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -29,7 +28,6 @@ import us.tractat.kuilt.session.MembershipEvent
 import us.tractat.kuilt.session.SeamRoomFactory
 import us.tractat.kuilt.session.admit.AdmissionPolicy
 import us.tractat.kuilt.session.admit.HostAdmission
-import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -111,7 +109,7 @@ class NwRejoinTest {
 
     @Test
     fun aFactoryBuiltJoinerResumesOnItsOwnSeamAfterItsHostLinkDrops() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val radio = FakeNwRadio()
             val clock: () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
             val joinerApi = FakeNwApi(radio, deviceId = "joiner", serviceName = "joiner")
@@ -174,7 +172,7 @@ class NwRejoinTest {
 
     @Test
     fun aRepeatOfTheSameRendezvousWhileLiveAnswersWithTheLiveSeam() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed { rig ->
                 val again = rig.loom.join(tag)
                 assertAll(
@@ -187,7 +185,7 @@ class NwRejoinTest {
 
     @Test
     fun aRepeatDuringAnOutageTimesOutWithoutClosingTheSeamItBorrowed() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed(weaveTimeout = 1.seconds) { rig ->
                 rig.peerSeam.close()
                 rig.seam.state.first { it is SeamState.Weaving }
@@ -200,7 +198,7 @@ class NwRejoinTest {
 
     @Test
     fun aDifferentSessionOnALiveLoomIsRefusedToItsCallerAndLeavesTheLiveOneAlone() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed { rig ->
                 val newSession = assertFailsWith<IllegalStateException> { rig.loom.host(Pattern("other")) }
                 val otherTag = assertFailsWith<IllegalStateException> { rig.loom.join(InMemoryTag("other")) }
@@ -218,7 +216,7 @@ class NwRejoinTest {
     /** On this fabric a room key is the bearer secret, so the one-session refusal does not quote it (#4122). */
     @Test
     fun aRefusedSecondSessionNamesNoRoomKey() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed { rig ->
                 val secret = "room-secret-9b2c44"
                 val refused = assertFailsWith<IllegalStateException> { rig.loom.host(Pattern("other", roomKey = secret)) }
@@ -236,7 +234,7 @@ class NwRejoinTest {
      */
     @Test
     fun aRefusedSecondSessionNamesNoRoomKeyOfTheSessionItHolds() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val secret = "held-room-secret-3d8e15"
             val heldTag = InMemoryTag("session", peerKey = "joiner", roomKey = secret)
             withFormed(heldTag = heldTag) { rig ->
@@ -251,7 +249,7 @@ class NwRejoinTest {
 
     @Test
     fun aWeaveStraightAfterACloseIsAFreshSeamOnTheSameBinding() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed { rig ->
                 rig.seam.close()
                 // No pump here on purpose. On a real dispatcher the old collector is still unwinding at this
@@ -269,7 +267,7 @@ class NwRejoinTest {
 
     @Test
     fun aWeaveRacingACloseWaitsSoThatCloseCannotStopTheNewListener() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val stopGate = CompletableDeferred<Unit>()
             withFormed(wrap = { api -> StopHeldApi(api, stopGate) }) { rig ->
                 backgroundScope.launch { rig.seam.close() }
@@ -296,7 +294,7 @@ class NwRejoinTest {
 
     @Test
     fun aCloseThatNeverFinishesBoundsTheNextWeaveRatherThanWedgingIt() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed(weaveTimeout = 1.seconds, wrap = { api -> StopHeldApi(api, CompletableDeferred()) }) { rig ->
                 backgroundScope.launch { rig.seam.close() }
                 rig.seam.state.first { it is SeamState.Torn }
@@ -319,7 +317,7 @@ class NwRejoinTest {
      */
     @Test
     fun aRepeatWhoseSeamClosesUnderItBuildsFreshRatherThanFailing() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed { rig ->
                 rig.peerSeam.close()
                 rig.seam.state.first { it is SeamState.Weaving }
@@ -353,7 +351,7 @@ class NwRejoinTest {
      */
     @Test
     fun aCallerCancelledWhileListeningLeavesTheNextWeaveAFreshSeam() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val radio = FakeNwRadio()
             val api = FakeNwApi(radio, deviceId = "joiner", serviceName = "joiner")
             val binding = ListenHeldApi(api)
@@ -395,7 +393,7 @@ class NwRejoinTest {
 
     @Test
     fun aWeaveThatTimedOutLeavesTheNextWeaveAFreshSeam() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val radio = FakeNwRadio()
             val api = FakeNwApi(radio, deviceId = "joiner", serviceName = "joiner")
             val loom = NwLoom(api, SERVICE_TYPE, random = Random(1), weaveTimeout = 1.seconds)
@@ -430,7 +428,7 @@ class NwRejoinTest {
 
     @Test
     fun aSecondSeamOverOneBindingTearsItselfInsteadOfEscaping() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             withFormed { rig ->
                 // The one way left to reach a second collector: two looms over one binding. Nothing in the loom
                 // can prevent it, so the seam contains it. Reaching this assertion at all is half the point:
@@ -455,7 +453,7 @@ class NwRejoinTest {
 
     @Test
     fun theFakeRefusesASecondCollectorAndReleasesWhenTheFirstHasUnwound() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        nwTest {
             val api = FakeNwApi(FakeNwRadio(), deviceId = "solo", serviceName = "solo")
             val first = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { api.bytesReceived.collect() }
 

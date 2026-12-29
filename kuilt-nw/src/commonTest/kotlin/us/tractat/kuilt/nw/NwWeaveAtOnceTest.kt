@@ -4,9 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
@@ -63,7 +61,7 @@ class NwWeaveAtOnceTest {
      * and the two connect. The peer's own loom is a default one, so it returns once it has reached the first.
      */
     @Test
-    fun aLoneWeaveReturnsAtOnceAndAPeerThatComesLaterJoinsIt() = runTest(StandardTestDispatcher()) {
+    fun aLoneWeaveReturnsAtOnceAndAPeerThatComesLaterJoinsIt() = nwTest {
         val radio = FakeNwRadio()
         val apiA = FakeNwApi(radio, deviceId = "dev-0", serviceName = "peer-A")
         val seamA = aloneLoom(apiA, "peer-A").weave(LOBBY)
@@ -101,7 +99,7 @@ class NwWeaveAtOnceTest {
 
     /** A repeat of the same rendezvous while the lone seam is live is answered with that seam, also at once. */
     @Test
-    fun aRepeatWeaveWhileAloneReturnsTheSameSeamAtOnce() = runTest(StandardTestDispatcher()) {
+    fun aRepeatWeaveWhileAloneReturnsTheSameSeamAtOnce() = nwTest {
         val loom = aloneLoom(FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "peer-A"), "peer-A")
         val first = loom.weave(LOBBY)
         val second = loom.weave(LOBBY)
@@ -116,7 +114,7 @@ class NwWeaveAtOnceTest {
 
     /** Closing the lone seam is the caller's to do, and it stops the advertising the weave started. */
     @Test
-    fun closingTheLoneSeamStopsListeningAndBrowsing() = runTest(StandardTestDispatcher()) {
+    fun closingTheLoneSeamStopsListeningAndBrowsing() = nwTest {
         val radio = FakeNwRadio()
         val api = FakeNwApi(radio, deviceId = "dev-0", serviceName = "peer-A")
         val seam = aloneLoom(api, "peer-A").weave(LOBBY)
@@ -140,7 +138,7 @@ class NwWeaveAtOnceTest {
      * returning a seam already torn.
      */
     @Test
-    fun aRepeatWhileTheStarterIsStillListeningWaitsAndOutlivesTheStartersCancellation() = runTest(StandardTestDispatcher()) {
+    fun aRepeatWhileTheStarterIsStillListeningWaitsAndOutlivesTheStartersCancellation() = nwTest {
         val api = ListenGatedApi(FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "peer-A"))
         val loom = aloneLoom(api, "peer-A")
         val starter = launch(start = CoroutineStart.UNDISPATCHED) { loom.weave(LOBBY) }
@@ -167,7 +165,7 @@ class NwWeaveAtOnceTest {
 
     /** Closing the loom leaves a lone seam it already returned open: that seam is the caller's to close. */
     @Test
-    fun closingTheLoomLeavesTheLoneSeamOpenAndRefusesAnotherWeave() = runTest(StandardTestDispatcher()) {
+    fun closingTheLoomLeavesTheLoneSeamOpenAndRefusesAnotherWeave() = nwTest {
         val api = FakeNwApi(FakeNwRadio(), deviceId = "dev-0", serviceName = "peer-A")
         val loom = aloneLoom(api, "peer-A")
         val seam = loom.weave(LOBBY)

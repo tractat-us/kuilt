@@ -946,8 +946,6 @@ jobs:
   #     in the repo — CompositeSeam, TieredSeam, MeshSeam, LinkSeam and RoomHubSeam
   #     in :kuilt-core, :kuilt-test's FlakyLifecycleSeam (#2633), and others. It
   #     pins the primitive they all route through.
-  #     NOT pinned by it: :kuilt-nearby's NearbySeam, which keeps its own
-  #     MutableStateFlow.update/compareAndSet latch and does NOT use the gate.
   #     RECEIPT (moving the `latched` read outside `lock.withLock` in `update` and
   #     `tear` — the check-then-act SeamStateGate's KDoc names): RED 3/3,
   #     tests=1 skipped=0 failures=1, AssertionError at iter=2/2/3 of 5000, in
@@ -1101,20 +1099,8 @@ jobs:
           -Pconcurrency.stress.tests=true
           --tests "*ConcurrencyTest"
 
-      # `:kuilt-nearby`'s probe (#1879). A separate step rather than a second module on the line
-      # above, so that a red in one module does not hide the other's result; sequential on this same
-      # isolated runner, so neither co-schedules with the other's test JVM.
-      - name: Run :kuilt-nearby concurrency probes (isolated runner, NON-BLOCKING)
-        # Gated identically in kuilt-nearby/build.gradle.kts. `if: always()` so a :kuilt-core red
-        # above still lets this run — otherwise one module's failure silently stops reporting the
-        # other's, which is the shape that lets a probe rot unnoticed.
-        if: always()
-        run: >-
-          ./gradlew :kuilt-nearby:jvmTest -Pconcurrency.stress.tests=true
-          --tests "*ConcurrencyTest"
-
-      # `:kuilt-cluster`'s and `:kuilt-mdns`' roster probes (#2655). Own step, same reason the step
-      # above has one: a red in another module must not hide these.
+      # `:kuilt-cluster`'s and `:kuilt-mdns`' roster probes (#2655). Own step: a red in
+      # another module must not hide these.
       - name: Run :kuilt-cluster / :kuilt-mdns concurrency probes (isolated runner, NON-BLOCKING)
         if: always()
         run: >-
@@ -1157,8 +1143,6 @@ jobs:
           path: |
             kuilt-core/build/reports/tests/
             kuilt-core/build/test-results/
-            kuilt-nearby/build/reports/tests/
-            kuilt-nearby/build/test-results/
             kuilt-conformance/build/reports/tests/
             kuilt-conformance/build/test-results/
             kuilt-cluster/build/reports/tests/
