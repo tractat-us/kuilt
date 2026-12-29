@@ -13,7 +13,6 @@ fun start(seam: Seam, scope: CoroutineScope): Quilter<JsonCrdt> {
         initial = stored,
         valueSerializer = JsonCrdt.serializer(),
         scope = scope,
-        replica = ReplicaId(freshPeerId().value),
         config = cfg, clock = virtualTime, random = Random(seed = 1), // an app leaves these three out
     )
     // Store the document each time it changes, whoever changed it.
@@ -22,10 +21,10 @@ fun start(seam: Seam, scope: CoroutineScope): Quilter<JsonCrdt> {
 }
 ```
 
-**The new id at each start is what makes this safe.** The app can be killed between a write and the store. Then the others have a write that your file does not
+**What makes this safe is that a `Quilter` writes under a new id at each start.** The app can be killed between a write and the store. Then the others have a write that your file does not
 have. You get it back from them, and nothing is lost.
 
-Each id stays in the document for good, at about its own length. With an id like the ones here, 1,000 starts add about 40 kB. If that is too much, keep one id.
+Each id stays in the document for good, at about its own length. With such ids, 1,000 starts add about 55 kB. If that is too much, keep one id.
 
 ## If you want to keep one id
 

@@ -136,7 +136,7 @@ class DotWireEncodingCostModelTest {
 
     private val replica = ReplicaId("replica-0")
 
-    /** [buildInMemoryMesh] names peers `peer-N`, and [Quilter] defaults its replica to the peer id. */
+    /** [buildInMemoryMesh] names peers `peer-N`, and each [Quilter] here writes under its peer's id. */
     private val meshSender = ReplicaId("peer-0")
 
     /**
@@ -1172,6 +1172,7 @@ class DotWireEncodingCostModelTest {
         val quilters = gossips.map { gossip ->
             Quilter(
                 seam = gossip,
+                replica = ReplicaId(gossip.selfId.value),
                 initial = seeded,
                 valueSerializer = probe.serializer,
                 scope = backgroundScope,

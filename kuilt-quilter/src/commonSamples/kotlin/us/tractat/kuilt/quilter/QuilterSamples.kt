@@ -32,7 +32,6 @@ import us.tractat.kuilt.crdt.RgaId
 import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.freshPeerId
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import kotlinx.serialization.cbor.Cbor
@@ -54,7 +53,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Convenience [Quilter] factory + [Quilter.mutate]:
  * pass the serializer of the state.
- * Replica id defaults to `ReplicaId(seam.selfId.value)`.
+ * The replica id defaults to a new one, `freshReplicaId(seam.selfId)`.
  */
 @Suppress("unused")
 internal fun sampleQuilterConvenience() = runTest(
@@ -147,13 +146,12 @@ internal fun sampleQuilterSharedDocument() = runTest(
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
 
-    // At each start of the app: the document that was stored, if there is one, and a new id to write under.
+    // At each start of the app: the document that was stored, if there is one. The `Quilter` takes a new id to write under.
     fun share(seam: Seam, stored: JsonCrdt = JsonCrdt.empty()) = Quilter(
         seam = seam,
         initial = stored,
         valueSerializer = JsonCrdt.serializer(),
         scope = backgroundScope,
-        replica = ReplicaId(freshPeerId().value),
         config = cfg, clock = virtualTime, random = Random(seed = 1), // an app leaves these three out
     )
     val ann = share(seamAnn)
@@ -226,7 +224,6 @@ internal fun sampleQuilterStoredDocument() = runTest(
             initial = stored,
             valueSerializer = JsonCrdt.serializer(),
             scope = scope,
-            replica = ReplicaId(freshPeerId().value),
             config = cfg, clock = virtualTime, random = Random(seed = 1), // an app leaves these three out
         )
         // Store the document each time it changes, whoever changed it.
@@ -265,7 +262,7 @@ internal fun sampleQuilterStoreThenSend() = runTest(
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
     fun open(seam: Seam, stored: JsonCrdt, scope: CoroutineScope) = Quilter(
-        seam, stored, JsonCrdt.serializer(), scope, replica = ReplicaId(freshPeerId().value),
+        seam, stored, JsonCrdt.serializer(), scope,
         config = cfg, clock = virtualTime, random = Random(seed = 1),
     )
 
@@ -401,7 +398,7 @@ internal fun sampleQuilterSetup() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val replicator = Quilter(
-        replica = ReplicaId(seam.selfId.value),
+        replica = freshReplicaId(seam.selfId),
         seam = seam,
         initial = GCounter.ZERO,
         stateSerializer = GCounter.serializer(),
@@ -442,7 +439,7 @@ internal fun sampleQuilterSessionMetadata() = runTest(
     val msgSer = QuiltCodec(LWWMap.serializer(PeerId.serializer(), serializer<String>()))
 
     val aliceRep = Quilter(
-        replica = ReplicaId(seamAlice.selfId.value),
+        replica = freshReplicaId(seamAlice.selfId),
         seam = seamAlice,
         initial = LWWMap.empty<PeerId, String>(),
         stateSerializer = msgSer.stateSerializer,
@@ -452,7 +449,7 @@ internal fun sampleQuilterSessionMetadata() = runTest(
         random = Random(seed = 1),
     )
     val bobRep = Quilter(
-        replica = ReplicaId(seamBob.selfId.value),
+        replica = freshReplicaId(seamBob.selfId),
         seam = seamBob,
         initial = LWWMap.empty<PeerId, String>(),
         stateSerializer = msgSer.stateSerializer,
@@ -499,8 +496,8 @@ internal fun sampleRgaChatReplicator() = runTest(
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
     val msgSer = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 
-    val alice = ReplicaId(seamAlice.selfId.value)
-    val bob = ReplicaId(seamBob.selfId.value)
+    val alice = freshReplicaId(seamAlice.selfId)
+    val bob = freshReplicaId(seamBob.selfId)
 
     val aliceChat = Quilter(
         replica = alice,

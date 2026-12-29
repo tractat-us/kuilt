@@ -6,18 +6,17 @@ A [`Quilter`](crdt-quilter.md) keeps a [`JsonCrdt`](crdt-jsoncrdt.md) in step wi
 
 <!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterSharedDocument -->
 ```kotlin
-// At each start of the app: the document that was stored, if there is one, and a new id to write under.
+// At each start of the app: the document that was stored, if there is one. The `Quilter` takes a new id to write under.
 fun share(seam: Seam, stored: JsonCrdt = JsonCrdt.empty()) = Quilter(
     seam = seam,
     initial = stored,
     valueSerializer = JsonCrdt.serializer(),
     scope = backgroundScope,
-    replica = ReplicaId(freshPeerId().value),
     config = cfg, clock = virtualTime, random = Random(seed = 1), // an app leaves these three out
 )
 ```
 
-**Give it a new id at each start, as here.** Without `replica` it takes the id of the connection, and that one is not always new: somebody who joins as
+**Write under `ann.replica`, the id that the `Quilter` took.** It takes a new one at each start. Do not write under the id of the connection: somebody who joins as
 a [persona](identity-personas.md) has the same one every time. An id that is used again can cost writes on every phone. [Why, and the other way](crdt-jsoncrdt-storing.md).
 
 ## Write

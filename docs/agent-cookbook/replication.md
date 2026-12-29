@@ -227,7 +227,7 @@ internal fun sampleQuilterSetup() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val replicator = Quilter(
-        replica = ReplicaId(seam.selfId.value),
+        replica = freshReplicaId(seam.selfId),
         seam = seam,
         initial = GCounter.ZERO,
         stateSerializer = GCounter.serializer(),
@@ -245,6 +245,12 @@ internal fun sampleQuilterSetup() = runTest(
     assertEquals(1L, replicator.state.value.value)
 }
 ```
+
+Leave `replica` at its default, or pass `freshReplicaId(seam.selfId)`. `ReplicaId(seam.selfId.value)` is the trap: a peer
+can have the same id each time its app starts, and one that acts as a persona always does. If it comes back with nothing
+stored, its first writes carry the names of old ones, and the merge drops both or counts one, with no error. Pass a fixed id
+only if the state is stored and restored before the first write, or if peers look each other up by it, as
+`BoundedCounterTransferCoordinator` does.
 
 See [`crdt-quilter.md`](../../Writerside/topics/crdt-quilter.md) for `Quilter`'s wire protocol,
 late-joiner full-state sync, and [Scaling to many peers](#scaling-to-many-peers) below for the
@@ -322,7 +328,7 @@ A live room refuses raw payloads that match a reserved protocol prefix with `Res
 <!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/StarQuilterConvergenceTest.kt#setReplicator -->
 ```kotlin
 private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
-    replica = ReplicaId(room.selfId.value),
+    replica = freshReplicaId(room.selfId),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
     stateSerializer = GSet.serializer(String.serializer()),
@@ -589,7 +595,7 @@ fun tapPrice(price: Int): Boolean =
 - Two edits made from one and the same document delete each other's writes, without an error. Take the document that `mutate` hands you, and do not call `mutate` inside an `edit`, which throws: give a helper the `JsonEditor`.
 - A value that two people wrote at once has more than one of `JsonContent.Value.candidates`. They come in the same order everywhere, so showing the first is safe.
 - An element that one person removes while another changes it comes back with only the changed fields. Write the whole element if your app wants all or nothing.
-- Give the `Quilter` a new id at each start: `replica = ReplicaId(freshPeerId().value)`. Its default is the connection's id, which for a persona is the same every time, and an id used again can lose writes everywhere. To keep one id, store each write before you send it: `sampleQuilterStoreThenSend`.
+- Write under `quilter.replica`, which is new at each start. The connection's id is not, for a persona, and an id used again can lose writes everywhere. To keep one id, store each write before you send it: `sampleQuilterStoreThenSend`.
 - One `edit` is one message. Larger than `Seam.maxPayloadBytes`, it does not arrive, and it holds up what you write after it. `Quilter` logs a warning.
 - Two phones that each write a default list get every element twice. Let the one that opens the room write it.
 - Keep many small documents as one, with a top-level key for each. `ORMap` does not take a `JsonCrdt`.
