@@ -1226,6 +1226,7 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 	public final fun aListedPeerIsReached ()V
 	public final fun aPayloadOfTheWholeBudgetIsCarried ()V
 	public final fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers ()V
+	public final fun aSendAfterATearIsRefusedAsOne ()V
 	public final fun aSendToAnAbsentPeerIsReported ()V
 	public final fun aSendToSelfIsRefused ()V
 	public final fun aTearUnderneathGoesThrough ()V
@@ -1240,6 +1241,7 @@ public abstract class us/tractat/kuilt/conformance/SingleSeamConformanceSuite {
 	public final fun selfIsAlwaysListed ()V
 	public fun tearDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public final fun theBudgetLeavesRoomForTheFraming ()V
+	public fun tornSendDeclaration ()Lus/tractat/kuilt/conformance/ObligationDeclaration;
 	public abstract fun wrap-rQ98c58 (Lus/tractat/kuilt/core/Seam;Ljava/lang/String;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun wrapBoth (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/test/TestScope;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

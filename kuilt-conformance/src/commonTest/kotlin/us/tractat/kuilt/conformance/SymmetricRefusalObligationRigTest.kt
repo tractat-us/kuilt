@@ -127,16 +127,26 @@ class SymmetricRefusalObligationRigTest {
                 .runSendOnTornSeamThrows(this)
         }
         assertAll(
-            { assertRedOn("broadcast on a Torn JOINER must throw too", failure) },
+            { assertRedOn("broadcast on a Torn JOINER must throw SeamTorn too", failure) },
             { assertArmCount(1, failure) },
         )
     }
 
-    /**
-     * The #2448 clause, on the joiner. `PeerNotConnected` **is** an `IllegalStateException`, so the
-     * type arm above it stays green and exactly one arm may move — which is the whole reason that
-     * clause exists as its own assertion rather than as a stronger type on the first one.
-     */
+    /** The refusal every seam gave before #3048, which a caller cannot tell from a programming error. */
+    @Test
+    fun aJoinerThatRefusesWithThePlainTypeFailsTheTornSendObligation(): TestResult = runTest {
+        val failure = assertFailsWith<AssertionError>("a refusal that does not say it is for a tear must FAIL") {
+            harnessOver(DecoratingJoinerLoom(InMemoryLoom(), ::SeamThatRefusesWithThePlainTypeWhenTorn))
+                .runSendOnTornSeamThrows(this)
+        }
+        assertAll(
+            { assertRedOn("broadcast on a Torn JOINER must throw SeamTorn too", failure) },
+            { assertRedOn("sendTo on a Torn JOINER must throw SeamTorn too", failure) },
+            { assertArmCount(2, failure) },
+        )
+    }
+
+    /** The #2448 case, on the joiner: `PeerNotConnected` is an `IllegalStateException`, and no `SeamTorn`. */
     @Test
     fun aJoinerThatBlamesTheHostForItsOwnTearFailsTheTornSendObligation(): TestResult = runTest {
         val failure = assertFailsWith<AssertionError>(
@@ -147,15 +157,13 @@ class SymmetricRefusalObligationRigTest {
                 .runSendOnTornSeamThrows(this)
         }
         assertAll(
-            { assertRedOn("must report the TEAR, not blame the host", failure) },
+            { assertRedOn("report the TEAR, not blame the host", failure) },
             { assertArmCount(1, failure) },
         )
     }
 
     /**
-     * The plain absence of the guard: the send just completes. The identity arm below it stays green
-     * (`null` is not a `PeerNotConnected`), so this pins the **type** arm on its own — an arm that
-     * would otherwise be a GREEN mutation row, i.e. a test nothing proves.
+     * The plain absence of the guard: the send just completes.
      */
     @Test
     fun aJoinerThatCompletesADirectedSendOnATornSeamFailsTheTornSendObligation(): TestResult = runTest {
@@ -166,7 +174,7 @@ class SymmetricRefusalObligationRigTest {
                 .runSendOnTornSeamThrows(this)
         }
         assertAll(
-            { assertRedOn("sendTo on a Torn JOINER must throw too", failure) },
+            { assertRedOn("sendTo on a Torn JOINER must throw SeamTorn too", failure) },
             { assertArmCount(1, failure) },
         )
     }
@@ -413,6 +421,19 @@ class SymmetricRefusalObligationRigTest {
         override suspend fun broadcast(payload: ByteArray) {
             if (delegate.state.value is SeamState.Torn) return
             delegate.broadcast(payload)
+        }
+    }
+
+    /** A joiner that refuses with the type a programming error has too. */
+    private class SeamThatRefusesWithThePlainTypeWhenTorn(private val delegate: Seam) : Seam by delegate {
+        override suspend fun broadcast(payload: ByteArray) {
+            check(delegate.state.value !is SeamState.Torn) { "closed" }
+            delegate.broadcast(payload)
+        }
+
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+            check(delegate.state.value !is SeamState.Torn) { "closed" }
+            delegate.sendTo(peer, payload)
         }
     }
 

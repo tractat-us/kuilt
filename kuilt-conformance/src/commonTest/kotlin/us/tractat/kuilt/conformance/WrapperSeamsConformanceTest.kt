@@ -33,4 +33,8 @@ class FlakyLifecycleSeamSingleSeamConformanceTest : SingleSeamConformanceSuite()
     override fun tearDeclaration() = ObligationDeclaration.NotApplicable.ContractDiffers(
         "a test drives its lifecycle by hand, so the state underneath is not passed on",
     )
+
+    override fun tornSendDeclaration() = ObligationDeclaration.NotApplicable.ContractDiffers(
+        "it stays up over a torn seam and finds nobody there, so a broadcast is dropped and a send is PeerNotConnected",
+    )
 }

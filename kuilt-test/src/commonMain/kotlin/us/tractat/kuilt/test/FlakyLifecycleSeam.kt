@@ -33,6 +33,7 @@ import us.tractat.kuilt.test.internal.onRecover
 import kotlin.math.roundToLong
 import kotlin.random.Random
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * A [Seam] wrapper that **owns its own [state]** and gates the contract on it,
@@ -60,7 +61,7 @@ import kotlin.time.Duration
  *
  * `state → Torn(reason)` (terminal), [peers] collapses to `{selfId}` (published
  * *before* the latch), [incoming] completes, subsequent sends throw
- * [IllegalStateException].
+ * [SeamTorn].
  *
  * ## Composition
  *
@@ -170,7 +171,7 @@ public class FlakyLifecycleSeam(
 
     /** The wrapped seam's answer. This one queues nothing: a frame it cannot pass on is dropped or refused. */
     override suspend fun flush(timeout: Duration): FlushOutcome =
-        if (isTorn) FlushOutcome.Failed(IllegalStateException("Seam for $selfId is torn")) else delegate.flush(timeout)
+        if (isTorn) FlushOutcome.Failed(SeamTorn("Seam for $selfId is torn")) else delegate.flush(timeout)
 
     override suspend fun close(reason: CloseReason) {
         tear(reason)
@@ -227,7 +228,7 @@ public class FlakyLifecycleSeam(
 
     /**
      * Transition to [SeamState.Torn] (terminal). [incoming] completes;
-     * subsequent sends throw [IllegalStateException].
+     * subsequent sends throw [SeamTorn].
      *
      * Idempotent — calling again after already torn is harmless.
      *
@@ -306,7 +307,7 @@ public class FlakyLifecycleSeam(
     // ── Internal ──────────────────────────────────────────────────────────────
 
     private fun checkNotTorn() {
-        check(!isTorn) { "Seam for $selfId is torn (closed)" }
+        if (isTorn) throw SeamTorn("Seam for $selfId is torn (closed)")
     }
 
     /** Returns a jittered duration in the range [50%, 150%) of [mean] ms. */

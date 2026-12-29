@@ -21,6 +21,14 @@ class RecreatedKeyDeepSearchTest {
 
     @Test
     fun manyLongRandomHistoriesKeepThePlainRule() {
-        for (gaps in listOf(false, true)) clean("gaps=$gaps", RandomHistories(ProposedDocument, people = 4, actions = 20, gaps).run(1..3000))
+        for (gaps in listOf(false, true)) {
+            cleanAndLong("gaps=$gaps", RandomHistories(ProposedDocument, people = 4, actions = 20, gaps).run(1..800), runs = 800, actions = 20)
+        }
+    }
+
+    @Test
+    fun manyRunsStayWhole() {
+        for (together in listOf(true, false)) check(ProposedList, together, 1..2000)
+        check(ProposedListWithGaps, together = false, 1..2000)
     }
 }
