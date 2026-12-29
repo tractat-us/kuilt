@@ -5,6 +5,12 @@ import kotlinx.coroutines.channels.Channel
 import us.tractat.kuilt.core.PayloadTooLarge
 
 /**
+ * What a queued frame costs beyond its own bytes: its objects, its array's header and its place in the queue. Measured at about 125 bytes on
+ * a 64-bit JVM. Without it 4 MiB of tiny frames held 25 MiB of memory.
+ */
+internal const val QUEUED_FRAME_OVERHEAD_BYTES: Int = 128
+
+/**
  * What waits to be sent to one peer of a mesh, in order, limited to [maxQueuedBytes] (#4572). `docs/architecture/nw-send.md`,
  * part 1, has the rules.
  *
@@ -25,6 +31,9 @@ internal class PeerOutbox(private val maxQueuedBytes: Int) {
 
     /** One frame for this peer. [bytes] is what goes on the wire. */
     class Frame(val bytes: ByteArray) : Entry {
+        /** What it takes of the limit. */
+        val cost: Int get() = bytes.size + QUEUED_FRAME_OVERHEAD_BYTES
+
         /** Completed once the frame has room here, or the peer has gone first. */
         val queued = CompletableDeferred<Unit>()
 
@@ -63,7 +72,7 @@ internal class PeerOutbox(private val maxQueuedBytes: Int) {
     private var ended = false
     private val work = Channel<Unit>(Channel.CONFLATED)
 
-    /** Bytes held here, the frame in hand included and those of waiting senders not. */
+    /** The [cost][Frame.cost] of what is held here, the frame in hand included and those of waiting senders not. */
     var queuedBytes: Int = 0
         private set
 
@@ -85,7 +94,7 @@ internal class PeerOutbox(private val maxQueuedBytes: Int) {
     fun withdraw(frame: Frame, wakes: Wakeups): GivenFrame? {
         frame.withdrawn = true
         if (frame === inHand) return frame.given
-        if (!waiting.remove(frame) && queue.remove(frame)) queuedBytes -= frame.bytes.size
+        if (!waiting.remove(frame) && queue.remove(frame)) queuedBytes -= frame.cost
         admitWaiting(wakes)
         return null
     }
@@ -105,10 +114,10 @@ internal class PeerOutbox(private val maxQueuedBytes: Int) {
 
     /** A frame larger than the whole limit goes in alone. */
     private fun fits(frame: Frame): Boolean =
-        queuedBytes == 0 || queuedBytes.toLong() + frame.bytes.size <= maxQueuedBytes
+        queuedBytes == 0 || queuedBytes.toLong() + frame.cost <= maxQueuedBytes
 
     private fun enqueue(frame: Frame, wakes: Wakeups) {
-        queuedBytes += frame.bytes.size
+        queuedBytes += frame.cost
         queue += frame
         wakes += {
             frame.queued.complete(Unit)
@@ -143,7 +152,7 @@ internal class PeerOutbox(private val maxQueuedBytes: Int) {
     fun finish(fate: Fate, wakes: Wakeups) {
         val done = inHand ?: return
         inHand = null
-        queuedBytes -= done.bytes.size
+        queuedBytes -= done.cost
         wakes += { done.fate.complete(fate) }
         admitWaiting(wakes)
     }

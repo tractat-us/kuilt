@@ -6,10 +6,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -18,6 +21,7 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -91,13 +95,25 @@ class MeshPeerQueueTest {
         val far = join(hub, a)
         far.stop()
         for (n in 1..2) hub.broadcast(kib(n))
-        val large = async { hub.broadcast(ByteArray(2 * ONE_KIB - MeshWire.TYPE_BYTES) { 3 }) }
+        val large = async { hub.broadcast(ByteArray(2 * ONE_KIB - NOT_PAYLOAD) { 3 }) }
         val small = async { hub.broadcast(byteArrayOf(4)) }
         runCurrent()
         val waiting = large.isActive to small.isActive
         far.goOn()
         runCurrent()
         assertAll({ assertEquals(true to true, waiting) }, { assertEquals(listOf(1, 2, 3, 4), far.heard) })
+    }
+
+    /** A tiny frame costs far more memory than its bytes. Each counts for 128 more, so 4 MiB of them is about that much memory. */
+    @Test
+    fun aFloodOfTinyFramesHasALimitToo(): TestResult = test {
+        val hub = testMesh("hub", maxQueuedBytes = ONE_KIB)
+        val far = join(hub, a)
+        far.stop()
+        var returned = 0
+        backgroundScope.launch { while (returned < 100) { hub.broadcast(ByteArray(3)); returned++ } }
+        runCurrent()
+        assertEquals(ONE_KIB / (3 + NOT_PAYLOAD), returned)
     }
 
     // ── another link replaces the peer's ──
@@ -186,6 +202,42 @@ class MeshPeerQueueTest {
         )
     }
 
+    // ── a transport that paces by itself, and takes one frame at a time ──
+
+    @Test
+    fun aGoodbyeWaitsForTheFrameThatSuchALinkHasInHand(): TestResult = test {
+        val hub = testMesh("hub")
+        val old = join(hub, a, nonce = 0xFF, pacesItself = true)
+        old.stop()
+        for (n in 1..2) hub.broadcast(byteArrayOf(n.toByte()))
+        runCurrent()
+        val new = join(hub, a, nonce = 0, pacesItself = true)
+        val underWay = old.atOnce
+        old.goOn()
+        runCurrent()
+        assertAll(
+            { assertEquals(1, underWay, "the goodbye is not given to the transport beside the frame") },
+            { assertEquals(listOf(1) to listOf(2), old.heard to new.heard) },
+            { assertTrue(old.saidGoodbye) },
+        )
+    }
+
+    /** It does not say how far it got, so the frame may have arrived. */
+    @Test
+    fun aFrameThatSuchALinkFailedIsNotSentAgain(): TestResult = test {
+        val hub = testMesh("hub")
+        val old = join(hub, a, nonce = 0xFF, pacesItself = true)
+        old.stop()
+        val sending = async { runCatchingCancellable { hub.sendTo(a, threePieces(1)) }.exceptionOrNull() }
+        runCurrent()
+        hub.broadcast(byteArrayOf(2))
+        val new = join(hub, a, nonce = 0, pacesItself = true)
+        old.fail()
+        val told = sending.await()
+        runCurrent()
+        assertAll({ assertIs<PeerNotConnected>(told) }, { assertEquals(listOf(2), new.heard) })
+    }
+
     // ── the peer goes ──
 
     @Test
@@ -228,6 +280,24 @@ class MeshPeerQueueTest {
             { assertTrue(before && after, "the room that they leave goes to the next: $before, $after") },
             { assertEquals(listOf(1, 4), far.heard) },
         )
+    }
+
+    /** The writer has given it to the link, and the link has no room for it yet. */
+    @Test
+    fun aCancelledSendToIsTakenBackFromALinkThatHasNoRoom(): TestResult = test {
+        val hub = testMesh("hub")
+        val far = join(hub, a)
+        far.reportsStop()
+        hub.broadcast(ByteArray(4 * MAX_PIECE_BYTES - MeshWire.TYPE_BYTES) { 1 })
+        val sending = launch { hub.sendTo(a, byteArrayOf(2)) }
+        runCurrent()
+        val early = far.heard.toList()
+        sending.cancel()
+        runCurrent()
+        far.reportsGoOn()
+        hub.broadcast(byteArrayOf(3))
+        runCurrent()
+        assertAll({ assertEquals(listOf(1), early, "rig: the window is full") }, { assertEquals(listOf(1, 3), far.heard) })
     }
 
     /** Its first piece is out, and its link breaks. Another could take it, but nobody waits for it any more. */
@@ -338,8 +408,80 @@ class MeshPeerQueueTest {
         assertEquals(FlushOutcome.TimedOut, hub.flush(1.seconds))
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
         runCurrent()
-        // With nobody there, it cannot say what a close would do.
-        assertEquals(FlushOutcome.Unsupported, hub.flush(1.seconds))
+        assertEquals(FlushOutcome.Drained, hub.flush(1.seconds), "nobody is there, so a close can lose nothing")
+    }
+
+    /** The last peer of a hub leaves it there. A peer mesh ends with it, and says so. */
+    @Test
+    fun aFlushWhoseLastPeerLeavesSaysWhetherTheSeamIsStillThere(): TestResult = test {
+        for (ends in listOf(false, true)) {
+            val mesh = testMesh("mesh", endsWithItsLastPeer = ends)
+            val far = join(mesh, a)
+            far.stop()
+            for (n in 1..3) mesh.broadcast(byteArrayOf(n.toByte()))
+            val flushing = async { mesh.flush(Duration.INFINITE) }
+            runCurrent()
+            far.fail()
+            val outcomes = listOf(flushing.await(), mesh.flush(Duration.INFINITE))
+            if (ends) {
+                for (outcome in outcomes) assertIs<SeamTorn>(assertIs<FlushOutcome.Failed>(outcome).cause)
+            } else {
+                assertEquals(listOf<FlushOutcome>(FlushOutcome.Drained, FlushOutcome.Drained), outcomes)
+            }
+        }
+    }
+
+    /** A close would close the replaced link too, so what its transport still holds counts. */
+    @Test
+    fun aFlushAsksALinkThatIsBeingReplaced(): TestResult = test {
+        val hub = testMesh("hub")
+        val old = join(hub, a, nonce = 0xFF)
+        old.flush = CompletableDeferred()
+        hub.broadcast(byteArrayOf(1))
+        runCurrent()
+        // Its goodbye does not get out, so the link stays.
+        old.stop()
+        join(hub, a, nonce = 0)
+        val flushing = async { hub.flush(Duration.INFINITE) }
+        runCurrent()
+        val early = flushing.isCompleted
+        old.flush.complete(FlushOutcome.Unsupported)
+        val outcome = flushing.await()
+        assertAll({ assertFalse(early) }, { assertEquals(FlushOutcome.Unsupported, outcome) })
+    }
+
+    /** The link goes while its transport is being asked. Whatever that says is about a peer that has left. */
+    @Test
+    fun whatTheTransportOfAPeerThatHasLeftSaysDoesNotCount(): TestResult = test {
+        for (says in listOf(FlushOutcome.Failed(IllegalStateException("the link is dead")), FlushOutcome.Unsupported)) {
+            val hub = testMesh("hub")
+            val far = join(hub, a)
+            join(hub, b)
+            far.flush = CompletableDeferred()
+            val flushing = async { hub.flush(Duration.INFINITE) }
+            runCurrent()
+            far.fail()
+            hub.broadcast(byteArrayOf(1))
+            runCurrent()
+            val left = hub.peers.value
+            far.flush.complete(says)
+            val outcome = flushing.await()
+            assertAll({ assertEquals(setOf(hub.selfId, b), left) }, { assertEquals(FlushOutcome.Drained, outcome, "$says") })
+        }
+    }
+
+    /** It is woken inside the close, before that goes on. By then the seam has to say why. */
+    @Test
+    fun aSendToThatACloseWakesIsToldThatTheSeamIsClosed(): TestResult = test {
+        val hub = testMesh("hub")
+        join(hub, a).stop()
+        var told: Throwable? = null
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            told = runCatchingCancellable { hub.sendTo(a, byteArrayOf(1)) }.exceptionOrNull()
+        }
+        runCurrent()
+        hub.close()
+        assertIs<SeamTorn>(told)
     }
 
     /** What went with the peer is not what a close could lose. */
@@ -365,14 +507,25 @@ class MeshPeerQueueTest {
     // ── the rig ──
 
     /** Our end of a link, which takes frames or does not, and the far end, which reads and reports all that came. */
-    private class FarEnd(private val ours: Connection, carries: Int?) : Connection by ours {
-        override val traits: LinkTraits = if (carries == null) ours.traits else testLinkTraits(sends = FrameLimit.AtMost(carries))
+    private class FarEnd(private val ours: Connection, carries: Int?, pacesItself: Boolean) : Connection by ours {
+        /** What the transport says to a flush. */
+        var flush = CompletableDeferred<FlushOutcome>(FlushOutcome.Drained)
+
+        override val traits: LinkTraits = testLinkTraits(
+            sends = if (carries == null) ours.traits.sends else FrameLimit.AtMost(carries),
+            flush = Flush.Confirms { flush.await() },
+            native = if (pacesItself) setOf(Paced) else emptySet(),
+        )
 
         /** The first byte of each payload. */
         val heard = mutableListOf<Int>()
         var saidGoodbye = false
 
+        /** How many frames the transport has been given and has not taken. */
+        var atOnce = 0
+
         private var gate = CompletableDeferred(Unit)
+        private var reports = CompletableDeferred(Unit)
         private var free = 0
         private var dead = false
 
@@ -395,21 +548,36 @@ class MeshPeerQueueTest {
             gate.complete(Unit)
         }
 
+        /** The far end reads on, and none of its reports come through. So this end's window fills. */
+        fun reportsStop() {
+            reports = CompletableDeferred()
+        }
+
+        fun reportsGoOn() {
+            reports.complete(Unit)
+        }
+
+        override val incoming: Flow<ByteArray> = ours.incoming.onEach { reports.await() }
+
         override suspend fun send(frame: ByteArray) {
+            atOnce++
             if (free > 0) free-- else gate.await()
             check(!dead) { "the link is dead" }
             ours.send(frame)
+            atOnce--
         }
     }
 
     /** Links [peer] to [hub]. Of two links the one with the lower [nonce] wins. */
-    private suspend fun TestScope.join(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null): FarEnd {
+    private suspend fun TestScope.join(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null, pacesItself: Boolean = false): FarEnd {
         val (mine, theirs) = connectionPair()
-        val far = FarEnd(mine, carries)
+        val far = FarEnd(mine, carries, pacesItself)
+        val theirEnd = FarEnd(theirs, carries = null, pacesItself)
         val link = async {
-            val settings = LinkSettings(offers = setOf(Paced, Replaceable), needs = setOf(Paced, Replaceable))
+            val wanted = if (pacesItself) setOf(Replaceable) else setOf(Paced, Replaceable)
+            val settings = LinkSettings(offers = wanted, needs = wanted)
             val always = Always(ByteArray(ReplaceableSettings.NONCE_BYTES) { nonce.toByte() })
-            FormedLink.greet(theirs, LinkMemory(peer), settings, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), always).connection
+            FormedLink.greet(theirEnd, LinkMemory(peer), settings, LinkAdmission.AcceptAll, StandardTestDispatcher(testScheduler), always).connection
         }
         hub.addLink(far)
         backgroundScope.launch {
@@ -429,7 +597,7 @@ class MeshPeerQueueTest {
     }
 
     /** Takes [ONE_KIB] of a queue. */
-    private fun kib(first: Int) = ByteArray(ONE_KIB - MeshWire.TYPE_BYTES) { first.toByte() }
+    private fun kib(first: Int) = ByteArray(ONE_KIB - NOT_PAYLOAD) { first.toByte() }
 
     private fun threePieces(first: Int) = ByteArray(2 * MAX_PIECE_BYTES + 1) { first.toByte() }
 
@@ -437,5 +605,8 @@ class MeshPeerQueueTest {
 
     private companion object {
         const val ONE_KIB = 1_024
+
+        /** What a frame takes of a queue beyond its payload. */
+        const val NOT_PAYLOAD = MeshWire.TYPE_BYTES + QUEUED_FRAME_OVERHEAD_BYTES
     }
 }

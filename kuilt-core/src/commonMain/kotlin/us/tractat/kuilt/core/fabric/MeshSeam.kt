@@ -1252,7 +1252,8 @@ private class MeshSeam(
 
     /**
      * Wait until every queue has passed the frames that it holds now, and then until each link's transport says that a close
-     * cannot throw them away. A peer that goes meanwhile is not waited for any more: it took its frames with it, and a close does not.
+     * cannot throw them away. A peer that goes meanwhile does not count against the answer: it took its frames with it, and a close does not.
+     * So with nobody there it is [FlushOutcome.Drained]. Once the seam is torn it is [FlushOutcome.Failed].
      */
     override suspend fun flush(timeout: Duration): FlushOutcome = flushBelow(timeout) {
         val wakes = Wakeups()
@@ -1260,13 +1261,15 @@ private class MeshSeam(
         wakes.run()
         barriers.awaitAll()
         val held = lock.withLock { links.values + draining.filterValues { it.outcome == null }.keys }
-        leastCertain(held.map { link -> { flushed(link) } }) ?: FlushOutcome.Unsupported
+        val answer = leastCertain(held.map { link -> { flushed(link) } }) ?: FlushOutcome.Drained
+        // The tear ends every wait above, and may do so before [flushBelow] sees it.
+        if (state.value is SeamState.Torn) FlushOutcome.Failed(SeamTorn(closedMessage)) else answer
     }
 
     /** What [link]'s transport says. One that ended meanwhile is no longer this seam's to close. */
     private suspend fun flushed(link: Link): FlushOutcome {
         val answer = link.conn.flush(Duration.INFINITE)
         val isOver = lock.withLock { links[link.remoteId] !== link && draining[link]?.takeIf { it.outcome == null } == null }
-        return if (answer is FlushOutcome.Failed && isOver) FlushOutcome.Drained else answer
+        return if (isOver) FlushOutcome.Drained else answer
     }
 }

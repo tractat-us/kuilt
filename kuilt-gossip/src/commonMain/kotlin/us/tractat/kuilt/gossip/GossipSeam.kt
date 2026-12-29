@@ -570,7 +570,8 @@ public class GossipSeam(
      * Waits for the frames queued for each neighbour, and then for [base]'s own flush, whose answer this
      * gives. So over a base that can't tell, it is [FlushOutcome.Unsupported], but only after this
      * seam's queues have gone. One neighbour that has stopped reading is enough for
-     * [FlushOutcome.TimedOut]. [FlushOutcome.Failed] if a neighbour left with frames still queued.
+     * [FlushOutcome.TimedOut]. One that leaves meanwhile does not count against the answer: [peers] tells who left.
+     * [FlushOutcome.Failed] once this seam is closed, or its scope has ended.
      *
      * It can also wait for one frame for each neighbour that was sent after the call: the first that [base] gets while this
      * goes from the one wait to the other. It never waits for more, so a busy sender cannot hold it up for ever.
@@ -580,7 +581,7 @@ public class GossipSeam(
             if (outgoing.awaitAllSent()) {
                 base.flush(Duration.INFINITE)
             } else {
-                FlushOutcome.Failed(IllegalStateException("a link ended with frames still queued"))
+                FlushOutcome.Failed(SeamTorn("this seam ended with frames still queued"))
             }
         }
 

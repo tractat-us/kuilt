@@ -40,6 +40,9 @@ public sealed interface FlushOutcome {
      *
      * A far side that is slow, or still sending, is covered: a seam goes on reading when its own send fails on the link
      * your close ended (#3111). One that runs an older kuilt stops there, and can lose what it had not read yet.
+     *
+     * **A peer that left before the barrier does not count against the answer.** It took its frames with it, so no close can lose them.
+     * [Seam.peers] tells who left. One that leaves and comes back in between shows there too, for whoever collects it.
      */
     public data object Drained : FlushOutcome
 
