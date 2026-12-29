@@ -452,6 +452,7 @@ class DocumentSerializerTest {
     }
 
     private companion object {
+        // not wire vectors: a document is outside the floor until a release has it (#3126)
         const val NUMBERS =
             "bf6166016262799f63416e6eff616e9f0900010009000908000101000127010000041b002000000000000000010100000101" +
                 "0000051b4340000000000001000101000001010000043b001fffffffffffff000101000001010000053b3cbffffffffffffe" +

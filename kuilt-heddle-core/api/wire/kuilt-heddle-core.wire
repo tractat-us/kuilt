@@ -1,0 +1,279 @@
+// The wire and stored formats of :kuilt-heddle-core, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-heddle-core:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+outside us.tractat.kuilt.heddle.AllocatorMemory = fields
+  wakeOffsets: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.WideTicksWords>
+  demandingObserved: map<us.tractat.kuilt.heddle.AttachmentId, Boolean>
+  clocks: map<us.tractat.kuilt.heddle.GroupId, us.tractat.kuilt.heddle.SignedWideTicksWords> (optional)
+  served: map<us.tractat.kuilt.heddle.AttachmentId, Long> (optional)
+  departures: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.SignedWideTicksWords> (optional)
+  shiftRemainders: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.ShiftRemainder> (optional)
+
+outside us.tractat.kuilt.heddle.AttachmentId = String
+
+outside us.tractat.kuilt.heddle.AttachmentRecord = fields
+  id: us.tractat.kuilt.heddle.AttachmentId
+  parent: us.tractat.kuilt.heddle.GroupId
+  child: us.tractat.kuilt.heddle.GroupId
+  weight: us.tractat.kuilt.heddle.Weight
+
+outside us.tractat.kuilt.heddle.DeltaBaseFormat1 = fields
+  epoch: Long
+  digest: Long
+
+outside us.tractat.kuilt.heddle.DeltaFormat1 = fields
+  base: us.tractat.kuilt.heddle.DeltaBaseFormat1
+  epoch: Long
+  totalSlots: Long
+  ledger: us.tractat.kuilt.heddle.LedgerDeltaFormat1 (optional)
+  allocatorMemory: us.tractat.kuilt.heddle.MemoryDeltaFormat1 (optional)
+  leases: us.tractat.kuilt.heddle.LeasesDeltaFormat1 (optional)
+  lastApplied: us.tractat.kuilt.heddle.Topology? (optional)
+
+outside us.tractat.kuilt.heddle.Demand = fields
+  targetOutstanding: Long
+  maximumUsefulGrant: Long
+
+outside us.tractat.kuilt.heddle.EdgeSummary = fields
+  attachment: us.tractat.kuilt.heddle.AttachmentId
+  issued: Long
+  returned: Long
+  spent: Long
+
+outside us.tractat.kuilt.heddle.EntitlementLedger = fields
+  records: map<us.tractat.kuilt.heddle.AttachmentId, list<us.tractat.kuilt.heddle.AttachmentRecord>>
+  minted: map<us.tractat.kuilt.heddle.MintId, us.tractat.kuilt.heddle.MintRecord>
+  issued: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  returned: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  leafSpent: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  rollupSpent: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  transfers: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>>
+  lifecycle: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Lifecycle> (optional)
+  issuedRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  leafRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  leafRelocOut: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  rollupRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  rollupRelocOut: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  gauges: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Gauge> (optional)
+  transferRelocIn: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional)
+  transferRelocOut: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional)
+  forgotten: us.tractat.kuilt.heddle.ForgottenEdges (optional)
+
+outside us.tractat.kuilt.heddle.ForgottenEdges = fields
+  outflow: map<us.tractat.kuilt.heddle.GroupId, map<us.tractat.kuilt.crdt.ReplicaId, Long>> (optional)
+  leafSpend: map<us.tractat.kuilt.crdt.ReplicaId, Long> (optional)
+  generationFloor: Long (optional)
+
+outside us.tractat.kuilt.heddle.Gauge = fields
+  floor: us.tractat.kuilt.heddle.Rational{numerator: Long, denominator: Long} (optional)
+  folded: Long
+  ticksHigh: Long (optional)
+  ticksLow: Long (optional)
+
+outside us.tractat.kuilt.heddle.GaugeSerializer.Surrogate = fields
+  floor: us.tractat.kuilt.heddle.Rational{numerator: Long, denominator: Long} (optional)
+  folded: Long
+  ticksHigh: Long (optional)
+  ticksLow: Long (optional)
+
+outside us.tractat.kuilt.heddle.GroupId = String
+
+outside us.tractat.kuilt.heddle.LeaseFormat1 = fields
+  epoch: Long
+  seq: Long
+  reserved: Long
+  startedAt: Long
+  path: list<us.tractat.kuilt.heddle.AttachmentId>
+
+outside us.tractat.kuilt.heddle.LeaseKeyFormat1 = fields
+  epoch: Long
+  seq: Long
+
+outside us.tractat.kuilt.heddle.LeasesDeltaFormat1 = fields
+  put: list<us.tractat.kuilt.heddle.LeaseFormat1> (optional)
+  remove: list<us.tractat.kuilt.heddle.LeaseKeyFormat1> (optional)
+
+outside us.tractat.kuilt.heddle.LedgerDeltaFormat1 = fields
+  records: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, list<us.tractat.kuilt.heddle.AttachmentRecord>> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  minted: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.MintId, us.tractat.kuilt.heddle.MintRecord> (optional), remove: list<us.tractat.kuilt.heddle.MintId> (optional)} (optional)
+  issued: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  returned: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  leafSpent: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  rollupSpent: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  transfers: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional), remove: list<us.tractat.kuilt.heddle.PathKey> (optional)} (optional)
+  lifecycle: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Lifecycle> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  issuedRelocIn: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  leafRelocIn: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  leafRelocOut: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  rollupRelocIn: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  rollupRelocOut: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  gauges: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Gauge> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  transferRelocIn: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional), remove: list<us.tractat.kuilt.heddle.PathKey> (optional)} (optional)
+  transferRelocOut: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional), remove: list<us.tractat.kuilt.heddle.PathKey> (optional)} (optional)
+  forgotten: us.tractat.kuilt.heddle.ForgottenEdges? (optional)
+
+outside us.tractat.kuilt.heddle.LedgerFormat1 = fields
+  records: map<us.tractat.kuilt.heddle.AttachmentId, list<us.tractat.kuilt.heddle.AttachmentRecord>>
+  minted: map<us.tractat.kuilt.heddle.MintId, us.tractat.kuilt.heddle.MintRecord>
+  issued: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  returned: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  leafSpent: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  rollupSpent: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  transfers: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>>
+  lifecycle: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Lifecycle> (optional)
+  issuedRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  leafRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  leafRelocOut: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  rollupRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  rollupRelocOut: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  gauges: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Gauge> (optional)
+  transferRelocIn: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional)
+  transferRelocOut: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional)
+  parents: map<us.tractat.kuilt.heddle.GroupId, us.tractat.kuilt.heddle.ParentFormat1> (optional)
+  forgotten: us.tractat.kuilt.heddle.ForgottenEdges (optional)
+
+outside us.tractat.kuilt.heddle.Lifecycle = enum
+  PREPARED
+  ACTIVE
+  CLOSING
+  RETIRED
+
+outside us.tractat.kuilt.heddle.LocalHeddleDelta = us.tractat.kuilt.heddle.LocalHeddleDelta{formatVersion: Int, state: us.tractat.kuilt.heddle.DeltaFormat1}
+
+outside us.tractat.kuilt.heddle.LocalHeddleSnapshot = us.tractat.kuilt.heddle.LocalHeddleSnapshot{formatVersion: Int, state: us.tractat.kuilt.heddle.SnapshotFormat1}
+
+outside us.tractat.kuilt.heddle.MapDelta = fields
+  put: map<K, V> (optional)
+  remove: list<K> (optional)
+
+outside us.tractat.kuilt.heddle.MemoryDeltaFormat1 = fields
+  wakeOffsets: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.WideTicksWords> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  demandingObserved: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, Boolean> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  clocks: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.GroupId, us.tractat.kuilt.heddle.SignedWideTicksWords> (optional), remove: list<us.tractat.kuilt.heddle.GroupId> (optional)} (optional)
+  served: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, Long> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  departures: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.SignedWideTicksWords> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+  shiftRemainders: us.tractat.kuilt.heddle.MapDelta{put: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.ShiftRemainder> (optional), remove: list<us.tractat.kuilt.heddle.AttachmentId> (optional)} (optional)
+
+outside us.tractat.kuilt.heddle.MintId = String
+
+outside us.tractat.kuilt.heddle.MintRecord = fields
+  root: us.tractat.kuilt.heddle.GroupId
+  holder: us.tractat.kuilt.crdt.ReplicaId
+  amount: Long
+
+outside us.tractat.kuilt.heddle.ParentFormat1 = fields
+  originHigh: Long (optional)
+  originLow: Long (optional)
+
+outside us.tractat.kuilt.heddle.PathKey = String
+
+outside us.tractat.kuilt.heddle.PermitPool = fields
+  granted: us.tractat.kuilt.crdt.GCounter
+  lent: map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>
+  burned: us.tractat.kuilt.crdt.GCounter
+
+outside us.tractat.kuilt.heddle.RationalSerializer = fields
+  numerator: Long
+  denominator: Long
+
+outside us.tractat.kuilt.heddle.RationalSerializer.Surrogate = fields
+  numerator: Long
+  denominator: Long
+
+outside us.tractat.kuilt.heddle.ServiceUnits = Long
+
+outside us.tractat.kuilt.heddle.ShiftRemainder = fields
+  numerator: us.tractat.kuilt.heddle.WideTicksWords
+  denominator: Long
+
+outside us.tractat.kuilt.heddle.SignedWideTicksSerializer = fields
+  high: Long (optional)
+  low: Long (optional)
+
+outside us.tractat.kuilt.heddle.SignedWideTicksWords = fields
+  high: Long (optional)
+  low: Long (optional)
+
+outside us.tractat.kuilt.heddle.SlotFinals = fields
+  issued: Long
+  returned: Long
+  leafSpent: Long
+  rollupSpent: Long
+  transfers: map<us.tractat.kuilt.crdt.ReplicaId, Long> (optional)
+
+outside us.tractat.kuilt.heddle.SnapshotFormat1 = fields
+  epoch: Long
+  totalSlots: Long
+  ledger: us.tractat.kuilt.heddle.LedgerFormat1
+  allocatorMemory: us.tractat.kuilt.heddle.AllocatorMemory
+  leases: list<us.tractat.kuilt.heddle.LeaseFormat1>
+  lastApplied: us.tractat.kuilt.heddle.Topology
+
+outside us.tractat.kuilt.heddle.Topology = fields
+  root: String
+  children: list<us.tractat.kuilt.heddle.Topology.Node>
+
+outside us.tractat.kuilt.heddle.Topology.ChildTemplate = fields
+  weight: String
+  maxConcurrent: Long? (optional)
+  template: us.tractat.kuilt.heddle.Topology.ChildTemplate? (optional)
+
+outside us.tractat.kuilt.heddle.Topology.Node = one of
+  group = fields
+    name: String
+    weight: String
+    children: list<us.tractat.kuilt.heddle.Topology.Node>
+    template: us.tractat.kuilt.heddle.Topology.ChildTemplate? (optional)
+    maxConcurrent: Long? (optional)
+  lane = fields
+    name: String
+    weight: String (optional)
+    maxConcurrent: Long? (optional)
+
+outside us.tractat.kuilt.heddle.TopologyDocument = fields
+  root: String
+  children: list<us.tractat.kuilt.heddle.TopologyDocument.Node>
+
+outside us.tractat.kuilt.heddle.TopologyDocument.ChildTemplate = fields
+  weight: String (optional)
+  maxConcurrent: Long? (optional)
+  template: us.tractat.kuilt.heddle.TopologyDocument.ChildTemplate? (optional)
+  appSettings: map<String, String> (optional)
+
+outside us.tractat.kuilt.heddle.TopologyDocument.Node = one of
+  group = fields
+    name: String
+    weight: String (optional)
+    children: list<us.tractat.kuilt.heddle.TopologyDocument.Node> (optional)
+    template: us.tractat.kuilt.heddle.TopologyDocument.ChildTemplate? (optional)
+    maxConcurrent: Long? (optional)
+    appSettings: map<String, String> (optional)
+  lane = fields
+    name: String
+    weight: String (optional)
+    maxConcurrent: Long? (optional)
+    appSettings: map<String, String> (optional)
+
+outside us.tractat.kuilt.heddle.TopologyWeightSerializer = String
+
+outside us.tractat.kuilt.heddle.Weight = fields
+  numerator: Long
+  denominator: Long
+
+outside us.tractat.kuilt.heddle.WeightSerializer.Surrogate = fields
+  numerator: Long
+  denominator: Long
+
+outside us.tractat.kuilt.heddle.WideTicksSerializer = fields
+  high: Long (optional)
+  low: Long (optional)
+
+outside us.tractat.kuilt.heddle.WideTicksWords = fields
+  high: Long (optional)
+  low: Long (optional)

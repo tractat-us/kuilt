@@ -1,0 +1,260 @@
+// The wire and stored formats of :kuilt-crdt, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-crdt:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+fixed us.tractat.kuilt.crdt.BloomFilter = fields
+  fmt: Int
+  bc: Int
+  hc: Int
+  wi: list<Int> (optional)
+  wv: list<Long> (optional)
+  bits: list<Long> (optional)
+
+fixed us.tractat.kuilt.crdt.BoundedCounter = fields
+  initial: us.tractat.kuilt.crdt.GCounter
+  transfers: map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>
+  spent: us.tractat.kuilt.crdt.GCounter
+
+fixed us.tractat.kuilt.crdt.CanonicalMapSerializer = map<K, V>
+
+fixed us.tractat.kuilt.crdt.CanonicalSetSerializer = list<E>
+
+fixed us.tractat.kuilt.crdt.Causal = fields
+  store: S
+  context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}
+
+fixed us.tractat.kuilt.crdt.CausalMap = fields
+  store: map<K, V>
+  context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}
+
+fixed us.tractat.kuilt.crdt.CellDelta = fields
+  row: Int
+  col: Int
+  value: Long
+
+fixed us.tractat.kuilt.crdt.CountMinSketch = fields
+  width: Int
+  depth: Int
+  cells: list<list<Long>>
+  sparseCells: list<us.tractat.kuilt.crdt.CellDelta>? (optional)
+
+fixed us.tractat.kuilt.crdt.DDSketch = fields
+  relativeAccuracy: Double
+  minIndexedValue: Double
+  maxIndexedValue: Double
+  positive: map<Int, us.tractat.kuilt.crdt.GCounter>
+  negative: map<Int, us.tractat.kuilt.crdt.GCounter>
+  zeros: us.tractat.kuilt.crdt.GCounter
+  overflows: us.tractat.kuilt.crdt.GCounter
+
+// A document is outside the floor until a release has it (#3126).
+outside us.tractat.kuilt.crdt.DocumentSerializer = fields
+  f: Int
+  by: list<us.tractat.kuilt.crdt.ReplicaId>
+  n: list<Long>
+  s: list<String>
+  causal: Boolean (optional)
+
+fixed us.tractat.kuilt.crdt.Dot = fields
+  replica: us.tractat.kuilt.crdt.ReplicaId
+  seq: Long
+
+fixed us.tractat.kuilt.crdt.DotContext = fields
+  vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>
+  cloud: list<us.tractat.kuilt.crdt.Dot>
+
+fixed us.tractat.kuilt.crdt.DotFun = map<us.tractat.kuilt.crdt.Dot, V>
+
+fixed us.tractat.kuilt.crdt.DotMap = map<K, S>
+
+fixed us.tractat.kuilt.crdt.DotSet = list<us.tractat.kuilt.crdt.Dot>
+
+fixed us.tractat.kuilt.crdt.EphemeralEntry = fields
+  value: V?
+  clock: Long
+
+fixed us.tractat.kuilt.crdt.EphemeralMap = fields
+  entries: map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.EphemeralEntry{value: V?, clock: Long}>
+
+fixed us.tractat.kuilt.crdt.FugueId = fields
+  lamport: Long
+  replicaId: us.tractat.kuilt.crdt.ReplicaId
+  seq: Long
+
+// What the compiler makes of the class. FugueOpSerializer is what is sent.
+outside us.tractat.kuilt.crdt.FugueOp = one of
+  us.tractat.kuilt.crdt.FugueOp.Compact = fields
+    positions: us.tractat.kuilt.crdt.PackedPlaces
+  us.tractat.kuilt.crdt.FugueOp.Insert = fields
+    id: us.tractat.kuilt.crdt.FugueId
+    value: V
+    parent: us.tractat.kuilt.crdt.FugueId
+    side: us.tractat.kuilt.crdt.FugueSide
+    rightOrigin: us.tractat.kuilt.crdt.FugueId?
+  us.tractat.kuilt.crdt.FugueOp.Remove = fields
+    id: us.tractat.kuilt.crdt.FugueId
+
+fixed us.tractat.kuilt.crdt.FugueOpSerializer = fields
+  t: Int
+  id: us.tractat.kuilt.crdt.FugueId (optional)
+  v: V (optional)
+  p: us.tractat.kuilt.crdt.FugueId (optional)
+  s: us.tractat.kuilt.crdt.FugueSide (optional)
+  ro: us.tractat.kuilt.crdt.FugueId (optional)
+  pl: us.tractat.kuilt.crdt.PackedPlaces (optional)
+
+fixed us.tractat.kuilt.crdt.FugueSerializer = fields
+  ops: list<us.tractat.kuilt.crdt.FugueOp{t: Int, id: us.tractat.kuilt.crdt.FugueId (optional), v: V (optional), p: us.tractat.kuilt.crdt.FugueId (optional), s: us.tractat.kuilt.crdt.FugueSide (optional), ro: us.tractat.kuilt.crdt.FugueId (optional), pl: us.tractat.kuilt.crdt.PackedPlaces (optional)}>
+
+fixed us.tractat.kuilt.crdt.FugueSide = enum
+  Left
+  Right
+
+fixed us.tractat.kuilt.crdt.GCounter = fields
+  counts: map<us.tractat.kuilt.crdt.ReplicaId, Long>
+
+fixed us.tractat.kuilt.crdt.GCounterDouble = fields
+  counts: map<us.tractat.kuilt.crdt.ReplicaId, Double>
+
+fixed us.tractat.kuilt.crdt.GSet = fields
+  elements: list<E>
+
+fixed us.tractat.kuilt.crdt.Gauge = fields
+  register: us.tractat.kuilt.crdt.LWWRegister{timestamp: Long, origin: us.tractat.kuilt.crdt.ReplicaId, value: Double?}
+
+fixed us.tractat.kuilt.crdt.Histogram = fields
+  boundaries: list<Double>
+  buckets: map<Int, us.tractat.kuilt.crdt.GCounter>
+  positiveSum: us.tractat.kuilt.crdt.GCounterDouble
+  negativeSum: us.tractat.kuilt.crdt.GCounterDouble
+
+fixed us.tractat.kuilt.crdt.HyperLogLog = fields
+  precision: Int
+  registers: list<Byte>
+  sparseIndex: Int (optional)
+
+// JsonCrdt is outside the floor until it is replaced (#3126).
+outside us.tractat.kuilt.crdt.JsonCrdtSerializer = fields
+  causal: us.tractat.kuilt.crdt.Causal{store: map<String, map<us.tractat.kuilt.crdt.Dot, us.tractat.kuilt.crdt.JsonNode{t: Int, o: us.tractat.kuilt.crdt.JsonNode.Data{} (optional), a: us.tractat.kuilt.crdt.JsonNode.Data{} (optional), l: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)}>>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}
+
+// JsonCrdt is outside the floor until it is replaced (#3126).
+outside us.tractat.kuilt.crdt.JsonNodeSerializer = fields
+  t: Int
+  o: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
+  a: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
+  l: us.tractat.kuilt.crdt.JsonNode.Data{} (optional)
+
+// JsonCrdt is outside the floor until it is replaced (#3126).
+outside us.tractat.kuilt.crdt.JsonValue = one of
+  bool = fields
+    value: Boolean
+  newer = fields
+    kind: Long
+    numbers: list<Long>
+    texts: list<String>
+  null = fields
+  num = fields
+    value: Double
+  str = fields
+    value: String
+
+fixed us.tractat.kuilt.crdt.LWWMap = fields
+  cells: map<K, us.tractat.kuilt.crdt.LWWRegister{timestamp: Long, origin: us.tractat.kuilt.crdt.ReplicaId, value: V?}>
+
+fixed us.tractat.kuilt.crdt.LWWRegister = fields
+  timestamp: Long
+  origin: us.tractat.kuilt.crdt.ReplicaId
+  value: V?
+
+fixed us.tractat.kuilt.crdt.LatticeDotFun = map<us.tractat.kuilt.crdt.Dot, V>
+
+fixed us.tractat.kuilt.crdt.LatticeProduct = fields
+  first: A
+  second: B
+
+fixed us.tractat.kuilt.crdt.MVRegister = fields
+  causal: us.tractat.kuilt.crdt.Causal{store: map<us.tractat.kuilt.crdt.Dot, V>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}
+
+fixed us.tractat.kuilt.crdt.MovableTree = fields
+  log: list<us.tractat.kuilt.crdt.MoveOp{ts: Long, replica: us.tractat.kuilt.crdt.ReplicaId, node: String, newParent: String, value: V?, seq: Long}>
+  seqByReplica: map<us.tractat.kuilt.crdt.ReplicaId, Long>
+  compactedDots: list<us.tractat.kuilt.crdt.Dot>
+
+fixed us.tractat.kuilt.crdt.MoveOp = fields
+  ts: Long
+  replica: us.tractat.kuilt.crdt.ReplicaId
+  node: String
+  newParent: String
+  value: V?
+  seq: Long
+
+fixed us.tractat.kuilt.crdt.MoveTreeCompact = fields
+  droppedDots: list<us.tractat.kuilt.crdt.Dot>
+
+fixed us.tractat.kuilt.crdt.ORMap = fields
+  causal: us.tractat.kuilt.crdt.Causal{store: map<K, map<us.tractat.kuilt.crdt.Dot, S>>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}
+
+fixed us.tractat.kuilt.crdt.ORMapEntry = map<us.tractat.kuilt.crdt.Dot, S>
+
+fixed us.tractat.kuilt.crdt.ORSet = fields
+  causal: us.tractat.kuilt.crdt.Causal{store: map<E, list<us.tractat.kuilt.crdt.Dot>>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}
+
+fixed us.tractat.kuilt.crdt.PNCounter = fields
+  inc: us.tractat.kuilt.crdt.GCounter
+  dec: us.tractat.kuilt.crdt.GCounter
+
+fixed us.tractat.kuilt.crdt.PackedPlaces = fields
+  by: list<us.tractat.kuilt.crdt.ReplicaId>
+  at: list<Long>
+
+fixed us.tractat.kuilt.crdt.ReplicaId = String
+
+fixed us.tractat.kuilt.crdt.ResettableCounter = fields
+  causal: us.tractat.kuilt.crdt.Causal{store: map<us.tractat.kuilt.crdt.Dot, Long>, context: DotContext{vv: map<us.tractat.kuilt.crdt.ReplicaId, Long>, cloud: list<us.tractat.kuilt.crdt.Dot>}}
+
+// What the compiler makes of the class, which no codec can write. RgaSerializer is what is sent.
+outside us.tractat.kuilt.crdt.Rga = fields
+  ops: list<us.tractat.kuilt.crdt.RgaOp{us.tractat.kuilt.crdt.RgaOp.Compact{positions: us.tractat.kuilt.crdt.PackedPlaces}, us.tractat.kuilt.crdt.RgaOp.Insert{id: us.tractat.kuilt.crdt.RgaId, value: kotlin.Unit{}, after: us.tractat.kuilt.crdt.RgaId}, us.tractat.kuilt.crdt.RgaOp.Remove{id: us.tractat.kuilt.crdt.RgaId}}>
+  lamport: Long
+  compactedBelow: us.tractat.kuilt.crdt.VersionVector (optional)
+  sequenceLazy: any registered kotlinx.serialization.Polymorphic<Lazy> (optional)
+
+fixed us.tractat.kuilt.crdt.RgaId = fields
+  lamport: Long
+  replicaId: us.tractat.kuilt.crdt.ReplicaId
+  seq: Long
+
+// What the compiler makes of the class. RgaOpSerializer is what is sent.
+outside us.tractat.kuilt.crdt.RgaOp = one of
+  us.tractat.kuilt.crdt.RgaOp.Compact = fields
+    positions: us.tractat.kuilt.crdt.PackedPlaces
+  us.tractat.kuilt.crdt.RgaOp.Insert = fields
+    id: us.tractat.kuilt.crdt.RgaId
+    value: V
+    after: us.tractat.kuilt.crdt.RgaId
+  us.tractat.kuilt.crdt.RgaOp.Remove = fields
+    id: us.tractat.kuilt.crdt.RgaId
+
+fixed us.tractat.kuilt.crdt.RgaOpSerializer = fields
+  t: Int
+  id: us.tractat.kuilt.crdt.RgaId (optional)
+  v: V (optional)
+  a: us.tractat.kuilt.crdt.RgaId (optional)
+  pos: map<us.tractat.kuilt.crdt.RgaId, us.tractat.kuilt.crdt.RgaId> (optional)
+  pl: us.tractat.kuilt.crdt.PackedPlaces (optional)
+
+fixed us.tractat.kuilt.crdt.RgaSerializer = fields
+  ops: list<us.tractat.kuilt.crdt.RgaOp{t: Int, id: us.tractat.kuilt.crdt.RgaId (optional), v: V (optional), a: us.tractat.kuilt.crdt.RgaId (optional), pos: map<us.tractat.kuilt.crdt.RgaId, us.tractat.kuilt.crdt.RgaId> (optional), pl: us.tractat.kuilt.crdt.PackedPlaces (optional)}>
+  compactedBelow: us.tractat.kuilt.crdt.VersionVector
+
+fixed us.tractat.kuilt.crdt.TwoPhaseSet = fields
+  added: list<E>
+  removed: list<E>
+
+fixed us.tractat.kuilt.crdt.VersionVector = fields
+  entries: map<us.tractat.kuilt.crdt.ReplicaId, Long> (optional)

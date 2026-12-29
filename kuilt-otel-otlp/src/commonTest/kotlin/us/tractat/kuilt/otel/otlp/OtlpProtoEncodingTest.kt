@@ -16,6 +16,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+// not wire vectors: OpenTelemetry's own format, for a collector and no kuilt
+
 /**
  * OTLP-protobuf wire-fidelity — runs on **every shipped target** (JVM, Kotlin/Native,
  * wasmJs), because that cross-target proof is the whole risk of #1040. Two kinds of check:

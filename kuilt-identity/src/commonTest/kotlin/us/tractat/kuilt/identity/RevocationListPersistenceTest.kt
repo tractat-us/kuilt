@@ -21,6 +21,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A host's revocations kept in a [DurableStore], so a restart does not let a revoked device back in on
  * its old pass. Every "after a restart" here is a second [RevocationList.open] on the same store: the
@@ -489,6 +491,7 @@ class RevocationListPersistenceTest {
             .sortedBy { DidKey.ofCompressedPoint(it).value }
         val LOW_POINT = TWO_POINTS[0]
         val HIGH_POINT = TWO_POINTS[1]
+        // wire vectors: the stored revocation list
         const val CUTOFF = 0x0102030405060708L
         val CUTOFF_BYTES = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
         val MAGIC = "KRL".encodeToByteArray()
@@ -511,6 +514,7 @@ class RevocationListPersistenceTest {
         const val GOLDEN_V2 = "4b524c02" +
             "01" + "0021" + "02" + "1111111111111111111111111111111111111111111111111111111111111111" + "0102030405060708" +
             "02" + "0020" + "3333333333333333333333333333333333333333333333333333333333333333" + "0102030405060708"
+        // not wire vectors: made up for a test, or broken on purpose
 
         fun Long.toBigEndian(): ByteArray = ByteArray(8) { (this ushr (56 - 8 * it)).toByte() }
     }

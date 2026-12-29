@@ -1,0 +1,82 @@
+// The wire and stored formats of :kuilt-warp, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-warp:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+outside us.tractat.kuilt.warp.Affinity = one of
+  us.tractat.kuilt.warp.Affinity.And = fields
+    terms: list<us.tractat.kuilt.warp.Affinity>
+  us.tractat.kuilt.warp.Affinity.Anywhere = fields
+  us.tractat.kuilt.warp.Affinity.Attr = fields
+    key: String
+    value: String
+  us.tractat.kuilt.warp.Affinity.Has = fields
+    token: String
+  us.tractat.kuilt.warp.Affinity.Not = fields
+    term: us.tractat.kuilt.warp.Affinity
+  us.tractat.kuilt.warp.Affinity.Or = fields
+    terms: list<us.tractat.kuilt.warp.Affinity>
+
+outside us.tractat.kuilt.warp.BobbinHash = String
+
+outside us.tractat.kuilt.warp.BobbinMeta = fields
+  hash: us.tractat.kuilt.warp.BobbinHash
+  variantOf: us.tractat.kuilt.warp.VariantKey?
+
+outside us.tractat.kuilt.warp.CapSet = fields
+  tokens: list<String> (optional)
+  attributes: map<String, String> (optional)
+
+outside us.tractat.kuilt.warp.CompileRequest = fields
+  sourceHash: us.tractat.kuilt.warp.BobbinHash
+  target: us.tractat.kuilt.warp.Target
+  optLevel: us.tractat.kuilt.warp.OptLevel
+
+outside us.tractat.kuilt.warp.FetchMessage = one of
+  us.tractat.kuilt.warp.FetchMessage.Request = fields
+    hash: us.tractat.kuilt.warp.BobbinHash
+  us.tractat.kuilt.warp.FetchMessage.Response = fields
+    hash: us.tractat.kuilt.warp.BobbinHash
+    bytes: list<Byte>
+
+outside us.tractat.kuilt.warp.Lane = String
+
+outside us.tractat.kuilt.warp.OpId = String
+
+outside us.tractat.kuilt.warp.OpResult = fields
+  bytes: list<Byte>
+  error: String? (optional)
+
+outside us.tractat.kuilt.warp.OptLevel = enum
+  O0
+  O2
+  O3
+  Oz
+
+outside us.tractat.kuilt.warp.Target = enum
+  Jvm
+  Browser
+  MacosArm64
+  IosArm64
+
+outside us.tractat.kuilt.warp.TaskDescriptor = fields
+  op: us.tractat.kuilt.warp.OpId
+  args: list<Byte> (optional)
+  traceparent: String? (optional)
+  pinnedOwner: us.tractat.kuilt.core.PeerId? (optional)
+  lane: us.tractat.kuilt.warp.Lane (optional)
+  affinity: us.tractat.kuilt.warp.Affinity (optional)
+
+outside us.tractat.kuilt.warp.TaskId = String
+
+outside us.tractat.kuilt.warp.VariantKey = fields
+  sourceHash: us.tractat.kuilt.warp.BobbinHash
+  target: us.tractat.kuilt.warp.Target
+  optLevel: us.tractat.kuilt.warp.OptLevel
+
+outside us.tractat.kuilt.warp.WarpStats = fields
+  sketches: map<us.tractat.kuilt.warp.OpId, us.tractat.kuilt.crdt.HyperLogLog>

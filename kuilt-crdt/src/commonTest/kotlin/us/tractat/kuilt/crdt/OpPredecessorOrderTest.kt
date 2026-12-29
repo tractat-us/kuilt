@@ -11,6 +11,8 @@ import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
+// not wire vectors: states that no build writes, some with their steps in the wrong order
+
 /**
  * An op names only predecessors older than its element (#4722).
  *

@@ -99,12 +99,12 @@ public interface Mesh : Seam, PrincipalRoster {
      *
      * The first time a peer stops reading it is let go, and may come back at once, since a phone that froze looks the same. After the
      * second time it is kept out for the stall bound, which is 10 s by default. Each further time doubles that, up to two
-     * minutes. **It starts again from the beginning** once it has been let back in and has then either read on for a stall
-     * bound, or not stopped within two minutes.
+     * minutes. **It starts again from the beginning** once it has been let back in and has then either kept up for a stall
+     * bound, or not stopped within two minutes. A peer keeps up as long as it reads on, or there is nothing for it to read.
      *
      * **An outage of the network can look the same.** Where the transport does not watch its path, as TCP and WebSocket do not
      * ([LinkTraits.path]), one that outlasts the stall bound while something is being sent counts as a peer that stopped. Outages
-     * do not add up, since a healthy peer reads on in between. If they come so close together that it cannot, it may be in here for a while.
+     * do not add up, since a healthy peer keeps up in between. If they come so close together that it cannot, it may be in here for a while.
      *
      * A peer is in here before it leaves [peers], so whoever sees it leave can look here first. It is empty once the seam has ended.
      */
@@ -180,8 +180,8 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
 
     suspend fun awaitLost(): LinkLoss = formed.awaitLost()
 
-    /** How long the far end has been seen to read on here ([PacedConnection.readOnFor]). */
-    val readOnFor: Duration get() = (conn as? PacedConnection)?.readOnFor ?: Duration.ZERO
+    /** How long the far end gave no cause for complaint here ([PacedConnection.wasGoodFor]). */
+    val wasGoodFor: Duration get() = (conn as? PacedConnection)?.wasGoodFor ?: Duration.ZERO
 
     /** Whether a feature of the link has found it lost. Then [awaitQuiet] returns too. */
     val isLost: Boolean get() = formed.lost.isCompleted
@@ -344,7 +344,7 @@ public suspend fun meshSeam(
  * All other parameters behave exactly as documented on [meshSeam].
  *
  * @param stallBound how long a peer may show no sign of reading before the mesh lets it go. See [DEFAULT_MESH_STALL_BOUND]. It is also how
- *   long a peer is first kept out, and how long it has to read on to start again from the beginning: see [Mesh.refused].
+ *   long a peer is first kept out, and how long it has to keep up to start again from the beginning: see [Mesh.refused].
  * @param maxQueuedBytes how much may wait for one peer before a [Seam.broadcast] waits. See [DEFAULT_MESH_MAX_QUEUED_BYTES].
  * @param onLinkNotOpened called for each of [connections] that does not open, as it fails, with that one of [connections]
  *   and the reason. `kuilt-core` has no logger, and a mesh that goes on without a peer throws nothing. So **write a log
@@ -468,7 +468,7 @@ private const val EXTRAS_PER_STALL_BOUND = 3
  * role (peer-mesh `true`, hub `false`) into the seam — the ONLY behavioural difference between the
  * public factories.
  *
- * @param time what the links read the time from ([LinkSettings.time]). Only a test names one, and so it calls this.
+ * @param time what the links read the time from ([LinkSettings.time]). Only a test names one, here or as a [LinkTime].
  */
 internal suspend fun buildMesh(
     memory: LinkMemory,
@@ -483,7 +483,7 @@ internal suspend fun buildMesh(
     onDisplacement: (MeshDisplacement) -> Unit,
     stallBound: Duration,
     onLinkNotOpened: (Connection, Exception) -> Unit,
-    time: TimeSource = TimeSource.Monotonic,
+    @OptIn(CoreInternalApi::class) time: TimeSource = dispatcher[LinkTime]?.source ?: TimeSource.Monotonic,
     maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
 ): Mesh {
     require(stallBound.isPositive()) { "stallBound must be positive (got $stallBound): with none, every send that waits at all drops its peer" }
@@ -1269,7 +1269,7 @@ private class MeshSeam(
             outboxes.remove(link.remoteId)?.end(wakes)
             letGoAt[link.remoteId] = memory.dropped()
             // Before the roster too, so that a redial which that sets off is already turned away.
-            if (loss == LinkLoss.Stalled) stalledPeers.add(link.remoteId, link.readOnFor, wakes)
+            if (loss == LinkLoss.Stalled) stalledPeers.add(link.remoteId, link.wasGoodFor, wakes)
             // Before the roster, so that whoever is told of `Torn` finds nobody's principal.
             publishClaims()
             if (loss == null) arrivals[link.remoteId]?.oweWhatIsInLine()

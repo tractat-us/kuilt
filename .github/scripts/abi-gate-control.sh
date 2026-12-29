@@ -19,7 +19,7 @@
 # has no `jvmMain` of its own, so the fixture can own that source set outright. The fixture is
 # planted in `jvmMain` on purpose: only the JVM compile reruns, never the Apple or wasm klibs.
 #
-# Four arms, in order, each asserting its rig fired:
+# Five arms, in order, each asserting its rig fired:
 #   1. baseline  — plant two public functions, `updateKotlinAbi`; the JVM dump must gain exactly
 #                  their block and the Android and klib dumps must not change.
 #   2. green     — `checkKotlinAbi` must EXECUTE (not SKIPPED, not UP-TO-DATE) and pass.
@@ -32,7 +32,11 @@
 #                  apart), dry-runs it with the same tasks and `-x` exclusions, and requires
 #                  `:kuilt-math:checkKotlinAbi` in the plan. The build reaches the check only through
 #                  KGP's `check` dependency, so an `-x checkKotlinAbi` there, or a KGP that stops
-#                  wiring `check`, would leave arms 1-3 green with the gate off.
+#                  wiring `check`, would leave arms 1-3 green with the gate off. It requires the two
+#                  checks of the wire formats in that plan too (#4572).
+#   5. wire      — the same proof for `checkWireFormats`, which kuilt.kmp-library wires beside the ABI
+#                  check: with a committed api/wire file that the module's code does not
+#                  write, it must fail and say so. The rules it applies are in :kuilt-wire-dump's tests.
 # The 2026-10-11 ruling named "removing a public member or changing its return type"; arm 3 does
 # both, plus the addition, in one run.
 #
@@ -47,6 +51,8 @@
 #   - `checkKotlinAbi` skipped for every module (an over-matching skip): arm 2 red, SKIPPED.
 #   - `checkKotlinAbi`'s actions replaced by a no-op (a checker that compares nothing): arm 3 red.
 #   - `-x checkKotlinAbi` added to build-jvm's build step in ci.yml: arms 1-3 OK, arm 4 red.
+#   - `checkWireFormats` no longer registered on `check` and `checkKotlinAbi`: arm 4 red.
+#   - its action replaced by one that only writes the marker: arm 5 red.
 #   - TERM sent while arm 3's Gradle ran: exit 130, the Gradle client killed and reaped, the
 #     fixture and all three dumps restored.
 #
@@ -61,6 +67,8 @@ jvm_dump="${module}/api/jvm/${module}.api"
 other_dumps=("${module}/api/android/${module}.api" "${module}/api/${module}.klib.api")
 logs="build/abi-gate-control"
 check_task=":${module}:checkKotlinAbi"
+wire_dump="${module}/api/wire/${module}.wire"
+wire_task=":${module}:checkWireFormats"
 update_task=":${module}:updateKotlinAbi"
 tab=$'\t'
 
@@ -91,6 +99,8 @@ fi
 for dump in "$jvm_dump" "${other_dumps[@]}"; do
   [ -f "$dump" ] || fail "no committed dump at ${dump}."
 done
+[ ! -e "$wire_dump" ] ||
+  fail "${wire_dump} exists. Arm 5 needs a module without a wire format; pick another one, deliberately."
 git diff --quiet HEAD -- "${module}/api" ||
   fail "${module}/api differs from HEAD. The control compares against the committed dumps; commit or discard first."
 
@@ -100,6 +110,8 @@ cp "${other_dumps[0]}" "$backup/android.api"
 cp "${other_dumps[1]}" "$backup/klib.api"
 restore() {
   rm -rf "$plant_dir"
+  rm -f "$wire_dump"
+  rmdir "$(dirname "$wire_dump")" 2>/dev/null || true
   cp "$backup/jvm.api" "$jvm_dump"
   cp "$backup/android.api" "${other_dumps[0]}"
   cp "$backup/klib.api" "${other_dumps[1]}"
@@ -229,6 +241,22 @@ gradle "$logs/4-wiring.log" "${build_args[@]}" --dry-run ||
   fail "arm 4: a dry run of build-jvm's build (${build_args[*]}) failed." "$logs/4-wiring.log"
 grep -qx "${check_task} SKIPPED" "$logs/4-wiring.log" ||
   fail "arm 4: build-jvm's build (${build_args[*]}) does not run ${check_task}, so the PR gate checks no ABI." "$logs/4-wiring.log"
-echo "abi-gate-control: arm 4 ok — build-jvm's build (${build_args[*]}) runs ${check_task}"
+for task in "$wire_task" ":verifyWireFormats"; do
+  grep -qx "${task} SKIPPED" "$logs/4-wiring.log" ||
+    fail "arm 4: build-jvm's build (${build_args[*]}) does not run ${task}, so the PR gate checks no wire format." "$logs/4-wiring.log"
+done
+echo "abi-gate-control: arm 4 ok — build-jvm's build (${build_args[*]}) runs ${check_task}, ${wire_task} and :verifyWireFormats"
+
+# ── Arm 5: a wire format that drifted ─────────────────────────────────────────────────────────────
+mkdir -p "$(dirname "$wire_dump")"
+echo "// Planted by .github/scripts/abi-gate-control.sh, and removed when it exits. Never commit this." >"$wire_dump"
+if gradle "$logs/5-wire.log" "$wire_task"; then
+  fail "arm 5: ${wire_task} PASSED although the module writes nothing that ${wire_dump} could be the dump of. The gate is a no-op." "$logs/5-wire.log"
+fi
+grep -qx "> Task ${wire_task} FAILED" "$logs/5-wire.log" ||
+  fail "arm 5: the build failed, but not in ${wire_task}." "$logs/5-wire.log"
+grep -q "${wire_dump} is there, and :${module} has no serializers" "$logs/5-wire.log" ||
+  fail "arm 5: ${wire_task} failed without naming the planted file." "$logs/5-wire.log"
+echo "abi-gate-control: arm 5 ok — ${wire_task} failed naming the planted ${wire_dump}"
 
 echo "abi-gate-control: OK in $(($(date +%s) - start))s; restoring ${module}"

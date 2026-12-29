@@ -18,6 +18,7 @@ import kotlin.test.assertEquals
  */
 class Fnv1a64GoldenVectorTest {
 
+    // wire vectors: the hash in a root
     @Test
     fun pinnedVectors() = assertAll(
         { assertEquals(-3750763034362895579L, fnv1a64(ByteArray(0)), "empty input must be the offset basis") },
@@ -43,6 +44,7 @@ class Fnv1a64GoldenVectorTest {
         )
     }
 
+    // end of wire vectors
     @Test
     fun orderMatters() =
         kotlin.test.assertNotEquals(

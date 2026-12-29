@@ -14,6 +14,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The wire half of #2155: [ForwardOutcome.PayloadTooLarge], tag `ptl`, carried in a
  * [RaftMessage.ForwardResponse].
@@ -92,10 +94,12 @@ class ForwardOutcomePayloadTooLargeWireTest {
         ByteArray(text.length / 2) { i -> text.substring(i * 2, i * 2 + 2).toInt(radix = 16).toByte() }
 
     private companion object {
+        // wire vectors: a refused payload
         /** `ForwardResponse(11, PayloadTooLarge(1024, 768, 256))`. */
         const val FORWARD_RESPONSE_PAYLOAD_TOO_LARGE =
             "9f63667772bf6f636c69656e745265717565737449640b676f7574636f6d659f6370746cbf6c7061796c6f6164" +
                 "42797465731904006b62756467657442797465731903006d72657365727665644279746573190100ffffffff"
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }
 

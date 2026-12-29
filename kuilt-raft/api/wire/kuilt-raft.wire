@@ -1,0 +1,145 @@
+// The wire and stored formats of :kuilt-raft, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-raft:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+fixed us.tractat.kuilt.raft.ClientId = String
+
+fixed us.tractat.kuilt.raft.ClientSessionTable.Snapshot = fields
+  marks: map<us.tractat.kuilt.raft.ClientId, Long>
+
+fixed us.tractat.kuilt.raft.ClusterConfig = fields
+  voters: list<us.tractat.kuilt.raft.NodeId>
+  learners: list<us.tractat.kuilt.raft.NodeId> (optional)
+
+fixed us.tractat.kuilt.raft.ConfigPayload = fields
+  old: us.tractat.kuilt.raft.ClusterConfig?
+  new: us.tractat.kuilt.raft.ClusterConfig
+
+fixed us.tractat.kuilt.raft.DedupKey = fields
+  clientId: us.tractat.kuilt.raft.ClientId
+  requestId: Long
+
+fixed us.tractat.kuilt.raft.LogEntry = fields
+  index: Long
+  term: Long
+  command: list<Byte>
+  isNoOp: Boolean (optional)
+  config: us.tractat.kuilt.raft.ConfigPayload? (optional)
+  dedupKey: us.tractat.kuilt.raft.DedupKey? (optional)
+
+fixed us.tractat.kuilt.raft.NodeId = String
+
+growing us.tractat.kuilt.raft.StoredConfig = fields
+  oldVoters: list<String>? (optional)
+  oldLearners: list<String>? (optional)
+  newVoters: list<String>
+  newLearners: list<String>
+
+growing us.tractat.kuilt.raft.StoredDedupKey = fields
+  clientId: String
+  requestId: Long
+
+growing us.tractat.kuilt.raft.StoredEntry = fields
+  index: Long
+  term: Long
+  command: list<Byte>
+  isNoOp: Boolean
+  config: us.tractat.kuilt.raft.StoredConfig? (optional)
+  dedupKey: us.tractat.kuilt.raft.StoredDedupKey? (optional)
+
+growing us.tractat.kuilt.raft.StoredLeader = fields
+  term: Long
+  nodeId: String
+
+growing us.tractat.kuilt.raft.StoredLog = fields
+  version: Int (optional)
+  entries: list<us.tractat.kuilt.raft.StoredEntry>
+
+growing us.tractat.kuilt.raft.StoredMeta = fields
+  version: Int (optional)
+  term: Long (optional)
+  votedFor: String? (optional)
+  leader: us.tractat.kuilt.raft.StoredLeader? (optional)
+
+growing us.tractat.kuilt.raft.StoredSnapshotRecord = fields
+  version: Int (optional)
+  lastIncludedIndex: Long
+  lastIncludedTerm: Long
+  config: us.tractat.kuilt.raft.StoredConfig? (optional)
+  state: list<Byte>
+
+fixed us.tractat.kuilt.raft.StoredVersion = fields
+  version: Int
+
+growing us.tractat.kuilt.raft.internal.ForwardOutcome = one of
+  cm = fields
+    index: Long
+    term: Long
+  fl = fields
+  nl = fields
+  ptl = fields
+    payloadBytes: Int
+    budgetBytes: Int
+    reservedBytes: Int
+  ric = fields
+
+open us.tractat.kuilt.raft.internal.RaftMessage = one of
+  ae = fields
+    term: Long
+    prevLogIndex: Long
+    prevLogTerm: Long
+    entries: list<us.tractat.kuilt.raft.LogEntry>
+    leaderCommit: Long
+    round: Long (optional)
+  aer = fields
+    term: Long
+    success: Boolean
+    matchIndex: Long (optional)
+    conflictIndex: Long? (optional)
+    conflictTerm: Long? (optional)
+    echoedRound: Long (optional)
+  fw = fields
+    clientRequestId: Long
+    command: list<Byte>
+    dedupKey: us.tractat.kuilt.raft.DedupKey? (optional)
+  fwr = fields
+    clientRequestId: Long
+    outcome: us.tractat.kuilt.raft.internal.ForwardOutcome
+  is = fields
+    term: Long
+    lastIncludedIndex: Long
+    lastIncludedTerm: Long
+    offset: Long
+    data: list<Byte>
+    done: Boolean
+    config: us.tractat.kuilt.raft.ConfigPayload? (optional)
+    round: Long (optional)
+  isr = fields
+    term: Long
+    nextOffset: Long
+    echoedRound: Long (optional)
+  pv = fields
+    term: Long
+    lastLogIndex: Long
+    lastLogTerm: Long
+    round: Long
+  pvr = fields
+    term: Long
+    voteGranted: Boolean
+    proposedTerm: Long
+    round: Long
+  rv = fields
+    term: Long
+    lastLogIndex: Long
+    lastLogTerm: Long
+    leadershipTransfer: Boolean (optional)
+  rvr = fields
+    term: Long
+    voteGranted: Boolean
+  tn = fields
+    term: Long

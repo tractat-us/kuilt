@@ -23,9 +23,11 @@ internal class Impostor(private val claimed: DidKey, private val actual: DeviceK
     override suspend fun sign(message: ByteArray): ByteArray = actual.sign(message)
 }
 
+// wire vectors: the key in most statements
 /** SEC 2's P-256 generator `G`, compressed: `y` is odd, so the lead byte is `0x03`. */
 internal const val GENERATOR_COMPRESSED_HEX: String =
     "036b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+// end of wire vectors
 
 internal val GENERATOR_KEY: DidKey = DidKey.ofCompressedPoint(GENERATOR_COMPRESSED_HEX.hexToByteArray())
 

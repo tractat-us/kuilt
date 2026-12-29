@@ -429,7 +429,7 @@ internal fun buildClusterClient(
                 }
                 room = joined
                 failedJoins = 0
-                val channel = joined.channel("raft")
+                val channel = joined.channel(RAFT_ROOM_CHANNEL)
                 managedSeam.swap(channel)
 
                 // Wait for the current channel seam to tear (propagated from the underlying WS seam).

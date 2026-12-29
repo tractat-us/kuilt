@@ -28,6 +28,8 @@ import us.tractat.kuilt.session.admit.KeyAdmission
 import us.tractat.kuilt.session.admit.ProtocolVersion
 import us.tractat.kuilt.session.admit.ReturnKind
 
+// not wire vectors: frames of builds from before the floor, which this one refuses
+
 /**
  * `AdmitMessage.encode(Hello("Ada", "s-1", targetRoom = "room-7", protocolVersion = 2))` as hex: the
  * wire a v2 joiner sends, captured from the encoder before v3 added the device key and the joiner
