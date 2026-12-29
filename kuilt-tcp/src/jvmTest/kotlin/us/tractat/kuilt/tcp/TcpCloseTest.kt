@@ -135,6 +135,17 @@ class TcpCloseTest {
         )
     }
 
+    /** The rest of a frame that has started is not coming, for this end closed. That is no fault of the stream. */
+    @Test
+    fun aCloseInsideAFrameEndsIncomingToo() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO, Lateness(silence = 1.minutes))
+        val reading = async { runCatchingCancellable { link.incoming.collect { } } }
+        farEnd.getOutputStream().write(byteArrayOf(0, 0, 0, 9, 7))
+        delay(200.milliseconds)
+        link.close()
+        assertEquals(Result.success(Unit), withTimeoutOrNull(BOUND) { reading.await() })
+    }
+
     /** The app is between two reads when the link closes. Its next read is not to push the close's own out of the way. */
     @Test
     fun anAppThatReadsOnDoesNotEndTheWait() = real {
