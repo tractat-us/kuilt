@@ -27,6 +27,7 @@ kotlin {
         commonMain.dependencies {
             // `api`: what the factories here give back is an `NwLoom`.
             api(project(":kuilt-nw"))
+            implementation(project(":kuilt-stream"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.atomicfu)
             implementation(libs.kotlin.logging)

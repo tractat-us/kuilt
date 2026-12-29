@@ -59,7 +59,7 @@ import kotlin.coroutines.CoroutineContext
  * under a `kotlinx.coroutines.test.TestDispatcher` fails loudly (see
  * [checkNotUnderTestDispatcher]) — under virtual time the blocking socket IO would never
  * advance, deadlocking the test silently. Use an in-memory `connectionPair()`-backed seam (or
- * `greeted`/`meshSeam` over in-memory conns) for virtual-time tests instead.
+ * `greeted`/`peerMesh` over in-memory conns) for virtual-time tests instead.
  */
 public class TcpLoom internal constructor(
     private val selfId: PeerId,

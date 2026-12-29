@@ -43,7 +43,6 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.game.AuthoritySeating
 import us.tractat.kuilt.game.ConsensusBinding
@@ -597,7 +596,7 @@ class FederatedGamePerRoomE2ETest {
     // ── Federation wiring helpers ────────────────────────────────────────────────
 
     /**
-     * A K_N inter-server mesh: N [meshSeam]s (one per server) over in-memory link pairs, one link
+     * A K_N inter-server mesh: N [peerMesh]s (one per server) over in-memory link pairs, one link
      * for every unordered server pair. Woven concurrently so the handshake preambles cross.
      */
     private suspend fun interServerMesh(
@@ -618,7 +617,7 @@ class FederatedGamePerRoomE2ETest {
             ids.mapIndexed { i, id ->
                 async {
                     id to (hubMesh(
-                        memory = LinkMemory(PeerId(id.value)), connections = connsFor(i),
+                        selfId = PeerId(id.value), connections = connsFor(i),
                         dispatcher = dispatcher, random = Random(500L + i),
                     ) as Seam)
                 }
@@ -661,7 +660,6 @@ class FederatedGamePerRoomE2ETest {
         fun clientLoom(peerId: PeerId, random: Random): Loom {
             val base = object : Loom {
                 // The loom's, so that a dial after a lost link is known to be the later one.
-                private val memory = LinkMemory(peerId)
 
                 override fun capability(): TransportCapability = testCapability()
 
@@ -669,7 +667,7 @@ class FederatedGamePerRoomE2ETest {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
                     return hubMesh(
-                        memory = memory, connections = listOf(clientConn),
+                        selfId = peerId, connections = listOf(clientConn),
                         dispatcher = dispatcher, random = random,
                     )
                 }

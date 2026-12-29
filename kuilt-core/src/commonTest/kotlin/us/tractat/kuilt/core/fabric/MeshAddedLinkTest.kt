@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.EmptyRoster
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -301,10 +302,9 @@ class MeshAddedLinkTest {
         private fun TestScope.unconnectedMesh(): Mesh {
             val building = async {
                 buildMesh(
-                    LinkMemory(me), emptyList(), StandardTestDispatcher(testScheduler), Always(ByteArray(16) { MIDDLE }),
+                    me, emptyList(), StandardTestDispatcher(testScheduler), Always(ByteArray(16) { MIDDLE }),
                     DeliveryPolicy.Reliable, { _, _ -> if (held) letGo.await(); true },
-                    latchTornWhenDrained = false, DEFAULT_MESH_DRAIN_BOUND, DEFAULT_MESH_ORDERING_HOLD_CAPACITY, onDisplacement = {},
-                    DEFAULT_MESH_STALL_BOUND, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
+                    EmptyRoster.SaysNothing, MeshLimits(), onEvent = {}, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
                 )
             }
             runCurrent()

@@ -50,7 +50,7 @@ internal class SocketLooms : AutoCloseable {
 
     /** As [loom], but built by hand to keep hold of the binding, for [dropEveryConnection]. */
     fun droppableLoom(network: PeerDiscovery, seed: Int): NwLoom {
-        val sockets = PskSockets(keyFor(ROOM_KEY), group, SecureRandom())
+        val sockets = PskSockets(keyFor(ROOM_KEY), group, SecureRandom(), scope)
         val binding = SocketNwApi(sockets, network, InetAddress.getLoopbackAddress(), scope).also { bindings += it }
         return NwLoom(
             api = binding,

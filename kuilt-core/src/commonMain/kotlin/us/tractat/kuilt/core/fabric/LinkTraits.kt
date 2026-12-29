@@ -128,7 +128,7 @@ public sealed interface Path {
      * It is. A seam over the link says [availability] as its own, so a reading that has not come yet is
      * [FabricAvailability.Unknown] and never a guess. While the path is out, and the link may yet come back, it is
      * [FabricAvailability.Unavailable] with the reason. A link with [Paced] on does not blame the far end for that
-     * time, and ends if one outage lasts 30 s. A path that is gone for good is for [LossSignalled] to say.
+     * time, and ends if one outage lasts 30 s, or what [MeshLimits.pathBound] says. A path that is gone for good is for [LossSignalled] to say.
      */
     public class Watched(public val availability: StateFlow<FabricAvailability>) : Path {
         override fun toString(): String = "Watched(availability=${availability.value})"

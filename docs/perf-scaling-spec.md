@@ -61,7 +61,7 @@ collector backs both layers so their numbers line up.
 
 ### Layer B — real localhost TCP (opt-in)
 
-- Assembles `N·(N-1)/2` `TcpLoom` 2-peer links into per-node `meshSeam`s
+- Assembles `N·(N-1)/2` `TcpLoom` 2-peer links into per-node `peerMesh`s
   (JVM/Android only, where `:kuilt-tcp` lives). This is the "low enough cost to
   run locally" surface the epic was motivated by.
 - **`-P`-gated** via `providers.gradleProperty("scale.tcp.tests").orNull` →

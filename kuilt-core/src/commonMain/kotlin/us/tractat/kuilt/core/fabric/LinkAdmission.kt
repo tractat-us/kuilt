@@ -60,7 +60,7 @@ public fun interface LinkAdmission {
  * **Non-fatal by design.** Rejection affects only the one link — it never tears down the seam or
  * any other admitted link. A hub accept-pump (`hostedOverlay`) absorbs this and debug-logs it, then
  * keeps serving; kuilt-core stays logger-free (its dependency contract), so the rejection is raised
- * here and logged by the pump, which owns a logger. `meshSeam` **construction** does not throw for
+ * here and logged by the pump, which owns a logger. `peerMesh` **construction** does not throw for
  * it: a rejected construction link is closed and dropped, and the mesh is built from the survivors
  * (reject-and-continue, no sibling teardown). The far end of a rejected link gets a [LinkNotOpenedException].
  *

@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
@@ -38,7 +37,7 @@ class HubTellsTheRoomsIdFirstConcurrencyTest {
             val (hubs, mine) = connectionPair()
             val link = HoldableConnection(hubs)
             source.offer(link)
-            val phone = peerMesh(LinkMemory(id), listOf(mine), Dispatchers.Default, Random(iter))
+            val phone = peerMesh(id, listOf(mine), Dispatchers.Default, Random(iter))
             phone.broadcast(HubControl.encode(HubControl.Hello.THIS_BUILD))
             phone.say("old")
             stage.at("iter=$iter old") { "old=${old.peers.value} phone=${phone.peers.value} ${phone.state.value} parked=${link.parkedSends}" }

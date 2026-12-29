@@ -2,6 +2,7 @@ package us.tractat.kuilt.nw.sockets
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelChildren
@@ -40,22 +41,26 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.nw.sockets.PskSockets")
  *
  * A link has no fixed host side: [dial] and [serve] give the same [PskSocketLink].
  *
- * Everything runs in the coroutine that calls it. The timeouts are real network time, so do not call
- * this on a virtual clock.
+ * Everything runs in the coroutine that calls it, but for a closed link's wait for its peer to close too, which runs in
+ * [scope]. The timeouts are real network time, so do not call this on a virtual clock.
  *
  * @param material the key and the identity that names it. Both ends derive them from the same room key.
  * @param group the threads that complete socket operations. The caller owns it and shuts it down.
  * @param random the source of the handshake's random values.
+ * @param scope what the wait of a closed link runs in. Cancelling it closes their sockets. [group] has to last until then.
  * @param handshakeTimeout how long a peer has to prove it holds the key, connecting included.
  * @param closeTimeout how long [PskSocketLink.close] may wait to say goodbye.
+ * @param lateness how long the wait of a closed link may take, and for how much.
  * @param unfinishedLimit how many connections [serve] lets be part way through proving themselves at once.
  */
 internal class PskSockets(
     private val material: NwPskMaterial,
     private val group: AsynchronousChannelGroup,
     random: SecureRandom,
+    private val scope: CoroutineScope,
     private val handshakeTimeout: Duration = 10.seconds,
     private val closeTimeout: Duration = 2.seconds,
+    private val lateness: Lateness = Lateness(),
     private val unfinishedLimit: HandshakeLimit = HandshakeLimit(total = 64, perAddress = 8),
 ) {
     private val crypto: TlsCrypto = BcTlsCrypto(random)
@@ -243,7 +248,7 @@ internal class PskSockets(
             link = withTimeoutOrNull(handshakeTimeout) {
                 val tls = begin()
                 shakeHands(socket, tls)
-                PskSocketLink(socket, tls, closeTimeout)
+                PskSocketLink(socket, tls, closeTimeout, lateness, scope)
             }
             return link ?: throw PskSocketException("no TLS handshake within $handshakeTimeout")
         } catch (failure: PskSocketException) {

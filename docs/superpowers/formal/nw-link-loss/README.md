@@ -77,9 +77,49 @@ the bytes of every link in the order they came.
 **With the rule** both orders hold, and nothing waits for ever if the app keeps reading (`NothingHeld`, two links). The model's hold has
 no limit.
 
-**One late frame is left: an `Open` read late** (`peerLateTwo`, 24 steps), the late hello of the merged code. #4481 would end
-it. The other rows leave it out: `b` reads no frame while the `Open` of a link that `a` already uses is unread. That goes
+**One late frame was left: an `Open` read late** (`peerLateTwo`, 24 steps), the late hello of the merged code. The rows above leave it out:
+`b` reads no frame while the `Open` of a link that `a` already uses is unread. That goes
 for a lost link's frames too. Three links showed it: until `ReadTail` had that condition, `peer NoReorder` failed in 29 steps.
+
+### A link that is still opening may have been first (#4572, 2026-12-29)
+
+`a` has link 2 open first and writes `m1` there. Then it has link 1, which wins, and writes `m2`. `b` reads the `Open` of link 1 first, and its app gets
+`[m2, m1]`. **The rule (`OpenWaits`): as `b` has the first frame of a link, its frames wait for every link on which `b` has written its `Open` and has not
+read `a`'s.** The set is fixed at that moment. `peerOpenWaits…` have the rule, and the rank that the code has since #4842 (`Dedup = "trust"`).
+
+| Variant | What it is | `NoReorder` |
+|---|---|---|
+| `peerTrustTwo` | the new rank, and no `Open` is read late | holds |
+| `peerTrustLateTwo` | an `Open` may be read late, and nothing waits | **fails** |
+| `peerOpenWaitsTwo` | the same, with the rule | holds |
+| `peerOpenWaitsTimedTwo` | `b` may give up waiting at any time | **fails**: what is left after the 2 s |
+| `peerOpenWaitsCountTwo` | the rule with the drop count in place of the rank | holds |
+| `peerTrustLateDoubtTwo` | both ends dial over a healthy link, and nothing waits | **fails**, 24 steps |
+
+**The rule does not need the rank.** With the set fixed as the link opened, `peerOpenWaitsCountTwo` failed in 24 steps.
+
+Nothing waits for ever if every opening link opens or fails (`NothingHeld`), nor if `b` gives up. Nothing is lost or repeated by the wait.
+
+**With three links the set must not be fixed as the link opens,** as #4875 had it at first (`OpenWaits = "opening"`). `a` has link 3. Link 1 opens at `b`, and
+`b` writes its `Open` on link 2 after that. `a` says there that it trusts link 3, so link 2 gets no higher number than link 1, and may still have been before it.
+A review of #4875 found this, by pruning the search towards it. The search of `peerOpenWaits` had seen 70 million states and nothing wrong, and had not got that deep:
+TLC goes breadth first, and this needs 30 steps.
+
+So these rows prune (`Prune`). They leave states out and add none. In all of them `b` has link 1 open before it writes on link 2. With `later`, `a` also has link 3 open before
+it does, and link 2 open before link 1 and before its first frame. Each search below ran to its end.
+
+| Variant | What it is | `NoReorder` |
+|---|---|---|
+| `peerOpenWaitsAtOpenThree` | the set fixed as the link opens, `later` | **fails**, 31 steps |
+| `peerOpenWaitsThree` | the rule, pruned less (`late`) | holds, 16.4 million states |
+| `peerOpenWaitsFailThree` | the rule, `later`, and any one link may fail | holds, 11.8 million states |
+| `peerOpenWaitsCountThree` | the same with the drop count in place of the rank | holds, 2.4 million states |
+
+The pruning fixes which of the three links is `a`'s first, its later one and the winner. The nonce follows a link's number, so the six orders are not alike. The
+review of #4875 ran the other five in the same way, with one link that may fail: the rule holds in each, in 5.9 to 11.6 million states. They are not
+in the matrix.
+
+Outside of what these leave, there is no verdict with three links. `MeshCrossingDialsTest` runs two dials over a healthy link against the code.
 
 ### The rigs
 
@@ -517,6 +557,7 @@ Those with three links took up to 50 minutes on the same machine, and need a `TI
 
 The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
 reach the same number of states as before them. After the first three of the four of #4572, the 40 rows that hold in ten older variants do too. After `Doubt` and `DoubtCounts`, 69 rows of older two-link variants gave the verdicts that they gave before.
+After `OpenWaits` and `trust`, all 296 rows with one or two links outside `silent…One` were as expected, in 40 minutes with `JOBS=6`.
 
 ## The scene
 
@@ -567,8 +608,10 @@ reach the same number of states as before them. After the first three of the fou
 | `Tell`, `Late`, `Guess`, `Third` | when a count is written, and who can know it: see *When each end can know its reader* |
 | `Echo`, `Lie` | each hello says the highest count read from its reader; `Lie`: `a` may say another number |
 | `Queue`, `CloseWaits`, `Leftover`, `TailWaits` | #4572: see *One queue for each peer*. `run-tlc.sh` gives them to the variants that do not name them |
+| `OpenWaits` | whether a link's frames wait for the links that are still opening. `data`: as its first frame comes. `opening`: as it opens. `timed`: as `data`, and `b` may give up at any time |
+| `Prune` | what a search with three links leaves out, to get deep: see [above](#a-link-that-is-still-opening-may-have-been-first-4572-2026-12-29) |
 | `Doubt`, `DoubtCounts` | whether an end may dial while it lists the peer: `dead`, over a dead link it has not noticed; `once`, and over a healthy one once for each end; `always`. And whether it counts a drop first |
-| `Dedup` | which link the duplicate-dial rule keeps. `asHold`: the nonce, or the counts under `genWire`. `count`: the counts, whatever the hold. `links`: counts of every link let go. `quiet`, `cutBoth`: the two rules with no wire change |
+| `Dedup` | which link the duplicate-dial rule keeps. `asHold`: the nonce, or the counts under `genWire`. `count`: the counts, whatever the hold. `links`: counts of every link let go. `quiet`, `cutBoth`: the two rules with no wire change. `trust`: `LinkRank`, as in the code since #4842 |
 
 ## What it leaves out
 

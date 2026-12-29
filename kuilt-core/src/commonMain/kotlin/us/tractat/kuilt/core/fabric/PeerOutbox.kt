@@ -154,28 +154,33 @@ internal class PeerOutbox(private val maxQueuedBytes: Int) {
         return null
     }
 
-    /** The frame in hand is over. */
-    fun finish(fate: Fate, wakes: Wakeups) {
-        val done = inHand ?: return
+    /** The frame in hand is over. Returns it if it was not sent, and its sender has not given up on it. */
+    fun finish(fate: Fate, wakes: Wakeups): Frame? {
+        val done = inHand ?: return null
         inHand = null
         queuedBytes -= done.cost
         wakes += { done.fate.complete(fate) }
         admitWaiting(wakes)
+        return done.takeIf { fate != Fate.Sent && !it.withdrawn }
     }
 
     /** The link of the frame in hand broke before all of it was offered, and another one is live. The frame goes first there. */
     fun again(wakes: Wakeups) {
         val frame = inHand ?: return
-        if (frame.withdrawn) return finish(Fate.Lost, wakes)
+        if (frame.withdrawn) {
+            finish(Fate.Lost, wakes)
+            return
+        }
         inHand = null
         frame.given = null
         queue.addFirst(frame)
     }
 
-    /** The peer has gone, and with it all that it had not been sent. */
-    fun end(wakes: Wakeups) {
-        if (ended) return
+    /** The peer has gone, and with it all that it had not been sent. Returns those frames, less those whose senders have given up on them. */
+    fun end(wakes: Wakeups): List<Frame> {
+        if (ended) return emptyList()
         ended = true
+        val lost = (listOfNotNull(inHand) + queue.filterIsInstance<Frame>() + waiting).filterNot { it.withdrawn }
         inHand?.let { lose(it, wakes) }
         queue.forEach { entry ->
             when (entry) {
@@ -189,6 +194,7 @@ internal class PeerOutbox(private val maxQueuedBytes: Int) {
         waiting.clear()
         queuedBytes = 0
         wakes += { work.trySend(Unit) }
+        return lost
     }
 
     private fun lose(frame: Frame, wakes: Wakeups) {

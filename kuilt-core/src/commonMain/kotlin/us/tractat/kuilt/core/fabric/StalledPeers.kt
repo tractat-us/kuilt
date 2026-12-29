@@ -51,8 +51,11 @@ internal class StalledPeers(private val stallBound: Duration, private val time: 
     private val _keptOut = MutableStateFlow(emptySet<PeerId>())
     val keptOut: StateFlow<Set<PeerId>> = _keptOut.asStateFlow()
 
-    /** [peer] has just been let go for a stall, on a link on which it had kept up [for][keptUpFor] so long. [wakes] starts the timer. */
-    fun add(peer: PeerId, keptUpFor: Duration, wakes: Wakeups): Unit = lock.withLock {
+    /**
+     * [peer] has just been let go for a stall, on a link on which it had kept up [for][keptUpFor] so long. [wakes] starts the timer.
+     * Returns how long it is kept out for.
+     */
+    fun add(peer: PeerId, keptUpFor: Duration, wakes: Wakeups): Duration = lock.withLock {
         val before = stalls[peer]
         before?.timer?.cancel()
         val keptOutFor =
@@ -63,6 +66,7 @@ internal class StalledPeers(private val stallBound: Duration, private val time: 
         val timer = scope.launch(start = CoroutineStart.LAZY) { letBackIn(peer, stall) }
         stall.timer = timer
         wakes += { timer.start() }
+        keptOutFor
     }
 
     /** What to tell whoever brings a link to [peer], or `null` if [peer] is not kept out. The timer decides that, and not the mark. */

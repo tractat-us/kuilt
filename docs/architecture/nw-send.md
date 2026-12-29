@@ -294,7 +294,7 @@ Now it has nw's rule, told by `PACED`'s reports:
    app has still to read what arrived there, since the far end may have no room for the rest.
 2. After that it has 2 s for the far end's goodbye. Whole frames do not extend this: they say that the far end has not heard of
    the swap, and the close is what tells it.
-3. After 30 s in all it is cut.
+3. After 30 s in all it is cut (`MeshLimits.drainLimit`).
 
 **A link that is probably dead has 2 s and not 10.** Say a phone wakes. Its peer has let it go and dialled again, and the phone has just sent
 something on the old link, which is dead. Step 1 alone would keep that link for 10 s, and the phone would hear nothing on the new one until then. But each
@@ -323,21 +323,21 @@ arrive. In neither case is it sent again when the peer comes back.
 **What part 1 costs.** A broadcast frame can now be lost while it is queued, where a TCP or WebSocket mesh had already given it to the
 transport. `broadcast` never reported a lost frame, so no exception goes away. A server may hold up to 4 MiB for each client: for 10 s if it has
 stopped, and for as long as it is slow if it is slow. Once a slow peer's queue is full, it sets the pace of every
-broadcast, as it does today. The size is a setting of `peerMesh` and `hubMesh`. `KtorMeshClientLoom`, `MuxServerLoom`, `hostedMesh`
-and `hostedOverlay` do not pass it on yet. Each frame counts for 128 bytes more than its own, which is about what it costs in memory. Without
+broadcast, as it does today. The size is `MeshLimits.maxQueuedBytes`, and `KtorMeshClientLoom`, `KtorHubLinkLoom`, `MuxServerLoom`, `hostedMesh`
+and `hostedOverlay` pass it on. `MeshEvent.FramesLost` tells the app what a peer lost, once for all that it lost at one time. Each frame counts for 128 bytes more than its own, which is about what it costs in memory. Without
 that, 4 MiB of 20-byte frames took 25 MiB of heap.
 
 **A small frame waits behind what is queued ahead of it.** On a link of 1 MB/s, 4 MiB take about 4 s. So with a full queue a heartbeat's answer or a
 Raft message comes that late. `DEFAULT_MESH_MAX_QUEUED_BYTES` says what follows.
 
-**Part 2: a way in for a fabric that has many links,** beside `greeted` for two peers. Nearby takes it too.
+**Part 2: a way in for a fabric that has many links,** beside `greeted` for two peers. Built, as `fabricMesh`. Nearby takes it too.
 
 | The fabric gives | The mesh gives back |
 |---|---|
 | each `Connection`, as it opens | what became of it: live, a duplicate, this very peer, from before the peer was let go, refused after a stall and until when, or not opened and why |
-| `EmptyRoster.Waits`: the session is `Weaving` while nobody is there | `peers` and `state` |
+| `EmptyRoster.Waits`: the session is `Weaving` while nobody is there. Nearby gives `WaitsThenEnds`, and is over when its last peer leaves. | `peers` and `state` |
 | its roles and its availability, which change while it lives | `capability`, with the rest worked out from the links |
-| its limits: the stall, one path outage (10 s for nw), the queue | an event for each stall, swap, dropped frame and failed link, for the fabric to log, and a snapshot of each link for `dumpFormationState` |
+| its limits: the stall, one path outage (10 s for nw), the queue | an event for each stall, swap, dropped frame and failed link, for the fabric to log, and a snapshot of each link (`Mesh.links`) for `dumpFormationState` |
 
 **Part 3: what `:kuilt-nw` keeps.**
 
@@ -433,7 +433,7 @@ stays without a back-off, as now.
 
 1. The model `nw-link-loss`, with a queue for each peer, the new cut, and `Open`. Run on 2026-12-28, before any code. No frame comes
    twice and none is lost without an excuse, at two links and at three. The order holds too, but for an `Open` that is
-   read late. The model found [one more late frame](#what-had-arrived-on-an-older-link-comes-first), and part 1 now has a rule for it.
+   read late, which [has a rule now](#a-link-that-is-still-opening-may-have-been-first). The model found [one more late frame](#what-had-arrived-on-an-older-link-comes-first), and part 1 now has a rule for it.
 2. Built: the peer's queue and the new cut in the mesh, and the order of what had arrived on older links. `aMemberThatStopsReading` also asks
    that the others go on hearing while one peer's window is full.
 3. Built: Raft and `RoomHubSeam.broadcast` send to each peer independently, in order for each. No wire change.
@@ -449,7 +449,7 @@ stays without a back-off, as now.
 phones show the need. No run has been made over AWDL.
 
 **What stays as it is.** One order of events can still deliver a late frame out of place, and #4481 would end it: an `Open`
-that is read late. A frame whose last piece was on a link that broke can still go missing.
+that is read [more than 2 s late](#a-link-that-is-still-opening-may-have-been-first). A frame whose last piece was on a link that broke can still go missing.
 
 #### What had arrived on an older link comes first
 
@@ -514,6 +514,56 @@ app takes 20 frames a second.
 | empties one at a time, and waits when full | nobody cut | **the new link cut** |
 | the same, and takes one more frame every 3 s | nobody cut | nobody cut, 277 frames held at most |
 
+#### A link that is still opening may have been first
+
+Two phones dial each other at one moment. Phone A has link 1 open first and sends "hello" there. Then it has link 2 as well, which wins, and it
+sends "3, 2, 1" there. A frame of link 1 is sent again by the radio, so phone B has link 2 open first. Its app gets "3, 2, 1" and then "hello".
+
+**The rule.** When the first frame of a link is here, it and those behind it wait for each link from that peer that is still opening. Such a link counts if
+our `Open` on it is out, since the far end writes nothing before it has read that. The wait ends when each has opened or failed, and 2 s after that
+first frame at most. If several links wait, each waits for 2 s at most, also for what an older one waits for.
+
+**The first frame fixes the set.** The far end had this link when it wrote that frame. Our `Open` on a link that begins to open later goes out after that. So
+the far end reads it when it has this one already, and writes there only if the later one is newer. The model finds no order that this set does not catch, with `LinkRank` or with the drop count that nw
+has today.
+
+**It was fixed as the link opened, at first, and with three links that is too early.** Say the far end has link 1. Link 3 opens here, and then our `Open`
+goes out on link 2. The far end says there that it trusts link 1, so link 2 gets no higher number than link 3. The far end can then move from 1 to 2 to 3,
+and write on each. Of 10,000 random meetings with five dials 5 were out of order with that rule, and none of 43,000 with this one.
+
+**At most 16 places are kept for opening links in one peer's line.** A link beyond that is not waited for, and its frames come late, as after the 2 s. An
+honest pair with two paths and a dial from each end has four links. Before the limit, a peer with 3,000 links took 14 s and held the mesh's
+lock for up to 0.5 s. It now takes 0.6 s and 7 ms, as it does without the rule.
+
+**Only the frames wait.** The peer is in `peers`, the dial returns, sends go out, and the path is watched. For the far end a frame that waits here is read,
+as any frame in the hold:
+
+- **The far end hears of progress until the hold is full,** at 256 frames. After that it hears of one more frame every 300 ms, or each third of our `stallBound`
+  if that is less. So a far end whose own `stallBound` is 1 s keeps the link, though ours is 10 s.
+- **A far end that has 4 MiB queued** sends 256 frames and one window of 256 KiB into the wait, and the rest stays in its queue. A `broadcast` there may wait up to 2 s
+  longer for room.
+- **A far end that never finishes a link** costs each new link of its own 2 s, and nobody else's. An honest one can do that too: one of two paths dies
+  just after the `Hello`s, or its app takes its time to admit the second link. If the link is a redial, the peer goes silent for up to 2 s though its
+  old link was healthy. That is longer than Raft's default election timeout.
+
+**If the new link is lost before the older one opens,** the peer has left, and the older link is refused as `Stale`. What was written there is lost. The
+frames of the new link still come. It was so before the rule too.
+
+**Counted on 2026-12-29,** in a throwaway test of two meshes on virtual time, 500 meetings a row. The two dial within 100 ms of each other. A trip takes 5 to
+100 ms.
+
+| Two first links | A run came late, before | After | First frame later, in how many | By how much, median and most |
+|---|---|---|---|---|
+| on one path, no frame sent again | 0 | 0 | 128 | 30 ms, 99 ms |
+| on one path, one frame in 20 sent again after 200 ms | 16 | 0 | 179 | 89 ms, 432 ms |
+| on two paths, no frame sent again | 0 | 0 | 177 | 68 ms, 190 ms |
+| on two paths, one frame in 20 sent again | 20 | 0 | 214 | 98 ms, 461 ms |
+
+If both ends redial in the middle of a session, a run came late in 0, 9, 0 and 12 of 500 before, and in none after. Some frame came later
+in 129 to 190 of them, by 18 to 49 ms in the median. With the set fixed as the link opens, fewer waited: none on one path unless a frame was sent
+again, and 0 to 58 of the redials. `MeshCrossingDialsTest` runs 200 meetings of each kind. The counts on real radios
+come with nw's move.
+
 ### #4513: the in-memory fabric, and what the other meshes do
 
 `MeshConformanceSuite.aMemberThatStopsReading` asks every mesh for what this page rules for `NwSeam`: a
@@ -531,7 +581,7 @@ short says in which way, and the test checks that claim. What was measured on 20
 
 - **`MeshSeam` has a queue for each peer** (#4572, step 2 of the order above). Before, it sent to every link at once and `broadcast` waited for the
   slowest (#4402). A stalled peer now delays the others only once its queue is full, and by one limit at most. The limit is
-  `stallBound` on `peerMesh` and `hubMesh`, 10 s. It runs from the last sign that the far end still reads, so a peer that reads slowly but
+  `MeshLimits.stallBound`, 10 s. It runs from the last sign that the far end still reads, so a peer that reads slowly but
   steadily stays (#4546, [`link-stall.md`](link-stall.md)). A `sendTo`
   whose link is dropped or fails throws `PeerNotConnected` (#4519). A queue was rejected for it then, since `broadcast` would
   mean "queued" and need a real `flush`, a back-off and a rule for replaced links. Step 5 above overturned that: nw needs all three, and moves

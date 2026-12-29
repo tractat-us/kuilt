@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.stream.DEFAULT_MAX_FRAME_SIZE
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
 import java.io.DataInputStream
@@ -89,6 +90,27 @@ class TcpCloseTest {
             { assertEquals(Result.success(Unit), late, "the socket still takes what the far end sends") },
             { assertEquals(Result.success(List(FRAMES) { it }), got) },
             { assertEquals(Result.success(-1), end, "the stream ends, and is not reset") },
+        )
+    }
+
+    /** The largest frame takes more than its size with its length in front, and more can follow it. */
+    @Test
+    fun aFarEndInTheMiddleOfTheLargestFrameGetsEverything() = real {
+        val link = tcpConnection(dialed, Dispatchers.IO)
+        repeat(FRAMES) { link.send(byteArrayOf(it.toByte())) }
+        link.close()
+        val late = runCatchingCancellable {
+            farEnd.getOutputStream().write(ByteArray(4 + DEFAULT_MAX_FRAME_SIZE))
+            repeat(3) {
+                delay(50.milliseconds)
+                farEnd.getOutputStream().write(ByteArray(13))
+            }
+        }
+        val input = DataInputStream(farEnd.getInputStream())
+        val got = runCatchingCancellable { List(FRAMES) { input.readFrame().single().toInt() } }
+        assertAll(
+            { assertEquals(Result.success(Unit), late, "the socket still takes what the far end sends") },
+            { assertEquals(Result.success(List(FRAMES) { it }), got) },
         )
     }
 

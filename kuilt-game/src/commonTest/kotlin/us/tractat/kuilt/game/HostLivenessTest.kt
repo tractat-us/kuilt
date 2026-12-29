@@ -13,7 +13,6 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.gossip.starOverlay
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -113,7 +112,7 @@ class HostLivenessTest {
         val joins = listOf("client-0", "client-1").mapIndexed { i, id ->
             val (hubEnd, clientEnd) = connectionPair()
             val join = backgroundScope.async {
-                val mesh = hubMesh(LinkMemory(PeerId(id)), listOf(clientEnd), dispatcher, Random(10L + i))
+                val mesh = hubMesh(PeerId(id), listOf(clientEnd), dispatcher, Random(10L + i))
                 backgroundScope.gameJoin(
                     mesh,
                     raftConfig = fastRaftConfig(seed = 20L + i),

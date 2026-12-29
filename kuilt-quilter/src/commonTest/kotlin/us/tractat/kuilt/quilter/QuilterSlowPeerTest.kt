@@ -14,7 +14,6 @@ import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.fabric.identified
 import us.tractat.kuilt.crdt.Patch
@@ -202,9 +201,9 @@ class QuilterSlowPeerTest {
             val (toReader, fromReader) = connectionPair()
             val (toStuck, fromStuck) = connectionPair()
             val stopped = SlowConnection(toStuck)
-            val hub = async { hubMesh(LinkMemory(WRITER), listOf(toReader, stopped), dispatcher, Random(1)) }
-            val reader = async { hubMesh(LinkMemory(READER), listOf(fromReader), dispatcher, Random(2)) }
-            val stuck = hubMesh(LinkMemory(STUCK), listOf(fromStuck), dispatcher, Random(3))
+            val hub = async { hubMesh(WRITER, listOf(toReader, stopped), dispatcher, Random(1)) }
+            val reader = async { hubMesh(READER, listOf(fromReader), dispatcher, Random(2)) }
+            val stuck = hubMesh(STUCK, listOf(fromStuck), dispatcher, Random(3))
             val seam = hub.await()
             val quilter = quilter(seam, seed = 1, interval)
             settle()
@@ -218,8 +217,8 @@ class QuilterSlowPeerTest {
 
     private suspend fun TestScope.mesh(near: Connection, far: Connection): Pair<Seam, Seam> {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val hub = async { hubMesh(LinkMemory(WRITER), listOf(near), dispatcher, Random(1)) }
-        val spoke = hubMesh(LinkMemory(READER), listOf(far), dispatcher, Random(2))
+        val hub = async { hubMesh(WRITER, listOf(near), dispatcher, Random(1)) }
+        val spoke = hubMesh(READER, listOf(far), dispatcher, Random(2))
         return hub.await() to spoke
     }
 

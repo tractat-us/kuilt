@@ -29,14 +29,15 @@ class RoomPeersTest {
         assertTrue(failure.message.orEmpty().startsWith("ann: waited for nothing at all, and the process of bob has ended"), failure.message)
     }
 
-    /** The program as compiled for an old kuilt, on the jars of this one. It dies once it makes its mesh, after it said its port. */
+    /** The program as compiled for this kuilt, on the jars of an old one. It dies once it makes its mesh, after it said its port. */
     @Test
     fun aProgramOnTheWrongKuiltSaysWhyItDied() = RoomPeers().use { peers ->
-        val (_, classes) = KuiltBuild.belowFloor.first().jarsAndClasses()
-        val (jars, _) = current.jarsAndClasses()
-        val mixed = KuiltBuild("Mixed", release = "", sharesARoom = false, classpath = (classes + jars).joinToString(File.pathSeparator))
+        val old = KuiltBuild.belowFloor.first()
+        val (jars, _) = old.jarsAndClasses()
+        val (_, classes) = current.jarsAndClasses()
+        val mixed = KuiltBuild("Mixed", old.release, sharesARoom = false, classpath = (classes + jars).joinToString(File.pathSeparator))
         val failure = assertFailsWith<AssertionError> { peers.host("ann", mixed, "fabric=mesh").until("nothing at all") { false } }
-        assertTrue("and ann said: died java.lang.NoSuchMethodError" in failure.message.orEmpty(), failure.message)
+        assertTrue(Regex("and ann said: died java\\.lang\\.No(SuchMethod|ClassDefFound)Error") in failure.message.orEmpty(), failure.message)
     }
 
     private fun KuiltBuild.jarsAndClasses() = classpath.split(File.pathSeparator).partition { it.endsWith(".jar") }
