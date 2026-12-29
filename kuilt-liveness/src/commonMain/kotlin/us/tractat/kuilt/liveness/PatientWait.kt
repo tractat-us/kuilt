@@ -57,8 +57,9 @@ public class PatientWait(
         require(longest >= timeout) { "longest must be at least the timeout of $timeout, was $longest" }
     }
 
-    // A sixth of the timeout, so that at the default 30 s it looks as often as the heartbeat does.
-    private val look = (timeout / 6).coerceIn(1.milliseconds, 5.seconds)
+    // A sixth of the timeout, so that at the default 30 s it looks as often as the heartbeat does. In whole milliseconds, since a delay
+    // rounds up and the wait would end late.
+    private val look = (timeout / 6).inWholeMilliseconds.coerceIn(1, 5_000).milliseconds
 
     /** How many questions have been sent that no flush was started for. */
     private val unflushed = atomic(0)

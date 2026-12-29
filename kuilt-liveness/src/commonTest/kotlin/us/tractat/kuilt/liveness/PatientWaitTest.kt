@@ -32,6 +32,13 @@ class PatientWaitTest {
     @Test
     fun withNothingToSeeItIsThePlainTimeout() = runTest { runsOutAt(30.seconds) }
 
+    /** A sixth of 2 s is no whole number of milliseconds, and a delay rounds up. */
+    @Test
+    fun aTimeoutThatDoesNotDivideEvenlyIsKeptToTheMillisecond() = runTest {
+        assertNull(wait(timeout = 2.seconds).orNull { awaitCancellation() })
+        assertEquals(2_000, currentTime)
+    }
+
     @Test
     fun withACountThatStandsStillItIsThePlainTimeout() = runTest {
         arrived[a] = 7 * MIB
