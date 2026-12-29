@@ -37,7 +37,7 @@ class WarpSpanExporterClockHealthTest {
         "span-$id", SpanKind.INTERNAL, id.toLong(), id.toLong() + 1,
     )
 
-    private fun remoteSet() = WarpSpanExporter(ReplicaId("b"), InMemoryDurableStore())
+    private fun remoteSet() = spanExporterWritingAs(ReplicaId("b"), InMemoryDurableStore())
 
     /**
      * N turns land their spans unstamped while the clock's read is refused. Each is one acknowledged
@@ -50,8 +50,8 @@ class WarpSpanExporterClockHealthTest {
         val windowAfterTwoRefusals = 3
         val backing = InMemoryDurableStore()
         val store = ReadRefusingStore(backing, clockKey)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
 
         // Refused, skipped inside that refusal's window, refused again (#3436): a window of three.
         val refused = (1..turns).map { exporter.export(span(it.toByte())) }
@@ -86,8 +86,8 @@ class WarpSpanExporterClockHealthTest {
     fun anExplicitlyStampedTurnRetriesTheClockReadAndResolvesItsFailure() = runTest {
         val backing = InMemoryDurableStore()
         val store = ReadRefusingStore(backing, clockKey)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
         val explicit = span(2).copy(causalStamp = CausalStamp(Dot(ReplicaId("z"), 5L), emptySet()))
 
         val recovery = clock.recover(store).also(exporter::clockRecovered)
@@ -122,7 +122,7 @@ class WarpSpanExporterClockHealthTest {
     @Test
     fun aSpanOnlyMergeDoesNotResolveASkippedClockWrite() = runTest {
         val store = ReadRefusingStore(InMemoryDurableStore(), clockKey)
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
         val remote = remoteSet().also { it.export(span(7)) }.snapshot()
 
         val exported = exporter.export(span(1))
@@ -141,7 +141,7 @@ class WarpSpanExporterClockHealthTest {
     fun aClearThatSkipsTheClockWriteCountsTheClockAsFailed() = runTest {
         val backing = InMemoryDurableStore()
         val store = ReadRefusingStore(backing, clockKey)
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
 
         val cleared = exporter.clear()
         val whileRefused = exporter.health.value
@@ -174,7 +174,7 @@ class WarpSpanExporterClockHealthTest {
     fun aRefusedClockWriteStaysOutstandingUntilAClockWriteLands() = runTest {
         val backing = InMemoryDurableStore()
         val store = CancellationScriptedStore(backing)
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica).armed())
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica).armed())
         val remote = remoteSet().also { it.export(span(7)) }.snapshot()
 
         store.arm(StoreCall.WRITE, StoreAct.MINT) { it == clockKey }
@@ -208,8 +208,8 @@ class WarpSpanExporterClockHealthTest {
      */
     @Test
     fun anExhaustedClockCountsEachAutoStampAttemptOnce() = runTest {
-        val clock = WarpCausalClock(replica).armed().also { it.raiseFloor(Long.MAX_VALUE) }
-        val exporter = WarpSpanExporter(replica, InMemoryDurableStore(), causalClock = clock)
+        val clock = clockWritingAs(replica).armed().also { it.raiseFloor(Long.MAX_VALUE) }
+        val exporter = spanExporterWritingAs(replica, InMemoryDurableStore(), causalClock = clock)
 
         val tick = clock.tick()
         val attempts = listOf(exporter.export(span(1)), exporter.export(span(2)))
@@ -241,8 +241,8 @@ class WarpSpanExporterClockHealthTest {
      */
     @Test
     fun theTurnThatMintsTheLastDotIsNotCounted() = runTest {
-        val clock = WarpCausalClock(replica).armed().also { it.raiseFloor(Long.MAX_VALUE - 1) }
-        val exporter = WarpSpanExporter(replica, InMemoryDurableStore(), causalClock = clock)
+        val clock = clockWritingAs(replica).armed().also { it.raiseFloor(Long.MAX_VALUE - 1) }
+        val exporter = spanExporterWritingAs(replica, InMemoryDurableStore(), causalClock = clock)
 
         val last = exporter.export(span(1))
         val lastStamp = exporter.snapshot().elements.single().causalStamp
@@ -267,8 +267,8 @@ class WarpSpanExporterClockHealthTest {
     @Test
     fun aClearOnAnExhaustedClockIsNotCounted() = runTest {
         val backing = InMemoryDurableStore()
-        val clock = WarpCausalClock(replica).armed().also { it.raiseFloor(Long.MAX_VALUE) }
-        val exporter = WarpSpanExporter(replica, backing, causalClock = clock)
+        val clock = clockWritingAs(replica).armed().also { it.raiseFloor(Long.MAX_VALUE) }
+        val exporter = spanExporterWritingAs(replica, backing, causalClock = clock)
 
         val exported = exporter.export(span(1))
         val afterExport = exporter.health.value

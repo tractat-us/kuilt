@@ -45,7 +45,7 @@ class WarpSpanExporterTest {
         store: DurableStore = InMemoryDurableStore(),
         maxSpans: Int = DEFAULT_MAX_SPANS,
         bufferPolicy: BufferPolicy = BufferPolicy.DROP_OLDEST,
-    ) = WarpSpanExporter(
+    ) = spanExporterWritingAs(
         replica = replica,
         store = store,
         maxSpans = maxSpans,

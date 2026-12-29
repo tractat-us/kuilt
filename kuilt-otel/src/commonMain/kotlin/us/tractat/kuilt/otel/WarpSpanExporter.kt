@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, kotlin.uuid.ExperimentalUuidApi::class)
 
 package us.tractat.kuilt.otel
 
@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
@@ -21,6 +22,8 @@ import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
 import us.tractat.kuilt.store.StoreKey
+import kotlin.time.Clock
+import kotlin.uuid.Uuid
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpSpanExporter")
 
@@ -68,8 +71,22 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpSpanExporte
  * [ExportResult.Failure] carrying the cause, so nothing is hidden from a programmatic reader — only
  * from the log. See `durableWriteOutage`.
  *
- * @param replica The [ReplicaId] for this device/process. Must be unique and stable
- *   across restarts (a UUID is recommended).
+ * ## The ids it counts under
+ *
+ * An add to the [ORSet] mints a dot, a [ReplicaId] and a count, and the count is read from the set itself. A device
+ * that starts without its spans counts from 1 again. A peer that holds the earlier ones has seen those
+ * dots, and takes the new spans for removed ones (#4769). So the id belongs to the stored spans, not to the device: a
+ * new set gets the given `replica` value, a `~`, and 16 digits for the time it began and a random number. Spans that
+ * load go on under the id they were added with, which is stored under `otel.spans.author`.
+ *
+ * A [WarpCausalClock] does the same for the dots in [SpanRecord.causalStamp], under an id of its own. A store that was
+ * copied to a device with another `replica` begins new ids there. **A copy that runs under the same `replica` still
+ * repeats ids.** An [InMemoryDurableStore] costs two ids for each run. A peer keeps the spans of every
+ * run, and [merge] does not evict, so a peer that only merges grows with each. The id of a run stays in a peer's
+ * set for good, also when its spans are gone: about 56 bytes for each run, with a `replica` of 36 characters.
+ *
+ * @param replica Names this device or process, and must be unique to it (a UUID is recommended).
+ *   Its spans are added under an id that starts with this one; see above.
  * @param store The [DurableStore] to persist CRDT state. Use [InMemoryDurableStore]
  *   in tests; wire a platform WAL (JVM file, IndexedDB, etc.) in production.
  * @param maxSpans Maximum number of spans buffered in memory before eviction.
@@ -86,6 +103,21 @@ public class WarpSpanExporter(
     private val bufferPolicy: BufferPolicy = BufferPolicy.DROP_OLDEST,
     private val causalClock: WarpCausalClock? = null,
 ) {
+    /**
+     * As the public one, with the id that spans are added under in a store that has none yet. A test that asserts on
+     * dots passes one that returns what it is given.
+     */
+    internal constructor(
+        replica: ReplicaId,
+        store: DurableStore,
+        maxSpans: Int,
+        bufferPolicy: BufferPolicy,
+        causalClock: WarpCausalClock?,
+        newAuthor: (ReplicaId) -> ReplicaId,
+    ) : this(replica, store, maxSpans, bufferPolicy, causalClock) {
+        author = newAuthor(replica)
+    }
+
     // Two-tier locking, both explicit primitives (repo policy: correctness must hold under
     // a real multi-threaded dispatcher; limitedParallelism(1) confinement is BANNED).
     //
@@ -101,6 +133,16 @@ public class WarpSpanExporter(
     private val lock = reentrantLock()
     private val ioMutex = Mutex()
     private var spans: ORSet<SpanRecord> = ORSet.empty()
+
+    /**
+     * The id this exporter's spans are added under: a new one until a read finds stored spans, and then theirs. Never
+     * the plain [replica] unless spans written before #4769 loaded. The causal clock has one of its own. Guarded by
+     * [lock].
+     */
+    private var author: ReplicaId = freshAuthor(replica, Clock.System.now(), Uuid.random())
+
+    /** Whether the store names [author]. [storeAuthor] sees to it ahead of every span write. Guarded by [lock]. */
+    private var authorStored: Boolean = false
 
     /**
      * The set dots that failed export turns minted and never published, held as the last failed
@@ -131,7 +173,8 @@ public class WarpSpanExporter(
 
     /**
      * The highest `seq` of this replica's dots that this exporter knows is used, guarded by [lock]
-     * (#3435). Every span write carries it in the bytes, so a later process whose clock entry is
+     * (#3435). They are the clock's dots, not the set's; [highestOwnDot] says which ids count.
+     * Every span write carries it in the bytes, so a later process whose clock entry is
      * corrupt floors above dots no stored span still holds: one evicted past [maxSpans], one [clear]
      * removed, one only a peer has.
      *
@@ -327,6 +370,30 @@ public class WarpSpanExporter(
     private companion object {
         private val STORE_KEY = StoreKey("otel.spans")
 
+        /** Holds a [StoredAuthor]. Read only with spans that decode; without them their author is lost too. */
+        private val AUTHOR_KEY = StoreKey("otel.spans.author")
+
+        /** A span no set holds; see [holdsDotOf]. */
+        private val PROBE = SpanRecord(
+            traceId = ByteString(ByteArray(16)),
+            spanId = ByteString(ByteArray(8)),
+            parentSpanId = null,
+            name = "",
+            kind = SpanKind.INTERNAL,
+            startEpochNanos = 0L,
+            endEpochNanos = 0L,
+        )
+
+        /**
+         * Whether an add under [author] to this set would mint any dot but the very first, so that the set has seen
+         * one. The set does not show its context, so this asks for the add.
+         */
+        private fun ORSet<SpanRecord>.holdsDotOf(author: ReplicaId): Boolean = try {
+            add(author, PROBE).delta != ORSet.empty<SpanRecord>().add(author, PROBE).delta
+        } catch (_: ArithmeticException) {
+            true // At the ceiling, so every dot is used.
+        }
+
         /** Appended to a span's name to find a value the set does not hold; see `mintedDotOf`. */
         private const val UNPUBLISHED_PROBE_SUFFIX = "\u0000"
 
@@ -367,8 +434,9 @@ public class WarpSpanExporter(
      * here counts toward `k` like any other, and the read that lands, here or in a turn, ends the
      * window for good, since a recovered exporter never reads again.
      *
-     * An undecodable entry is recorded as a recovery failure and starts the exporter fresh: no later
-     * read could do better, and the next write replaces it.
+     * An undecodable entry is recorded as a recovery failure and starts the exporter fresh, under a new
+     * id: no later read could do better, and the next write replaces it. A refused read of the id
+     * counts as a refused read of the spans.
      */
     public suspend fun recover(): Unit = ioMutex.withLock {
         when (val read = readSpans()) {
@@ -431,8 +499,12 @@ public class WarpSpanExporter(
             currentCoroutineContext().ensureActive()
             return SpanRead.Refused(cause)
         } ?: return SpanRead.Absent
-        return runCatchingCancellable { cbor.decodeFromByteArray(storedSerializer, bytes) }
-            .fold(onSuccess = { SpanRead.Found(it) }, onFailure = { SpanRead.Undecodable(it) })
+        val stored = runCatchingCancellable { cbor.decodeFromByteArray(storedSerializer, bytes) }
+            .getOrElse { return SpanRead.Undecodable(it) }
+        return when (val author = readAuthor(store, AUTHOR_KEY)) {
+            is AuthorRead.Refused -> SpanRead.Refused(author.cause)
+            is AuthorRead.Landed -> SpanRead.Found(stored, author.authorFor(replica) { stored.spans.holdsDotOf(it) })
+        }
     }
 
     /**
@@ -475,9 +547,9 @@ public class WarpSpanExporter(
      * minted below it. A clock whose own entry was corrupt starts at `seq=0`
      * and would otherwise re-mint those dots.
      *
-     * An undecodable entry, the bare set this key held before #3435 included, starts fresh and loses
-     * its carried mark with it: the floor then rests on the clock's entry and on what [merge]s folded
-     * in meanwhile.
+     * An undecodable entry, the bare set this key held before #3435 included, starts fresh, under a new
+     * [author], and loses its carried mark with it: the floor then rests on the clock's entry and on what
+     * [merge]s folded in meanwhile.
      */
     private fun spanReadLanded(read: SpanRead.Landed) {
         if (read is SpanRead.Undecodable) {
@@ -488,6 +560,10 @@ public class WarpSpanExporter(
             if (read is SpanRead.Found) {
                 spans = read.stored.spans.piece(spans)
                 raiseHighWater(read.stored.ownHighWater)
+                read.author?.let {
+                    author = it
+                    authorStored = true
+                }
             }
             causalClock?.raiseFloor(ownHighWater)
             evictExcess()
@@ -496,13 +572,37 @@ public class WarpSpanExporter(
     }
 
     /**
+     * Store [author], unless it is the plain [replica] or stored already. Every write of the spans calls it first:
+     * spans without it read as an older build's, whose author is the plain [replica]. So a refusal here fails the
+     * turn. Throws what the store throws. Call under [ioMutex].
+     */
+    private suspend fun storeAuthor() {
+        val owed = lock.withLock { author.takeIf { !authorStored && it != replica } } ?: return
+        store.write(AUTHOR_KEY, StoredAuthor(replica, owed).encoded())
+        lock.withLock { authorStored = true }
+    }
+
+    /**
      * The highest `seq` among this replica's dots in [set], stamps and predecessors both. Must be
      * called with [lock] held when [set] is [spans]'s.
+     *
+     * While the clock's entry is unread, nobody knows the id it names, and the entry can be behind [set], in a
+     * store that was put back from a backup. So this then counts every id that may be this device's
+     * ([mayCountFor]). A lost clock's dots among them raise the floor too high, which only leaves a gap.
      */
-    private fun highestOwnDot(set: Collection<SpanRecord>): Long? = set
-        .flatMap { span -> span.causalStamp?.let { it.predecessors + it.dot }.orEmpty() }
-        .filter { it.replica == replica }
-        .maxOfOrNull { it.seq }
+    private fun highestOwnDot(set: Collection<SpanRecord>): Long? {
+        val clock = causalClock
+        val counted = clock?.author
+        val isOwn: (ReplicaId) -> Boolean = when {
+            clock == null -> { id -> id == replica }
+            counted == null -> { id -> mayCountFor(id, replica) }
+            else -> { id -> id == counted }
+        }
+        return set
+            .flatMap { span -> span.causalStamp?.let { it.predecessors + it.dot }.orEmpty() }
+            .filter { isOwn(it.replica) }
+            .maxOfOrNull { it.seq }
+    }
 
     /** Fold [usedSeq] into [ownHighWater], which only rises. Must be called with [lock] held. */
     private fun raiseHighWater(usedSeq: Long) {
@@ -652,6 +752,7 @@ public class WarpSpanExporter(
                 // work: its span is saved unstamped (#3426).
                 clockFailure = causalClock?.let { persistClock(it, clockRefusal) }
                     ?: if (candidate?.stamping?.exhausted == true) exhaustedClock() else null
+                storeAuthor()
                 store.write(STORE_KEY, encoded)
                 Result.success(Unit)
             } catch (refused: CeilingRefusal) {
@@ -809,6 +910,7 @@ public class WarpSpanExporter(
             readBeforeWrite()?.let { return@withLock it }
             val written = try {
                 val encoded = lock.withLock { encodeSpans(spans) }
+                storeAuthor()
                 store.write(STORE_KEY, encoded)
                 Result.success(Unit)
             } catch (cause: Throwable) {
@@ -905,6 +1007,7 @@ public class WarpSpanExporter(
             causalClock?.clearFrontier()
             // Clock before spans, the same order and for the same reason as export() (#1053).
             clockFailure = causalClock?.let { persistClock(it, clockRefusal) }
+            storeAuthor()
             store.write(STORE_KEY, encoded)
             Result.success(Unit)
         } catch (cause: Throwable) {
@@ -986,12 +1089,12 @@ public class WarpSpanExporter(
         val victim = if (start.elements.size >= maxSpans) victimOf(start.elements) else null
         val evicted = victim?.let { chosen -> start.piece { it.remove(chosen) } } ?: start
         val trial = try {
-            evicted.add(replica, span)
+            evicted.add(author, span)
         } catch (ceiling: ArithmeticException) {
             throw CeilingRefusal(ceiling)
         }
         val stamping = stampOf(span, clock)
-        val added = evicted.piece { it.add(replica, stamping.span) }
+        val added = evicted.piece { it.add(author, stamping.span) }
         val minted = mintedDotOf(evicted, trial.delta)
         // An explicit stamp of this replica's is a used dot the clock did not mint: raise the clock
         // now, so it never mints that dot, and the mark, so a restart floors above it once its span is
@@ -1018,7 +1121,7 @@ public class WarpSpanExporter(
         val added = trialAdd.elements.single()
         val absent = generateSequence(added) { it.copy(name = it.name + UNPUBLISHED_PROBE_SUFFIX) }
             .first { it !in evicted.elements }
-        val delta = if (absent === added) trialAdd else evicted.add(replica, absent).delta
+        val delta = if (absent === added) trialAdd else evicted.add(author, absent).delta
         return delta.piece { it.remove(absent) }
     }
 
@@ -1142,7 +1245,8 @@ private sealed interface SpanRead {
 
     data class Undecodable(val cause: Throwable) : Landed
 
-    data class Found(val stored: StoredSpans) : Landed
+    /** [author] added the stored spans that are this device's, or is `null` when a new one has to go on. */
+    data class Found(val stored: StoredSpans, val author: ReplicaId?) : Landed
 }
 
 /**

@@ -21,8 +21,8 @@ class WarpSpanExporterAutoStampTest {
 
     @Test
     fun exportAutoStampsWhenClockPresent() = runTest {
-        val clock = WarpCausalClock(ReplicaId("a"))
-        val exp = WarpSpanExporter(ReplicaId("a"), InMemoryDurableStore(), causalClock = clock)
+        val clock = clockWritingAs(ReplicaId("a"))
+        val exp = spanExporterWritingAs(ReplicaId("a"), InMemoryDurableStore(), causalClock = clock)
         exp.export(span(1))
         val stored = exp.snapshot().elements.single()
         assertNotNull(stored.causalStamp)
@@ -30,8 +30,8 @@ class WarpSpanExporterAutoStampTest {
 
     @Test
     fun explicitStampWins() = runTest {
-        val clock = WarpCausalClock(ReplicaId("a")).armed()
-        val exp = WarpSpanExporter(ReplicaId("a"), InMemoryDurableStore(), causalClock = clock)
+        val clock = clockWritingAs(ReplicaId("a")).armed()
+        val exp = spanExporterWritingAs(ReplicaId("a"), InMemoryDurableStore(), causalClock = clock)
         val explicit = clock.mint()
         exp.export(span(1, stamp = explicit))
         assertEquals(explicit, exp.snapshot().elements.single().causalStamp)
@@ -39,7 +39,7 @@ class WarpSpanExporterAutoStampTest {
 
     @Test
     fun nullClockLeavesUnstamped() = runTest {
-        val exp = WarpSpanExporter(ReplicaId("a"), InMemoryDurableStore())
+        val exp = spanExporterWritingAs(ReplicaId("a"), InMemoryDurableStore())
         exp.export(span(1))
         assertNull(exp.snapshot().elements.single().causalStamp)
     }
@@ -48,14 +48,14 @@ class WarpSpanExporterAutoStampTest {
     fun crossReplicaMergeObservesRemoteFrontier() = runTest {
         // Replica A exports s1; B merges A's set, then exports s2. s2's predecessors
         // must include A's dot — the cross-boundary causal path.
-        val clockA = WarpCausalClock(ReplicaId("a"))
-        val expA = WarpSpanExporter(ReplicaId("a"), InMemoryDurableStore(), causalClock = clockA)
+        val clockA = clockWritingAs(ReplicaId("a"))
+        val expA = spanExporterWritingAs(ReplicaId("a"), InMemoryDurableStore(), causalClock = clockA)
         expA.export(span(1))
         val aStamp = expA.snapshot().elements.single().causalStamp
         assertNotNull(aStamp)
 
-        val clockB = WarpCausalClock(ReplicaId("b"))
-        val expB = WarpSpanExporter(ReplicaId("b"), InMemoryDurableStore(), causalClock = clockB)
+        val clockB = clockWritingAs(ReplicaId("b"))
+        val expB = spanExporterWritingAs(ReplicaId("b"), InMemoryDurableStore(), causalClock = clockB)
         expB.merge(expA.snapshot())          // B observes A's frontier
         expB.export(span(2))
         val s2 = expB.snapshot().elements.single { it.spanId == sId(2) }
@@ -66,16 +66,16 @@ class WarpSpanExporterAutoStampTest {
     @Test
     fun clockPersistsAcrossRestart() = runTest {
         val store = InMemoryDurableStore()
-        val clock1 = WarpCausalClock(ReplicaId("a"))
-        val exp1 = WarpSpanExporter(ReplicaId("a"), store, causalClock = clock1)
+        val clock1 = clockWritingAs(ReplicaId("a"))
+        val exp1 = spanExporterWritingAs(ReplicaId("a"), store, causalClock = clock1)
         exp1.export(span(1))
         val firstDot = exp1.snapshot().elements.single().causalStamp?.dot
         assertNotNull(firstDot)
 
         // Fresh clock + exporter over the same store, recover, export again.
-        val clock2 = WarpCausalClock(ReplicaId("a"))
+        val clock2 = clockWritingAs(ReplicaId("a"))
         clock2.recover(store)
-        val exp2 = WarpSpanExporter(ReplicaId("a"), store, causalClock = clock2)
+        val exp2 = spanExporterWritingAs(ReplicaId("a"), store, causalClock = clock2)
         exp2.recover()
         exp2.export(span(2))
         val secondDot = exp2.snapshot().elements.single { it.spanId == sId(2) }.causalStamp?.dot

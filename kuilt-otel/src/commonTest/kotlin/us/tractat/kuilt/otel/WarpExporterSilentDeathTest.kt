@@ -134,7 +134,7 @@ class WarpExporterSilentDeathTest {
 
     @Test
     fun spanRecoverSurvivesAThrowingStoreRead() = runTest {
-        val exporter = WarpSpanExporter(replica = replica, store = ReadFailsStore())
+        val exporter = spanExporterWritingAs(replica = replica, store = ReadFailsStore())
         exporter.recover()
     }
 
@@ -146,7 +146,7 @@ class WarpExporterSilentDeathTest {
 
     @Test
     fun causalClockRecoverSurvivesAThrowingStoreRead() = runTest {
-        WarpCausalClock(replica).recover(ReadFailsStore())
+        clockWritingAs(replica).recover(ReadFailsStore())
     }
 
     /**

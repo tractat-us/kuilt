@@ -52,7 +52,7 @@ class WarpSpanExporterClockCeilingTest {
     )
 
     /** A clock that has minted one stamp per span of a full buffer: far from its own ceiling. */
-    private suspend fun clock(): WarpCausalClock = WarpCausalClock(local).armed()
+    private suspend fun clock(): WarpCausalClock = clockWritingAs(local).armed()
 
     private val cbor = Cbor { alwaysUseByteString = true }
 
@@ -84,7 +84,7 @@ class WarpSpanExporterClockCeilingTest {
         clock: WarpCausalClock?,
         policy: BufferPolicy,
     ): WarpSpanExporter {
-        val exporter = WarpSpanExporter(local, store, maxSpans = CAP, bufferPolicy = policy, causalClock = clock)
+        val exporter = spanExporterWritingAs(local, store, maxSpans = CAP, bufferPolicy = policy, causalClock = clock)
         val filled = (0 until CAP).map { exporter.export(span(it)) }
         val merged = exporter.merge(peerSetAtTheCeiling(exporter.snapshot()))
         assertAll(
@@ -115,7 +115,7 @@ class WarpSpanExporterClockCeilingTest {
         val healthAfter = exporter.health.value
         val frontierAfter = clock.frontier()
         val mutationsAfter = store.mutations()
-        val restarted = WarpSpanExporter(local, store, maxSpans = CAP).also { it.recover() }.snapshot()
+        val restarted = spanExporterWritingAs(local, store, maxSpans = CAP).also { it.recover() }.snapshot()
         // Last: a tick advances the clock. The CAP spans minted 1..CAP, so a clock the refusal left
         // alone mints CAP + 1 next.
         val nextSeq = clock.mint().dot.seq
@@ -145,9 +145,9 @@ class WarpSpanExporterClockCeilingTest {
         val stored = store.storedSpans()
         // A second process over the same store: its clock resumes from the stored entry, and the
         // exporter has not read its spans, so this export reads them inside the write section.
-        val clock = WarpCausalClock(local)
+        val clock = clockWritingAs(local)
         val clockRecovery = clock.recover(store)
-        val exporter = WarpSpanExporter(local, store, maxSpans = CAP, bufferPolicy = BufferPolicy.DROP_NEWEST, causalClock = clock)
+        val exporter = spanExporterWritingAs(local, store, maxSpans = CAP, bufferPolicy = BufferPolicy.DROP_NEWEST, causalClock = clock)
         val frontierBefore = clock.frontier()
         val mutationsBefore = store.mutations()
 

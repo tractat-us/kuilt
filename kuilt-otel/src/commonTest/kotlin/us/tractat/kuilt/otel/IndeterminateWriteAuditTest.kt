@@ -35,8 +35,8 @@ class IndeterminateWriteAuditTest {
     fun aFailedExportPublishesNothingYetItsLandedWriteIsRecoveredAndARestartRetryDuplicates() = runTest {
         for (mode in CommitMode.entries) {
             val store = CommitThenFailStore(StoreKey("otel.spans"), mode)
-            val clock = WarpCausalClock(replica)
-            val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+            val clock = clockWritingAs(replica)
+            val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
             if (mode == CommitMode.CANCEL_CALLER) {
                 // The caller is cancelled while the store call is parked after its commit.
                 val returned = cancelWhileParked(store) { exporter.export(span) }
@@ -49,8 +49,8 @@ class IndeterminateWriteAuditTest {
                 assertIs<ExportResult.Failure>(exporter.export(span))
             }
             val live = exporter.snapshot().elements
-            val recoveredClock = WarpCausalClock(replica).also { it.recover(store) }
-            val recovered = WarpSpanExporter(replica, store, causalClock = recoveredClock).also { it.recover() }
+            val recoveredClock = clockWritingAs(replica).also { it.recover(store) }
+            val recovered = spanExporterWritingAs(replica, store, causalClock = recoveredClock).also { it.recover() }
             val durable = recovered.snapshot().elements
             val firstDot = requireNotNull(durable.single().causalStamp).dot
             assertIs<ExportResult.Success>(recovered.export(span))
@@ -74,7 +74,7 @@ class IndeterminateWriteAuditTest {
     fun exportCancelledInsideTheWritePublishesNothingSoARetryDoesNotDuplicate() = runTest {
         val spansKey = StoreKey("otel.spans")
         val store = ParkingStore(spansKey)
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
         // A caller's own timeout, abandoning the export while the span write is in flight.
         val timedOut = withTimeoutOrNull(1_000L) { exporter.export(span) }
         val liveAfterCancel = exporter.snapshot().elements
@@ -82,7 +82,7 @@ class IndeterminateWriteAuditTest {
         store.parking = false
         assertIs<ExportResult.Success>(exporter.export(span))
         val live = exporter.snapshot().elements
-        val durable = WarpSpanExporter(replica, store).also { it.recover() }.snapshot().elements
+        val durable = spanExporterWritingAs(replica, store).also { it.recover() }.snapshot().elements
         assertAll(
             { assertNull(timedOut, "the first export must time out") },
             { assertEquals(1, store.parked, "the first span write must be parked when cancelled") },
@@ -103,7 +103,7 @@ class IndeterminateWriteAuditTest {
     @Test
     fun exportCancelledWhileWaitingForTheWriteLeavesNothingSoARetryDoesNotDuplicate() = runTest {
         val store = ParkingStore(StoreKey("otel.spans"))
-        val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
         val holder = launch { exporter.export(otherSpan(2)) }
         testScheduler.runCurrent()
         val waiter = launch { exporter.export(span) }
@@ -118,7 +118,7 @@ class IndeterminateWriteAuditTest {
         val idsAfterHolder = exporter.snapshot().elements.map { it.spanId }.toSet()
         assertIs<ExportResult.Success>(exporter.export(span))
         val copies = exporter.snapshot().elements.filter { it.spanId == span.spanId }
-        val durable = WarpSpanExporter(replica, store).also { it.recover() }.snapshot().elements
+        val durable = spanExporterWritingAs(replica, store).also { it.recover() }.snapshot().elements
         assertAll(
             // The rig: the holder is inside the write section and the waiter never reached it.
             { assertEquals(1, parkedWhileWaiting, "only the holder may be inside the write section") },
@@ -137,10 +137,10 @@ class IndeterminateWriteAuditTest {
     @Test
     fun aCancelledExportPublishesNothingStampedOrNot() = runTest {
         val explicit = span.copy(causalStamp = CausalStamp(Dot(replica, 99L), emptySet()))
-        val cases = listOf(span to null, explicit to WarpCausalClock(replica))
+        val cases = listOf(span to null, explicit to clockWritingAs(replica))
         for ((exported, clock) in cases) {
             val store = ParkingStore(StoreKey("otel.spans"))
-            val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+            val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
             val timedOut = withTimeoutOrNull(1_000L) { exporter.export(exported) }
             val liveAfterCancel = exporter.snapshot().elements
             store.parking = false
@@ -165,7 +165,7 @@ class IndeterminateWriteAuditTest {
     fun aConcurrentWriteNeverCarriesASpanItsExportDidNotPublish() = runTest {
         for (cancel in listOf(true, false)) {
             val store = ParkingStore(StoreKey("otel.spans"))
-            val exporter = WarpSpanExporter(replica, store, causalClock = WarpCausalClock(replica))
+            val exporter = spanExporterWritingAs(replica, store, causalClock = clockWritingAs(replica))
             val holder = launch { exporter.export(otherSpan(2)) }
             testScheduler.runCurrent()
             val carrier = launch { exporter.export(otherSpan(3)) }
@@ -182,15 +182,15 @@ class IndeterminateWriteAuditTest {
             carrier.join()
             exporting.join()
             val live = exporter.snapshot().elements.map { it.spanId }
-            val durable = WarpSpanExporter(replica, store).also { it.recover() }.snapshot().elements
+            val durable = spanExporterWritingAs(replica, store).also { it.recover() }.snapshot().elements
             // A restart taken before the live retry replaces the snapshot.
-            val recoveredClock = WarpCausalClock(replica).also { it.recover(store) }
-            val recovered = WarpSpanExporter(replica, store, causalClock = recoveredClock).also { it.recover() }
+            val recoveredClock = clockWritingAs(replica).also { it.recover(store) }
+            val recovered = spanExporterWritingAs(replica, store, causalClock = recoveredClock).also { it.recover() }
             val recoveredBeforeRetry = recovered.snapshot().elements.count { it.spanId == span.spanId }
 
             store.parking = false
             assertIs<ExportResult.Success>(exporter.export(span))
-            val healed = WarpSpanExporter(replica, store).also { it.recover() }.snapshot().elements
+            val healed = spanExporterWritingAs(replica, store).also { it.recover() }.snapshot().elements
             assertIs<ExportResult.Success>(recovered.export(span))
             assertAll(
                 { assertEquals(2, parkedBeforeTheExport, "holder and carrier must both have reached the write") },
@@ -214,10 +214,10 @@ class IndeterminateWriteAuditTest {
     fun clockCommitBeforeFailureRecoversItsHighWaterMark() = runTest {
         for (mode in listOf(CommitMode.FAIL, CommitMode.MINT_CANCEL)) {
             val store = CommitThenFailStore(WarpCausalClock.STORE_KEY, mode)
-            val clock = WarpCausalClock(replica).armed()
+            val clock = clockWritingAs(replica).armed()
             val minted = clock.mint().dot
             assertFailsWith<Exception> { clock.persist(store) }
-            val recovered = WarpCausalClock(replica).also { it.recover(store) }
+            val recovered = clockWritingAs(replica).also { it.recover(store) }
             val frontier = recovered.frontier()
             val next = recovered.mint().dot
             assertAll(

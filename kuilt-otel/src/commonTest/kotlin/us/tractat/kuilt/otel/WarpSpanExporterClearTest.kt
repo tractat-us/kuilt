@@ -30,12 +30,12 @@ class WarpSpanExporterClearTest {
     @Test
     fun clearEmptiesTheSetAndTheStoreAFreshExporterRecoversFrom() = runTest {
         val store = InMemoryDurableStore()
-        val exporter = WarpSpanExporter(replica = replicaA, store = store)
+        val exporter = spanExporterWritingAs(replica = replicaA, store = store)
         repeat(5) { i -> exporter.export(span(i)) }
 
         assertEquals(ExportResult.Success, exporter.clear())
 
-        val recovered = WarpSpanExporter(replica = replicaA, store = store)
+        val recovered = spanExporterWritingAs(replica = replicaA, store = store)
         recovered.recover()
         assertAll(
             { assertEquals(emptySet(), exporter.snapshot().elements) },
@@ -45,7 +45,7 @@ class WarpSpanExporterClearTest {
 
     @Test
     fun aPeerHoldingThePreClearAddsCannotPushThemBackThroughMerge() = runTest {
-        val exporter = WarpSpanExporter(replica = replicaA, store = InMemoryDurableStore())
+        val exporter = spanExporterWritingAs(replica = replicaA, store = InMemoryDurableStore())
         exporter.export(span(1))
         exporter.export(span(2))
         val peerCopy = exporter.snapshot()
@@ -68,7 +68,7 @@ class WarpSpanExporterClearTest {
     @Test
     fun aRefusedClearReportsFailureAndARetryConverges() = runTest {
         val store = WriteRefusingStore(InMemoryDurableStore())
-        val exporter = WarpSpanExporter(replica = replicaA, store = store)
+        val exporter = spanExporterWritingAs(replica = replicaA, store = store)
         repeat(5) { i -> exporter.export(span(i)) }
 
         store.refuseWrites()
@@ -81,7 +81,7 @@ class WarpSpanExporterClearTest {
         // set reads empty while the store still holds every span. A caller must read a
         // non-Success as "count unknown", not as zero — which is why both sides are read here.
         val snapshotAfterRefusal = exporter.snapshot().elements
-        val divergedFromStore = WarpSpanExporter(replica = replicaA, store = store)
+        val divergedFromStore = spanExporterWritingAs(replica = replicaA, store = store)
         divergedFromStore.recover()
 
         store.allowWrites()
@@ -91,7 +91,7 @@ class WarpSpanExporterClearTest {
         // pass every in-memory line above — the live set was already emptied by the failed
         // attempt — while the store still held all five spans and a restart brought them back.
         // Only a freshly recovered exporter tells the two apart.
-        val recovered = WarpSpanExporter(replica = replicaA, store = store)
+        val recovered = spanExporterWritingAs(replica = replicaA, store = store)
         recovered.recover()
 
         assertAll(
@@ -120,8 +120,8 @@ class WarpSpanExporterClearTest {
     @Test
     fun aRefusedClearAlsoDivergesTheCausalFrontierAndTheRetryConvergesIt() = runTest {
         val store = WriteRefusingStore(InMemoryDurableStore())
-        val clock = WarpCausalClock(replicaA)
-        val exporter = WarpSpanExporter(replica = replicaA, store = store, causalClock = clock)
+        val clock = clockWritingAs(replicaA)
+        val exporter = spanExporterWritingAs(replica = replicaA, store = store, causalClock = clock)
         // Unstamped spans are auto-stamped, so each export ticks the clock and persists it.
         exporter.export(span(1))
         exporter.export(span(2))
@@ -130,11 +130,11 @@ class WarpSpanExporterClearTest {
         store.refuseWrites()
         val refused = exporter.clear()
         val frontierAfterRefusal = clock.frontier()
-        val persistedAfterRefusal = WarpCausalClock(replicaA).also { it.recover(store) }.frontier()
+        val persistedAfterRefusal = clockWritingAs(replicaA).also { it.recover(store) }.frontier()
 
         store.allowWrites()
         val retried = exporter.clear()
-        val persistedAfterRetry = WarpCausalClock(replicaA).also { it.recover(store) }.frontier()
+        val persistedAfterRetry = clockWritingAs(replicaA).also { it.recover(store) }.frontier()
 
         assertAll(
             {

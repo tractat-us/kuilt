@@ -39,7 +39,7 @@ class WarpCausalClockSpanFloorTest {
 
     /** What a previous process left in [store]: [count] spans, auto-stamped by its clock. Its own dots. */
     private suspend fun durableStampedSpans(store: DurableStore, count: Int): Set<Dot> {
-        val previous = WarpTelemetry(replica, store).also { it.recover() }
+        val previous = SpansWritingAs(replica, store).also { it.recover() }
         repeat(count) { i ->
             assertEquals(ExportResult.Success, previous.spans.export(span((i + 1).toByte())), "the rig: span ${i + 1} was not saved")
         }
@@ -49,18 +49,18 @@ class WarpCausalClockSpanFloorTest {
     /** Overwrite the clock's entry with bytes that do not decode, and prove a fresh read finds them so. */
     private suspend fun corruptTheClock(store: DurableStore): ClockRecovery {
         store.write(clockKey, byteArrayOf(0x7f, 0x00, 0x13))
-        return WarpCausalClock(replica).recover(store)
+        return clockWritingAs(replica).recover(store)
     }
 
     /** Overwrite the clock's entry with a clean one at [seq], written by a clock that minted to it. */
     private suspend fun clockEntryAt(store: DurableStore, seq: Long) {
-        val clock = WarpCausalClock(replica).armed()
+        val clock = clockWritingAs(replica).armed()
         repeat(seq.toInt()) { clock.mint() }
         assertEquals(ClockPersist.Persisted, clock.persist(store), "the rig: the clock entry was not written")
     }
 
     /** The dot [telemetry] stamped [id] with, or an [AssertionError] if the span is missing or unstamped. */
-    private fun WarpTelemetry.dotOf(id: Byte): Dot =
+    private fun SpansWritingAs.dotOf(id: Byte): Dot =
         spans.snapshot().elements.single { it.spanId == span(id).spanId }.causalStamp?.dot
             ?: throw AssertionError("span $id was saved unstamped")
 
@@ -70,7 +70,7 @@ class WarpCausalClockSpanFloorTest {
         val durable = durableStampedSpans(store, 5)
         val corrupt = corruptTheClock(store)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         val result = restarted.spans.export(span(99))
         val next = restarted.dotOf(99)
 
@@ -89,7 +89,7 @@ class WarpCausalClockSpanFloorTest {
         val corrupt = corruptTheClock(backing)
         val store = ReadRefusingStore(backing, spansKey)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         val refusedAtRecover = store.refusals
         store.heal()
         // recover's refusal opens a window of one turn (#3436), so the healing turn is the next.
@@ -114,7 +114,7 @@ class WarpCausalClockSpanFloorTest {
         val corrupt = corruptTheClock(backing)
         val store = ReadRefusingStore(backing, clockKey)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         val refusedAtRecover = store.refusals
         store.heal()
         // recover's refusal opens a window of one turn that skips the clock's read (#3436).
@@ -138,7 +138,7 @@ class WarpCausalClockSpanFloorTest {
         corruptTheClock(store)
 
         // DROP_NEWEST at a cap of 2 evicts the spans stamped 3, 4 and 5, so only 1 and 2 stay in memory.
-        val restarted = WarpTelemetry(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_NEWEST)
+        val restarted = SpansWritingAs(replica, store, maxSpans = 2, bufferPolicy = BufferPolicy.DROP_NEWEST)
             .also { it.recover() }
         val keptAfterRecover = restarted.spans.snapshot().elements.mapNotNull { it.causalStamp?.dot?.seq }.toSet()
         restarted.spans.export(span(99))
@@ -162,14 +162,14 @@ class WarpCausalClockSpanFloorTest {
     fun aCorruptClockMintsAboveAnOwnDotOnlyARemotePredecessorNames() = runTest {
         val store = InMemoryDurableStore()
         val peer = ReplicaId("b")
-        val remote = WarpSpanExporter(peer, InMemoryDurableStore()).apply {
+        val remote = spanExporterWritingAs(peer, InMemoryDurableStore()).apply {
             export(span(42).copy(causalStamp = CausalStamp(Dot(peer, 1L), setOf(Dot(replica, 7L)))))
         }.snapshot()
-        val previous = WarpTelemetry(replica, store).also { it.recover() }
+        val previous = SpansWritingAs(replica, store).also { it.recover() }
         val merged = previous.spans.merge(remote)
         val corrupt = corruptTheClock(store)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         val recovered = restarted.spans.snapshot().elements
         val ownStamps = recovered.count { it.causalStamp?.dot?.replica == replica }
         val predecessors = recovered.flatMap { it.causalStamp?.predecessors.orEmpty() }.toSet()
@@ -197,13 +197,13 @@ class WarpCausalClockSpanFloorTest {
         val store = InMemoryDurableStore()
         val peer = ReplicaId("b")
         val last = Dot(replica, Long.MAX_VALUE)
-        val remote = WarpSpanExporter(peer, InMemoryDurableStore()).apply {
+        val remote = spanExporterWritingAs(peer, InMemoryDurableStore()).apply {
             export(span(42).copy(causalStamp = CausalStamp(last, emptySet())))
         }.snapshot()
-        val previous = WarpTelemetry(replica, store).also { it.recover() }
+        val previous = SpansWritingAs(replica, store).also { it.recover() }
         val merged = previous.spans.merge(remote)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         val stored = restarted.spans.snapshot().elements.mapNotNull { it.causalStamp?.dot }.toSet()
         val first = restarted.spans.export(span(98))
         val second = restarted.spans.export(span(99))
@@ -227,11 +227,11 @@ class WarpCausalClockSpanFloorTest {
     fun aCorruptClockMintsAboveTheOwnDotsAMergeGossipsBack() = runTest {
         val previous = InMemoryDurableStore()
         val held = durableStampedSpans(previous, 5)
-        val gossipedBack = WarpTelemetry(replica, previous).also { it.recover() }.spans.snapshot()
+        val gossipedBack = SpansWritingAs(replica, previous).also { it.recover() }.spans.snapshot()
         val store = InMemoryDurableStore()
         val corrupt = corruptTheClock(store)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         val ownBeforeMerge = restarted.spans.snapshot().elements.count { it.causalStamp != null }
         val merged = restarted.spans.merge(gossipedBack)
         restarted.spans.export(span(99))
@@ -252,7 +252,7 @@ class WarpCausalClockSpanFloorTest {
         val durable = durableStampedSpans(store, 3)
         clockEntryAt(store, 10)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         restarted.spans.export(span(99))
 
         assertAll(
@@ -267,7 +267,7 @@ class WarpCausalClockSpanFloorTest {
         val durable = durableStampedSpans(store, 5)
         clockEntryAt(store, 2)
 
-        val restarted = WarpTelemetry(replica, store).also { it.recover() }
+        val restarted = SpansWritingAs(replica, store).also { it.recover() }
         restarted.spans.export(span(99))
 
         assertAll(

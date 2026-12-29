@@ -53,13 +53,13 @@ class WarpSpanExporterRefusedReadBackoffTest {
     /** A store a previous process left spans 1 and 2 in, behind a [SpanReadsStore] refusing nothing yet. */
     private suspend fun seeded(): Pair<InMemoryDurableStore, SpanReadsStore> {
         val backing = InMemoryDurableStore()
-        val previous = WarpSpanExporter(replica, backing).also { it.recover() }
+        val previous = spanExporterWritingAs(replica, backing).also { it.recover() }
         listOf(1, 2).forEach { assertEquals(ExportResult.Success, previous.export(span(it)), "the rig: span $it was not saved") }
         return backing to SpanReadsStore(backing)
     }
 
     private suspend fun idsAfterRestart(store: DurableStore): Set<ByteString> =
-        WarpSpanExporter(replica, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
+        spanExporterWritingAs(replica, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
 
     private fun remote(id: Int): ORSet<SpanRecord> = ORSet.empty<SpanRecord>().piece { it.add(ReplicaId("b"), span(id)) }
 
@@ -83,7 +83,7 @@ class WarpSpanExporterRefusedReadBackoffTest {
     fun aLongOutageReadsTheSpansOnAWindowThatDoublesUpToACap() = runTest {
         val (backing, store) = seeded()
         store.refuse(spansKey)
-        val exporter = WarpSpanExporter(replica, store).also { it.recover() }
+        val exporter = spanExporterWritingAs(replica, store).also { it.recover() }
         val refusedInRecover = store.refusalsOf(spansKey)
         val writesBefore = store.writesOf(spansKey)
 
@@ -118,7 +118,7 @@ class WarpSpanExporterRefusedReadBackoffTest {
     fun aMergeAndAClearInsideTheWindowBehaveLikeAnExport() = runTest {
         val (backing, store) = seeded()
         store.refuse(spansKey)
-        val exporter = WarpSpanExporter(replica, store).also { it.recover() }
+        val exporter = spanExporterWritingAs(replica, store).also { it.recover() }
         val writesBefore = store.writesOf(spansKey)
 
         val turns = 150
@@ -154,7 +154,7 @@ class WarpSpanExporterRefusedReadBackoffTest {
     fun aHealInsideTheWindowLandsOnTheNextAttemptedReadAndEndsTheWindowForGood() = runTest {
         val (backing, store) = seeded()
         store.refuse(spansKey)
-        val exporter = WarpSpanExporter(replica, store).also { it.recover() } // refused 1: a window of 1
+        val exporter = spanExporterWritingAs(replica, store).also { it.recover() } // refused 1: a window of 1
         val read = mutableListOf<Boolean>()
         suspend fun turn(id: Int): ExportResult {
             val before = store.readsOf(spansKey)
@@ -193,7 +193,7 @@ class WarpSpanExporterRefusedReadBackoffTest {
     fun aSkippedTurnRefusesExactlyAsARefusedReadDoes() = runTest {
         val (backing, store) = seeded()
         store.refuse(spansKey)
-        val exporter = WarpSpanExporter(replica, store).also { it.recover() } // refused 1: a window of 1
+        val exporter = spanExporterWritingAs(replica, store).also { it.recover() } // refused 1: a window of 1
         val recoverRefusal = store.lastRefusal()
 
         val readsBeforeSkip = store.readsOf(spansKey)
@@ -239,7 +239,7 @@ class WarpSpanExporterRefusedReadBackoffTest {
         // An explicit request to read does not wait out the window, refused or landing.
         val (backing, store) = seeded()
         store.refuse(spansKey)
-        val exporter = WarpSpanExporter(replica, store).also { it.recover() } // refused 1
+        val exporter = spanExporterWritingAs(replica, store).also { it.recover() } // refused 1
         exporter.export(span(10)) // skipped
         exporter.export(span(11)) // refused 2: a window of 3
 
@@ -278,8 +278,8 @@ class WarpSpanExporterRefusedReadBackoffTest {
         store.refuse(spansKey)
         store.refuse(clockKey)
         // The clock is never recovered, so it owes a read with no window yet: the export below reads it.
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
         exporter.recover() // refused 1: a window of 1
 
         var skipReturned: ExportResult? = null
@@ -333,8 +333,8 @@ class WarpSpanExporterRefusedReadBackoffTest {
     private suspend fun clockOutage(): Triple<SpanReadsStore, WarpCausalClock, WarpSpanExporter> {
         val (_, store) = seeded()
         store.refuse(clockKey)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
         assertIs<ClockRecovery.Refused>(clock.recover(store), "precondition: the clock's read was not refused") // refused 1
         exporter.recover()
         return Triple(store, clock, exporter)
@@ -489,8 +489,8 @@ class WarpSpanExporterRefusedReadBackoffTest {
         val (_, store) = seeded()
         store.refuse(spansKey)
         store.refuse(clockKey)
-        val clock = WarpCausalClock(replica)
-        val exporter = WarpSpanExporter(replica, store, causalClock = clock)
+        val clock = clockWritingAs(replica)
+        val exporter = spanExporterWritingAs(replica, store, causalClock = clock)
         clock.recover(store) // clock refused 1: a window of 1
         exporter.recover() // spans refused 1: a window of 1
         exporter.export(span(9)) // skips both, spending both windows

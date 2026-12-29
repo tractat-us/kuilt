@@ -79,17 +79,17 @@ class WarpSpanExporterConcurrencyTest {
             runBlocking {
                 repeat(REPEATS) { iter ->
                     val store = VariableLatencyStore(seed = iter)
-                    val clock = WarpCausalClock(replicaA)
-                    val exp = WarpSpanExporter(replicaA, store, causalClock = clock)
+                    val clock = clockWritingAs(replicaA)
+                    val exp = spanExporterWritingAs(replicaA, store, causalClock = clock)
 
                     (0 until CONCURRENT).map { i ->
                         launch(dispatcher) { exp.export(span(i)) }
                     }.joinAll()
 
                     // Recover from the durable store exactly as a restarted process would.
-                    val clock2 = WarpCausalClock(replicaA)
+                    val clock2 = clockWritingAs(replicaA)
                     clock2.recover(store)
-                    val exp2 = WarpSpanExporter(replicaA, store, causalClock = clock2)
+                    val exp2 = spanExporterWritingAs(replicaA, store, causalClock = clock2)
                     exp2.recover()
 
                     val durable = exp2.snapshot().elements
@@ -130,8 +130,8 @@ class WarpSpanExporterConcurrencyTest {
             runBlocking {
                 repeat(REPEATS) { iter ->
                     val store = VariableLatencyStore(seed = iter)
-                    val clock = WarpCausalClock(replicaA)
-                    val exp = WarpSpanExporter(replicaA, store, causalClock = clock)
+                    val clock = clockWritingAs(replicaA)
+                    val exp = spanExporterWritingAs(replicaA, store, causalClock = clock)
                     val remotes = (0 until CONCURRENT).map { i ->
                         // One peer per remote: two adds from one peer's empty set would share its first dot.
                         ORSet.empty<SpanRecord>().piece { it.add(ReplicaId("peer-$i"), span(CONCURRENT + i)) }
@@ -146,7 +146,7 @@ class WarpSpanExporterConcurrencyTest {
 
                     val expected = (0 until 2 * CONCURRENT).map { spanId(it) }.toSet()
                     val live = exp.snapshot().elements.map { it.spanId }.toSet()
-                    val durable = WarpSpanExporter(replicaA, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
+                    val durable = spanExporterWritingAs(replicaA, store).also { it.recover() }.snapshot().elements.map { it.spanId }.toSet()
                     assertTrue(results.all { it == ExportResult.Success }, "iter $iter: a call failed: $results")
                     assertEquals(expected, live, "iter $iter: memory lost a span")
                     assertEquals(expected, durable, "iter $iter: the store lost a span")

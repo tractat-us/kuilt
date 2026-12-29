@@ -17,7 +17,7 @@ class WarpCausalClockTest {
 
     @Test
     fun tickMintsMonotonicDotsWithFrontierPredecessors() = runTest {
-        val clock = WarpCausalClock(replicaA).armed()
+        val clock = clockWritingAs(replicaA).armed()
         val first = clock.mint()
         val second = clock.mint()
         val third = clock.mint()
@@ -34,7 +34,7 @@ class WarpCausalClockTest {
 
     @Test
     fun frontierReflectsMostRecentTick() = runTest {
-        val clock = WarpCausalClock(replicaA).armed()
+        val clock = clockWritingAs(replicaA).armed()
         assertEquals(emptySet(), clock.frontier())
         val stamp = clock.mint()
         assertEquals(setOf(stamp.dot), clock.frontier())
@@ -44,13 +44,13 @@ class WarpCausalClockTest {
     @Test
     fun recoverDoesNotReissueUsedSeq() = runTest(StandardTestDispatcher()) {
         val store = InMemoryDurableStore()
-        val clock1 = WarpCausalClock(replicaA).armed()
+        val clock1 = clockWritingAs(replicaA).armed()
         clock1.mint()
         val second = clock1.mint()
         clock1.persist(store)
 
         // Fresh clock — simulates a process restart that would otherwise reset seq to 0.
-        val clock2 = WarpCausalClock(replicaA)
+        val clock2 = clockWritingAs(replicaA)
         clock2.recover(store)
         val third = clock2.mint()
 
@@ -63,7 +63,7 @@ class WarpCausalClockTest {
 
     @Test
     fun recoverOnEmptyStoreStartsFresh() = runTest(StandardTestDispatcher()) {
-        val clock = WarpCausalClock(replicaA)
+        val clock = clockWritingAs(replicaA)
         clock.recover(InMemoryDurableStore())
         val first = clock.mint()
         assertEquals(1L, first.dot.seq)
@@ -71,7 +71,7 @@ class WarpCausalClockTest {
 
     @Test
     fun observeFoldsRemoteFrontierIntoNextTick() = runTest {
-        val clock = WarpCausalClock(replicaA).armed()
+        val clock = clockWritingAs(replicaA).armed()
         val local = clock.mint()
         val remote = Dot(replicaB, 7L)
         clock.observe(setOf(remote))

@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class, kotlin.uuid.ExperimentalUuidApi::class)
 
 package us.tractat.kuilt.otel
 
@@ -15,6 +15,8 @@ import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.math.plusOrNull
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.StoreKey
+import kotlin.time.Clock
+import kotlin.uuid.Uuid
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpCausalClock")
 
@@ -61,10 +63,19 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpCausalClock
  * persisted yet.
  *
  * An **undecodable** entry is different: the bytes were read and cannot be decoded, so no later
- * read can do better. The clock starts fresh, at `seq=0` or at the floor below, and the next
+ * read can do better. The clock starts fresh, under a new id, at `seq=0` or at the floor below, and the next
  * [persist] replaces the entry, so bad data never leaves it dead.
  *
- * Fresh does not mean unused, because durable spans still carry this replica's old dots (#3407).
+ * ## The id it mints under
+ *
+ * A clock without a usable entry does not know how far the last one counted, and a peer may hold spans it
+ * stamped. So it mints under a new id (#4769): the given `replica` value, a `~`, and 16 digits for the time it
+ * began and a random number. The entry names that id, and a clock whose entry loads goes on under it. An entry that
+ * was written for another `replica`, in a store that was copied, starts a new id too.
+ *
+ * ## The floor
+ *
+ * An entry that loads can still be behind the spans, in a store that was put back from a backup, say (#3407).
  * So a [WarpSpanExporter] whose read of the stored spans lands raises the clock's floor before the
  * turn mints anything, and a clock that has not read yet keeps the floor until its read lands. The
  * floor is the larger of two numbers: the highest own-replica dot that read found, a span's stamp or
@@ -74,9 +85,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpCausalClock
  * carries only the own dots the exporter has seen. A merge raises the floor from the remote set,
  * and an export raises it from an explicit stamp of this replica's.
  *
- * The floor misses a used dot in two cases. Both entries corrupt: it starts at zero. And a corrupt
- * span entry over a dot a [WarpSpanExporter.merge] wrote durably ahead of any clock write: a merge
- * never writes the clock, so the sound clock entry does not cover it. The floor takes every stored or
+ * The floor misses a used dot in one case: a corrupt span entry over a dot a [WarpSpanExporter.merge]
+ * wrote durably ahead of any clock write. A merge never writes the clock, so the sound clock entry does
+ * not cover it. The floor takes every stored or
  * merged dot's `seq` as given, so one claiming `Long.MAX_VALUE` leaves the clock
  * [ClockTick.Exhausted] (#3432).
  *
@@ -92,9 +103,17 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.otel.WarpCausalClock
  * clock is correct under a real multi-threaded dispatcher — not merely under a test dispatcher.
  * `limitedParallelism(1)` confinement is BANNED (see CLAUDE.md).
  *
- * @param replica the stable [ReplicaId] for this device/process; namespaces every dot.
+ * @param replica names this device or process, and must be unique to it. Every dot's id starts with it; see above.
  */
 public class WarpCausalClock(private val replica: ReplicaId) {
+
+    /** As above, with the id a clock without an entry mints under. A test that asserts on dots passes the one it is given. */
+    internal constructor(replica: ReplicaId, newAuthor: (ReplicaId) -> ReplicaId) : this(replica) {
+        freshAuthor = newAuthor(replica)
+    }
+
+    /** The id this clock mints under if no entry of its own loads. Set once, at construction. */
+    private var freshAuthor: ReplicaId = freshAuthor(replica, Clock.System.now(), Uuid.random())
 
     private val lock = reentrantLock()
     private var state: ClockState = ClockState.initial
@@ -122,12 +141,15 @@ public class WarpCausalClock(private val replica: ReplicaId) {
             is ClockState.Unread, is ClockState.Unrecovered -> ClockTick.Unrecovered
             is ClockState.Armed -> {
                 val next = current.seq.plusOrNull(1L) ?: return@withLock ClockTick.Exhausted
-                val newDot = Dot(replica, next)
-                state = ClockState.Armed(newDot.seq, setOf(newDot))
+                val newDot = Dot(current.author, next)
+                state = ClockState.Armed(current.author, newDot.seq, setOf(newDot))
                 ClockTick.Minted(CausalStamp(dot = newDot, predecessors = current.frontier))
             }
         }
     }
+
+    /** The id this clock's dots are minted under, or `null` while no read has landed: the entry may name another. */
+    internal val author: ReplicaId? get() = lock.withLock { (state as? ClockState.Armed)?.author }
 
     /** Whether a [recover] read has landed, so the clock mints and persists. */
     internal val isArmed: Boolean get() = lock.withLock { state is ClockState.Armed }
@@ -265,8 +287,8 @@ public class WarpCausalClock(private val replica: ReplicaId) {
     private fun arm(read: ClockRead.Landed): ClockRecovery {
         lock.withLock {
             state = when (read) {
-                is ClockRead.Found -> state.joinedWith(read.entry)
-                ClockRead.Absent, is ClockRead.Undecodable -> state.withoutEntry()
+                is ClockRead.Found -> state.joinedWith(read.entry, read.entry.authorFor(replica) ?: freshAuthor)
+                ClockRead.Absent, is ClockRead.Undecodable -> state.withoutEntry(freshAuthor)
             }
         }
         return when (read) {
@@ -290,7 +312,11 @@ public class WarpCausalClock(private val replica: ReplicaId) {
         val snapshot = lock.withLock {
             when (val current = state) {
                 is ClockState.Unread, is ClockState.Unrecovered -> null
-                is ClockState.Armed -> PersistedClock(current.seq, current.frontier)
+                is ClockState.Armed -> PersistedClock(
+                    current.seq,
+                    current.frontier,
+                    StoredAuthor(replica, current.author).takeIf { current.author != replica },
+                )
             }
         } ?: return ClockPersist.Unrecovered
         store.write(STORE_KEY, cbor.encodeToByteArray(stateSerializer, snapshot))
@@ -394,19 +420,20 @@ private sealed interface ClockState {
     /**
      * Fold in the store's [entry]. An [Armed] clock never moves backwards, so a stale or racing read
      * cannot wind it below a dot it already minted. A clock that has not read yet takes the entry's
-     * `seq`, and its frontier joins the one held here, unless a clear dropped the frontier since.
+     * `seq`, and its frontier joins the one held here, unless a clear dropped the frontier since. It
+     * mints under [author] from then on; an [Armed] clock keeps its own.
      */
-    fun joinedWith(entry: PersistedClock): Armed = when (this) {
-        is Armed -> if (entry.seq <= seq) this else Armed(entry.seq, entry.frontier + frontier)
-        is Unread -> Armed(maxOf(entry.seq, floor), if (frontierCleared) frontier else entry.frontier + frontier)
-        is Unrecovered -> Armed(maxOf(entry.seq, floor), if (frontierCleared) frontier else entry.frontier + frontier)
+    fun joinedWith(entry: PersistedClock, author: ReplicaId): Armed = when (this) {
+        is Armed -> if (entry.seq <= seq) this else copy(seq = entry.seq, frontier = entry.frontier + frontier)
+        is Unread -> Armed(author, maxOf(entry.seq, floor), if (frontierCleared) frontier else entry.frontier + frontier)
+        is Unrecovered -> Armed(author, maxOf(entry.seq, floor), if (frontierCleared) frontier else entry.frontier + frontier)
     }
 
     /** A read that found no usable entry: a clock that has not read yet starts at its floor, `seq=0` without one. */
-    fun withoutEntry(): Armed = when (this) {
+    fun withoutEntry(author: ReplicaId): Armed = when (this) {
         is Armed -> this
-        is Unread -> Armed(floor, frontier)
-        is Unrecovered -> Armed(floor, frontier)
+        is Unread -> Armed(author, floor, frontier)
+        is Unrecovered -> Armed(author, floor, frontier)
     }
 
     /**
@@ -433,8 +460,8 @@ private sealed interface ClockState {
         val backoff: RefusedReadBackoff,
     ) : ClockState
 
-    /** Every dot up to [seq] is used and nothing above it is: the next one minted is `seq + 1`. */
-    data class Armed(val seq: Long, override val frontier: Set<Dot>) : ClockState
+    /** Every dot of [author]'s up to [seq] is used and nothing above it is: the next one minted is `seq + 1`. */
+    data class Armed(val author: ReplicaId, val seq: Long, override val frontier: Set<Dot>) : ClockState
 
     companion object {
         val initial: ClockState = Unread(emptySet(), frontierCleared = false, floor = 0L)
@@ -455,6 +482,20 @@ private sealed interface ClockRead {
     data class Found(val entry: PersistedClock) : Landed
 }
 
-/** Serialized clock state: the high-water [seq] and the causal [frontier]. */
+/**
+ * Serialized clock state: the high-water [seq], the causal [frontier], and the [author] `seq` counts for.
+ *
+ * [author] is left out for a clock that counts under its plain replica, as every build before #4769 did, so such an
+ * entry reads the same in both. An older build cannot decode an entry that has it: it starts from the floor the stored
+ * spans give, and loses the frontier. The author is not under a key of its own, as the log's is, because an older build
+ * that lost the entry and began again would leave that key behind, and nothing in the entry would show it.
+ */
 @Serializable
-private data class PersistedClock(val seq: Long, val frontier: Set<Dot>)
+private data class PersistedClock(val seq: Long, val frontier: Set<Dot>, val author: StoredAuthor? = null) {
+    /** Who goes on counting from [seq] for [replica], or `null` when the entry is another replica's. */
+    fun authorFor(replica: ReplicaId): ReplicaId? = when (author?.replica) {
+        null -> replica
+        replica -> author.author
+        else -> null
+    }
+}
