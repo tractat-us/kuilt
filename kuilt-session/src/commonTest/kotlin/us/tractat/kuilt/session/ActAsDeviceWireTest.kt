@@ -37,7 +37,7 @@ import kotlin.time.Instant
  * frames (#4518), `16` since a `:kuilt-nw` hello says how many peers its sender has dropped (#4372), `17` since a mesh link opens with the
  * shared greeting, `1818` since a WebRTC link does, `1819` since a joiner states a range, `181a` since a TCP link between two
  * peers offers to be paced, `181b` since a WebSocket link between two peers opens with a Hello (#4565), `181c` since shared data can be read across versions (#4572), `181d` since a list keeps the place of what it threw away (#4750), `181e` since a relayed message is a byte string (#2747), `181f` since a `ByteArray` in shared data or in an action is one, `1820` since a room's heartbeats get through a gossip overlay (#4853), `1821` since a mesh chooses between two links by what each end trusts (#4572), `1822` since a Raft voter names its leader (#4899), `1823` since a link of the Apple mesh opens as every other does (#4572), `1824` since a link over Nearby does, `1825` since a Raft message says what its reader has to know (#4572), and `1826` since a Raft leader says that it is too old for its log. In CBOR a number from 24 on takes two bytes.
- * Since that range the Hello also ends with `oldestVersion` (`…56657273696f6e1819`, then `181c`, `181d`, `181e`, `181f`, `1820` and `1821` since those same steps, still `1821` up to `1824`, and `1825` since the Raft messages changed), and the challenge is version 3 and ends with two fields more: the joiner's range as the host heard it, then the
+ * Since that range the Hello also ends with `oldestVersion` (`…56657273696f6e1819`, then `181c`, `181d`, `181e`, `181f`, `1820` and `1821` since those same steps, still `1821` up to `1824`, `1825` and `1826` since the messages of Raft changed), and the challenge is version 3 and ends with two fields more: the joiner's range as the host heard it, then the
  * host's own.
  * Version 11 also challenges a current joiner
  * with a version-2 challenge, and has it answer with a version-2 proof: the proof's version byte is `02`, and each has the fields
@@ -83,12 +83,12 @@ class ActAsDeviceWireTest {
                 "6549646870686f6e652d34316f70726f746f636f6c56657273696f6e1826636b657978396469643a6b65793a7a446e6165" +
                 "5478666e44345646594c4d634359695a413338784452316b4859336d457474376b6f6b3946525568433937586b6a6f69" +
                 "6e65724e6f6e636550................................" +
-                "6d6f6c6465737456657273696f6e1825ffff",
+                "6d6f6c6465737456657273696f6e1826ffff",
             "host>peer-2 " +
                 "619f696368616c6c656e6765bf6973746174656d656e7458cc000f6b75696c742f6368616c6c656e676503002102f50d" +
                 "04496125a058f536333a4afebdc461a766e617d3e11b133bb7a12e1977ec0009726f6f6d2d776972650006706565722d" +
                 "310006706565722d320010................................0010................................000000" +
-                "00" + "00080000002500000026" + "00080000002500000026" +
+                "00" + "00080000002600000026" + "00080000002600000026" +
                 ".............................................................................................." +
                 "..................................ffff",
             "joiner>peer-1 " +
