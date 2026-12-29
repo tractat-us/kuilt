@@ -32,6 +32,7 @@ class ArrivingBytesTest {
 
     private fun looks(most: Long, vararg seen: Pair<Long?, Int>): List<Boolean> {
         val bytes = ArrivingBytes(most)
-        return seen.map { (arrived, frames) -> bytes.grew(arrived, frames.toLong()) }
+        bytes.grew(0, 0, now = 0)
+        return seen.mapIndexed { look, (arrived, frames) -> bytes.grew(arrived, frames.toLong(), now = look * 5_000L) }
     }
 }

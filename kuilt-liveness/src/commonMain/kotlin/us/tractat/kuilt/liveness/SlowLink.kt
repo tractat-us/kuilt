@@ -2,20 +2,43 @@ package us.tractat.kuilt.liveness
 
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+// Bytes show that the peer's device is sending. They do not show that its app still runs: what the app queued before it hung goes on
+// arriving, and so does what other channels of the same link send. So bytes alone count only within the three limits below, each since the
+// last whole frame ([areASign]).
 
 /**
- * How many bytes may come from a peer, with no whole frame among them, and still count as signs of life: 32 MiB.
+ * How many bytes may count with no whole frame among them: 32 MiB.
  *
- * **Why there is a limit.** Bytes show that the peer's device is sending. They do not show that its app still runs, since what the app
- * queued before it hung goes on arriving. Another channel of the same link can go on for ever.
+ * A healthy peer answers a ping at once, but the answer waits behind all that came first: with the default settings one frame of 16 MiB on
+ * its way and 4 MiB in the queue, and whatever the network itself holds.
  *
- * **Why this much.** A healthy peer answers a ping at once, but the answer waits behind what the peer has queued. By default that is one
- * frame of 16 MiB on its way and 4 MiB behind it. The rest is room for what the network itself holds. A shared link that is
- * set up to queue more can run out of it, and is then judged by whole frames alone, as before #3620.
- *
- * **How long it can take.** 2.7 minutes at 200 KiB/s, and 85 minutes on the slowest link that is kept, of 6.5 KB/s.
+ * **It can be too little with the default settings too.** A send that waits for room is ahead of the answer as well. So when other
+ * channels have three frames of 16 MiB to send at once, a healthy peer is taken for gone, as it was with one before #3620.
  */
 internal const val MOST_BYTES_WITHOUT_A_FRAME: Long = 32L * 1024 * 1024
+
+/**
+ * For how long bytes may count with no whole frame among them: 10 minutes. It is for another channel that is busy all the time. 10 KB/s
+ * take an hour for 32 MiB. A frame of 16 MiB at 40 KiB/s takes 6.8 minutes. At less than 27 KiB/s it does not get through in time.
+ */
+internal val LONGEST_WITHOUT_A_FRAME: Duration = 10.minutes
+
+/**
+ * How fast bytes must come, on average, once [NO_RATE_BEFORE] has passed: 3 KiB/s. It is about half of the slowest link that is kept, of
+ * 6.5 KB/s. A large frame fills its link, so it comes faster than that. The heartbeats of another room come to a few bytes a second.
+ */
+internal const val LEAST_BYTES_PER_SECOND: Long = 3L * 1024
+
+/** How long bytes of any number count before [LEAST_BYTES_PER_SECOND] is asked of them. TODO */
+internal val NO_RATE_BEFORE: Duration = 120.seconds
+
+/** Whether [bytes] that came in [time] with no whole frame among them can be a frame that is still on its way. */
+internal fun areASign(bytes: Long, time: Duration, most: Long = MOST_BYTES_WITHOUT_A_FRAME): Boolean =
+    bytes <= most && time <= LONGEST_WITHOUT_A_FRAME && bytes >= (time - NO_RATE_BEFORE).inWholeSeconds * LEAST_BYTES_PER_SECOND
 
 /**
  * For how long in all this end's own full queue may excuse a silent peer: one hour.
@@ -37,20 +60,27 @@ internal class ArrivingBytes(private val most: Long = MOST_BYTES_WITHOUT_A_FRAME
     private var arrived = 0L
     private var frames = 0L
     private var sinceFrame = 0L
+    private var frameAt = Long.MIN_VALUE
 
     /**
-     * Whether more has come since the last look.
+     * Whether more has come since the last look, within the limits of [areASign].
      *
      * @param nowArrived the seam's count, or `null` if it has none. A lower one than last time has started again from zero.
      * @param nowFrames how many whole frames have come.
+     * @param now the time of this look, in milliseconds.
      */
-    fun grew(nowArrived: Long?, nowFrames: Long): Boolean {
+    fun grew(nowArrived: Long?, nowFrames: Long, now: Long): Boolean {
+        val whole = nowFrames != frames || frameAt == Long.MIN_VALUE
+        frames = nowFrames
+        if (whole) {
+            frameAt = now
+            sinceFrame = 0
+        }
         if (nowArrived == null) return false
         val more = if (nowArrived < arrived) nowArrived else nowArrived - arrived
         arrived = nowArrived
-        sinceFrame = if (nowFrames == frames) sinceFrame + more else 0
-        frames = nowFrames
-        return more > 0 && sinceFrame <= most
+        if (!whole) sinceFrame += more
+        return more > 0 && areASign(sinceFrame, (now - frameAt).milliseconds, most)
     }
 }
 
@@ -62,15 +92,26 @@ internal class Silence(private val longestExcuse: Duration = LONGEST_EXCUSE) {
     private var heardAt = Long.MIN_VALUE
     private var lookedAt = Long.MIN_VALUE
     private var excused = 0L
+    private var waited = false
 
     /**
+     * Once a ping has stopped waiting, the silence starts again from there: the ping has only just gone, and its answer is still to come.
+     *
      * @param heardAtNow when the peer last gave a sign of life. Each new one starts the excuse again.
      * @param pingWaits whether a ping has been waiting since the last look.
+     * @param canTell whether the seam can still tell what arrives. If not, the ping may have stopped waiting because its link is gone.
      */
-    fun at(now: Long, heardAtNow: Long, pingWaits: Boolean): Long {
+    fun at(now: Long, heardAtNow: Long, pingWaits: Boolean, canTell: Boolean): Long {
         if (heardAtNow != heardAt) excused = 0
         heardAt = heardAtNow
-        if (pingWaits) excused = (excused + (now - maxOf(lookedAt, heardAt)).coerceAtLeast(0)).coerceAtMost(longestExcuse.inWholeMilliseconds)
+        val sinceLook = (now - maxOf(lookedAt, heardAt)).coerceAtLeast(0)
+        val more = when {
+            pingWaits -> sinceLook
+            waited && canTell -> now - heardAt - excused
+            else -> 0
+        }
+        excused = (excused + more).coerceAtMost(longestExcuse.inWholeMilliseconds)
+        waited = pingWaits
         lookedAt = now
         return now - heardAt - excused
     }

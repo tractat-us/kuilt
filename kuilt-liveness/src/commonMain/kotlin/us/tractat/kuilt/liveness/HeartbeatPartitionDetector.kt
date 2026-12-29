@@ -125,7 +125,7 @@ public class HeartbeatPartitionDetector(
     override fun start(scope: CoroutineScope) {
         lastSeenEpochMs.value = clock().toEpochMilliseconds()
         // What came before the start is no sign of life after it.
-        arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value)
+        arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value, lastSeenEpochMs.value)
         logger.info {
             "heartbeat.start peer=${peerId.value} interval=${config.interval} " +
                 "timeout=${config.timeout} window=${config.reconnectWindow}"
@@ -154,7 +154,7 @@ public class HeartbeatPartitionDetector(
 
     /** Takes what has come of a frame that is still on its way as a sign of life (#3620). */
     private fun lookForBytes() {
-        if (arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value)) heard()
+        if (arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value, clock().toEpochMilliseconds())) heard()
     }
 
     override fun onBackpressure(peerId: PeerId) {
@@ -230,11 +230,13 @@ public class HeartbeatPartitionDetector(
             val pingJustGotOut = pinged && pingWasHeldUp
             pingWasHeldUp = !pinged
             lookForBytes()
-            val silenceMs = silence.at(clock().toEpochMilliseconds(), lastSeenEpochMs.value, pingWaits = queue.excuses)
+            val canTell = link.arrivedFrom(peerId) != null
+            // Before the next line, or the time until the next look would be counted as if a ping had waited all through it.
+            val silenceMs = silence.at(clock().toEpochMilliseconds(), lastSeenEpochMs.value, pingWaits = canTell && (!pinged || queue.isWaiting), canTell)
             if (pingJustGotOut) continue
 
             // Only once the peer has been silent for longer than an answer takes: a flush asks every link of the seam.
-            if (silenceMs > config.interval.inWholeMilliseconds) queue.watch()
+            if (canTell && silenceMs > config.interval.inWholeMilliseconds) queue.watch()
             if (silenceMs >= config.timeout.inWholeMilliseconds) {
                 if (!handleUnresponsive(PartitionEvent.Reason.Timeout, pings)) return
             }
@@ -407,24 +409,24 @@ public class HeartbeatPartitionDetector(
     }
 
     /**
-     * Whether what this end has queued is still waiting on this device, a ping among it (#3620). A mesh takes a ping at once and queues it, so
-     * the send says nothing about that.
+     * Whether what this end has queued for the peer is still waiting on this device, a ping perhaps among it (#3620). It is for a seam that
+     * takes a ping at once and queues it, as `LinkSeam` does, so that the send says nothing about that.
      *
-     * It counts only while the seam can tell what arrives. A link that can lets a peer go by itself when it takes nothing, and the seam can no
-     * longer tell once the last such link to the peer is gone. On any other link, a full queue may be all there is to see of a peer that has gone.
+     * **Only on a seam of two.** A flush waits for every link of the seam, so on a larger one it may be another peer's queue that is full.
+     * There the ping itself has to show it: a mesh returns from a send once the link has taken the frame.
      *
      * Used by one coroutine, the one whose [scope] it is given.
      */
     private inner class OwnQueue(private val scope: CoroutineScope) {
         private var flushing: Job? = null
 
-        val excuses: Boolean get() = isWaiting && link.arrivedFrom(peerId) != null
+        val isWaiting: Boolean get() = isOfTwo && flushing?.isActive == true
 
-        private val isWaiting: Boolean get() = flushing?.isActive == true
+        private val isOfTwo: Boolean get() = link.peers.value.size <= 2
 
         /** Begin to wait for all that is queued now, unless a wait is under way. */
         fun watch() {
-            if (isWaiting || link.arrivedFrom(peerId) == null) return
+            if (!isOfTwo || flushing?.isActive == true) return
             flushing = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 runCatchingCancellable { link.flush(Duration.INFINITE) }
             }
