@@ -94,6 +94,7 @@ class EntryStreamTest {
         startStreaming()
         stream.sent(lastIndex = 14, bytes = 10, round = 6)
         stream.restart(nextIndex = 13, since = 7)
+        assertFalse(stream.accepted(matchIndex = 12, echoedRound = 6), "and the next batch is a probe after it")
         stream.sent(lastIndex = 14, bytes = 10, round = 7)
         assertAll(
             { assertNull(stream.restartAfter(refusal(conflictIndex = 13, round = 6), log)) },
