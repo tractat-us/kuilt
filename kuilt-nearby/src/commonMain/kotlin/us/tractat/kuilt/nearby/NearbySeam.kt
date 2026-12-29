@@ -145,13 +145,12 @@ internal class NearbySeam private constructor(
         log.warn { "nearby.seam.link-cut endpoint=${event.endpointId} self=${selfId.value}: $why" }
     }
 
-    /** The far end may have hung up, and then its last payloads still count. That is known a little later. */
+    /** If the far end has hung up, whatever was on its way is lost by that, and its own last payloads still count. That is known a little later. */
     private fun payloadLost(event: PayloadLost) {
         val link = linkTo(event.endpointId) ?: return
-        link.payloadLost(event.reason)
         scope.launch {
             delay(LAST_PAYLOADS)
-            link.lostForGood()?.let { log.warn { "nearby.seam.link-cut endpoint=${event.endpointId} self=${selfId.value}: $it" } }
+            link.payloadLost(event.reason)?.let { log.warn { "nearby.seam.link-cut endpoint=${event.endpointId} self=${selfId.value}: $it" } }
         }
     }
 

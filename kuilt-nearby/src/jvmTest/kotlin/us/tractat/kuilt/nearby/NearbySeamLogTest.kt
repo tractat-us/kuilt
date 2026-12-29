@@ -9,10 +9,12 @@ import org.slf4j.LoggerFactory
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -53,6 +55,22 @@ class NearbySeamLogTest {
             { assertEquals(1, lines.count { it.level == Level.WARN && "nearby.seam.link-cut endpoint=$ENDPOINT self=new" in it.formattedMessage && "its kuilt is an older one" in it.formattedMessage }, "$lines") },
         )
         rig.seam.close()
+    }
+
+    /** The phone was put away with a message on its way. Nobody needs to look into that. */
+    @Test
+    fun aPayloadThatIsLostAsTheFarEndHangsUpIsNoWarning() = logged { lines ->
+        val rig = SeamRig(this, PeerId("new"))
+        rig.meet(ENDPOINT, PeerId("remote"))
+
+        rig.api.losses.tell(PayloadLost(ENDPOINT, "canceled"))
+        rig.api.disconnects.tell(EndpointDisconnected(ENDPOINT))
+        testScheduler.advanceTimeBy(1.seconds)
+
+        assertAll(
+            { assertIs<SeamState.Torn>(rig.seam.state.value, "rig") },
+            { assertEquals(emptyList(), lines.filter { it.level == Level.WARN }) },
+        )
     }
 
     private fun logged(body: suspend TestScope.(List<ILoggingEvent>) -> Unit) {

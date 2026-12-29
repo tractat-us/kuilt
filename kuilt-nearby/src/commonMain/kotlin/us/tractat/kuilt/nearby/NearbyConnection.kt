@@ -87,9 +87,6 @@ internal class NearbyConnection(
     /** Whether the radio has said that the endpoint is gone. */
     private val isGone = atomic(false)
 
-    /** Why nothing more may be sent, once the radio has lost a payload. */
-    private val lostPayload = atomic<String?>(null)
-
     /** Held while the radio hangs up, so that a second caller waits for the first. */
     private val hangingUp = Mutex()
     private var hungUp = false
@@ -130,16 +127,11 @@ internal class NearbyConnection(
     }
 
     /**
-     * The radio lost a payload for [reason]. Nothing more is sent, and it may have been the last, which no number shows. The link is not lost
-     * by that yet, see [lostForGood]: payloads are also lost because the far end has just hung up.
+     * The radio lost a payload for [reason], and the far end has not hung up since. So this link is lost: it may have been the last payload,
+     * and no number shows that. Returns why, unless it is over by now.
      */
-    fun payloadLost(reason: String) {
-        lostPayload.compareAndSet(null, reason)
-    }
-
-    /** The far end has not hung up since [payloadLost], so this link is lost. Returns why, unless it is over by now. */
-    fun lostForGood(): Throwable? = arriving.withLock {
-        if (isOver || isGone.value) null else lose("the radio lost a payload: ${lostPayload.value}")
+    fun payloadLost(reason: String): Throwable? = arriving.withLock {
+        if (isOver || isGone.value) null else lose("the radio lost a payload: $reason")
     }
 
     /** Nothing more will come. What has arrived can still be read. */
@@ -163,7 +155,6 @@ internal class NearbyConnection(
     /** A send that fails, or is cancelled once it has a number, leaves a hole. The next payload shows that to the far end. */
     override suspend fun send(frame: ByteArray): Unit = sending.withMutex {
         if (isGone.value) throw NearbySendFailedException("the endpoint is gone")
-        lostPayload.value?.let { throw NearbySendFailedException("the radio lost an earlier payload: $it") }
         try {
             api.sendBytesPayload(endpointId, numbered(nextOut++, frame))
         } catch (cancelled: CancellationException) {
