@@ -376,11 +376,12 @@ public interface Seam {
      * The call for "send, then close": without it a frame still queued on this device is lost to the
      * close, and a `delay` only guesses at how long the queue takes.
      *
-     * **Some seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam` and `NwSeam` among
-     * them. `NwSeam` first waits until its transport has taken what it had queued. On all of them, deleting a working `delay` just loses the frame sooner, so keep it or
+     * **Some seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam` among
+     * them. On those, deleting a working `delay` just loses the frame sooner, so keep it or
      * an acknowledgement until your fabric answers. What confirms a drain, a list that only grows:
-     * a `LinkSeam` or a mesh over WebSockets, TCP or WebRTC, and `InMemoryLoom`. Some of those transports cannot tell, and then the far
-     * end's kuilt has to have read the frames ([FlushOutcome.Drained]).
+     * a `LinkSeam` or a mesh over WebSockets, TCP or WebRTC, `NwSeam`, and `InMemoryLoom`. Some of those transports cannot tell, such as WebRTC's and Apple's, and
+     * then the far end's kuilt has to have read the frames ([FlushOutcome.Drained]). In a link of two it may be one that does not report. Then the answer is
+     * [FlushOutcome.Unsupported] too.
      * A mesh waits for every peer, and one that leaves meanwhile does not count. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
      * and gives the least certain answer.
      *
