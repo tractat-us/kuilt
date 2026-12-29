@@ -147,11 +147,15 @@ class PskSocketsTest {
         val garbled = rawConnection(host.address).also { it.writeFully("GET / HTTP/1.1\r\n\r\n".encodeToByteArray()) }
 
         // Well inside the 20 s the silent ones still have.
-        withTimeout(10.seconds) { assertConnects(host) }
+        // The garbled one may be refused after the good one is in: each proves itself on its own.
+        val refused = withTimeout(10.seconds) {
+            assertConnects(host)
+            host.refused.receive()
+        }
 
         assertAll(
             { assertTrue(silent.all { it.isOpen }) },
-            { assertTrue("refused here" in host.refused.tryReceive().getOrNull()?.message.orEmpty(), "only the garbled one so far") },
+            { assertTrue("refused here" in refused.message.orEmpty(), "the garbled one: ${refused.allMessages()}") },
             { assertNull(host.refused.tryReceive().getOrNull(), "the silent ones are still being waited for") },
         )
         assertTrue(garbled.isHungUpOn())

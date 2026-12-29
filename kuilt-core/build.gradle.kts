@@ -65,6 +65,27 @@ kotlin {
         // no other target, and nothing published, sees it.
         jvmTest.dependencies {
             implementation(libs.kotlinx.coroutines.debug)
+            // PeerWriterLincheckTest: Lincheck runs a mesh's writer through its interleavings (#4572).
+            implementation(libs.lincheck)
         }
     }
 }
+
+// ── PeerWriterLincheckTest runs in a task of its own, with no Kover agent (#4572) ──────────────
+//
+// `:kuilt-heddle-coroutines` does the same for the same reason: under the agent that `jvmTest`
+// attaches, Lincheck takes loops over instrumented classes for a livelock. A `Test` task registered
+// here gets no agent. `check` runs it, so CI's `build` does too. Its results directory holds one
+// class, so `verifyTestResultParity` lists it as a single-suite run.
+val peerWriterLincheckClass = "us.tractat.kuilt.core.fabric.PeerWriterLincheckTest"
+val jvmTestTask = tasks.named<Test>("jvmTest") {
+    filter.excludeTestsMatching(peerWriterLincheckClass)
+}
+val peerWriterLincheck = tasks.register<Test>("peerWriterLincheck") {
+    description = "Runs a mesh's writer against the swap of its link under Lincheck, without the Kover agent (#4572)."
+    group = "verification"
+    testClassesDirs = jvmTestTask.get().testClassesDirs
+    classpath = jvmTestTask.get().classpath
+    filter.includeTestsMatching(peerWriterLincheckClass)
+}
+tasks.named("check") { dependsOn(peerWriterLincheck) }

@@ -40,9 +40,9 @@ class BrowserDataChannelTest {
             async { factory(annsSignals).weave(HOST_AS_ANN) },
             async { factory(bobsSignals).weave(Rendezvous.Existing(TAG, selfId = PeerId("bob"))) },
         ).awaitAll()
-        val budget = assertNotNull(ann.maxPayloadBytes, "the browser names its largest message")
+        val budget = assertNotNull(ann.maxPayloadBytes)
         val both = setOf(PeerId("ann"), PeerId("bob"))
-        // More small frames than one window holds, and one as large as the browser allows.
+        // More small frames than one window holds, and one as large as the link allows, which is many messages of this browser.
         val frames = List(5_000) { byteArrayOf((it shr 8).toByte(), it.toByte()) } + ByteArray(budget) { it.toByte() }
         val arriving = async { bob.incoming.take(frames.size).toList() }
         frames.forEach { ann.broadcast(it) }

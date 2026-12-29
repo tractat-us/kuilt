@@ -29,8 +29,8 @@ import us.tractat.kuilt.test.testCapability
  * `Channel.UNLIMITED` path. `Spool<ByteArray>` because a [Connection] carries raw byte frames,
  * a layer below the Swatch/Seam abstraction.
  *
- * @param maxFrameBytes what each end reports as the most its link [sends][us.tractat.kuilt.core.fabric.LinkTraits.sends] — the frame ceiling a
- *   length-prefixed transport would have. Defaults to `null` (this in-memory pair has no ceiling of
+ * @param maxFrameBytes what each end reports as the most its link [sends][us.tractat.kuilt.core.fabric.LinkTraits.sends] and
+ *   [receives][us.tractat.kuilt.core.fabric.LinkTraits.receives] — the frame ceiling a length-prefixed transport would have. Defaults to `null` (this in-memory pair has no ceiling of
  *   its own); pass a value to drive the payload-budget arithmetic the seams above derive from it.
  *   **Reported, not enforced by default** — an oversize frame still crosses, so a test can assert on
  *   the budget without also having to fake a rejection. Pass [enforcesFrameCeiling] when the
@@ -68,6 +68,7 @@ private class ChannelConnection(
 
     override val traits: LinkTraits = testLinkTraits(
         sends = frameLimit(maxFrameBytes),
+        receives = frameLimit(maxFrameBytes),
         // `send` returns only once the frame is in the peer's spool, so there is nothing to wait for. A
         // closed end drops what it is given and returns normally, so it cannot claim the same.
         flush = Flush.Confirms {

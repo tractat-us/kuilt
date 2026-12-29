@@ -30,6 +30,18 @@ final enum class us.tractat.kuilt.conformance/Favours : kotlin/Enum<us.tractat.k
     final fun values(): kotlin/Array<us.tractat.kuilt.conformance/Favours> // us.tractat.kuilt.conformance/Favours.values|values#static(){}[0]
 }
 
+final enum class us.tractat.kuilt.conformance/LateLoserSeen : kotlin/Enum<us.tractat.kuilt.conformance/LateLoserSeen> { // us.tractat.kuilt.conformance/LateLoserSeen|null[0]
+    enum entry NO // us.tractat.kuilt.conformance/LateLoserSeen.NO|null[0]
+    enum entry TOO_SLOW // us.tractat.kuilt.conformance/LateLoserSeen.TOO_SLOW|null[0]
+    enum entry YES // us.tractat.kuilt.conformance/LateLoserSeen.YES|null[0]
+
+    final val entries // us.tractat.kuilt.conformance/LateLoserSeen.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<us.tractat.kuilt.conformance/LateLoserSeen> // us.tractat.kuilt.conformance/LateLoserSeen.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): us.tractat.kuilt.conformance/LateLoserSeen // us.tractat.kuilt.conformance/LateLoserSeen.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<us.tractat.kuilt.conformance/LateLoserSeen> // us.tractat.kuilt.conformance/LateLoserSeen.values|values#static(){}[0]
+}
+
 final enum class us.tractat.kuilt.conformance/MeshReturn : kotlin/Enum<us.tractat.kuilt.conformance/MeshReturn> { // us.tractat.kuilt.conformance/MeshReturn|null[0]
     enum entry ON_A_NEW_SEAM // us.tractat.kuilt.conformance/MeshReturn.ON_A_NEW_SEAM|null[0]
     enum entry ON_THE_SAME_SEAM // us.tractat.kuilt.conformance/MeshReturn.ON_THE_SAME_SEAM|null[0]
@@ -116,6 +128,7 @@ abstract interface us.tractat.kuilt.conformance/DeadLinkPair { // us.tractat.kui
     abstract val awake // us.tractat.kuilt.conformance/DeadLinkPair.awake|{}awake[0]
         abstract fun <get-awake>(): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/DeadLinkPair.awake.<get-awake>|<get-awake>(){}[0]
 
+    abstract suspend fun crossWithALateLoser(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.conformance/LateLoserSeen // us.tractat.kuilt.conformance/DeadLinkPair.crossWithALateLoser|crossWithALateLoser(us.tractat.kuilt.core.PeerId){}[0]
     abstract suspend fun dialAgain() // us.tractat.kuilt.conformance/DeadLinkPair.dialAgain|dialAgain(){}[0]
     abstract suspend fun die() // us.tractat.kuilt.conformance/DeadLinkPair.die|die(){}[0]
     abstract suspend fun dieUnnoticed() // us.tractat.kuilt.conformance/DeadLinkPair.dieUnnoticed|dieUnnoticed(){}[0]
@@ -460,6 +473,28 @@ sealed interface us.tractat.kuilt.conformance/JoinerRosterOrigin { // us.tractat
         final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/JoinerRosterOrigin.TheJoinPath.equals|equals(kotlin.Any?){}[0]
         final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/JoinerRosterOrigin.TheJoinPath.hashCode|hashCode(){}[0]
         final fun toString(): kotlin/String // us.tractat.kuilt.conformance/JoinerRosterOrigin.TheJoinPath.toString|toString(){}[0]
+    }
+}
+
+sealed interface us.tractat.kuilt.conformance/LateLoser { // us.tractat.kuilt.conformance/LateLoser|null[0]
+    final class CannotStage : us.tractat.kuilt.conformance/LateLoser { // us.tractat.kuilt.conformance/LateLoser.CannotStage|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/LateLoser.CannotStage.<init>|<init>(kotlin.String){}[0]
+
+        final val reason // us.tractat.kuilt.conformance/LateLoser.CannotStage.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/LateLoser.CannotStage.reason.<get-reason>|<get-reason>(){}[0]
+    }
+
+    final class ComesLate : us.tractat.kuilt.conformance/LateLoser { // us.tractat.kuilt.conformance/LateLoser.ComesLate|null[0]
+        constructor <init>(kotlin/String) // us.tractat.kuilt.conformance/LateLoser.ComesLate.<init>|<init>(kotlin.String){}[0]
+
+        final val reason // us.tractat.kuilt.conformance/LateLoser.ComesLate.reason|{}reason[0]
+            final fun <get-reason>(): kotlin/String // us.tractat.kuilt.conformance/LateLoser.ComesLate.reason.<get-reason>|<get-reason>(){}[0]
+    }
+
+    final object KeepsTheOrder : us.tractat.kuilt.conformance/LateLoser { // us.tractat.kuilt.conformance/LateLoser.KeepsTheOrder|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.conformance/LateLoser.KeepsTheOrder.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.conformance/LateLoser.KeepsTheOrder.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.conformance/LateLoser.KeepsTheOrder.toString|toString(){}[0]
     }
 }
 
@@ -1264,6 +1299,9 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
     abstract suspend fun newMeshOfSize(kotlin/Int): kotlin.collections/List<us.tractat.kuilt.core/Seam> // us.tractat.kuilt.conformance/MeshConformanceSuite.newMeshOfSize|newMeshOfSize(kotlin.Int){}[0]
 
     // Targets: [apple]
+    final fun aFirstLinkThatLosesAndOpensLast() // us.tractat.kuilt.conformance/MeshConformanceSuite.aFirstLinkThatLosesAndOpensLast|aFirstLinkThatLosesAndOpensLast(){}[0]
+
+    // Targets: [apple]
     final fun aHealthyLinkThatIsDialledAgain() // us.tractat.kuilt.conformance/MeshConformanceSuite.aHealthyLinkThatIsDialledAgain|aHealthyLinkThatIsDialledAgain(){}[0]
 
     // Targets: [apple]
@@ -1301,6 +1339,9 @@ abstract class us.tractat.kuilt.conformance/MeshConformanceSuite { // us.tractat
 
     // Targets: [apple]
     final fun twoFirstLinksThatCross() // us.tractat.kuilt.conformance/MeshConformanceSuite.twoFirstLinksThatCross|twoFirstLinksThatCross(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aFirstLinkThatLosesAndOpensLast(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aFirstLinkThatLosesAndOpensLast|aFirstLinkThatLosesAndOpensLast(){}[0]
 
     // Targets: [wasmJs]
     final fun aHealthyLinkThatIsDialledAgain(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/MeshConformanceSuite.aHealthyLinkThatIsDialledAgain|aHealthyLinkThatIsDialledAgain(){}[0]
@@ -2863,12 +2904,14 @@ abstract class us.tractat.kuilt.conformance/WireCodecConformanceSuite { // us.tr
 }
 
 final class us.tractat.kuilt.conformance/DeadLinkRig { // us.tractat.kuilt.conformance/DeadLinkRig|null[0]
-    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.conformance/MeshReturn>, kotlin.time/Duration, kotlin.time/Duration, us.tractat.kuilt.conformance/RedialInDoubt, kotlin.coroutines/CoroutineContext = ..., kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/DeadLinkPair>, kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/MeshReturn, us.tractat.kuilt.conformance/DeadLinkPair>) // us.tractat.kuilt.conformance/DeadLinkRig.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.conformance.MeshReturn>;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.conformance.RedialInDoubt;kotlin.coroutines.CoroutineContext;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.conformance.Favours,us.tractat.kuilt.conformance.DeadLinkPair>;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.conformance.Favours,us.tractat.kuilt.conformance.MeshReturn,us.tractat.kuilt.conformance.DeadLinkPair>){}[0]
+    constructor <init>(kotlin.collections/Set<us.tractat.kuilt.conformance/MeshReturn>, kotlin.time/Duration, kotlin.time/Duration, us.tractat.kuilt.conformance/RedialInDoubt, us.tractat.kuilt.conformance/LateLoser, kotlin.coroutines/CoroutineContext = ..., kotlin.coroutines/SuspendFunction1<us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/DeadLinkPair>, kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/MeshReturn, us.tractat.kuilt.conformance/DeadLinkPair>) // us.tractat.kuilt.conformance/DeadLinkRig.<init>|<init>(kotlin.collections.Set<us.tractat.kuilt.conformance.MeshReturn>;kotlin.time.Duration;kotlin.time.Duration;us.tractat.kuilt.conformance.RedialInDoubt;us.tractat.kuilt.conformance.LateLoser;kotlin.coroutines.CoroutineContext;kotlin.coroutines.SuspendFunction1<us.tractat.kuilt.conformance.Favours,us.tractat.kuilt.conformance.DeadLinkPair>;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.conformance.Favours,us.tractat.kuilt.conformance.MeshReturn,us.tractat.kuilt.conformance.DeadLinkPair>){}[0]
 
     final val context // us.tractat.kuilt.conformance/DeadLinkRig.context|{}context[0]
         final fun <get-context>(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.conformance/DeadLinkRig.context.<get-context>|<get-context>(){}[0]
     final val inDoubt // us.tractat.kuilt.conformance/DeadLinkRig.inDoubt|{}inDoubt[0]
         final fun <get-inDoubt>(): us.tractat.kuilt.conformance/RedialInDoubt // us.tractat.kuilt.conformance/DeadLinkRig.inDoubt.<get-inDoubt>|<get-inDoubt>(){}[0]
+    final val lateLoser // us.tractat.kuilt.conformance/DeadLinkRig.lateLoser|{}lateLoser[0]
+        final fun <get-lateLoser>(): us.tractat.kuilt.conformance/LateLoser // us.tractat.kuilt.conformance/DeadLinkRig.lateLoser.<get-lateLoser>|<get-lateLoser>(){}[0]
     final val pair // us.tractat.kuilt.conformance/DeadLinkRig.pair|{}pair[0]
         final fun <get-pair>(): kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.conformance/Favours, us.tractat.kuilt.conformance/MeshReturn, us.tractat.kuilt.conformance/DeadLinkPair> // us.tractat.kuilt.conformance/DeadLinkRig.pair.<get-pair>|<get-pair>(){}[0]
     final val patience // us.tractat.kuilt.conformance/DeadLinkRig.patience|{}patience[0]
