@@ -175,7 +175,8 @@ class MeshBackOffTest {
         hub.dial(a, Path.Watched(path))
         path.value = FabricAvailability.Unavailable("no signal")
         hub.mesh.broadcast(byteArrayOf(1))
-        advanceTimeBy(1.minutes)
+        // Not much later than that, or a refusal of 10 s would be over.
+        advanceTimeBy(30.seconds + MARGIN)
         assertEquals(setOf(me), hub.peers, "rig: it was let go")
         assertEquals(emptySet(), hub.mesh.refused.value)
     }
