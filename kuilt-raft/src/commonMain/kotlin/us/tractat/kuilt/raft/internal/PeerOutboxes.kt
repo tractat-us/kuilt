@@ -112,14 +112,15 @@ internal class PeerOutboxes(
 
     /**
      * In place, and not at the end: a kind that is renewed often would otherwise never reach the front. A heartbeat behind
-     * which entries wait goes to the end all the same, since it says what was sent before it ([EntryStream]). Those entries
-     * are as good a sign of life.
+     * which entries or a chunk of a snapshot wait goes to the end all the same, since it says what was sent before it
+     * ([EntryStream], [SnapshotSender.lost]). Those are as good a sign of life. So does the answer to one, behind the answer
+     * to a chunk.
      */
     private fun ArrayDeque<RaftMessage>.put(message: RaftMessage) {
         val older = if (message.onlyNewestCounts) indexOfFirst { it::class == message::class && it.onlyNewestCounts } else -1
         when {
             older < 0 -> addLast(message)
-            subList(older, size).any { it is RaftMessage.AppendEntries && it.entries.isNotEmpty() } -> {
+            subList(older, size).any { message.speaksOf(it) } -> {
                 removeAt(older)
                 addLast(message)
             }
@@ -147,6 +148,14 @@ private val RaftMessage.onlyNewestCounts: Boolean
         is RaftMessage.RequestVoteResponse,
         is RaftMessage.TimeoutNow -> true
     }
+
+/** Whether the far end reads this message as sent after [earlier], and would take [earlier] for lost if it came later. */
+private fun RaftMessage.speaksOf(earlier: RaftMessage): Boolean = when (this) {
+    is RaftMessage.AppendEntries ->
+        earlier is RaftMessage.InstallSnapshot || earlier is RaftMessage.AppendEntries && earlier.entries.isNotEmpty()
+    is RaftMessage.AppendEntriesResponse -> earlier is RaftMessage.InstallSnapshotResponse
+    else -> false
+}
 
 /** This message, apart from the log. The entries can be a view of the engine's log, which changes while this waits. */
 private fun RaftMessage.detached(): RaftMessage =

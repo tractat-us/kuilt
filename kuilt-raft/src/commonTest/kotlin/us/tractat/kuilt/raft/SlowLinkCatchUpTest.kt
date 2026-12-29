@@ -353,7 +353,7 @@ class SlowLinkCatchUpTest {
     @Test
     fun aSnapshotTakesOverWhenWhatWasLostIsCompactedAway() = raftRunTest {
         val sim = slowGroup(config = patient(), n = 3)
-        sim.slowLinkTo(v3, pace = 32 * KIB)
+        sim.slowLinkTo(v3)
         fill(sim, entries = 100, bytes = KIB, on = listOf(v1, v2))
         val leader = sim.awaitLeader(within = 30.seconds)
         val leaderId = sim.idOf(leader)

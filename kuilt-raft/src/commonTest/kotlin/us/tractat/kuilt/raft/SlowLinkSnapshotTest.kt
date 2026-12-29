@@ -130,13 +130,14 @@ class SlowLinkSnapshotTest {
     fun aNewerSnapshotGoesAfterTheOneOnItsWay() = raftRunTest {
         val (sim, leader) = groupWithASnapshotFor(v3)
         val leaderId = sim.idOf(leader)
+        val whole = sim.nodeIds.single { it != leaderId && it != v3 }   // it keeps its log, so it can say what the state is
         val sent = sim.chunksSentTo(v3, losingFirst = { s -> s.answer()?.nextOffset == 6 * CHUNK })
         val installs = sim.collectInstalls(v3)
 
         sim.heal()
         sim.awaitTrue("a part of it is there", within = 60.seconds) { sent.size == 3 }
         repeat(16) { leader.propose(ByteArray(KIB) { _ -> it.toByte() }) }
-        leader.snapshots.value = Snapshot(110L, sim.stateBytes(leaderId, 110L))
+        leader.snapshots.value = Snapshot(110L, sim.stateBytes(whole, 110L))
         sim.awaitTrue("the leader keeps the newer one") { leader.compactionFloor.value == 110L }
         sim.awaitCommit(113, within = 120.seconds)
         delay(REST_OF_THE_LINK)
@@ -161,10 +162,7 @@ class SlowLinkSnapshotTest {
         val other = sim.nodeIds.single { it != gone && it != v3 }
         sim.crash(gone)
         sim.crash(other)
-        sim.storages.getValue(other).run {
-            truncateFrom(0L)
-            saveSnapshot(SnapshotMeta(0L, 0L), ByteArray(0))
-        }
+        sim.storages.getValue(other).truncateFrom(0L)   // it comes back with nothing
         val sent = sim.chunksSentTo(other)
 
         sim.restart(other)

@@ -110,11 +110,12 @@ class InstallSnapshotTest {
      * one virtual instant, before any heartbeat), so the defect is invisible to the normal flow; we
      * reproduce it by hand-driving the divert and an ack, then firing a heartbeat mid-transfer.
      *
-     * The follower is kept **crashed** so the only ack is the injected one and the only chunk sends
-     * are the leader's own diverts — observed directly on the leader's [RaftTraceEvent.InstallSnapshot]
-     * offsets. With `restart = true` the post-ack heartbeat re-emits offset 0; with `restart = false`
-     * it re-emits the acked offset. The assertion is on that observable: once the transfer has
-     * progressed past 0, no heartbeat drags it back to 0.
+     * The follower is kept **crashed** so the only answers are the injected ones and the only chunk sends
+     * are the leader's own — observed directly on the leader's [RaftTraceEvent.InstallSnapshot]
+     * offsets. With `restart = true` the post-ack heartbeat re-emits offset 0. Now a heartbeat sends no
+     * chunk while one is on its way (#4893), and an answer that shows that chunk to be lost brings it
+     * again, from the acked offset. The assertion is on that observable: once the transfer has
+     * progressed past 0, nothing drags it back to 0.
      */
     @Test
     fun heartbeatDuringTransfer_resumesInsteadOfRestartingFromOffsetZero() = raftRunTest {
@@ -180,11 +181,19 @@ class InstallSnapshotTest {
         // Heartbeat #2..: fires DURING the still-in-flight transfer — the bug's trigger.
         advanceTimeBy(hb * 3); runCurrent(); sim.settle()
 
-        val afterHeartbeat = sentOffsets.drop(progressed)
+        val afterHeartbeats = sentOffsets.drop(progressed)
+
+        // The follower answers the last of those heartbeats and has not answered the chunk: that is lost.
+        val heartbeat = sim.network.sent
+            .mapNotNull { s -> (s.message as? RaftMessage.AppendEntries).takeIf { s.from == leaderId && s.to == offline } }
+            .last()
+        sim.deliverAppendEntriesResponse(to = leaderId, from = offline, term = leaderTerm, echoedRound = heartbeat.round)
+        runCurrent(); sim.settle()
+
         assertAll(
-            { assertTrue(afterHeartbeat.isNotEmpty(), "a heartbeat re-diverted during the transfer (sent=$sentOffsets)") },
-            { assertTrue(afterHeartbeat.none { it == 0L }, "heartbeat must NOT restart the transfer from offset 0 (sent=$sentOffsets)") },
-            { assertTrue(afterHeartbeat.all { it >= ackedOffset }, "transfer resumes from the acked offset, not the prefix (sent=$sentOffsets)") },
+            { assertTrue(heartbeat.round > chunkRound, "rig: heartbeats went on during the transfer") },
+            { assertEquals(emptyList(), afterHeartbeats, "the chunk on its way goes once, whatever heartbeats pass") },
+            { assertEquals(listOf(ackedOffset), sentOffsets.drop(progressed), "the lost chunk goes again, from the acked offset") },
         )
     }
 
