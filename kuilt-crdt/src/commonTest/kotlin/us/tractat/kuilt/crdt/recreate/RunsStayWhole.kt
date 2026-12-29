@@ -60,17 +60,19 @@ internal class RunsStayWhole<L>(private val type: ListUnderTest<L>, private val 
     /**
      * The same while the three type at once, each beside what they typed last, and hear of each other as they go. Counts
      * the lists in which a run has something in it. Who starts inside the run of another is left out: that is their wish.
+     * For [Typing.ANY_ORDER], each of the three types forwards or backwards, whichever they like.
      */
     fun playWhileHearing(typing: Typing, seeds: IntRange): Int = seeds.count { seed ->
         val random = Random(seed)
         val lists = start(random).toMutableList()
         val runs = List(people.size) { mutableListOf<Int>() }
+        val forwards = people.map { if (typing == Typing.ANY_ORDER) random.nextBoolean() else typing == Typing.FORWARDS }
         while (runs.any { it.size < length }) {
             val person = people.indices.filter { runs[it].size < length }.random(random)
             if (random.nextBoolean()) lists[person] = type.merge(lists[person], lists[random.nextInt(people.size)])
             val seen = type.read(lists[person])
             val last = seen.indexOf(runs[person].lastOrNull())
-            val at = if (last < 0) random.nextInt(seen.size + 1) else if (typing == Typing.FORWARDS) last + 1 else last
+            val at = if (last < 0) random.nextInt(seen.size + 1) else if (forwards[person]) last + 1 else last
             val splits = at in 1 until seen.size && runs.any { seen[at - 1] in it && seen[at] in it }
             if (last < 0 && splits) continue
             runs[person] += next

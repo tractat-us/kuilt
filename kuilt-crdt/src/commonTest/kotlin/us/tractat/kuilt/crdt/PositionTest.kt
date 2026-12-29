@@ -88,6 +88,14 @@ class PositionTest {
         assertAll({ assertTrue(old < next) }, { assertEquals(Long.MAX_VALUE, next.age) })
     }
 
+    /** No device makes two of these, but one that used a dot twice may send them. Each of them is legal alone. */
+    @Test
+    fun positionsThatDifferOnlyInTheirAgeStillHaveAnOrder() {
+        val young = Position.between(null, null, Dot(people[0], 1))
+        val old = Position(young.hops, young.age + 1)
+        assertEquals(listOf(young, old), listOf(old, young).sorted())
+    }
+
     @Test
     fun aPositionNeedsAStep() {
         assertFailsWith<IllegalArgumentException> { Position(emptyList(), age = 1) }

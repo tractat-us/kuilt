@@ -385,7 +385,8 @@ internal object Alphabets {
         Action.Remove(at("p", "q", "v")), Action.Remove(at("p", "q")), drop,
     )
 
-    val all: Map<String, List<Action>> = mapOf(
-        "fields" to fields, "object in object" to objectInObject, "list" to list, "edits" to edits, "kinds" to kinds, "list in object" to listInObject, "inside elements" to insideElements,
-    )
+    val aboutKeys: Map<String, List<Action>> =
+        mapOf("fields" to fields, "object in object" to objectInObject, "kinds" to kinds, "list in object" to listInObject)
+    val aboutElements: Map<String, List<Action>> = mapOf("list" to list, "edits" to edits, "inside elements" to insideElements)
+    val all: Map<String, List<Action>> = aboutKeys + aboutElements
 }

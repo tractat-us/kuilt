@@ -9,8 +9,9 @@ package us.tractat.kuilt.crdt
  * It is a way down a tree. Each [Hop] goes to the left or to the right of where the hops before it
  * lead, as in a [Fugue]. What a tree of its own would find by looking up a parent, this writes out.
  *
- * [age] is one more than that of the newer element beside it when it was made. It has no part in the
- * order, and only tells the newer of two neighbours.
+ * [age] is one more than that of the newer element beside it when it was made. It tells the newer of two
+ * neighbours. In the order it comes last, and counts only between positions with the same hops. No device makes
+ * two of those, but one that used a dot twice can send them, and then all still have to read one order.
  */
 internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Position> {
 
@@ -27,7 +28,7 @@ internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Po
         return when {
             hops.size < other.hops.size -> if (other.hops[hops.size].left) 1 else -1
             hops.size > other.hops.size -> if (hops[other.hops.size].left) -1 else 1
-            else -> 0
+            else -> age.compareTo(other.age)
         }
     }
 

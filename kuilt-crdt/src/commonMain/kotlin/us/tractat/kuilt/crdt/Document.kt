@@ -130,7 +130,7 @@ private fun Slot<DocumentNode>.build(content: JsonContent): DocumentNode = when 
     }
 }
 
-/** A new element and its position, which is named by the first dot in the element. No other element has that dot. */
+/** A new element and its position, which is named by the first dot in the element. No other element of this list has that dot. */
 private fun Slot<DocumentNode>.element(content: JsonContent, before: Position?, after: Position?): Pair<Position, DocumentNode> {
     val element = build(content)
     return Position.between(before, after, element.dots.min()) to element

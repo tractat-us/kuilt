@@ -194,6 +194,24 @@ class DocumentTest {
     }
 
     /** What is not there can be removed, as with a field. It cannot be written, since nothing says what it was. */
+    /** Somebody sends two elements that stand at one spot, and differ in their age alone. Equal documents still read the same. */
+    @Test
+    fun equalDocumentsReadTheSameAlsoIfAPositionWasUsedTwice() {
+        val hops = Position.between(null, null, Dot(ann, 1)).hops
+        fun sent(age: Long, dot: Dot, value: String): Document {
+            val element = DocumentNode(values = DotFun(mapOf(dot to JsonValue.Str(value))))
+            val list = DocumentNode(elements = DotMap(mapOf(Position(hops, age) to element)))
+            return CausalMap.decoded(Causal(DotMap(mapOf("venues" to list)), DotContext.of(dot)))
+        }
+        val first = sent(age = 1, Dot(ann, 1), "Café")
+        val second = sent(age = 2, Dot(ann, 2), "Park")
+        val seen = listOf(first.piece(second), second.piece(first)).map { it.read(path("venues")) }
+        assertAll(
+            { assertEquals(first.piece(second), second.piece(first)) },
+            { assertEquals(List(2) { list(text("Café"), text("Park")) }, seen) },
+        )
+    }
+
     @Test
     fun anElementThatIsGoneCannotBeWritten() {
         val gone = path("venues") + PathStep.Element(venues.elementsAt("venues")[0])

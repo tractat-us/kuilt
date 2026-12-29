@@ -6,8 +6,8 @@ that it is missing (#3126).
 
 This page is about the document that replaces today's `JsonCrdt`, and about which other maps have the same fault.
 
-> **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The document itself is not built yet: a prototype and a search back it,
-> in the tests of `:kuilt-crdt` under `recreate`.
+> **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The store under the document is built, with values, objects and lists, and a search
+> backs it, in the tests of `:kuilt-crdt` under `recreate`. It has no encoding yet, and `JsonCrdt` does not use it yet.
 
 ## The problem
 
@@ -101,7 +101,9 @@ A run is what one person adds going on from one spot. The dot makes a position u
 - **It hangs as high in the tree as it fits.** If its author has a run there it goes on with that, and else it starts one. So a list that grows at an end stays flat, whoever adds to it.
 - **Of several runs at one spot, the newer stands further out.** Without this the second rule finds no room.
 
-The age is not part of the order. If it is wrong, no element moves and none is lost: runs may mix, and positions may get longer. The first version of these rules looked at neither age nor height. Two people's runs could mix,
+If one neighbour is on the way to the other, only the spot beside the lower one is free, and the first rule does not choose.
+
+The age comes last in the order: it counts only between two positions with the same steps, which no device makes unless it used a dot twice. If an age is wrong, no element moves and none is lost: runs may mix, and positions may get longer. The first version of these rules looked at neither age nor height. Two people's runs could mix,
 and 300 people who each added one element made a position of 300 steps.
 
 **One's own neighbour goes before a newer one,** for people who hear of each other while they type. Bob types, Ann adds something behind it, and Bob types on. Hung beside Ann's, his next
@@ -163,8 +165,8 @@ Here everybody gets a change after those that it builds on. In all of them the s
 another part, and 180,000 with gaps too, none had anything in it that its author had not seen. A `Fugue` passes the same test.
 
 **People who hear of each other as they type can still get mixed, but rarely.** Three people typed four elements each, and before each element heard of another every second time.
-In 120,000 such lists, 1.4 % had a run with something else in it. With the newer neighbour first it was 2.3 % for typing forwards, 3.3 % backwards, and 5.0 % for each their own way. In a `Fugue`
-it is 4.3 to 7.2 %, of 18,000 lists.
+In 120,000 such lists, 1.1 % had a run with something else in it. With the newer neighbour first it was 2.6 % for typing forwards, 4.6 % backwards, and 6.0 % for each their own way. In a `Fugue`
+it is 4 to 10 %, of 18,000 lists.
 
 **Faults were put into the code on purpose, and each turned a test red:** ten in the store, and fifteen more in the lists. Of the fifteen the search finds seven. It cannot see that runs mix or that
 positions grow, and the tests for those find the others. Among the faults are a remove that is passed up as a write, which was a real one of the first version: removing an element of the list `p/l`
@@ -256,7 +258,7 @@ The PRs, in order. Each has tests first.
 | 1 | The store: values and objects, set and remove by path, over `CausalMap`. Not public yet. | 250 lines |
 | 2 | Lists in it: positions and how they are chosen, insert, change, remove. `RunsStayWhole` moves to it, and stays shared with `Fugue`. | 150 lines |
 | 3 | The encoding, its checks and golden vectors. The limit on depth, in writing and in reading. | 300 lines |
-| 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 and the search move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
+| 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
 | 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
