@@ -3,7 +3,6 @@ package us.tractat.kuilt.cluster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -46,6 +45,9 @@ import kotlin.time.Duration
  * coroutine being cancelled, which does end the loop. An [Error] from [dial] is a bug, not a dead peer, and
  * it propagates to the scope this was launched on.
  *
+ * **A voter that the mesh refuses is not dialled (#4572).** It is in [Mesh.refused] after it stopped reading more than once, and every link to it would be
+ * cut. Once it is out of there it is dialled at once, and the back-off begins again: what came before says nothing about it now.
+ *
  * **[dial] must be cancellation-clean** — see `assembleVoterMesh`'s `@param dial`. A redial is
  * cancelled on the *ordinary* shutdown path ([VoterMesh.close] begins by cancelling the scope these
  * loops run on), and once `dial` has returned the conn is disposed of either by the `catch` in
@@ -77,10 +79,13 @@ internal fun CoroutineScope.superviseVoterReconnection(
                             // the redial below could fire once more before collectLatest processes the
                             // post-addLink `true` emission. Cheap re-check avoids that redundant dial.
                             if (peer in mesh.peers.value) break
-                            // A voter that stalled twice is kept out for a while, and every dial before then is cut (#4572).
-                            mesh.refused.first { peer !in it }
+                            if (peer in mesh.refused.value) {
+                                mesh.refused.first { peer !in it }
+                                attempt = 0
+                            }
                             redial(mesh, peer, dial, dialTimeout) { onDialFailure(peer, it) }
-                            delay(backoff.delay(attempt++))
+                            // Cut short if the mesh refuses the voter meanwhile. Then the end of that is what to wait for.
+                            withTimeoutOrNull(backoff.delay(attempt++)) { mesh.refused.first { peer in it } }
                         }
                     }
                     // present == true → stay suspended until `peer` leaves again.

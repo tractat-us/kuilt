@@ -22,6 +22,8 @@ import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -104,7 +106,7 @@ class MeshAddedLinkTest {
     @Test
     fun aRefusalNeverSaysToWaitForNothing(): TestResult = test {
         val stalled = StalledPeers(DEFAULT_MESH_STALL_BOUND, testScheduler.timeSource, backgroundScope)
-        repeat(2) { stalled.add(a) }
+        repeat(2) { Wakeups().also { stalled.add(a, readOnFor = Duration.ZERO, it) }.run() }
         runCurrent()
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND)
         val due = stalled.refusalOf(a)
@@ -115,7 +117,7 @@ class MeshAddedLinkTest {
         )
     }
 
-    /** It opened before the stall. To dial again now, as after a [AddedLink.Stale], would be in vain. */
+    /** The app let it in, and then its peer stalled. To dial again now, as after a [AddedLink.Stale], would be in vain. */
     @Test
     fun aLinkFromBeforeTheStallThatShutItsPeerOutIsRefused(): TestResult = test {
         val hub = Hub(this)
@@ -124,11 +126,18 @@ class MeshAddedLinkTest {
         // The greeting has 10 s, as the stall has. So the frame that is not taken goes first.
         hub.stopTaking()
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND / 2)
-        val opening = hub.startDialAndHold(a)
+        // Past the admission, which a Hello is enough for. The far end's `Open` is still to come.
+        val (mine, theirs) = connectionPair()
+        val (hello, open) = meshGreeting(a, meshNonce(LOW))
+        val opening = async { hub.mesh.addLink(mine) }
+        theirs.send(hello)
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND / 2)
         runCurrent()
-        assertEquals(setOf(me), hub.mesh.peers.value, "rig: it was let go")
-        hub.letGo.complete(Unit)
+        assertAll(
+            { assertEquals(setOf(me), hub.mesh.peers.value, "rig: it was let go") },
+            { assertTrue(opening.isActive, "rig: it is still opening") },
+        )
+        theirs.send(open)
         assertEquals(AddedLink.Refused(a, wait = 10.seconds), opening.await())
     }
 

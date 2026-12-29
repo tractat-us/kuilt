@@ -155,6 +155,36 @@ class VoterReconnectionSupervisorTest {
         job.cancel()
     }
 
+    /** It failed for minutes, so the next dial by the back-off is far off. What it is refused for has nothing to do with that. */
+    @Test
+    fun aVoterThatMayComeBackIsDialledAtOnce() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val mesh = FakeMesh(self, initialPeers = setOf(p), republishOnAddLink = false)
+        val dials = mutableListOf<Long>()
+        val job = superviseVoterReconnection(
+            mesh = mesh,
+            dialTargets = setOf(p),
+            dial = { peer -> dials += testScheduler.currentTime; FakeConnection(peer) },
+            backoff = ExponentialBackoff(base = 100.milliseconds, cap = 1.hours, random = Always(0.9)),
+            dialTimeout = 10.seconds,
+        )
+        runCurrent()
+        mesh.drop(p)
+        advanceTimeBy(600.seconds)
+        val before = dials.size
+        mesh.refuse(p)
+        advanceTimeBy(1.hours)
+        val whileRefused = dials.size
+        val backAt = testScheduler.currentTime
+        mesh.letBackIn(p)
+        advanceTimeBy(1.seconds)
+        assertAll(
+            { assertEquals(before, whileRefused, "no dial in vain") },
+            // 90 ms, then 180 ms, and so on.
+            { assertEquals(listOf(0L, 90L, 270L, 630L), dials.drop(before).map { it - backAt }) },
+        )
+        job.cancel()
+    }
+
     /** An address book that names this voter under another's id would otherwise be redialled for ever without a word. */
     @Test
     fun aDialThatLeadsBackToThisVoterIsReported() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
@@ -489,6 +519,12 @@ private class FakeConnection(
     override suspend fun abort(): Unit = close()
 }
 
+/** Draws the same share of every delay. */
+private class Always(private val share: Double) : Random() {
+    override fun nextBits(bitCount: Int): Int = error("only nextDouble is drawn")
+    override fun nextDouble(): Double = share
+}
+
 /**
  * A minimal [Mesh] whose `peers` set the test drives directly. Only [peers] and [addLink] carry
  * behaviour: [addLink] bumps an atomic counter and (when [republishOnAddLink]) puts the dialed peer
@@ -519,9 +555,11 @@ private class FakeMesh(
 
     fun drop(peer: PeerId) = _peers.update { it - peer }
 
+    fun refuse(peer: PeerId) = _refused.update { it + peer }
+
     /** Let [peer] go for its second stall in a row, as a mesh does. */
     fun dropAndRefuse(peer: PeerId) {
-        _refused.update { it + peer }
+        refuse(peer)
         drop(peer)
     }
 
