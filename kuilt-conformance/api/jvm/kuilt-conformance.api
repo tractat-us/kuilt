@@ -132,6 +132,7 @@ public final class us/tractat/kuilt/conformance/DeadLink$NeverTwoLinks : us/trac
 }
 
 public abstract interface class us/tractat/kuilt/conformance/DeadLinkPair {
+	public abstract fun crossWithALateLoser-t5-yf_A (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun dialAgain (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun die (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun dieUnnoticed (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -143,10 +144,11 @@ public abstract interface class us/tractat/kuilt/conformance/DeadLinkPair {
 }
 
 public final class us/tractat/kuilt/conformance/DeadLinkRig {
-	public synthetic fun <init> (Ljava/util/Set;JJLus/tractat/kuilt/conformance/RedialInDoubt;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Ljava/util/Set;JJLus/tractat/kuilt/conformance/RedialInDoubt;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/util/Set;JJLus/tractat/kuilt/conformance/RedialInDoubt;Lus/tractat/kuilt/conformance/LateLoser;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/util/Set;JJLus/tractat/kuilt/conformance/RedialInDoubt;Lus/tractat/kuilt/conformance/LateLoser;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getContext ()Lkotlin/coroutines/CoroutineContext;
 	public final fun getInDoubt ()Lus/tractat/kuilt/conformance/RedialInDoubt;
+	public final fun getLateLoser ()Lus/tractat/kuilt/conformance/LateLoser;
 	public final fun getPair ()Lkotlin/jvm/functions/Function3;
 	public final fun getPatience-UwyO8pc ()J
 	public final fun getReturns ()Ljava/util/Set;
@@ -443,6 +445,35 @@ public final class us/tractat/kuilt/conformance/JoinerRosterOrigin$TheJoinPath :
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class us/tractat/kuilt/conformance/LateLoser {
+}
+
+public final class us/tractat/kuilt/conformance/LateLoser$CannotStage : us/tractat/kuilt/conformance/LateLoser {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/LateLoser$ComesLate : us/tractat/kuilt/conformance/LateLoser {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getReason ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/LateLoser$KeepsTheOrder : us/tractat/kuilt/conformance/LateLoser {
+	public static final field INSTANCE Lus/tractat/kuilt/conformance/LateLoser$KeepsTheOrder;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/conformance/LateLoserSeen : java/lang/Enum {
+	public static final field NO Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static final field TOO_SLOW Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static final field YES Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/conformance/LateLoserSeen;
+	public static fun values ()[Lus/tractat/kuilt/conformance/LateLoserSeen;
+}
+
 public final class us/tractat/kuilt/conformance/LimitedRoute {
 	public fun <init> (Lus/tractat/kuilt/session/Room;Lus/tractat/kuilt/session/Room;ILkotlin/jvm/functions/Function0;)V
 	public final fun getFrameLimit ()I
@@ -495,6 +526,7 @@ public final class us/tractat/kuilt/conformance/MediumFault$NoMediumToBreak : us
 
 public abstract class us/tractat/kuilt/conformance/MeshConformanceSuite {
 	public fun <init> ()V
+	public final fun aFirstLinkThatLosesAndOpensLast ()V
 	public final fun aHealthyLinkThatIsDialledAgain ()V
 	public final fun aLinkThatNeitherEndKnowsIsDead ()V
 	public final fun aLinkThatOneEndKnowsIsDead ()V

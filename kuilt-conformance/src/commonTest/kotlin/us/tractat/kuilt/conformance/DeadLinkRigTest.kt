@@ -13,6 +13,7 @@ import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.DEFAULT_MESH_DRAIN_BOUND
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -135,6 +136,61 @@ class DeadLinkRigTest {
             runTwoFirstLinksThatCross()
         }
 
+    // ── the loser opens last ──
+
+    @Test
+    fun aMeshKeepsTheOrderWhenTheLoserOpensLast(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.LetsThePeerBack(rig())).runAFirstLinkThatLosesAndOpensLast()
+    }
+
+    @Test
+    fun aFabricWhoseLateLoserComesLateIsRefused(): TestResult =
+        refused("not in the order they were sent", DeadLink.LetsThePeerBack(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) })) {
+            runAFirstLinkThatLosesAndOpensLast()
+        }
+
+    @Test
+    fun aFabricThatRepeatsAFrameOfALateLoserIsRefused(): TestResult =
+        refused("not the frames that were sent", DeadLink.LetsThePeerBack(rig { SaysItTwice(it) })) { runAFirstLinkThatLosesAndOpensLast() }
+
+    /** Frames that come late have to come all the same. */
+    @Test
+    fun aFabricWhoseLateLoserMayComeLateHasToBringEveryFrame(): TestResult =
+        refused("not the frames that were sent", DeadLink.LetsThePeerBack(late(rig { SaysItTwice(it) }))) { runAFirstLinkThatLosesAndOpensLast() }
+
+    @Test
+    fun aMeshThatKeepsTheOrderHasToSaySo(): TestResult =
+        refused("every frame came in order", DeadLink.LetsThePeerBack(late(rig()))) { runAFirstLinkThatLosesAndOpensLast() }
+
+    @Test
+    fun aMeshMaySayThatItsLateLoserComesLate(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        harness(DeadLink.LetsThePeerBack(late(spoiled { HearsInOrder(it, atAsleep = listOf(2, 0, 1)) }))).runAFirstLinkThatLosesAndOpensLast()
+    }
+
+    /** A rig in which the link that opens last wins each time has shown nothing. */
+    @Test
+    fun aRigThatNeverSeesTheLoserIsRefused(): TestResult =
+        refused("nothing was seen", DeadLink.LetsThePeerBack(spoiled { SawNothing(it) })) { runAFirstLinkThatLosesAndOpensLast() }
+
+    /** The first run of each pair is too slow, and out of order. A mesh is not to blame for that. */
+    @Test
+    fun aRunThatWasTooSlowIsDoneAgain(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        var slow = 4
+        val rig = spoiled { if (slow-- > 0) TooSlow(HearsInOrder(it, atAsleep = listOf(2, 0, 1))) else it }
+        harness(DeadLink.LetsThePeerBack(rig)).runAFirstLinkThatLosesAndOpensLast()
+        assertTrue(slow < 0, "nothing was done again")
+    }
+
+    @Test
+    fun aRigThatIsAlwaysTooSlowIsRefused(): TestResult =
+        refused("too slow in", DeadLink.LetsThePeerBack(spoiled { TooSlow(it) })) { runAFirstLinkThatLosesAndOpensLast() }
+
+    @Test
+    fun aLateLoserNeedsAReason(): Unit = assertAll(
+        { assertFailsWith<IllegalArgumentException> { LateLoser.ComesLate(" ") } },
+        { assertFailsWith<IllegalArgumentException> { LateLoser.CannotStage(" ") } },
+    )
+
     @Test
     fun aFabricWhoseRedialPutsFramesOutOfOrderIsRefused(): TestResult = refused(
         "one end dials: asleep heard",
@@ -172,7 +228,7 @@ class DeadLinkRigTest {
     }
 
     private fun rig(over: suspend (Seam) -> Seam = { it }) = DeadLinkRig(
-        MeshReturn.entries.toSet(), STEP, PATIENCE, RedialInDoubt.Wins,
+        MeshReturn.entries.toSet(), STEP, PATIENCE, RedialInDoubt.Wins, KEEPS,
         strangers = { favours -> meshStrangers(favours, DEFAULT_MESH_DRAIN_BOUND, over) { connectionPair() } },
     ) { favours, returns ->
         meshDeadLinkPair(favours, returns, DEFAULT_MESH_DRAIN_BOUND, over) { connectionPair() }
@@ -180,7 +236,7 @@ class DeadLinkRigTest {
 
     /** The end that dials never says on a link that it has lost the other. */
     private fun quiet(returns: MeshReturn, favours: (Favours) -> Favours = { it }) =
-        DeadLinkRig(setOf(returns), STEP, PATIENCE, RedialInDoubt.Wins, strangers = rig().strangers) { asked, comesBack ->
+        DeadLinkRig(setOf(returns), STEP, PATIENCE, RedialInDoubt.Wins, KEEPS, strangers = rig().strangers) { asked, comesBack ->
             meshDeadLinkPair(favours(asked), comesBack, DEFAULT_MESH_DRAIN_BOUND) { connectionPair().let { (near, far) -> SaysNoLoss(near) to far } }
         }
 
@@ -192,19 +248,23 @@ class DeadLinkRigTest {
     }
 
     /** The end that dials says nothing of its doubt. It dials on the seam it has, since a new one would not miss the other. */
-    private fun silent(declared: RedialInDoubt) = DeadLinkRig(setOf(MeshReturn.ON_THE_SAME_SEAM), STEP, PATIENCE, declared, strangers = rig().strangers) { favours, returns ->
+    private fun silent(declared: RedialInDoubt) = DeadLinkRig(setOf(MeshReturn.ON_THE_SAME_SEAM), STEP, PATIENCE, declared, KEEPS, strangers = rig().strangers) { favours, returns ->
         KeepsItToItself(rig().pair(favours, returns))
     }
 
     private fun spoiled(inDoubt: RedialInDoubt = RedialInDoubt.Wins, how: (DeadLinkPair) -> DeadLinkPair): DeadLinkRig {
         val honest = rig()
-        return DeadLinkRig(honest.returns, STEP, PATIENCE, inDoubt, strangers = { how(honest.strangers(it)) }) { favours, returns -> how(honest.pair(favours, returns)) }
+        return DeadLinkRig(honest.returns, STEP, PATIENCE, inDoubt, KEEPS, strangers = { how(honest.strangers(it)) }) { favours, returns -> how(honest.pair(favours, returns)) }
     }
+
+    /** [honest], and it says that the frames of a late loser come late. */
+    private fun late(honest: DeadLinkRig) =
+        DeadLinkRig(honest.returns, STEP, PATIENCE, honest.inDoubt, LateLoser.ComesLate("a reason"), strangers = honest.strangers, pair = honest.pair)
 
     private fun met(): DeadLinkRig {
         val honest = rig()
         val pair: suspend (Favours) -> DeadLinkPair = { honest.pair(it, MeshReturn.ON_THE_SAME_SEAM) }
-        return DeadLinkRig(honest.returns, STEP, PATIENCE, RedialInDoubt.Wins, strangers = pair, pair = honest.pair)
+        return DeadLinkRig(honest.returns, STEP, PATIENCE, RedialInDoubt.Wins, KEEPS, strangers = pair, pair = honest.pair)
     }
 
     private fun harness(declared: DeadLink): MeshConformanceSuite = object : MeshConformanceSuite() {
@@ -235,6 +295,14 @@ class DeadLinkRigTest {
 
     private class KeepsItToItself(private val base: DeadLinkPair) : DeadLinkPair by base {
         override suspend fun redialInDoubt() = base.dialAgain()
+    }
+
+    private class SawNothing(private val base: DeadLinkPair) : DeadLinkPair by base {
+        override suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen = base.crossWithALateLoser(reader).let { LateLoserSeen.NO }
+    }
+
+    private class TooSlow(private val base: DeadLinkPair) : DeadLinkPair by base {
+        override suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen = base.crossWithALateLoser(reader).let { LateLoserSeen.TOO_SLOW }
     }
 
     private class Tells(private val base: DeadLinkPair) : DeadLinkPair by base {
@@ -275,5 +343,6 @@ class DeadLinkRigTest {
     private companion object {
         val STEP = DEFAULT_MESH_DRAIN_BOUND * 2
         val PATIENCE = 60.seconds
+        val KEEPS = LateLoser.KeepsTheOrder
     }
 }

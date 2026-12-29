@@ -228,7 +228,7 @@ class HostedHubReplicationTest {
                 random = Random(910L + i),
                 clock = { Instant.fromEpochMilliseconds(0) },
             ).also { it.start(scope) }
-            val reconSession = scope.gameJoin(reconGossip, raftConfig = fastRaftConfig(seed = 900L + i), presenceClock = MonotonicMillis { test.testScheduler.currentTime }, presenceRandom = Random(900L + i), presenceWallClock = test.virtualWallClock())
+            val reconSession = scope.gameJoin(reconGossip, raftConfig = calmRaftConfig(seed = 900L + i), presenceClock = MonotonicMillis { test.testScheduler.currentTime }, presenceRandom = Random(900L + i), presenceWallClock = test.virtualWallClock())
             return chatQuilter(reconSession, scope, MonotonicMillis { test.testScheduler.currentTime }, chatConfig, Random(920L + i))
         }
     }
@@ -261,7 +261,7 @@ class HostedHubReplicationTest {
             backgroundScope.gameHost(
                 star.hub,
                 peerCount = n + 1,
-                raftConfig = fastRaftConfig(seed = 1L),
+                raftConfig = calmRaftConfig(seed = 1L),
                 livenessConfig = livenessConfig,
                 clock = clock,
                 presenceClock = MonotonicMillis { testScheduler.currentTime },
@@ -269,7 +269,7 @@ class HostedHubReplicationTest {
             )
         }
         val joinDeferreds = star.clients.mapIndexed { i, client ->
-            async { backgroundScope.gameJoin(client, raftConfig = fastRaftConfig(seed = (i + 2).toLong()), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2), presenceWallClock = virtualWallClock()) }
+            async { backgroundScope.gameJoin(client, raftConfig = calmRaftConfig(seed = (i + 2).toLong()), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2), presenceWallClock = virtualWallClock()) }
         }
         advanceTimeBy(2000)
         runCurrent()

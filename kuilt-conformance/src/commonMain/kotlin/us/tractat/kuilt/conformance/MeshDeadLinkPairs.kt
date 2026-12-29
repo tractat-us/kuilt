@@ -5,11 +5,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.MeshLimits
@@ -20,6 +22,9 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /**
  * A [DeadLinkPair] of two [Mesh]es, over any transport.
@@ -61,6 +66,12 @@ private class OtherNonces(private val draws: Random) : Random() {
     override fun nextBytes(array: ByteArray, fromIndex: Int, toIndex: Int): ByteArray =
         draws.nextBytes(array, fromIndex, toIndex).also { for (i in fromIndex until toIndex) it[i] = (it[i] + 100).toByte() }
 }
+
+/** How many frames the winner has brought before the loser may open. An overlay's own can be among them. */
+private const val WINNERS_FRAMES = 3L
+
+/** Of real time, also where the pair's own is virtual. A mesh waits 2 s for a link that is still opening (#4875), and over a real transport they are real. */
+private val MOST_HELD = 1.seconds
 
 /** Lets the far end's `Hello` through and holds its `Open`, the second frame, until [letOpen]. So the far end has the link open first. */
 private class OpensLate(private val base: Connection) : Connection by base {
@@ -141,6 +152,33 @@ private class MeshPair(
         own.awaitAll()
         listOf(lateAtAsleep, lateAtAwake).forEach { it.letOpen() }
         others.awaitAll()
+    }
+
+    override suspend fun crossWithALateLoser(reader: PeerId): LateLoserSeen = coroutineScope {
+        val (writes, reads) = if (reader == asleepMesh.selfId) awakeMesh to asleepMesh else asleepMesh to awakeMesh
+        val (writersNear, writersFar) = links()
+        val (readersNear, readersFar) = links()
+        val lateAtReader = OpensLate(writersFar)
+        val lateAtWriter = OpensLate(readersFar)
+        val own = listOf(async { writes.addLink(writersNear) }, async { reads.addLink(readersNear) })
+        val others = listOf(async { reads.addLink(lateAtReader) }, async { writes.addLink(lateAtWriter) })
+        own.awaitAll()
+        until { writes.links().any { it.isLive && it.framesOut > 0 } }
+        val held = TimeSource.Monotonic.markNow()
+        lateAtWriter.letOpen()
+        val moves = others[1].await() is AddedLink.Live
+        if (moves) until { reads.links().any { it.isLive && it.framesIn >= WINNERS_FRAMES } }
+        lateAtReader.letOpen()
+        others.awaitAll()
+        when {
+            !moves -> LateLoserSeen.NO
+            held.elapsedNow() > MOST_HELD -> LateLoserSeen.TOO_SLOW
+            else -> LateLoserSeen.YES
+        }
+    }
+
+    private suspend fun until(isSo: () -> Boolean) {
+        while (!isSo()) delay(1.milliseconds)
     }
 
     private suspend fun join(near: Connection, far: Connection): Unit = coroutineScope {
