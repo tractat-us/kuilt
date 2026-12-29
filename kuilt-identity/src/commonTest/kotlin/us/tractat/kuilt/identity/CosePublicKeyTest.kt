@@ -6,6 +6,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
+// not wire vectors: what an authenticator writes, in a format that kuilt does not define
+
 /**
  * [CosePublicKey]: a passkey's COSE_Key read as the [DidKey] its signatures verify under.
  *

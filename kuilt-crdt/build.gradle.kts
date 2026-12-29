@@ -30,6 +30,19 @@ kotlin {
     }
 }
 
+// Writes the vectors of `MergeVectorTest` anew, on purpose. Nothing runs it by itself.
+kotlin.jvm().compilations.named("test") {
+    val classes = output.allOutputs
+    val dependencies = runtimeDependencyFiles
+    tasks.register<JavaExec>("updateMergeVectors") {
+        group = "verification"
+        description = "Writes what two states of each Quilted type merge to into MergeVectorBytes.kt."
+        classpath(classes, dependencies)
+        mainClass.set("us.tractat.kuilt.crdt.UpdateMergeVectorsKt")
+        args(file("src/commonTest/kotlin/us/tractat/kuilt/crdt/MergeVectorBytes.kt").path)
+    }
+}
+
 // koverVerify is NOT bound to the check lifecycle — coverage verification is
 // opt-in via: ./gradlew koverVerify koverHtmlReport
 // onCheck = false keeps the threshold rules available for explicit invocation

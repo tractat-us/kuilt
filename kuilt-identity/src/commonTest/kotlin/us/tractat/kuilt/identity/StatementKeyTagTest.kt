@@ -174,6 +174,7 @@ class StatementKeyTagTest {
         fun reasonOf(wire: ByteArray): StatementRefusal? =
             (PersonaStatement.decodeOrRefusal(wire) as? StatementDecoding.Refused)?.reason
 
+        // wire vectors: where the keys are in the persona statements
         /** One placeholder P-256 signature by [proposerHex]. */
         fun signerList(proposerHex: String): String = "0001" + proposerHex + "01" + "0040" + "5a".repeat(64)
 
@@ -236,5 +237,6 @@ class StatementKeyTagTest {
             KeyField("an endorsement's sealing key", ENDORSE_LAYOUT_BEFORE_KEY + "0021" + OTHER_HEX + "0021", SEALING_HEX, "000101" + signerList(GENERATOR_COMPRESSED_HEX), introduction = true),
             KeyField("a recovery-signed statement's signer", RECOVERY_BEFORE_SIGNER, EVEN_HEX, RECOVERY_AFTER_SIGNER + signerList(EVEN_HEX), introduction = true),
         )
+        // end of wire vectors
     }
 }

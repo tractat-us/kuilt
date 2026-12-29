@@ -19,6 +19,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * Fixed bytes of versions 2 to 6 of [PersonaStoreLayout], which every later version must read.
  * Each store is written out field by field, never derived from the encoder; the statements inside are
@@ -332,6 +334,7 @@ class PersonaStoreLayoutGoldenTest {
     }
 
     private companion object {
+        // wire vectors: the stored personas
         const val A_ID = "persona:zGwDYe4bWdSqF7sacV4wadPoz92FvpfN7WyvRdQRouK6H"
         const val B_ID = "persona:z6c6SzQf6GkscYNQsswHHsnu95UbN39cnXEoCD4ySgaCG"
         const val DEVICE_ID = "0123456789abcdef0123456789abcdef"

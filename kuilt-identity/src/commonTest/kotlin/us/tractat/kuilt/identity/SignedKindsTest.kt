@@ -46,7 +46,9 @@ class SignedKindsTest {
         val shared = kinds.groupBy({ it.header.toByteArray().toHexString() }, { it.name }).values.filter { it.size > 1 }
         assertAll(
             { assertEquals(emptyList(), shared) },
+            // wire vectors: the head of a member notice
             { assertEquals("0013" + "6b75696c742f6d656d6265722d6e6f74696365" + "01", kinds.single { it.name == "notice" }.header.toByteArray().toHexString(), "rig: a header is the tag and the version") },
+            // end of wire vectors
         )
     }
 

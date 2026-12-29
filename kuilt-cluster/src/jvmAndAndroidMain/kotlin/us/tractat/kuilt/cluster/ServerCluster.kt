@@ -211,7 +211,7 @@ public class ServerCluster internal constructor(
         // to and from the learner over the WebSocket. Registering is also what requests the
         // learner's admission (via hub.learnersFlow), so the spoke exists before the leader
         // sends its first AppendEntries.
-        val seamChannel = room.channel("raft")
+        val seamChannel = room.channel(RAFT_ROOM_CHANNEL)
         hub.addSpoke(learnerId, seamChannel, serverScope)
 
         // Discharge the overlay obligation structurally: publish this connection's

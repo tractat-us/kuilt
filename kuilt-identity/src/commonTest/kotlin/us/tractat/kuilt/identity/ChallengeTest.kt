@@ -12,6 +12,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The host's signed Challenge. Its golden vector is written out by hand, field by field, and never
  * derived from the encoder. Every refusal arm carries a control that is accepted, so each one shows
@@ -22,6 +24,7 @@ class ChallengeTest {
     fun layoutIsTheDocumentedBytes() = runTest {
         val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val challenge = signFixed(host)
+        // wire vectors: challenge
         val expected = (
             "000f" + "6b75696c742f6368616c6c656e6765" + // tag "kuilt/challenge"
                 "03" + // version
@@ -35,6 +38,7 @@ class ChallengeTest {
                 "0000" + // target room: none
                 VERSIONS_HEX
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val split = assertNotNull(Layout.split(challenge.wire), "the wire splits")
         // The negative control: one length byte changed, and the vector no longer decodes.
         val mutated = (expected + PLACEHOLDER_SIGNATURE).withLowBitFlipped(HOST_KEY_LENGTH_OFFSET)
@@ -241,6 +245,7 @@ class ChallengeTest {
     fun v3LayoutIsTheDocumentedBytesWithAPersona() = runTest {
         val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         val challenge = signV3(host, PERSONA, TARGET)
+        // wire vectors: challenge with a persona and a target
         val expected = (
             "000f" + "6b75696c742f6368616c6c656e6765" + // tag "kuilt/challenge"
                 "03" + // version
@@ -254,6 +259,7 @@ class ChallengeTest {
                 "0006" + "01" + "6c6f626279" + // target room: the marker, then "lobby"
                 VERSIONS_HEX
             ).hexToByteArray()
+        // not wire vectors: made up for a test, or broken on purpose
         val split = assertNotNull(Layout.split(challenge.wire), "the wire splits")
         val decoded = assertNotNull(Challenge.decode(expected + PLACEHOLDER_SIGNATURE), "the vector decodes")
         assertAll(
@@ -291,11 +297,13 @@ class ChallengeTest {
     @Test
     fun v3LayoutIsTheDocumentedBytesWithoutAPersona() = runTest {
         val host = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
+        // wire vectors: challenge without a persona
         val prefix = "000f" + "6b75696c742f6368616c6c656e6765" + "03" +
             "0021" + GENERATOR_COMPRESSED_HEX + "0004" + "726f6f6d" + "0001" + "68" + "0001" + "6a" +
             "0010" + "101112131415161718191a1b1c1d1e1f" + "0010" + "202122232425262728292a2b2c2d2e2f"
         val noTarget = (prefix + "0000" + "0000" + VERSIONS_HEX).hexToByteArray() // no host persona, no target room
         val emptyTarget = (prefix + "0000" + "0001" + "01" + VERSIONS_HEX).hexToByteArray() // no host persona, the target ""
+        // not wire vectors: made up for a test, or broken on purpose
         val signedNoTarget = signV3(host, hostPersona = null, targetRoom = null)
         val signedEmptyTarget = signV3(host, hostPersona = null, targetRoom = "")
         val decodedNoTarget = assertNotNull(Challenge.decode(noTarget + PLACEHOLDER_SIGNATURE))
@@ -542,8 +550,10 @@ class ChallengeTest {
         val JOINER_VERSIONS = VersionRange(21, 24)
         val HOST_VERSIONS = VersionRange(22, 25)
 
+        // wire vectors: the version ranges in a challenge
         /** The last two fields for those: 21 to 24, then 22 to 25. */
         const val VERSIONS_HEX = "0008" + "00000015" + "00000018" + "0008" + "00000016" + "00000019"
+        // not wire vectors: made up for a test, or broken on purpose
         const val TARGET = "lobby"
         val PERSONA = PersonaId.of(StatementHash(countingBytes(0x40, 32)))
         val OTHER_PERSONA = PersonaId.of(StatementHash(countingBytes(0x60, 32)))

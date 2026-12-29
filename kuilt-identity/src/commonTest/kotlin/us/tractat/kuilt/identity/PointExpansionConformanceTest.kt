@@ -6,6 +6,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * Every platform expands and refuses exactly the points the common arithmetic does (#4032).
  *

@@ -7,6 +7,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * A device's key signs, and every platform reads what any platform signed.
  *
