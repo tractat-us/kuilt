@@ -29,6 +29,7 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Durable consensus state](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/consensus.md#durable-consensus-state)
 - [A Raft group of one](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/consensus.md#a-raft-group-of-one)
 - [Adding a voter to a running Raft group](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/consensus.md#adding-a-voter-to-a-running-raft-group)
+- [A log from a newer kuilt](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/consensus.md#a-log-from-a-newer-kuilt)
 - [Fabrics](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md)
 - [Discovery](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#discovery)
 - [Your own transport](https://raw.githubusercontent.com/tractat-us/kuilt/main/docs/agent-cookbook/fabrics.md#your-own-transport)
