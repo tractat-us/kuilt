@@ -4,6 +4,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.Socket
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -39,6 +40,16 @@ class RoomPeersTest {
     }
 
     private fun KuiltBuild.jarsAndClasses() = classpath.split(File.pathSeparator).partition { it.endsWith(".jar") }
+
+    /** A round logs a few lines each 100 ms, and would push out all that a failure has to show. */
+    @Test
+    fun aFailureShowsWhatWasSaidAndWarnedLongBeforeItsLastLines() {
+        val chatter = List(5) { "12:00:00.00$it DEBUG Quilter round $it" }
+        val telling = listOf("@ list ann-1 1", "12:00:00.000 WARN  Quilter unreadable state from bob", "java.lang.Exception: why", "\tat Quilter.kt")
+        val shown = worthShowing(chatter + telling + chatter, last = 3)
+        assertEquals(telling + "... 7 lines of chatter left out, from among those above" + chatter.takeLast(3), shown)
+        assertEquals(chatter, worthShowing(chatter, last = 5))
+    }
 
     @Test
     fun aLinkThatDoesNotOpenCostsTheHostNothing() = RoomPeers().use { peers ->

@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
@@ -348,10 +351,12 @@ public class MuxServerLoom(
                 random = random,
             )
             rawSeam = seam
-            seam.addLink(conn)
-            val connPeerId = seam.peers.first { peers -> peers.any { it != selfId } }.first { it != selfId }
-            // The mesh published the principal with the link, so it is there once the peer is.
-            val record = ConnRecord(connPeerId, seam, seam.attestedPrincipals.value[connPeerId])
+            // A mesh with this one link takes it, unless it leads back to this server or the loom has closed.
+            val connPeerId = (seam.addLink(conn) as? AddedLink.Live)?.peer ?: return
+            // The answer can come although the loom was closed meanwhile. Then nobody would close what is registered now.
+            currentCoroutineContext().ensureActive()
+            // Off the conn and not off the mesh's roster: the link may have ended by now, and a peer that left has no principal there.
+            val record = ConnRecord(connPeerId, seam, (conn as? PrincipalAttested)?.principal)
             lock.withLock {
                 // A link refused the id is read all the same: it is judged again on every frame, and
                 // its Hello, which counts only as its first frame, must not be lost meanwhile.
