@@ -83,7 +83,7 @@ internal class Apple(key: NwPskMaterial, val dials: Boolean, val meeting: AppleM
     suspend fun dial(host: InetSocketAddress) = withContext(Dispatchers.IO) {
         meeting.setPort(host.port)
         check(lib.nw_start_browsing(runtime, SERVICE_TYPE) == 0)
-        check(lib.nw_connect(runtime, found.receive()) == 0)
+        check(lib.nw_connect(runtime, found.receive()) > 0) // the number of the dial
     }
 
     suspend fun send(connection: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
@@ -123,7 +123,8 @@ internal class Apple(key: NwPskMaterial, val dials: Boolean, val meeting: AppleM
         override suspend fun stopListening() = call { nw_stop_listening(runtime) }
         override suspend fun startBrowsing(serviceType: String) = call { nw_start_browsing(runtime, serviceType) }
         override suspend fun stopBrowsing() = call { nw_stop_browsing(runtime) }
-        override suspend fun connect(endpoint: NwEndpoint) = call { nw_connect(runtime, endpoint.id) }
+        /** Returns as soon as the dial is under way. */
+        override suspend fun connect(endpoint: NwEndpoint) = call { minOf(nw_connect(runtime, endpoint.id), 0) }
         override suspend fun disconnect(connectionId: NwConnectionId) = call { nw_disconnect(runtime, connectionId.value) }
         override suspend fun send(connectionId: NwConnectionId, bytes: ByteArray) {
             val sent = withContext(Dispatchers.IO) { lib.nw_send(runtime, connectionId.value, bytes, bytes.size) }
