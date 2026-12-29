@@ -674,10 +674,10 @@ seed makes every peer pick the same neighbours and collapses that graph. (`spare
 standby list a lost neighbour is replaced from; read it to inspect failover, don't drive it.)
 
 `start(scope)` once, on a scope you own. `sendTo` is deliberately **not** shaped by the overlay: it
-passes straight through to the base seam, so point-to-point still reaches any peer the transport can
+goes straight to the base seam, so point-to-point still reaches any peer the transport can
 address. `incoming` keeps the single-collection contract, and `GossipSeam` is itself the sole
-collector of the base seam's — ping/pong frames are consumed by the per-neighbour detectors and never
-surface to you.
+collector of the base seam's. The overlay's own ping/pong frames are consumed by its per-neighbour
+detectors and never surface to you. Those of a room or a `WarpNode` over it do, so each end needs the overlay.
 
 Reach for it by size, not by reflex: at a handful of peers a partial mesh buys nothing and costs a
 hop, and adding it later is a one-line change where the seam is built. The default

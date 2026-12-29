@@ -936,6 +936,9 @@ public class WarpNode(
      */
     internal fun detectorJobForTest(peerId: PeerId): Job? = lock.withLock { detectorJobs[peerId] }
 
+    /** The peers that this node takes for gone just now. */
+    internal fun partitionedPeersForTest(): Set<PeerId> = lock.withLock { partitionedPeers.toSet() }
+
     /**
      * **Test-visibility.** Handle [event] as the collector of the detector whose umbrella job is
      * [detector] would. A test passes the job of a detector that has since been replaced to stand in

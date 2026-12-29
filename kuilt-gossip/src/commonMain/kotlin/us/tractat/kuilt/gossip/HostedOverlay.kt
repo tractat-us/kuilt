@@ -31,8 +31,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.HostedOverlay
  * dissemination *shape* is whatever [TopologyPolicy] the caller passes — [FullFanout] (the hub
  * star), [RandomKRegular] (the k-regular partial mesh), or [TwoTier] (a federated server core +
  * client periphery). Broadcasts flood along the policy's active view; [Seam.sendTo]
- * [us.tractat.kuilt.core.Seam.sendTo] passes through unwrapped — the tested unicast invariant
- * that keeps per-recipient traffic off the flood path is independent of the shape.
+ * [us.tractat.kuilt.core.Seam.sendTo] goes to its one recipient with no relay header — the tested unicast
+ * invariant that keeps per-recipient traffic off the flood path is independent of the shape.
  *
  * Zero jitter is deliberate, not tuning, and it carries across every shape passed here — the two
  * shipped structural/full policies ([FullFanout], [TwoTier]) are **deterministic** functions of
@@ -78,8 +78,8 @@ public fun CoroutineScope.policyOverlay(
  * an accept-pumped mesh, and a per-room game composition applies it to each
  * [us.tractat.kuilt.core.RoomHubSeam] (and, spoke-side, to each session-mux channel). Wrapped
  * this way, a spoke's broadcast is re-flooded by the hub to every other spoke while
- * [Seam.sendTo][us.tractat.kuilt.core.Seam.sendTo] passes through unwrapped — the tested
- * unicast invariant that keeps per-recipient traffic off the flood path.
+ * [Seam.sendTo][us.tractat.kuilt.core.Seam.sendTo] goes to its one recipient with no relay header — the
+ * tested unicast invariant that keeps per-recipient traffic off the flood path.
  *
  * Zero jitter is deliberate, not tuning: the [FullFanout] view is deterministic (everyone), so
  * the anti-lockstep jitter buys nothing and only opens a window where a freshly admitted spoke

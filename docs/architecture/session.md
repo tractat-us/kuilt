@@ -326,8 +326,9 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old
 phone no longer sees a host there. Something new goes in a slot or a channel of its own.
 
-**Two small layouts are simply fixed.** `:kuilt-game` uses the heartbeat's ping and pong words, and can run over a `GossipFrame`, which has no room for a
-field. An older member hands a `GossipFrame` with another version number to the app. So a change to either raises the floor.
+**Three small layouts are simply fixed.** `:kuilt-game` uses the heartbeat's ping and pong words, and can run over a `GossipFrame`, which has no room for a
+field. An older member hands a `GossipFrame` with another version number to the app. A frame sent to one member may have a mark of four bytes in front
+(`MarkedFrame`), and an older member hands one with another mark to the app too. So a change to any of them raises the floor.
 
 **What stays the app's job:** its own values, moves and snapshots. Until every member has updated, it must not write a value, propose an action or
 take a snapshot that an older version of the app cannot read, or change what an existing action does. New facts can go under a new key, or in a
