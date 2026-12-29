@@ -4,6 +4,7 @@ package us.tractat.kuilt.session.election
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -14,6 +15,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.gossip.GossipSeam
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -26,11 +28,13 @@ import us.tractat.kuilt.session.admit.HostAdmission
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -64,6 +68,28 @@ class LobbyHeartbeatTest {
 
     private fun FakeSeam.framesTo(peer: PeerId, prefix: String): Int =
         directed.count { (to, bytes) -> to == peer && bytes.decodeToString().startsWith(prefix) }
+
+    /** The overlay has heartbeats of its own, and kept the lobby's too, so the member was torn after 6 s (#4853). */
+    @Test
+    fun `a member outlasts a live host that has not called start over a gossip overlay`() =
+        runTest(timeout = TEST_WEDGE_BACKSTOP) {
+            fun over(link: Seam, seed: Int) =
+                GossipSeam(link, Random(seed), { Instant.fromEpochMilliseconds(testScheduler.currentTime) }, jitter = Duration.ZERO..Duration.ZERO)
+                    .also { it.start(backgroundScope) }
+            val loom = InMemoryLoom()
+            val hostSeam = over(loom.weave(Rendezvous.New(Pattern("g"))), seed = 1)
+            val memberSeam = over(loom.weave(Rendezvous.Existing(InMemoryTag("g"))), seed = 2)
+            for (seam in listOf(hostSeam, memberSeam)) seam.activePeers.first { it.isNotEmpty() }
+            val hostLobby = lobbyOver(hostSeam)
+            val memberLobby = lobbyOver(memberSeam)
+            runCurrent()
+            assertEquals(hostLobby.selfId, memberLobby.host.value, "rig: the second peer is the member")
+
+            val outcome = backgroundScope.async { memberLobby.awaitRoom() }
+            advanceTimeBy(20.seconds)
+            runCurrent()
+            assertFalse(outcome.isCompleted, "the member still waits")
+        }
 
     /** The issue's headline, over a real mesh: a host that takes its time keeps its members. */
     @Test

@@ -23,9 +23,10 @@ import us.tractat.kuilt.core.Swatch
  * ```
  *
  * The 4-byte [MAGIC] plus the structural checks in [tryDecode] let a receiver
- * tell a relayed broadcast apart from a raw point-to-point [sendTo] frame (left
- * unwrapped) or a heartbeat ping/pong (a distinct text prefix consumed by the
- * liveness detectors) — relay handling applies only to frames that decode here.
+ * tell a relayed broadcast apart from a point-to-point [sendTo] frame or a
+ * heartbeat ping/pong (a distinct text prefix consumed by the liveness
+ * detectors) — relay handling applies only to frames that decode here. A
+ * [sendTo] frame that starts with [MAGIC] is sent as a [MarkedFrame].
  */
 internal class GossipFrame private constructor(
     val origin: PeerId,

@@ -13,6 +13,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.crdt.GSet
+import us.tractat.kuilt.crdt.HyperLogLog
 import us.tractat.kuilt.crdt.LWWMap
 import us.tractat.kuilt.crdt.Quilted
 import us.tractat.kuilt.crdt.ReplicaId
@@ -57,15 +58,23 @@ class QuilterStateRootGoldenVectorTest {
     /** The pinned root of [lwwVector]. Before protocol 28: -963716450929596136. */
     private val lwwRoot = 5284333407861508504L
 
+    /** The pinned root of [sketchVector], whose registers are a byte string. */
+    private val sketchRoot = 2771033808684732155L
+
     private val gsetVector = GSet.of("alpha", "beta", "gamma")
 
     private val lwwVector = LWWMap.empty<String, String>()
         .piece { it.set(replica, 1L, "k1", "v1") }
         .piece { it.set(replica, 2L, "k2", "v2") }
+
+    private val sketchVector = HyperLogLog.empty(precision = 4).let { it.piece(it.add("ada")) }
     // end of wire vectors
 
     /** Mirrors `Quilter.stateRoot()`: the state's own bytes, and nothing around them. */
-    private fun <S> rootOf(ser: KSerializer<S>, state: S): Long = fnv1a64(Cbor.encodeToByteArray(ser, state))
+    private fun <S> rootOf(ser: KSerializer<S>, state: S): Long = fnv1a64(byteStrings.encodeToByteArray(ser, state))
+
+    /** A [Quilter]'s default, said again here. */
+    private val byteStrings = Cbor { alwaysUseByteString = true }
 
     /** A [Quilter] parked on [initial] — never ticked, so it exists only to be asked for its root. */
     private fun <S : Quilted<S>> quilterOn(
@@ -88,6 +97,7 @@ class QuilterStateRootGoldenVectorTest {
         assertAll(
             { assertEquals(gsetRoot, rootOf(gsetSer, gsetVector), "GSet(alpha, beta, gamma)") },
             { assertEquals(lwwRoot, rootOf(lwwSer, lwwVector), "LWWMap{k1=v1, k2=v2} written by r0") },
+            { assertEquals(sketchRoot, rootOf(HyperLogLog.serializer(), sketchVector), "HyperLogLog(ada)") },
         )
     }
 
@@ -102,9 +112,11 @@ class QuilterStateRootGoldenVectorTest {
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val gsetQuilter = quilterOn(gsetSer, gsetVector, backgroundScope)
             val lwwQuilter = quilterOn(lwwSer, lwwVector, backgroundScope)
+            val sketchQuilter = quilterOn(HyperLogLog.serializer(), sketchVector, backgroundScope)
             testScheduler.runCurrent()
 
             assertAll(
+                { assertEquals(sketchRoot, sketchQuilter.stateRootForTest(), "HyperLogLog(ada)") },
                 { assertEquals(gsetRoot, gsetQuilter.stateRootForTest(), "GSet(alpha, beta, gamma)") },
                 { assertEquals(lwwRoot, lwwQuilter.stateRootForTest(), "LWWMap{k1=v1, k2=v2} written by r0") },
             )

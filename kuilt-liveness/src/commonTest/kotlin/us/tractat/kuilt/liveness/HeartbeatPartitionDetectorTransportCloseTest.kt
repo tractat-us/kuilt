@@ -53,6 +53,7 @@ class HeartbeatPartitionDetectorTransportCloseTest {
         override suspend fun close(reason: CloseReason) = Unit
         fun dropTarget() = _peers.update { it - target }
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 

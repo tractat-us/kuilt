@@ -204,6 +204,14 @@ internal class VoterLivenessMonitor(
      * events collector — cancelling the job tears the whole detector down (#1001-class leak guard).
      */
     private fun watch(voterId: NodeId) {
+        registered(voterId).start()
+    }
+
+    /**
+     * [watch] without the start, for a caller that holds [lock]. A detector asks the seam what has arrived as it starts, and the seam
+     * takes a lock of its own for that, which may be held by whoever publishes its peers to a caller of this monitor.
+     */
+    private fun registered(voterId: NodeId): Job {
         val job = monitorScope.launchDetectorFor(
             voterId,
             heartbeatSeam,
@@ -214,7 +222,7 @@ internal class VoterLivenessMonitor(
             start = CoroutineStart.LAZY,
         )
         lock.withLock { detectorJobs.put(voterId, job) }?.cancel()
-        job.start()
+        return job
     }
 
     /**
@@ -223,12 +231,15 @@ internal class VoterLivenessMonitor(
      * cannot both find the same voter unwatched, and a caller told of an old voter set does not act on
      * it.
      */
-    private fun matchDetectorsToVoters() = lock.withLock {
-        val voters = membership.voters.value
-        detectorJobs.keys.filter { it !in voters }.forEach { detectorJobs.remove(it)?.cancel() }
-        voters
-            .filter { it != self && it != evicting && it !in detectorJobs }
-            .forEach { watch(it) }
+    private fun matchDetectorsToVoters() {
+        val unwatched = lock.withLock {
+            val voters = membership.voters.value
+            detectorJobs.keys.filter { it !in voters }.forEach { detectorJobs.remove(it)?.cancel() }
+            voters
+                .filter { it != self && it != evicting && it !in detectorJobs }
+                .map { registered(it) }
+        }
+        unwatched.forEach { it.start() }
     }
 
     /** Whether the detector that reported [loss] is still the one registered for its voter. */

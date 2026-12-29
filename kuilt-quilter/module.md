@@ -43,7 +43,9 @@ tally.mutate { it.increment(tally.replica, 3L) }
 
 The full constructor `Quilter(replica, seam, initial, stateSerializer, scope, …)` takes
 the same serializer and lets you name the replica first. Both take a `binaryFormat`, for a
-state whose serializer needs a `SerializersModule` of its own. An `Rga` takes
+state whose serializer needs a `SerializersModule` of its own. The default is
+`Cbor { alwaysUseByteString = true }`. Keep that setting in a `Cbor` of your own, or a
+`ByteArray` in the state takes up to twice the space. All peers need the same settings. An `Rga` takes
 `Rga.wireSerializer(serializer<T>())`.
 
 ## Members that run different versions

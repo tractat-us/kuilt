@@ -357,7 +357,9 @@ public class Quilter<S : Quilted<S>>(
      * Binary format used to encode and decode the **state** in each [QuiltMessage]. The message
      * around it is always kuilt's own CBOR.
      *
-     * Defaults to [Cbor]. Any [Cbor] given here reads behind [us.tractat.kuilt.core.BoundedCbor],
+     * Defaults to `Cbor { alwaysUseByteString = true }`, which writes a [ByteArray] in the state as a byte string.
+     * Give a [Cbor] of your own the same setting. Without it such an array is a list of numbers, at up to twice the size, and
+     * a [us.tractat.kuilt.crdt.HyperLogLog] holds one. Any [Cbor] given here reads behind [us.tractat.kuilt.core.BoundedCbor],
      * which refuses a peer's false lengths; another format is used as it is. Override in tests or for
      * CRDTs whose serializer requires a custom [kotlinx.serialization.modules.SerializersModule]
      * (e.g. [us.tractat.kuilt.crdt.Rga] with a generic value type).
@@ -366,7 +368,7 @@ public class Quilter<S : Quilted<S>>(
      * digest matches. Leave unknown fields refused, as [Cbor] does. A format that skips them lets two
      * replicas hold the same write with different values, and they never agree again.
      */
-    binaryFormat: BinaryFormat = Cbor,
+    binaryFormat: BinaryFormat = STATE_FORMAT,
     /**
      * Narrows the peers this replica pushes deltas *to* and GCs *against*, out of the
      * full membership. The default — identity, i.e. all of `knownPeers` — preserves
@@ -3001,7 +3003,8 @@ private const val FRESH_ID_LIMIT = 78_364_164_096UL // 36^7
  * @param clock monotonic time source; defaults to [MonotonicMillis.System]. Under a
  *   `kotlinx.coroutines.test.TestDispatcher` construction throws while it is the default, so a test
  *   passes `MonotonicMillis { testScheduler.currentTime }`.
- * @param binaryFormat binary codec for the state in each frame; defaults to [kotlinx.serialization.cbor.Cbor].
+ * @param binaryFormat binary codec for the state in each frame; defaults to `Cbor { alwaysUseByteString = true }`. A
+ *   [Cbor] of your own needs that setting too, or every [ByteArray] in the state costs up to twice its size.
  * @param deltaTargets selects the delta-target set (peers GC'd against) from full membership;
  *   defaults to the identity (full membership). A sparse-mesh `GossipSeam` supplies the ~k
  *   active neighbours — the partial-mesh GC scaling unlock (#654).
@@ -3021,7 +3024,7 @@ public fun <S : Quilted<S>> Quilter(
     replica: ReplicaId = freshReplicaId(seam.selfId),
     config: QuilterConfig = QuilterConfig(),
     clock: MonotonicMillis = MonotonicMillis.System,
-    binaryFormat: BinaryFormat = Cbor,
+    binaryFormat: BinaryFormat = STATE_FORMAT,
     deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
     random: Random = Random.Default,
 ): Quilter<S> = Quilter(

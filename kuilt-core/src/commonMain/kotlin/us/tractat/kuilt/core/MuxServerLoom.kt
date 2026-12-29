@@ -279,6 +279,8 @@ public class MuxServerLoom(
                         get() = rawSeam.maxPayloadBytes
                             ?.let { (it - headerBytes).coerceAtLeast(0) }
 
+                    override val arrived: Long? get() = rawSeam.arrivedFrom(connPeerId)
+
                     /** On this link, not the room's channel: a [HubControl.RoomId] naming the room. */
                     override val wire: SpokeWire
                         get() = if (readsRoomIds.value) {

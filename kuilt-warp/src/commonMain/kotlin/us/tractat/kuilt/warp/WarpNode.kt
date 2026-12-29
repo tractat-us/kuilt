@@ -936,6 +936,9 @@ public class WarpNode(
      */
     internal fun detectorJobForTest(peerId: PeerId): Job? = lock.withLock { detectorJobs[peerId] }
 
+    /** The peers that this node takes for gone just now. */
+    internal fun partitionedPeersForTest(): Set<PeerId> = lock.withLock { partitionedPeers.toSet() }
+
     /**
      * **Test-visibility.** Handle [event] as the collector of the detector whose umbrella job is
      * [detector] would. A test passes the job of a detector that has since been replaced to stand in
@@ -1808,6 +1811,7 @@ internal class RawIncomingProxy(
     override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
     override suspend fun broadcast(payload: ByteArray) = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = delegate.sendTo(peer, payload)
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
     override suspend fun close(reason: CloseReason) = delegate.close(reason)
 }
@@ -1836,12 +1840,14 @@ internal class PerPeerSeam(
     override val peers: StateFlow<Set<PeerId>> get() = delegate.peers
     override val state: StateFlow<SeamState> get() = delegate.state
     override val capability: StateFlow<TransportCapability> get() = delegate.capability
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
 
     override val incoming: Flow<Swatch>
         get() = rawIncoming.filter { it.sender == targetPeerId }
 
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     /** No-op — lifecycle is owned by [WarpNode], not this view. */

@@ -19,6 +19,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.runCatchingCancellable
+import kotlin.time.Duration
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPartitionDetector")
@@ -31,10 +32,10 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPa
  *
  * **State machine (per peer):**
  * ```
- * Healthy ──(no frame for config.timeout)──────────────► Unresponsive
+ * Healthy ──(nothing arrives for config.timeout)───────► Unresponsive
  * Healthy ──(onBackpressure called)────────────────────► Unresponsive(Backpressure)
  * Healthy ──(link closes)──────────────────────────────► Unresponsive(TransportClosed)
- * Unresponsive ──(frame observed)──────────────────────► Healthy (PeerRecovered emitted)
+ * Unresponsive ──(something arrives)───────────────────► Healthy (PeerRecovered emitted)
  * Unresponsive ──(reconnectWindow elapsed)─────────────► Lost    (PeerLost emitted; stops)
  * ```
  *
@@ -47,6 +48,18 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPa
  * ping or pong holds up anything here: the peer is still timed out, and its frames are still read.
  * At most one ping and one pong are on their way at a time, so a ping due while the last one is still
  * going out is skipped, and so is the answer to a ping. [stop] cancels both.
+ *
+ * **A large frame on a slow link** (#3620). Nothing else gets through while it is on its way. Where [Seam.arrivedFrom] can tell, its bytes are
+ * a sign of life, and silence does not count while a ping of ours still waits behind a frame of this end. [HeartbeatConfig.timeout]
+ * has the limits.
+ *
+ * Whether a ping waits, this end sees by its own [Seam.sendTo], which on a mesh and on a hub's room returns once the link has taken the
+ * frame. A seam over a single link only queues it, as one that a TCP, WebSocket or WebRTC joiner gets does. Such a seam is asked with
+ * [Seam.flush]. That is about every peer of the seam, so it is asked only on a seam of two. A mux, a composite and a tiered seam are as
+ * good as what is below them.
+ *
+ * **A seam of more than two whose `sendTo` returns before its link has the frame gets no such excuse,** and a peer there is judged by
+ * its silence while a large frame goes out to it. A composite or a tiered seam of more than two over single links is one.
  *
  * **Clock injection:** [clock] is never [kotlin.time.Clock.System] — it is injected by the
  * caller so tests can use a fixed value and [runTest] virtual time controls all delays.
@@ -74,7 +87,7 @@ public class HeartbeatPartitionDetector(
 
     /**
      * When the monitored peer was last heard from: the instant of the latest inbound frame of any
-     * kind, ping, pong or application, or of [start] if nothing has arrived since. `null` before
+     * kind, ping, pong or application, or a look that found more of an unfinished one, or of [start] if nothing has arrived since. `null` before
      * [start].
      *
      * A detector already watches every frame from its peer, so this is the cheapest record of last
@@ -92,6 +105,13 @@ public class HeartbeatPartitionDetector(
     // [lastSeenEpochMs] unchanged while frames are demonstrably flowing. Only ever compared for
     // inequality against a snapshot, so a lost concurrent increment cannot make it read backwards.
     private val inboundCount = atomic(0L)
+
+    // How many whole frames have come, or were reported through [observedPeer]. Written by the inbound collector and read by the
+    // heartbeat loop. Bytes alone do not count here: only so many of them are a sign of life between two of these.
+    private val wholeFrames = atomic(0L)
+
+    // Touched only by the heartbeat loop.
+    private val arrivingBytes = ArrivingBytes()
 
     // Set by onBackpressure; consumed at the next evaluation cycle. Atomic for the reason
     // [inboundCount] above is: onBackpressure is called by the consumer on whatever thread its own
@@ -112,6 +132,8 @@ public class HeartbeatPartitionDetector(
 
     override fun start(scope: CoroutineScope) {
         lastSeenEpochMs.value = clock().toEpochMilliseconds()
+        // What came before the start is no sign of life after it.
+        arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value, lastSeenEpochMs.value)
         logger.info {
             "heartbeat.start peer=${peerId.value} interval=${config.interval} " +
                 "timeout=${config.timeout} window=${config.reconnectWindow}"
@@ -128,9 +150,19 @@ public class HeartbeatPartitionDetector(
 
     override fun observedPeer(peerId: PeerId) {
         if (peerId == this.peerId) {
-            lastSeenEpochMs.value = clock().toEpochMilliseconds()
-            inboundCount.incrementAndGet()
+            wholeFrames.incrementAndGet()
+            heard()
         }
+    }
+
+    private fun heard() {
+        lastSeenEpochMs.value = clock().toEpochMilliseconds()
+        inboundCount.incrementAndGet()
+    }
+
+    /** Takes what has come of a frame that is still on its way as a sign of life (#3620). */
+    private fun lookForBytes() {
+        if (arrivingBytes.grew(link.arrivedFrom(peerId), wholeFrames.value, clock().toEpochMilliseconds())) heard()
     }
 
     override fun onBackpressure(peerId: PeerId) {
@@ -145,9 +177,8 @@ public class HeartbeatPartitionDetector(
         val pongs = OneAtATime(this, pongPayload())
         link.incoming.collect { frame ->
             // Any inbound frame is proof of liveness — [link] is the per-peer view, so
-            // every frame it carries is from the monitored peer. This matches the
-            // [HeartbeatConfig.timeout] contract: "without any inbound frame (ping or
-            // application)". Pings additionally get a pong reply so the peer's own
+            // every frame it carries is from the monitored peer, as [HeartbeatConfig.timeout]
+            // says. Pings additionally get a pong reply so the peer's own
             // detector sees us as live.
             if (!everObservedInbound) {
                 everObservedInbound = true
@@ -171,13 +202,15 @@ public class HeartbeatPartitionDetector(
     // ── Heartbeat loop ────────────────────────────────────────────────────────
 
     private suspend fun runHeartbeatLoop() = coroutineScope {
-        watch(pings = OneAtATime(this, pingPayload()))
+        val queue = OwnQueue(this)
+        watch(pings = OneAtATime(this, pingPayload(), hadToWait = queue::pingIsThrough), queue)
         // The peer is lost. A ping still on its way to it would keep this scope open.
         coroutineContext.cancelChildren()
     }
 
     /** Pings and checks, once an interval, until [PartitionEvent.PeerLost]. */
-    private suspend fun watch(pings: OneAtATime) {
+    private suspend fun watch(pings: OneAtATime, queue: OwnQueue) {
+        val silence = Silence()
         var observedPresent = false
         var pingWasHeldUp = false
         while (true) {
@@ -205,9 +238,15 @@ public class HeartbeatPartitionDetector(
             // may be on its way, so silence is not held against the peer until the next check (#3620).
             val pingJustGotOut = pinged && pingWasHeldUp
             pingWasHeldUp = !pinged
+            lookForBytes()
+            val canTell = link.arrivedFrom(peerId) != null
+            // Also at a look that says nothing itself, since the silence starts again at the one that finds the ping gone.
+            val pingWaits = canTell && !queue.hasLetPingGo && (!pinged || queue.isWaiting)
+            val silenceMs = silence.at(clock().toEpochMilliseconds(), lastSeenEpochMs.value, pingWaits, canTell)
             if (pingJustGotOut) continue
 
-            val silenceMs = clock().toEpochMilliseconds() - lastSeenEpochMs.value
+            // Only once the peer has been silent for longer than an answer takes: a flush asks every link of the seam.
+            if (canTell && silenceMs > config.interval.inWholeMilliseconds) queue.watch()
             if (silenceMs >= config.timeout.inWholeMilliseconds) {
                 if (!handleUnresponsive(PartitionEvent.Reason.Timeout, pings)) return
             }
@@ -285,6 +324,7 @@ public class HeartbeatPartitionDetector(
         while (elapsed < windowMs) {
             delay(pollMs)
             elapsed += pollMs
+            lookForBytes()
 
             val nowMs = clock().toEpochMilliseconds()
             val silenceMs = nowMs - lastSeenEpochMs.value
@@ -360,10 +400,13 @@ public class HeartbeatPartitionDetector(
      * and nothing else, because the send is a coroutine of its own.
      *
      * Used by one coroutine, the one whose [scope] it is given.
+     *
+     * @param hadToWait called when a send is through that did not return at once.
      */
     private inner class OneAtATime(
         private val scope: CoroutineScope,
         private val payload: ByteArray,
+        private val hadToWait: () -> Unit = {},
     ) {
         private var sending: Job? = null
 
@@ -371,10 +414,73 @@ public class HeartbeatPartitionDetector(
         fun send(): Boolean {
             if (sending?.isActive == true) return false
             // Undispatched, so a fabric that takes the frame at once has it before this returns.
+            val waited = atomic(false)
             sending = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 runCatchingCancellable { link.sendTo(peerId, payload) }
+                if (waited.value) hadToWait()
             }
+            waited.value = true
             return true
+        }
+    }
+
+    /**
+     * The first wait of a ping in this end's own queue since the last sign of life (#3620). Later pings that wait change nothing, and a
+     * sign of life begins anew.
+     *
+     * A send that returns says little on a seam over one link: it returns once the queue has room, and up to 4 MiB can still be ahead of the
+     * ping there. So **a ping has gone once a flush that was begun right behind its send has ended.**
+     *
+     * **Only a seam of two is flushed.** A flush waits for every link of the seam, so on a larger one it may be another peer's queue that
+     * is full. There a ping has gone when its send returns, since a mesh and a hub return once the link has taken the frame. On a mesh of
+     * two the flush also waits for what is queued behind the ping, so a peer that has died is kept longer there: by 4 MiB at most, or by one
+     * frame that is larger.
+     *
+     * @param scope where the flushes run.
+     */
+    private inner class OwnQueue(private val scope: CoroutineScope) {
+        /** @param signs [inboundCount] when it began. @param flush `null` if there is nothing to wait for. */
+        private inner class Wait(private val signs: Long, private val flush: Job?) {
+            val isLatest: Boolean get() = signs == inboundCount.value
+            val isOver: Boolean get() = flush?.isActive != true
+
+            fun cancel() = flush?.cancel()
+        }
+
+        // Set by a ping's own coroutine and by the heartbeat loop.
+        private val latest = atomic<Wait?>(null)
+
+        private val wait: Wait? get() = latest.value?.takeIf { it.isLatest }
+
+        /** A ping, or what is ahead of it, is still on this device. */
+        val isWaiting: Boolean get() = wait?.isOver == false
+
+        /** A ping that waited has gone, and nothing has been heard since. */
+        val hasLetPingGo: Boolean get() = wait?.isOver == true
+
+        private val canAsk: Boolean get() = link.peers.value.size <= 2 && link.arrivedFrom(peerId) != null
+
+        /**
+         * The send of a ping has returned, and not at once. The ping's own coroutine calls this, and not the next look, or up to an interval
+         * of later frames would be ahead of the flush.
+         */
+        fun pingIsThrough() {
+            if (wait == null) begin(inboundCount.value, if (canAsk) flushing() else null)
+        }
+
+        /** The ping had room at once, and may still wait there. A flush that ends at once says that it did not. */
+        fun watch() {
+            if (wait != null || !canAsk) return
+            val signs = inboundCount.value
+            flushing().let { if (it.isActive) begin(signs, it) }
+        }
+
+        private fun begin(signs: Long, flush: Job?) {
+            latest.getAndSet(Wait(signs, flush))?.cancel()
+        }
+
+        private fun flushing(): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            runCatchingCancellable { link.flush(Duration.INFINITE) }
         }
     }
 

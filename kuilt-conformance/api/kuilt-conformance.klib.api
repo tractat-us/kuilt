@@ -2558,6 +2558,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun survivorStopsAdvertisingADepartedPeer() // us.tractat.kuilt.conformance/SeamConformanceSuite.survivorStopsAdvertisingADepartedPeer|survivorStopsAdvertisingADepartedPeer(){}[0]
 
     // Targets: [apple]
+    final fun whatArrivesIsCounted() // us.tractat.kuilt.conformance/SeamConformanceSuite.whatArrivesIsCounted|whatArrivesIsCounted(){}[0]
+
+    // Targets: [apple]
     final fun wovenSeamCapabilityIsHonest() // us.tractat.kuilt.conformance/SeamConformanceSuite.wovenSeamCapabilityIsHonest|wovenSeamCapabilityIsHonest(){}[0]
 
     // Targets: [apple]
@@ -2711,6 +2714,9 @@ abstract class us.tractat.kuilt.conformance/SeamConformanceSuite { // us.tractat
     final fun survivorStopsAdvertisingADepartedPeer(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.survivorStopsAdvertisingADepartedPeer|survivorStopsAdvertisingADepartedPeer(){}[0]
 
     // Targets: [wasmJs]
+    final fun whatArrivesIsCounted(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.whatArrivesIsCounted|whatArrivesIsCounted(){}[0]
+
+    // Targets: [wasmJs]
     final fun wovenSeamCapabilityIsHonest(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SeamConformanceSuite.wovenSeamCapabilityIsHonest|wovenSeamCapabilityIsHonest(){}[0]
 
     // Targets: [wasmJs]
@@ -2741,6 +2747,7 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
 
     abstract suspend fun wrap(us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/PeerId, kotlinx.coroutines.test/TestScope): us.tractat.kuilt.core/Seam // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.wrap|wrap(us.tractat.kuilt.core.Seam;us.tractat.kuilt.core.PeerId;kotlinx.coroutines.test.TestScope){}[0]
     open fun absentPeerDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.absentPeerDeclaration|absentPeerDeclaration(){}[0]
+    open fun arrivedDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.arrivedDeclaration|arrivedDeclaration(){}[0]
     open fun closeDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.closeDeclaration|closeDeclaration(){}[0]
     open fun incomingEndDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.incomingEndDeclaration|incomingEndDeclaration(){}[0]
     open fun oversizeDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.oversizeDeclaration|oversizeDeclaration(){}[0]
@@ -2784,6 +2791,9 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
     // Targets: [apple]
     final fun theBudgetLeavesRoomForTheFraming() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.theBudgetLeavesRoomForTheFraming|theBudgetLeavesRoomForTheFraming(){}[0]
 
+    // Targets: [apple]
+    final fun whatArrivesIsPassedOn() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.whatArrivesIsPassedOn|whatArrivesIsPassedOn(){}[0]
+
     // Targets: [wasmJs]
     final fun aListedPeerIsReached(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aListedPeerIsReached|aListedPeerIsReached(){}[0]
 
@@ -2819,6 +2829,9 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
 
     // Targets: [wasmJs]
     final fun theBudgetLeavesRoomForTheFraming(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.theBudgetLeavesRoomForTheFraming|theBudgetLeavesRoomForTheFraming(){}[0]
+
+    // Targets: [wasmJs]
+    final fun whatArrivesIsPassedOn(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.whatArrivesIsPassedOn|whatArrivesIsPassedOn(){}[0]
 }
 
 abstract class us.tractat.kuilt.conformance/WireCodecConformanceSuite { // us.tractat.kuilt.conformance/WireCodecConformanceSuite|null[0]
@@ -2882,6 +2895,7 @@ final class us.tractat.kuilt.conformance/DelayedWovenSeam : us.tractat.kuilt.cor
     final val state // us.tractat.kuilt.conformance/DelayedWovenSeam.state|{}state[0]
         final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.conformance/DelayedWovenSeam.state.<get-state>|<get-state>(){}[0]
 
+    final fun arrivedFrom(us.tractat.kuilt.core/PeerId): kotlin/Long? // us.tractat.kuilt.conformance/DelayedWovenSeam.arrivedFrom|arrivedFrom(us.tractat.kuilt.core.PeerId){}[0]
     final fun markWoven() // us.tractat.kuilt.conformance/DelayedWovenSeam.markWoven|markWoven(){}[0]
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.conformance/DelayedWovenSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.conformance/DelayedWovenSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]

@@ -44,6 +44,9 @@ internal fun interface OutboundSender {
      */
     val maxPayloadBytes: Int? get() = null
 
+    /** How much has come from the far end on this connection, or `null`, the default, when it cannot tell ([Seam.arrivedFrom]). */
+    val arrived: Long? get() = null
+
     /**
      * What this spoke's link reads beyond a room's frames. [SpokeWire.Legacy], the default, is a
      * spoke that has not said it reads a room's chosen id: a client older than protocol 16, or a
@@ -349,6 +352,14 @@ public class RoomHubSeam internal constructor(
             val targets = lock.withLock { registered.values.toList() }
             return targets.mapNotNull { it.maxPayloadBytes }.minOrNull()
         }
+
+    private val tally = ArrivalTally<OutboundSender>(peers)
+
+    /** The connection carries the frames of all its rooms, and those of the others count too: its device is there. */
+    override fun arrivedFrom(peer: PeerId): Long? = tally.read(peer) {
+        val sender = lock.withLock { registered[peer] }
+        if (sender == null) emptyMap() else mapOf(sender to sender.arrived)
+    }
 
     /**
      * Merged inbound stream: frames from all registered connections, pushed here by the loom.

@@ -362,10 +362,15 @@ the tens–low-hundreds target the flood's redundant sends are bounded by k, not
   most once. The TTL (default 16, well above the k-regular overlay diameter) is
   only a hard cap against pathological loops. A node also drops its *own* broadcast
   echoed back.
-- **`sendTo` stays unwrapped** — point-to-point, no header, no relay (a full-mesh
+- **`sendTo` is not flooded** — point-to-point, no relay header, no relay (a full-mesh
   base reaches any peer directly). A receiver tells a relay frame from a raw
   `sendTo` frame (and from a heartbeat ping/pong, a distinct text prefix) by the
   frame magic + structural decode.
+- **A `sendTo` frame that looks like one of the overlay's own is marked (#4853).** A room
+  over the overlay has heartbeats of its own, with the same text prefix, and the overlay used
+  to keep those too. So `sendTo` puts the four bytes `gsd1` in front of a frame that starts
+  like a heartbeat, like a `GossipFrame` or like the mark itself, and the far end takes them
+  off (`MarkedFrame`). The overlay neither answers nor hides such a heartbeat.
 - **Cost.** Per broadcast, total relay sends are ≈ N·k (each of N nodes floods to
   ~k neighbours once) — sub-quadratic vs the full-mesh N·(N−1). The sim harness
   asserts this bound and single-delivery convergence.

@@ -228,6 +228,8 @@ it every time, and not once. So the group also has to go on without it: still sh
   fields. It then reads the state with the app's `binaryFormat`, strict unless the app says otherwise. This costs one
   copy, and at most 5 bytes in each frame that holds a state. It has to be a real CBOR byte string. By default `Cbor` writes a `ByteArray` as a
   list of numbers, at up to twice the size.
+- **So is a `ByteArray` in the state,** unless the app gives a `binaryFormat` that says otherwise. The default is now `Cbor { alwaysUseByteString = true }`.
+  Of kuilt's own types inside the floor only `HyperLogLog` has one. `TurnSequencer` has the same default for a `ByteArray` in an app's action.
 - **The root is the hash of those state bytes alone.** Today it covers a made-up `FullState`, so a new field there that is always written would
   change every root.
 - **`Quilter`'s constructor takes the state's serializer** in place of one for `QuiltMessage<S>`, as the factory function does now.
@@ -328,8 +330,9 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old
 phone no longer sees a host there. Something new goes in a slot or a channel of its own.
 
-**Two small layouts are simply fixed.** `:kuilt-game` uses the heartbeat's ping and pong words, and can run over a `GossipFrame`, which has no room for a
-field. An older member hands a `GossipFrame` with another version number to the app. So a change to either raises the floor.
+**Three small layouts are simply fixed.** `:kuilt-game` uses the heartbeat's ping and pong words, and can run over a `GossipFrame`, which has no room for a
+field. An older member hands a `GossipFrame` with another version number to the app. A frame sent to one member may have a mark of four bytes in front
+(`MarkedFrame`), and an older member hands one with another mark to the app too. So a change to any of them raises the floor.
 
 **What stays the app's job:** its own values, moves and snapshots. Until every member has updated, it must not write a value, propose an action or
 take a snapshot that an older version of the app cannot read, or change what an existing action does. New facts can go under a new key, or in a

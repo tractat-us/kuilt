@@ -12,7 +12,11 @@ import us.tractat.kuilt.raft.Committed
 import us.tractat.kuilt.raft.LeadershipLostException
 import us.tractat.kuilt.raft.RaftNode
 
-private val DEFAULT_FORMAT: BinaryFormat = Cbor
+/**
+ * `alwaysUseByteString`, or a `ByteArray` in an action would be a list of numbers, at up to twice the size. Nothing else in an
+ * action is written another way because of it. Stored logs hold these bytes, so it cannot change once released.
+ */
+private val DEFAULT_FORMAT: BinaryFormat = Cbor { alwaysUseByteString = true }
 
 /**
  * A game-developer-friendly facade over [RaftNode].
@@ -64,9 +68,13 @@ private val DEFAULT_FORMAT: BinaryFormat = Cbor
  * @param format The [BinaryFormat] used to encode and decode actions. This
  *   becomes the single source of truth for the wire encoding of every log
  *   entry, so any replay layer (e.g. snapshot / log scan) must use the same
- *   [format] instance to produce byte-identical payloads. Defaults to a
- *   shared CBOR instance. A [Cbor] given here reads behind [BoundedCbor], which
- *   refuses an entry whose claimed lengths its bytes cannot hold.
+ *   [format] instance to produce byte-identical payloads. Defaults to
+ *   `Cbor { alwaysUseByteString = true }`, so a [ByteArray] in an action costs its
+ *   own size. Give a [Cbor] of your own the same setting: without it such an array
+ *   costs up to twice that, and neither of the two reads what the other wrote.
+ *   Every node needs the same settings, and so does a log that is already stored:
+ *   [events] fails at an entry it cannot read. A [Cbor] given here reads behind
+ *   [BoundedCbor], which refuses an entry whose claimed lengths its bytes cannot hold.
  *
  * **Note:** [A] is invariant because it appears in both input position
  * (`propose(action: A)`) and output position ([events]). Only [IndexedAction] and [TurnEvent]
