@@ -88,6 +88,8 @@ A clean-up moves no node. An overtaken move can still decide where another node 
 
 There is one exception. After a peer has left for good, the others do not wait for it. If a move of its arrives late after all, a node can end somewhere else than it would have without the clean-up. The same can happen while the members do not agree on who is in the room. A node still ends at the same place for everybody, and none is lost.
 
+**Over a star, run `MovableTreeGcCoordinator` on the hub only.** In a star every phone is connected to one host, the hub, and to nobody else. A phone then sees only the hub, so it would clean up without waiting for the other phones, all the time. The hub sees them all, and what it drops goes to every phone. This is only about `MovableTree`. The coordinators of `Rga` and `Fugue` can run on every device.
+
 ## When to use
 
 Use `MovableTree` for hierarchical data where any peer can reparent any node: file systems, task hierarchies, scene graphs, card piles. For flat collections, see [ORSet](crdt-orset.md) or [GSet](crdt-gset.md). For ordered sequences within a tree level, combine with [RGA](crdt-rga.md).

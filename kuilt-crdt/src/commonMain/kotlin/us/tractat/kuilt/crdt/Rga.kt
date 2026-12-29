@@ -888,8 +888,8 @@ public class Rga<V> private constructor(
      * dot is delivered if it is in [causalDots] **or** at-or-below [causalFloor]); reading only
      * the dots would stop the walk at the first swallowed seq, and since the floor is
      * downward-closed that seq is `1`, collapsing the author's frontier to `0` — a regression
-     * that, once gossiped, would leave [compact]'s condition 3 (`delivered.dominates(frontierMax)`)
-     * permanently unsatisfiable for that author. `Quilter` reads both (#2127); a consumer that
+     * that, once gossiped, would keep the stable cut at `0` for that author on every peer, so [compact]
+     * would never again collect anything of its. `Quilter` reads both (#2127); a consumer that
      * folds its own frontier must do the same.
      *
      * @return `(newState, delta)` — the delta is a minimal [Rga], wrapped as a [Patch] so it
