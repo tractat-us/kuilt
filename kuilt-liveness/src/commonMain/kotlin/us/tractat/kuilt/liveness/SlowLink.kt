@@ -1,7 +1,7 @@
 package us.tractat.kuilt.liveness
 
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.hours
 
 /**
  * How many bytes may come from a peer, with no whole frame among them, and still count as signs of life: 32 MiB.
@@ -18,12 +18,14 @@ import kotlin.time.Duration.Companion.minutes
 internal const val MOST_BYTES_WITHOUT_A_FRAME: Long = 32L * 1024 * 1024
 
 /**
- * For how long in all this end's own full queue may excuse a silent peer: 5 minutes.
+ * For how long in all this end's own full queue may excuse a silent peer: one hour.
  *
- * A link that counts what arrives lets its far end go by itself after 10 s in which it takes nothing, so this is seldom reached. It is for a
- * seam over several links, where one that is stuck and lets nobody go can hold up the answer for the others.
+ * It is a backstop, and does not bound how long a peer that has gone is kept. The excuse holds only while some link counts what arrives, and
+ * such a link lets its far end go by itself after 10 s in which it takes nothing. This is for a peer that goes on taking and says nothing.
+ *
+ * An hour is what the default queue, a frame of 16 MiB and 4 MiB behind it, needs on the slowest link that is kept, of 6.5 KB/s.
  */
-internal val LONGEST_EXCUSE: Duration = 5.minutes
+internal val LONGEST_EXCUSE: Duration = 1.hours
 
 /**
  * Whether a peer has shown itself by the bytes that come from it, while it cannot by a whole frame. It is looked at once an

@@ -27,9 +27,9 @@ public data class HeartbeatConfig(
      * - **A peer whose app has hung.** What it had queued goes on arriving, and up to 32 MiB of it count after its last whole frame. So it
      *   is unresponsive 15 s after those, and lost 60 s later. 32 MiB take 2.7 minutes at 200 KiB/s.
      * - **A peer that is gone without a word while this end has much to send it.** Its silence does not count while a ping still waits on
-     *   this device. But a link that can tell lets the peer go once it has taken nothing for 10 s. So it is lost at most 70 s after
-     *   it took the last of what was sent. If the device's own network is out as well, it is 90 s. Where a seam has several links and one of them
-     *   is stuck without letting anybody go, a ping can wait for 5 minutes, and the peer is lost after 6 minutes and 15 s.
+     *   this device. But a link that can tell lets the peer go once it has taken nothing for 10 s, so it is lost at most 70 s after
+     *   it took the last of what was sent. If the device's own network is out as well, it is 90 s. Another link to the same peer may be
+     *   stuck without letting it go. Then it is 90 s too, or 110 s with the network out.
      *
      * Default: 15 seconds.
      */
