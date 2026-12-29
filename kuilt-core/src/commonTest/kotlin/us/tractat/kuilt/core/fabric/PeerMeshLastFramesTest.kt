@@ -154,6 +154,39 @@ class PeerMeshLastFramesTest {
         )
     }
 
+    /** The last frame waits for an older link whose far end never says goodbye, and not for the app. That takes longer than the app would have. */
+    @Test
+    fun anAppWithNothingToReadHasNotStopped(): TestResult = test {
+        val us = testMesh("us", Random(1), endsWithItsLastPeer = true, limits = MeshLimits(drainBound = 20.seconds))
+        val far = testMesh("far", Random(7))
+        val rig = Rig(this, us, far)
+        rig.appReads()
+        val (mine, theirs) = connectionPair()
+        val silent = Silent(theirs)
+        backgroundScope.launch { us.addLink(mine) }
+        backgroundScope.launch { far.addLink(silent) }
+        runCurrent()
+        silent.saysNothing = true
+        join(us, far)
+        far.broadcast(byteArrayOf(1))
+        // It has read our goodbye. So only its own is missing.
+        theirs.send(PacedFrame.report(1))
+        runCurrent()
+        far.close()
+        advanceTimeBy(15.seconds)
+        runCurrent()
+        val before = rig.got.toList()
+        val state = us.state.value
+        advanceTimeBy(15.seconds)
+        runCurrent()
+        assertAll(
+            { assertEquals(emptyList(), before, "rig: the frame waits") },
+            { assertEquals(SeamState.Woven, state) },
+            { assertEquals(listOf(1), rig.got) },
+            { assertEquals(SeamState.Torn(CloseReason.RemoteRequested), us.state.value) },
+        )
+    }
+
     @Test
     fun ourOwnCloseDoesNotWaitForTheApp(): TestResult = test {
         val rig = rig()
@@ -365,6 +398,20 @@ class PeerMeshLastFramesTest {
     internal class Breakable(private val inner: Connection) : Connection by inner {
         var broken = false
         override suspend fun send(frame: ByteArray) = if (broken) throw IllegalStateException("reset") else inner.send(frame)
+    }
+
+    /** Once it [saysNothing], the other end hears neither a frame nor a close. */
+    private class Silent(private val inner: Connection) : Connection by inner {
+        var saysNothing = false
+        override suspend fun send(frame: ByteArray) {
+            if (!saysNothing) inner.send(frame)
+        }
+
+        override suspend fun close() {
+            if (!saysNothing) inner.close()
+        }
+
+        override suspend fun abort() = close()
     }
 
     /** [us] is the peer mesh, whose app has room for one frame. [far] is the peer. */
