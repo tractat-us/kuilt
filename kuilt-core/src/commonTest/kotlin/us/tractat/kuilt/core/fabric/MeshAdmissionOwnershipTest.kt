@@ -70,6 +70,7 @@ class MeshAdmissionOwnershipTest {
         var admissionActiveDuringOverflow = false
         val overflows = mutableListOf<MeshDisplacement.OrderingHoldOverflowed>()
         val drained = mutableListOf<MeshDisplacement.Drained>()
+        // The hold fills up while the drain is open, so its callback runs as the new link's first frames are read.
         val mesh = hubMesh(
             LinkMemory(PeerId("hub")), emptyList(), StandardTestDispatcher(testScheduler), Random(0),
             orderingHoldCapacity = 1, drainBound = 1.hours,
@@ -110,12 +111,12 @@ class MeshAdmissionOwnershipTest {
         runCurrent() // The synchronous callback advanced virtual time while this turn ran.
         try {
             assertAll(
-                { assertEquals(1, overflows.size, "rig: buffered winner frames overflowed the drain hold") },
+                { assertEquals(1, overflows.size, "rig: the winner's frames filled the hold") },
                 { assertEquals(11_000, testScheduler.currentTime, "rig: callback crossed the admission deadline") },
                 { assertFalse(admissionActiveDuringOverflow, "admission must finish before buffered overflow work") },
                 { assertEquals(0, b.closeCalls, "the handshake timer must not close the adopted mesh winner") },
                 { assertEquals(setOf(PeerId("hub"), PeerId("peer")), mesh.peers.value) },
-                { assertEquals(listOf(1, 2), received.map { it.toByteArray().single().toInt() }) },
+                { assertEquals(emptyList(), received.map { it.toByteArray().single().toInt() }, "they wait for the drain") },
             )
             remoteA.send(meshGoodbye())
             runCurrent()
@@ -144,7 +145,7 @@ class MeshAdmissionOwnershipTest {
     private fun cancelDuringDrain(replace: Boolean) = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val drained = mutableListOf<MeshDisplacement.Drained>()
-        // One buffered frame and one backpressured frame hold stageMutex without a test-only hook.
+        // The app reads nothing yet: one frame is in its inbox, and the reader of the first link waits with the next.
         val mesh = hubMesh(
             LinkMemory(PeerId("hub")), emptyList(), dispatcher, Random(0), policy = DeliveryPolicy(capacity = 1),
             drainBound = 1.hours,
@@ -178,8 +179,8 @@ class MeshAdmissionOwnershipTest {
                     "rig: dedup already adopted the expected winner")
             },
             {
-                assertFalse((outboundA + outboundB).any { it.contentEquals(meshGoodbye()) },
-                    "rig: drain startup is waiting behind the backpressured reader")
+                assertEquals(1, (outboundA + outboundB).count { it.contentEquals(meshGoodbye()) },
+                    "the drain begins at once, however slow the app is")
             },
             { assertEquals(0, a.closeCalls + b.closeCalls) },
         )

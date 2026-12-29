@@ -11,7 +11,7 @@ import kotlin.time.TimeSource
  * The time a [LinkPace] is told. It is the machine's steady clock, and never behind a wait that has ended here.
  *
  * On a real dispatcher the second half changes nothing. Under a test's virtual time the steady clock hardly moves,
- * so there the waits are what time is made of. A link that read the steady clock alone would wait 100 ms, find
+ * unless the test gives its own [LinkSettings.time]. So there the waits are what time is made of. A link that read the steady clock alone would wait 100 ms, find
  * that no time had passed, and wait again.
  *
  * Between two waits a reading under virtual time is a little behind. It is ahead only by the real time a test took.

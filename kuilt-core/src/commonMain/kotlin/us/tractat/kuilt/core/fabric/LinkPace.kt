@@ -74,6 +74,11 @@ internal sealed interface StallClock {
  * began again, a path that comes and goes would keep a dead link for ever. A clock of its own times each outage, in the
  * same slices and on an idle link too, up to [pathBound].
  *
+ * **A link that is being replaced** ([retire]) also has the clock run while the far end is in the middle of a frame and all
+ * that has arrived of it is counted: then it is the far end's turn. On any other link nobody waits for the rest.
+ *
+ * **A link that may be dead** ([doubt]) has less than [stallBound] left, until the far end shows that it is there.
+ *
  * Safe to call from several threads. One writer hands things to the transport, one at a time.
  *
  * @param farWindow what the far end said it has room for.
@@ -124,6 +129,16 @@ internal class LinkPace(
     private var bought = 0L
     private var spared = false
 
+    /** How long the clock gives from a fresh start. Less than [stallBound] while the link is in [doubt]. */
+    private var patience = stallBound
+
+    // The end of a link that is being replaced.
+    private var retired = false
+
+    /** How many pieces have to be reported before the link is quiet, once the last has been offered. */
+    private var owed: Long? = null
+    private var insideTheirFrame = false
+
     // The path.
     private var pathOut = false
     private var outFor = ZERO
@@ -132,15 +147,18 @@ internal class LinkPace(
     /**
      * Start to hand over a piece of data, if the window has room for it. False means wait: a report will make room.
      *
+     * [last] says that nothing follows, and that nobody minds whether it arrives ([isQuiet]).
+     *
      * Call it straight before the transport's own send, and [handedOver] when that returns. A hand-over that fails
      * ends its link, so there is no way to take one back.
      */
-    fun offer(payloadBytes: Int, now: Duration): Boolean = lock.withLock {
+    fun offer(payloadBytes: Int, now: Duration, last: Boolean = false): Boolean = lock.withLock {
         require(payloadBytes in 0..MAX_PIECE_BYTES) { "a piece carries at most $MAX_PIECE_BYTES bytes, was $payloadBytes" }
         val weight = pieceWeight(payloadBytes)
         if (unreportedWeight + weight > farWindow.bytes) return@withLock false
         begin(HandOver.Piece, now)
         offered++
+        if (last) owed = offered - 1
         unreported.addLast(weight)
         unreportedWeight += weight
         true
@@ -176,12 +194,13 @@ internal class LinkPace(
         if (count <= reported) return@withLock null
         repeat((count - reported).toInt()) { unreportedWeight -= unreported.removeFirst() }
         reported = count
+        patience = stallBound
         restart()
         null
     }
 
-    /** A piece came off the link, into the room this end keeps for it. A fault ends the link. */
-    fun pieceArrived(payloadBytes: Int, now: Duration): PaceFault? = lock.withLock {
+    /** A piece came off the link, into the room this end keeps for it. [more] of its frame is to come. A fault ends the link. */
+    fun pieceArrived(payloadBytes: Int, now: Duration, more: Boolean = false): PaceFault? = lock.withLock {
         passTo(now)
         val weight = pieceWeight(payloadBytes)
         if (uncountedWeight + weight > ownWindow.bytes) {
@@ -189,6 +208,9 @@ internal class LinkPace(
         }
         uncounted.addLast(weight)
         uncountedWeight += weight
+        insideTheirFrame = more
+        // While a report is awaited, only that says that the far end reads. With none to come, this is the sign.
+        if (!awaitsTheirReport()) patience = stallBound
         if (isCounting()) buyTime(weight)
         null
     }
@@ -202,6 +224,11 @@ internal class LinkPace(
         uncountedWeight -= weight
         untoldWeight += weight
         took++
+        // From here on it is the far end's turn to go on with its frame.
+        if (awaitsTheirPiece() && !awaitsTheirReport()) {
+            passTo(now)
+            restart()
+        }
         if (owedSince == null) owedSince = now
         if (countedSinceReport == null) countedSinceReport = now
     }
@@ -223,10 +250,34 @@ internal class LinkPace(
     fun noMoreReports(now: Duration): Unit = lock.withLock {
         passTo(now)
         over = true
+        insideTheirFrame = false
         reported = offered
         unreported.clear()
         unreportedWeight = 0
     }
+
+    /** The link is being replaced. Nothing but what is under way is still to come on it. */
+    fun retire(now: Duration): Unit = lock.withLock {
+        passTo(now)
+        if (!isCounting()) restart()
+        retired = true
+    }
+
+    /**
+     * There is reason to think that this link is dead. The far end has [within] to show that it is not: with a report, or if
+     * it owes none, with the next piece of its frame. Then it has the full [stallBound] again.
+     */
+    fun doubt(within: Duration, now: Duration): Unit = lock.withLock {
+        passTo(now)
+        patience = minOf(patience, within)
+        elapsed = maxOf(elapsed, stallBound - patience)
+    }
+
+    /**
+     * Whether nothing is under way. The far end has reported all that was offered, but for a last piece, and is not in the
+     * middle of a frame. And all that it sent is counted here. Until then it may have more to send and no room for it.
+     */
+    fun isQuiet(): Boolean = lock.withLock { reported >= (owed ?: offered) && !insideTheirFrame && uncounted.isEmpty() }
 
     /** The path under the link is [out], or it is back. Saying the same twice changes nothing. */
     fun path(out: Boolean, now: Duration): Unit = lock.withLock {
@@ -248,7 +299,11 @@ internal class LinkPace(
         }
     }
 
-    private fun isCounting(): Boolean = handOver != null || offered > reported
+    private fun isCounting(): Boolean = awaitsTheirReport() || awaitsTheirPiece()
+
+    private fun awaitsTheirReport(): Boolean = handOver != null || offered > reported
+
+    private fun awaitsTheirPiece(): Boolean = retired && insideTheirFrame && uncounted.isEmpty()
 
     private fun begin(what: HandOver, now: Duration) {
         check(handOver == null) { "$handOver is still being handed over" }
@@ -258,7 +313,7 @@ internal class LinkPace(
     }
 
     private fun restart() {
-        elapsed = ZERO
+        elapsed = stallBound - patience
         bought = 0
         spared = false
     }

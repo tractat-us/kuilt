@@ -209,9 +209,9 @@ later. Until a new link is open at both ends, nothing about the old one changes.
 - **A link that was opening while its peer was let go is refused.** This end said its older count on it, so the far end
   could rank it below the dead link and leave it. The next dial says the new count. A seam remembers this of the 1,024
   peers it let go last.
-- **The link that loses is closed once both goodbyes are through,** and cut after 2 s. A frame of ours may still wait for room there,
-  and a close on the far end's goodbye alone would lose it. The new link's frames wait for the old one's tail, and never for
-  its close, which could wait behind a full queue.
+- **The link that loses is closed once both goodbyes are through and the far end has read what we sent there.** A close on the far
+  end's goodbye alone could lose a frame of ours. [`nw-send.md`](nw-send.md) says when it is cut instead. The new link's frames wait
+  until the app has all that arrived on the old one, and never for its close, which could wait behind a full queue.
 - **One admitted peer can switch the count off for this end's id.** It says it has heard the highest number there is, and
   the count stays there for as long as the loom lives. The nonce then decides again, towards every peer.
 - **One mesh runs links with different agreed sets.** A transport may have `PACED` by itself. None can have
@@ -259,7 +259,7 @@ roster empty. Its setting, `EmptyRoster`, is what an empty roster means:
 | Setting | When nobody else is there | Used by |
 |---|---|---|
 | `SaysNothing` | nothing changes | a hub's mesh, `RoomHubSeam` |
-| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh |
+| `Ends(reason)` | the seam is over when its last peer leaves, and not before anybody came | a peer mesh, which first [waits for frames that the app has still to read](nw-send.md#what-had-arrived-on-an-older-link-comes-first) |
 | `Waits` | `Weaving` until somebody comes, and again when the last one leaves | nobody yet. nw and Nearby's host take it as they move. |
 
 `TieredSeam` and `CompositeSeam` use its roster alone, since their state is that of what they wrap. `LinkSeam` needs none:
