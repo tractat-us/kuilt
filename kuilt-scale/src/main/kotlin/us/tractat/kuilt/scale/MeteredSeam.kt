@@ -49,6 +49,8 @@ public class MeteredSeam(private val delegate: Seam) : Seam {
         delegate.broadcast(payload)
     }
 
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
+
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         _sendTos.incrementAndGet()
         _bytesOut.addAndGet(payload.size.toLong())

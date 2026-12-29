@@ -13,7 +13,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.test.FakeSeam
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -53,6 +55,17 @@ class TokenGatedSeamTest {
             hostGate.peers.first { peers -> peers.any { it != hostGate.selfId } }
         }
         assertNull(surfaced, "an adversary with the wrong code never enters the verified peer set")
+    }
+
+    @Test
+    fun theVerifierSaysNothingOfAPeerThatHasNotProvedItself() = runTest(UnconfinedTestDispatcher()) {
+        val token = LogTapJoinToken.issue(Random(1), clockAt(t0), ttl = 5.minutes)
+        val puller = PeerId("puller")
+        val link = FakeSeam(PeerId("host"), setOf(PeerId("host"), puller))
+        link.setArrived(puller, 7)
+        assertEquals(7, link.arrivedFrom(puller), "rig: the link counts")
+        val gate = link.tokenGated(GateRole.Verifier(token, clockAt(t0), Random(7)), backgroundScope)
+        assertEquals(null, gate.arrivedFrom(puller))
     }
 
     @Test

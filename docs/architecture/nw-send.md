@@ -276,6 +276,8 @@ before this part.
   gives up on one frame and sends the next would pile them up. A `broadcast` frame that is queued stays. A cancelled `broadcast` takes its
   frame back only where it still waits for room.
 - **From `NwOutbox` come** the turns of senders that wait for room, and a frame over 4 MiB, which goes onto an empty queue alone.
+- **A session of two sends through the same queue** for its one peer, with the same 4 MiB (#4834). Its `sendTo` returns once the frame
+  has room, as its `broadcast` does.
 - **What had arrived on an older link comes first.** Newer links' frames from that peer wait until the app has it all, however the old
   link ended. [The rule](#what-had-arrived-on-an-older-link-comes-first) is below. With two old links draining, the newer one's frames wait
   for the older one's tail too. The mesh does all of this since #4572, step 2, and nw had the last part before.

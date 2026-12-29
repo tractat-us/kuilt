@@ -427,4 +427,36 @@ public interface Seam {
      *   does not wait.
      */
     public suspend fun flush(timeout: Duration): FlushOutcome
+
+    /**
+     * How many bytes have come straight from [peer] so far, or `null` if this seam cannot tell.
+     *
+     * **It is a sign of life while a large frame is on its way.** Nothing else gets through meanwhile, no ping and no pong, and
+     * over a slow link that can take minutes. The bytes of that frame show that the peer is there. `HeartbeatPartitionDetector` in
+     * `:kuilt-liveness` looks at this once an interval, and takes growth as a sign (#3620).
+     *
+     * ## What a number promises
+     *
+     * - **The bytes of an unfinished frame are in it.** A seam that can count whole frames only answers `null`: the reader of
+     *   [incoming] knows those already.
+     * - **Only what the peer's own seam sent is in it.** What a link says for itself, such as that it has taken a frame, is not. It
+     *   would go on after the app at the far end has stopped.
+     * - **It does not go down while the peer stays in [peers]** on one session. When a link replaces another, it goes on from there.
+     *   Once the peer has left, or the seam has moved to another connection, it may start again from zero. So a lower number means
+     *   a new start. It never means silence.
+     * - **Only a peer with a direct link has one.** Frames that another peer passed on count for the peer that passed them on.
+     *
+     * A link that counts this way also lets its far end go once that end stops taking what is sent to it.
+     *
+     * `null` for [selfId], for a peer that is not in [peers], and on every seam that cannot count this way. Compare two
+     * readings, and read nothing else into the size: it counts whatever shares the link, framing included.
+     *
+     * ## What a decorator owes
+     *
+     * The answer of the seam below, under that seam's id for the peer. **There is no default, because a decorator that forgot to
+     * pass it on would look like a fabric that cannot tell.** Class delegation (`Seam by inner`) passes it on.
+     *
+     * It does not suspend, and may be called from any thread.
+     */
+    public fun arrivedFrom(peer: PeerId): Long?
 }

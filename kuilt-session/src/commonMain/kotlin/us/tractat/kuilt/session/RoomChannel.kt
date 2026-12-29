@@ -242,6 +242,9 @@ internal class RoomChannelSeam(
         if (state.value is SeamState.Torn) throw SeamTorn("the seam under the room of $selfId is torn")
     }
 
+    /** For a member with a direct link to this device. What the host passed on from another member counts for the host. */
+    override fun arrivedFrom(peer: PeerId): Long? = if (peer in peers.value) room.arrivedFrom(peer) else null
+
     /** The room's answer: a channel's frames wait in the room's queues, not in one of its own. */
     override suspend fun flush(timeout: Duration): FlushOutcome = room.flush(timeout)
 

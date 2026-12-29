@@ -85,19 +85,22 @@ import kotlin.test.assertEquals
  *
  * v29 (#4750) changes how a list records what it threw away. An older member could join and lose every compacted list, so it is refused.
  *
- * v30 (#4572) changes what the two ends of a mesh link say to choose between two links. The two cannot read each other there, and the floor
- * moves up with it.
+ * v30 (#2747) changes how the servers of a cluster hand on a message. An older client could join and never get the log, so it is refused.
+ *
+ * v31 (#2747) changes how a `ByteArray` in shared data or in a game's action is written. An older member could join and read neither, so it is refused.
+ *
+ * v32 (#4853) changes how a room's heartbeats cross a gossip overlay. An older member could join and lose everybody in a quiet room, so it is refused.
  *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 30 and admits nothing older`() {
+    fun `the version line is 32 and admits nothing older`() {
         assertAll(
-            { assertEquals(30, ProtocolVersion.CURRENT) },
-            { assertEquals(30, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(30, 30), ProtocolVersion.SUPPORTED) },
+            { assertEquals(32, ProtocolVersion.CURRENT) },
+            { assertEquals(32, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(32, 32), ProtocolVersion.SUPPORTED) },
         )
     }
 }

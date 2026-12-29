@@ -9,6 +9,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -29,6 +30,7 @@ import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -79,6 +81,25 @@ internal fun TestScope.advance(duration: Duration) {
 }
 
 internal fun TestScope.clock(): () -> Instant = { Instant.fromEpochMilliseconds(testScheduler.currentTime) }
+
+/** [clock] as the wall clock of a presence board. */
+internal fun TestScope.virtualWallClock(): Clock = clock().asClock()
+
+/** A wall clock that stands at 0, so that a count on a presence board goes up by random steps alone. */
+internal val STOPPED_WALL_CLOCK: Clock = { Instant.fromEpochMilliseconds(0) }.asClock()
+
+/**
+ * Runs [body] once for each of [rounds], each in a scope of its own that ends with it. The loop has to be inside `runTest`:
+ * on wasm `runTest` only returns a promise, so a loop around it waits for none of them, and their failures are lost.
+ */
+internal suspend fun TestScope.inEachOf(rounds: IntRange, body: suspend (round: Int, scope: CoroutineScope) -> Unit) {
+    for (round in rounds) {
+        val scope = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+        body(round, scope)
+        scope.cancel()
+        runCurrent()
+    }
+}
 
 internal fun TestScope.monotonic() = MonotonicMillis { testScheduler.currentTime }
 
@@ -185,6 +206,7 @@ private fun TestScope.boardPeer(mux: MuxSeam, seed: Long) = GamePresence(
     expectVirtualTime = true,
     clock = monotonic(),
     random = Random(seed),
+    wallClock = virtualWallClock(),
 )
 
 /** A table with all [seatCount] seats taken by silent peers. */

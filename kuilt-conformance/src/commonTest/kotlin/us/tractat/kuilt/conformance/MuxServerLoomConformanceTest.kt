@@ -219,7 +219,8 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
     }
 
     val clientLoom: Loom = object : Loom {
-        override fun capability(): TransportCapability = testCapability()
+        /** Its link is a mesh's, which paces as the hub's does. So the suite holds both ends to that, and to counting what arrives. */
+        override fun capability(): TransportCapability = testCapability(features = server().capability().features)
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val scope = requireNotNull(testScope) {

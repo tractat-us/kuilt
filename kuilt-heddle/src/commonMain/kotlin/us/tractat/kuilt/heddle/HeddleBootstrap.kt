@@ -183,6 +183,8 @@ internal class PerPeerLivenessSeam(
     override val incoming: Flow<Swatch> get() = shared.filter { it.sender == targetPeer }
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override val maxPayloadBytes: Int? get() = delegate.maxPayloadBytes
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
     override suspend fun close(reason: CloseReason): Unit = Unit
 }

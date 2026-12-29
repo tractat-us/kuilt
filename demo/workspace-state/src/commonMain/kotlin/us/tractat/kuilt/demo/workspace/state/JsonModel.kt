@@ -44,19 +44,20 @@ public object JsonModel : DinnerModel<JsonState> {
         price: Int,
     ): Pair<JsonState, VenueHandle> {
         val venue = JsonContent.Object(NAME to JsonContent.Value(name), PRICE to JsonContent.Value(price))
-        val patch = s.doc.insert(replica, shortlist, after = s.doc.elements(shortlist).lastOrNull(), venue)
-        return s.after(patch) to VenueHandle(patch.delta.elements(shortlist).single())
+        lateinit var id: ElementId
+        val patch = s.doc.edit(replica) { id = insert(shortlist, after = elements(shortlist).lastOrNull(), venue) }
+        return s.after(patch) to VenueHandle(id)
     }
 
     /** @throws us.tractat.kuilt.crdt.ElementGoneException if somebody removed the venue. */
     override fun setPrice(s: JsonState, replica: ReplicaId, venue: VenueHandle, price: Int): JsonState =
-        s.after(s.doc.set(replica, shortlist / venue.element / PRICE, JsonContent.Value(price)))
+        s.after(s.doc.edit(replica) { set(shortlist / venue.element / PRICE, JsonContent.Value(price)) })
 
     override fun removeVenue(s: JsonState, replica: ReplicaId, venue: VenueHandle): JsonState =
-        s.after(s.doc.remove(replica, shortlist / venue.element))
+        s.after(s.doc.edit(replica) { remove(shortlist / venue.element) })
 
     override fun setBudget(s: JsonState, replica: ReplicaId, budget: Int): JsonState =
-        s.after(s.doc.set(replica, this.budget, JsonContent.Value(budget)))
+        s.after(s.doc.edit(replica) { set(this@JsonModel.budget, JsonContent.Value(budget)) })
 
     override fun merge(a: JsonState, b: JsonState): JsonState = JsonState(a.doc.piece(b.doc), lastDelta = null)
 
@@ -89,7 +90,7 @@ public object JsonModel : DinnerModel<JsonState> {
         val delta = checkNotNull(s.lastDelta) {
             "json: this state came from merge, not a mutation, so it has no last delta to measure"
         }
-        return Cbor.encodeToByteArray(JsonCrdt.serializer(), delta).size
+        return Cbor { alwaysUseByteString = true }.encodeToByteArray(JsonCrdt.serializer(), delta).size
     }
 
     private val VenueHandle.element: ElementId get() = id as ElementId

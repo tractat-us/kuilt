@@ -15,6 +15,7 @@ package us.tractat.kuilt.quilter
 
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
@@ -91,10 +92,10 @@ class BoundedCounterEqualizerTest {
      * the fair share (bound / liveN).
      */
     @Test
-    fun equalizerConvergesImbalancedStartToEvenShares() {
+    fun equalizerConvergesImbalancedStartToEvenShares(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-converge"))
             val rawB = loom.join(InMemoryTag("b"))
@@ -164,10 +165,10 @@ class BoundedCounterEqualizerTest {
      * number of reactive borrows should stay 0.
      */
     @Test
-    fun equalizerKeepsQuotasBalancedSoReactiveBorrowFiresRarely() {
+    fun equalizerKeepsQuotasBalancedSoReactiveBorrowFiresRarely(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-steady"))
             val rawB = loom.join(InMemoryTag("b"))
@@ -241,10 +242,10 @@ class BoundedCounterEqualizerTest {
      * holds. This is the regression guard: equalizer=OFF must not change correctness.
      */
     @Test
-    fun equalizerOffPreservesTargetedBorrowCorrectness() {
+    fun equalizerOffPreservesTargetedBorrowCorrectness(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-off"))
             val rawB = loom.join(InMemoryTag("b"))
@@ -304,10 +305,10 @@ class BoundedCounterEqualizerTest {
      * of the fair share — avoiding idle noise in stable sessions.
      */
     @Test
-    fun equalizerIsQuietWhenQuotasAreAlreadyBalanced() {
+    fun equalizerIsQuietWhenQuotasAreAlreadyBalanced(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-quiet"))
             val rawB = loom.join(InMemoryTag("b"))
@@ -369,10 +370,10 @@ class BoundedCounterEqualizerTest {
      * hands B its excess as it would for any other bound.
      */
     @Test
-    fun equalizerRebalancesABoundPastLongMaxValue() {
+    fun equalizerRebalancesABoundPastLongMaxValue(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-wide-bound"))
             val rawB = loom.join(InMemoryTag("b"))
@@ -424,10 +425,10 @@ class BoundedCounterEqualizerTest {
      * equalizer-loop) are inactive.
      */
     @Test
-    fun closeAlsoCancelsEqualizerJob() {
+    fun closeAlsoCancelsEqualizerJob(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-close"))
             val replicaA = ReplicaId(rawA.selfId.value)

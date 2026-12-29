@@ -379,5 +379,6 @@ private class GatedPeersSeam(
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

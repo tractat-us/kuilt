@@ -187,26 +187,6 @@ settings = settings.piece { it.set(me, afterRestart.next(), "theme", "sepia") }
 check(settings["theme"] == "sepia")
 ```
 
-**Intent:** a shared **JSON document** — nested objects, arrays and scalars — edited concurrently by several peers and converging without a merge step.
-**Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`).
-
-Write by path. `set`, `insert` and `remove` return a `Patch` that holds what was written and the way to it, so a new price in a list
-of a thousand venues sends that price. A list element is named by its `ElementId`, never by an index. Catch
-`ElementGoneException` around a `set` or `insert` through an element: somebody can remove it just before.
-
-<!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
-```kotlin
-// Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
-var byAnn = JsonCrdt.empty().piece { it.set(ann, venues, JsonContent.List(venue("Café", 25))) }
-byAnn = byAnn.piece { it.insert(ann, venues, after = it.elements(venues).lastOrNull(), venue("Park", 0)) }
-var byBob = byAnn
-
-// Bob changes one price. Only that price travels, however long the list is.
-val cafe = byBob.elements(venues).first()
-val price = venues / cafe / "price"
-val cheaper = byBob.set(bob, price, JsonContent.Value(20))
-```
-
 **Intent:** a **nested** map where one peer removes a key and recreates it while another is still
 writing under the old one, and both writes must land. The symptom is a concurrent write that
 vanishes after a remove-and-recreate, because the recreated value started its own history and
@@ -247,7 +227,7 @@ internal fun sampleQuilterSetup() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val replicator = Quilter(
-        replica = ReplicaId(seam.selfId.value),
+        replica = freshReplicaId(seam.selfId),
         seam = seam,
         initial = GCounter.ZERO,
         stateSerializer = GCounter.serializer(),
@@ -265,6 +245,12 @@ internal fun sampleQuilterSetup() = runTest(
     assertEquals(1L, replicator.state.value.value)
 }
 ```
+
+Leave `replica` at its default, or pass `freshReplicaId(seam.selfId)`. `ReplicaId(seam.selfId.value)` is the trap: a peer
+can have the same id each time its app starts, and one that acts as a persona always does. If it comes back with nothing
+stored, its first writes carry the names of old ones, and the merge drops both or counts one, with no error. Pass a fixed id
+only if the state is stored and restored before the first write, or if peers look each other up by it, as
+`BoundedCounterTransferCoordinator` does.
 
 See [`crdt-quilter.md`](../../Writerside/topics/crdt-quilter.md) for `Quilter`'s wire protocol,
 late-joiner full-state sync, and [Scaling to many peers](#scaling-to-many-peers) below for the
@@ -342,7 +328,7 @@ A live room refuses raw payloads that match a reserved protocol prefix with `Res
 <!-- verbatim from kuilt-session/src/commonTest/kotlin/us/tractat/kuilt/session/StarQuilterConvergenceTest.kt#setReplicator -->
 ```kotlin
 private fun setReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GSet<String>> = Quilter(
-    replica = ReplicaId(room.selfId.value),
+    replica = freshReplicaId(room.selfId),
     seam = room.channel("star-set"),
     initial = GSet.empty(),
     stateSerializer = GSet.serializer(String.serializer()),
@@ -566,6 +552,56 @@ polymorphic element type under CBOR, putting your bytes outside the golden vecto
 format across versions. It is on the interface, and on the `Rga`/`Fugue` companions for a decoder
 that has bytes but no replica.
 
+## A shared document people edit
+
+**Intent:** a shared **JSON document** — nested objects, lists and plain values — that several people edit at once, online or not, and that converges without a merge step. You are about to
+write a tree of `LWWMap`s, a map of documents, or a list whose rows are named by an index.
+**Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`), with `Quilter`.
+
+`edit(replica) { … }` is the one way to write. All that a block writes travels as one `Patch`, so a new price in a list of a thousand venues sends that price, and nobody sees half a
+change. `insert` returns the `ElementId` of the new element. Name an element by that, never by its index.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterSharedDocument -->
+```kotlin
+// Ann adds a venue at the end of the list, and keeps its id to find it again.
+fun addVenue(name: String): ElementId {
+    lateinit var added: ElementId
+    ann.mutate { doc ->
+        doc.edit(ann.replica) {
+            added = insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value(name)))
+        }
+    }
+    return added
+}
+```
+
+**Expect `ElementGoneException` around a `set` or `insert`:** somebody can remove the element just before the tap. It passes out of `mutate`, and nothing is changed or sent. Catch this type,
+not its parent `IllegalStateException`, which a closed `Quilter` throws.
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterSharedDocument -->
+```kotlin
+// Bob taps a new price. Says whether the café was still there. Nothing is changed or sent if not.
+fun tapPrice(price: Int): Boolean =
+    try {
+        bob.mutate { doc -> doc.edit(bob.replica) { set(cafe / "price", JsonContent.Value(price)) } }
+        true
+    } catch (gone: ElementGoneException) {
+        false // tell Bob that somebody removed the café
+    }
+```
+
+**Traps:**
+
+- Two edits made from one and the same document delete each other's writes, without an error. Take the document that `mutate` hands you, and do not call `mutate` inside an `edit`, which throws: give a helper the `JsonEditor`.
+- A value that two people wrote at once has more than one of `JsonContent.Value.candidates`. They come in the same order everywhere, so showing the first is safe.
+- An element that one person removes while another changes it comes back with only the changed fields. Write the whole element if your app wants all or nothing.
+- Write under `quilter.replica`, which is new at each start. The connection's id is not, for a persona, and an id used again can lose writes everywhere. To keep one id, store each write before you send it: `sampleQuilterStoreThenSend`.
+- One `edit` is one message. Larger than `Seam.maxPayloadBytes`, it does not arrive, and it holds up what you write after it. `Quilter` logs a warning.
+- Two phones that each write a default list get every element twice. Let the one that opens the room write it.
+- Keep many small documents as one, with a top-level key for each. `ORMap` does not take a `JsonCrdt`.
+
+The guide is `Writerside/topics/crdt-jsoncrdt.md`, with a page each on sharing (`crdt-jsoncrdt-sharing.md`) and on storing (`crdt-jsoncrdt-storing.md`).
+
 ## Scaling to many peers
 
 Everyone-talks-to-everyone is fine for a card game and stops working for a room of a hundred:
@@ -638,10 +674,10 @@ seed makes every peer pick the same neighbours and collapses that graph. (`spare
 standby list a lost neighbour is replaced from; read it to inspect failover, don't drive it.)
 
 `start(scope)` once, on a scope you own. `sendTo` is deliberately **not** shaped by the overlay: it
-passes straight through to the base seam, so point-to-point still reaches any peer the transport can
+goes straight to the base seam, so point-to-point still reaches any peer the transport can
 address. `incoming` keeps the single-collection contract, and `GossipSeam` is itself the sole
-collector of the base seam's — ping/pong frames are consumed by the per-neighbour detectors and never
-surface to you.
+collector of the base seam's. The overlay's own ping/pong frames are consumed by its per-neighbour
+detectors and never surface to you. Those of a room or a `WarpNode` over it do, so each end needs the overlay.
 
 Reach for it by size, not by reflex: at a handful of peers a partial mesh buys nothing and costs a
 hop, and adding it later is a one-line change where the seam is built. The default

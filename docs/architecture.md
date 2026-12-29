@@ -268,6 +268,7 @@ interface Seam {
     suspend fun broadcast(payload: ByteArray)
     suspend fun sendTo(peer: PeerId, payload: ByteArray)
     suspend fun flush(timeout: Duration): FlushOutcome
+    fun arrivedFrom(peer: PeerId): Long?         // bytes from a peer, unfinished frames included: a sign of life
     suspend fun close(reason: CloseReason = CloseReason.Normal)
 }
 
@@ -622,7 +623,7 @@ See the [session-metadata example](https://tractat-us.github.io/kuilt/guide/crdt
 
 - **One history for the whole document, never reset.** So a key that is removed and written again never reuses the name of an
   earlier change, and nothing written meanwhile is lost.
-- **A write goes by path and returns only the change.** Its size does not depend on what stands beside it.
+- **All writes go through `edit`, by path, and it returns only the change.** Its size does not depend on what stands beside it.
 - **A list element is named by its position,** which never changes and compares with any other on its own. A removed element leaves
   no entry, so there is nothing for `Quilter` to collect, and `causalDots()` stays empty.
 - **Different kinds at one place are all kept.** A reader sees the object, or else the list, or else the values.

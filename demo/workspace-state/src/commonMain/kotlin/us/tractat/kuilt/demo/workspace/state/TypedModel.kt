@@ -167,7 +167,7 @@ public object TypedModel : DinnerModel<TypedState> {
         val delta = checkNotNull(s.lastDelta) {
             "typed: this state came from merge, not a mutation, so it has no last delta to measure"
         }
-        return Cbor.encodeToByteArray(deltaSerializer, delta).size
+        return Cbor { alwaysUseByteString = true }.encodeToByteArray(deltaSerializer, delta).size
     }
 
     private fun append(s: TypedState, replica: ReplicaId, entry: Entry): Pair<TypedState, RgaId> {

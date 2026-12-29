@@ -91,6 +91,7 @@ class SeamRoomCloseResurrectionTest {
                     }
                     override suspend fun close(reason: CloseReason) = Unit
 
+                    override fun arrivedFrom(peer: PeerId): Long? = null
                     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
                 }
 

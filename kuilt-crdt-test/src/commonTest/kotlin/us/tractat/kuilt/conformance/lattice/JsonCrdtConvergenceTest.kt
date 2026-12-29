@@ -36,27 +36,27 @@ internal class JsonCrdtConvergenceTest : LatticeLawSuite<JsonCrdt>() {
         // is where that shows.
         alphabet = {
             op("set-leaf", OpKind.ASSERT) { state, replica, random ->
-                state.piece { it.set(replicaIds[replica], focusKey, JsonContent.Value("v${random.nextInt(4)}")) }
+                state.piece { it.edit(replicaIds[replica]) { set(focusKey, JsonContent.Value("v${random.nextInt(4)}")) } }
             }
             op("set-obj", OpKind.ASSERT) { state, replica, _ ->
-                state.piece { it.set(replicaIds[replica], focusKey, JsonContent.Object("f" to JsonContent.Value("obj"))) }
+                state.piece { it.edit(replicaIds[replica]) { set(focusKey, JsonContent.Object("f" to JsonContent.Value("obj"))) } }
             }
             op("set-leaf-roam", OpKind.ASSERT) { state, replica, random ->
-                state.piece { it.set(replicaIds[replica], fields.any(random), JsonContent.Value("v${random.nextInt(4)}")) }
+                state.piece { it.edit(replicaIds[replica]) { set(fields.any(random), JsonContent.Value("v${random.nextInt(4)}")) } }
             }
             op("insert-roam", OpKind.ASSERT) { state, replica, random ->
                 val list = lists.any(random)
                 val content = if (random.nextInt(3) == 0) JsonContent.List(JsonContent.Value("inner")) else JsonContent.Value("item")
-                state.piece { it.insert(replicaIds[replica], list, it.elements(list).lastOrNull(), content) }
+                state.piece { it.edit(replicaIds[replica]) { insert(list, elements(list).lastOrNull(), content) } }
             }
             op("remove", OpKind.RETIRE) { state, replica, _ ->
-                state.piece { it.remove(replicaIds[replica], focusKey) }
+                state.piece { it.edit(replicaIds[replica]) { remove(focusKey) } }
             }
             op("remove-roam", OpKind.RETIRE) { state, replica, random ->
                 // One element out of a list, or else a whole key.
                 val elements = lists.flatMap { list -> state.elements(list).map { list / it } }
                 val place = if (elements.isNotEmpty() && random.nextBoolean()) elements.any(random) else keys.any(random)
-                state.piece { it.remove(replicaIds[replica], place) }
+                state.piece { it.edit(replicaIds[replica]) { remove(place) } }
             }
         },
         // No-op ceiling tightened from the shared 25% default. Measured over seeds `0..15` — the

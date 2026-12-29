@@ -140,29 +140,38 @@ public class MovableTree<V> private constructor(
     // ── Mutation API ─────────────────────────────────────────────────────────
 
     /**
-     * Add a fresh node under [parent], tagging the op with ([replica], [ts]).
+     * Add a fresh node under [parent].
      *
-     * The caller is responsible for choosing a [ts] that is monotonically
-     * increasing per replica and unique per `(replica, ts)` pair. A practical
-     * choice is a Lamport clock incremented on every local operation.
-     *
+     * @param ts at least when it was made, in the order of all ops. **Leave it out:** the op then comes after
+     *   every op in this tree. See [move] for what a given one does.
      * @return an [AddNodeResult] carrying the updated tree, the newly minted node id
-     *   (`"<value>:<replica>:<ts>"`), and a [Patch] suitable for delta-propagation to
+     *   (`"<value>:<replica>:<ts>"`, with the time that the op got, which can be later than the given
+     *   [ts]), and a [Patch] suitable for delta-propagation to
      *   peers via [Quilted.piece]. Mirrors [move]'s `Patch`-returning shape so
      *   `addNode` composes with `Quilter.apply()` without further bookkeeping.
      * @throws ArithmeticException if [replica]'s seq is already at [Long.MAX_VALUE], as a decoded
-     *   move-log can leave it (#3417). The next seq would wrap to [Long.MIN_VALUE].
+     *   move-log can leave it (#3417), or if the tree has no later time left ([move]).
      */
-    public fun addNode(replica: ReplicaId, ts: Long, parent: String, value: V): AddNodeResult<V> {
-        val nodeId = "$value:${replica.value}:$ts"
+    public fun addNode(replica: ReplicaId, ts: Long = FIRST_TS, parent: String, value: V): AddNodeResult<V> {
+        val at = timeFor(ts)
+        val nodeId = "$value:${replica.value}:$at"
         val seq = nextSeqFor(replica)
-        val op = MoveOp(ts = ts, replica = replica, node = nodeId, newParent = parent, value = value, seq = seq)
+        val op = MoveOp(ts = at, replica = replica, node = nodeId, newParent = parent, value = value, seq = seq)
         val delta = MovableTree<V>(listOf(op), mapOf(replica to seq), emptySet())
         return AddNodeResult(tree = applyOp(op, seq), nodeId = nodeId, patch = Patch(delta))
     }
 
     /**
-     * Move [node] to [newParent], tagging the op with ([replica], [ts]).
+     * Move [node] to [newParent].
+     *
+     * **An op comes after every op that its writer has seen.** All members replay the ops in the order of
+     * their `(ts, replica)`, so of two moves of one node the later one decides. [ts] says how late this one is.
+     * If the tree already holds an op that is as late or later, this one gets the next time after that. So an app
+     * needs no clock of its own and leaves [ts] out. One that has a clock can pass it, such as a Lamport clock or
+     * the time of day, and the op is never earlier than that.
+     *
+     * Without this, a move with a low [ts] would lose to one that its writer had already seen, and could change
+     * the tree in a past that the others have cleaned up ([compact]).
      *
      * If [node] is [ROOT_ID], this is a no-op (root has no parent and cannot be
      * reparented). If applying the move would create a cycle, the op is silently
@@ -173,16 +182,19 @@ public class MovableTree<V> private constructor(
      * @return the updated tree and a [Patch] carrying just the new op (for
      *   delta-propagation to peers).
      * @throws ArithmeticException if [replica]'s seq is already at [Long.MAX_VALUE], as a decoded
-     *   move-log can leave it (#3417). The next seq would wrap to [Long.MIN_VALUE].
+     *   move-log can leave it (#3417). The next seq would wrap to [Long.MIN_VALUE]. Also if the tree has no
+     *   later time left. One peer can use up the times for all: every member that has its op with a huge [ts] goes
+     *   on from there. [MoveOp] refuses [Long.MAX_VALUE], so the last op that a tree can hold is at one less.
+     *   After that one nobody who has it can write to the tree. It can still be read.
      */
     public fun move(
         replica: ReplicaId,
-        ts: Long,
+        ts: Long = FIRST_TS,
         node: String,
         newParent: String,
     ): Pair<MovableTree<V>, Patch<MovableTree<V>>> {
         val seq = nextSeqFor(replica)
-        val op = MoveOp<V>(ts = ts, replica = replica, node = node, newParent = newParent, value = null, seq = seq)
+        val op = MoveOp<V>(ts = timeFor(ts), replica = replica, node = node, newParent = newParent, value = null, seq = seq)
         val updated = applyOp(op, seq)
         val delta = MovableTree<V>(listOf(op), mapOf(replica to seq), emptySet())
         return updated to Patch(delta)
@@ -255,8 +267,15 @@ public class MovableTree<V> private constructor(
      * 4. **Frontier-complete** — `delivered.dominates(frontierMax)`: self has delivered every
      *    op known to exist (guards against a concurrent move that would make an op non-superseded).
      *
+     * An eligible op is kept while another op depends on it. A superseded move still decides which
+     * later moves would have made a cycle, so dropping it could make a skipped move take effect, or
+     * the other way round, and move a node that nobody moved. Such an op goes once the move that
+     * depends on it is superseded too.
+     *
+     * The latest stable op always stays, so that [move] knows how late the next one has to be.
+     *
      * Returns the compacted tree and a [MoveTreeCompact] to broadcast to peers, or `null` if
-     * no op is eligible.
+     * no op can go. Every node of the compacted tree has the parent that it had before.
      *
      * @param stableCut `S` — elementwise min over live peers' delivered VVs.
      * @param frontierMax `F` — elementwise max of live and retained-evicted peer frontiers.
@@ -269,17 +288,19 @@ public class MovableTree<V> private constructor(
     ): Pair<MovableTree<V>, MoveTreeCompact>? {
         if (!delivered.dominates(frontierMax)) return null // condition 4 — frontier-complete
 
-        val winningOps = winningOpPerNode()
+        val effective = opsTakingEffect(log)
+        val winningOps = effective.associateBy { it.node } // the last one for each node
         val referencedNodes = referencedNodeIds()
-        val droppable = log.filter { op -> isDroppable(op, stableCut, winningOps, referencedNodes) }
-        if (droppable.isEmpty()) return null
+        // The latest one stays, also if it was skipped: the next op has to come after it (move), on every peer.
+        val latestStable = log.lastOrNull { op -> stableCut.contains(op.dot) }
+        val superseded = log.filter { op -> op !== latestStable && isDroppable(op, stableCut, winningOps, referencedNodes) }
+        val droppedDots = withoutChangingEffect(superseded.map { it.dot }, effective)
+        if (droppedDots.isEmpty()) return null
 
-        val droppedDots = droppable.mapTo(mutableSetOf()) { op -> op.dot }
         val newLog = log.filter { op -> op.dot !in droppedDots }
         val newCompacted = compactedDots + droppedDots
         val compactOp = MoveTreeCompact(droppedDots)
-        // Compaction removes only losing (superseded) ops — those never affected effectiveParents.
-        // The winning ops remain, so the parent map is unchanged. Pass it through directly.
+        // The winning op of each node remains and still takes effect, so the parent map is unchanged.
         return MovableTree(newLog, seqByReplica, newCompacted, effectiveParents) to compactOp
     }
 
@@ -290,8 +311,9 @@ public class MovableTree<V> private constructor(
     public fun applyCompact(compact: MoveTreeCompact): MovableTree<V> {
         val newLog = log.filter { op -> op.dot !in compact.droppedDots }
         val newCompacted = compactedDots + compact.droppedDots
-        // Same reasoning as in compact(): dropped dots are losing ops that never affected effectiveParents.
-        return MovableTree(newLog, seqByReplica, newCompacted, effectiveParents)
+        // No cached parents: this log can hold a move that the peer had not seen, and that depends on
+        // a dropped one. The parents must be the ones that piece() finds for the same ops.
+        return MovableTree(newLog, seqByReplica, newCompacted)
     }
 
     override fun equals(other: Any?): Boolean =
@@ -303,6 +325,14 @@ public class MovableTree<V> private constructor(
     override fun toString(): String = "MovableTree(ops=${log.size}, nodes=${effectiveParents.size + 1})"
 
     // ── Internal helpers ──────────────────────────────────────────────────────
+
+    /** [wanted], or the time after the latest op, if that is later. The log is sorted, and [compact] leaves its latest stable op. */
+    private fun timeFor(wanted: Long): Long {
+        val latest = log.lastOrNull()?.ts ?: return wanted
+        if (wanted > latest) return wanted
+        if (latest >= Long.MAX_VALUE - 1) throw ArithmeticException("the last move of this tree is at $latest, and there is no later time")
+        return latest + 1
+    }
 
     private fun nextSeqFor(replica: ReplicaId): Long =
         (seqByReplica[replica] ?: 0L).nextTick { "MovableTree seq for $replica" }
@@ -375,23 +405,35 @@ public class MovableTree<V> private constructor(
         return if (newLog.size < log.size) newLog.size else log.size
     }
 
-    /**
-     * Compute the winning op (last stable, highest-priority applied op) for each node.
-     * The replay builds the effective parent map by applying ops in order; a later op
-     * on a node that is not skipped (for cycle prevention) supersedes earlier ones.
-     * The winning op for node `n` is the last op in replay order whose application
-     * actually updated `effectiveParents[n]`.
-     */
-    private fun winningOpPerNode(): Map<String, MoveOp<V>> {
-        val winners = mutableMapOf<String, MoveOp<V>>()
+    /** The ops of [ops] that the replay applies, in order: all but those that would make a cycle. */
+    private fun opsTakingEffect(ops: List<MoveOp<V>>): List<MoveOp<V>> {
         val parents = mutableMapOf<String, String>()
-        for (op in log) {
-            if (op.node == ROOT_ID) continue
-            if (wouldCycle(op.node, op.newParent, parents)) continue
-            parents[op.node] = op.newParent
-            winners[op.node] = op
+        return ops.filter { op ->
+            val applies = op.node != ROOT_ID && !wouldCycle(op.node, op.newParent, parents)
+            if (applies) parents[op.node] = op.newParent
+            applies
         }
-        return winners
+    }
+
+    /**
+     * Those of [candidates] that can go, on top of [dropped], while every op that stays does what it
+     * did before: takes effect if it is in [effective], and is skipped if it is not.
+     *
+     * Nearly always that is all of them, at the cost of one replay. Otherwise it halves the list to
+     * find the ones that must stay.
+     */
+    private fun withoutChangingEffect(
+        candidates: List<Dot>,
+        effective: List<MoveOp<V>>,
+        dropped: Set<Dot> = emptySet(),
+    ): Set<Dot> {
+        if (candidates.isEmpty()) return dropped
+        val all = dropped + candidates
+        if (opsTakingEffect(log.filter { it.dot !in all }) == effective.filter { it.dot !in all }) return all
+        if (candidates.size == 1) return dropped
+        val half = candidates.size / 2
+        val older = withoutChangingEffect(candidates.take(half), effective, dropped)
+        return withoutChangingEffect(candidates.drop(half), effective, older)
     }
 
     /**
@@ -448,6 +490,9 @@ public class MovableTree<V> private constructor(
         /** The reserved id of the tree's root node. The root has no parent. */
         public const val ROOT_ID: String = "__root__"
 
+        /** The time of the first op of a tree, unless the app gives a later one. */
+        private const val FIRST_TS: Long = 1L
+
         /** An empty tree containing only [ROOT_ID]. */
         public fun <V> empty(): MovableTree<V> = MovableTree(emptyList(), emptyMap(), emptySet())
     }
@@ -461,7 +506,7 @@ public class MovableTree<V> private constructor(
  *
  * Supports three-element destructuring:
  * ```kotlin
- * val (tree, nodeId, patch) = base.addNode(alice, ts = 1L, parent = ROOT_ID, value = "A")
+ * val (tree, nodeId, patch) = base.addNode(alice, parent = ROOT_ID, value = "A")
  * // ship `patch` to peers; they absorb with `peer.piece(patch)`
  * ```
  *
@@ -491,7 +536,8 @@ public data class AddNodeResult<V>(
  *
  * The `(ts, replica)` pair is the logical timestamp that determines the
  * operation's position in the total replay order. Two ops with the same pair are
- * treated as identical (idempotency); callers must ensure uniqueness per replica.
+ * treated as identical (idempotency). [MovableTree.move] and [MovableTree.addNode] never
+ * use a time again.
  *
  * [seq] is a dense per-replica delivery counter (1, 2, 3, …) used by the
  * causal-stability GC machinery. It is assigned at op-creation time by the
@@ -508,7 +554,8 @@ public data class AddNodeResult<V>(
  * **Wire-format note:** adding [seq] is a breaking change. This is intentional
  * and cheap pre-1.0 (see docs/op-log-crdt-compaction.md, #725).
  *
- * @throws IllegalArgumentException if [seq] is below 1.
+ * @throws IllegalArgumentException if [seq] is below 1, or [ts] is [Long.MAX_VALUE]. A state that holds such
+ *   an op does not decode.
  */
 @Serializable
 public class MoveOp<V>(
@@ -522,6 +569,7 @@ public class MoveOp<V>(
 ) {
     init {
         requireDotSeq(seq)
+        require(ts != Long.MAX_VALUE) { "a move at Long.MAX_VALUE leaves no time for the next one" }
     }
 
     /** This op's causal [Dot] — `(replica, seq)`. The key into causal-stability VVs. */

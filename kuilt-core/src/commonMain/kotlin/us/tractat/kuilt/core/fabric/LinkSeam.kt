@@ -1,15 +1,14 @@
 package us.tractat.kuilt.core.fabric
 
 import kotlinx.atomicfu.atomic
+import kotlinx.atomicfu.locks.reentrantLock
+import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,8 +47,7 @@ import us.tractat.kuilt.core.SeamTorn
 /**
  * A byte-transparent 2-peer [Seam] over a [Connection] whose two identities are known.
  * `broadcast` == `sendTo(remoteId)`. Woven at construction; Torn on conn EOF/error
- * or [close]. Concurrent sends are serialized through an internal channel + single
- * writer so wire order matches call order.
+ * or [close]. Concurrent sends are serialized through one queue and one writer, so wire order matches call order.
  *
  * **The seam closes [conn] itself when the link ends (#2898)** — it does not wait for the
  * application to call [Seam.close]. A clean end of [Connection.incoming] tears the seam with
@@ -73,24 +71,17 @@ import us.tractat.kuilt.core.SeamTorn
  * **not** a mutual-exclusion mechanism. Teardown is latched by a [SeamStateGate]: `close`
  * and `readLoop`'s `finally` both call `tear()`, which is single-shot, so teardown runs
  * exactly once regardless of which thread arrives first and no late write can move the
- * state off `Torn`. `readLoop`/`broadcast`/`sendTo` read `state.value`; because the
- * suspending `outbox.send()` is an inherent check-then-send TOCTOU against a concurrent
- * teardown that closes the channel, they convert a `ClosedSendChannelException` into the same
- * clean [SeamTorn] the pre-check produces — a closed seam never
- * leaks a raw channel exception.
+ * state off `Torn`. `broadcast`/`sendTo` read `state.value` first, and a teardown can still come
+ * between that and the queue, or while the send waits for room. Then the queue says that the frame is lost, and
+ * the caller gets the same [SeamTorn] as from the first check.
  *
  * **Inbox backpressure.** Inbound frames are delivered through a [Spool] whose capacity
  * and overflow behaviour are governed by [policy] (default [DeliveryPolicy.Reliable],
  * capacity [DeliveryPolicy.DEFAULT_CAPACITY], overflow [us.tractat.kuilt.core.Overflow.SUSPEND]).
- * The old [Channel.UNLIMITED] inbox is gone: unbounded inbound queues are structurally
- * unrepresentable per the fabric-backpressure epic.
  *
- * **Outbox.** The outbound queue is a bounded [Channel] (capacity [DeliveryPolicy.DEFAULT_CAPACITY],
- * overflow [BufferOverflow.SUSPEND]). SUSPEND is the right strategy for an outbound queue:
- * `broadcast`/`sendTo` callers are backpressured when the wire cannot keep up, preserving FIFO
- * order without dropping frames. The outbox is distinct from the inbox policy because it is a
- * wire-output buffer, not an inbound delivery buffer; a per-call override of outbound capacity
- * is not useful at this primitive's level.
+ * **Outbox.** What waits to be sent is limited to [DEFAULT_MESH_MAX_QUEUED_BYTES], as it is for each peer of a mesh (#4834).
+ * Each frame counts for 128 bytes more than its own. While the queue is full, `broadcast` and `sendTo` wait, and nothing is
+ * dropped. A frame larger than the whole limit goes in once the queue is empty.
  *
  * @param dispatcher The scope for the seam's read/write loops. Production callers pass
  *   `Dispatchers.Default.limitedParallelism(1)`; test callers pass a
@@ -118,6 +109,8 @@ public fun identified(
  * With more of them than the inbox holds, that waits for the app, and an app that has stopped reading would never get
  * there. So the seam ends as well when the app takes nothing for [FormedLink.stallBound] after that, with
  * [CloseReason.Error], since frames are lost.
+ *
+ * It sends through a [PeerOutbox], as a mesh does for each peer, and a send returns once its frame has room there.
  */
 internal class LinkSeam(
     private val link: FormedLink,
@@ -148,32 +141,19 @@ internal class LinkSeam(
      */
     override val maxPayloadBytes: Int? get() = conn.traits.sends.bytesOrNull
 
+    override fun arrivedFrom(peer: PeerId): Long? = if (peer == remoteId && peer in _peers.value) link.arrived else null
+
     private val inbox = Spool<Swatch>(policy)
     override val incoming: Flow<Swatch> = inbox.incoming
 
-    // Single-writer outbound queue: concurrent broadcast/sendTo enqueue here;
-    // one coroutine drains in FIFO order to conn.send. Bounded with SUSPEND overflow so
-    // callers are backpressured rather than producing unbounded frame accumulation.
-    private val outbox = Channel<Outbound>(
-        capacity = DeliveryPolicy.DEFAULT_CAPACITY,
-        onBufferOverflow = BufferOverflow.SUSPEND,
-    )
+    /** Guards [outbox]. */
+    private val outboxLock = reentrantLock()
 
-    /**
-     * What the writer drains: a frame, or a [flush]'s marker.
-     *
-     * A marker in the queue itself rather than counters beside it, because the queue's order is what
-     * "accepted before the flush" means. The channel send and a counter's increment are two steps, so
-     * with counters a later frame could be counted while an earlier one is still queued, and the flush
-     * would return with that earlier frame on the device.
-     */
-    private sealed interface Outbound {
-        class Frame(val bytes: ByteArray) : Outbound
-        class Barrier(val reached: CompletableDeferred<Boolean>) : Outbound
-    }
+    /** What waits to be sent, for the one coroutine that sends it. It [ends][PeerOutbox.end] when nothing more is sent. */
+    private val outbox = PeerOutbox(DEFAULT_MESH_MAX_QUEUED_BYTES)
 
-    // Wakes a waiting flush: completed by the path that wins the tear, and by the writer's job if the
-    // writer ends without one. Only a wake-up. Whether a flush may say `Drained` is decided by reading
+    // Ends a flush that waits for `conn`: completed by the path that wins the tear, and by the writer's job if the
+    // writer ends without one. Whether a flush may say `Drained` is decided by reading
     // `state`, for the reason `flush` gives.
     private val torn = CompletableDeferred<Unit>()
 
@@ -196,10 +176,11 @@ internal class LinkSeam(
 
     init {
         // A cancellation minted by `conn.send` ends the writer with no tear, and nothing else would ever
-        // reach a marker behind it. On the job, so it covers every way the writer can end.
+        // reach a barrier behind it. On the job, so it covers every way the writer can end.
         scope.launch { writeLoop() }.invokeOnCompletion { cause ->
             writeFailure.compareAndSet(expect = null, update = cause)
             torn.complete(Unit)
+            withOutbox { end(it) }
         }
         scope.launch { readLoop() }
         if (link.canTellLoss) scope.launch { endWhenLost() }
@@ -232,35 +213,42 @@ internal class LinkSeam(
         enqueue(payload)
     }
 
-    // Outside any guard, since it suspends. So a teardown can close the channel between the pre-check and the send, or
-    // while the send waits for room. Either way the caller gets the same closed-seam error as from the pre-check. The
-    // second needs `torn`: `Channel.close` wakes no waiting sender (#3101).
+    /** Returns once [payload] has room in the queue. The writer sends it later. */
     private suspend fun enqueue(payload: ByteArray) {
-        val queued = try {
-            select {
-                outbox.onSend(Outbound.Frame(payload)) { true }
-                torn.onAwait { false }
-            }
-        } catch (_: ClosedSendChannelException) {
-            false
+        val frame = PeerOutbox.Frame(payload)
+        withOutbox { offer(frame, it) }
+        try {
+            frame.queued.await()
+        } catch (cancelled: CancellationException) {
+            withOutbox { withdrawIfWaiting(frame, it) }
+            throw cancelled
         }
-        if (!queued) throw SeamTorn(closedMessage)
+        // The queue also ends when the far end has left and its last frames are still to be read. Then a frame is dropped
+        // without a word, as `writeLoop` has it. `torn` is for a writer that has died and left the seam open.
+        if (withOutbox { frame.lost } && (state.value is SeamState.Torn || torn.isCompleted)) throw SeamTorn(closedMessage)
+    }
+
+    /** One step on the [outbox] under its lock. Whom it wakes, it wakes after that. */
+    private inline fun <T> withOutbox(step: PeerOutbox.(Wakeups) -> T): T {
+        val wakes = Wakeups()
+        return outboxLock.withLock { outbox.step(wakes) }.also { wakes.run() }
     }
 
     /**
-     * Pass a marker through the outbox, then ask [conn]: the writer has handed the frames ahead of the
-     * marker to [Connection.send], and only [conn] knows what a returning send means. So a connection
+     * Pass a barrier through the outbox, then ask [conn]: the writer has handed the frames ahead of the
+     * barrier to [Connection.send], and only [conn] knows what a returning send means. So a connection
      * that cannot tell makes this report [FlushOutcome.Unsupported], with the outbox drained.
      *
      * The timer covers both steps. [conn] gets no second bound of its own, and it is cancellable.
      *
-     * **`Drained` is decided by reading [state] last, and by nothing else.** A connection may drop a
-     * frame after its own close and return normally, so the writer can walk past a close and reach a
-     * marker with the frames ahead of it gone. Every path calls [tearDown] before it closes [conn], and
-     * [SeamStateGate.tear] returns to a path only with `Torn` already written, whether that path won or
-     * lost. So a frame dropped that way means `Torn` is readable here, and a seam still not torn at this
-     * read has dropped nothing the marker passed. A tear after the read closes behind those frames, which
-     * is what `Drained` says.
+     * **Two reads of [state] guard `Drained`.** A connection may drop a frame after its own close and
+     * return normally, so a send that returned does not show that its frame went. Every path calls [tearDown] before
+     * it closes [conn], and [SeamStateGate.tear] returns to a path only with `Torn` already written, whether that path won
+     * or lost. So a frame dropped that way means `Torn` is readable. The writer reads it before it takes the next entry, and ends the queue
+     * instead of passing the barrier. This reads it last, for a tear since then. A tear after that closes behind those
+     * frames, which is what `Drained` says.
+     *
+     * A flush can say `Failed` though its frames all went, if the far end leaves just after the barrier was reached.
      *
      * [torn] cannot carry this. A `CompletableDeferred` with two or more waiters goes through an
      * intermediate state, and a second `complete` returns `false` while the first is still inside it, with
@@ -289,29 +277,14 @@ internal class LinkSeam(
     }
 
     /**
-     * `true` once the writer reached a marker queued now; `false` if the seam tore first, or if the writer had begun
-     * to drop frames because the far end has left. A `true` does
-     * not mean the frames ahead of the marker went anywhere: see [flush].
+     * `true` once the writer has passed on all that had room in the queue at this call. `false` if the seam tore first, or the far
+     * end has left and frames are dropped. A sender that still waits for room is not waited for.
      *
-     * **Both selects watch [torn], so that a tear ends the wait.** The first cannot wait on the channel
-     * alone. `Channel.close` wakes no suspended sender, so a marker parked behind a full outbox would stay
-     * parked on a torn seam, with the writer that would have made room already gone. [enqueue] watches it for
-     * the same reason. The second covers a writer stuck in [Connection.send] that a close has not yet unstuck.
+     * A `true` does not mean that those frames went anywhere: see [flush].
      */
     private suspend fun outboxDrained(): Boolean {
-        val reached = CompletableDeferred<Boolean>()
-        val queued = try {
-            select {
-                torn.onAwait { false }
-                outbox.onSend(Outbound.Barrier(reached)) { true }
-            }
-        } catch (_: ClosedSendChannelException) {
-            false
-        }
-        return queued && select {
-            torn.onAwait { false }
-            reached.onAwait { it }
-        }
+        withOutbox { barrier(it) }.await()
+        return !withOutbox { isOver }
     }
 
     override suspend fun close(reason: CloseReason) {
@@ -350,36 +323,42 @@ internal class LinkSeam(
         }
     }
 
+    /**
+     * Send what is queued, one frame after the other, until the seam ends or the far end has left. A far end that has left takes no
+     * more, though its last frames may still be unread. So from there on what the app sends is dropped: the app that sends may be
+     * the one that has to read.
+     */
     private suspend fun writeLoop() {
-        var over = false
-        for (item in outbox) {
-            // The far end's frames may still be unread, and it takes no more of ours.
-            over = over || link.streamEnded.isCompleted
-            when (item) {
-                is Outbound.Barrier -> item.reached.complete(!over)
-                is Outbound.Frame -> if (!over) {
-                    // A frame can be enqueued moments before the wire tears (a broadcast racing a remote
-                    // drop). `conn.send` then throws (e.g. "Sink is closed"); left uncaught it escapes into
-                    // this seam's scope and leaks across into a later coroutine. Cancellation is rethrown by
-                    // runCatchingCancellable, never swallowed.
-                    val refusal = runCatchingCancellable { conn.send(item.bytes) }.exceptionOrNull() ?: continue
-                    writeFailure.value = refusal
-                    val loss = (refusal as? PacedLinkException)?.loss
-                    if (loss != null && loss !is LinkLoss.SendFailed) {
-                        // A stall fails the send in hand before `lost` is heard of. The reason has to be the same.
-                        tearDown(loss.asCloseReason())
-                        closeConnOnce(loss)
-                        return
-                    }
-                    // The far end may have sent its last and gone. `readLoop` gives that to the app, and then knows
-                    // whether the stream was cut. What the app sends waits only until the link has ended: from there
-                    // on it is dropped, since the app that sends may be the one that has to read.
-                    sendsFailed.complete(Unit)
-                    awaitEndOfLink()
-                    over = true
-                }
+        while (!link.streamEnded.isCompleted && state.value !is SeamState.Torn) {
+            val frame = withOutbox { next(it) }
+            when {
+                frame == null -> outbox.awaitWork()
+                sent(frame) -> withOutbox { finish(PeerOutbox.Fate.Sent, it) }
+                else -> break
             }
         }
+        withOutbox { end(it) }
+        awaitTorn()
+    }
+
+    /** `false` if [conn] did not take [frame], and then not before the link has ended. */
+    private suspend fun sent(frame: PeerOutbox.Frame): Boolean {
+        // A frame can be on its way moments before the wire tears. `conn.send` then throws, and uncaught that would escape
+        // into this seam's scope. Cancellation is rethrown by runCatchingCancellable, never swallowed.
+        val refusal = runCatchingCancellable { conn.send(frame.bytes) }.exceptionOrNull() ?: return true
+        writeFailure.value = refusal
+        val loss = (refusal as? PacedLinkException)?.loss
+        if (loss != null && loss !is LinkLoss.SendFailed) {
+            // A stall fails the send in hand before `lost` is heard of. The reason has to be the same.
+            tearDown(loss.asCloseReason())
+            closeConnOnce(loss)
+        } else {
+            // The far end may have sent its last and gone. `readLoop` gives that to the app, and then knows whether the
+            // stream was cut. Until then what the app sends waits.
+            sendsFailed.complete(Unit)
+            awaitEndOfLink()
+        }
+        return false
     }
 
     private suspend fun readLoop() {
@@ -479,7 +458,7 @@ internal class LinkSeam(
     // Collapse the roster BEFORE publishing Torn (peers-before-state: a consumer observing Torn must
     // already see the collapsed roster). The `_peers.update` is idempotent (always setOf(selfId)), so
     // running it on a losing caller is harmless; `stateGate.tear` is the single-shot latch that gates
-    // the one-time channel closes.
+    // the one-time closes below.
     //
     // A path that loses the latch returns from here and closes `conn` straight away, while the winner may
     // not have run another line. That is safe because the latch's return is what `flush` reads: see there.
@@ -487,7 +466,7 @@ internal class LinkSeam(
         _peers.update { setOf(selfId) }
         if (!stateGate.tear(reason)) return
         torn.complete(Unit)
-        outbox.close()
+        withOutbox { end(it) }
         inbox.close()
     }
 }
