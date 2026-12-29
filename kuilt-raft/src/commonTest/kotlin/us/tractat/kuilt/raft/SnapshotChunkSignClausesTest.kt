@@ -46,7 +46,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * Byzantine voter can put any `Long` on the wire, but no honest leader mints one — `sendSnapshotChunk`
  * copies a [SnapshotMeta] off a snapshot it stored. And the safety-relevant consequence of dropping
  * either clause is **already closed off downstream**: a negative `lastIncludedIndex` is exempted by
- * `committedTermFloorRefusal` and then acked-and-ignored by `finalizeInstalledSnapshot`'s
+ * `committedTermFloorRefusal` and then answered and not collected by `onInstallSnapshot`'s
  * `<= currentCommitIndex` guard (#1219/#1220); a negative `lastIncludedTerm` is refused by the
  * committed floor (#1910) on any frame that advances the frontier. Nothing installs either way —
  * which is precisely why the mutants were green.
@@ -63,7 +63,7 @@ import kotlin.time.Duration.Companion.milliseconds
  *
  * | Effect | Engine site | Observed as |
  * |---|---|---|
- * | reply to the forger | the stale-term `send`, then `finalizeInstalledSnapshot`'s behind-commit ack | no `InstallSnapshotResponse` in `InMemoryRaftNetwork.sent` |
+ * | reply to the forger | the stale-term `send`, then `answerThatWeHaveIt` | no answer of either kind in `InMemoryRaftNetwork.sent` |
  * | §5.1 term adoption | `stepDown(m.term, HigherTermObserved)` | the victim's **durable** term is unchanged |
  * | leader adoption | `adoptLeaderForTerm` / `_leader.value = from` | `leader` still names the real leader |
  * | election-timeout reset | `resetElectionTimeout()` | the victim's timer still fires on its **original** deadline |
@@ -109,7 +109,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * | rest of the module | 2 🔴 (`FrameRefusedTest`, above) | 0 🔴 |
  *
  * Both reds are the **whole** side-effect set, not one surface — 9 of the 15 assertions, reporting
- * that the victim answered the forger with an `InstallSnapshotResponse`, raised its durable term
+ * that the victim answered the forger, raised its durable term
  * from 1 to 2, adopted `v3` (a follower) as leader in place of `v1`, and restarted its election
  * timer. The positive control fails alongside them, for a reason worth naming: having adopted the
  * forged frame's term, the victim then reads the *control* frame as stale. That is a consequence of
@@ -133,7 +133,7 @@ internal class SnapshotChunkSignClausesTest {
      *
      * Delete the clause and the frame is *processed*: the victim adopts `victimTerm + 1`, installs a
      * peer that is not its leader as this term's leader, restarts its election timer, and answers the
-     * forger with the `InstallSnapshotResponse` of `finalizeInstalledSnapshot`'s behind-commit ack.
+     * forger with the accepting `AppendEntriesResponse` of `answerThatWeHaveIt`.
      */
     @Test
     fun aNegativeLastIncludedIndexIsDroppedBeforeEverySideEffect() = raftRunTest {
@@ -352,8 +352,10 @@ internal class SnapshotChunkSignClausesTest {
         settle()
 
         val refusals = armed.events.filterIsInstance<RaftTraceEvent.FrameRefused>().filter { it.node == victimId }
-        val snapshotResponses = network.sent.filter {
-            it.from == victimId && it.message is RaftMessage.InstallSnapshotResponse
+        // Both kinds: a snapshot the commit index covers is answered with an AppendEntriesResponse.
+        val answers = network.sent.filter {
+            it.from == victimId &&
+                (it.message is RaftMessage.InstallSnapshotResponse || it.message is RaftMessage.AppendEntriesResponse)
         }
         network.recording = false
         val after = surfacesOf(victimId)
@@ -376,7 +378,7 @@ internal class SnapshotChunkSignClausesTest {
 
         return Probe(
             refusals = refusals,
-            snapshotResponses = snapshotResponses,
+            answers = answers,
             before = armed.before,
             after = after,
             electionsBeforeInjection = electionsBeforeInjection,
@@ -402,7 +404,7 @@ internal class SnapshotChunkSignClausesTest {
     /** Everything the injection produced (or did not), so one `assertAll` reports the whole picture. */
     private class Probe(
         val refusals: List<RaftTraceEvent.FrameRefused>,
-        val snapshotResponses: List<InMemoryRaftNetwork.Sent>,
+        val answers: List<InMemoryRaftNetwork.Sent>,
         val before: Surfaces,
         val after: Surfaces,
         val electionsBeforeInjection: Int,
@@ -432,7 +434,7 @@ internal class SnapshotChunkSignClausesTest {
             { assertEquals(RaftMessageType.InstallSnapshot, refusals.singleOrNull()?.messageType) },
             {
                 assertEquals(
-                    emptyList(), snapshotResponses,
+                    emptyList(), answers,
                     "a malformed chunk is DROPPED, not acked — a reply hands its author a lever on the " +
                         "sender's SnapshotSender transfer state",
                 )

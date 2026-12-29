@@ -36,14 +36,15 @@ private const val HEARTBEATS_BETWEEN_LONE_BATCHES = 16
  * **How a loss shows.** In a stream every message, a heartbeat too, begins at the end of what was sent before it. A peer
  * that lacks something before that refuses it. While a probe is on its way a heartbeat begins where the probe does, so
  * there an answer to a later round that does not reach the probe's end says that the probe is lost. Links keep order. One
- * that does not can make this wrong, and then the peer gets some entries twice, which changes nothing in its log.
+ * that does not can make this wrong, and then the peer gets some entries more than once, which changes nothing in its log.
  *
  * **This needs something of the peer:** an answer that takes the place of one that still waited must say no less than that
  * one did, as [PeerOutboxes] has it. If it said only what the heartbeat covered, the leader would take each probe for lost,
  * and the peer would never catch up.
  *
  * **One loss is one restart.** Behind a lost batch every later one is refused too. The leader steps the heartbeat round at
- * each [restart], so an answer that echoes an earlier round is to a message from before it, and says nothing here.
+ * each [restart], so an answer that echoes an earlier round is to a message from before it, and says nothing of a loss.
+ * But what the peer has it has, so such an answer counts if it covers the probe: that one was late, and not lost.
  *
  * **The window grows while answers come quickly.** With a fixed one, a load of more than that in each round trip would make a
  * backlog that grows for as long as the load lasts. A full window whose answers are quick grows by what they cover. A late
@@ -130,8 +131,8 @@ internal class EntryStream(
      * The peer has all through [matchIndex]. Returns whether the answer shows that the probe is lost: then call [restart].
      */
     fun accepted(matchIndex: Long, echoedRound: Long): Boolean {
-        if (echoedRound < since) return false
         val probe = if (streaming) null else onTheirWay.firstOrNull()
+        if (echoedRound < since && matchIndex < (probe?.lastIndex ?: nextIndex)) return false
         if (probe != null && matchIndex < probe.lastIndex) return echoedRound > probe.round
         streaming = true
         nextIndex = maxOf(nextIndex, matchIndex + 1L)

@@ -16,7 +16,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-private const val KIB = 1024
 private const val FAST = 12_500_000
 
 /**

@@ -52,6 +52,11 @@ public interface RaftTransport {
      * at a time to each peer, and to different peers at the same time, so a peer
      * that keeps this waiting holds up no other. An implementation must allow
      * calls for different peers to overlap.
+     *
+     * Messages to one peer must arrive in the order in which they were sent. Some may be lost.
+     * The leader takes an answer to a later message as a sign that an earlier one was lost, and
+     * sends that again. If heartbeats keep overtaking what is larger, entries and snapshots still
+     * arrive, but go over the link several times.
      */
     public suspend fun sendTo(peer: NodeId, message: ByteArray)
 
