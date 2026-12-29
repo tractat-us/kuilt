@@ -108,6 +108,7 @@ Local writes go on, and the other peers still read them.
 
 **The values you store are your side of this.** kuilt cannot tell whether an older version of your
 app can read a value that a newer one writes. If it cannot, it drops everything that peer writes from
-then on, and logs one warning. So keep to values every installed version can read, or put new
-facts under a new key.
+then on, and logs one warning. So keep to values every installed version can read, and put a new kind
+of value in a second `Quilter`. [When people in a room run different versions of your app](https://github.com/tractat-us/kuilt/blob/main/docs/usage.md#when-people-in-a-room-run-different-versions-of-your-app)
+says what else to watch for, and what each way costs.
 
