@@ -64,9 +64,16 @@ class WarpSpanExporterLostSpansTest {
     private suspend fun exporter(store: DurableStore, minute: Int, replica: ReplicaId = device): WarpSpanExporter {
         val clock = WarpCausalClock(replica) { clockAuthor(it, minute) }
         clock.recover(store)
-        return WarpSpanExporter(replica, store, DEFAULT_MAX_SPANS, BufferPolicy.DROP_OLDEST, clock) { author(it, minute) }
-            .also { it.recover() }
+        return unread(store, minute, replica, clock).also { it.recover() }
     }
+
+    /** As [exporter], for a process that called no `recover()`. */
+    private fun unread(
+        store: DurableStore,
+        minute: Int,
+        replica: ReplicaId = device,
+        clock: WarpCausalClock = WarpCausalClock(replica) { clockAuthor(it, minute) },
+    ) = WarpSpanExporter(replica, store, DEFAULT_MAX_SPANS, BufferPolicy.DROP_OLDEST, clock) { author(it, minute) }
 
     /** What a build before #4769 did: it counted under the plain replica, and knew nothing of [authorKey]. */
     private suspend fun olderBuild(store: RecordingStore, ids: IntRange): ORSet<SpanRecord> {
@@ -218,24 +225,64 @@ class WarpSpanExporterLostSpansTest {
         )
     }
 
-    /** Both entries load and are behind what a peer holds. The merge that hands the spans back raises the clock. */
-    @Test
-    fun aStorePutBackFromABackupCountsAboveWhatAPeerHandsBack() = runTest {
+    /** A store of [replica]'s put back from a backup after 20 spans, and what a peer holds: those, and 20 more. */
+    private suspend fun backupBehindAPeer(replica: ReplicaId): Pair<RecordingStore, ORSet<SpanRecord>> {
         val store = RecordingStore()
-        run(store, 1..20, minute = 1)
+        run(store, 1..20, minute = 1, replica)
         val backup = RecordingStore()
         for (key in store.keys().map(::StoreKey)) backup.putRaw(key, requireNotNull(store.read(key)))
-        val held = server(run(store, 21..40, minute = 2))
+        return backup to server(run(store, 21..40, minute = 2, replica))
+    }
 
-        val restored = exporter(backup, minute = 3)
-        assertEquals(ExportResult.Success, restored.merge(held), "the rig: merge")
+    /** That [restored], once it merged [held], stamped the spans 41..60 on dots of its own clock that nothing else is on. */
+    private suspend fun assertCountsAbove(held: ORSet<SpanRecord>, restored: WarpSpanExporter, replica: ReplicaId) {
         val after = restored.write(41..60)
         val shown = namesIn(server(held, after))
         assertAll(
-            { assertEquals(names(1..60), shown) },
-            { assertEquals(setOf<ReplicaId?>(clockAuthor(device, 1)), stampedBy(after, 41..60)) },
-            { assertEquals(emptySet(), repeatedStamps(held, after)) },
+            { assertTrue(shown.containsAll(names(1..60)), "$replica: a span was lost: $shown") },
+            { assertEquals(setOf<ReplicaId?>(clockAuthor(replica, 1)), stampedBy(after, 41..60), "$replica") },
+            { assertEquals(emptySet(), repeatedStamps(held, after), "$replica") },
         )
+    }
+
+    /** One plain name, and one that has a `~` and could be read as an id of the first. */
+    private val replicaNames = listOf(device, ReplicaId("device~2"), ReplicaId("device~0123456789abcdef"))
+
+    /** Both entries load and are behind what a peer holds. The merge that hands the spans back raises the clock. */
+    @Test
+    fun aStorePutBackFromABackupCountsAboveWhatAPeerHandsBack() = runTest {
+        for (replica in replicaNames) {
+            val (backup, held) = backupBehindAPeer(replica)
+            val restored = exporter(backup, minute = 3, replica)
+            assertEquals(ExportResult.Success, restored.merge(held), "the rig: merge")
+            assertCountsAbove(held, restored, replica)
+        }
+    }
+
+    /** The same, when the merge comes before the clock's entry could be read, so before its id is known. */
+    @Test
+    fun aMergeWhileTheClocksReadIsRefusedStillRaisesIt() = runTest {
+        for (replica in replicaNames) {
+            val (backup, held) = backupBehindAPeer(replica)
+            val store = ReadRefusingStore(backup, clockKey)
+            val restored = exporter(store, minute = 3, replica)
+            assertEquals(1, store.refusals, "the rig: the clock's read was not refused")
+            assertEquals(ExportResult.Success, restored.merge(held), "the rig: merge")
+            store.heal()
+            restored.skipClockWindow(1, span(99))
+            assertCountsAbove(held, restored, replica)
+        }
+    }
+
+    /** The same, in a process that never called `recover()`: the first export reads the clock, after the merge. */
+    @Test
+    fun aMergeBeforeAnyRecoveryStillRaisesTheClock() = runTest {
+        for (replica in replicaNames) {
+            val (backup, held) = backupBehindAPeer(replica)
+            val restored = unread(backup, minute = 3, replica)
+            assertEquals(ExportResult.Success, restored.merge(held), "the rig: merge")
+            assertCountsAbove(held, restored, replica)
+        }
     }
 
     // ── Builds before #4769 ──────────────────────────────────────────────────
