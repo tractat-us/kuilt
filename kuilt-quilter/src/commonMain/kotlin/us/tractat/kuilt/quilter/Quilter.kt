@@ -549,6 +549,9 @@ public class Quilter<S : Quilted<S>>(
      */
     private val frontiers: MutableMap<PeerId, VersionVector> = mutableMapOf()
 
+    /** The replica id that each row in [frontiers] came under, which tells a peer that started again from a word that is late. Under [lock]. */
+    private val frontierWriters: MutableMap<PeerId, ReplicaId> = mutableMapOf()
+
     /** Exposed internally so tests can observe the matrix clock. */
     internal val frontiersForTest: Map<PeerId, VersionVector> get() = frontiers
 
@@ -1531,6 +1534,7 @@ public class Quilter<S : Quilted<S>>(
         toEvict.forEach { peer ->
             knownPeers.remove(peer)
             frontiers.remove(peer)
+            frontierWriters.remove(peer)
             ackedThrough.remove(peer)
             lastSeenAt.remove(peer)
             cancelFullStateRetry(peer)
@@ -2588,12 +2592,26 @@ public class Quilter<S : Quilted<S>>(
     }
 
     /**
-     * Absorbs a peer's gossiped delivered VV into the [frontiers] matrix clock and
-     * recomputes the cut/frontier (the inbound knowledge can raise `F_live` and, via the
-     * §4.4 release rule, discharge retained entries this peer now witnesses).
+     * Absorbs a peer's gossiped delivered VV into its row of the [frontiers] matrix clock and recomputes the cut and
+     * the frontier.
+     *
+     * **Within one run of a peer the row only grows.** A run never delivers less than it had. So a row that is lower is
+     * an older one that comes late, as it can when both ends of a mesh link dial again at one moment (#4855).
+     * Taken as the newest, it would hide a write that the peer has told of and that is still on its way here. A
+     * [us.tractat.kuilt.crdt.MovableTree] would then be cleaned up without that write, and a node could end somewhere else for good.
+     *
+     * **Another replica id is another run, and replaces the row.** A peer that started again may have less, since each start
+     * has a new id by default ([freshReplicaId]). Kept, the old row could name a write that died with the last run, and the clean-up would
+     * wait for it for ever (#4829). An app that passes one id of its own at each start has that wait until the peer has written as
+     * much again, or is evicted.
+     *
+     * **What is left:** a [QuiltMessage.Delivered] from before a restart that arrives after the first one of the new run. It has
+     * the old id, so it replaces the new row until the next one comes. If a write of the new run is late as well, a node can end somewhere
+     * else after all (#4863).
      */
     private fun onDelivered(sender: PeerId, msg: QuiltMessage.Delivered) {
-        frontiers[sender] = msg.vector
+        val sameRun = frontierWriters.put(sender, msg.sender) == msg.sender
+        frontiers[sender] = frontiers[sender]?.takeIf { sameRun }?.ceilWith(msg.vector) ?: msg.vector
         recomputeCut()
     }
 
