@@ -6,7 +6,8 @@ that it is missing (#3126).
 
 This page is about the document that replaces today's `JsonCrdt`, and about which other maps have the same fault.
 
-> **Status.** Proposed. A prototype and a search back it, in the tests of `:kuilt-crdt` under `recreate`. Nothing is built.
+> **Status.** Accepted by @keddie on 2026-12-28, and being built (#3126). `ORMap` is narrowed. The document itself is not built yet: a prototype and a search back it,
+> in the tests of `:kuilt-crdt` under `recreate`.
 
 ## The problem
 
@@ -62,13 +63,20 @@ which then has one history. Nothing else can hold a document inside it.
 ### `ORMap` keeps only values that can safely start again
 
 - **A counter can lose a count.** A `GCounter` holds a number for each device. Ann counted 3, removes the key, and counts 1. If Bob meanwhile puts back the whole counter
-  that he read, Ann's old 3 hides her new 1, and the total is 4. If he puts only what he counted himself, as the roster example does, the total is 2, which is right.
+  that he read, Ann's old 3 hides her new 1, and the total is 4. If he puts only what he counted himself, as the roster example did, the total is 2, which is right.
   `ORMap` cannot tell the two apart, so it refuses counters.
-- **`LWWRegister` is safe,** as its clock goes on.
-- **`GSet` loses nothing, but removed members come back** when somebody adds one to the set at the same time. It stays allowed, and its guide page says this.
+- **`LWWRegister` and `LWWMap` are safe,** as their clock goes on.
+- **`GSet` loses nothing, but removed members come back** when somebody adds one to the set at the same time. It stays allowed, and the guide says this.
 
-These last two are all that `:kuilt-warp` puts in one. A marker interface on the safe types, asked for by `ORMap`, makes the compiler refuse
-the rest. A nested map or set goes in a `CausalMap`.
+`:kuilt-warp` puts only registers and `GSet`s in one. The marker interface `Restartable` sits on the safe types, and `ORMap` asks for it, so the compiler refuses
+the rest. `RestartableTest` shows both sides: the three types keep every write, and a `GCounter`, an `ORSet`, an `MVRegister` and a `TwoPhaseSet` lose some.
+A nested map or set goes in a `CausalMap`.
+
+**A clock has to go on for real.** A register that is stamped with its own last timestamp plus one starts again with the value, and loses writes like a counter. An
+`LWWTimestampSource` kept beside the map does not.
+
+**`JsonNode` carries the marker too, and is not safe.** Today's document keeps its fields in an `ORMap`, so the compiler asks for it. The exception goes when `JsonCrdt` becomes the new document.
+A map of documents no longer compiles.
 
 ## Where an element stands
 
@@ -231,10 +239,10 @@ The PRs, in order. Each has tests first.
 | 2 | Lists in it: positions and how they are chosen, insert, change, remove. `RunsStayWhole` moves to it, and stays shared with `Fugue`. | 150 lines |
 | 3 | The encoding, its checks and golden vectors. | 300 lines |
 | 4 | `JsonCrdt` becomes this. `JsonNode` goes. The tests of #3126 and the search move to the real type. A test over a real `Quilter` with late joiners. `demo/workspace-state` moves. **Breaking.** | 300 new, 600 gone |
-| 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Rests on none of the others, and can go first. | 100 lines |
+| 5 | `ORMap` takes only safe values. The roster example moves off `GCounter`. **Breaking.** Goes first. `JsonNode` stays an exception until 4. | 100 lines |
 | 6 | The guide, the skill, the cookbook and the samples. | docs |
 
-**0.8 does not wait for this.** `JsonCrdt` and `ORMap` stay outside its floor until they are fixed ([session.md](session.md)), as @keddie ruled.
+**0.8 does not wait for this.** `ORMap` is fixed and is in its floor. `JsonCrdt` stays outside until 4 has landed ([session.md](session.md)), as @keddie ruled.
 
 The document needs no clean-up of removed elements, as it keeps none. So #2177 ends for documents, and so does the need for `DotRga` in #3137.
 That design put the removal and the content in one payload, whose merge could fail and stop a replica. Here the list is made of the
@@ -245,8 +253,12 @@ stores that `:kuilt-crdt` has, and merging does not throw. As in every type here
 - **Reset and replace.** A remove takes away all that its author saw, and `set` replaces. @keddie ruled on 2026-11-07.
 - **No migration.** @keddie ruled on 2026-12-28 that the bytes and the API may break, and that refusing an old format by name is enough.
 - **0.8 does not wait.** @keddie ruled on 2026-12-28 that documents stay outside the floor until they are fixed.
+- **`ORMap` is narrowed, not removed,** with the note on `GSet`. @keddie, 2026-12-28.
+- **An element that one person removes while another changes it stays, with only what was changed.** Bob changes the price of a venue that Ann removes: the venue comes back with a price and
+  no name. Fields work like that too, and the guide will warn of it. An app that wants all or nothing writes the whole element. @keddie, 2026-12-28.
+- **A removed element is gone at once,** with no way to read it back. @keddie, 2026-12-28.
 
-If this page is accepted, these are settled too:
+Turned down, with the page:
 
 - **Only make sure that no name is used twice,** with a count that outlives the value, or a number for each life of the value in its dots. It is the smallest fix, and it ends all three cases. But
   removed things still come back, the history still grows with the square of the writers, and every nested write still sends all that its author wrote there. It also needs a second way to write, since the caller
@@ -258,12 +270,5 @@ If this page is accepted, these are settled too:
 - **Keep the place of a removed element, in a document.** See [the comparison](#where-an-element-stands).
 
 ## Open
-
-For @keddie:
-
-1. **`ORMap`: narrow it, or remove it?** Recommended: narrow it, with the note on `GSet`.
-2. **An element that one person removes while another changes it stays, with only what was changed.** Bob changes the price of a venue that Ann removes: the venue comes back with a price and
-   no name. Fields work like that. Recommended: the same for lists, and the guide warns of it. An app that wants all or nothing writes the whole element.
-3. **A removed element is gone at once,** with no way to read it back. Recommended: yes.
 
 Not decided, and not needed now: a number that several people count up inside a document.

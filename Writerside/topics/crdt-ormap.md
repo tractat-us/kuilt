@@ -1,6 +1,6 @@
 # ORMap
 
-A map where keys can be added and removed, and values can be any CRDT. When two devices edit at the same time — one removes a key, another writes to it — the key survives (add-wins), holding what the writer wrote. Writes that nobody removed are kept and combined using the value's own rules.
+A map where keys can be added and removed, and values merge too. When two devices edit at the same time — one removes a key, another writes to it — the key survives (add-wins), holding what the writer wrote. Writes that nobody removed are kept and combined using the value's own rules.
 
 **Converges to:** a map where key presence follows ORSet semantics (add-wins on conflict) and each key's value is every surviving write to it, combined by that value type's own `piece` rule.
 
@@ -25,7 +25,7 @@ replicator, absorb the patch: `map.piece { it.put(replica, key, value) }`.
 
 A put's delta carries **the value you passed**, not the merged result of your value and what was
 already stored. The receiver re-does that merge against its own copy, which is the copy that
-matters there — so on a nested `ORMap<String, ORSet<String>>` a device adding one member ships one
+matters there — so on a nested `ORMap<String, GSet<String>>` a device adding one member ships one
 name, not the roster. What the delta cannot leave out is the sender's own earlier writes to that
 key, because the tag this put mints supersedes them and has to carry what they held; a replica
 growing one key alone therefore pays for its own history each time
@@ -52,9 +52,25 @@ check(alpha == bravo)
 check(alpha["team"] == GSet.of("alice", "bob", "carol", "dan", "erin"))
 ```
 
+## What a value may be
+
+Ann leaves a game and joins again, so her score starts at zero. An old phone still has her score of 3.
+When it connects, a counter can't tell her new first point from the old one, and her point is lost.
+
+So an `ORMap` takes only values that can safely start again, and the compiler refuses the rest. In
+code, a value has to be `Restartable`. Three types are:
+
+- **[LWWRegister](crdt-lwwregister.md) and [LWWMap](crdt-lwwmap.md)**, the newest write wins. Take
+  timestamps from one `LWWTimestampSource` that you keep beside the map. The register's own last
+  timestamp plus one is not enough, because it goes away with the key.
+- **[GSet](crdt-gset.md)**, a set that only grows. It loses nothing. But members that you removed with
+  the key can come back, when somebody adds one at the same moment.
+
+Keep a counter or an [ORSet](crdt-orset.md) outside the map, or under a key that is never used twice.
+
 ## When to use
 
-`ORMap` is the general-purpose CRDT map. It is a good fit when both key lifetime and value merging matter — for example, a map from player id to `GCounter` vote tally, where players can join and leave concurrently. For a simpler map where values are plain scalars and you want last-write-wins on each key, use [LWWMap](crdt-lwwmap.md).
+`ORMap` is a good fit when both key lifetime and value merging matter — for example, a map from player id to the set of devices that player is on, where players can join and leave concurrently. For a simpler map where values are plain scalars and you want last-write-wins on each key, use [LWWMap](crdt-lwwmap.md).
 
 Don't keep a growing log under one key. Each put also sends what this device already wrote to that
 key, so when one device keeps adding to it, the thousandth put sends a thousand entries. Keep the log
