@@ -3030,10 +3030,12 @@ final class us.tractat.kuilt.conformance/RoomTranscripts { // us.tractat.kuilt.c
 }
 
 final class us.tractat.kuilt.conformance/StallRig { // us.tractat.kuilt.conformance/StallRig|null[0]
-    constructor <init>(kotlin.time/Duration, kotlin.coroutines/CoroutineContext = ..., kotlin/Function0<kotlin/Int> = ..., kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction0<kotlin/Unit> = ...) // us.tractat.kuilt.conformance/StallRig.<init>|<init>(kotlin.time.Duration;kotlin.coroutines.CoroutineContext;kotlin.Function0<kotlin.Int>;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+    constructor <init>(kotlin.time/Duration, kotlin.coroutines/CoroutineContext = ..., kotlin/Function0<kotlin/Int> = ..., kotlin/Int = ..., kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction0<kotlin/Unit> = ...) // us.tractat.kuilt.conformance/StallRig.<init>|<init>(kotlin.time.Duration;kotlin.coroutines.CoroutineContext;kotlin.Function0<kotlin.Int>;kotlin.Int;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
 
     final val context // us.tractat.kuilt.conformance/StallRig.context|{}context[0]
         final fun <get-context>(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.conformance/StallRig.context.<get-context>|<get-context>(){}[0]
+    final val memberTakes // us.tractat.kuilt.conformance/StallRig.memberTakes|{}memberTakes[0]
+        final fun <get-memberTakes>(): kotlin/Int // us.tractat.kuilt.conformance/StallRig.memberTakes.<get-memberTakes>|<get-memberTakes>(){}[0]
     final val patience // us.tractat.kuilt.conformance/StallRig.patience|{}patience[0]
         final fun <get-patience>(): kotlin.time/Duration // us.tractat.kuilt.conformance/StallRig.patience.<get-patience>|<get-patience>(){}[0]
     final val release // us.tractat.kuilt.conformance/StallRig.release|{}release[0]
