@@ -981,6 +981,12 @@ public final class us/tractat/kuilt/crdt/JsonValue$Bool : us/tractat/kuilt/crdt/
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class us/tractat/kuilt/crdt/JsonValue$Newer : us/tractat/kuilt/crdt/JsonValue {
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class us/tractat/kuilt/crdt/JsonValue$Null : us/tractat/kuilt/crdt/JsonValue {
 	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Null;
 	public fun equals (Ljava/lang/Object;)Z
