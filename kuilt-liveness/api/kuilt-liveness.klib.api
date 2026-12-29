@@ -168,6 +168,12 @@ final class us.tractat.kuilt.liveness/HeartbeatPartitionDetector : us.tractat.ku
     }
 }
 
+final class us.tractat.kuilt.liveness/PatientWait { // us.tractat.kuilt.liveness/PatientWait|null[0]
+    constructor <init>(kotlin.time/Duration, kotlin.time/Duration, kotlin/Function0<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>>, kotlin/Function1<us.tractat.kuilt.core/PeerId, kotlin/Long?>, kotlin.coroutines/SuspendFunction0<kotlin/Unit>) // us.tractat.kuilt.liveness/PatientWait.<init>|<init>(kotlin.time.Duration;kotlin.time.Duration;kotlin.Function0<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>;kotlin.Function1<us.tractat.kuilt.core.PeerId,kotlin.Long?>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+
+    final suspend fun <#A1: kotlin/Any> orNull(kotlin/Function1<kotlin.time/Duration, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction0<#A1>): #A1? // us.tractat.kuilt.liveness/PatientWait.orNull|orNull(kotlin.Function1<kotlin.time.Duration,kotlin.Unit>;kotlin.coroutines.SuspendFunction0<0:0>){0§<kotlin.Any>}[0]
+}
+
 final class us.tractat.kuilt.liveness/SoloDeadlineDetector { // us.tractat.kuilt.liveness/SoloDeadlineDetector|null[0]
     constructor <init>(kotlin/Int, kotlin.time/Duration, kotlin.time/Clock, kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.liveness/SoloDeadlineDetector.<init>|<init>(kotlin.Int;kotlin.time.Duration;kotlin.time.Clock;kotlinx.coroutines.CoroutineScope){}[0]
 

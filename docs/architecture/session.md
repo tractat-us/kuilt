@@ -119,6 +119,22 @@ moving costs nothing.
 seam says `Torn`, and the resume then heals the connection before anyone has seen it torn. So the reader
 goes by the delivery, which it can see.
 
+### An admission on a slow link
+
+**A large frame on a shared link costs no joiner its admission (#3620).** A `Hello`, its `Challenge` and the proof can each stand behind
+one that another channel sent. So the 30 s of `admitTimeout` start again whenever more bytes come from the other side, and they stand
+still while this end's own queue still waits. The joiner waits like that for its `Welcome`, and the host for the proof. Both use
+`PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't tell what arrives it is the plain 30 s.
+
+**It ends after 5 minutes, whatever arrives,** or after `admitTimeout` if that is longer. Whoever is not admitted yet is a stranger, and
+can send bytes for ever. 32 MiB of them count at most. In 5 minutes a frame of 16 MiB gets through at 55 KiB/s, and on a slower link
+the joiner has to try again.
+
+**A stranger who never proves its key keeps nobody else out.** The host has one open challenge for each sender, with no limit on how
+many senders there are. What a stranger can hold for 5 minutes, where it was 30 s, is its own entry in that table. Once the proof is
+there, the deadline stands. So the app's `AdmissionPolicy` has 30 s at most to decide, as before.
+Enforcer: tests, `SlowLinkAdmissionTest`.
+
 ### The version range at admission
 
 Step 9 of [the shared link layer](link-layer.md#5-the-floor) (#4572). A joiner used to name one version, and a host

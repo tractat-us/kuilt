@@ -52,6 +52,8 @@ kotlin {
     // The module that declares @SessionInternalApi is the one place it is not a warning sign.
     compilerOptions {
         optIn.add("us.tractat.kuilt.session.SessionInternalApi")
+        // `PatientWait`, which `:kuilt-liveness` shares with this module alone (#3620).
+        optIn.add("us.tractat.kuilt.core.CoreInternalApi")
         // The admit exchange signs and checks the identity module's protocol-only statements
         // (`Challenge`, `AdmissionProof`) in the room's own `KeyScheme` (#3211).
         optIn.add("us.tractat.kuilt.identity.IdentityInternalApi")

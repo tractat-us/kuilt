@@ -134,6 +134,7 @@ import us.tractat.kuilt.session.election.SeamElectionLobby
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.liveness.PatientWait
 import us.tractat.kuilt.session.partition.DefaultJoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerOutcome
 import us.tractat.kuilt.session.partition.JoinerReconnectController
@@ -149,6 +150,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -272,7 +274,9 @@ public typealias JoinerReconnectControllerFactory =
  * [AdmitMessage.Welcome] arrives within this window of the room's start, the time the
  * connection takes to come up included, the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
  * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). A host uses it too, as how long
- * a challenge it sent stays open for the joiner's proof (#3211).
+ * a challenge it sent stays open for the joiner's proof (#3211). On a slow link both can stand behind a large
+ * frame, so the time starts again when more bytes come, and stands still while this end's own queue waits. It ends after
+ * 5 minutes in any case, or after [admitTimeout] if that is longer (#3620).
  *
  * To host and join rooms on channels of a seam the device has already woven, such as a table's room
  * beside a lobby, build the factory over [us.tractat.kuilt.core.NamedMux.loom].
@@ -942,6 +946,9 @@ private const val MAX_PRESENTED_PASSES = 8
  */
 private const val MAX_HELLO_AGAIN = 3
 
+/** When an admission ends at the latest, on both sides and whatever arrives (#3620). It is enough for 16 MiB at 55 KiB/s. */
+private val LONGEST_ADMISSION = 5.minutes
+
 /**
  * Buffer depth of [Room.incoming] — how far behind a subscriber of that one shared stream may fall
  * before [SeamRoom] drops what it cannot hand over.
@@ -1311,9 +1318,10 @@ internal class SeamRoom(
      * **Joiner only.** Admit deadline: if no [AdmitMessage.Welcome] admits this joiner within
      * this window after its `Hello`, the room fails loudly with
      * [MembershipEvent.AdmissionFailed] ([AdmissionFailure.TimedOut]) instead of hanging (#1178).
+     * **A host** keeps a challenge open for as long. Both wait longer while a slow link still moves ([admissionWait]).
      *
      * Defaulted so tests that construct [SeamRoom] directly still compile; [SeamRoomFactory]
-     * always passes its configured value. Ignored on the host side.
+     * always passes its configured value.
      */
     private val admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT,
     /**
@@ -1830,11 +1838,14 @@ internal class SeamRoom(
 
     /**
      * **Host only.** The challenges this host has sent and not yet seen answered, one per fabric
-     * sender, each open for [admitTimeout]. Thread-safe on its own lock; [seatProvenJoiner] retires an entry
+     * sender, each open as long as [admissionWait] says. Thread-safe on its own lock; [seatProvenJoiner] retires an entry
      * under [lock] as well, in the same critical section that admits, so a `Goodbye` (which drops the
      * entry under [lock]) lands either before the admission — and stops it — or after it.
      */
     private val pendingChallenges = PendingChallenges(clock)
+
+    /** **Test-visibility.** How many challenges the host's table holds. Each new Hello first sweeps out those that have expired. */
+    internal val retainedChallenges: Int get() = pendingChallenges.retained
 
     /**
      * **Host only.** What this host heard of a person whose agent it is deciding about, before it holds the
@@ -2273,7 +2284,7 @@ internal class SeamRoom(
     }
 
     /**
-     * **Joiner only.** Waits up to [admitTimeout] for admission ([admitted]); if it never
+     * **Joiner only.** Waits for admission ([admitted]) as long as [admissionWait] says; if it never
      * completes, fails the room loudly with [AdmissionFailure.TimedOut].
      *
      * The failure is handed to a **detached** `scope.launch` rather than run inline: [failAdmission]
@@ -2283,11 +2294,21 @@ internal class SeamRoom(
      * immune to that cancellation.
      */
     private suspend fun watchAdmitDeadline() {
-        val admittedInTime = withTimeoutOrNull(admitTimeout) { admitted.await() } != null
+        // Any peer may turn out to be the host, until one has said Welcome.
+        val admittedInTime = admissionWait { seam.peers.value }.orNull { admitted.await() } != null
         if (!admittedInTime) {
             scope.launch { failAdmission(AdmissionFailure.TimedOut, clock()) }
         }
     }
+
+    /**
+     * How long one end of an admission waits for the other: [admitTimeout] without a sign that the link moves, and [LONGEST_ADMISSION]
+     * in all. The fixed end is for the host. Whoever is not admitted yet is a stranger, and may send bytes for ever.
+     */
+    private fun admissionWait(peers: () -> Set<PeerId>) =
+        PatientWait(admitTimeout, longestAdmission, peers, seam::arrivedFrom) { seam.flush(Duration.INFINITE) }
+
+    private val longestAdmission: Duration get() = maxOf(LONGEST_ADMISSION, admitTimeout)
 
     /**
      * **Joiner only.** Terminally fail the admit handshake: emit [MembershipEvent.AdmissionFailed]
@@ -4272,8 +4293,21 @@ internal class SeamRoom(
         // link must have ended for that (#3790). Only a principal stamped on the frame itself closes
         // it (#3808).
         val helloPrincipal = attestedPrincipal(sender)
-        val generation = pendingChallenges.open(sender, keyed, hostNonce, clock() + admitTimeout, principal = helloPrincipal)
+        val opened = clock()
+        val generation = pendingChallenges.open(sender, keyed, hostNonce, opened + admitTimeout, principal = helloPrincipal)
         scope.launch { sendChallenge(sender, keyed, hostNonce, generation, helloPrincipal) }
+        scope.launch { keepChallengeOpen(sender, generation, opened) }
+    }
+
+    /**
+     * Keep the challenge open while the link to [sender] moves, since the challenge or its proof can stand behind a large frame
+     * (#3620). The table's own deadline ends it, so nothing is done here once the time has run out.
+     */
+    private suspend fun keepChallengeOpen(sender: PeerId, generation: Long, opened: Instant) {
+        val only = setOf(sender)
+        admissionWait { only }.orNull(
+            onMoreTime = { left -> pendingChallenges.extend(sender, generation, minOf(clock() + left, opened + longestAdmission)) },
+        ) { pendingChallenges.awaitSettled(sender, generation) }
     }
 
     /**
