@@ -12,6 +12,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.mapCapability
@@ -128,7 +129,7 @@ public object RoomChannel {
  *
  * - `peers` reflects the admitted roster (+ self), keeping the admit gate intact.
  * - `incoming` delivers de-framed payloads from admitted peers on this channel only.
- * - `broadcast`/`sendTo` prepend channel framing and delegate to [room].
+ * - `broadcast`/`sendTo` prepend channel framing and delegate to [room]. Once `state` is `Torn` they throw [SeamTorn].
  * - `state` forwards the delegate seam's state.
  * - `close` is a no-op — the Room owns the lifecycle.
  *
@@ -205,8 +206,10 @@ internal class RoomChannelSeam(
         }
         .map { swatch -> RoomChannel.stripped(swatch) }
 
-    override suspend fun broadcast(payload: ByteArray) =
+    override suspend fun broadcast(payload: ByteArray) {
+        refuseIfTorn()
         room.broadcastChannel(subId, payload)
+    }
 
     /**
      * The room decides whether the frame fits — it is the layer that knows the route and therefore
@@ -221,6 +224,7 @@ internal class RoomChannelSeam(
      * view published, for no reason the caller could see.
      */
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+        refuseIfTorn()
         // This channel is a [Seam], but its delegate is a **Room**, and `Room.sendTo` carries no
         // self-send refusal — `SeamRoom.sendTo` in fact REWRITES the address, relaying through the
         // host as `RelayDest.One(peer)` when there is one. So the Seam contract's refusal (#2428)
@@ -231,6 +235,11 @@ internal class RoomChannelSeam(
         } catch (tooLarge: PayloadTooLarge) {
             throw tooLarge.lessFraming(RoomChannel.HEADER_BYTES)
         }
+    }
+
+    /** Here, since a room that is over drops a send without a word, as [Room.broadcast] promises, and a [Seam] may not. */
+    private fun refuseIfTorn() {
+        if (state.value is SeamState.Torn) throw SeamTorn("the seam under the room of $selfId is torn")
     }
 
     /** The room's answer: a channel's frames wait in the room's queues, not in one of its own. */
