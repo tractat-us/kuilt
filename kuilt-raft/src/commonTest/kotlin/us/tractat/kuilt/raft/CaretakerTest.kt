@@ -149,6 +149,37 @@ class CaretakerTest {
         g.sim.checkInvariants()
     }
 
+    /** `o2` is no better off, so the group has not moved on. */
+    @Test
+    fun itRemembersThemUnderAnotherCaretakerToo() = raftRunTest {
+        val g = group(listOf(n1, n2, o, o2), logs = mapOf(o to withX), onlyOWinsFirst = 2)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.sim.network.setLinkLatency(o, n2, 1.milliseconds)   // so n1 has all of the log first
+        g.sim.awaitTrue("the first hand-over") { g.turns.isNotEmpty() }
+        g.sim.deliverAppendEntries(to = o, from = o2, term = g.sim.storages.getValue(o).term() + 1, caretaker = true)
+        g.sim.awaitTrue("o wins again") { g.won.size == 2 }
+        g.sim.awaitTrue("the next hand-over") { g.turns.size == 2 }
+
+        assertAll(
+            { assertEquals(listOf(o, o), g.won) },
+            { assertEquals(listOf(n1, n2), g.askedToStand) },
+        )
+        g.sim.checkInvariants()
+    }
+
+    /** `o2` has not got X at first, and does not say then that it is too old. A hand-over to it would only cost time. */
+    @Test
+    fun itDoesNotHandOverToAVoterThatTurnsOutToBeTooOld() = raftRunTest {
+        val g = group(listOf(n1, o, o2), up = setOf(o, o2), logs = mapOf(o to withX, o2 to withX.take(1)))
+        val begun = mutableListOf<RaftTraceEvent.LeadershipTransferStarted>()
+        backgroundScope.launch { g.sim.nodes.getValue(o).trace.collect { if (it is RaftTraceEvent.LeadershipTransferStarted) begun += it } }
+        g.sim.awaitTrue("the group waits") { g.sim.nodes.getValue(o).groupWaitsForUpdate.value }
+
+        assertEquals(listOf(o), g.won)
+        assertTrue(g.sim.nodes.getValue(o2).needsUpdate.value, "o2 has got X")
+        assertEquals(emptyList(), begun)
+    }
+
     /** Then the group has moved on. When `o` has to hand over the next time, everybody may be asked again. */
     @Test
     fun itForgetsWhomItAskedOnceAnotherOneHasLed() = raftRunTest {
@@ -205,6 +236,43 @@ class CaretakerTest {
         g.sim.awaitLeader()
         g.sim.awaitTrue("the change is made") { listOf(n1, n2, n3).all { g.sim.nodes.getValue(it).membership.value == after } }
         g.sim.checkInvariants()
+    }
+
+    /** It wrote nothing during the hand-over. That failed, so it writes it now. */
+    @Test
+    fun itFinishesAChangeOfVotersOnceTheHandOverHasFailed() = raftRunTest {
+        val before = ClusterConfig(setOf(n1, n2, o))
+        val after = ClusterConfig(setOf(n1, n2, n3, o))
+        val joint = LogEntry(3, 1, byteArrayOf(), config = ConfigPayload(old = before, new = after))
+        val g = group(listOf(n1, n2, n3, o), logs = mapOf(o to withX + joint), voters = before, onlyOWinsFirst = 1)
+        listOf(n2, n3).forEach { g.sim.network.setLinkLatency(o, it, 1.milliseconds) }
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        g.sim.awaitTrue("the first hand-over") { g.turns.isNotEmpty() }
+        assertFalse(g.finished(o), "the rig: it is not finished yet")
+        g.sim.awaitStored("o finishes the change") { g.finished(o) }
+        assertEquals(listOf(o), g.won)
+    }
+
+    /** An ordinary leader holds it back as well, while it hands over because its app asked. */
+    @Test
+    fun aLeaderFinishesAChangeOfVotersOnceTheTransferIsCancelled() = raftRunTest {
+        val all = setOf(n1, n2, n3)
+        val before = ClusterConfig(all)
+        val joint = LogEntry(2, 1, byteArrayOf(), config = ConfigPayload(old = before, new = ClusterConfig(setOf(n1, n2))))
+        val g = group(listOf(n1, n2, n3), logs = all.associateWith { listOf(entry(1, 'a'), joint) }, voters = before)
+        g.loseTimeoutNowUntil = Long.MAX_VALUE
+        for (from in all) for (to in all - from) g.sim.network.setLinkLatency(from, to, 1.milliseconds)
+        val leader = g.sim.awaitLeader()
+        val id = g.idOf(leader)
+        val asked = async { runCatchingTransfer { leader.transferLeadership(listOf(n1, n2).first { it != id }) } }
+        g.sim.awaitTrue("the joint change is committed") { leader.commitIndex.value >= joint.index }
+        delay(1)
+        assertFalse(g.finished(id), "it writes nothing")
+        assertFalse(asked.isCompleted, "the rig: the transfer is on its way")
+        leader.cancelTransfer()
+        g.sim.settle()
+        assertTrue(g.finished(id))
+        assertTrue("cancelled" in asked.await().orEmpty())
     }
 
     /** Its log says that `o` is no voter any more. That is not committed, so it may still lead, and has to. */
@@ -384,6 +452,21 @@ class CaretakerTest {
         assertTrue(asks.zipWithNext().all { (a, b) -> b - a in 5..10 }, "$asks")
     }
 
+    /** Each time that the group loses its leader, the others get to stand first. */
+    @Test
+    fun itWaitsAgainOnceItHasHeardALeader() = raftRunTest {
+        val g = group(listOf(n1, n2, o), up = setOf(o), logs = mapOf(o to withX))
+        val asks = mutableListOf<Long>()
+        g.onSend = { if (it.from == o && it.to == n1 && it.message is RaftMessage.PreVote) asks += testScheduler.currentTime }
+        delay(100)
+        g.sim.deliverAppendEntries(to = o, from = n1, term = 5, prevLogIndex = 2, prevLogTerm = 1)
+        g.sim.settle()
+        val heard = testScheduler.currentTime
+        asks.clear()
+        delay(50)
+        assertTrue(asks.first() - heard in 14..20, "heard at $heard, asked at $asks")
+    }
+
     // ── The group waits ───────────────────────────────────────────────────────
 
     @Test
@@ -413,8 +496,13 @@ class CaretakerTest {
         )
         for (old in listOf(o, o2)) assertFailsWith<LogNeedsUpdateException> { g.sim.nodes.getValue(old).propose(byteArrayOf(1)) }
 
+        val waitingWhenItHandsOver = mutableListOf<Boolean>()
+        g.onSend = { if (it.message is RaftMessage.TimeoutNow) waitingWhenItHandsOver += g.sim.nodes.getValue(o).groupWaitsForUpdate.value }
         g.sim.restart(n1)
-        assertEquals(n1, g.idOf(g.sim.awaitLeader()))
+        val leader = g.sim.awaitLeader()
+        assertEquals(n1, g.idOf(leader))
+        assertFalse(leader.groupWaitsForUpdate.value, "it leads, so the group goes on")
+        assertEquals(setOf(false), waitingWhenItHandsOver.toSet())
         val b = withTimeout(1.seconds) { waits.await() }
         g.sim.awaitCommit(b.index, on = setOf(n1, n3))
         assertEquals(listOf("aXb", "aXb"), listOf(g.applied(n1), g.applied(n3)))
@@ -448,6 +536,22 @@ class CaretakerTest {
         there.forEach { g.sim.partitionOff(it) }
         delay(25)
         assertEquals(listOf(false, false, false), there.map { g.sim.nodes.getValue(it).groupWaitsForUpdate.value })
+    }
+
+    /** A snapshot can take a while, and until it is all there it is the only thing that a node hears. */
+    @Test
+    fun aSnapshotOnItsWaySaysItToo() = raftRunTest {
+        val g = group(listOf(o, n3), up = emptySet(), voters = ClusterConfig(setOf(o), learners = setOf(n3)))
+        g.sim.storages.getValue(o).saveTermAndVotedFor(1, null)
+        g.sim.storages.getValue(o).saveSnapshot(SnapshotMeta(5, 1, config = null, needs = 1), "aX".encodeToByteArray())
+        g.sim.restart(o)
+        g.sim.awaitNode(o) { it.groupWaitsForUpdate.value }
+        val chunks = mutableListOf<RaftMessage.InstallSnapshot>()
+        g.onSend = { sent -> (sent.message as? RaftMessage.InstallSnapshot)?.let { chunks += it } }
+        g.sim.restart(n3)
+        g.sim.awaitTrue("n3 has the snapshot") { g.applied(n3) == "aX" }
+
+        assertEquals(setOf(true to true), chunks.map { it.caretaker to it.groupWaits }.toSet())
     }
 
     @Test
@@ -519,6 +623,9 @@ class CaretakerTest {
         }
 
         fun idOf(node: RaftNode) = sim.nodes.entries.first { it.value === node }.key
+
+        /** Whether the last change of voters is complete in the log of [id]. */
+        suspend fun finished(id: NodeId) = sim.storages.getValue(id).entries().last { it.config != null }.config?.old == null
         fun applied(id: NodeId) = sim.appliedState(id).decodeToString()
         suspend fun awaitCaretaker(id: NodeId) = sim.awaitTrue("$id wins") { won.lastOrNull() == id }
     }

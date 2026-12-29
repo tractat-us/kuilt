@@ -396,8 +396,8 @@ Beside `role` the app can read two more things:
 
 A member that hears no leader for an election timeout goes back to "no". It cannot tell a group that waits from one that it has lost. So it reads what it reads today in a group without a leader.
 
-**In a `GameSession` nobody waits for good because of it.** A player or spectator who comes in while the group waits gets a seat and a session, and reads there why nothing moves. A host whose own log is too new for the app gets
-`LogNeedsUpdateException` from `gameHost`, since no one can be seated then. The storage keeps the game for the updated app.
+**In a `GameSession`,** a player or spectator who comes back while the group waits gets the session, and the app reads there why nothing moves. So does one whose own app is too old, new or returning. A newcomer
+is seated only once somebody leads again, since a caretaker seats nobody. A host whose own log is too new for the app gets `LogNeedsUpdateException` from `gameHost`, for that node would never lead. The storage keeps the game for the updated app.
 
 A proposal that waits has no time limit of its own. It stays for as long as its caller does, and goes to the next leader. In a group that waits for an update that can be long, and the second thing above tells the app so.
 

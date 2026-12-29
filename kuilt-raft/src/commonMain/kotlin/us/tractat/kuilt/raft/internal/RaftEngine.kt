@@ -2248,7 +2248,6 @@ internal class RaftEngine(
             }
         } else {
             office = Office.Leader(transport.selfId)
-            successors.forget()
         }
         // Winning the term IS the establishing event for it (#1906), and it cannot collide with an
         // earlier pin: becomeLeader is reachable only from Candidate, and becoming a Candidate bumps

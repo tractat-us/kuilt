@@ -51,6 +51,6 @@ internal class SuccessorSearch {
         return others.none { it in heard && mayTakeOver(it) }
     }
 
-    /** The group has a leader that can read its log. */
+    /** This node follows a leader that can read the log. */
     fun forget() = hadATurn.clear()
 }
