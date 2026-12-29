@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.DeliveryPolicy
+import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.Overflow
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -24,6 +25,7 @@ import us.tractat.kuilt.test.fabric.connectionPair
 import us.tractat.kuilt.test.fabric.steppedConnectionPair
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -226,6 +228,30 @@ class MeshUnreadBytesTest {
             { assertEquals(listOf(0), table.got["one"]) },
             { assertEquals(emptyList(), (others + one).filter { !it.hears() }.map { it.mesh.selfId.value }) },
         )
+    }
+
+    /**
+     * The photo waits for 100 s behind words that the app takes one by one. Its sender hears all the while that the app goes on, and no such sign may pass
+     * for a report of the photo.
+     */
+    @Test
+    fun aFlushWaitsForAFrameThatWaitsAtASlowApp(): TestResult = test {
+        val table = table()
+        table.says("small", every = Duration.ZERO, words = 100)
+        delay(1.seconds)
+        table.appTakes(1.seconds)
+        val photo = table.floods("photo", 5 * MIB, frames = 1)
+        delay(1.seconds)
+        val flushing = async { photo.mesh.flush(Duration.INFINITE) }
+        delay(90.seconds)
+        val early = flushing.isCompleted
+        delay(15.seconds)
+        assertAll(
+            { assertFalse(early, "the photo has no room yet") },
+            { assertTrue(flushing.isCompleted) },
+            { assertEquals(listOf(0), table.got["photo"]) },
+        )
+        assertEquals(FlushOutcome.Drained, flushing.await())
     }
 
     /** Both links wait as the app stops. */
