@@ -115,6 +115,42 @@ class HostMembershipTest {
             { assertEquals(setOf(host), notLeading.voters.value, "but not while the host does not lead") },
         )
     }
+
+    /**
+     * A spectator who comes back to play has an empty log (#4837). He leaves the config before he is added again, so
+     * that the node forgets how much of the old log he had and does not count it for a voter.
+     */
+    @Test
+    fun aSpectatorLeavesTheConfigBeforeHeIsSeated() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val host = NodeId("host")
+        val xavier = NodeId("xavier")
+        val node = GatedMembershipNode(ClusterConfig(voters = setOf(host)), FakeRaftNode(host, initialRole = RaftRole.Leader))
+        node.gate.complete(Unit)
+        val membership = HostMembership(node, host)
+        membership.admitSpectator(xavier)
+        assertEquals(setOf(xavier), membership.spectators.value, "rig: he is in the gallery")
+
+        membership.admitVoter(xavier, seats = 1)
+        val withNoSeatFree = membership.spectators.value
+        membership.admitVoter(xavier, seats = 2)
+
+        assertAll(
+            { assertEquals(setOf(xavier), withNoSeatFree, "he keeps his place while there is no seat") },
+            { assertEquals(emptySet(), membership.spectators.value) },
+            { assertEquals(setOf(host, xavier), membership.voters.value) },
+            {
+                assertEquals(
+                    listOf(
+                        ClusterConfig(setOf(host), setOf(xavier)),
+                        ClusterConfig(setOf(host)),
+                        ClusterConfig(setOf(host), setOf(xavier)),
+                        ClusterConfig(setOf(host, xavier)),
+                    ),
+                    node.requested.value,
+                )
+            },
+        )
+    }
 }
 
 /**

@@ -1240,6 +1240,7 @@ public final class us/tractat/kuilt/crdt/MovableTree : us/tractat/kuilt/crdt/Qui
 	public static final field Companion Lus/tractat/kuilt/crdt/MovableTree$Companion;
 	public static final field ROOT_ID Ljava/lang/String;
 	public final fun addNode-tmEOuCI (Ljava/lang/String;JLjava/lang/String;Ljava/lang/Object;)Lus/tractat/kuilt/crdt/AddNodeResult;
+	public static synthetic fun addNode-tmEOuCI$default (Lus/tractat/kuilt/crdt/MovableTree;Ljava/lang/String;JLjava/lang/String;Ljava/lang/Object;ILjava/lang/Object;)Lus/tractat/kuilt/crdt/AddNodeResult;
 	public final fun applyCompact (Lus/tractat/kuilt/crdt/MoveTreeCompact;)Lus/tractat/kuilt/crdt/MovableTree;
 	public fun causalDots ()Ljava/util/Set;
 	public fun causalFloor ()Lus/tractat/kuilt/crdt/VersionVector;
@@ -1252,6 +1253,7 @@ public final class us/tractat/kuilt/crdt/MovableTree : us/tractat/kuilt/crdt/Qui
 	public fun hashCode ()I
 	public final fun isAncestor (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun move-tmEOuCI (Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;)Lkotlin/Pair;
+	public static synthetic fun move-tmEOuCI$default (Lus/tractat/kuilt/crdt/MovableTree;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lkotlin/Pair;
 	public final fun parentOf (Ljava/lang/String;)Ljava/lang/String;
 	public fun piece (Lus/tractat/kuilt/crdt/MovableTree;)Lus/tractat/kuilt/crdt/MovableTree;
 	public synthetic fun piece (Lus/tractat/kuilt/crdt/Quilted;)Lus/tractat/kuilt/crdt/Quilted;
