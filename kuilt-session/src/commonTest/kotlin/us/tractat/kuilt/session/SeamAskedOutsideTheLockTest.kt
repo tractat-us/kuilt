@@ -14,6 +14,7 @@ import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.asksOnlyThisDevice
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -48,6 +49,8 @@ class SeamAskedOutsideTheLockTest {
         assertAll(
             { assertTrue(seams.all { it.asked > 0 }, "rig: each room asks its seam") },
             { assertEquals(List(2) { emptyList<String>() }, seams.map { it.underTheLock }) },
+            { assertTrue(seams.all { it.flushes > 0 }, "rig: each room flushes its seam") },
+            { assertEquals(List(2) { 0 }, seams.map { it.flushesForMore }, "an admission and a heartbeat wait for no far app") },
         )
     }
 
@@ -55,11 +58,15 @@ class SeamAskedOutsideTheLockTest {
         lateinit var room: SeamRoom
         val underTheLock = mutableListOf<String>()
         var asked = 0
+        var flushes = 0
+        var flushesForMore = 0
 
         override fun arrivedFrom(peer: PeerId): Long? = 0L.also { heard("arrivedFrom") }
 
         override suspend fun flush(timeout: Duration): FlushOutcome {
             heard("flush")
+            flushes++
+            if (!asksOnlyThisDevice()) flushesForMore++
             return under.flush(timeout)
         }
 

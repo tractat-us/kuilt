@@ -171,6 +171,9 @@ internal class LinkPace(
         true
     }
 
+    /** How many pieces have been offered so far. Once a report names that count, the far end has them all. */
+    fun offeredSoFar(): Long = lock.withLock { offered }
+
     /** Start to hand over something that no report covers and that is not a report: a hello, a goodbye. */
     fun offerOther(now: Duration): Unit = lock.withLock { begin(HandOver.Other, now) }
 

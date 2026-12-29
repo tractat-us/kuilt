@@ -7,7 +7,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 
 /**
@@ -43,6 +45,11 @@ public sealed interface FlushOutcome {
      *
      * **A peer that left before the barrier does not count against the answer.** It took its frames with it, so no close can lose them.
      * [Seam.peers] tells who left. One that leaves and comes back in between shows there too, for whoever collects it.
+     *
+     * **Some links wait for more, and you must not build on it.** Where the transport can't tell and the link is
+     * [Paced][us.tractat.kuilt.core.fabric.Paced], the far end's kuilt has reported that it read those frames, which is how such a
+     * link knows that a close can't lose them. The app there may not have seen them. So a flush there takes a round trip and up to
+     * 0.1 s more, and a far app that has stopped reading holds it up until that link is let go.
      */
     public data object Drained : FlushOutcome
 
@@ -50,7 +57,7 @@ public sealed interface FlushOutcome {
      * This implementation has no way to tell, so nothing was proven and nothing should be inferred.
      *
      * The alternative would be to report success for a queue that nobody looked at. A link answers it when its
-     * traits say [us.tractat.kuilt.core.fabric.Flush.No].
+     * traits say [us.tractat.kuilt.core.fabric.Flush.No] and it isn't [Paced][us.tractat.kuilt.core.fabric.Paced].
      *
      * **Class delegation forwards `inner`'s answer,** and that can be [Drained]. That is right for a decorator with no queue of its own,
      * and wrong for one with a queue, which has to override `flush` (see [Seam.flush]).
@@ -104,6 +111,28 @@ public suspend fun flushWithin(timeout: Duration, drain: suspend () -> FlushOutc
         currentCoroutineContext().ensureActive()
         FlushOutcome.Failed(failure)
     }
+
+/**
+ * [Seam.flush] for a caller that asks only whether its frames have left this device, and not whether a close could still lose them.
+ * It never waits for a far end to say that it has read them, so one slow app cannot hold up what is for everybody. Where the transport
+ * can't tell, it returns [FlushOutcome.Unsupported] once this end's own queues have passed those frames.
+ *
+ * Use [Seam.flush] before a close.
+ *
+ * It reaches the links as an element of the coroutine context, so a decorator that only passes `flush` on needs to know nothing of it.
+ * **One that asks from a coroutine of another scope loses it.** That costs a longer wait and never a false answer: this then waits as
+ * [Seam.flush] does, for a far app too, until that reads on or the stall bound of its link lets it go.
+ */
+@CoreInternalApi
+public suspend fun Seam.flushFromThisDevice(timeout: Duration): FlushOutcome = withContext(ThisDeviceOnly) { flush(timeout) }
+
+/** Whether the flush that runs here was asked for with [flushFromThisDevice]. For a link, and for a test's stand-in for one. */
+@CoreInternalApi
+public suspend fun asksOnlyThisDevice(): Boolean = currentCoroutineContext()[ThisDeviceOnly] != null
+
+private object ThisDeviceOnly : CoroutineContext.Element, CoroutineContext.Key<ThisDeviceOnly> {
+    override val key: CoroutineContext.Key<*> get() = this
+}
 
 /**
  * [Seam.flush] for a seam that hands its frames on to other seams: [drain] asks them, and a tear of this seam ends

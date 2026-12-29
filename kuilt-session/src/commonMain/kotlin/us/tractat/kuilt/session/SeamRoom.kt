@@ -2315,7 +2315,7 @@ internal class SeamRoom(
      * in all. The fixed end is for the host. Whoever is not admitted yet is a stranger, and may send bytes for ever.
      */
     private fun admissionWait(peers: () -> Set<PeerId>) =
-        PatientWait(admitTimeout, longestAdmission, peers, seam::arrivedFrom) { seam.flush(Duration.INFINITE) }
+        PatientWait(admitTimeout, longestAdmission, peers, seam::arrivedFrom) { seam.flushFromThisDevice(Duration.INFINITE) }
 
     /** **Joiner only.** The wait of [watchAdmitDeadline]. Any peer may turn out to be the host, until one has said Welcome. */
     private val joinerWait = admissionWait { seam.peers.value }

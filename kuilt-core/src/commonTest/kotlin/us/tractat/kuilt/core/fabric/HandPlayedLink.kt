@@ -23,14 +23,18 @@ import us.tractat.kuilt.test.fabric.testLinkTraits
 import kotlin.test.assertNull
 
 /** Our end of a link, which takes frames or does not, and the far end, which reads and reports all that came. */
-internal class HandPlayedLink(private val ours: Connection, carries: Int?, pacesItself: Boolean, path: Path = ours.traits.path) : Connection by ours {
+internal class HandPlayedLink(private val ours: Connection, carries: Int?, pacesItself: Boolean, path: Path = ours.traits.path, tells: Boolean = true) : Connection by ours {
     /** What the transport says to a flush. */
     var flush = CompletableDeferred<FlushOutcome>(FlushOutcome.Drained)
 
     override val traits: LinkTraits = testLinkTraits(
         sends = if (carries == null) ours.traits.sends else FrameLimit.AtMost(carries),
+<<<<<<< HEAD
         receives = if (carries == null) ours.traits.receives else FrameLimit.AtMost(carries),
         flush = Flush.Confirms { flush.await() },
+=======
+        flush = if (tells) Flush.Confirms { flush.await() } else Flush.No("this transport says nothing"),
+>>>>>>> 8d9e1d2b3 (core: a flush waits for the far end's report where the transport cannot tell (#4572))
         native = if (pacesItself) setOf(Paced) else emptySet(),
     ).copy(path = path)
 
@@ -118,11 +122,16 @@ internal class HandPlayedLink(private val ours: Connection, carries: Int?, paces
     }
 }
 
-/** Links [peer] to [hub]. Of two links the one with the lower [nonce] wins. */
-internal suspend fun TestScope.joinByHand(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null, pacesItself: Boolean = false, path: Path? = null): HandPlayedLink {
+/** Links [peer] to [hub]. Of two links the one with the lower [nonce] wins. The transport [tells] what a flush asks, or cannot. */
+internal suspend fun TestScope.joinByHand(hub: Mesh, peer: PeerId, nonce: Int = 0, carries: Int? = null, pacesItself: Boolean = false, path: Path? = null, tells: Boolean = true): HandPlayedLink {
     val (mine, theirs) = connectionPair()
+<<<<<<< HEAD
     val far = HandPlayedLink(mine, carries, pacesItself, path ?: mine.traits.path)
     val theirEnd = HandPlayedLink(theirs, carries, pacesItself)
+=======
+    val far = HandPlayedLink(mine, carries, pacesItself, path ?: mine.traits.path, tells)
+    val theirEnd = HandPlayedLink(theirs, carries = null, pacesItself)
+>>>>>>> 8d9e1d2b3 (core: a flush waits for the far end's report where the transport cannot tell (#4572))
     val link = async {
         val wanted = if (pacesItself) setOf(Replaceable) else setOf(Paced, Replaceable)
         val settings = LinkSettings(offers = wanted, needs = wanted)

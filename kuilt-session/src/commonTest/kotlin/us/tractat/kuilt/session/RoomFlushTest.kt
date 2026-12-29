@@ -18,6 +18,8 @@ import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.asksOnlyThisDevice
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
@@ -171,6 +173,18 @@ class RoomFlushTest {
         assertEquals(FlushOutcome.Drained, channel.flush(Duration.INFINITE))
         star.host.room.leave()
         assertIs<FlushOutcome.Failed>(channel.flush(Duration.INFINITE), "after the room left")
+    }
+
+    /** [Room.flush] is the app's, so it says for itself how much it asks. */
+    @Test
+    fun `a flush that asks only this device arrives as one`() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        val star = relayStar()
+        val heard = mutableListOf<Boolean>()
+        star.host.wire.answerFlushWith { FlushOutcome.Drained.also { heard += asksOnlyThisDevice() } }
+        val channel = star.host.room.channel("chat")
+        channel.flushFromThisDevice(Duration.INFINITE)
+        channel.flush(Duration.INFINITE)
+        assertEquals(listOf(true, false), heard)
     }
 
     /** A member leaving the roster takes its queue with it. A flush waiting on that queue moves on. */

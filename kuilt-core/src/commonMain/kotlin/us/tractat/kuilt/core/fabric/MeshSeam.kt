@@ -1343,6 +1343,8 @@ private class MeshSeam(
     /** What [link]'s transport says. One that ended meanwhile is no longer this seam's to close. */
     private suspend fun flushed(link: Link): FlushOutcome {
         val answer = link.conn.flush(Duration.INFINITE)
+        // The roster can be later than the link to say that it has ended.
+        if ((answer as? FlushOutcome.Failed)?.cause is PacedLinkException) return FlushOutcome.Drained
         val isOver = lock.withLock { links[link.remoteId] !== link && draining[link]?.takeIf { it.outcome == null } == null }
         return if (isOver) FlushOutcome.Drained else answer
     }

@@ -73,8 +73,8 @@ internal fun sessionOfTwoFeatures(): LinkFeatures = LinkFeatures.of { feature ->
 }
 
 /**
- * What a WebSocket loom says before it has a session to ask. The two claims it cannot make for every session are
- * a no here, and a session's own answer may be better.
+ * What a WebSocket loom says before it has a session to ask. A session's own answer about encryption may be better. Its answer
+ * to a flush is worse only where the far end's kuilt does not pace the link and the HTTP engine cannot tell.
  */
 internal fun webSocketCapability(
     roles: Set<TransportRole>,
@@ -85,7 +85,7 @@ internal fun webSocketCapability(
         roles = roles,
         availability = FabricAvailability.Available,
         encrypted = Claim.No("only the address that the client dials says whether a link is encrypted"),
-        confirmsFlush = Claim.No("that depends on the HTTP engine under the session"),
+        confirmsFlush = Claim.Yes,
         watchesPath = watchesPath,
         reach = Reach.DIRECT,
         features = features,

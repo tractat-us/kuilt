@@ -104,6 +104,17 @@ class QuilterSlowPeerTest {
             )
         }
 
+    /** Its link takes what is sent, so nothing piles up on this device, whatever that app has still to read. */
+    @Test
+    fun `an app that never reads holds up nothing while its link does`() =
+        besideAPeerThatNeverReads(linkStops = false) { room ->
+            repeat(WRITES) {
+                room.quilter.write(WRITER, "w$it")
+                runCurrent()
+            }
+            assertEquals((1L..WRITES).toList(), room.rows())
+        }
+
     @Test
     fun `a peer that leaves ends the wait at once`() = besideAPeerThatNeverReads { room ->
         repeat(3) {
@@ -194,8 +205,8 @@ class QuilterSlowPeerTest {
             heard.filterIsInstance<QuiltMessage.Delivered>().map { it.vector[ReplicaId(WRITER.value)] }
     }
 
-    /** A mesh of the writer, a peer that reads, and one whose link has stopped for good. */
-    private fun besideAPeerThatNeverReads(interval: Duration = INTERVAL, body: suspend TestScope.(Room) -> Unit) =
+    /** A mesh of the writer, a peer that reads, and one that never reads. The link to that one has stopped for good, if [linkStops]. */
+    private fun besideAPeerThatNeverReads(interval: Duration = INTERVAL, linkStops: Boolean = true, body: suspend TestScope.(Room) -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val dispatcher = StandardTestDispatcher(testScheduler)
             val (toReader, fromReader) = connectionPair()
@@ -207,7 +218,7 @@ class QuilterSlowPeerTest {
             val seam = hub.await()
             val quilter = quilter(seam, seed = 1, interval)
             settle()
-            stopped.gate = CompletableDeferred()
+            if (linkStops) stopped.gate = CompletableDeferred()
             val room = Room(seam, quilter, reader.await(), stuck, testScheduler.currentTime)
             backgroundScope.launch { room.reader.incoming.collect { room.hear(codec.decode(it.toByteArray())) } }
             runCurrent()

@@ -7,6 +7,8 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
+import us.tractat.kuilt.core.fabric.Flush
+import us.tractat.kuilt.core.fabric.LinkTraits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -23,7 +25,17 @@ import kotlin.coroutines.ContinuationInterceptor
  * (the remote-disconnect half of the `incoming`-completes-on-Torn contract, which `peerMesh`'s
  * drain-latch honours).
  */
-class PeerMeshConformanceTest : SeamConformanceSuite() {
+class PeerMeshConformanceTest : PeerMeshConformance(under = { it })
+
+/** The same mesh on a transport that cannot tell what a close would throw away. So the far end's reports answer a flush. */
+class PeerMeshFlushByReportConformanceTest : PeerMeshConformance(under = { CannotTell(it) }) {
+    private class CannotTell(link: Connection) : Connection by link {
+        override val traits: LinkTraits = link.traits.copy(flush = Flush.No("this rig's transport cannot tell"))
+    }
+}
+
+/** @param under what the mesh gets for each end of the link. */
+abstract class PeerMeshConformance(private val under: (Connection) -> Connection) : SeamConformanceSuite() {
     /** Every link of a mesh is paced, and a paced link names its limit. */
     override fun payloadBudgetGap(): String? = null
 
@@ -42,7 +54,7 @@ class PeerMeshConformanceTest : SeamConformanceSuite() {
     private var joinerConn: HoldableConnection? = null
 
     override fun newLoomPair(): Pair<Loom, Loom> {
-        val (h, j) = connectionPair().let { (h, j) -> HoldableConnection(h) to HoldableConnection(j) }
+        val (h, j) = connectionPair().let { (h, j) -> HoldableConnection(under(h)) to HoldableConnection(under(j)) }
         hostConn = h
         joinerConn = j
         return PeerMeshLoom(PeerId("host"), h) to PeerMeshLoom(PeerId("joiner"), j)

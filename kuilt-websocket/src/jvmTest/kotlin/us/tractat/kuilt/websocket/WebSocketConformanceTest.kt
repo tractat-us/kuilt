@@ -192,17 +192,12 @@ abstract class WebSocketConformance(
     @Test
     fun aLoopbackListenerCannotTakeTheRigPort() = assertLoopbackThiefRefused(port)
 
-    override fun flushFixture(): FlushFixture = when (clientEngine) {
-        OkHttp -> FlushFixture.JoinerUnsupported(
-            "OkHttp's session ignores what WebSocket.send returns, so a frame past its 16 MiB queue is dropped " +
-                "with no error. The host's burst still runs; CioClientWebSocketConformanceTest is the other end.",
-        )
-        else -> FlushFixture.CannotHold(
-            "a real Netty server and a real CIO client leave no test-side hook between the seam and the socket. " +
-                "The burst is what runs here, over the real close; IdentifiedConformanceTest holds a send on the " +
-                "same LinkSeam.",
-        )
-    }
+    /** OkHttp's session cannot tell what it still holds, so there the far end's reports answer. */
+    override fun flushFixture(): FlushFixture = FlushFixture.CannotHold(
+        "a real Netty server and a real client leave no test-side hook between the seam and the socket. " +
+            "The burst is what runs here, over the real close; IdentifiedConformanceTest holds a send on the " +
+            "same LinkSeam.",
+    )
 
     override fun joinTag(): Tag = advertisement(serverLoom.selfPeerId)
 
