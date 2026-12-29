@@ -42,7 +42,7 @@ class WarpLogRecordExporterLostLogTest {
 
     /** The id a log of [replica]'s gets that begins [minute] minutes into the test, with [random] for its random part. */
     private fun author(replica: ReplicaId, minute: Int, random: Uuid = uuid(minute)): ReplicaId =
-        freshLogAuthor(replica, Instant.parse("2027-01-01T00:00:00Z") + minute.minutes, random)
+        freshAuthor(replica, Instant.parse("2027-01-01T00:00:00Z") + minute.minutes, random)
 
     private fun uuid(seed: Int): Uuid = Random(seed).let { Uuid.fromLongs(it.nextLong(), it.nextLong()) }
 
@@ -386,13 +386,13 @@ class WarpLogRecordExporterLostLogTest {
     fun anIdHasSixteenDigitsAndALaterOneIsLower() {
         val at = Instant.parse("2027-01-01T00:00:00Z")
         val none = Uuid.fromLongs(0L, 0L)
-        val ids = listOf(at, at + 1.minutes, Instant.DISTANT_FUTURE).map { freshLogAuthor(device, it, none) }
+        val ids = listOf(at, at + 1.minutes, Instant.DISTANT_FUTURE).map { freshAuthor(device, it, none) }
         assertAll(
             { assertEquals(GOLDEN, ids.first().value) },
             { assertTrue(ids.all { it.value.length == "device~".length + 16 }, "$ids") },
             { assertEquals(ids.sortedDescending(), ids) },
-            { assertNotEquals(ids.first(), freshLogAuthor(device, at, uuid(1))) },
-            { assertEquals("device~zzzzzzzzz0000000", freshLogAuthor(device, Instant.DISTANT_PAST, none).value) },
+            { assertNotEquals(ids.first(), freshAuthor(device, at, uuid(1))) },
+            { assertEquals("device~zzzzzzzzz0000000", freshAuthor(device, Instant.DISTANT_PAST, none).value) },
         )
     }
 

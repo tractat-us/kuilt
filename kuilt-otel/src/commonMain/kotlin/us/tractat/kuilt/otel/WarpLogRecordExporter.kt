@@ -94,7 +94,7 @@ internal fun opCountOf(segment: Rga<LogRecord>): Int = segment.opCount
  * log it is read from. A device that starts without its log counts from 1 again, and a peer that
  * holds the earlier records would then have two records of one id (#4768). So the id belongs to
  * the log, not to the device: a new log gets the given `replica` value, a `~`, and 16 digits for the time
- * it began and a random number ([freshLogAuthor]). A log that loads goes on under the id it was written with.
+ * it began and a random number ([freshAuthor]). A log that loads goes on under the id it was written with.
  *
  * So a store that lasts costs one id for good, and an [InMemoryDurableStore] costs one for each run.
  * To find a device's records among a peer's, leave off the `~` and the 16 digits after it.
@@ -367,10 +367,10 @@ public class WarpLogRecordExporter(
 
     /**
      * The id this exporter's records are written under: a new one until recovery finds a log, and
-     * then that log's ([authorOf]). Never the plain [replica] unless a log written before #4768
+     * then that log's ([AuthorRead.Landed.authorFor]). Never the plain [replica] unless a log written before #4768
      * loaded. Guarded by [lock].
      */
-    private var author: ReplicaId = freshLogAuthor(replica, Clock.System.now(), Uuid.random())
+    private var author: ReplicaId = freshAuthor(replica, Clock.System.now(), Uuid.random())
 
     /** Whether the store names [author], or needs not to. [storeTurn] sees to it before any other write. Guarded by [lock]. */
     private var authorStored: Boolean = false
@@ -806,7 +806,7 @@ public class WarpLogRecordExporter(
 
         private val INDEX_KEY = StoreKey("otel.logs.idx")
 
-        /** Holds a [LogAuthor]. Read only with an index that decodes; without one the log is lost, and its author with it. */
+        /** Holds a [StoredAuthor]. Read only with an index that decodes; without one the log is lost, and its author with it. */
         private val AUTHOR_KEY = StoreKey("otel.logs.author")
         private const val SEGMENT_KEY_PREFIX = "otel.logs.seg."
         private val cbor = Cbor { alwaysUseByteString = true }
@@ -1368,7 +1368,7 @@ public class WarpLogRecordExporter(
             // mint the very ids it holds. So the turns wait for it, as they do for the index.
             is SegmentRead.Refused -> return Load.Refused(read.cause)
         }
-        val stored = when (val read = readAuthor()) {
+        val stored = when (val read = readAuthor(store, AUTHOR_KEY)) {
             is AuthorRead.Refused -> return Load.Refused(read.cause)
             is AuthorRead.Landed -> read
         }
@@ -1410,7 +1410,7 @@ public class WarpLogRecordExporter(
         }
         val loaded = absorb(merged, active, index.active) ?: merged
         val unstored = lock.withLock { author }
-        val author = authorOf(stored, loaded) ?: unstored
+        val author = stored.authorFor(replica) { loaded.seqHighWater(it) > 0L } ?: unstored
         val (lamportHighWater, seqHighWater) =
             highWaterOf(loaded, active, index.lamportHighWater, index.seqHighWater, author)
         return Load.Found(
@@ -1433,54 +1433,10 @@ public class WarpLogRecordExporter(
         )
     }
 
-    /** What the store says of the log's author. */
-    private sealed interface AuthorRead {
-        /** [author] is what the key held. Without one, [undecodable] says whether the key held anything. */
-        class Landed(val author: LogAuthor?, val undecodable: Boolean) : AuthorRead
-
-        class Refused(val cause: Throwable) : AuthorRead
-    }
-
-    private suspend fun readAuthor(): AuthorRead {
-        val bytes = try {
-            store.read(AUTHOR_KEY)
-        } catch (cause: Throwable) {
-            currentCoroutineContext().ensureActive()
-            return AuthorRead.Refused(cause)
-        } ?: return AuthorRead.Landed(author = null, undecodable = false)
-        return runCatchingCancellable { cbor.decodeFromByteArray(LogAuthor.serializer(), bytes) }.fold(
-            onSuccess = { AuthorRead.Landed(it, undecodable = false) },
-            onFailure = { cause ->
-                logger.warn(cause) { "otel.logs: the log's author does not decode; writing under a new one" }
-                AuthorRead.Landed(author = null, undecodable = true)
-            },
-        )
-    }
-
-    /**
-     * Who goes on writing [log], whose index decoded, or `null` when it has to be a new author.
-     *
-     * Nothing [stored] means a build before #4768 wrote the log, under the plain [replica]: a build
-     * that uses another author stores it before the index.
-     *
-     * An author made for another replica is not used, since that device may still write under it. Nor is
-     * one that [log] shows no id of. An older build may have lost this author's log and begun its own, which leaves the
-     * key behind, and the index then counts from too low.
-     */
-    private fun authorOf(stored: AuthorRead.Landed, log: Rga<LogRecord>): ReplicaId? {
-        val known = stored.author
-        return when {
-            stored.undecodable -> null
-            known == null -> replica
-            known.replica == replica && log.seqHighWater(known.author) > 0L -> known.author
-            else -> null
-        }
-    }
-
     /** Store [author], unless it is the plain [replica] or stored already. Throws what the store throws. Must hold [writeMutex]. */
     private suspend fun storeAuthor() {
         val owed = lock.withLock { author.takeIf { !authorStored && it != replica } } ?: return
-        store.write(AUTHOR_KEY, cbor.encodeToByteArray(LogAuthor.serializer(), LogAuthor(replica, owed)))
+        store.write(AUTHOR_KEY, StoredAuthor(replica, owed).encoded())
         lock.withLock { authorStored = true }
     }
 

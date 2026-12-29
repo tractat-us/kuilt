@@ -76,7 +76,7 @@ class PersistenceHealthTest {
     @Test
     fun spanExportMergeAndClearAccountWholeTurns() = runTest {
         val store = HealthStore()
-        val exporter = WarpSpanExporter(replica, store)
+        val exporter = spanExporterWritingAs(replica, store)
         val turns: List<suspend () -> ExportResult> = listOf(
             { exporter.export(healthSpan()) },
             { exporter.merge(ORSet.empty()) },

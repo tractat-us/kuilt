@@ -57,7 +57,7 @@ class WarpSpanExporterFailureReportingTest {
      * adds a second population of lines to the capture — neither changes the retry this class is
      * about, and both would make the counts below harder to read for no gain.
      */
-    private fun exporterFor(store: WriteRefusingStore) = WarpSpanExporter(
+    private fun exporterFor(store: WriteRefusingStore) = spanExporterWritingAs(
         replica = ReplicaId("A"),
         store = store,
     )
