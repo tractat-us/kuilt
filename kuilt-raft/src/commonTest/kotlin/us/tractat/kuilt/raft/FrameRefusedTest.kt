@@ -835,6 +835,13 @@ class FrameRefusedTest {
             ),
         )
         sim.deliverAppendEntries(to = followerId, from = other, term = followerTerm)
+        // The last one is of another kind: the leader's own message, to a node that its log has outgrown.
+        val last = sim.storages.getValue(followerId).entries().last()
+        sim.deliverAppendEntries(
+            to = followerId, from = leaderId, term = followerTerm, prevLogIndex = last.index, prevLogTerm = last.term,
+            entries = listOf(LogEntry(last.index + 1, followerTerm, byteArrayOf(), needs = 1)),
+        )
+        sim.deliverTimeoutNow(to = followerId, from = leaderId, term = followerTerm)
         sim.settle()
 
         assertEquals(

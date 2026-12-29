@@ -7,7 +7,7 @@ import us.tractat.kuilt.raft.RaftRole
  * What a node does in its group, as the engine sees it. The app is told of it in two values, [shown] and [leader].
  *
  * To lead is two duties. A leader copies its log to the others and counts their answers: that is what the others need from it. It
- * also serves the app and the other nodes' proposals. The engine asks for each by name, so that one can be had without the other.
+ * also serves the app and the other nodes' proposals. The engine asks for each by name, since a [Caretaker] has only the first.
  *
  * What kind of leader a node is does not change within a term. The memory of request ids relies on it: a leader that began to serve
  * half way would not know the requests that it had committed before, and would append one of them again.
@@ -48,5 +48,16 @@ internal sealed interface Office {
         override val leader: NodeId get() = self
         override val leads: Boolean get() = true
         override val serves: Boolean get() = true
+    }
+
+    /**
+     * It has won its term, and is too old for its own log (#4572). Somebody has to lead, or its log might never reach a node that can read it. So
+     * it brings the others up to date, and hands over by itself: see [SuccessorSearch]. The apps are told that there is no leader, its own included.
+     */
+    data object Caretaker : Office {
+        override val shown: RaftRole get() = RaftRole.Follower
+        override val leader: NodeId? get() = null
+        override val leads: Boolean get() = true
+        override val serves: Boolean get() = false
     }
 }

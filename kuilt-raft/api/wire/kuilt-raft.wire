@@ -99,6 +99,8 @@ open us.tractat.kuilt.raft.internal.RaftMessage = one of
     entries: list<us.tractat.kuilt.raft.LogEntry>
     leaderCommit: Long
     round: Long (optional)
+    caretaker: Boolean (optional)
+    groupWaits: Boolean (optional)
   AER = fields
     term: Long
     success: Boolean
@@ -126,6 +128,8 @@ open us.tractat.kuilt.raft.internal.RaftMessage = one of
     config: us.tractat.kuilt.raft.ConfigPayload? (optional)
     round: Long (optional)
     needs: Int (optional)
+    caretaker: Boolean (optional)
+    groupWaits: Boolean (optional)
   ISR = fields
     term: Long
     nextOffset: Long

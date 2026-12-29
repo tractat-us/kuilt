@@ -1,6 +1,8 @@
 package us.tractat.kuilt.raft
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import us.tractat.kuilt.store.DurableStore
 import us.tractat.kuilt.store.InMemoryDurableStore
@@ -101,4 +103,15 @@ internal suspend fun sampleNeedsUpdate(node: RaftNode, askForUpdate: () -> Unit)
     // Beside the loop that applies `committed`, which goes quiet at the first entry this kuilt cannot read.
     node.needsUpdate.first { it }
     askForUpdate()
+}
+
+/** @suppress — sample only */
+internal suspend fun sampleGroupWaitsForUpdate(node: RaftNode, show: (String?) -> Unit) {
+    combine(node.needsUpdate, node.groupWaitsForUpdate) { thisOne, group ->
+        when {
+            thisOne -> "Update this app to go on."
+            group -> "The game waits until the others have updated."
+            else -> null
+        }
+    }.distinctUntilChanged().collect(show)
 }

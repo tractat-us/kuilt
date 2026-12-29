@@ -106,6 +106,8 @@ class ProposeEnvelopeReserveTest {
             ),
             leaderCommit = index - 1,
             round = round,
+            caretaker = true,
+            groupWaits = true,
         )
         return cbor.encodeToByteArray(RaftMessage.serializer(), frame).size
     }

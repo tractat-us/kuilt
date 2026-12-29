@@ -644,6 +644,7 @@ public abstract interface class us/tractat/kuilt/raft/RaftNode {
 	public abstract fun getCommitIndex ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getCommitted ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getCompactionFloor ()Lkotlinx/coroutines/flow/StateFlow;
+	public abstract fun getGroupWaitsForUpdate ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getLeader ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getMembership ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun getNeedsUpdate ()Lkotlinx/coroutines/flow/StateFlow;
@@ -1164,6 +1165,7 @@ public final class us/tractat/kuilt/raft/RefusalGate : java/lang/Enum {
 	public static final field TimeoutNowFutureTerm Lus/tractat/kuilt/raft/RefusalGate;
 	public static final field TimeoutNowSelfLeaderOrCandidate Lus/tractat/kuilt/raft/RefusalGate;
 	public static final field TimeoutNowSelfLearner Lus/tractat/kuilt/raft/RefusalGate;
+	public static final field TimeoutNowSelfTooOld Lus/tractat/kuilt/raft/RefusalGate;
 	public static final field TimeoutNowSenderNotEstablishedLeader Lus/tractat/kuilt/raft/RefusalGate;
 	public static final field TimeoutNowStaleTerm Lus/tractat/kuilt/raft/RefusalGate;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

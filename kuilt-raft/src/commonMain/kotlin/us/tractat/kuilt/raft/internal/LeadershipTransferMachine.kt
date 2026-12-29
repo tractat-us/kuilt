@@ -75,7 +75,7 @@ internal class LeadershipTransferMachine(
     /**
      * One in-flight transfer: its [target], the term the transfer [start]ed at ([startTerm] — success
      * requires a leader-authored message from the target at a term strictly above it), the caller's
-     * [deferred], the auto-abandon [timeoutJob], and the [epoch] that stamps this transfer's timer. The
+     * [deferred] (`null` if this node began it by itself, as an [Office.Caretaker]), the auto-abandon [timeoutJob], and the [epoch] that stamps this transfer's timer. The
      * epoch is the generation guard for the auto-timeout: the timer coroutine captures it and passes it
      * back through [signalTimeout]/[onTimeout], so a late `TransferTimeout` from an already-resolved
      * transfer's timer is recognised as stale and ignored (#1232).
@@ -83,7 +83,7 @@ internal class LeadershipTransferMachine(
     private data class InFlight(
         val target: NodeId,
         val startTerm: Long,
-        val deferred: CompletableDeferred<Unit>,
+        val deferred: CompletableDeferred<Unit>?,
         val timeoutJob: Job,
         val epoch: Long,
     )
@@ -102,8 +102,10 @@ internal class LeadershipTransferMachine(
      * resolves and arming the one-election-timeout auto-abandon timer. Returns false (and does nothing)
      * if a transfer is already in flight — the caller rejects the second request; the existing transfer
      * keeps its own deferred and timer.
+     *
+     * Without a [response] nobody asked for it: a caretaker hands over by itself, and [onCancel] leaves that alone.
      */
-    fun start(target: NodeId, startTerm: Long, response: CompletableDeferred<Unit>): Boolean {
+    fun start(target: NodeId, startTerm: Long, response: CompletableDeferred<Unit>?): Boolean {
         if (inFlight != null) return false
         val epoch = ++epochCounter
         val timeoutJob = scope.launch {
@@ -150,7 +152,7 @@ internal class LeadershipTransferMachine(
         val current = inFlight ?: return false
         if (sender != current.target || term <= current.startTerm) return false
         current.timeoutJob.cancel()
-        current.deferred.complete(Unit)
+        current.deferred?.complete(Unit)
         inFlight = null
         return true
     }
@@ -170,9 +172,12 @@ internal class LeadershipTransferMachine(
     /**
      * Explicit application cancel: fail the deferred and clear state. Returns the cancelled target for the
      * engine to trace, or null if nothing was in flight (no-op).
+     *
+     * An app can only cancel what an app asked for, on this node, whether it still leads or not. A hand-over that this node began by itself is
+     * not the app's: it was told of none, and could keep the group without a leader.
      */
     fun onCancel(): NodeId? {
-        val current = inFlight ?: return null
+        val current = inFlight?.takeIf { it.deferred != null } ?: return null
         failWith(current, LeadershipTransferException("leadership transfer to ${current.target.value} was cancelled"))
         return current.target
     }
@@ -203,7 +208,7 @@ internal class LeadershipTransferMachine(
 
     private fun failWith(current: InFlight, cause: LeadershipTransferException) {
         current.timeoutJob.cancel()
-        current.deferred.completeExceptionally(cause)
+        current.deferred?.completeExceptionally(cause)
         inFlight = null
     }
 }

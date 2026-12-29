@@ -90,6 +90,9 @@ public class FakeRaftNode(
     private val _needsUpdate = MutableStateFlow(false)
     override val needsUpdate: StateFlow<Boolean> = _needsUpdate.asStateFlow()
 
+    private val _groupWaitsForUpdate = MutableStateFlow(false)
+    override val groupWaitsForUpdate: StateFlow<Boolean> = _groupWaitsForUpdate.asStateFlow()
+
     private val committedChannel = Channel<Committed>(
         capacity = DeliveryPolicy.DEFAULT_CAPACITY,
         onBufferOverflow = BufferOverflow.SUSPEND,
@@ -266,6 +269,11 @@ public class FakeRaftNode(
      */
     public fun setNeedsUpdate(needed: Boolean) {
         _needsUpdate.value = needed
+    }
+
+    /** Set [groupWaitsForUpdate]. A real group has no [leader] then, so set that to `null` as well. */
+    public fun setGroupWaitsForUpdate(waits: Boolean) {
+        _groupWaitsForUpdate.value = waits
     }
 
     /**

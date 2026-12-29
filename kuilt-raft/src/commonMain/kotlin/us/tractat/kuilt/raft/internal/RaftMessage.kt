@@ -106,6 +106,10 @@ internal sealed interface RaftMessage {
          * may have advanced during transit (round-slip bug, BLOCKER 1a).
          */
         val round: Long = 0L,
+        /** The sender leads and serves nobody, since it is too old for its own log. See [Office.Caretaker]. */
+        val caretaker: Boolean = false,
+        /** Said by a [caretaker]: no voter that answers it can take over. */
+        val groupWaits: Boolean = false,
     ) : RaftMessage
 
     /** Response includes §5.3 fast-backup fields for efficient log reconciliation. */
@@ -137,7 +141,7 @@ internal sealed interface RaftMessage {
      * Carried on every chunk (it is tiny relative to the state) so the installer can adopt it
      * regardless of which chunk it finalizes on; `null` when the covered prefix held no config change.
      *
-     * [needs] is [SnapshotMeta.needs], on every chunk as well.
+     * [needs] is [SnapshotMeta.needs], on every chunk as well. [caretaker] and [groupWaits] are as in [AppendEntries].
      *
      * [round] echoes the leader's [ReadIndexTracker.round] at send time; it is returned in
      * [InstallSnapshotResponse.echoedRound] so the leader can credit the ACK to the correct round
@@ -158,6 +162,8 @@ internal sealed interface RaftMessage {
         val config: ConfigPayload? = null,
         val round: Long = 0L,
         val needs: Int = 0,
+        val caretaker: Boolean = false,
+        val groupWaits: Boolean = false,
     ) : RaftMessage
 
     /**

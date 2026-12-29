@@ -57,6 +57,9 @@ public sealed interface RaftMetric {
      * This node won the election and became leader for [term].
      *
      * [elapsed] is the wall-time from [ElectionStarted] for the same [term].
+     *
+     * A node that is too old for its log ([RaftNode.needsUpdate]) reports it too, though it leads only to hand over and its [RaftNode.role] does not
+     * say so.
      */
     public data class ElectionWon(val term: Long, val elapsed: Duration) : RaftMetric
 

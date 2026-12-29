@@ -27,7 +27,10 @@ public sealed interface RaftTraceEvent {
         val lastLogTerm: Long,
     ) : RaftTraceEvent
 
-    /** Node became leader. */
+    /**
+     * Node became leader. A node that is too old for its log ([RaftNode.needsUpdate]) reports it as well when it wins, though it leads only to hand over
+     * and its [RaftNode.role] does not say so.
+     */
     public data class BecomeLeader(override val clock: Long, val node: NodeId, val term: Long) : RaftTraceEvent
 
     /** Node stepped down to follower. */
@@ -218,7 +221,8 @@ public sealed interface RaftTraceEvent {
 
     /**
      * The leader started a leadership transfer to [target].
-     * Proposals are blocked until the transfer completes or is abandoned.
+     * Proposals are blocked until the transfer completes or is abandoned. [RaftNode.transferLeadership] starts one, and so does a leader that is too old
+     * for its log, by itself.
      */
     public data class LeadershipTransferStarted(
         override val clock: Long,

@@ -21,6 +21,7 @@ public final class us/tractat/kuilt/cluster/AttachmentDirectoryKt {
 public final class us/tractat/kuilt/cluster/ClusterClient {
 	public final fun close (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getCommitted ()Lkotlinx/coroutines/flow/Flow;
+	public final fun getGroupWaitsForUpdate ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getNeedsUpdate ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun getRole ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun propose ([BJLkotlin/coroutines/Continuation;)Ljava/lang/Object;

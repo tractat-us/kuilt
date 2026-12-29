@@ -45,6 +45,8 @@ class ConfigEntryBudgetTest {
             entries = listOf(LogEntry(number, number, byteArrayOf(), config = payload)),
             leaderCommit = number,
             round = round,
+            caretaker = true,
+            groupWaits = true,
         )
         return raftCbor.encodeToByteArray(RaftMessage.serializer(), frame).size
     }

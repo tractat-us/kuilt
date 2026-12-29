@@ -126,6 +126,8 @@ class SnapshotEnvelopeReserveTest {
             done = false,
             config = config,
             round = round,
+            caretaker = true,
+            groupWaits = true,
         )
         return cbor.encodeToByteArray(RaftMessage.serializer(), frame).size
     }
