@@ -91,7 +91,7 @@ public final class us/tractat/kuilt/quilter/CutFrontier$Companion {
 }
 
 public final class us/tractat/kuilt/quilter/FugueGcCoordinator : us/tractat/kuilt/core/ScopedCloseable {
-	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lkotlinx/coroutines/CoroutineScope;)V
+	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lkotlinx/coroutines/CoroutineScope;)V
 }
 
 public abstract interface class us/tractat/kuilt/quilter/MonotonicMillis {
@@ -372,6 +372,7 @@ public abstract interface annotation class us/tractat/kuilt/quilter/QuilterInter
 public final class us/tractat/kuilt/quilter/QuilterKt {
 	public static final fun Quilter-vsEfi8Q (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlinx/serialization/BinaryFormat;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;)Lus/tractat/kuilt/quilter/Quilter;
 	public static synthetic fun Quilter-vsEfi8Q$default (Lus/tractat/kuilt/core/Seam;Lus/tractat/kuilt/crdt/Quilted;Lkotlinx/serialization/KSerializer;Lkotlinx/coroutines/CoroutineScope;Ljava/lang/String;Lus/tractat/kuilt/quilter/QuilterConfig;Lus/tractat/kuilt/quilter/MonotonicMillis;Lkotlinx/serialization/BinaryFormat;Lkotlin/jvm/functions/Function1;Lkotlin/random/Random;ILjava/lang/Object;)Lus/tractat/kuilt/quilter/Quilter;
+	public static final fun freshReplicaId-ngToHgY (Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class us/tractat/kuilt/quilter/ReplicationTimeGuardKt {
@@ -380,8 +381,8 @@ public final class us/tractat/kuilt/quilter/ReplicationTimeGuardKt {
 }
 
 public final class us/tractat/kuilt/quilter/RgaGcCoordinator : us/tractat/kuilt/core/ScopedCloseable {
-	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;)V
-	public synthetic fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;)V
+	public synthetic fun <init> (Lkotlinx/coroutines/flow/StateFlow;Lkotlinx/coroutines/flow/StateFlow;Lkotlin/jvm/functions/Function1;Lus/tractat/kuilt/quilter/WindowPolicy;Lkotlinx/coroutines/CoroutineScope;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
 public abstract interface class us/tractat/kuilt/quilter/WindowPolicy {
@@ -392,5 +393,11 @@ public abstract interface class us/tractat/kuilt/quilter/WindowPolicy {
 public final class us/tractat/kuilt/quilter/WindowPolicy$Companion {
 	public final fun byCount (I)Lus/tractat/kuilt/quilter/WindowPolicy;
 	public final fun never ()Lus/tractat/kuilt/quilter/WindowPolicy;
+}
+
+public final class us/tractat/kuilt/quilter/WriteTooLarge : java/lang/IllegalArgumentException {
+	public fun <init> (II)V
+	public final fun getFrameBytes ()I
+	public final fun getLimitBytes ()I
 }
 

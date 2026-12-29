@@ -213,9 +213,14 @@ public interface Seam {
     public val capability: StateFlow<TransportCapability>
 
     /**
-     * Frames received from peers, in send order, delivered to **a single collector**.
+     * Frames received from peers, each peer's in send order, delivered to **a single collector**.
      * Cold/single-collection semantics: collect once per [Seam]; fan-out consumers
      * wrap with `shareIn`. A second concurrent collector is unsupported and will race.
+     *
+     * **One exception to the order: two peers that dial each other at one moment,** on a fabric where both can dial. Two links open, and one of
+     * them is closed. If that one opens here more than 2 s after the other, what the peer had written on it comes late: after frames that it sent
+     * later, as one run in its own order. Nothing is lost or repeated. Up to 2 s, the frames of the first wait for the second, so mostly nobody
+     * notices. If your protocol cannot bear even that, number the frames, or send the second when the first has been answered (#4855).
      *
      * **Termination contract:** this flow **completes** (the collection terminates normally)
      * once the seam reaches [SeamState.Torn] — whether via a local [close] call or a
@@ -426,4 +431,38 @@ public interface Seam {
      *   does not wait.
      */
     public suspend fun flush(timeout: Duration): FlushOutcome
+
+    /**
+     * How many bytes have come straight from [peer] so far, or `null` if this seam cannot tell.
+     *
+     * **It is a sign of life while a large frame is on its way.** Nothing else gets through meanwhile, no ping and no pong, and
+     * over a slow link that can take minutes. The bytes of that frame show that the peer is there. `HeartbeatPartitionDetector` in
+     * `:kuilt-liveness` looks at this once an interval, and takes growth as a sign (#3620).
+     *
+     * ## What a number promises
+     *
+     * - **The bytes of an unfinished frame are in it.** A seam that can count whole frames only answers `null`: the reader of
+     *   [incoming] knows those already.
+     * - **Only what the peer's own seam sent is in it.** What a link says for itself, such as that it has taken a frame, is not. It
+     *   would go on after the app at the far end has stopped.
+     * - **It does not go down while the peer stays in [peers]** on one session. When a link replaces another, it goes on from there.
+     *   Once the peer has left, or the seam has moved to another connection, it may start again from zero. So a lower number means
+     *   a new start. It never means silence.
+     * - **Only a peer with a direct link has one.** Frames that another peer passed on count for the peer that passed them on.
+     *
+     * **A link that counts this way also has to notice by itself that it is dead,** and let its far end go once that end stops taking what
+     * is sent to it. A room that waits for an answer lets its time stand still while the question is queued on this device. On a dead
+     * link that says nothing, one queued Hello can then take the whole 10 minutes of a return, where a new link might have worked.
+     *
+     * `null` for [selfId], for a peer that is not in [peers], and on every seam that cannot count this way. Compare two
+     * readings, and read nothing else into the size: it counts whatever shares the link, framing included.
+     *
+     * ## What a decorator owes
+     *
+     * The answer of the seam below, under that seam's id for the peer. **There is no default, because a decorator that forgot to
+     * pass it on would look like a fabric that cannot tell.** Class delegation (`Seam by inner`) passes it on.
+     *
+     * It does not suspend, and may be called from any thread.
+     */
+    public fun arrivedFrom(peer: PeerId): Long?
 }

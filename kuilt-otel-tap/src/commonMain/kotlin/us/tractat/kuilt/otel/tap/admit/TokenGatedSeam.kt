@@ -90,6 +90,9 @@ internal class TokenGatedSeam(
             is GateRole.Prover -> inner.peers
         }
 
+    /** A peer that has not proved itself is not here, so nothing is said of it. */
+    override fun arrivedFrom(peer: PeerId): Long? = if (peer in peers.value) inner.arrivedFrom(peer) else null
+
     override val incoming: Flow<Swatch> get() = relayed.incoming
 
     init {

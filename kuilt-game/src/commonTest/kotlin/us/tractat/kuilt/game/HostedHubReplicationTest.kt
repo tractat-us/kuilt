@@ -16,7 +16,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.PeerId
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.Rga
@@ -39,7 +38,7 @@ import kotlin.time.Instant
 
 /**
  * Gating integration test for the hosted-game hub: prove **prompt, in-order** RGA chat
- * forward-flow under [gameHost] over a star-shaped `meshSeam`, and that the cluster **survives**
+ * forward-flow under [gameHost] over a star-shaped `peerMesh`, and that the cluster **survives**
  * a client dropping off the fabric (no crash, survivors keep replicating).
  *
  * These are the first tests to drive [gameHost]/[gameJoin] over a star where the hub is the only
@@ -174,7 +173,7 @@ class HostedHubReplicationTest {
     /**
      * One holder for a started star + hosted game: the [hub] Seam, its [source] (so reconnect
      * tests can admit a fresh link via `source.offer(hubEnd)`), the chat [Quilter]s on the host
-     * and each client, and the dispatcher (so reconnect can build a fresh `meshSeam` on the same
+     * and each client, and the dispatcher (so reconnect can build a fresh `peerMesh` on the same
      * virtual clock).
      */
     private inner class HostedStarGame(
@@ -222,14 +221,14 @@ class HostedHubReplicationTest {
             // Admit the link on both ends concurrently — the mesh preambles must cross in parallel.
             val clientMesh = coroutineScope {
                 async { star.source.offer(hubEnd) }
-                async { hubMesh(LinkMemory(reconId), listOf(clientEnd), dispatcher, Random(900L + i)) }.await()
+                async { hubMesh(reconId, listOf(clientEnd), dispatcher, Random(900L + i)) }.await()
             }
             val reconGossip = GossipSeam(
                 base = clientMesh,
                 random = Random(910L + i),
                 clock = { Instant.fromEpochMilliseconds(0) },
             ).also { it.start(scope) }
-            val reconSession = scope.gameJoin(reconGossip, raftConfig = fastRaftConfig(seed = 900L + i), presenceClock = MonotonicMillis { test.testScheduler.currentTime }, presenceRandom = Random(900L + i))
+            val reconSession = scope.gameJoin(reconGossip, raftConfig = fastRaftConfig(seed = 900L + i), presenceClock = MonotonicMillis { test.testScheduler.currentTime }, presenceRandom = Random(900L + i), presenceWallClock = test.virtualWallClock())
             return chatQuilter(reconSession, scope, MonotonicMillis { test.testScheduler.currentTime }, chatConfig, Random(920L + i))
         }
     }
@@ -270,7 +269,7 @@ class HostedHubReplicationTest {
             )
         }
         val joinDeferreds = star.clients.mapIndexed { i, client ->
-            async { backgroundScope.gameJoin(client, raftConfig = fastRaftConfig(seed = (i + 2).toLong()), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2)) }
+            async { backgroundScope.gameJoin(client, raftConfig = fastRaftConfig(seed = (i + 2).toLong()), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2), presenceWallClock = virtualWallClock()) }
         }
         advanceTimeBy(2000)
         runCurrent()

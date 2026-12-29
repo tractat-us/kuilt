@@ -32,8 +32,8 @@ import kotlin.time.Instant
  *
  * #2058's table filed `GossipSeam` under "delegate's unchanged — neither adds bytes", and that is
  * **wrong for `GossipSeam`**: `broadcast` wraps the payload in a [GossipFrame] (magic, version, TTL,
- * origin id, sequence) so receivers can dedup and re-flood it. Only `sendTo` passes through
- * unwrapped. [Seam.maxPayloadBytes] settles which of the two the published number follows — subtract
+ * origin id, sequence) so receivers can dedup and re-flood it. Only `sendTo` does without, and adds
+ * a [MarkedFrame]'s four bytes at most. [Seam.maxPayloadBytes] settles which of the two the published number follows — subtract
  * **unconditionally**, "even when the overhead is only paid on some routes", because a budget that
  * moved with the route is a TOCTOU trap for a caller that reads it and then sends.
  *
@@ -44,7 +44,7 @@ class GossipPayloadBudgetTest {
 
     /**
      * The overlay reserves the relay header on every send, so its budget is strictly below its
-     * base's — even though the `sendTo` route never pays it.
+     * base's — even though the `sendTo` route never pays all of it.
      */
     @Test
     fun theOverlayHoldsBackItsRelayHeaderOnEveryRoute() = runTest {
@@ -71,7 +71,7 @@ class GossipPayloadBudgetTest {
                     BASE_BUDGET - header,
                     overlay.maxPayloadBytes,
                     "broadcast wraps every payload in a GossipFrame, so those bytes come out of the caller's " +
-                        "budget — unconditionally, even though sendTo passes through unwrapped",
+                        "budget — unconditionally, even though sendTo adds four bytes at most",
                 )
             },
         )
@@ -164,5 +164,6 @@ private class BudgetedSeam(initial: Int?) : Seam {
 
     override suspend fun close(reason: CloseReason) = Unit
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

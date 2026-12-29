@@ -169,6 +169,8 @@ public class FlakyLifecycleSeam(
         delegate.sendTo(peer, payload)
     }
 
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
+
     /** The wrapped seam's answer. This one queues nothing: a frame it cannot pass on is dropped or refused. */
     override suspend fun flush(timeout: Duration): FlushOutcome =
         if (isTorn) FlushOutcome.Failed(SeamTorn("Seam for $selfId is torn")) else delegate.flush(timeout)

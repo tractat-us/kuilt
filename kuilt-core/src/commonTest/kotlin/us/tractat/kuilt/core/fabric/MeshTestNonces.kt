@@ -14,22 +14,30 @@ internal fun meshNonce(vararg leading: Byte): ByteArray =
 
 // ── a far end played by hand: what it puts on the raw link, and what it finds there ──
 
+/** That of a far end that has a link and no doubt about it. A second link of its is a draw, so a test picks the nonces. */
+internal val TRUSTING = LinkStanding(number = 0, trustsNoLink = false)
+
 /** Says all that a mesh's greeting waits for, both frames at once. The far end takes in what its [Connection.traits] say. */
-internal suspend fun Connection.greetMesh(id: PeerId, nonce: ByteArray, drops: Long = 0, heard: Long = 0) =
-    meshGreeting(id, nonce, drops, heard, takes = traits.largestPacedFrame).forEach { send(it) }
+internal suspend fun Connection.greetMesh(id: PeerId, nonce: ByteArray, standing: LinkStanding = TRUSTING) =
+    meshGreeting(id, nonce, standing, takes = traits.largestPacedFrame).forEach { send(it) }
 
 /** The two frames of [greetMesh]: the Hello and the `Open`. */
 internal fun meshGreeting(
     id: PeerId,
     nonce: ByteArray,
-    drops: Long = 0,
-    heard: Long = 0,
+    standing: LinkStanding = TRUSTING,
     takes: Int = DEFAULT_PACED_FRAME_BYTES,
 ): List<ByteArray> {
     val settings = LinkSettings(offers = setOf(Paced, Replaceable), needs = emptySet())
     val hello = LinkHello(id, settings.offers)
-    val open = AgreedFeatures(hello, hello).open(OwnEnd(settings.window, takes, ReplaceableSettings(nonce, drops, heard)))
+    val open = AgreedFeatures(hello, hello).open(OwnEnd(settings.window, takes, ReplaceableSettings(nonce, standing)))
     return listOf(Hello.encode(hello), requireNotNull(open))
+}
+
+/** How a mesh said that it stands with its far end, in [open], the second frame that it sends. */
+internal fun meshStandingIn(open: ByteArray): LinkStanding {
+    val both = LinkHello(PeerId("either"), setOf(Paced, Replaceable))
+    return Replaceable.settings.read(AgreedFeatures(both, both).read(open).getValue(Replaceable)).standing
 }
 
 /** Who a mesh said it is. Fails by name if [frame] is no Hello. */
@@ -57,14 +65,14 @@ internal fun meshPayloadOrNull(frame: ByteArray): ByteArray? {
 /** The next payload a mesh put on the link, past the greeting and any report. */
 internal suspend fun Connection.nextMeshPayload(): ByteArray = incoming.mapNotNull(::meshPayloadOrNull).first()
 
-/** A far end that greets for real and reads all it is sent, so it is never taken for one that has stopped. */
+/** A far end that greets for real, as [TRUSTING], and reads all it is sent, so it is never taken for one that has stopped. */
 internal fun CoroutineScope.launchReadingFarEnd(conn: Connection, id: PeerId, nonce: ByteArray, dispatcher: CoroutineContext) =
     launch { greetAndRead(conn, id, nonce, dispatcher) }
 
 /** The whole life of that far end. It throws if it is not let in. */
 internal suspend fun greetAndRead(conn: Connection, id: PeerId, nonce: ByteArray, dispatcher: CoroutineContext) {
     val settings = LinkSettings(offers = setOf(Paced, Replaceable), needs = setOf(Paced, Replaceable))
-    FormedLink.greet(conn, LinkMemory(id), settings, LinkAdmission.AcceptAll, dispatcher, Always(nonce)).connection.incoming.collect {}
+    FormedLink.greet(conn, id, settings, LinkAdmission.AcceptAll, dispatcher, Always(nonce), standing = { TRUSTING }).connection.incoming.collect {}
 }
 
 /** Draws [bytes] every time, so that a test picks which link wins a tie. */

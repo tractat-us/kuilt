@@ -12,7 +12,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -22,8 +21,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Stands up a small TCP **cluster** over real loopback sockets: a hub peer A builds a
- * [meshSeam] to peer B, then a late joiner C dials in and is admitted with [Mesh.addLink].
- * Each spoke (B, C) is itself a single-link [meshSeam] to A, so all three speak the same
+ * [peerMesh] to peer B, then a late joiner C dials in and is admitted with [Mesh.addLink].
+ * Each spoke (B, C) is itself a single-link [peerMesh] to A, so all three speak the same
  * greeting on the wire. This proves the cluster path end-to-end — the mesh
  * handshake, dynamic join, broadcast, and per-sender attribution — over real TCP, not just
  * the 2-peer `greeted` path that [TcpConformanceTest] and [TcpRoundTripTest] exercise.
@@ -52,8 +51,8 @@ class TcpClusterExampleTest {
 
                 // Hub A weaves a mesh to B; B weaves its own single-link mesh to A. Run concurrently
                 // so the greetings cross in parallel (serial would deadlock).
-                val hubDeferred = async { hubMesh(LinkMemory(a), listOf(aToB), Dispatchers.IO) }
-                val bMeshDeferred = async { hubMesh(LinkMemory(b), listOf(bToA), Dispatchers.IO) }
+                val hubDeferred = async { hubMesh(a, listOf(aToB), Dispatchers.IO) }
+                val bMeshDeferred = async { hubMesh(b, listOf(bToA), Dispatchers.IO) }
                 val hub = hubDeferred.await()
                 val bMesh = bMeshDeferred.await()
 
@@ -61,7 +60,7 @@ class TcpClusterExampleTest {
 
                 // Late joiner C dials in: A admits it via addLink while C weaves its own mesh to A.
                 val joinDeferred = async { hub.addLink(aToC) }
-                val cMeshDeferred = async { hubMesh(LinkMemory(c), listOf(cToA), Dispatchers.IO) }
+                val cMeshDeferred = async { hubMesh(c, listOf(cToA), Dispatchers.IO) }
                 joinDeferred.await()
                 val cMesh = cMeshDeferred.await()
 

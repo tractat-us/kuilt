@@ -8,7 +8,7 @@ similar because they all "combine" something. The practical way to choose is:
 |------|-----------|------|
 | `Connection` | — | The point-to-point SPI a transport implements: a duplex, message-framed link between *exactly two* peers. **Not** a `Seam`. |
 | [`identified()`](fabric-kit.md#identified-a-2-peer-link) → `LinkSeam` | **Connection → Seam** | One link whose two identities are known, presented as a 2-peer `Seam` (`broadcast == sendTo(remote)`). |
-| [`meshSeam()`](fabric-kit.md#meshseam-an-n-peer-mesh) → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`. |
+| [`peerMesh()`](fabric-kit.md#peermesh-an-n-peer-mesh) → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`. |
 | [`CompositeLoom`](multipath.md) → `CompositeSeam` | **Seams → Seam** | *Transport multiplexer.* Several `Seam`s (plies) for the **same** logical session, bonded into one multipath `Seam`. |
 | `MuxSeam` | **Seam → Seams** | *Channel splitter (byte-tagged).* One `Seam` fanned into several `Seam` views, each keyed by a 1-byte tag (hard ceiling: 256 channels). Fixed internal channels; single upstream collection. |
 | `NamedMux` | **Seam → Seams** | *Channel splitter (string-keyed).* Like `MuxSeam` but frames carry a UTF-8 name prefix — effectively unlimited application namespace. Used by `gameHost`/`gameJoin` to multiplex the Raft channel + app envelope over one session. |
@@ -16,24 +16,24 @@ similar because they all "combine" something. The practical way to choose is:
 
 ## Mesh vs. composite — opposite sides of the boundary
 
-The two that invite the most confusion are **`meshSeam()` and
+The two that invite the most confusion are **`peerMesh()` and
 `CompositeLoom`**, because both sound like "join several things into one
 `Seam`". They sit on **opposite sides** of the `Seam` boundary:
 
-- `meshSeam()` is a **topology builder** (`Connection → Seam`) — it *creates* a `Seam`
+- `peerMesh()` is a **topology builder** (`Connection → Seam`) — it *creates* a `Seam`
   out of raw links that aren't `Seam`s yet.
 - `CompositeLoom` is a **transport multiplexer** (`Seam → Seam`) — it *consumes*
   finished `Seam`s and bonds them.
 
 So they don't compete: a mesh turns links *into* a session, while a composite
 bonds several sessions for *one* peer-set into a single multipath view. They
-don't even compose by type today — `meshSeam()` takes `List<Connection>`, not
+don't even compose by type today — `peerMesh()` takes `List<Connection>`, not
 `List<Seam>` — so "a mesh whose every link is itself multipath" would be a new
 abstraction, not a tweak to either.
 
 ## Where each one is documented
 
-- `Connection`, `identified()`, and `meshSeam()` — the [Fabric kit](fabric-kit.md).
+- `Connection`, `identified()`, and `peerMesh()` — the [Fabric kit](fabric-kit.md).
 - `CompositeLoom` and bonding several transports — [Multipath](multipath.md).
 - `MuxSeam` channel multiplexing — see
   [Quilter](crdt-quilter.md), which uses it to let several

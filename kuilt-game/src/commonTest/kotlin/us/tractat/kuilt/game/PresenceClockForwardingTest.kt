@@ -33,7 +33,7 @@ class PresenceClockForwardingTest {
     @Test
     fun gamePresenceReadsTheClockItIsGiven() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
         val reads = atomic(0)
-        val presence = GamePresence(seats(InMemoryLoom(), 1).single(), backgroundScope, clock = countingClock(reads), random = Random(1))
+        val presence = GamePresence(seats(InMemoryLoom(), 1).single(), backgroundScope, clock = countingClock(reads), random = Random(1), wallClock = virtualWallClock())
 
         presence.declareHost()
 
@@ -58,7 +58,7 @@ class PresenceClockForwardingTest {
             )
         }
         val join = async {
-            backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = countingClock(joinReads), presenceRandom = Random(2L))
+            backgroundScope.gameJoin(joinSeam, raftConfig = fastRaftConfig(seed = 2L), presenceClock = countingClock(joinReads), presenceRandom = Random(2L), presenceWallClock = virtualWallClock())
         }
         host.await()
         join.await()
@@ -70,6 +70,7 @@ class PresenceClockForwardingTest {
                 spectateAdmissionTimeout = 200.milliseconds,
                 presenceClock = countingClock(spectateReads),
                 presenceRandom = Random(3L),
+                presenceWallClock = virtualWallClock(),
             )
         }
 

@@ -159,13 +159,14 @@ private fun Socket.cut() {
  *   takes. A link too slow for one report in this time is let go while it is open, too.
  * @property total for a far end that goes on sending. The largest window takes 40 s on the slowest link that is kept, and
  *   a kuilt sends nothing once it has read up to our end of the stream.
- * @property bytes one frame of the largest size, which the far end may be in the middle of.
+ * @property bytes one frame of the largest size, which the far end may be in the middle of, and 1 MiB for what it sent
+ *   around it.
  * @property unsent for our last bytes to go out after that, to a far end that has not read them. Then they are dropped.
  */
 internal class Lateness(
     val silence: Duration = 10.seconds,
     val total: Duration = 60.seconds,
-    val bytes: Long = DEFAULT_MAX_FRAME_SIZE.toLong(),
+    val bytes: Long = DEFAULT_MAX_FRAME_SIZE + 1024L * 1024,
     val unsent: Duration = 60.seconds,
 )
 

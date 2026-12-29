@@ -56,6 +56,12 @@ internal sealed interface LinkLoss {
 /** Whether to end the link with [Connection.abort]. A polite close could wait for the far end. */
 internal val LinkLoss.needsCut: Boolean get() = this !is LinkLoss.SendFailed
 
+/** What to give an app as the reason. */
+internal fun LinkLoss.asThrowable(): Throwable = when (this) {
+    is LinkLoss.Transport -> cause
+    LinkLoss.Stalled, LinkLoss.PathOut, is LinkLoss.BrokenRules, is LinkLoss.SendFailed -> PacedLinkException("the link is lost: $this", loss = this)
+}
+
 /** A send on, or a read of, a paced link that is no more. */
 internal class PacedLinkException(
     message: String,
@@ -109,6 +115,7 @@ internal class PacedConnection(
     own: PacedSettings,
     dispatcher: CoroutineContext,
     stallBound: Duration,
+    pathBound: Duration = DEFAULT_PATH_BOUND,
     source: TimeSource = TimeSource.Monotonic,
     private val onLost: (LinkLoss) -> Unit,
 ) : Connection {
@@ -156,9 +163,14 @@ internal class PacedConnection(
         }
     }
 
+    private val arrivedBytes = atomic(0L)
+
+    /** How many bytes of the far end's frames have come, unfinished ones included. Its reports do not count ([us.tractat.kuilt.core.Seam.arrivedFrom]). */
+    val arrived: Long get() = arrivedBytes.value
+
     private val lock = reentrantLock()
     private val outbox = ArrayDeque<Outgoing>()
-    private val pace = LinkPace(far.window, own.window, stallBound)
+    private val pace = LinkPace(far.window, own.window, stallBound, pathBound = pathBound)
 
     /** Why nothing more can be sent, once that is so. */
     private var sendsOver: PacedLinkException? = null
@@ -259,6 +271,7 @@ internal class PacedConnection(
     private fun take(frame: PacedFrame): String? = when (frame) {
         is PacedFrame.Refused -> frame.reason
         is PacedFrame.Piece -> pace.pieceArrived(frame.payload.size, time.now(), frame.more)?.toString() ?: run {
+            arrivedBytes.addAndGet((PacedFrame.TAG_BYTES + frame.payload.size).toLong())
             room.trySend(frame)
             lookWhetherQuiet()
             null

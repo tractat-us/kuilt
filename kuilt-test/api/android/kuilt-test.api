@@ -26,6 +26,7 @@ public final class us/tractat/kuilt/test/ControllableLoom : us/tractat/kuilt/cor
 }
 
 public final class us/tractat/kuilt/test/ControllableSeam : us/tractat/kuilt/core/Seam {
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -67,6 +68,7 @@ public final class us/tractat/kuilt/test/FakeSeam : us/tractat/kuilt/core/Seam {
 	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Set;Lus/tractat/kuilt/core/SeamState;Lus/tractat/kuilt/core/DeliveryPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Set;Lus/tractat/kuilt/core/SeamState;Lus/tractat/kuilt/core/DeliveryPolicy;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun addPeer-ngToHgY (Ljava/lang/String;)V
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun deliver (Lus/tractat/kuilt/core/Swatch;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -83,6 +85,7 @@ public final class us/tractat/kuilt/test/FakeSeam : us/tractat/kuilt/core/Seam {
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun removePeer-ngToHgY (Ljava/lang/String;)V
 	public fun sendTo-PW_baCY (Ljava/lang/String;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setArrived-t5-yf_A (Ljava/lang/String;Ljava/lang/Long;)V
 	public final fun tear (Lus/tractat/kuilt/core/CloseReason;)V
 	public static synthetic fun tear$default (Lus/tractat/kuilt/test/FakeSeam;Lus/tractat/kuilt/core/CloseReason;ILjava/lang/Object;)V
 	public final fun weave ()V
@@ -223,6 +226,7 @@ public final class us/tractat/kuilt/test/FaultyLoom : us/tractat/kuilt/core/Loom
 public final class us/tractat/kuilt/test/FaultySeam : us/tractat/kuilt/core/Seam {
 	public fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/test/FaultProfile;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/test/TeardownFault;)V
 	public synthetic fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/CoroutineScope;Lus/tractat/kuilt/test/FaultProfile;Lus/tractat/kuilt/core/DeliveryPolicy;Lus/tractat/kuilt/test/TeardownFault;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun flush-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -257,6 +261,7 @@ public final class us/tractat/kuilt/test/FlakyLifecycleLoom : us/tractat/kuilt/c
 
 public final class us/tractat/kuilt/test/FlakyLifecycleSeam : us/tractat/kuilt/core/Seam {
 	public fun <init> (Lus/tractat/kuilt/core/Seam;Lkotlinx/coroutines/CoroutineScope;)V
+	public fun arrivedFrom-ngToHgY (Ljava/lang/String;)Ljava/lang/Long;
 	public final fun blip-VtjQ1oo (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun broadcast ([BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun close (Lus/tractat/kuilt/core/CloseReason;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -406,6 +411,7 @@ public final class us/tractat/kuilt/test/fabric/MeshHarnessKt {
 public final class us/tractat/kuilt/test/fabric/OneSidedLink {
 	public fun <init> (Lus/tractat/kuilt/core/fabric/Connection;Lus/tractat/kuilt/core/fabric/Connection;)V
 	public final fun die (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun dieUnnoticed (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getAsleep ()Lus/tractat/kuilt/core/fabric/Connection;
 	public final fun getAwake ()Lus/tractat/kuilt/core/fabric/Connection;
 }

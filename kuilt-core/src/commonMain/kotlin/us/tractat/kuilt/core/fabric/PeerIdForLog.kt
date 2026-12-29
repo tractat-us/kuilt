@@ -11,11 +11,14 @@ import us.tractat.kuilt.core.PeerId
  * long it was. An ordinary id comes out as it is.
  */
 @CoreInternalApi
-public fun PeerId.forLog(): String {
-    if (value.length <= LOGGED_ID) return value.escaped()
+public fun PeerId.forLog(): String = value.forLog(LOGGED_ID)
+
+/** Text that somebody else may have written, as [PeerId.forLog]. It is cut after [atMost] characters. */
+internal fun String.forLog(atMost: Int): String {
+    if (length <= atMost) return escaped()
     // Not between the two halves of one character.
-    val cut = if (value[LOGGED_ID - 1].isHighSurrogate()) LOGGED_ID - 1 else LOGGED_ID
-    return "${value.take(cut).escaped()}… (${value.length} characters)"
+    val cut = if (this[atMost - 1].isHighSurrogate()) atMost - 1 else atMost
+    return "${take(cut).escaped()}… ($length characters)"
 }
 
 private const val LOGGED_ID = 64

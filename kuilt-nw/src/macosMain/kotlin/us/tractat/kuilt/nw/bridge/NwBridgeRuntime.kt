@@ -49,6 +49,7 @@ import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.core.PumpVerdict
 import us.tractat.kuilt.core.pumpIn
 import us.tractat.kuilt.core.runCatchingCancellable
+import us.tractat.kuilt.nw.CONNECTION_ID_PREFIX
 import us.tractat.kuilt.nw.NwConnState
 import us.tractat.kuilt.nw.NwConnectionId
 import us.tractat.kuilt.nw.NwEndpoint
@@ -307,7 +308,9 @@ internal class NwBridgeRuntime(private val api: RealNwApi) {
 
     // connect() uses only the endpoint id (RealNwApi looks it up in its own registry), so the
     // serviceName is irrelevant here — reconstruct the endpoint with an empty name.
-    suspend fun connect(endpointId: String): Unit = api.connect(NwEndpoint(id = endpointId, serviceName = ""))
+    /** Returns the number of the dial, without waiting for it to open. */
+    fun startConnect(endpointId: String): Int =
+        api.startConnect(NwEndpoint(id = endpointId, serviceName = "")).value.removePrefix(CONNECTION_ID_PREFIX).toInt()
 
     suspend fun disconnect(connectionId: String): Unit = api.disconnect(NwConnectionId(connectionId))
 

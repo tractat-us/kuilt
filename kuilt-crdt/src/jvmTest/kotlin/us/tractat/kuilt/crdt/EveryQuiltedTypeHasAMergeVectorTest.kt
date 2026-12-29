@@ -16,7 +16,6 @@ class EveryQuiltedTypeHasAMergeVectorTest {
         val types = root.walkTopDown().filter { it.extension == "class" }
             .map { Class.forName(it.relativeTo(root).path.removeSuffix(".class").replace(File.separatorChar, '.'), false, javaClass.classLoader) }
             .filter { Quilted::class.java.isAssignableFrom(it) && !it.isInterface && Modifier.isPublic(it.modifiers) }
-            .map { if (JsonNode::class.java.isAssignableFrom(it)) JsonNode::class.java else it }
             .toSet()
         assertTrue(types.size > 20, "found only $types")
         val covered = mergeCases().map { it.name.substringBefore(' ') }.toSet()

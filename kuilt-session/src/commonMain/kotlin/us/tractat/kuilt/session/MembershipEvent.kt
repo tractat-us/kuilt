@@ -137,6 +137,16 @@ public sealed interface MembershipEvent {
      * stays in session. Otherwise the window ends in [HostLost] (#3615). Where the host merely went
      * quiet and the link heals with no tear, no Hello is said and [Recovered] ends the window.
      * [expiresAt] is the wall-clock instant at which the window closes.
+     *
+     * **A second one for a member whose window is still open is a new time, not a new outage.** Show the new [expiresAt], and no second
+     * message. A new outage begins with [Partitioned]. It comes on both sides in the same way, whenever the deadline moves. On the host that is
+     * when it notices the loss again, or when its [JoinerReconnectController][us.tractat.kuilt.session.partition.JoinerReconnectController]
+     * gives another deadline than the one announced. On a joiner it is while its link still moves: bytes come from the host at 3 KiB/s or
+     * more, or its own Hello has yet to leave the device (#3620). It then comes once for each sixth of
+     * [reconnectWindow][us.tractat.kuilt.liveness.HeartbeatConfig.reconnectWindow], and every 5 s if that is 30 s or more.
+     *
+     * A long return can push everything before it out of what [Room.events] replays. So a late subscriber may see only the newest of
+     * these, and [Room.roster] says who is away.
      */
     public data class WindowOpened(val peerId: PeerId, val expiresAt: Instant) : MembershipEvent
 
@@ -310,6 +320,9 @@ public sealed interface AdmissionFailure {
      * not a refusal, so a later retry may succeed. It may also be the joiner's own refusal: a joiner
      * whose tag names a room refuses a host that declares none (#4086), and retrying that host
      * changes nothing.
+     *
+     * It can come only after 5 minutes instead of after the deadline, while much else arrives over the same link (#3620). An app that shows
+     * a spinner until then should let its user cancel.
      */
     public data object TimedOut : AdmissionFailure
 }

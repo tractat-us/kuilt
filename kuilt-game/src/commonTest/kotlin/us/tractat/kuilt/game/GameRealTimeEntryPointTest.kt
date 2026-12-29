@@ -8,6 +8,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertRealTimeCheckNames
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
+import kotlin.random.Random
 import kotlin.test.Test
 
 /**
@@ -54,6 +55,22 @@ class GameRealTimeEntryPointTest {
             val seam = InMemoryLoom().host(Pattern("spectate-real-time"))
             assertRealTimeCheckNames("gameSpectate", "presenceClock", "presenceRandom") {
                 backgroundScope.gameSpectate(seam)
+            }
+        }
+
+    /** The time of day is checked by itself (#4828). `gameHost` and the room wrappers require one, with no default. */
+    @Test
+    fun aRealWallClockIsRefusedByName() =
+        runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val seam = InMemoryLoom().host(Pattern("wall-clock-real-time"))
+            assertRealTimeCheckNames("GamePresence", "wallClock") {
+                GamePresence(seam, backgroundScope, clock = monotonic(), random = Random(1))
+            }
+            assertRealTimeCheckNames("gameJoin", "presenceWallClock") {
+                backgroundScope.gameJoin(seam, presenceClock = monotonic(), presenceRandom = Random(1))
+            }
+            assertRealTimeCheckNames("gameSpectate", "presenceWallClock") {
+                backgroundScope.gameSpectate(seam, presenceClock = monotonic(), presenceRandom = Random(1))
             }
         }
 

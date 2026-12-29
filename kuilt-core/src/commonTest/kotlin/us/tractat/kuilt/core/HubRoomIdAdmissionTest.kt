@@ -3,6 +3,7 @@
 package us.tractat.kuilt.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -24,7 +25,7 @@ import kotlin.test.assertTrue
 class HubRoomIdAdmissionTest {
 
     /** A spoke's link, recording what the room told it and sent it. */
-    private class Spoke(readsRoomIds: Boolean = true, private val gate: CompletableDeferred<Unit>? = null) : OutboundSender {
+    private class Spoke(readsRoomIds: Boolean = true, private val whenTold: () -> Unit = {}) : OutboundSender {
         val told = mutableListOf<HubControl.RoomId>()
         val sent = mutableListOf<List<Byte>>()
 
@@ -40,9 +41,10 @@ class HubRoomIdAdmissionTest {
 
         override val wire: SpokeWire =
             if (readsRoomIds) {
-                SpokeWire.ReadsRoomIds { word ->
-                    gate?.await()
+                SpokeWire.ReadsRoomIds { word, _ ->
                     told += word
+                    whenTold()
+                    true
                 }
             } else {
                 SpokeWire.Legacy
@@ -140,24 +142,17 @@ class HubRoomIdAdmissionTest {
 
     /**
      * A room that closes while it tells a spoke its id does not then register the spoke: the checks
-     * run again under the registration lock. The announcement waits on [gate]; the rig asserts the
-     * close landed inside it.
+     * run again under the registration lock.
      */
     @Test
     fun aRoomThatClosesWhileItTellsASpokeItsIdDoesNotRegisterIt() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val gate = CompletableDeferred<Unit>()
         val room = room(CHOSEN)
-        val ada = Spoke(gate = gate)
+        val ada = Spoke(whenTold = { launch(start = CoroutineStart.UNDISPATCHED) { room.close() } })
 
-        val delivery = launch { room.deliver(ADA, frame(ADA), ada, principal = null) }
-        runCurrent()
-        val closedMidAnnouncement = ada.told.isEmpty() && delivery.isActive
-        room.close()
-        gate.complete(Unit)
-        delivery.join()
+        room.deliver(ADA, frame(ADA), ada, principal = null)
 
         assertAll(
-            { assertTrue(closedMidAnnouncement, "rig: the close landed while the room told the spoke its id") },
+            { assertEquals(1, ada.told.size, "rig: the room closed while it told the spoke its id") },
             { assertEquals(setOf(CHOSEN), room.peers.value, "the closed room did not register it") },
         )
     }

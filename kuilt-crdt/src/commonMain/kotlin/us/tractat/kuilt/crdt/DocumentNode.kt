@@ -21,7 +21,7 @@ internal class DocumentNode(
     val elements: DotMap<Position, DocumentNode> = DotMap(),
 ) : DotStore<DocumentNode> {
 
-    /** The stores in this one. No dot stands in two of them, and [CausalMap.apply] checks that. */
+    /** The stores in this one. No dot stands in two of them, and [CausalMap.changeTo] checks that. */
     val parts: List<DotStore<*>> get() = listOf(values, objects, fields, lists, elements)
 
     override val dots: Set<Dot> get() = values.dots + objectDots + listDots
@@ -51,17 +51,41 @@ internal class DocumentNode(
         is PathStep.Element -> elements.entries[step.position]
     }
 
+    /** This place with [node] at [step], or with nothing there if [node] is bottom. All else stays as it is. */
+    fun with(step: PathStep, node: DocumentNode): DocumentNode = when (step) {
+        is PathStep.Key -> DocumentNode(values, objects, fields.with(step.name, node), lists, elements)
+        is PathStep.Element -> DocumentNode(values, objects, fields, lists, elements.with(step.position, node))
+    }
+
+    /** What stands here under one of [some]. */
+    fun of(some: Set<Dot>): DocumentNode = DocumentNode(
+        DotFun(values.values.filterKeys { it in some }),
+        DotSet(objects.dots.intersect(some)),
+        fields.of(some),
+        DotSet(lists.dots.intersect(some)),
+        elements.of(some),
+    )
+
     /** The elements of the list here, first to last. */
     fun order(): List<Position> = elements.entries.keys.sorted()
 
-    /** What a reader sees: an object before a list before a value, and `null` when nothing is here. */
-    fun read(): JsonContent? = when {
-        objects.dots.isNotEmpty() || fields.entries.isNotEmpty() ->
-            JsonContent.Object(fields.entries.mapValues { (key, node) -> checkNotNull(node.read()) { "an empty place at $key" } })
-        lists.dots.isNotEmpty() || elements.entries.isNotEmpty() ->
+    /** The kind that a reader sees: an object before a list before a value, and `null` when nothing is here. */
+    val shows: Kind?
+        get() = when {
+            objects.dots.isNotEmpty() || fields.entries.isNotEmpty() -> Kind.OBJECT
+            lists.dots.isNotEmpty() || elements.entries.isNotEmpty() -> Kind.LIST
+            values.values.isNotEmpty() -> Kind.VALUE
+            else -> null
+        }
+
+    /** What a reader sees here. Fields and candidates are in one order on every device, so that `first()` is the same for all. */
+    fun read(): JsonContent? = when (shows) {
+        Kind.OBJECT ->
+            JsonContent.Object(fields.entries.keys.sorted().associateWith { checkNotNull(fields.entries[it]?.read()) { "an empty place at $it" } })
+        Kind.LIST ->
             JsonContent.List(order().map { checkNotNull(elements.entries[it]?.read()) { "an empty place at $it" } })
-        values.values.isNotEmpty() -> JsonContent.Value(values.values.values.toSet())
-        else -> null
+        Kind.VALUE -> JsonContent.Value(values.values.entries.sortedBy { it.key }.mapTo(LinkedHashSet()) { it.value })
+        null -> null
     }
 
     override fun equals(other: Any?): Boolean =
@@ -70,3 +94,15 @@ internal class DocumentNode(
     override fun hashCode(): Int = parts.hashCode()
     override fun toString(): String = "DocumentNode($values, $objects, $fields, $lists, $elements)"
 }
+
+private fun <K> DotMap<K, DocumentNode>.with(key: K, node: DocumentNode): DotMap<K, DocumentNode> {
+    val changed = LinkedHashMap(entries)
+    if (node.isBottom) changed.remove(key) else changed[key] = node
+    return DotMap(changed)
+}
+
+private fun <K> DotMap<K, DocumentNode>.of(some: Set<Dot>): DotMap<K, DocumentNode> =
+    if (entries.isEmpty()) this else DotMap(entries.mapValues { it.value.of(some) }.filterValues { !it.isBottom })
+
+/** What can stand at a place. */
+internal enum class Kind { VALUE, OBJECT, LIST }

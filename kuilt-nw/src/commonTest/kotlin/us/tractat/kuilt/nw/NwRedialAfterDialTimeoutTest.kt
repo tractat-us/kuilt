@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A dial that fails is dialled again after a backoff. That has to hold however the binding fails it, and a
+ * A dial that fails or hangs is dialled again after a backoff. That has to hold however the binding fails it, and a
  * binding that bounds its own `connect` with a `withTimeout` fails it with a `CancellationException`, though
  * nobody cancelled the redial loop.
  */
@@ -35,6 +35,54 @@ class NwRedialAfterDialTimeoutTest {
     @Test
     fun aDialThatTimesOutInsideTheBindingIsDialledAgain() = runTest(StandardTestDispatcher()) {
         assertRedialsAfter { withTimeout(1.seconds) { awaitCancellation() } }
+    }
+
+    @Test
+    fun aDialThatHangsIsGivenUpAndDialledAgain() = runTest(StandardTestDispatcher()) {
+        assertRedialsAfter { awaitCancellation() }
+    }
+
+    @Test
+    fun aDialStillInProgressHasNoSecondOneBesideIt() = runTest(StandardTestDispatcher()) {
+        val radio = FakeNwRadio()
+        val api = NobodyAnswers(FakeNwApi(radio, deviceId = "dev-0", serviceName = "peer-A"))
+        FakeNwApi(radio, deviceId = "dev-1", serviceName = "peer-B").startListening("peer-B", TYPE)
+        val loom = NwLoom(api, serviceType = TYPE, selfId = PeerId("peer-A"), random = Random(0), weaveTimeout = 100.seconds)
+
+        val weaving = launch(start = CoroutineStart.UNDISPATCHED) {
+            loom.join(InMemoryTag(sessionName = "lobby", peerKey = "peer-A"))
+        }
+        testScheduler.advanceTimeBy(60.seconds)
+        testScheduler.runCurrent()
+        val dials = api.dials
+        weaving.cancel()
+        testScheduler.runCurrent()
+
+        assertAll(
+            { assertEquals(1, api.mostAtOnce, "one dial to B at a time") },
+            { assertTrue(dials in 4..6, "each was given up after 10 s, so there were 4 to 6 in 60 s and not $dials") },
+            { assertEquals(0, api.inProgress, "and the close of the seam gave up the last") },
+        )
+    }
+
+    /** As a sleeping phone: a dial to it neither opens nor fails. */
+    private class NobodyAnswers(private val inner: NwApi) : NwApi by inner {
+        var dials = 0
+            private set
+        var inProgress = 0
+            private set
+        var mostAtOnce = 0
+            private set
+
+        override suspend fun connect(endpoint: NwEndpoint) {
+            dials++
+            mostAtOnce = maxOf(mostAtOnce, ++inProgress)
+            try {
+                awaitCancellation()
+            } finally {
+                inProgress--
+            }
+        }
     }
 
     /** A's first dial to B ends as [firstDial] does, and every later one goes through. */

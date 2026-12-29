@@ -2,12 +2,18 @@ package us.tractat.kuilt.gossip
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.ConnectionSource
 import us.tractat.kuilt.core.fabric.LinkAdmission
-import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.Mesh
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.acceptPump
+import us.tractat.kuilt.core.fabric.forLog
 import us.tractat.kuilt.core.fabric.hubMesh
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
@@ -25,8 +31,8 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.gossip.HostedOverlay
  * dissemination *shape* is whatever [TopologyPolicy] the caller passes — [FullFanout] (the hub
  * star), [RandomKRegular] (the k-regular partial mesh), or [TwoTier] (a federated server core +
  * client periphery). Broadcasts flood along the policy's active view; [Seam.sendTo]
- * [us.tractat.kuilt.core.Seam.sendTo] passes through unwrapped — the tested unicast invariant
- * that keeps per-recipient traffic off the flood path is independent of the shape.
+ * [us.tractat.kuilt.core.Seam.sendTo] goes to its one recipient with no relay header — the tested unicast
+ * invariant that keeps per-recipient traffic off the flood path is independent of the shape.
  *
  * Zero jitter is deliberate, not tuning, and it carries across every shape passed here — the two
  * shipped structural/full policies ([FullFanout], [TwoTier]) are **deterministic** functions of
@@ -72,8 +78,8 @@ public fun CoroutineScope.policyOverlay(
  * an accept-pumped mesh, and a per-room game composition applies it to each
  * [us.tractat.kuilt.core.RoomHubSeam] (and, spoke-side, to each session-mux channel). Wrapped
  * this way, a spoke's broadcast is re-flooded by the hub to every other spoke while
- * [Seam.sendTo][us.tractat.kuilt.core.Seam.sendTo] passes through unwrapped — the tested
- * unicast invariant that keeps per-recipient traffic off the flood path.
+ * [Seam.sendTo][us.tractat.kuilt.core.Seam.sendTo] goes to its one recipient with no relay header — the
+ * tested unicast invariant that keeps per-recipient traffic off the flood path.
  *
  * Zero jitter is deliberate, not tuning: the [FullFanout] view is deterministic (everyone), so
  * the anti-lockstep jitter buys nothing and only opens a window where a freshly admitted spoke
@@ -117,6 +123,7 @@ public fun CoroutineScope.starOverlay(
  *   greeting and its publication. Defaults to [LinkAdmission.AcceptAll] (today's open
  *   behaviour); once supplied, the policy is authoritative for **every** spoke, including
  *   unattested ones. A rejected spoke surfaces as one debug-logged drop and the hub keeps serving.
+ * @param limits as on [hostedMesh].
  */
 public suspend fun CoroutineScope.hostedOverlay(
     selfId: PeerId,
@@ -126,7 +133,8 @@ public suspend fun CoroutineScope.hostedOverlay(
     clock: () -> Instant = { Clock.System.now() },
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     handshakeTimeout: Duration = 10.seconds,
-): Seam = starOverlay(hostedMesh(selfId, source, dispatcher, admission, handshakeTimeout), random, clock)
+    limits: MeshLimits = MeshLimits(),
+): Seam = starOverlay(hostedMesh(selfId, source, dispatcher, admission, handshakeTimeout, limits), random, clock)
 
 /**
  * Compose the **raw** accept-pumped hub mesh from a [ConnectionSource]: an initially-empty
@@ -147,12 +155,16 @@ public suspend fun CoroutineScope.hostedOverlay(
  * the receiver scope and is torn down with it; a failed admit is best-effort (the bad connection is
  * dropped and the pump keeps accepting).
  *
+ * It logs what the mesh tells of its spokes ([us.tractat.kuilt.core.fabric.MeshEvent]), each at debug.
+ *
  * @param admission Per-link admission policy, enforced at the hub mesh between each spoke's
  *   greeting and its publication. Defaults to [LinkAdmission.AcceptAll].
  * @param handshakeTimeout Ceiling on a single spoke's greeting+publication; a spoke that
  *   connects but never completes its preamble is abandoned and closed after this, so it can never wedge
  *   the accept pump. Each accepted spoke is admitted concurrently, so a slow handshake never starves
  *   later spokes either. Defaults to 10s.
+ * @param limits how long the hub waits for a spoke, and how much it holds. **It may hold [MeshLimits.maxQueuedBytes] for each spoke,** so a
+ *   server with many of them may want less than the default 4 MiB.
  */
 public suspend fun CoroutineScope.hostedMesh(
     selfId: PeerId,
@@ -160,8 +172,12 @@ public suspend fun CoroutineScope.hostedMesh(
     dispatcher: CoroutineContext,
     admission: LinkAdmission = LinkAdmission.AcceptAll,
     handshakeTimeout: Duration = 10.seconds,
+    limits: MeshLimits = MeshLimits(),
 ): Seam {
-    val hubMesh = hubMesh(LinkMemory(selfId), connections = emptyList(), dispatcher = dispatcher, admission = admission)
+    val hubMesh = hubMesh(
+        selfId, connections = emptyList(), dispatcher = dispatcher, admission = admission, limits = limits,
+        onEvent = { event -> logger.debug { "hostedMesh: $event" } },
+    )
     acceptPump(
         source = source,
         handshakeTimeout = handshakeTimeout,
@@ -171,7 +187,27 @@ public suspend fun CoroutineScope.hostedMesh(
             // surfaces here. Log the failure and keep accepting — the hub and admitted links stay intact.
             logger.debug { "hostedMesh: accept-source failure or rejected/torn/slow spoke — ${it.message}" }
         },
-        handle = { conn -> hubMesh.addLink(conn) },
+        handle = { conn ->
+            val added = hubMesh.addLink(conn)
+            if (added !is AddedLink.Live) logger.debug { "hostedMesh: a spoke's link is not in use: $added" }
+        },
     )
+    launch { logWhoIsKeptOut(hubMesh) }
     return hubMesh
+}
+
+/**
+ * One line when [hub] begins to keep a spoke out, and one when that ends. Its user is cut off for up to two minutes, and nothing else says so:
+ * the spoke may dial many times in that time, or never.
+ */
+@OptIn(CoreInternalApi::class) // The far end chose its id, so a log line takes no more than [forLog] of it.
+private suspend fun logWhoIsKeptOut(hub: Mesh) {
+    var before = emptySet<PeerId>()
+    hub.refused.collect { now ->
+        // The set is emptied when the hub ends. Nobody is let in then.
+        if (hub.state.value is SeamState.Torn) return@collect
+        (now - before).forEach { logger.info { "hostedMesh: ${it.forLog()} stopped reading more than once, and is kept out for now" } }
+        (before - now).forEach { logger.info { "hostedMesh: ${it.forLog()} may come back now" } }
+        before = now
+    }
 }

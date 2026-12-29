@@ -21,7 +21,6 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.util.ExponentialBackoff
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
-import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.random.Random
 import kotlin.test.Test
@@ -49,12 +48,17 @@ class MeshAfterOutagesTest {
     @Test
     fun votersFindEachOtherSoonAfterSixOutages(): TestResult = votersAfter(6)
 
-    /** A phone on a train. Its mesh ends with its one link, so only the host can keep a record of it. */
     @Test
-    fun aClientIsBackAtItsHostSoonAfterAnyNumberOfOutages(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val waits = listOf(2, 3, 4, 6).associateWith { outages -> SEEDS.map { seed -> clientAfter(outages, seed) } }
-        assertAll(*waits.map { (outages, all) -> { assertSoon(all, "$outages outages") } }.toTypedArray())
-    }
+    fun aClientIsBackAtItsHostSoonAfterTwoOutages(): TestResult = aClientAfter(2)
+
+    @Test
+    fun aClientIsBackAtItsHostSoonAfterThreeOutages(): TestResult = aClientAfter(3)
+
+    @Test
+    fun aClientIsBackAtItsHostSoonAfterFourOutages(): TestResult = aClientAfter(4)
+
+    @Test
+    fun aClientIsBackAtItsHostSoonAfterSixOutages(): TestResult = aClientAfter(6)
 
     private var down = false
 
@@ -78,6 +82,11 @@ class MeshAfterOutagesTest {
             }
         }
         assertSoon(waits, "$outages outages")
+    }
+
+    /** A phone on a train. Its mesh ends with its one link, so only the host can keep a record of it. */
+    private fun aClientAfter(outages: Int): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        assertSoon(SEEDS.map { seed -> clientAfter(outages, seed) }, "$outages outages")
     }
 
     private suspend fun TestScope.clientAfter(outages: Int, seed: Int): Duration {

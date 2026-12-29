@@ -119,6 +119,47 @@ moving costs nothing.
 seam says `Torn`, and the resume then heals the connection before anyone has seen it torn. So the reader
 goes by the delivery, which it can see.
 
+### An admission on a slow link
+
+**A large frame on a shared link costs no joiner its admission (#3620).** A `Hello`, its `Challenge` and the proof can each stand behind
+one that another channel sent. So the 30 s of `admitTimeout` start again while bytes come from one peer at 3 KiB/s or more, and they
+stand still until this end's own message has left the device, and on a mesh also what was queued before it for any other peer. What this
+end sends after it is no excuse. The joiner waits like that for its `Welcome`, and the host for the proof. Both use `PatientWait` of `:kuilt-liveness`. It goes by `Seam.arrivedFrom`, so on a seam that can't
+tell what arrives it is the plain 30 s.
+
+**A joiner whose host's app has hung gives up after 30 s if little else comes from that device.** The heartbeats of another room are
+little. A voice call is not, nor is a large frame, and there it can take the 5 minutes. The same goes for a room that nobody hosts.
+
+**It ends after 5 minutes, whatever arrives,** or after `admitTimeout` if that is longer. Whoever is not admitted yet is a stranger, and
+can send bytes for ever. 32 MiB of them count at most. In 5 minutes a frame of 16 MiB gets through at 55 KiB/s, and on a slower link
+the joiner has to try again.
+
+**A stranger who never proves its key keeps nobody else out.** The host has one open challenge for each sender, with no limit on how
+many senders there are. What a stranger can hold for 5 minutes, where it was 30 s, is its own entry in that table. Once the proof is
+there, the deadline stands. So the app's `AdmissionPolicy` has 30 s at most
+to decide, as before. The host flushes the seam once for each challenge, so N strangers on a mesh of N links cost N × N small waits.
+Enforcer: tests, `SlowLinkAdmissionTest`.
+
+### A return on a slow link
+
+**A large frame of the host's costs a returning joiner nothing (#3620).** Its Hello goes ahead, the host gives the seat back, and the
+`Welcome` waits behind the frame. So the joiner's window of 60 s and the 15 s of each attempt start again while bytes come from the
+host at 3 KiB/s or more, and they stand still until the joiner's own Hello has left the device. It is the same `PatientWait` as in an
+admission. The return ends after 10 minutes, whatever arrives, or after `reconnectWindow` if that is longer. Each time the window moves,
+the joiner's room says so with another `WindowOpened`.
+
+**Once the host has refused, the window moves no more.** The refusal got through, so the link is quick enough. What was announced last
+stands, and the joiner says Hello again until then.
+
+**A host whose app has left the room can cost the joiner the 10 minutes.** If another channel of the same link goes on, a voice call
+say, its bytes look like those of a slow answer. Without them the joiner gives up after 60 s.
+
+**A large frame of the joiner's own, ahead of its Hello, can cost it the seat.** The host holds a seat for `reconnectWindow`, and until
+it reads the Hello it can't know that this link wants the room back. When the Hello comes later than that, the joiner is let in as a
+new member: `Left` and `Joined` at the host, `Readmitted` at the joiner. So on a new link, send what is large only after the room is back.
+
+Enforcer: tests, `SlowLinkAdmissionTest`.
+
 ### The version range at admission
 
 Step 9 of [the shared link layer](link-layer.md#5-the-floor) (#4572). A joiner used to name one version, and a host
@@ -171,18 +212,36 @@ jar it runs, and the test stops when that is not the one it asked for.
 the floor, and each side refuses the other by name. That runs over a link of two, since a mesh of v0.7.9 cannot link to
 one of today.
 
-**What must fail it.** The test runs both of these hosts too, and passes only when the guest does not come back:
+**They share data too.** `ReleasedBuildDataTest` gives each of the three an `Rga` and an `LWWMap`. All of them write at once, and two lose a delta. The
+guest then cleans up the list, and after it the host, each of them alone. In the end nobody writes for a while. Nobody may then send a whole state
+or a delta, or still keep one. A shared log comes with Raft's `needs`.
+
+**Six broken guests have to fail that test:**
+
+- one writes the map in another order, so whole states go round for ever;
+- one adds a field to the map, and nobody can read it;
+- one never sends `Ack`, so the others keep their deltas;
+- one never sends `Delivered`, so nobody else can clean up;
+- one ignores a clean-up;
+- one repeats a delta for ever.
+
+**What must fail the room.** The test runs both of these hosts too, and passes only when the guest does not come back:
 
 - a host that writes a `ReturnKind` its guest does not know. The guest drops the `Welcome` that takes it back;
 - a host that has let the seat go. It lets the guest in afresh, which no roster shows.
 
-**To add a release,** the floor first:
+**Which build is the old one** is one line, `oldKuilt` in `gradle.properties`. It is empty until the floor is out. Every test then runs that build as
+the host and as the guest, and needs no change. No release after the floor goes out while it is empty: the `maven-central` job
+of `publish.yml` refuses it. If `MeshOf.kt` or `SharedData.kt` no longer compiles on it, that build gets its own copy.
 
-1. Give it a line in `roomPeerBuilds`, in `examples/build.gradle.kts`, with `sharesARoom = true`.
-2. Give it a `MeshOf.kt` in `src/roomPeer<name>`, which says what that release spells in its own way. Start from the one in
-   `src/roomPeerCurrent`.
+**To try another published build,** pick one whose protocol numbers meet this checkout's. Any other is refused at the door, and one from before the
+floor may not compile.
 
-The tests run every build in that list, so they need no change.
+```bash
+./gradlew :examples:test --tests '*ReleasedBuild*' -PoldKuilt=<version>
+```
+
+A `-dev` version comes from the snapshots. They need a key and are deleted after 30 days, so none is written into the build. `-PoldKuiltRepository=<url>` names another repository, such as a folder.
 
 ## Future
 
@@ -190,7 +249,7 @@ The tests run every build in that list, so they need no change.
 
 **The floor release sets the number.** The change to the `Challenge` stepped `ProtocolVersion` and raised `MIN_SUPPORTED` to
 the same number, since no older build reads it. The floor release raises it once more, to its own number. That number is
-the floor. Later steps leave it alone. The release after it puts the floor's jar in
+the floor. Later steps leave it alone. Once it is out, `oldKuilt` names it, for
 [the test](#the-released-build-in-a-room-with-a-newer-one).
 
 ### The floor covers `Quilter` and Raft too
@@ -203,12 +262,15 @@ one order of moves through Raft. @keddie ruled on 2026-12-28 that the floor cove
 did not hear of. So a change that an older end merely misses is safe. A change that it half understands is not. But an older end misses
 it every time, and not once. So the group also has to go on without it: still share its data, elect a leader and commit.
 
-**What changes in the floor release.** Raft's bytes stay as they are. `Quilter`'s change once, and that is built:
+**What changes in the floor release.** Raft's messages get new tags, and are otherwise the same: see [why](#raft-a-leader-that-is-too-old-for-its-own-log). The two envelopes in which
+`:kuilt-cluster` relays a message carry it as a byte string since #2747. `Quilter`'s bytes change once, and that is built:
 
 - **A `QuiltMessage` carries its state as a byte string.** kuilt reads the message around it with a codec that skips unknown
   fields. It then reads the state with the app's `binaryFormat`, strict unless the app says otherwise. This costs one
   copy, and at most 5 bytes in each frame that holds a state. It has to be a real CBOR byte string. By default `Cbor` writes a `ByteArray` as a
   list of numbers, at up to twice the size.
+- **So is a `ByteArray` in the state,** unless the app gives a `binaryFormat` that says otherwise. The default is now `Cbor { alwaysUseByteString = true }`.
+  Of kuilt's own types inside the floor only `HyperLogLog` has one. `TurnSequencer` has the same default for a `ByteArray` in an app's action.
 - **The root is the hash of those state bytes alone.** Today it covers a made-up `FullState`, so a new field there that is always written would
   change every root.
 - **`Quilter`'s constructor takes the state's serializer** in place of one for `QuiltMessage<S>`, as the factory function does now.
@@ -226,6 +288,10 @@ it every time, and not once. So the group also has to go on without it: still sh
 - **A member remembers how far it had heard an author that it evicts,** for the last 256 of them. The author comes back with its old deltas gone and a state that
   cannot be read, so nothing else can tell a delta that was heard from one that was missed.
 - **`BoundedCounterTransferCoordinator` skips unknown fields.** Its bytes do not change.
+- **A clean-up of a `MovableTree` follows a new rule, and that one is fixed from 0.8 on** (#4829). Two members that clean up at the same time by
+  different rules can each drop what the other's result rests on, and a node then moves for everybody. So the rule for which moves go is part of the floor,
+  as the format is, though it is not on the wire. Golden vectors pin it: *what a clean-up of a tree drops*, in `MovableTreeCleanUpsTogetherTest`. A build may
+  drop less, by a lower cut or in smaller parts, since that is what a member does that is behind.
 - **The messages for builds from before the floor go:** the `RootDigest` beside each `VectorDigest`, and the whole state sent to a peer that has not
   shown that it reads digests. The minimum rises in the same PR, so nobody needs them. Left in, the table below would keep them for ever.
 
@@ -249,8 +315,122 @@ The floor build is the one that will be old, so it has to know this rule from th
   An absence in which nobody wrote costs nothing. The app sees the other one in `peersAhead`, as it does each member whose state it could not read, and
   its data stands still. The others still get what it writes. Once it has updated, it reads the next whole state and has everything.
 - **In Raft,** `LogEntry` has the same number. What is new in such an entry goes in its `command`, so an older node stores it and passes it on whole. It applies nothing
-  from there on, tells the app, and does not stand for election, but still stores, acks and votes. Today it would hand the entry to the app as a move.
-  The bytes of today's entries do not change. The stored log gets a new format version, which also reads the old one.
+  from there on and tells the app, but still stores, acks and votes. Today it would hand the entry to the app as a move. It can be elected too, and then
+  only keeps the log for the others: see [the caretaker](#raft-a-leader-that-is-too-old-for-its-own-log).
+  A snapshot and a forwarded proposal have the number as well.
+  The bytes of an entry without it do not change. The stored log gets a new format version, which also reads the old one.
+
+#### Raft: a leader that is too old for its own log
+
+**If the phone that wrote something new leaves, and no phone still in the room can read it, the game pauses. It goes on when that phone comes back, or when one of the others
+updates, and nothing is lost.** As long as somebody there can read it, and most of the phones are there, the game goes on by itself. The rest of this section says how.
+
+**@keddie ruled on 2026-12-29 that this is in 0.8, the pause included. There is no code yet.** It replaces the design that was accepted on 2026-12-28. That one said that a node never leads once its log
+holds an entry that it cannot read.
+
+*The words.* The members of a Raft group keep one *log*, a list of entries in one order. *Voters* elect one *leader*, which adds the entries, and an entry is *committed* once a majority
+has it. A *learner* gets copies and has no vote. A leader's time is its *term*. A new leader first writes an *empty entry*, because it may commit what older leaders left only together with an entry of its own
+term. Before a node stands for election it asks in a *pre-vote* whether it could win. `TimeoutNow` is a leader's message to one voter: stand now, without asking.
+
+**Why "never leads" does not work.** N1 and N2 are new, and O is old:
+
+1. N1 leads and writes X, which O cannot read. O stores it, so X is committed. N2 has not got it yet.
+2. N1 goes for good.
+3. N2 asks for a vote. O refuses, since its own log is longer. That is right, or X would be lost.
+4. O may not stand itself. So nobody can lead, although a majority is up and N2 could read X.
+
+Waiting until a majority can read X does not help. Here a majority could. So:
+
+**Such a node stands and votes like any other. If it wins, it is a *caretaker*.** It brings the others up to date, and hands over:
+
+- **It copies its log and its snapshot to the others,** and writes its empty entry, as any leader does. So it commits what older leaders left, and finishes a change of voters that was begun and
+  committed. It gives its app nothing from the first entry on that it cannot read.
+- **It serves nobody.** It takes no proposal and no read, begins no change of voters, and refuses `transferLeadership`.
+- **It hands over by itself.** Once a voter has all of its log and is not too old for it, that voter gets a `TimeoutNow`. This is `transferLeadership`, begun by the leader.
+- **To one voter at a time.** It tries another only after an election timeout. Two at once would split the vote, the caretaker could win again, and so on. The model found this.
+  Until that time is over it writes nothing either, as `transferLeadership` takes no proposals meanwhile. If it finished a change of voters then, the voter that it chose would lack that entry and lose. Whoever leads next finishes it.
+- **To each such voter once before it tries any again,** and it remembers this when it is elected again. It forgets it once it follows a leader that is no caretaker. Say five voters: caretaker C, two new ones T1 and T2, and two old ones. T1's link works
+  only to C. C hands over to T1, which raises the term and so ends C's lead, but gets two votes of five. C wins again. If it chose T1 each time, this would never end, though T2 could win at once.
+- **If no such voter is up, it stays,** and keeps the log for whoever comes. It steps down without a majority, as any leader does.
+- **It stands late.** A node that is too old for its log waits one longest election timeout more than others before it asks for votes. So a node that can read the log usually wins first, and no hand-over is needed. The wait
+  is added once, and nothing prolongs it that does not prolong everybody's. So where nobody else can win, it still stands.
+
+In the example O wins, copies X to N2 and hands over. If the caretaker crashes on the way, what it copied stays, and the next election may make N2 the leader, or another caretaker. An old node ignores a `TimeoutNow` while it is
+too old for its log.
+
+**A node that is too old for its log also stops its own app's proposals.** `propose` on it fails at once, in every role, with an exception of its own, and so do the proposals that were waiting there. Such a node cannot see
+the entries from the first unreadable one on, and will not until it updates. A move that its app decides on would be decided without them.
+
+**Its log grows.** It gives its app nothing from that entry on, so its app cannot take a snapshot that covers more. It keeps every entry from there on until it updates.
+
+**What the messages say.** Each is an optional field, and absent it means what the floor release did. The old build writes or reads each of them, so they are in the floor or never:
+
+| Where | What it says | Why |
+|---|---|---|
+| `LogEntry` | `needs` | see above |
+| a snapshot: `InstallSnapshot`, `SnapshotMeta` and what is stored | at least the highest `needs` of any entry in it | A new node may have compacted X away. An old one would give its app a state that it reads by halves. It keeps such a snapshot, passes it on, takes the voters from it, and gives its app nothing. |
+| `Forward`, a follower's proposal on its way to the leader | `needs` | An old leader would write it as an entry that anybody can read. |
+| `ForwardResponse`, when an old leader refuses that | the highest `needs` that the leader knows | The outcome is `Failed`, since trying again does not help while it leads. The number tells the new app why. |
+| the answers to `AppendEntries` and `InstallSnapshot` | "I am too old for my log" | It is how a caretaker knows that nobody who is up can take over. A later leader can also keep such a node a learner, or hold back a new entry. |
+| `AppendEntries` and `InstallSnapshot` | "I am a caretaker", and "nobody here can take over" | The others then show no leader, and can say that the group waits for an update. |
+
+An app with a `RaftStorage` of its own has to store `needs`, in each entry and with the snapshot. The storage conformance suite will check it.
+
+**Every message of Raft gets a new tag in the floor release.** A build before 0.8 skips a field that it does not know. It would store X without its `needs`, hand it to its app, never say that it is too old, and lead in full. A room refuses
+such a build by name, but a cluster checks no version. With new tags neither end reads any message of the other. `module.md` already asks for a group to be updated all at once when that happens, as in #2160. A stored log has no tags
+in it, so a node keeps its log over the update. The bytes inside the messages do not change.
+
+**What the app sees while a caretaker leads** is a group that has no leader yet:
+
+| | On the caretaker, and on any node that is too old for its log | On the others |
+|---|---|---|
+| `role`, `leader` | `Follower`, and nobody | `Follower` or `Learner`, and nobody |
+| `propose` | fails at once, with an exception of its own | waits for a leader, as it does today when none is known |
+| `readIndex`, `changeMembership`, `transferLeadership` | `NotLeaderException` | `NotLeaderException`, as on any follower |
+| committed entries | none from the first one on that it cannot read | those that get committed |
+
+Beside `role` the app can read two more things:
+
+- **This node is too old for its log.** That is true whoever leads, and it is the moment to ask for an update.
+- **The group waits for an update.** The caretaker says so when every other voter that answers it has all of the log and is too old for it. The others say what they heard from it. While a hand-over is still to come, nobody says it.
+
+A member that hears no leader for an election timeout goes back to "no". It cannot tell a group that waits from one that it has lost. So it reads what it reads today in a group without a leader.
+
+A proposal that waits has no time limit of its own. It stays for as long as its caller does, and goes to the next leader. In a group that waits for an update that can be long, and the second thing above tells the app so.
+
+**The limit is the pause at the top.** It needs that no voter that is up can read the log of whoever would win. One new entry on one node is enough, committed or not. Today's Raft would go on, and hand the entry to the apps as a move. Two cases
+look better than they are:
+
+- **A learner that can read it does not count.** It cannot lead, and a caretaker cannot make it a voter.
+- **Nor does a new voter that the caretaker has not heard of,** when the change that names it had not reached a majority.
+
+So a later kuilt writes such an entry only once every voter can read it, if it can wait for that. A leader hears from each voter whether it is too old for the log so far, and an optional field can say more.
+
+**The model** is [`raft-needs/`](../superpowers/formal/raft-needs/README.md). Groups of three and four are searched in full, within small bounds: two or three builds, crashes, a lost `TimeoutNow`, snapshots, learners, a change of voters, and links that
+some nodes do not have. Groups of five are walked at random. Without the rules for the hand-over, elections go round for ever there. Without `needs` on a snapshot or on `Forward`, an app is given what it cannot read. "Never leads" gets stuck as in
+the example. What it cannot show:
+
+- **"One at a time" rests on a timer.** The model takes it that an election timeout is long enough to hear from the first voter. If its request for votes is later than that, the vote can still split. Random timeouts make that unlikely to happen again and again, and not impossible.
+- **The fields, the waiting proposals and an update are not in it.** Nor are links that come and go. The tests have to carry those.
+
+**Three other ways were weighed and not taken.**
+
+- *Let it stand until it knows that such an entry is committed.* It may not know, and one that does know is stuck as before.
+- *A caretaker that steps down at once* in place of handing over. It is as likely as anybody to win again.
+- *A caretaker that writes nothing.* It is as safe. But then a leader that writes no empty entry is a second kind of leader, in the code that has the most to lose from one. The empty entry commits only what a majority already
+  has, and a node does not have to understand an entry to count its copies.
+
+**It is built in this order.**
+
+1. *A refactor with no change of behaviour.* `RaftEngine` asks "am I the leader?" in 20 places. They are split into "copies the log" (heartbeats, answers, the check for a majority, snapshots, the empty entry, commits and the end of a change of voters) and "serves
+   clients" (proposals, reads, a new change of voters, `transferLeadership`, the memory of request ids, and the proposals that waited).
+2. *The fields and the stop.* `needs`, the new tags, the new stored format, the "too old" answer, and one place that decides what the app is given. Four paths lead there today: a commit, a commit after a cut, an installed snapshot, and a start from disk.
+3. *The caretaker.*
+
+Its tests all run through `RaftSimulation`, with a newer build made up for them: the example; a crash in the middle of a hand-over; a lost `TimeoutNow`; two voters to choose from among four; the five voters above; a target with an old tail in
+its log; a target that is too old and ignores `TimeoutNow`; a change of voters that becomes committed during a hand-over; a caretaker whose removal is in its log; a restart of a too-old node, which has to work it out again from disk; a snapshot with `needs` that a caretaker sends on; a refused `Forward`; the group that waits, with no new
+moves, no terms that run away, and `propose` on each kind of node; and proposals that waited, each applied once after the hand-over. That a too-old node gives its app nothing and serves nobody becomes an invariant with a
+check of its own when the code lands.
 
 **What a change to `Quilter` may be, from the floor on.** In both tables, a field that is absent means exactly what the floor release did. A newer build reads an
 older one's frames so.
@@ -259,7 +439,7 @@ older one's frames so.
 |---|---|---|
 | a new optional field in a `QuiltMessage` | skips it | yes, if the rest of the message is still true without it. A `FullState` that says "part 1 of 3" is not. A field inside a `VersionVector` is not one of these: such values follow the rule for a state. |
 | a new meaning for an old field | acts on the old one | no: use a new field |
-| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. |
+| a new kind of `QuiltMessage` | drops it | yes, beside every kind that the floor release sends, each sent when it was. Without `Ack` an old member keeps its deltas for ever, and without `Delivered` it never cleans up. A sender may leave the old kind out only once every member present has said, in a field, that it knows the new one. A member that joins counts as one that has not. What a member has said counts only until its link ends, since it may come back under the same id with an older app. |
 | a clean-up that needs to hear something new from every member | never says it | yes, if silence holds the clean-up back |
 | a new field in a CRDT's encoding, or another order | refuses the state; or never has the same root, so whole states go back and forth in every round | only with a higher `needs`, which stops older members; else a new type |
 | a new version of the CBOR library, or other settings of it, that writes the same state differently | never has the same root | no |
@@ -268,8 +448,11 @@ older one's frames so.
 | writing one that an older build refuses | loses it each time | no |
 | writing one that an older build reads but whose `piece` throws | counts it as one that it cannot read: warns, takes nothing more from its author, and keeps what it has | no, as in the row above |
 | another result from `piece` | ends with other data, for good | yes for states that no build since the floor can write. Else only with a higher `needs`. The pairs of #4743 are not quite such states: a log exporter that restarts while its store refuses the index can still write one (#3521). |
-| another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`. |
+| another choice of what a clean-up drops | drops less or more | yes, if the results of both choices merge, as those of `WindowPolicy` do. Else as for `piece`, and that goes for the rule of `MovableTree.compact`. |
 | a fix to how a state is read | shows the old reading until it updates | yes, if no write and no clean-up is decided by it. Many are: `WindowPolicy.byCount` drops entries by their place in the list, and `MovableTree.compact` drops the moves that lose. |
+
+**A new optional field in a state is left out while it is not used.** It gets `@EncodeDefault(NEVER)`. Without that, an app whose format writes defaults sends the
+unused field too, and every older member refuses the state. It also gets a vector of a state that does not use it, and that vector is the old one.
 
 **Why the state stays strict.** An `Rga` that skipped `compactedBelow` could take purged entries back. An app's own values are no
 safer. Say a new phone writes a register whose value has a new field, and an old phone skips the field. Both now hold the same
@@ -289,7 +472,7 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 | any of these in more cases | still counts on the old rule | no |
 | refusing a message that was taken before | goes on sending it, and is refused each time | yes, if no build since the floor can send it |
 | a new field in a `LogEntry` | stores the entry without it. Once it leads, it sends that on, and two nodes hold different entries at one index. | no: put it in the command, with a higher `needs` if an older node must not apply it |
-| a new kind of entry of Raft's own | hands it to the app as a move, unless `needs` stops it | only with a higher `needs`, once a majority knows it. An older node cannot lead from then on. |
+| a new kind of entry of Raft's own | hands it to the app as a move, unless `needs` stops it | only with a higher `needs`, once a majority knows it, and better once all voters do. An older node then leads only as [a caretaker](#raft-a-leader-that-is-too-old-for-its-own-log). |
 | a new field in `ConfigPayload` or `ClusterConfig`, or another moment at which a new membership counts | counts another majority | no |
 | answering a read without hearing from a majority first | may have voted for another leader already | no |
 | new default timers | keeps its own | yes, while each build's heartbeat interval stays well under the other's shortest election timeout |
@@ -302,22 +485,23 @@ unknown field, so this needs an app that set its format to skip unknown fields. 
 old host takes that phone for a player and gives it a vote, whatever the word says. If the word is in a host's slot, an old
 phone no longer sees a host there. Something new goes in a slot or a channel of its own.
 
-**Two small layouts are simply fixed.** `:kuilt-game` uses the heartbeat's ping and pong words, and can run over a `GossipFrame`, which has no room for a
-field. An older member hands a `GossipFrame` with another version number to the app. So a change to either raises the floor.
+**Three small layouts are simply fixed.** `:kuilt-game` uses the heartbeat's ping and pong words, and can run over a `GossipFrame`, which has no room for a
+field. An older member hands a `GossipFrame` with another version number to the app. A frame sent to one member may have a mark of four bytes in front
+(`MarkedFrame`), and an older member hands one with another mark to the app too. So a change to any of them raises the floor.
 
 **What stays the app's job:** its own values, moves and snapshots. Until every member has updated, it must not write a value, propose an action or
 take a snapshot that an older version of the app cannot read, or change what an existing action does. New facts can go under a new key, or in a
-second `Quilter`. The settings of its `binaryFormat` are its job too: other settings write other bytes, and no root matches. `usage.md` has to say this, and what it costs to get it wrong:
+second `Quilter`. The settings of its `binaryFormat` are its job too: other settings write other bytes, and no root matches. `usage.md` says this, and what it costs to get it wrong:
 
 - *One value that an old member cannot read* costs it everything that its author writes afterwards, and every whole state with that value in it. No
   member can clean up any more, since the old one never says that it has caught up.
 - *One action that it cannot read* stops it there: `TurnSequencer.events` fails. That is right, since skipping a move would leave it with another game.
 
 **What a device has stored.** A newer build reads every format that a build since the floor has written: the Raft log, and an app's saved state. An older
-build refuses a newer format by name, as `DurableStoreRaftStorage` does. So a node that goes back past a change of format wipes its log and joins again.
+build refuses a newer format by name, as `DurableStoreRaftStorage` does and as a document does. Another CRDT has no format number, so there it fails with an unknown field or a missing one. A Raft node that goes back past a change of format wipes its log and joins again.
 
 **The numbers.** `ProtocolVersion` counts these frames too, from the PR that changes `Quilter`'s bytes. That PR raises the minimum to its own number. A
-later change that does not fit a table raises the floor. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
+later change that does not fit a table raises the floor. One that fits raises only `CURRENT`. Where there is no room, as between the servers of a cluster, nothing checks a version. So such a
 change to Raft must also give every message a new tag, as #2160 did, and no frame is then read by halves.
 
 **The tests:**
@@ -333,23 +517,24 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **A name or a number that goes on the wire or into a store without a serializer has a vector too:** a channel, a store key, a file, a tag, a hash seed. The dump
   below cannot see it, and two builds that differ in one often do not fail but never hear each other. Enforcer: review for a new one.
 - **The released-build test also shares data and a log.**
-  - *Data:* both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
+  - *Data,* which is built: both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
   - *Log:* each build leads in turn, commits, takes a move forwarded by the other, answers a read, hands over, and sends a snapshot. A voter and a learner
     join and leave. A third node takes its log from the older leader. The logs are compared entry by entry, not move by move.
   - *Rigs:* a build that writes a map in another order, one that adds a field to `LogEntry`, and one that no longer sends `Ack`.
 
 - **A build that is old is tested before it is released.** Once 0.8 is out, no test can mend what it does with a newer build. So the current build plays the older
-  member against builds made up for the test: an unknown field, an unknown kind beside the old ones, a state and an entry with a higher `needs`, a clean-up that waits for
+  member against builds made up for the test: an unknown field, an unknown kind beside the old ones, a state, an entry, a snapshot and a forwarded proposal with a higher `needs`, a caretaker in the three-voter example, a clean-up that waits for
   silence. The group goes on, and the older member says when it stops. There is one such test for each "yes" in the tables. Rigs: the three above.
 - **A dump of every wire format is committed,** beside the ABI dumps, in `<module>/api/wire`: names, kinds, which fields are optional, enum values. Each type
   has a mark. A `fixed` one may not change, a `growing` one may gain optional fields, and an `open` one may gain kinds as well. All are compared with the dump at
-  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A floor without a tag fails, once a release has had one. Rig: a type that
+  every release from the floor on, since what 0.8.1 adds is as final as what 0.8 had. A change with a higher `needs` will take a written exception that names
+  the type, the release and the `needs`. It is built with the first such change. A floor without a tag fails, once a release has had one. Rig: a type that
   gains a required field. Enforcer: `checkWireFormats` and `verifyWireFormats`.
 - **The dump cannot see everything.** It misses `@EncodeDefault`, since the compiled serializer does not say that it is there; the value of a default, though not that there is
   one; a codec's settings; a layout written byte by byte; and a bare list or map sent as a whole. It does show `@CborArray` and the like. The first two decide whether an unused new field
   is written, which an old build then refuses. So a new field gets a vector of a state that does not use it, and that vector is the old one.
-- **Three changes are carried through the rules on paper first:** a state sent in parts, the fix of #4750, and a new kind of Raft entry. The first shows that a sender
-  has to know what each peer reads. An optional number on `VectorDigest` can say so later, and absent it means the floor.
+- **Three changes are carried through the rules on paper first,** in [`floor-changes.md`](floor-changes.md): a new field in a CRDT, a state sent in
+  parts, and a type that comes into the floor later. A new kind of Raft entry is still to come. The page also lists what the rules left open, and what was decided.
 
 **After the floor release, from its own jar:**
 
@@ -359,7 +544,7 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
   floor and the latest release each run against the current build on every PR, and every release since the floor runs nightly.
 - **A guard** fails when a released version is missing from the list of builds under test.
 - **A small TLA+ model of the `Quilter` table:** do the "yes" rows keep the data equal, and purged entries gone, in every order of events? Each "no" row has to break
-  that. Raft gets a model when somebody first proposes to change a vote, a commit or a membership rule.
+  that. A change to a vote, a commit or a membership rule of Raft first goes into [Raft's model](../superpowers/formal/raft-needs/README.md).
 
 No test sees a rule of Raft that changed without a byte. That stays with review, and the table is what it reviews against.
 
@@ -378,16 +563,20 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   old member would make every sender send each delta twice.
 - **Skip unknown fields in the state too.** See *Why the state stays strict*.
 - **The formats of `:kuilt-deal`, `:kuilt-heddle`, `:kuilt-otel-tap` and `:kuilt-warp` in the floor too.** They are strict formats of their own, and
-  @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
+  @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` says so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
-- **A known fault under the floor.** A key that is removed from a `JsonCrdt` and written again can
-  lose a write (#3126). The fix changes what is written or how it merges, so the floor would keep the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
-  `usage.md` has to say that all members of a room that use it run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
+- **A Raft node that never leads once its log holds an entry that it cannot read.** A majority could be up and nobody could lead. It leads as
+  [a caretaker](#raft-a-leader-that-is-too-old-for-its-own-log). @keddie ruled on 2026-12-29 for all five parts of that: the caretaker with the pause that remains, `propose` that fails at once on a node that is too old,
+  the word to the app that the group waits for an update, the empty entry, and the new tags.
+- **A known fault under the floor.** A key that was removed from a `JsonCrdt` and written again could
+  lose a write (#3126). The fix changes what is written and how it merges, so the floor would have kept the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
+  **It is fixed, with a format of its own** ([`json-document.md`](json-document.md)). `JsonCrdt` joins the floor with the first release that has it, and is outside until then.
+  Until then all members of a room that use it run one build, and `usage.md` says so. The ruling named a second fault, that compacting a list could swap visible elements (#4750). It
   is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
 - **`ORMap` had the fault of #3126 too and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
   ([`json-document.md`](json-document.md#ormap-keeps-only-values-that-can-safely-start-again)). A `GSet` is safe in it, and a register or an `LWWMap` is on the terms given there.
-  An `ORMap` of `JsonNode`s compiles, but can lose a write, so it is outside the floor as `JsonCrdt` is. For a type that a consumer marks `Restartable`, the promise is the consumer's.
+  For a type that a consumer marks `Restartable`, the promise is the consumer's.
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore
   does not need the log. If one is ever needed, a node can say in an optional field that it knows it, and the leader can wait until all have.
 

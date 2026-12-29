@@ -305,7 +305,7 @@ class RgaSequenceThreadingTest {
         val merged = warm.piece(peerState)
 
         val stable = VersionVector.of(mapOf(a to y.id.seq))
-        val (compacted, compactOp) = requireNotNull(warm.compact(stable, stable, stable))
+        val (compacted, compactOp) = requireNotNull(warm.compact(stable))
         val remotelyCompacted = warm.apply(compactOp)
         val (floored, _) = requireNotNull(warm.dropWindow(a, setOf(x.id)))
         val decoded = Rga.fromOps(warm.ops, warm.lamport, warm.compactedBelow)
@@ -437,8 +437,7 @@ class RgaSequenceThreadingTest {
     }
 
     /**
-     * The in-tree conformance idiom — `acc.insertAfter(r, acc.sequence.last(), v)`
-     * (`JsonCrdtConformanceTest.arrNode`, `JsonCrdtConvergenceTest`). It reads the order and
+     * The usual way to build one in a loop — `acc.insertAfter(r, acc.sequence.last(), v)`. It reads the order and
      * appends after its last element, which is the guard's **ideal** case, and before #2225 it
      * recomputed on every element.
      */

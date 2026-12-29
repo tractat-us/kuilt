@@ -9,7 +9,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.fabric.Always
 import us.tractat.kuilt.core.fabric.FeatureSupport
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Paced
 import us.tractat.kuilt.core.fabric.Replaceable
 import us.tractat.kuilt.core.fabric.meshNonce
@@ -24,15 +23,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 /**
- * A [MuxServerLoom] gives each link a mesh of its own, so no two links are ranked against each other. The same phone
- * against one shared mesh is kept out: `MeshLinkGreetingTest.aNewMemoryForEachDialIsKeptOutUntilTheHubMovesOn`.
+ * A [MuxServerLoom] gives each link a mesh of its own, so no two links are ranked against each other. Against one shared mesh the
+ * same phone is back at its first dial too, by another rule: `MeshLinkGreetingTest.aPeerThatStartsAgainIsBackAtTheFirstDial`.
  */
 class HubWritesToTheLinkLastHeardTest {
     private val phone = PeerId("phone")
 
-    /** The dead link would win every ranking: it counted three drops and has the least nonce. The new ones forget. */
+    /** The dead link has the least nonce, so it would win a draw. */
     @Test
-    fun aPhoneThatForgetsIsBackAtItsFirstDial(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+    fun aPhoneThatStartsAgainIsBackAtItsFirstDial(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val source = InMemoryConnectionSource()
         val loom = MuxServerLoom(source, backgroundScope, PeerId("server"), RoomAuthorizer.AllowAll, dispatcher, random = Random(0))
@@ -40,10 +39,10 @@ class HubWritesToTheLinkLastHeardTest {
         val atTheHub = mutableListOf<String>()
         backgroundScope.launch { room.incoming.collect { atTheHub += it.decodeToString() } }
 
-        suspend fun dial(memory: LinkMemory, nonce: Byte, says: String): Pair<Seam, List<String>> {
+        suspend fun dial(nonce: Byte, says: String): Pair<Seam, List<String>> {
             val (hubs, mine) = connectionPair()
             source.offer(hubs)
-            val channel = NamedMux(peerMesh(memory, listOf(mine), dispatcher, Always(meshNonce(nonce))), backgroundScope).channel("table")
+            val channel = NamedMux(peerMesh(phone, listOf(mine), dispatcher, Always(meshNonce(nonce))), backgroundScope).channel("table")
             val heard = mutableListOf<String>()
             backgroundScope.launch { channel.incoming.collect { heard += it.decodeToString() } }
             channel.broadcast(says.encodeToByteArray())
@@ -51,9 +50,9 @@ class HubWritesToTheLinkLastHeardTest {
             return channel to heard
         }
 
-        val (old, toOld) = dial(LinkMemory(phone).also { memory -> repeat(3) { memory.dropped() } }, nonce = 0, says = "first")
+        val (old, toOld) = dial(nonce = 0, says = "first")
         val answered = (1..3).map { n ->
-            val (_, heard) = dial(LinkMemory(phone), nonce = 0x7f, says = "again $n")
+            val (_, heard) = dial(nonce = 0x7f, says = "again $n")
             room.sendTo(phone, "hello $n".encodeToByteArray())
             runCurrent()
             heard.toList()

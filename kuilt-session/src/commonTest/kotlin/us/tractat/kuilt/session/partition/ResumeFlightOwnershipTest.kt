@@ -244,6 +244,8 @@ private class FlightResumeHost(private val hostPeer: PeerId) : JoinerResumeHost 
         restored++
     }
     override suspend fun <T> readingHealedStream(attempt: suspend () -> T): T = attempt()
+    override fun onWindowMoved(hostId: PeerId, windowDeadline: Instant) = Unit
+
     override fun onReconnectStarted(hostId: PeerId, at: Instant, windowDeadline: Instant) = Unit
     override fun prepareReHello(): ByteArray = byteArrayOf(1)
     override fun forgetLatestHello() {}
@@ -296,5 +298,6 @@ private class FlightSeam(
     }
     override suspend fun close(reason: CloseReason) = Unit
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

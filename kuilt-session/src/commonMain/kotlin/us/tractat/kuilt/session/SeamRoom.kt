@@ -134,6 +134,7 @@ import us.tractat.kuilt.session.election.SeamElectionLobby
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.liveness.PartitionEvent
+import us.tractat.kuilt.liveness.PatientWait
 import us.tractat.kuilt.session.partition.DefaultJoinerReconnectController
 import us.tractat.kuilt.session.partition.JoinerOutcome
 import us.tractat.kuilt.session.partition.JoinerReconnectController
@@ -149,6 +150,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -272,7 +274,9 @@ public typealias JoinerReconnectControllerFactory =
  * [AdmitMessage.Welcome] arrives within this window of the room's start, the time the
  * connection takes to come up included, the room surfaces a terminal [MembershipEvent.AdmissionFailed] with
  * [AdmissionFailure.TimedOut] instead of waiting forever (#1178). A host uses it too, as how long
- * a challenge it sent stays open for the joiner's proof (#3211).
+ * a challenge it sent stays open for the joiner's proof (#3211). On a slow link both can stand behind a large
+ * frame, so the time starts again while bytes come from one peer at 3 KiB/s or more, and stands still until this end's own message has
+ * left the device, and on a mesh also what was queued before it for any other peer. The wait of either end is over after 5 minutes in any case, or after [admitTimeout] if that is longer (#3620).
  *
  * To host and join rooms on channels of a seam the device has already woven, such as a table's room
  * beside a lobby, build the factory over [us.tractat.kuilt.core.NamedMux.loom].
@@ -942,6 +946,9 @@ private const val MAX_PRESENTED_PASSES = 8
  */
 private const val MAX_HELLO_AGAIN = 3
 
+/** When an admission ends at the latest, on both sides and whatever arrives (#3620). It is enough for 16 MiB at 55 KiB/s. */
+private val LONGEST_ADMISSION = 5.minutes
+
 /**
  * Buffer depth of [Room.incoming] — how far behind a subscriber of that one shared stream may fall
  * before [SeamRoom] drops what it cannot hand over.
@@ -1063,9 +1070,9 @@ private val EMPTY_ATTESTED_ROSTER: StateFlow<Map<PeerId, Principal>> =
  * `SeamRoom.refineWindow` needs to reject an announcement that belongs to an episode the member
  * already recovered from and re-entered (#1781).
  *
- * A sealed pair rather than a nullable instant, because the two sources genuinely differ and the
+ * A sealed pair rather than a nullable instant, because the sources genuinely differ and the
  * difference is worth reading at each call site: a `null` would say only "no check here" and would
- * hide which of the two lanes is unprotected and why.
+ * hide which of them is unprotected and why.
  */
 private sealed interface WindowEpisode {
     /**
@@ -1076,7 +1083,12 @@ private sealed interface WindowEpisode {
     data class Detected(val atMs: Long) : WindowEpisode
 
     /**
-     * The announcement names no episode: an inbound [News.Paused]. Its number protects it instead.
+     * The announcement names no episode. There are two of that kind.
+     *
+     * One is this joiner's own return, whose end moves while a slow link still moves (#3620). It needs no name: the same
+     * coroutine announces a new outage only after the last return has ended.
+     *
+     * The other is an inbound [News.Paused]. Its number protects it instead.
      * The host numbers what it says about each admission, and the member's judge refuses a notice
      * older than the last one it took, so an estimate never undoes the refinement that followed it.
      * A *lost* refinement stays lost until this member's next `Welcome`, whose burst repeats the last
@@ -1088,12 +1100,11 @@ private sealed interface WindowEpisode {
 /**
  * What `SeamRoom.refineWindow` decided about one incoming reconnect deadline.
  *
- * It exists so the decision can be reached under the lock and *acted on* outside it — specifically
- * so [StaleEpisode], the only outcome that discards a value a consumer supplied, can be logged
- * rather than vanishing into a bare `return` from the critical section (#1781).
+ * It exists so that [StaleEpisode], the only outcome that discards a value a consumer supplied, can be
+ * logged once the lock is free, rather than vanishing into a bare `return` from the critical section (#1781).
  */
 private sealed interface RefineVerdict {
-    /** The deadline moved; announce it (and, on a host, re-fan it). */
+    /** The deadline moved, and was announced (and, on a host, re-fanned) in the section that moved it. */
     data object Applied : RefineVerdict
 
     /** The member is not [Liveness.Partitioned] — recovered, or gone. The documented no-op. */
@@ -1217,9 +1228,12 @@ private class PassForm(val authority: GrantAuthority, val subject: GrantSubject,
  * so that neither can be registered, or removed, without the other. The job identifies the
  * membership a `PeerLost` is about; the detector is read for its
  * [HeartbeatPartitionDetector.lastHeard], the key → seat table's last contact (#3213), so the room
- * stamps no time of its own under its lock on every inbound frame.
+ * stamps no time of its own under its lock on every inbound frame. Until the detector has started it has
+ * heard nothing, and [since] stands in: it starts only once the room's lock is let go.
  */
-private class DetectorHandle(val job: Job, val detector: HeartbeatPartitionDetector)
+private class DetectorHandle(val job: Job, private val detector: HeartbeatPartitionDetector, private val since: Instant) {
+    val lastContact: Instant get() = detector.lastHeard ?: since
+}
 
 /**
  * What `SeamRoom.handleWindowExpired` decided about one [JoinerReconnectEvent.WindowExpired].
@@ -1308,9 +1322,10 @@ internal class SeamRoom(
      * **Joiner only.** Admit deadline: if no [AdmitMessage.Welcome] admits this joiner within
      * this window after its `Hello`, the room fails loudly with
      * [MembershipEvent.AdmissionFailed] ([AdmissionFailure.TimedOut]) instead of hanging (#1178).
+     * **A host** keeps a challenge open for as long. Both wait longer while a slow link still moves ([admissionWait]).
      *
      * Defaulted so tests that construct [SeamRoom] directly still compile; [SeamRoomFactory]
-     * always passes its configured value. Ignored on the host side.
+     * always passes its configured value.
      */
     private val admitTimeout: Duration = SeamRoomFactory.DEFAULT_ADMIT_TIMEOUT,
     /**
@@ -1827,11 +1842,14 @@ internal class SeamRoom(
 
     /**
      * **Host only.** The challenges this host has sent and not yet seen answered, one per fabric
-     * sender, each open for [admitTimeout]. Thread-safe on its own lock; [seatProvenJoiner] retires an entry
+     * sender, each open as long as [admissionWait] says. Thread-safe on its own lock; [seatProvenJoiner] retires an entry
      * under [lock] as well, in the same critical section that admits, so a `Goodbye` (which drops the
      * entry under [lock]) lands either before the admission — and stops it — or after it.
      */
     private val pendingChallenges = PendingChallenges(clock)
+
+    /** **Test-visibility.** How many challenges the host's table holds. Each new Hello first sweeps out those that have expired. */
+    internal val retainedChallenges: Int get() = pendingChallenges.retained
 
     /**
      * **Host only.** What this host heard of a person whose agent it is deciding about, before it holds the
@@ -2015,9 +2033,9 @@ internal class SeamRoom(
                                     // heard from the first detection.
                                     since = existing?.since ?: at,
                                     // The deadline, by contrast, genuinely MOVED: the resume machine's
-                                    // withTimeoutOrNull budget runs from `at`, so [windowDeadline] is
-                                    // the instant the seat is actually held to, and it is announced
-                                    // immediately below — level and event cannot disagree.
+                                    // wait runs from `at`, so [windowDeadline] is when it gives up if the
+                                    // link is silent. It is announced immediately below, so level and
+                                    // event cannot disagree. On a slow link it moves on, by [onWindowMoved].
                                     windowExpiresAt = windowDeadline,
                                 ),
                             )
@@ -2045,6 +2063,9 @@ internal class SeamRoom(
                         // markPartitioned's).
                         emitEvent(MembershipEvent.WindowOpened(hostId, windowDeadline))
                     }
+
+                    override fun onWindowMoved(hostId: PeerId, windowDeadline: Instant) =
+                        refineWindow(hostId, windowDeadline, WindowEpisode.Unidentified)
 
                     override fun claimHostLost(): Boolean = this@SeamRoom.claimHostLost()
 
@@ -2255,7 +2276,10 @@ internal class SeamRoom(
             // Arm the admit deadline (#1178): a dropped/refused Hello must fail loudly, not hang. Before the wait
             // below, because a fabric whose far end never answers may never be Woven: a composite of protocol 21
             // that meets one of 20 is not (#4518).
-            lock.withLock { admitDeadlineJob = scope.launch { watchAdmitDeadline() } }
+            // Started outside the lock: it asks the seam what has arrived, and the seam takes a lock of its own for that.
+            val deadline = scope.launch(start = CoroutineStart.LAZY) { watchAdmitDeadline() }
+            lock.withLock { admitDeadlineJob = deadline }
+            deadline.start()
             // Wait for the fabric to reach Woven before sending Hello.
             // Some transports (WebRTC, for one) hand back a Seam
             // before the underlying connection is established. Broadcasting Hello
@@ -2270,7 +2294,7 @@ internal class SeamRoom(
     }
 
     /**
-     * **Joiner only.** Waits up to [admitTimeout] for admission ([admitted]); if it never
+     * **Joiner only.** Waits for admission ([admitted]) as long as [admissionWait] says; if it never
      * completes, fails the room loudly with [AdmissionFailure.TimedOut].
      *
      * The failure is handed to a **detached** `scope.launch` rather than run inline: [failAdmission]
@@ -2280,11 +2304,23 @@ internal class SeamRoom(
      * immune to that cancellation.
      */
     private suspend fun watchAdmitDeadline() {
-        val admittedInTime = withTimeoutOrNull(admitTimeout) { admitted.await() } != null
+        val admittedInTime = joinerWait.orNull { admitted.await() } != null
         if (!admittedInTime) {
             scope.launch { failAdmission(AdmissionFailure.TimedOut, clock()) }
         }
     }
+
+    /**
+     * How long one end of an admission waits for the other: [admitTimeout] without a sign that a large frame is on its way, and [LONGEST_ADMISSION]
+     * in all. The fixed end is for the host. Whoever is not admitted yet is a stranger, and may send bytes for ever.
+     */
+    private fun admissionWait(peers: () -> Set<PeerId>) =
+        PatientWait(admitTimeout, longestAdmission, peers, seam::arrivedFrom) { seam.flush(Duration.INFINITE) }
+
+    /** **Joiner only.** The wait of [watchAdmitDeadline]. Any peer may turn out to be the host, until one has said Welcome. */
+    private val joinerWait = admissionWait { seam.peers.value }
+
+    private val longestAdmission: Duration get() = maxOf(LONGEST_ADMISSION, admitTimeout)
 
     /**
      * **Joiner only.** Terminally fail the admit handshake: emit [MembershipEvent.AdmissionFailed]
@@ -3574,7 +3610,7 @@ internal class SeamRoom(
         Seat(
             key = member.key,
             liveness = if (partitioned != null) SeatLiveness.Partitioned else SeatLiveness.Connected,
-            lastContact = detectors[id]?.detector?.lastHeard ?: partitioned?.since ?: Instant.DISTANT_PAST,
+            lastContact = detectors[id]?.lastContact ?: partitioned?.since ?: Instant.DISTANT_PAST,
             persona = member.persona,
             vetting = membership.passForm.vetting,
             admittedAtMs = membership.admittedAtMs,
@@ -4203,7 +4239,7 @@ internal class SeamRoom(
     /** The first admission's Hello, broadcast: this joiner does not know its host yet. Returns the frame. */
     private suspend fun sendHello(): ByteArray {
         val hello = AdmitMessage.encode(lock.withLock { newHello() })
-        runCatchingCancellable { seam.broadcast(hello) }
+        joinerWait.asking { runCatchingCancellable { seam.broadcast(hello) } }
         return hello
     }
 
@@ -4220,7 +4256,7 @@ internal class SeamRoom(
             var before = listed
             seam.peers.collect { now ->
                 // Each on its own, so that a stalled peer does not keep the host from hearing.
-                for (peer in now - before - selfId) launch { runCatchingCancellable { seam.sendTo(peer, hello) } }
+                for (peer in now - before - selfId) launch { joinerWait.asking { runCatchingCancellable { seam.sendTo(peer, hello) } } }
                 before = now
             }
         }
@@ -4269,8 +4305,22 @@ internal class SeamRoom(
         // link must have ended for that (#3790). Only a principal stamped on the frame itself closes
         // it (#3808).
         val helloPrincipal = attestedPrincipal(sender)
-        val generation = pendingChallenges.open(sender, keyed, hostNonce, clock() + admitTimeout, principal = helloPrincipal)
-        scope.launch { sendChallenge(sender, keyed, hostNonce, generation, helloPrincipal) }
+        val opened = clock()
+        val generation = pendingChallenges.open(sender, keyed, hostNonce, opened + admitTimeout, principal = helloPrincipal)
+        val only = setOf(sender)
+        val wait = admissionWait { only }
+        scope.launch { keepChallengeOpen(wait, sender, generation, opened) }
+        scope.launch { sendChallenge(sender, keyed, hostNonce, generation, helloPrincipal, wait) }
+    }
+
+    /**
+     * Keep the challenge open while the link to [sender] moves, since the challenge or its proof can stand behind a large frame
+     * (#3620). The table's own deadline ends it, so nothing is done here once the time has run out.
+     */
+    private suspend fun keepChallengeOpen(wait: PatientWait, sender: PeerId, generation: Long, opened: Instant) {
+        wait.orNull(
+            onMoreTime = { left -> pendingChallenges.extend(sender, generation, minOf(clock() + left, opened + longestAdmission)) },
+        ) { pendingChallenges.awaitSettled(sender, generation) }
     }
 
     /**
@@ -4286,7 +4336,14 @@ internal class SeamRoom(
      * the exchange ends: it names the first joiner's nonce, under the host's signature, and nothing
      * the second link could answer it with would be about its own Hello.
      */
-    private suspend fun sendChallenge(sender: PeerId, keyed: KeyedHello, hostNonce: ByteArray, generation: Long, helloPrincipal: Principal?) {
+    private suspend fun sendChallenge(
+        sender: PeerId,
+        keyed: KeyedHello,
+        hostNonce: ByteArray,
+        generation: Long,
+        helloPrincipal: Principal?,
+        wait: PatientWait,
+    ) {
         val statement = try {
             // The Hello gate refused a Hello whose target cannot be echoed, so this always has a form.
             val form = checkNotNull(KeyAdmission.challengeForm(keyed.hello, roomKey)) { "the Hello gate lets through only a Hello it can challenge" }
@@ -4297,7 +4354,7 @@ internal class SeamRoom(
             return refuseOnHelloLink(sender, keyed, generation, helloPrincipal, "host-failed: the host could not sign its challenge", RejectCode.HostFailed)
         }
         if (!lock.withLock { stillOnHelloLink(sender, generation, helloPrincipal) }) return
-        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Challenge(statement))) }
+        wait.asking { runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(AdmitMessage.Challenge(statement))) } }
             .onFailure { logger.debug { "room.challenge.send-failed peer=${sender.value}: $it" } }
     }
 
@@ -4952,7 +5009,7 @@ internal class SeamRoom(
             delegationStatements = delegation?.personStatements.orEmpty().map { it.wire },
             revocations = shownOrNone("revocations") { device.publishedRevocations(roomClock) },
         )
-        runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(proof)) }
+        joinerWait.asking { runCatchingCancellable { seam.sendTo(sender, AdmitMessage.encode(proof)) } }
             .onFailure { logger.debug { "room.proof.send-failed to=${sender.value}: $it" } }
     }
 
@@ -5660,8 +5717,10 @@ internal class SeamRoom(
         // collector launched below can take an event and reach that check on this thread, under this
         // reentrant lock, before this function returns: registered after, its first event would be
         // dropped as a stale detector's.
-        detectors[member.id] = DetectorHandle(detectorJob, detector)
-        detector.start(detectorScope)
+        detectors[member.id] = DetectorHandle(detectorJob, detector, since = clock())
+        // Not under the lock: it asks the seam what has arrived, and the seam takes a lock of its own for that. A mesh publishes `peers`
+        // under that one, and on an unconfined scope [runDetectorRouteWatcher] runs right there and takes this one.
+        lock.afterRelease { detector.start(detectorScope) }
         detectorScope.launch {
             logger.debug { "detector-collector.start peer=${member.id.value} role=${_role.value}" }
             detector.events.collect { event ->
@@ -5691,6 +5750,9 @@ internal class SeamRoom(
     private fun stopDetector(peerId: PeerId) {
         detectors.remove(peerId)?.job?.cancel()
     }
+
+    /** Test-visibility: whether this thread is in a section under [lock]. */
+    internal fun holdsLockForTest(): Boolean = lock.isHeldByThisThread()
 
     /**
      * Test-visibility: is a live per-peer liveness detector currently registered for [peerId]?
@@ -5874,7 +5936,10 @@ internal class SeamRoom(
         )
         // Read the role once: the level and the fan-out must agree on which side owns the window.
         val isHost = _role.value == SessionRole.Host
-        val (wasPartitioned, level) = lock.withLock {
+        // Off the zero-lag projection, never a mirrored copy: this runs on the detector's coroutine, so a mirror
+        // written by the capability collector could still read Available on a radio death (#1712).
+        val fabric = localFabric.value
+        lock.withLock {
             if (!isCurrentDetector(peerId, detector)) {
                 logger.debug { "membership.partitioned.stale-detector peer=${peerId.value}: a replaced detector reported it" }
                 return
@@ -5909,31 +5974,25 @@ internal class SeamRoom(
             if (existing == null && isHost) {
                 tellOthers(peerId, membershipOf(peerId), News.Paused(level.windowExpiresAt.toEpochMilliseconds()))
             }
-            (existing != null) to level
+            // Both are announced in the section that wrote the level, as [markRecovered]'s `Recovered` is. After it, a Proof could
+            // restore the seat first, and an app would hear `Resumed` and then a `Partitioned` that nothing ends (#3620).
+            if (existing == null) emitEvent(MembershipEvent.Partitioned(peerId, at, reason, localFabric = fabric))
+            // WindowOpened is emitted UNCONDITIONALLY, unlike Partitioned: `reconnectController.onPeerUnresponsive` below is
+            // also unconditional, and `openWindow` cancels the existing timer and re-arms. Gating this would silently drop every
+            // re-announcement, leaving a consumer that missed (or was created after) the first one counting down to a deadline
+            // it never learned.
+            //
+            // The announced deadline is `level`'s, NOT `localEstimate`: on a non-host re-detection the level deliberately
+            // preserves the host's authoritative deadline, and announcing the fresh local estimate there would tell every
+            // consumer the seat expires EARLIER than it actually does.
+            //
+            // Inline, so no async hop can lose it. Previously the host's window crossed the controller's
+            // replay-0 SharedFlow behind a `scope.launch` (discarded when runReconnectEventLoop had not
+            // yet subscribed, #1618 Drop B) and the joiner got none at all (reconnectController is null
+            // on a joiner, #1724). markPartitioned is role-agnostic, so one emission serves both.
+            emitEvent(MembershipEvent.WindowOpened(peerId, level.windowExpiresAt))
         }
-        // localFabric read outside `lock` (which guards admittedById only) and off the zero-lag
-        // projection, never a mirrored copy: this runs on the detector's coroutine, so a mirror
-        // written by the capability collector could still read Available on a radio death (#1712).
-        if (!wasPartitioned) {
-            emitEvent(MembershipEvent.Partitioned(peerId, at, reason, localFabric = localFabric.value))
-        }
-        // WindowOpened is emitted UNCONDITIONALLY — deliberately outside the !wasPartitioned gate,
-        // unlike Partitioned. `reconnectController.onPeerUnresponsive` below is also unconditional,
-        // and `openWindow` cancels the existing timer and re-arms. Gating this on !wasPartitioned
-        // would silently drop every re-announcement, leaving a consumer that missed (or was created
-        // after) the first one counting down to a deadline it never learned.
-        //
-        // The announced deadline is read back off `level`, NOT from `localEstimate`: on a non-host
-        // re-detection the level deliberately preserves the host's authoritative deadline, and
-        // announcing the fresh local estimate there would tell every consumer the seat expires
-        // EARLIER than it actually does.
-        //
-        // Inline, so no async hop can lose it. Previously the host's window crossed the controller's
-        // replay-0 SharedFlow behind a `scope.launch` (discarded when runReconnectEventLoop had not
-        // yet subscribed, #1618 Drop B) and the joiner got none at all (reconnectController is null
-        // on a joiner, #1724). markPartitioned is role-agnostic, so one emission serves both.
-        emitEvent(MembershipEvent.WindowOpened(peerId, level.windowExpiresAt))
-        // Same single source of truth for the fan-out. This carries the room's HeartbeatConfig
+        // Same single source of truth for the fan-out above. It carries the room's HeartbeatConfig
         // estimate, which is right for the default controller and a placeholder for an injected one —
         // refineWindow re-fans the enforced deadline when the two differ.
         //
@@ -5958,12 +6017,8 @@ internal class SeamRoom(
         // ahead of it. With the enqueue hoisted, `trySend(estimate)` has returned before the
         // refinement can be *conceived*, so the ordering is structural rather than probable.
         //
-        // Nothing below depends on the old order: `tellOthers` reads only `level` and the
-        // roster, `emitEvent` is a non-suspending `tryEmit`, and refineWindow's own gate reads the
-        // level this function already wrote.
-        //
         // The enqueue sits INSIDE the critical section above, not here (#3625). Here it ran after
-        // the lock was released and after the two `emitEvent`s, and anything on that gap could
+        // the lock was released, and anything on that gap could
         // finish a later change to the same member first: a `Goodbye` and a fresh `Hello` put
         // the departure and the new `Welcome` on each bystander's lane, the late `Paused` followed them, and
         // the bystander held a seated member `Partitioned` with no `Unpaused` to come. A
@@ -5973,7 +6028,7 @@ internal class SeamRoom(
         // section's frame precedes it only if that section also enqueued under its own lock:
         // every `Paused`/`Unpaused` sender now does, and so do an admission's roster `Welcome`
         // ([admitMember], #3630) and the `Goodbye` handler's departure notice (#3628).
-        // `PausedFanOutOrderConcurrencyTest` parks this thread on the gap.
+        // `PausedFanOutOrderConcurrencyTest` pins that it is in the section.
         // `enqueueFanOut` re-enters the reentrant lock, and its `trySend` into an
         // UNLIMITED lane cannot suspend, so nothing suspend-capable runs under the lock.
         reconnectController?.onPeerUnresponsive(peerId, at.toEpochMilliseconds())
@@ -5981,12 +6036,14 @@ internal class SeamRoom(
 
     /**
      * **Either role.** Replace [peerId]'s reconnect deadline with a more authoritative number and
-     * announce it — the single authority-hop for *"a better deadline arrived"*, from either source:
+     * announce it — the single authority-hop for *"a better deadline arrived"*, from any source:
      *
      * - on the **host**, from its [JoinerReconnectController]'s [JoinerReconnectEvent.WindowOpened]
      *   — the policy that actually enforces the hold ([runReconnectEventLoop]);
      * - on a **non-host**, from the host's [News.Paused] ([showPaused]) — the host is the
-     *   only holder of the enforced window, so its number supersedes a local estimate.
+     *   only holder of the enforced window, so its number supersedes a local estimate;
+     * - on a **joiner that has lost its host**, from its own [JoinerResumeMachine], which tries for longer while the
+     *   link still moves (#3620).
      *
      * One authority relationship, stated once: whoever enforces the window decides it, and a
      * locally-computed value is a placeholder until they speak. (The role-widening is a
@@ -6056,8 +6113,8 @@ internal class SeamRoom(
      * `WindowEpisodeIdentityTest` is written so that guard leaves it red.
      */
     private fun refineWindow(peerId: PeerId, expiresAt: Instant, episode: WindowEpisode) {
-        // The decision is made under the lock and, apart from the fan-out it orders (#3625), ACTED
-        // ON outside it, so the one outcome that discards a consumer-supplied value can be logged. Returning straight out of the critical
+        // The decision is made and told under the lock. Its verdict is looked at outside,
+        // so the one outcome that discards a consumer-supplied value can be logged. Returning straight out of the critical
         // section — as this did — made the gate the only place in this file that drops such a value
         // silently, the absence [enqueueFanOut] and [recordOversizeDrop] already decided has
         // to be diagnosable off-device (#1781).
@@ -6086,10 +6143,12 @@ internal class SeamRoom(
             if (_role.value == SessionRole.Host) {
                 tellOthers(peerId, membershipOf(peerId), News.Paused(expiresAt.toEpochMilliseconds()))
             }
+            // In the section that checked that the member is still away, as [markRecovered]'s `Recovered` is. Told after the lock,
+            // it could follow the `Resumed` that ended the outage, and an app would show a countdown that nothing ends (#3620).
+            emitEvent(MembershipEvent.WindowOpened(peerId, expiresAt))
             RefineVerdict.Applied
         }
         when (verdict) {
-            RefineVerdict.Applied -> emitEvent(MembershipEvent.WindowOpened(peerId, expiresAt))
             is RefineVerdict.StaleEpisode ->
                 // `debug`, not `warn`: a genuine stale race is expected and rare, and the gate
                 // dropping it is the fix working. It is logged at all for the OTHER cause — an
@@ -6108,9 +6167,9 @@ internal class SeamRoom(
                         "announced=${verdict.announced} held=${verdict.held} " +
                         "discardedExpiresAt=${expiresAt.toEpochMilliseconds()}"
                 }
-            // Neither discards a value: NotPartitioned is the documented no-op for a member that
+            // None discards a value: Applied has been told above, NotPartitioned is the documented no-op for a member that
             // recovered or left, and Unchanged means this names the deadline already held.
-            RefineVerdict.NotPartitioned, RefineVerdict.Unchanged -> Unit
+            RefineVerdict.Applied, RefineVerdict.NotPartitioned, RefineVerdict.Unchanged -> Unit
         }
     }
 
@@ -7729,6 +7788,9 @@ internal class SeamRoom(
     internal suspend fun sayHelloAgain(): JoinerOutcome =
         resumeMachine?.resume() ?: ResumeResult.WindowClosed
 
+    /** [Seam.arrivedFrom] of the seam under this room, for a channel's view. */
+    internal fun arrivedFrom(peer: PeerId): Long? = seam.arrivedFrom(peer)
+
     /**
      * Drain the lanes as they stand on entry, then ask the seam. See [Room.flush].
      *
@@ -8060,6 +8122,7 @@ internal class PerPeerSeam(
 
     override suspend fun broadcast(payload: ByteArray): Unit = delegate.broadcast(payload)
     override suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = delegate.sendTo(peer, payload)
+    override fun arrivedFrom(peer: PeerId): Long? = delegate.arrivedFrom(peer)
     override suspend fun flush(timeout: Duration): FlushOutcome = delegate.flush(timeout)
 
     /** No-op — lifecycle is owned by [SeamRoom], not this view. */

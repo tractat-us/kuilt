@@ -472,6 +472,7 @@ class HeddleAdmissionControlTest {
         override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
         fun framesOn(tag: Byte): Int = lock.withLock { counts[tag] ?: 0 }
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

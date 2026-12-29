@@ -4,6 +4,9 @@
 per-author-floor draft **and** the v2 stable-cut draft for membership change)
 **Date:** 2026-06-09
 **Resolves:** #262 (corrects #247 / #258 / #266 / #274)
+**Partly replaced:** 2026-12-29 by #4829. A compacted element keeps its place since #4750, so a concurrent
+insert after it cannot be lost. `Rga` and `Fugue` ask for conditions 1 and 2 only, and the retained frontier (§4) is
+gone from the code. `MovableTree` still asks for condition 3, over the peers that are here. What holds today is in [`architecture/list-compaction.md`](architecture/list-compaction.md).
 
 > This is the **third** addendum design. The lineage:
 > - **v1** (per-author delivered-vector floor, #266) — falsified by #272: it

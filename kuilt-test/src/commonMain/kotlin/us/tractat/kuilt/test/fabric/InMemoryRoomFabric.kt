@@ -13,7 +13,6 @@ import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.fabric.LinkMemories
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.withPrincipal
 import kotlin.coroutines.CoroutineContext
@@ -73,9 +72,6 @@ public class InMemoryRoomFabric(
 ) {
     private val source = InMemoryConnectionSource()
 
-    /** A client that dials again is the same device with the same loom, so each peer id keeps one memory. */
-    private val memories = LinkMemories()
-
     /** The server-side [Loom]: a [MuxServerLoom] whose per-room `host(pattern)` seams are isolated. */
     public val serverLoom: Loom = MuxServerLoom(
         source = source,
@@ -104,7 +100,7 @@ public class InMemoryRoomFabric(
     public suspend fun clientSeam(peerId: PeerId, random: Random, principal: Principal? = null): Seam {
         val (serverConn, clientConn) = connectionPair()
         source.offer(serverConn.withPrincipal(principal))
-        return peerMesh(memory = memories.of(peerId), connections = listOf(clientConn), dispatcher = dispatcher, random = random)
+        return peerMesh(selfId = peerId, connections = listOf(clientConn), dispatcher = dispatcher, random = random)
     }
 
     /**

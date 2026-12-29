@@ -14,7 +14,6 @@ import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.fabric.LinkAdmission
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.withPrincipal
@@ -76,7 +75,7 @@ class GameHostedAttestationTest {
             // before the link is published; its connection is closed and the hub keeps serving.
             val (spoofHubEnd, spoofClientEnd) = connectionPair()
             val spoofMesh = backgroundScope.async {
-                runCatchingCancellable { hubMesh(LinkMemory(PeerId("client-1")), listOf(spoofClientEnd), dispatcher, Random(20L)) }
+                runCatchingCancellable { hubMesh(PeerId("client-1"), listOf(spoofClientEnd), dispatcher, Random(20L)) }
             }
             source.offer(spoofHubEnd.withPrincipal(Principal("user-mallory")))
             advanceTimeBy(500)
@@ -127,11 +126,11 @@ class GameHostedAttestationTest {
         val (hubEnd, clientEnd) = connectionPair()
         val join = backgroundScope.async {
             val gossip = GossipSeam(
-                base = hubMesh(LinkMemory(PeerId(id)), listOf(clientEnd), dispatcher, Random(seedBase)),
+                base = hubMesh(PeerId(id), listOf(clientEnd), dispatcher, Random(seedBase)),
                 random = Random(seedBase + 1),
                 clock = clock,
             ).also { it.start(backgroundScope) }
-            backgroundScope.gameJoin(gossip, raftConfig = fastRaftConfig(seed = seedBase + 2), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(seedBase + 2))
+            backgroundScope.gameJoin(gossip, raftConfig = fastRaftConfig(seed = seedBase + 2), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(seedBase + 2), presenceWallClock = virtualWallClock())
         }
         source.offer(hubEnd.withPrincipal(Principal("user-$id")))
         return join

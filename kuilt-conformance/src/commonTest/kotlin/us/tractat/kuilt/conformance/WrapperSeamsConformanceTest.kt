@@ -24,6 +24,10 @@ class NamedMuxChannelSingleSeamConformanceTest : SingleSeamConformanceSuite() {
 /** The fault injector with no fault set, which should be the seam it wraps. */
 class FaultySeamSingleSeamConformanceTest : SingleSeamConformanceSuite() {
     override suspend fun wrap(under: Seam, far: PeerId, scope: TestScope): Seam = FaultySeam(under, scope.backgroundScope)
+
+    override fun arrivedDeclaration() = ObligationDeclaration.NotApplicable.ContractDiffers(
+        "a frame that it drops or holds has come underneath, and a detector over it must not see that",
+    )
 }
 
 /** The lifecycle fault injector, before any fault. */

@@ -41,6 +41,7 @@ public object Paced : OnOneLink() {
         own = settings.read(mine),
         dispatcher = run.dispatcher,
         stallBound = run.stallBound,
+        pathBound = run.pathBound,
         source = run.time,
         onLost = run.onLost,
     )
@@ -67,7 +68,13 @@ public object Replaceable : AcrossLinks() {
 internal val linkFeatures: List<LinkFeature> = listOf<LinkFeature>(Paced, Replaceable).sortedBy { it.bit }
 
 /** What a feature on one link runs with. [onLost] is called once if the feature finds that the link is lost. */
-internal class LinkRun(val dispatcher: CoroutineContext, val stallBound: Duration, val time: TimeSource, val onLost: (LinkLoss) -> Unit)
+internal class LinkRun(
+    val dispatcher: CoroutineContext,
+    val stallBound: Duration,
+    val pathBound: Duration,
+    val time: TimeSource,
+    val onLost: (LinkLoss) -> Unit,
+)
 
 /** What one end can say about itself on one link, for [Settings] to pick from. */
 internal class OwnEnd(val window: LinkWindow, val largestFrame: Int, val replaceable: ReplaceableSettings)
@@ -114,34 +121,37 @@ internal data class PacedSettings(val window: LinkWindow, val largestFrame: Int)
 }
 
 /**
- * What one end says on a link that another may replace.
+ * What one end says on a link that another may replace. [LinkRank] is made of what both say.
  *
  * @property nonce drawn for this link alone. It settles two links dialled at the same moment.
- * @property drops how many times this end's seam had dropped a peer, whoever it was, when this link opened.
- * @property heard the highest [drops] this end has heard from the peer at the far end. It tells a seam that started
- *   again how high its own count once was.
+ * @property standing how this end stands with the peer at the far end as it says this.
  */
-internal class ReplaceableSettings(val nonce: ByteArray, val drops: Long, val heard: Long) {
+internal class ReplaceableSettings(val nonce: ByteArray, val standing: LinkStanding) {
     init {
         require(nonce.size == NONCE_BYTES) { "a link's nonce is $NONCE_BYTES bytes, not ${nonce.size}" }
-        require(drops >= 0) { "a drop count is never negative, was $drops" }
-        require(heard >= 0) { "a count that was heard is never negative, was $heard" }
     }
 
-    object Bytes : Settings<ReplaceableSettings>(NONCE_BYTES + 2 * Long.SIZE_BYTES) {
+    object Bytes : Settings<ReplaceableSettings>(NONCE_BYTES + Long.SIZE_BYTES + 1) {
+        private const val STANDING_AT = NONCE_BYTES + Long.SIZE_BYTES
+
         override fun of(end: OwnEnd): ReplaceableSettings = end.replaceable
 
         override fun put(value: ReplaceableSettings, into: ByteArray) {
             value.nonce.copyInto(into)
-            into.writeLong(value.drops, offset = NONCE_BYTES)
-            into.writeLong(value.heard, offset = NONCE_BYTES + Long.SIZE_BYTES)
+            into.writeLong(value.standing.number, offset = NONCE_BYTES)
+            into[STANDING_AT] = if (value.standing.trustsNoLink) 1 else 0
         }
 
         override fun read(section: ByteArray) = ReplaceableSettings(
             nonce = section.copyOf(NONCE_BYTES),
-            drops = section.readLong(offset = NONCE_BYTES),
-            heard = section.readLong(offset = NONCE_BYTES + Long.SIZE_BYTES),
+            LinkStanding(section.readLong(offset = NONCE_BYTES), trustsNoLink = readFlag(section[STANDING_AT])),
         )
+
+        private fun readFlag(byte: Byte): Boolean = when (byte) {
+            0.toByte() -> false
+            1.toByte() -> true
+            else -> throw IllegalArgumentException("whether an end has a link that it trusts is 0 or 1, was $byte")
+        }
     }
 
     companion object {

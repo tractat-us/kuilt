@@ -18,8 +18,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
 
 /**
  * Coordinator that drives tombstone GC (and optional history windowing) for an [Rga] CRDT
- * replicated via [Quilter], gated by the **eviction-safe causal-stability barrier**
- * (ADR-003 addendum v3, #262).
+ * replicated via [Quilter], once every live peer has had what goes.
  *
  * ## Role
  *
@@ -28,23 +27,9 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
  * A value goes once every live peer has had it: the condition is **causal stability**, not a
  * scalar watermark.
  *
- * [Quilter] publishes the two version-vector quantities the barrier needs:
- * - [Quilter.cutFrontier] — an atomically-published [CutFrontier] carrying both the
- *   **stable cut** `S` (`min` over live peers — every peer has delivered everything at-or-below
- *   it) and the **frontier** `F = max(F_live, retainedFrontier)` (the highest dot any peer,
- *   live or evicted-but-retained, has told us exists). Published together (wiring invariant W1)
- *   so a compactor never observes a half-update where `F` has fallen below a known-to-exist dot.
- * - [Quilter.deliveredLocal] — this replica's own contiguous **delivered** version vector.
- *
- * This coordinator observes [cutFrontier] and, on each emission, hands `S`, `F`, and the fresh
- * [delivered] value to [Rga.compact]`(stableCut, frontierMax, delivered)`. That method refuses GC
- * unless the frontier is complete (`delivered.dominates(F)` — this replica has delivered every
- * known-to-exist dot) and the tombstone is causally stable (`S.contains(I.dot)`).
- *
- * [cutFrontier] is republished whenever [deliveredLocal] **or** the matrix clock changes, and the
- * two are published in one view with the state they were computed from (see `recomputeCut`), so
- * reading [delivered]`.value` on each emission sees that cut's delivered vector or a later one,
- * which only ever covers more.
+ * [Quilter.cutFrontier] carries that condition as the **stable cut**: what every live peer has
+ * delivered. This coordinator observes it and hands it to [Rga.compact] on each emission. A write that
+ * has not arrived does not hold the clean-up up, whether its author is here or was evicted (#4829).
  *
  * ## Loop-until-stable
  *
@@ -63,9 +48,7 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
  * windowing). The default [WindowPolicy.never] does nothing beyond causal-stability GC.
  *
  * @param state live [Rga] state (updated by [Quilter] on every incoming delta).
- * @param cutFrontier the atomically-published causal-stability cut + frontier from
- *   [Quilter.cutFrontier].
- * @param delivered this replica's contiguous delivered VV from [Quilter.deliveredLocal].
+ * @param cutFrontier what every live peer has delivered, from [Quilter.cutFrontier].
  * @param applyCompaction called with each compaction [Patch]; the caller wires this to
  *   [Quilter.apply] so the delta propagates to all peers. It must update [state] before it
  *   returns; one that leaves [state] unchanged throws [IllegalStateException].
@@ -76,13 +59,11 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.crdt.RgaGcCoordinato
  *
  * @see Rga.compact
  * @see Quilter.cutFrontier
- * @see Quilter.deliveredLocal
  * @see WindowPolicy
  */
 public class RgaGcCoordinator<V>(
     private val state: StateFlow<Rga<V>>,
     private val cutFrontier: StateFlow<CutFrontier>,
-    private val delivered: StateFlow<VersionVector>,
     private val applyCompaction: (Patch<Rga<V>>) -> Unit,
     private val windowPolicy: WindowPolicy = WindowPolicy.never(),
     scope: CoroutineScope,
@@ -94,42 +75,25 @@ public class RgaGcCoordinator<V>(
     internal val gcJobForTest: Job get() = gcJob
 
     init {
-        // Re-evaluate GC on EITHER trigger: a [cutFrontier] change (the cut/frontier advanced)
+        // Re-evaluate GC on EITHER trigger: a [cutFrontier] change (the cut advanced)
         // OR a [state] change (a new tombstone appeared). A local Remove mints no author dot, so
-        // it does not move [delivered] / [cutFrontier] — without observing [state] too, a tombstone
+        // it does not move [cutFrontier] — without observing [state] too, a tombstone
         // applied while the cut already covers it would never be re-considered (the [StateFlow]
-        // dedups the unchanged cut). Both triggers read the current cut + delivered fresh.
+        // dedups the unchanged cut). Both triggers read the current cut fresh.
         // `this.scope` is the owned child scope inherited from ScopedCloseable.
         gcJob = merge(cutFrontier, state)
             .onEach { evaluate() }
             .launchIn(this.scope)
     }
 
-    /**
-     * Read the current cut and fresh [delivered] value (consistent with the cut — the replicator
-     * updates `deliveredLocal` before publishing `cutFrontier`), log the GC-decision inputs, and
-     * run compaction to stable.
-     */
     private fun evaluate() {
-        val cut = cutFrontier.value
-        val deliveredNow = delivered.value
-        val frontierComplete = deliveredNow.dominates(cut.frontierMax)
-        logger.debug {
-            "[rga-gc] cut: stableCut=${cut.stableCut} frontierMax=${cut.frontierMax} " +
-                "delivered=$deliveredNow frontierComplete=$frontierComplete"
-        }
-        compactUntilStable(cut, deliveredNow)
+        compactUntilStable(cutFrontier.value.stableCut)
     }
 
     /**
-     * Runs the barrier-gated tombstone GC ([Rga.compact]) and the un-gated history-windowing
-     * drop ([windowPolicy]) in a loop until neither yields anything further for this [cut].
-     *
-     * The frontier-completeness check is **not** applied here: it gates only tombstone GC, and
-     * [Rga.compact] already enforces it internally (returning `null` when `delivered` does not
-     * dominate `frontierMax`). Windowing must run regardless: it drops visible elements on purpose, and
-     * what is dropped keeps its place, so it is safe even when the frontier is incomplete (#254). Keeping the gate
-     * inside [Rga.compact] is what holds the two paths apart.
+     * Runs the tombstone GC ([Rga.compact]) and the history-windowing drop ([windowPolicy]) in a
+     * loop until neither yields anything further for this [stableCut]. Only the first asks for the cut:
+     * windowing drops visible elements on purpose.
      *
      * [Quilter.apply] updates [StateFlow] synchronously via `StateFlow.update`, so
      * `state.value` reflects each compaction before the next loop iteration: each iteration
@@ -137,19 +101,19 @@ public class RgaGcCoordinator<V>(
      * its own candidate set as it drops the prefix). A callback that leaves [state] unchanged
      * fails the GC job rather than looping on the same compaction.
      */
-    private fun compactUntilStable(cut: CutFrontier, delivered: VersionVector) {
+    private fun compactUntilStable(stableCut: VersionVector) {
         while (true) {
             val current = state.value
             val windowIds = windowPolicy.idsToTruncate(current.sequence, current.tombstones)
-            val (_, compactOp) = compactWithWindow(current, cut, delivered, windowIds) ?: run {
-                logger.debug { "[rga-gc] nothing to compact at cut=$cut (stable GC + window yield nothing)" }
+            val (_, compactOp) = compactWithWindow(current, stableCut, windowIds) ?: run {
+                logger.debug { "[rga-gc] nothing to compact at stableCut=$stableCut (stable GC + window yield nothing)" }
                 return
             }
-            logger.debug {
-                "[rga-gc] compacting ${compactOp.positions.size} id(s) at " +
-                    "stableCut=${cut.stableCut} frontierMax=${cut.frontierMax}"
+            logger.debug { "[rga-gc] compacting ${compactOp.positions.size} id(s) at stableCut=$stableCut" }
+            val allFit = compactInParts(compactOp.positions.entries.toList()) { part ->
+                applyCompaction(Patch(Rga.empty<V>().apply(RgaOp.Compact(part.associate { it.toPair() }))))
             }
-            applyCompaction(Patch(Rga.empty<V>().apply(compactOp)))
+            if (!allFit) return
             checkCompactionApplied(state, current)
         }
     }
@@ -158,27 +122,22 @@ public class RgaGcCoordinator<V>(
      * Merges candidates from the **two separate** compaction paths into one unified
      * [RgaOp.Compact], or `null` if there is nothing to compact:
      *
-     * - **Tombstone GC** ([Rga.compact]) — barrier-gated. Drops only tombstoned, causally-stable
-     *   elements (#262/#275). This path is *never* allowed to drop a live element.
+     * - **Tombstone GC** ([Rga.compact]) — drops only tombstoned, causally-stable
+     *   elements (#262). This path is *never* allowed to drop a live element.
      *
-     * - **History windowing** ([windowIds]) — **un-gated**. Drops the leading
+     * - **History windowing** ([windowIds]) — drops the leading
      *   prefix the [windowPolicy] selected, **including live ids** (the convergent `DROP_OLDEST`).
      *
      * Either way the element keeps its place, so what is left stays in order and a concurrent
      * `Insert(J, after=dropped-I)` stands where `I` stood (#4750). The two paths stay separate by design —
-     * only the windowing path is gate-free.
+     * only the windowing path takes what a peer may not have had.
      */
     private fun compactWithWindow(
         rga: Rga<V>,
-        cut: CutFrontier,
-        delivered: VersionVector,
+        stableCut: VersionVector,
         windowIds: Set<RgaId>,
     ): Pair<Rga<V>, RgaOp.Compact>? {
-        val gcPositions = rga.compact(
-            stableCut = cut.stableCut,
-            frontierMax = cut.frontierMax,
-            delivered = delivered,
-        )?.second?.positions.orEmpty()
+        val gcPositions = rga.compact(stableCut)?.second?.positions.orEmpty()
         val liveDropIds = windowIds.intersect(rga.sequence.toSet())
         val livePositions = rga.positionsFor(liveDropIds)
         val allPositions = gcPositions + livePositions

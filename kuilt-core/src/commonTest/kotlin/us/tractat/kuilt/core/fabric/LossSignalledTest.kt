@@ -57,7 +57,7 @@ class LossSignalledTest {
             return mine
         }
         val links = listOf(wrap(Signalling(link(PeerId("bob")), ends) { gone }), link(PeerId("carol")))
-        val mesh = async { hubMesh(LinkMemory(me), links, dispatcher) }.await()
+        val mesh = async { hubMesh(me, links, dispatcher) }.await()
         runCurrent()
         val before = mesh.peers.value
         news.complete(Unit)

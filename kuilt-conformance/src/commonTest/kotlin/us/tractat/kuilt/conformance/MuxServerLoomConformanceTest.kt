@@ -14,7 +14,6 @@ import us.tractat.kuilt.core.RoomAuthorizer
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Tag
 import us.tractat.kuilt.core.TransportCapability
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -219,7 +218,8 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
     }
 
     val clientLoom: Loom = object : Loom {
-        override fun capability(): TransportCapability = testCapability()
+        /** Its link is a mesh's, which paces as the hub's does. So the suite holds both ends to that, and to counting what arrives. */
+        override fun capability(): TransportCapability = testCapability(features = server().capability().features)
 
         override suspend fun weave(rendezvous: Rendezvous): Seam {
             val scope = requireNotNull(testScope) {
@@ -252,7 +252,7 @@ internal class RoomHubLoomPair(private val testScope: TestScope?) {
     private suspend fun dial(clientId: PeerId, dispatcher: ContinuationInterceptor): Seam {
         val (serverEnd, clientEnd) = connectionPair(maxFrameBytes = LINK_LIMIT, enforcesFrameCeiling = true)
         source.offer(serverEnd)
-        return peerMesh(LinkMemory(clientId), listOf(clientEnd), dispatcher, Random(99L))
+        return peerMesh(clientId, listOf(clientEnd), dispatcher, Random(99L))
     }
 
     private fun server(): Loom = server ?: run {

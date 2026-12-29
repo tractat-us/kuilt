@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -44,7 +43,7 @@ class HubMovesToTheLaterLinkTest {
         suspend fun dial(): Pair<Seam, Seam> {
             val (hubs, mine) = connectionPair()
             source.offer(hubs)
-            val base = peerMesh(LinkMemory(phone), listOf(mine), dispatcher, Random(1))
+            val base = peerMesh(phone, listOf(mine), dispatcher, Random(1))
             return base to NamedMux(base, backgroundScope).channel("table")
         }
 

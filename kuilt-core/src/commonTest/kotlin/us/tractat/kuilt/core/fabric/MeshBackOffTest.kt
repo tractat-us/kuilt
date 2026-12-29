@@ -66,7 +66,7 @@ class MeshBackOffTest {
         val hub = hub()
         repeat(2) { hub.stall(a) }
         val (mine, theirs) = connectionPair()
-        val far = async { runCatchingCancellable { peerMesh(LinkMemory(a), listOf(theirs), dispatcher()) }.exceptionOrNull() }
+        val far = async { runCatchingCancellable { peerMesh(a, listOf(theirs), dispatcher()) }.exceptionOrNull() }
         hub.mesh.addLink(mine)
         runCurrent()
         assertTrue(far.isCompleted, "it is told at once, and does not wait out the greeting")
@@ -205,8 +205,8 @@ class MeshBackOffTest {
     /** The peer reads on, on the link that replaced this one. */
     @Test
     fun aStallOnAReplacedLinkDoesNotCount(): TestResult = test {
-        val ended = mutableListOf<MeshDisplacement>()
-        val hub = hub(onDisplacement = { ended += it })
+        val ended = mutableListOf<MeshEvent>()
+        val hub = hub(onEvent = { ended += it })
         hub.stall(a)
         val old = hub.dial(a, nonce = meshNonce(9))
         old.onSend = { NEVER.await() }
@@ -284,6 +284,19 @@ class MeshBackOffTest {
         repeat(2) { hub.stall(a) }
         hub.mesh.close()
         assertEquals(emptySet<PeerId>(), hub.mesh.refused.value)
+    }
+
+    /** A peer that leaves the set may come back. Whoever tells its user so has to see that the mesh has only ended. */
+    @Test
+    fun aMeshHasEndedBeforeTheSetIsEmptiedForThat(): TestResult = test {
+        val hub = hub()
+        repeat(2) { hub.stall(a) }
+        val asItWasEmptied = mutableListOf<SeamState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.mesh.refused.drop(1).collect { asItWasEmptied += hub.mesh.state.value }
+        }
+        hub.mesh.close()
+        assertIs<SeamState.Torn>(asItWasEmptied.single())
     }
 
     /** The same for one that ends by itself, as its last peer leaves. */
@@ -395,8 +408,8 @@ class MeshBackOffTest {
         admission: LinkAdmission = LinkAdmission.AcceptAll,
         stallBound: Duration = STALL_BOUND,
         endsWithItsLastPeer: Boolean = false,
-        onDisplacement: (MeshDisplacement) -> Unit = {},
-    ) = Hub(this, testMesh("hub", Random(1), endsWithItsLastPeer, onDisplacement = onDisplacement, stallBound = stallBound, admission = admission), stallBound)
+        onEvent: (MeshEvent) -> Unit = {},
+    ) = Hub(this, testMesh("hub", Random(1), endsWithItsLastPeer, onEvent = onEvent, limits = MeshLimits(stallBound = stallBound), admission = admission), stallBound)
 
     private fun TestScope.dispatcher() = StandardTestDispatcher(testScheduler)
 

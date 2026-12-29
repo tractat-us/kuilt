@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.PeerId
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The peers that a mesh let go because they had stopped reading, and which of them it keeps out for now.
@@ -36,8 +39,8 @@ import kotlin.time.Duration.Companion.minutes
  *
  * @param scope is the mesh's, which says with [clear] that it has ended.
  */
-internal class StalledPeers(private val stallBound: Duration, private val scope: CoroutineScope) {
-    private class Stall(val keptOutFor: Duration) {
+internal class StalledPeers(private val stallBound: Duration, private val time: TimeSource, private val scope: CoroutineScope) {
+    private class Stall(val keptOutFor: Duration, val since: TimeMark) {
         var timer: Job? = null
     }
 
@@ -48,18 +51,28 @@ internal class StalledPeers(private val stallBound: Duration, private val scope:
     private val _keptOut = MutableStateFlow(emptySet<PeerId>())
     val keptOut: StateFlow<Set<PeerId>> = _keptOut.asStateFlow()
 
-    /** [peer] has just been let go for a stall, on a link on which it had kept up [for][keptUpFor] so long. [wakes] starts the timer. */
-    fun add(peer: PeerId, keptUpFor: Duration, wakes: Wakeups): Unit = lock.withLock {
+    /**
+     * [peer] has just been let go for a stall, on a link on which it had kept up [for][keptUpFor] so long. [wakes] starts the timer.
+     * Returns how long it is kept out for.
+     */
+    fun add(peer: PeerId, keptUpFor: Duration, wakes: Wakeups): Duration = lock.withLock {
         val before = stalls[peer]
         before?.timer?.cancel()
         val keptOutFor =
             if (before == null || keptUpFor >= stallBound) Duration.ZERO
             else (before.keptOutFor * 2).coerceIn(stallBound, maxOf(LONGEST, stallBound))
-        val stall = Stall(keptOutFor).also { stalls[peer] = it }
+        val stall = Stall(keptOutFor, time.markNow()).also { stalls[peer] = it }
         if (keptOutFor.isPositive()) _keptOut.value += peer
         val timer = scope.launch(start = CoroutineStart.LAZY) { letBackIn(peer, stall) }
         stall.timer = timer
         wakes += { timer.start() }
+        keptOutFor
+    }
+
+    /** What to tell whoever brings a link to [peer], or `null` if [peer] is not kept out. The timer decides that, and not the mark. */
+    fun refusalOf(peer: PeerId): AddedLink.Refused? = lock.withLock {
+        val stall = stalls[peer]?.takeIf { peer in _keptOut.value } ?: return null
+        AddedLink.Refused(peer, wait = (stall.keptOutFor - stall.since.elapsedNow()).coerceAtLeast(SHORTEST_WAIT))
     }
 
     /** The mesh has ended, and its timers with it. */
@@ -78,5 +91,8 @@ internal class StalledPeers(private val stallBound: Duration, private val scope:
 
     private companion object {
         val LONGEST: Duration = 2.minutes
+
+        /** The timer can be a little late. Whoever is told to wait for nothing would dial round and round until it is there. */
+        val SHORTEST_WAIT: Duration = 100.milliseconds
     }
 }

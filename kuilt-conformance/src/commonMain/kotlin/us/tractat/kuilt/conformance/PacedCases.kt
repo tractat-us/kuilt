@@ -83,7 +83,7 @@ private suspend fun slowRun(way: OneWay, stallBound: Duration): SlowRun = corout
 /** One app stops reading while the other sends. The sender lets it go, and a send that waited is not left waiting. */
 internal suspend fun aStoppedReaderIsLetGo(sender: Seam, stopped: PeerId, stallBound: Duration): Unit = coroutineScope {
     assertTrue(stopped in sender.peers.value, "precondition: ${sender.selfId} lists $stopped before it stops")
-    val sending = async { flood(sender, stallBound, goOnFor = Duration.INFINITE) }
+    val sending = async { flood(sender, stallBound, goOnFor = Duration.INFINITE) { stopped in sender.peers.value } }
     val without = withTimeoutOrNull(stallBound * 3) { sender.peers.first { stopped !in it } }
     val ended = withTimeoutOrNull(stallBound) { sending.await() }
     sending.cancel()
@@ -124,12 +124,15 @@ private class Flood(val sent: Int, val waited: Boolean, val failure: Throwable?)
 /**
  * Broadcast until one has to wait for [notable], and then for [goOnFor] more. A timer and not a clock tells how long, so
  * that it holds in virtual time and in real time.
+ *
+ * It ends once [goOn] says no. A hub that has let its last peer go stays open, and its broadcasts never wait. Going on with those would
+ * keep virtual time where it is, for ever.
  */
-private suspend fun flood(from: Seam, notable: Duration, goOnFor: Duration): Flood = coroutineScope {
+private suspend fun flood(from: Seam, notable: Duration, goOnFor: Duration, goOn: () -> Boolean = { true }): Flood = coroutineScope {
     var sent = 0
     var goingOn: Job? = null
     var failure: Throwable? = null
-    while (goingOn?.isActive ?: (sent < MOST_FRAMES)) {
+    while (goOn() && (goingOn?.isActive ?: (sent < MOST_FRAMES))) {
         val timer = launch { delay(notable) }
         try {
             from.broadcast(numbered(sent, minOf(SMALL_FRAME, from.maxPayloadBytes ?: SMALL_FRAME)))

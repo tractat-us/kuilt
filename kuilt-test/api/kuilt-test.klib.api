@@ -239,6 +239,7 @@ final class us.tractat.kuilt.test.fabric/OneSidedLink { // us.tractat.kuilt.test
         final fun <get-awake>(): us.tractat.kuilt.core.fabric/Connection // us.tractat.kuilt.test.fabric/OneSidedLink.awake.<get-awake>|<get-awake>(){}[0]
 
     final suspend fun die() // us.tractat.kuilt.test.fabric/OneSidedLink.die|die(){}[0]
+    final suspend fun dieUnnoticed() // us.tractat.kuilt.test.fabric/OneSidedLink.dieUnnoticed|dieUnnoticed(){}[0]
 }
 
 final class us.tractat.kuilt.test.fabric/SteppedConnection : us.tractat.kuilt.core.fabric/Connection { // us.tractat.kuilt.test.fabric/SteppedConnection|null[0]
@@ -282,6 +283,7 @@ final class us.tractat.kuilt.test/ControllableSeam : us.tractat.kuilt.core/Seam 
     final val state // us.tractat.kuilt.test/ControllableSeam.state|{}state[0]
         final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.test/ControllableSeam.state.<get-state>|<get-state>(){}[0]
 
+    final fun arrivedFrom(us.tractat.kuilt.core/PeerId): kotlin/Long? // us.tractat.kuilt.test/ControllableSeam.arrivedFrom|arrivedFrom(us.tractat.kuilt.core.PeerId){}[0]
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.test/ControllableSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
     final suspend fun close(us.tractat.kuilt.core/CloseReason) // us.tractat.kuilt.test/ControllableSeam.close|close(us.tractat.kuilt.core.CloseReason){}[0]
     final suspend fun flush(kotlin.time/Duration): us.tractat.kuilt.core/FlushOutcome // us.tractat.kuilt.test/ControllableSeam.flush|flush(kotlin.time.Duration){}[0]
@@ -314,7 +316,9 @@ final class us.tractat.kuilt.test/FakeSeam : us.tractat.kuilt.core/Seam { // us.
         final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.test/FakeSeam.state.<get-state>|<get-state>(){}[0]
 
     final fun addPeer(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.test/FakeSeam.addPeer|addPeer(us.tractat.kuilt.core.PeerId){}[0]
+    final fun arrivedFrom(us.tractat.kuilt.core/PeerId): kotlin/Long? // us.tractat.kuilt.test/FakeSeam.arrivedFrom|arrivedFrom(us.tractat.kuilt.core.PeerId){}[0]
     final fun removePeer(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.test/FakeSeam.removePeer|removePeer(us.tractat.kuilt.core.PeerId){}[0]
+    final fun setArrived(us.tractat.kuilt.core/PeerId, kotlin/Long?) // us.tractat.kuilt.test/FakeSeam.setArrived|setArrived(us.tractat.kuilt.core.PeerId;kotlin.Long?){}[0]
     final fun tear(us.tractat.kuilt.core/CloseReason = ...) // us.tractat.kuilt.test/FakeSeam.tear|tear(us.tractat.kuilt.core.CloseReason){}[0]
     final fun weave() // us.tractat.kuilt.test/FakeSeam.weave|weave(){}[0]
     final suspend fun broadcast(kotlin/ByteArray) // us.tractat.kuilt.test/FakeSeam.broadcast|broadcast(kotlin.ByteArray){}[0]
@@ -363,6 +367,7 @@ final class us.tractat.kuilt.test/FaultySeam : us.tractat.kuilt.core/Seam { // u
     final val teardownFaultsFired // us.tractat.kuilt.test/FaultySeam.teardownFaultsFired|{}teardownFaultsFired[0]
         final fun <get-teardownFaultsFired>(): kotlin/Long // us.tractat.kuilt.test/FaultySeam.teardownFaultsFired.<get-teardownFaultsFired>|<get-teardownFaultsFired>(){}[0]
 
+    final fun arrivedFrom(us.tractat.kuilt.core/PeerId): kotlin/Long? // us.tractat.kuilt.test/FaultySeam.arrivedFrom|arrivedFrom(us.tractat.kuilt.core.PeerId){}[0]
     final fun heal() // us.tractat.kuilt.test/FaultySeam.heal|heal(){}[0]
     final fun partition(us.tractat.kuilt.test/Direction = ...) // us.tractat.kuilt.test/FaultySeam.partition|partition(us.tractat.kuilt.test.Direction){}[0]
     final fun setFaultProfile(us.tractat.kuilt.test/FaultProfile) // us.tractat.kuilt.test/FaultySeam.setFaultProfile|setFaultProfile(us.tractat.kuilt.test.FaultProfile){}[0]
@@ -401,6 +406,7 @@ final class us.tractat.kuilt.test/FlakyLifecycleSeam : us.tractat.kuilt.core/Sea
     final val state // us.tractat.kuilt.test/FlakyLifecycleSeam.state|{}state[0]
         final fun <get-state>(): kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.core/SeamState> // us.tractat.kuilt.test/FlakyLifecycleSeam.state.<get-state>|<get-state>(){}[0]
 
+    final fun arrivedFrom(us.tractat.kuilt.core/PeerId): kotlin/Long? // us.tractat.kuilt.test/FlakyLifecycleSeam.arrivedFrom|arrivedFrom(us.tractat.kuilt.core.PeerId){}[0]
     final fun drive(us.tractat.kuilt.test/FlapSchedule): kotlinx.coroutines/Job // us.tractat.kuilt.test/FlakyLifecycleSeam.drive|drive(us.tractat.kuilt.test.FlapSchedule){}[0]
     final fun enterWeaving() // us.tractat.kuilt.test/FlakyLifecycleSeam.enterWeaving|enterWeaving(){}[0]
     final fun recover() // us.tractat.kuilt.test/FlakyLifecycleSeam.recover|recover(){}[0]

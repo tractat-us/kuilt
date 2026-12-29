@@ -9,13 +9,14 @@ A dated log of how large this repo's instruction files have grown and how many w
 - [`personas.md`](personas.md): who can link a player across rooms, and what anonymous play rests on.
 - [`presence.md`](presence.md): who is nearby right now, and how soon someone who left stops being listed.
 - [`session.md`](session.md): who reads a connection while a lobby hands it to a room, so no message is lost.
+- [`floor-changes.md`](floor-changes.md): three real changes tried against the rules for old and new phones in one room, and what the rules left open.
 - [`link-stall.md`](link-stall.md): how a link tells a slow reader from one that has stopped. Accepted, partly built.
 - [`link-layer.md`](link-layer.md): what a fabric says its link can do, and the one layer that supplies the rest. Accepted, partly built.
 - [`nw-send.md`](nw-send.md): how a seam over `:kuilt-nw` sends, and what happens when one peer stops reading.
 - [`nw-rejoin.md`](nw-rejoin.md): how a phone gets back in when it still believes in a dead connection.
 - [`list-compaction.md`](list-compaction.md): what a deleted element of a shared list leaves behind, so that the others never move. Accepted and built for 0.8.
 - [`quilter-send.md`](quilter-send.md): how much a replica leaves waiting behind such a peer, and how it joins the writes beyond that.
-- [`json-document.md`](json-document.md): why a removed key that comes back can lose a write, and the document that ends it. Proposed.
+- [`json-document.md`](json-document.md): why a removed key that comes back can lose a write, and the document that ends it. Accepted, built.
 
 ## Census
 

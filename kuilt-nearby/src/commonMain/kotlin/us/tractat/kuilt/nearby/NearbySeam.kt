@@ -665,6 +665,9 @@ internal class NearbySeam(
         if (closed.value) throw SeamTorn("NearbySeam for $selfId is closed")
     }
 
+    // Nearby hands over whole payloads.
+    override fun arrivedFrom(peer: PeerId): Long? = null
+
     // NearbyApi does not say when a payload has left, nor what a disconnect does to it.
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

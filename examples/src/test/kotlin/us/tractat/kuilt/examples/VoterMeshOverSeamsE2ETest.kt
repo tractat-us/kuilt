@@ -32,7 +32,7 @@ import kotlin.time.Duration.Companion.seconds
  * ## What this proves
  *
  * Three voter [us.tractat.kuilt.raft.RaftNode]s wired over **real Ktor WebSocket sockets** — one
- * `meshSeam` of server-to-server connections per voter, via
+ * `peerMesh` of server-to-server connections per voter, via
  * [voterMeshOverWebSockets] — (a) elect a leader across the real voter mesh, and (b) replicate a
  * committed entry to **all three** voters over those sockets. This is the capability the in-process
  * `serverCluster` (voters over in-JVM `Channel`s) cannot demonstrate: the voter core surviving a

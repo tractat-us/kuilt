@@ -61,6 +61,7 @@ class TieredSeamCloseTornConcurrencyTest {
         override suspend fun sendTo(peer: PeerId, payload: ByteArray) = Unit
         override suspend fun close(reason: CloseReason) { _state.value = SeamState.Torn(reason) }
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 

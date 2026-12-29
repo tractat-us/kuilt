@@ -20,7 +20,6 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.connectionPair
@@ -45,7 +44,7 @@ import us.tractat.kuilt.core.SeamTorn
  * one it wraps. They say so with a `…Declaration`, and the suite makes the event happen and checks that they do
  * answer differently. So a declaration that is no longer true fails, like a promise that isn't kept.
  *
- * It does not check `flush`, `plies` or `capability`.
+ * It does not check `flush`, `plies` or `capability`. The link underneath is quick, so it does not see an unfinished frame counted.
  */
 public abstract class SingleSeamConformanceSuite {
 
@@ -85,6 +84,9 @@ public abstract class SingleSeamConformanceSuite {
 
     /** An addressed payload over the limit is reported, with [PayloadTooLarge]. One that differs drops it, or carries it. */
     public open fun oversizeDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
+
+    /** [Seam.arrivedFrom] passes on what the seam underneath counts. One that differs cannot tell, and says `null`. */
+    public open fun arrivedDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     // ── peers ─────────────────────────────────────────────────────────────────
 
@@ -126,6 +128,35 @@ public abstract class SingleSeamConformanceSuite {
             { assertEquals(PAYLOAD.toList(), swatch?.toByteArray()?.toList(), "the payload must arrive as it was sent") },
             { assertEquals(ends.near.selfId, swatch?.sender, "the far end must see it come from the wrapper's selfId") },
         )
+    }
+
+    /**
+     * What has come from the other end is what the seam underneath counts. A wrapper that forgets to pass it on loses a healthy peer while a
+     * large frame is on its way (#3620). See [arrivedDeclaration].
+     */
+    @Test
+    public fun whatArrivesIsPassedOn(): TestResult = runTest { runWhatArrivesIsPassedOn(this) }
+
+    internal suspend fun runWhatArrivesIsPassedOn(scope: TestScope): Unit = scope.overOneLink { ends ->
+        ends.nearListsFar()
+        assertTrue(settles { ends.far.peers.first { ends.near.selfId in it } }, "rig: the other end never listed the wrapper; ${ends.far.describe()}")
+        fun readings() = ends.underNear.arrivedFrom(ends.underFar.selfId) to ends.near.arrivedFrom(ends.far.selfId)
+        val before = readings()
+        val reading = async { withTimeoutOrNull(SETTLE) { ends.near.incoming.first() } }
+        ends.far.sendTo(ends.near.selfId, PAYLOAD)
+        val received = reading.await()
+        val after = readings()
+        val nobody = listOf(ends.near.selfId, PeerId("nobody-by-this-name")).associateWith { ends.near.arrivedFrom(it) }
+        assertAll(
+            { assertTrue(received != null, "rig: the payload arrived") },
+            { assertTrue(checkNotNull(after.first) > checkNotNull(before.first), "rig: the seam underneath counts it") },
+            { assertTrue(nobody.values.all { it == null }, "neither itself nor an absent peer has a count: $nobody") },
+        )
+        val passedOn = listOf(before, after).all { (under, wrapped) -> under == wrapped }
+        val cannotTell = before.second == null && after.second == null
+        arrivedDeclaration().check("arrivedFrom is the answer of the seam underneath", passedOn, differs = cannotTell) {
+            "underneath ${before.first}, then ${after.first}; here ${before.second}, then ${after.second}"
+        }
     }
 
     // ── refusals ──────────────────────────────────────────────────────────────
@@ -302,8 +333,8 @@ public abstract class SingleSeamConformanceSuite {
         val (nearLink, farLink) = connectionPair(maxFrameBytes = FRAME_BYTES, enforcesFrameCeiling = true)
         val (underNear, underFar) = coroutineScope {
             // Each waits for the other's handshake.
-            val near = async { hubMesh(LinkMemory(PeerId("near")), listOf(nearLink), dispatcher, Random(1)) }
-            val far = async { hubMesh(LinkMemory(PeerId("far")), listOf(farLink), dispatcher, Random(2)) }
+            val near = async { hubMesh(PeerId("near"), listOf(nearLink), dispatcher, Random(1)) }
+            val far = async { hubMesh(PeerId("far"), listOf(farLink), dispatcher, Random(2)) }
             near.await() to far.await()
         }
         val (near, far) = wrapBoth(underNear, underFar, this)

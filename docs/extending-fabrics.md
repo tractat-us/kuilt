@@ -11,7 +11,7 @@ Two tracks are presented side by side:
 |---|---|---|
 | Transport surface | already delivers whole messages | exposes a byte stream (`Source`/`Sink`) |
 | Framing | none required | `framed()` — 4-byte length prefix |
-| Pump needed? | **No** | **No** — `greeted()`/`meshSeam()` wrap the cold connection internally |
+| Pump needed? | **No** | **No** — `greeted()`/`peerMesh()` wrap the cold connection internally |
 | Reference | *(hypothetical in-process fabric)* | `:kuilt-tcp` — cite every line |
 
 ## The SPI: `Connection`
@@ -262,21 +262,21 @@ the Ktor IO adapters or the plain `InputStream`/`OutputStream` adapters.
 
 `framed()` returns a *cold* `Connection`: its `incoming` flow drives blocking reads
 from the underlying source and **must be collected exactly once**. But
-`greeted()` (and `meshSeam()`) reads `incoming` more than once in sequence:
+`greeted()` (and `peerMesh()`) reads `incoming` more than once in sequence:
 
 1. the first frame is read as the far end's `Hello`, and the next as its `Open` (a collection each).
 2. the inner seam's read loop installs another collection.
 
 Earlier versions of this kit asked every stream fabric to pump the cold flow
 itself before handing it on. That step is now **gone** — `greeted()` and
-`meshSeam()` wrap the connection internally with a private `singleCollection` adapter:
+`peerMesh()` wrap the connection internally with a private `singleCollection` adapter:
 one pump coroutine collects `incoming` exactly once and re-publishes frames
 through a bounded `Spool`, so the greeting and the read loop draw from
 that single re-collectable stream. The transport just hands its raw `framed()`
 `Connection` straight in.
 
 The rule: **a stream fabric hands `framed()` directly to `greeted()`/
-`meshSeam()` — no pump of its own.** Message-based fabrics (Track A) already
+`peerMesh()` — no pump of its own.** Message-based fabrics (Track A) already
 deliver frames through a hot channel; they too pass straight in. The internal
 wrap also keeps blocking reads off the seam's scheduling dispatcher when the
 transport pins `incoming` to an IO dispatcher (see `tcpConnection`'s `flowOn` below),
@@ -464,11 +464,11 @@ dispatcher to call `greeted`, do the same two things there. That is the complete
 
 ### 1. The cold-`Connection` double-collection trap (handled for you)
 
-Covered in Step 2 above. `greeted()` (and `meshSeam()`) collects `incoming`
+Covered in Step 2 above. `greeted()` (and `peerMesh()`) collects `incoming`
 more than once — for the greeting, then in the inner read loop. A `framed()` `Connection` is cold and
 single-collection, so a *direct* double-collect would hang.
 
-You no longer guard against this yourself: `greeted()`/`meshSeam()` wrap the
+You no longer guard against this yourself: `greeted()`/`peerMesh()` wrap the
 connection with an internal `singleCollection` adapter, so handing your raw `framed()`
 `Connection` straight in is correct. A message-based (hot-channel) `Connection` is also safe
 to pass directly.
@@ -684,9 +684,16 @@ fabric keeps the dead one, the peer stays out. `deadLink()` says what yours does
 
 - `LetsThePeerBack` or `KeepsThePeerOut`, with a `DeadLinkRig` that stages it. `OneSidedLink` in `:kuilt-test` kills a
   link so that only one end finds out.
+  - `pair` makes two peers joined by one link. `meshDeadLinkPair` does it for a fabric over the shared mesh.
+  - `strangers` makes two peers that have no link yet, and `meshStrangers` does that. The suite has both dial at one moment.
 - `NeverTwoLinks` or `CannotStage`, with the reason. Nothing is run for these.
 
 `TcpMeshConformanceTest` is a template over real sockets.
+
+**Frames of one peer arrive in the order it sent them, with one exception.** Two peers may dial each other at one moment, so that two links open
+at once and one of them loses. If the loser opens more than 2 s after the winner, what a peer wrote there comes late, as one run in its own order, and
+nothing is lost. The suite allows no change of order at all, so a rig has to open its links within that time.
+[`link-layer.md`](architecture/link-layer.md) says why.
 
 ---
 
@@ -739,42 +746,73 @@ private suspend fun weaveSeam(socket: Socket, selfId: PeerId): Seam =
 
 ---
 
-## N-peer cluster: `meshSeam()`
+## N-peer cluster: `peerMesh()`
 
-For the N-peer case — peers connected directly to each other — `meshSeam()`
+For the N-peer case — peers connected directly to each other — `peerMesh()`
 aggregates a list of point-to-point `Connection`s into a single fully-connected
 `Mesh` (a `Seam` that also exposes `addLink`). It greets the far end of each link,
 all of them at once. When two links join the same two peers, both ends keep the same
-one with no coordination: the later one, if either end had let the other go since, and
+one with no coordination: the later one, if either end had lost or doubted the other link by then, and
 otherwise the one with the smaller nonce. It handles per-link failures
-gracefully (the `Seam` stays `Woven` when a single link drops), and guards all
+gracefully (the `Seam` stays `Woven` until the last peer has gone; a `hubMesh` stays so even then), and guards all
 mutable mesh state with a lock — the injected `dispatcher` schedules the per-link
 read loops, it is not a mutex:
 
-<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/MeshSeam.kt#meshSeam -->
+<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/MeshSeam.kt#peerMesh -->
 ```kotlin
-public suspend fun meshSeam(
-    memory: LinkMemory,
+public suspend fun peerMesh(
+    selfId: PeerId,
     connections: List<Connection>,
     dispatcher: CoroutineContext,
     random: Random = Random.Default,
-    // … further defaulted parameters: policy, admission, drainBound, orderingHoldCapacity, onDisplacement
+    // … further defaulted parameters: policy, admission, limits, onEvent, onLinkNotOpened
 ): Mesh
 ```
 
-**`LinkMemory` is this peer's id, with a count of how often it has let a peer go.** The far end reads that count to tell
-your new link from the dead one it may still hold. So make one for each id you present and keep it in your `Loom`,
-as [the cookbook](agent-cookbook/fabrics.md#a-peer-that-comes-back) shows. With a new one for each dial, a peer whose old
-link died can be kept out.
+**Keep nothing from one dial to the next.** A dial after your link died takes over from the dead
+link that the far end may still hold, since your new link says that you have no other.
 
 Each `Connection` is wrapped with `singleCollection` before the greeting, so the
 greeting and the read loop share ONE collection of `incoming` — the cold,
 single-collection `Connection` a stream fabric's `framed()` produces works directly,
-no hot-reader pump needed. Pass one `Connection` per peer; `meshSeam()` handles the
+no hot-reader pump needed. Pass one `Connection` per peer; `peerMesh()` handles the
 rest. A late joiner that dials in after construction is admitted with
 `Mesh.addLink(connection)`
 (`kuilt-core/.../MeshSeam.kt`), which runs the same greeting and
 dedup, then launches the new link's read loop.
+
+`addLink` answers with an `AddedLink`, which tells whoever dials what to do next. A link that fails to open is an exception instead,
+and the mesh goes on without it.
+
+| Answer | What became of the link | What to do |
+|---|---|---|
+| `Live` | It is in use. | Nothing. |
+| `Duplicate` | Another link to that peer is in use. | Nothing. |
+| `Itself` | It led back to this mesh. | Leave that address out. |
+| `Stale` | The peer was let go while this link was still opening. | Dial again now. |
+| `Refused` | The peer stalled twice and is kept out for `wait`. | Dial once `Mesh.refused` no longer has it. |
+| `SeamOver`, or a `SeamTorn` thrown | The mesh ended: while the link was opening, or before. | Stop. |
+
+| Exception | What happened | What to do |
+|---|---|---|
+| `LinkNotOpenedException` | The link broke, or the far end did not let you in. It may be keeping you out after a stall, and does not say for how long. | Dial again, with a back-off. |
+| `HelloFormatException` | Whoever answered said no Hello within 10 s, or a bad one. A dead address looks like that, and so does another program. | Dial again, with a back-off. |
+| `LinkRejectedException` | Your own mesh's `LinkAdmission` turned the peer away. | Do not dial it again until that policy changes. |
+
+**If you dial a peer that the mesh still lists, say so:** `addLink(connection, redialOf = peer)`. A phone comes back to the front, say,
+and doubts the link it has. Without `redialOf` a random draw chooses between the two links, and can choose the dead one. With it the
+new one wins at both ends.
+
+- **Do it for a reason, such as those two, and never each time that discovery sights the peer.** Each such dial that opens replaces the link, a
+  healthy one too.
+- **For each reason, name the peer on every dial until one opens.** A dial that failed has settled nothing.
+- **If the answer is `Duplicate`, there is nothing more to do.** Another link opened at the same moment, and is in use.
+
+**Go on dialling whoever is not in `peers`.** Mostly the first dial after a loss is good, but a dead link can still beat it in two rare cases. The peer then leaves `peers`
+again after about 2 s, or the answer is `Stale`. Dial again, and that link wins.
+
+- Two links were opening at the same moment, and one of them died, or was given up by the end that had dialled it.
+- Your mesh lost more than 1,024 other peers while the link was opening.
 
 **A deduplicated loser is drained, not dropped — at construction and via `addLink`
 alike — so your `Connection.close` owes the mesh nothing.** Whichever link loses the
@@ -827,9 +865,69 @@ close the socket under the stream instead, so that a write stuck on another thre
 The peer may dial again at once, since a phone that froze is healthy when it wakes. One that stops reading again within two
 minutes is refused for 10 seconds, and each further time doubles that, up to two minutes. A peer that came back and kept up for 10 seconds
 starts again from the beginning: it read on, or was sent nothing. Whoever dials for a mesh should leave out the peers in `Mesh.refused`.
+A dial that is made all the same is answered with `AddedLink.Refused`.
 
 **Say when your path is out, if you can** (`LinkTraits.path`). While it is, the mesh does not blame the peer. Without that, an outage of 10 seconds
 with data on its way counts as a peer that stopped reading, at both ends.
+
+### Tuning a mesh, and logging what it does
+
+`MeshLimits` has the waits and the sizes, and `onEvent` tells you what the mesh did. `kuilt-core` has no logger, so write a line for each
+event. Both are parameters of `peerMesh` and `hubMesh`:
+
+<!-- condensed from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/MeshSeam.kt#hubMesh -->
+```kotlin
+val mesh = hubMesh(
+    selfId, emptyList(), dispatcher,
+    limits = MeshLimits(maxQueuedBytes = 1024 * 1024),
+    onEvent = { logger.info { "mesh: $it" } },
+)
+```
+
+| Event | What happened |
+|---|---|
+| `Stalled` | A peer stopped reading and was let go. `refusedFor` says how long it is kept out. |
+| `LinkLost` | A peer's only link failed, and `why` has the reason. |
+| `FramesLost` | Frames queued for a peer were not sent. One event for all that were lost at one time. What the transport had taken is not counted. |
+| `MeshDisplacement` | A peer had two links, and one of them was replaced. |
+
+**A peer that leaves in good order is no event, and a transport that ends its stream without an error looks the same.** A WebSocket or TCP socket that is
+closed under the link does, as when an app is killed or a proxy restarts. So watch `peers` to know who is there, and not the events.
+
+`KtorMeshClientLoom`, `KtorHubLinkLoom` and `MuxServerLoom` take `limits` and have no `onEvent` yet. Nor have `hostedMesh` and `hostedOverlay`, which log
+each event at debug. A server that expects many slow clients may want a smaller queue, since it can hold
+`maxQueuedBytes` for each of them. If your transport watches its path, `pathBound` is how long one outage may last.
+
+For a dump when something is wrong, `Mesh.links()` says of each link who is at the far end, how many frames went each way, whether another
+link has replaced it, and whether its path is there.
+
+### A radio that finds its peers by itself: `fabricMesh()`
+
+Some transports have many links and make them on their own: phones in one room that discover and dial each other. Use `fabricMesh()` for
+one. You keep the discovery and the dialling, and hand each `Connection` to `addLink` as it opens. The mesh does the rest, as
+`peerMesh()` does.
+
+<!-- verbatim from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/fabric/FabricMesh.kt#fabricMesh -->
+```kotlin
+public fun fabricMesh(
+    selfId: PeerId,
+    fabric: StateFlow<FabricStanding>,
+    whenEmpty: EmptyRoster,
+    dispatcher: CoroutineContext,
+    random: Random = Random.Default,
+    policy: DeliveryPolicy = DeliveryPolicy.Reliable,
+    admission: LinkAdmission = LinkAdmission.AcceptAll,
+    limits: MeshLimits = MeshLimits(),
+    onEvent: (MeshEvent) -> Unit = {},
+): Mesh = buildFabricMesh(selfId, fabric, whenEmpty, dispatcher, random, policy, admission, limits, onEvent)
+```
+
+Two things are yours to say:
+
+- **What it means that nobody is there** (`whenEmpty`). With `EmptyRoster.Waits` the session is `Weaving` until somebody comes, and again
+  whenever the last one has left. With `EmptyRoster.WaitsThenEnds(reason)` it waits for the first one, and is over when the last one leaves.
+- **What the fabric is, and whether it can be used now** (`fabric`). Change its value when the radio goes off or the permission is taken
+  away, and `Seam.capability` follows. The mesh does not close by itself then.
 
 `send` has to suspend, not block the caller's thread, or one full socket holds up the links
 after it. Run a blocking write on an IO dispatcher.
@@ -844,10 +942,10 @@ per-sender attribution:
   via `tcpConnection`
   (`kuilt-tcp/src/jvmTest/kotlin/us/tractat/kuilt/tcp/TcpClusterExampleTest.kt`,
   `tcpConnectionPair`).
-- A hub peer A weaves `meshSeam(LinkMemory(a), listOf(connectionToB), Dispatchers.IO)`; B weaves its
-  own single-link `meshSeam` to A. Both run concurrently so the greetings cross.
+- A hub peer A weaves `peerMesh(a, listOf(connectionToB), Dispatchers.IO)`; B weaves its
+  own single-link `peerMesh` to A. Both run concurrently so the greetings cross.
 - A late joiner C dials in and A admits it with `hub.addLink(connectionToC)`
-  (`TcpClusterExampleTest.kt`); C weaves its own `meshSeam` to A.
+  (`TcpClusterExampleTest.kt`); C weaves its own `peerMesh` to A.
 - A `broadcast` from the hub reaches both B and C, each attributing the frame to
   A
   (`TcpClusterExampleTest.kt`,

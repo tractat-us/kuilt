@@ -59,7 +59,6 @@ private fun wireRgaWithGc(
     RgaGcCoordinator(
         state = replicator.state,
         cutFrontier = replicator.cutFrontier,
-        delivered = replicator.deliveredLocal,
         applyCompaction = { patch -> replicator.apply(patch) },
         scope = scope,
     )

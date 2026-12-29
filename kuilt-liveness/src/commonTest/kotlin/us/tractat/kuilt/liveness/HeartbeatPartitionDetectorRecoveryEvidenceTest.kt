@@ -95,6 +95,7 @@ class HeartbeatPartitionDetectorRecoveryEvidenceTest {
 
         suspend fun deliverFromTarget(payload: ByteArray) = mutableIncoming.emit(Swatch(payload))
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 

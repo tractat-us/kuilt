@@ -43,7 +43,6 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.game.AuthoritySeating
 import us.tractat.kuilt.game.ConsensusBinding
@@ -356,10 +355,13 @@ class FederatedGamePerRoomE2ETest {
      * `leader → S_b → P2` and never touches P3's link. P3 tails every frame delivered to its own
      * session seam; not one of them is part of P2's addressed relay chain.
      *
-     * The relay envelope ([us.tractat.kuilt.cluster.RaftRelay]) is `internal`, so we discriminate by a
-     * byte-substring of P2's id (`player-two`) — a P3-destined AppendEntries carries the leader id and
-     * `player-three`, never `player-two`; a leaked P2 frame would. Positive control: P3 DOES receive
-     * relay frames (its own) and commits the entry, so the tap is proven live.
+     * Two checks. First, no envelope that reaches P3 is from or to P2. The relay envelope
+     * ([us.tractat.kuilt.cluster.RaftRelay]) is `internal`, so we look for the bytes of its `origin` and `dest`.
+     * P2's id alone would not do: a Raft message to P3 names every learner when the membership changes.
+     *
+     * Second, what is meant for P2 alone never reaches P3, in whatever frame. Raft sends all learners the same log, so
+     * the leader's server sends one more envelope, with a [SECRET] for P2. It goes to S_c too, as if a relay had sent
+     * it to every server, and S_c has to drop it. Positive controls: P2 gets the secret, and P3 gets envelopes of its own.
      */
     @Test
     fun g4_frameAddressedToOnePlayerNeverLeaksToAnother() =
@@ -373,9 +375,10 @@ class FederatedGamePerRoomE2ETest {
             val followers = ids.filter { it != leaderId }
             val p2Id = PeerId("player-two")
             val p3Id = PeerId("player-three")
-            backgroundScope.joinFederatedPlayer(fed.fabric(followers[0]), gameId, ids.toSet(), p2Id, seed = 61L)
 
-            // P3 joins through a tapping loom so we observe every frame delivered to its session seam.
+            // Both join through a tapping loom so we observe every frame delivered to their session seams.
+            val p2Tap = mutableListOf<Swatch>()
+            backgroundScope.joinFederatedPlayer(fed.fabric(followers[0]), gameId, ids.toSet(), p2Id, seed = 61L, tap = p2Tap)
             val p3Tap = mutableListOf<Swatch>()
             val p3 = backgroundScope.joinFederatedPlayer(
                 fed.fabric(followers[1]), gameId, ids.toSet(), p3Id, seed = 62L, tap = p3Tap,
@@ -389,18 +392,34 @@ class FederatedGamePerRoomE2ETest {
             awaitCommittedInt(p3.node, 9)
 
             // Positive control: P3's tap is live — it received relay frames (tag 5) addressed to itself.
-            val p3Marker = p3Id.value.encodeToByteArray()
             assertTrue(
-                p3Tap.any { it.payloadSize > 0 && it.byteAt(0) == RAFT_RELAY_TAG && it.toByteArray().containsSub(p3Marker) },
+                p3Tap.any { it.isRelayFromOrTo(p3Id) },
                 "positive control: P3's session must receive relay frames addressed to itself (tap is live)",
             )
             // Leak boundary: no relay frame delivered to P3 is part of P2's addressed chain.
-            val p2Marker = p2Id.value.encodeToByteArray()
             assertFalse(
-                p3Tap.any { it.payloadSize > 0 && it.byteAt(0) == RAFT_RELAY_TAG && it.toByteArray().containsSub(p2Marker) },
-                "leak: a relay frame referencing ${p2Id.value} reached P3's session",
+                p3Tap.any { it.isRelayFromOrTo(p2Id) },
+                "leak: a relay frame from or to ${p2Id.value} reached P3's session",
             )
+
+            val core = fed.members.getValue(leaderId).coreMux.channel(gameId)
+            followers.forEach { core.sendTo(PeerId(it.value), relayEnvelope(origin = leaderId, dest = p2Id, SECRET)) }
+            advanceTimeBy(1_000)
+            assertTrue(p2Tap.any { it.toByteArray().containsSub(SECRET) }, "positive control: P2 must receive what is meant for it")
+            assertFalse(p3Tap.any { it.toByteArray().containsSub(SECRET) }, "leak: what is meant for P2 alone reached P3's session")
         }
+
+    /** Whether this is a relay envelope whose `origin` or `dest` is [peer]: a CBOR text for the field's name, then one for the id. */
+    private fun Swatch.isRelayFromOrTo(peer: PeerId): Boolean {
+        if (payloadSize == 0 || byteAt(0) != RAFT_RELAY_TAG) return false
+        val bytes = toByteArray()
+        return listOf("origin", "dest").any { bytes.containsSub(cborText(it) + cborText(peer.value)) }
+    }
+
+    /** The frame in which a server hands on [message], as `RaftRelay` writes it, behind the relay channel's tag. */
+    private fun relayEnvelope(origin: NodeId, dest: PeerId, message: ByteArray): ByteArray =
+        byteArrayOf(RAFT_RELAY_TAG, 0xBF.toByte()) + cborText("origin") + cborText(origin.value) + cborText("dest") + cborText(dest.value) +
+            cborText("bytes") + (0x40 + message.size).toByte() + message + 0xFF.toByte()
 
     /**
      * **G5 — broadcast-laundering rejection (the H1 class, for the relay/roster tags).** A forged
@@ -577,7 +596,7 @@ class FederatedGamePerRoomE2ETest {
     // ── Federation wiring helpers ────────────────────────────────────────────────
 
     /**
-     * A K_N inter-server mesh: N [meshSeam]s (one per server) over in-memory link pairs, one link
+     * A K_N inter-server mesh: N [peerMesh]s (one per server) over in-memory link pairs, one link
      * for every unordered server pair. Woven concurrently so the handshake preambles cross.
      */
     private suspend fun interServerMesh(
@@ -598,7 +617,7 @@ class FederatedGamePerRoomE2ETest {
             ids.mapIndexed { i, id ->
                 async {
                     id to (hubMesh(
-                        memory = LinkMemory(PeerId(id.value)), connections = connsFor(i),
+                        selfId = PeerId(id.value), connections = connsFor(i),
                         dispatcher = dispatcher, random = Random(500L + i),
                     ) as Seam)
                 }
@@ -641,7 +660,6 @@ class FederatedGamePerRoomE2ETest {
         fun clientLoom(peerId: PeerId, random: Random): Loom {
             val base = object : Loom {
                 // The loom's, so that a dial after a lost link is known to be the later one.
-                private val memory = LinkMemory(peerId)
 
                 override fun capability(): TransportCapability = testCapability()
 
@@ -649,7 +667,7 @@ class FederatedGamePerRoomE2ETest {
                     val (serverConn, clientConn) = connectionPair()
                     source.offer(serverConn)
                     return hubMesh(
-                        memory = memory, connections = listOf(clientConn),
+                        selfId = peerId, connections = listOf(clientConn),
                         dispatcher = dispatcher, random = random,
                     )
                 }
@@ -797,6 +815,9 @@ class FederatedGamePerRoomE2ETest {
         const val DIRECT_MARKER: Byte = 0xA1.toByte()
         const val FORGED_MARKER: Byte = 0xB2.toByte()
 
+        /** What G4 sends to one player alone. At most 23 bytes, for the short form of a CBOR byte string. */
+        val SECRET: ByteArray = "for player two only".encodeToByteArray()
+
         const val DIRECTORY_CHANNEL = "__attachment_directory__"
         const val ROUTING_CHANNEL = "__overlay_routing__"
 
@@ -865,6 +886,7 @@ private class TappingSeam(
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) = delegate.sendTo(peer, payload)
     override suspend fun close(reason: us.tractat.kuilt.core.CloseReason) = delegate.close(reason)
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }
 
@@ -891,6 +913,9 @@ private class RelayRosterChannelSpy : ConsensusPlacement {
 
 /** The first payload byte of a below-overlay channel frame (the mux strips the leading tag). */
 private fun Swatch.marker(): Byte = if (payloadSize >= 1) byteAt(0) else 0
+
+/** [text] in CBOR, if it has at most 23 bytes. */
+private fun cborText(text: String): ByteArray = byteArrayOf((0x60 + text.length).toByte()) + text.encodeToByteArray()
 
 /** Whether [sub] appears as a contiguous byte-subsequence of this array. */
 private fun ByteArray.containsSub(sub: ByteArray): Boolean {

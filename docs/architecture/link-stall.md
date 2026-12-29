@@ -202,19 +202,46 @@ Ann sends Bob one small message. Bob takes it at once, and his report goes out b
 256 KiB, and 64 s if the window were 1 MiB. With the report alone, Ann would let a healthy Bob go. The
 model shows it (`window slowNet`). But Ann can see that Bob's link is moving: his history is arriving. And
 she knows how much can be ahead of his report, which is one window of his. So what arrives buys time on
-her clock, and no more than a window of it. Derived and modelled, not measured.
+her clock, and no more than a window of it. Derived and modelled. When the slowest pace was measured, below, no link was let go
+because that window had run out.
 
-**The slowest pace that is kept**. Three numbers, one for each thing that can be slow.
+**The slowest pace that is kept**. Two people on a poor connection send each other photos at the same time. They need a network
+twice as fast as when only one of them sends: about 13 KB a second each way, and not 6.5.
 
 | What is slow | Kept down to | Why |
 |---|---|---|
 | the far app, with frames of 64 KiB or less | one frame in each 10 s, on each link that has frames waiting | each frame that enters the inbox is reported |
-| the network under a sender's data | 64 KiB in each 10 s, about 6.5 KB a second, and a report's trip back | one piece must cross and be reported inside a bound |
-| the network under a far end's data, while this end waits for a report | the same 6.5 KB a second | each byte buys its share of a bound |
+| the network, while one end sends | 64 KiB in each 10 s, about 6.5 KB a second | one piece must cross and be reported inside a bound |
+| the network, while both ends send | 128 KiB in each 10 s, half of it each way: about 13 KB a second | the report can wait behind one piece of the far end's own, so one piece must cross each way inside a bound |
 
-The accepted wording of part 4 said "each 64 KiB that arrives starts the clock again". Counted in whole
+For the network there is one sum. A link is safe while
+
+> the time of one piece out, and of one piece back if the far end sends too, and the round trip, are less than 10 s together.
+
+*Why the piece back counts.* Ann and Bob have 12 KB a second each way, so a full piece takes 5.5 s. This is from a run in memory:
+
+| Time | What happens | Ann's clock |
+|---|---|---|
+| 0 s | Ann sends a piece. Nothing else of hers is unreported. | 0 s |
+| 4.7 s | Bob starts to send a piece of his own. | 4.7 s |
+| 5.5 s | Ann's piece reaches Bob. His report has to wait behind his piece. | 5.5 s |
+| 10 s | Ann lets Bob go. Nothing has come from him. | 10 s |
+| 10.2 s | Bob's piece would have been in, with the report right behind it. | |
+
+Arriving data does not help her. A piece buys time once all of it is in, and not before. Once both ends send all the time, a
+piece comes in every 5.5 s and nobody is let go. The danger is when one of them starts.
+
+*What the round trip costs.* It comes off the 10 s. At a round trip of 1 s, one end that sends needs about 7.3 KB a second, and two need 14.6.
+At 5 s it is 13 and 26.
+
+`SlowestPaceTest` holds both numbers, without a round trip. They were measured on the JVM, over links in memory on virtual time, and they were
+the same for a link of two and a mesh of two, for frames from 64 KiB to 16 MiB, and whether the network held nothing or 1 MiB on its way. Real TCP
+on one machine through a throttle, with both ends sending, was let go at 12 KB a second and kept at 14. No real slow network has been tried.
+Smaller pieces would keep a slower one ([#4879](https://github.com/tractat-us/kuilt/issues/4879)).
+
+*Why time is bought by the byte.* The accepted wording of part 4 said "each 64 KiB that arrives starts the clock again". Counted in whole
 frames, that keeps less than it says. With frames just under 64 KiB, almost 128 KiB can arrive between
-two restarts, so the floor was up to 13 KB a second. Buying time by the byte makes it 6.5 KB a second for
+two restarts, so data that keeps arriving had to come at up to 13 KB a second. Buying time by the byte makes that 6.5 KB a second for
 frames of any size. The model's pieces are all one size, so it shows the shape and not this number.
 
 **"One frame in 10 s" is for each link.** Suppose five peers flood one phone whose inbox is full. Each
@@ -277,7 +304,7 @@ wrote the report itself, two ends with full windows would each wait for the othe
   link whose `LinkTraits.path` is watched. On WebRTC ICE says it: `disconnected` stops the clock, `connected` starts it again.
 - **A path that stays out ends the link after 30 s,** whether or not anything is on its way. A second outage has its own
   30 s. That is how long WebRTC goes on sending to a far end that does not answer (RFC 7675). `:kuilt-nw` gives 10 s,
-  its `wovenPathGrace`, and has to bring its own number when it moves here. A transport that knows that the path is gone
+  its `wovenPathGrace`, and brings that number as `MeshLimits.pathBound` when it moves here. A transport that knows that the path is gone
   for good says so sooner, through `LossSignalled`. WebRTC does for `failed` and `closed`.
 - **When it runs out, it tells the seam directly**. If the app has stopped collecting, the loop
   that feeds the inbox is waiting there, and would never see its link end. So the clock calls the seam,
@@ -305,10 +332,13 @@ link.
 
 **What it does not do.**
 
-- **It does not time a slow network apart from a stopped reader.** A link that cannot carry 64 KiB in each
-  bound, about 6.5 KB a second, is still let go. That is today's stated limit, in both directions.
+- **It does not time a slow network apart from a stopped reader.** A link that is too slow for one piece
+  in each bound, or for one each way while both ends send, is still let go. *The slowest pace that is kept* has the numbers.
 - **It finds no peer on an idle link.** With nothing unreported, no clock runs. Presence and the session's
-  heartbeats do that.
+  heartbeats do that. On a busy link the two work together. A ping cannot pass a large frame, so
+  `HeartbeatPartitionDetector` takes the bytes of an unfinished frame as a sign of life (`Seam.arrivedFrom`), and
+  holds no silence against a peer while a ping still waits on this device. It can afford the second because this
+  rule lets a peer go that takes nothing for 10 s. `HeartbeatConfig.timeout` has the limits (#3620).
 - **A frozen peer that was reading a large frame is noticed a little late on a slow network.** Reports
   that were already on their way still restart the clock as they arrive. The delay is what the network
   was holding, and no more (`pieces bigStops`).
@@ -324,7 +354,7 @@ that pump's order at the end of a link: the frames already taken first, then the
 
 | Fabric | How it gets the rule | What it gains |
 |---|---|---|
-| a mesh, over TCP or WebSocket | `PacedConnection`, through `meshSeam` | A slow reader is kept. Over WebSocket, at most one window waits in Ktor's queue, and a stopped peer goes in 10 s, with or without a ping. |
+| a mesh, over TCP or WebSocket | `PacedConnection`, through `peerMesh` | A slow reader is kept. Over WebSocket, at most one window waits in Ktor's queue, and a stopped peer goes in 10 s, with or without a ping. |
 | TCP between two peers (`TcpLoom`) | `PacedConnection`, through `greeted`, when both Hellos ask. Built. | The same, and `LinkSeam` gets a rule for the first time. With an older or foreign end, the link is as before. |
 | WebSocket between two peers (`WebSocketSeam`) | the same `Hello` as TCP and the same flag, through `greeted` (#4565). Built. | The same as TCP. A frozen peer's messages no longer pile up (#4509). Older kuilt builds, and clients that are not kuilt, can no longer open this link. |
 | `:kuilt-nw` | `NwSeam` uses `LinkPace` with its own frames | A slow reader is kept. See below for what else it needs. |
@@ -350,7 +380,7 @@ does today, in the clear. Then, on every link, at construction or later:
    the step that `MeshSeam.admitOrReject` does today straight after the hello.
 3. **Waiting for the far `Open` belongs to forming the link,** before the seam owns it. The caller who
    is forming the link bounds the wait and closes the link if it gives up: the accept pump's
-   `handshakeTimeout`, or whoever called `meshSeam`.
+   `handshakeTimeout`, or whoever called `peerMesh`.
 
 So nothing is ever sent to, or waits on, a link whose far end has not opened.
 
@@ -386,7 +416,7 @@ so today too, with the hello. Read in `MeshSeam`, and not run:
   design does not make it cheaper.
 
 **A mesh built from several links takes each one as it opens.** `buildMesh` builds the seam first, with no
-links, greets them all at once, and takes each link by the steps above. `meshSeam` returns when every link has been taken or has
+links, greets them all at once, and takes each link by the steps above. `peerMesh` returns when every link has been taken or has
 failed. If it waited for every far `Open` before reading any link, one far end that was slow to open
 would cost another its place: that other would have listed this end, sent to it, and had nothing counted.
 
@@ -782,7 +812,7 @@ It has a far end that says late, or never, that its end is open, and a link that
 goodbye it reads.
 
 Not modelled: more than one link, so the turns between links, `buildMesh`'s order, and two links to one
-peer; pieces of different sizes, so the 6.5 KB a second and the smallest window; the hello; and the
+peer; pieces of different sizes, so the slowest pace and the smallest window; the hello; and the
 agreement on a TCP link.
 
 Read in the code for this revision, and not run: that a Hello's flags are ignored by a version 1 end;
@@ -877,5 +907,5 @@ Rejected:
 
 - **Counting bytes as they arrive on `:kuilt-nw`.** It can, since it sees them. With pieces it has no
   need to. It would make the time that arriving data buys a little finer there.
-- **The size of a piece.** A full piece that counts for 64 KiB keeps today's stated floor of 6.5 KB a
-  second. A smaller one would keep a slower network, at one byte for each piece. Nothing asks for it yet.
+- **The size of a piece.** With pieces of 64 KiB, a link on which both ends send needs about 13 KB a second. Pieces of 32 KiB would
+  halve that. The wire allows them, since it names only the largest. What they cost in speed is not measured. That is #4879.

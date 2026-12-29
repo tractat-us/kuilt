@@ -10,9 +10,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.fabric.AddedLink
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.ConnectionSource
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.acceptPump
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -153,7 +153,7 @@ internal suspend fun CoroutineScope.assembleVoterMesh(
     // Every voter's mesh starts empty; links are added from both ends via addLink (see kdoc).
     val meshes: Map<NodeId, Mesh> = ordered.associateWith { voter ->
         hubMesh(
-            memory = LinkMemory(PeerId(voter.value)),
+            selfId = PeerId(voter.value),
             connections = emptyList(),
             dispatcher = dispatcher,
             random = voterRandom.getValue(voter),
@@ -194,7 +194,9 @@ internal suspend fun CoroutineScope.assembleVoterMesh(
                             // addLink owns the conn from entry and closes it on every exit before the seam
                             // adopts it, cancellation included. Keep `dial` its direct argument: a
                             // suspension between the two would open a gap where nobody closes the conn.
-                            mesh.addLink(dial(voter, PeerId(higher.value)))
+                            val added = mesh.addLink(dial(voter, PeerId(higher.value)))
+                            // Nobody dials this voter again until all have met, so without the link they never will.
+                            check(added is AddedLink.Live || added is AddedLink.Duplicate) { "voter $voter has no link to $higher: $added" }
                         }
                     }
                     launch { mesh.peers.first { it.containsAll(fullPeerIdSet) } }

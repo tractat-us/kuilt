@@ -13,7 +13,6 @@ import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
 import us.tractat.kuilt.gossip.starOverlay
 import us.tractat.kuilt.liveness.HeartbeatConfig
@@ -113,13 +112,14 @@ class HostLivenessTest {
         val joins = listOf("client-0", "client-1").mapIndexed { i, id ->
             val (hubEnd, clientEnd) = connectionPair()
             val join = backgroundScope.async {
-                val mesh = hubMesh(LinkMemory(PeerId(id)), listOf(clientEnd), dispatcher, Random(10L + i))
+                val mesh = hubMesh(PeerId(id), listOf(clientEnd), dispatcher, Random(10L + i))
                 backgroundScope.gameJoin(
                     mesh,
                     raftConfig = fastRaftConfig(seed = 20L + i),
                     overlay = { starOverlay(it, Random(30L + i), clock) },
                     presenceClock = MonotonicMillis { testScheduler.currentTime },
                     presenceRandom = Random(20L + i),
+                    presenceWallClock = virtualWallClock(),
                 )
             }
             source.offer(hubEnd)
@@ -196,8 +196,8 @@ class HostLivenessTest {
                 presenceRandom = Random(1L),
             )
         }
-        val stayingDeferred = async { backgroundScope.gameJoin(stayingRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L)) }
-        val leavingDeferred = async { backgroundScope.gameJoin(leavingRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L)) }
+        val stayingDeferred = async { backgroundScope.gameJoin(stayingRaw, raftConfig = fastRaftConfig(seed = 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(2L), presenceWallClock = virtualWallClock()) }
+        val leavingDeferred = async { backgroundScope.gameJoin(leavingRaw, raftConfig = fastRaftConfig(seed = 3L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(3L), presenceWallClock = virtualWallClock()) }
         val host = hostDeferred.await().node
         stayingDeferred.await()
         val leaving = leavingDeferred.await()
@@ -228,7 +228,7 @@ class HostLivenessTest {
         silent.partition(Direction.Outbound)
         val eviction = watchVoters(game.host, forTime = liveness.lossWindow() * 2, step = 2.milliseconds)
         val replacementSeam = loom.join(InMemoryTag("replacement"))
-        val replacement = async { backgroundScope.gameJoin(replacementSeam, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L)) }
+        val replacement = async { backgroundScope.gameJoin(replacementSeam, raftConfig = fastRaftConfig(seed = 4L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(4L), presenceWallClock = virtualWallClock()) }
         replacement.await()
         val replacementId = NodeId(replacementSeam.selfId.value)
         val watched = watchVoters(game.host, forTime = liveness.lossWindow() * 2, step = 2.milliseconds)
@@ -272,7 +272,7 @@ class HostLivenessTest {
             )
         }
         val joinDeferreds = joiners.mapIndexed { i, link ->
-            async { backgroundScope.gameJoin(link, raftConfig = raftConfig(i + 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2L)) }
+            async { backgroundScope.gameJoin(link, raftConfig = raftConfig(i + 2L), presenceClock = MonotonicMillis { testScheduler.currentTime }, presenceRandom = Random(i + 2L), presenceWallClock = virtualWallClock()) }
         }
         val host = hostDeferred.await()
         joinDeferreds.awaitAll()

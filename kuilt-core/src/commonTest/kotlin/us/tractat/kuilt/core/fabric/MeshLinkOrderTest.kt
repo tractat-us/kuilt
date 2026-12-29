@@ -74,8 +74,12 @@ class MeshLinkOrderTest {
     @Test
     fun aSlowAppKeepsEverybodyWhenALinkIsReplacedAndFramesAreSmall(): TestResult = slowApp(frameBytes = 100)
 
-    private fun slowApp(frameBytes: Int): TestResult = test {
-        val rig = flood(frameBytes)
+    /** A full hold takes a frame now and then, so that the far end sees a report in time. How often goes by the limits. */
+    @Test
+    fun aSlowAppKeepsEverybodyWhenTheStallBoundIsShort(): TestResult = slowApp(frameBytes = 100, MeshLimits(stallBound = 3.seconds))
+
+    private fun slowApp(frameBytes: Int, limits: MeshLimits = MeshLimits()): TestResult = test {
+        val rig = flood(frameBytes, limits)
         val app = rig.appTakesOneEvery(50.milliseconds)
         advanceTimeBy(5.seconds)
         runCurrent()
@@ -132,7 +136,7 @@ class MeshLinkOrderTest {
         val hub: Mesh,
         val a: Mesh,
         val c: Mesh,
-        val events: List<MeshDisplacement>,
+        val events: List<MeshEvent>,
     ) {
         class Got(val sender: PeerId?, val number: Int)
 
@@ -172,10 +176,10 @@ class MeshLinkOrderTest {
         suspend fun close() = listOf(a, c, hub).forEach { it.close() }
     }
 
-    private suspend fun TestScope.flood(frameBytes: Int): Flood {
-        val events = mutableListOf<MeshDisplacement>()
+    private suspend fun TestScope.flood(frameBytes: Int, limits: MeshLimits = MeshLimits()): Flood {
+        val events = mutableListOf<MeshEvent>()
         // The seed of a draws nonces with which its second link replaces its first.
-        return Flood(this, frameBytes, mesh("hub", Random(1)) { events += it }, mesh("a", Random(7)), mesh("c", Random(3)), events)
+        return Flood(this, frameBytes, mesh("hub", Random(1), limits = limits) { events += it }, mesh("a", Random(7), limits = limits), mesh("c", Random(3), limits = limits), events)
     }
 
     /** Refuses every write once it is [broken], and still hands over what had arrived. */
@@ -195,8 +199,9 @@ private suspend fun TestScope.mesh(
     id: String,
     random: Random,
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
-    onDisplacement: (MeshDisplacement) -> Unit = {},
-): Mesh = testMesh(id, random, policy = policy, onDisplacement = onDisplacement)
+    limits: MeshLimits = MeshLimits(),
+    onEvent: (MeshEvent) -> Unit = {},
+): Mesh = testMesh(id, random, policy = policy, limits = limits, onEvent = onEvent)
 
 /** One new link between [one] and [other], opened. */
 private fun TestScope.join(one: Mesh, other: Mesh) = connectionPair().let { (mine, theirs) -> join(one, mine, other, theirs) }

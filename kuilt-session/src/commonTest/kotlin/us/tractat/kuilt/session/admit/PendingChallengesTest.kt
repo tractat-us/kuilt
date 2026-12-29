@@ -1,5 +1,9 @@
 package us.tractat.kuilt.session.admit
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.session.TEST_KEY_A
 import us.tractat.kuilt.session.admit.AdmitMessage.Hello
@@ -17,6 +21,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PendingChallengesTest {
 
     private var now = Instant.fromEpochMilliseconds(1_000_000)
@@ -302,5 +307,68 @@ class PendingChallengesTest {
             { assertFalse(table.isCurrent(alice, generation)) },
             { assertEquals(0, table.retained) },
         )
+    }
+
+    @Test
+    fun openSweepsOutEveryExpiredEntry() {
+        repeat(40) { table.open(PeerId("stranger-$it"), hello("stranger"), byteArrayOf(1), now + 30.seconds, principal = null) }
+        assertEquals(40, table.retained)
+        now += 30.seconds
+        table.open(alice, hello("alice"), byteArrayOf(2), now + 30.seconds, principal = null)
+        assertEquals(1, table.retained)
+    }
+
+    @Test
+    fun extendMovesTheDeadlineOfAChallengeThatWaitsForItsProof() {
+        val generation = table.open(alice, hello("alice"), byteArrayOf(7), now + 30.seconds, principal = null)
+        val later = now + 60.seconds
+        table.extend(alice, generation, later)
+        table.extend(alice, generation, now + 40.seconds) // never back
+        now = later - 1.milliseconds
+        assertTrue(table.isCurrent(alice, generation))
+        now = later
+        assertFalse(table.isCurrent(alice, generation))
+    }
+
+    @Test
+    fun extendDoesNothingOnceTheProofIsThereOrTheChallengeIsOver() {
+        val deadline = now + 30.seconds
+        val replaced = table.open(alice, hello("alice"), byteArrayOf(7), deadline, principal = null)
+        val taken = table.open(alice, hello("alice"), byteArrayOf(8), deadline, principal = null)
+        val expired = table.open(bob, hello("bob"), byteArrayOf(9), deadline, principal = null)
+        table.extend(alice, replaced, now + 60.seconds)
+        assertEquals(deadline, table.take(alice, answering = null)?.deadline, "an older challenge does not move a newer one")
+        table.extend(alice, taken, now + 60.seconds)
+        now = deadline
+        table.extend(bob, expired, now + 60.seconds)
+        assertAll(
+            { assertFalse(table.isCurrent(alice, taken), "taken") },
+            { assertFalse(table.isCurrent(bob, expired), "expired") },
+        )
+    }
+
+    /** Each way a challenge stops waiting for its proof ends the wait that keeps it open. */
+    @Test
+    fun awaitSettledReturnsOnceNoProofIsWaitedFor() = runTest {
+        val ways = mapOf<String, (Long) -> Unit>(
+            "taken" to { table.take(alice, answering = null) },
+            "retired" to { table.retire(alice, it) },
+            "dropped" to { table.drop(alice) },
+            "dropped by the route watcher" to { table.dropOpenedBy(alice, table.mark()) },
+            "replaced" to { table.open(alice, hello("alice"), byteArrayOf(2), now + 60.seconds, principal = null) },
+            "expired and swept" to {
+                now += 90.seconds
+                table.open(bob, hello("bob"), byteArrayOf(3), now + 30.seconds, principal = null)
+            },
+        )
+        for ((way, settle) in ways) {
+            val generation = table.open(alice, hello("alice"), byteArrayOf(1), now + 30.seconds, principal = null)
+            val waiting = launch { table.awaitSettled(alice, generation) }
+            runCurrent()
+            assertTrue(waiting.isActive, "waits before it is $way")
+            settle(generation)
+            runCurrent()
+            assertTrue(waiting.isCompleted, way)
+        }
     }
 }

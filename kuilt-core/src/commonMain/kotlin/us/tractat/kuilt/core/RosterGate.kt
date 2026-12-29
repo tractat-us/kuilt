@@ -32,10 +32,10 @@ public class RosterGate(
     internal val whenEmpty: EmptyRoster,
     others: Set<PeerId> = emptySet(),
 ) {
-    /** [others] never has [selfId] in it. A torn seam has none, and nothing follows it. */
-    private data class Standing(val others: Set<PeerId>, val peers: Set<PeerId>, val state: SeamState)
+    /** [others] never has [selfId] in it. A torn seam has none, and nothing follows it. [met]: somebody has been there. */
+    private data class Standing(val others: Set<PeerId>, val peers: Set<PeerId>, val state: SeamState, val met: Boolean)
 
-    private val standing = MutableStateFlow(live(others - selfId))
+    private val standing = MutableStateFlow(live(others - selfId, met = false))
 
     /** This peer and everybody it can reach. */
     public val peers: StateFlow<Set<PeerId>> = ProjectedStateFlow(standing) { it.peers }
@@ -56,15 +56,15 @@ public class RosterGate(
             val before = standing.value
             if (before.state is SeamState.Torn) return RosterUpdate.REFUSED
             val others = change(before.others) - selfId
-            val ends = whenEmpty is EmptyRoster.Ends && others.isEmpty() && before.others.isNotEmpty()
-            val after = if (ends) torn(whenEmpty.reason) else live(others)
-            if (standing.compareAndSet(before, after)) return if (ends) RosterUpdate.ENDED else RosterUpdate.TAKEN
+            val over = whenEmpty.reasonToEnd?.takeIf { others.isEmpty() && before.others.isNotEmpty() }
+            val after = if (over != null) torn(over) else live(others, before.met)
+            if (standing.compareAndSet(before, after)) return if (over != null) RosterUpdate.ENDED else RosterUpdate.TAKEN
         }
     }
 
     /**
      * End the seam: [peers] is this peer alone and [state] is [SeamState.Torn], for good. Returns `true` for the one
-     * caller that did it, and `false` if it had already ended, by [EmptyRoster.Ends] included.
+     * caller that did it, and `false` if it had already ended, by its last peer leaving included.
      */
     public fun tear(reason: CloseReason): Boolean {
         while (true) {
@@ -74,12 +74,17 @@ public class RosterGate(
         }
     }
 
-    private fun live(others: Set<PeerId>): Standing {
-        val waiting = whenEmpty is EmptyRoster.Waits && others.isEmpty()
-        return Standing(others, others + selfId, if (waiting) SeamState.Weaving else SeamState.Woven)
+    private fun live(others: Set<PeerId>, met: Boolean): Standing {
+        val hasMet = met || others.isNotEmpty()
+        val waiting = when (whenEmpty) {
+            EmptyRoster.Waits -> others.isEmpty()
+            is EmptyRoster.WaitsThenEnds -> !hasMet
+            EmptyRoster.SaysNothing, is EmptyRoster.Ends -> false
+        }
+        return Standing(others, others + selfId, if (waiting) SeamState.Weaving else SeamState.Woven, hasMet)
     }
 
-    private fun torn(reason: CloseReason) = Standing(emptySet(), setOf(selfId), SeamState.Torn(reason))
+    private fun torn(reason: CloseReason) = Standing(emptySet(), setOf(selfId), SeamState.Torn(reason), met = true)
 }
 
 /** What it means for a seam that nobody else is there. */
@@ -95,14 +100,25 @@ public sealed interface EmptyRoster {
      * over.
      */
     public data class Ends(val reason: CloseReason) : EmptyRoster
+
+    /** [Waits] for the first one to come, and then [Ends] for [reason] when the last one leaves. */
+    public data class WaitsThenEnds(val reason: CloseReason) : EmptyRoster
 }
+
+/** Why the seam is over once its last peer has left, or `null` if it is not. */
+internal val EmptyRoster.reasonToEnd: CloseReason?
+    get() = when (this) {
+        is EmptyRoster.Ends -> reason
+        is EmptyRoster.WaitsThenEnds -> reason
+        EmptyRoster.SaysNothing, EmptyRoster.Waits -> null
+    }
 
 /** What became of a [RosterGate.update]. */
 public enum class RosterUpdate {
     /** The roster is as the change says. */
     TAKEN,
 
-    /** The last peer has left, and that ended the seam ([EmptyRoster.Ends]). Only one update is told this. */
+    /** The last peer has left, and that ended the seam ([EmptyRoster.Ends], [EmptyRoster.WaitsThenEnds]). Only one update is told this. */
     ENDED,
 
     /** The seam had already ended, so nothing changed. */

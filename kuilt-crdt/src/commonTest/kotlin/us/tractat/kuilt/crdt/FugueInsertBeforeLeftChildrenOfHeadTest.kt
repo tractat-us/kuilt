@@ -18,7 +18,7 @@ class FugueInsertBeforeLeftChildrenOfHeadTest {
         val (one, insertA) = Fugue.empty<String>().insertAt(a, 0, "a")
         val (_, late) = one.insertAt(ReplicaId("B"), 0, "x")
         val delivered = VersionVector.of(mapOf(a to 1L))
-        val (compacted, compact) = checkNotNull(checkNotNull(one.removeAt(0)).first.compact(delivered, delivered, delivered))
+        val (compacted, compact) = checkNotNull(checkNotNull(one.removeAt(0)).first.compact(delivered))
         val before = compacted.apply(late)
         val unparented = Fugue.empty<String>().apply(late)
         assertEquals(listOf("x"), before.toList())

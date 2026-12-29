@@ -14,7 +14,7 @@ import us.tractat.kuilt.core.Weft
 import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
-import us.tractat.kuilt.core.fabric.LinkMemories
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.freshPeerId
 import kotlin.random.Random
@@ -31,7 +31,7 @@ import kotlin.random.Random
  * pointing a [KtorClientLoom] at a `MuxServerLoom` hub silently never completes admit
  * (a [KtorClientLoom] returns a 2-peer [WebSocketSeam] with **no** in-band handshake, so
  * the hub's preamble is never satisfied). Before this loom, every consumer hand-rolled the
- * `peerMesh(memory, listOf(WebSocketConnection(session)), dispatcher)` base itself.
+ * `peerMesh(selfId, listOf(WebSocketConnection(session)), dispatcher)` base itself.
  *
  * **Pairing:** `KtorMeshClientLoom` ↔ [us.tractat.kuilt.core.MuxServerLoom] hub — hub-spoke
  * mesh with a greeting. Contrast [KtorClientLoom] ↔ [KtorServerLoom]/[KtorRoomHost] —
@@ -44,11 +44,9 @@ import kotlin.random.Random
  *  - The remote hub's [PeerId] is learned from the greeting it sends back — it does
  *    **not** come from [WebSocketAdvertisement.serverPeerId] (the mesh handshake is authoritative).
  *
- * **Keep one loom for as long as you dial.** It remembers how often this end has let the hub go. A hub that has one
- * mesh for all who dial it, such as `hostedMesh` or `hostedOverlay` in `:kuilt-gossip`, needs that number to see that your new link is
- * later than the dead one it may still hold. With a new loom for each dial, such a hub may never let you back in by
- * dialling alone ([us.tractat.kuilt.core.fabric.LinkMemory]). A [us.tractat.kuilt.core.MuxServerLoom] does not need
- * the number: it writes to the link it last heard you on, so your new one takes over with its first frame.
+ * **A dial after a lost link is let in,** though the hub may not have noticed the loss yet. The new link says that this end has no
+ * other, and a hub that has one mesh for all who dial it takes it in place of the dead one. A [us.tractat.kuilt.core.MuxServerLoom] writes
+ * to the link it last heard you on, so there the new one takes over with its first frame. Nothing is remembered from one dial to the next.
  *
  * **Stable identity across reconnects:** supplying [selfPeerId] gives this loom a fixed fabric
  * identity reused on every call to [weave]/[join] — required wherever a server derives a stable
@@ -81,7 +79,8 @@ import kotlin.random.Random
  *   [DeliveryPolicy.Reliable].
  * @param weft Supplies a [WebSocketDialContext] fresh on every dial: its query params join the
  *   `?peer=` one, which a `peer` key in them never overrides, and its headers go on the upgrade.
- *   Defaults to an empty context. Appended **last**, so no positional caller is re-bound.
+ *   Defaults to an empty context.
+ * @param limits how long this end waits for the hub, and how much it holds for it.
  *
  * @see KtorClientLoom the 2-peer relay client (pairs with [KtorServerLoom]/[KtorRoomHost]).
  * @see us.tractat.kuilt.core.MuxServerLoom the hub this spoke joins.
@@ -95,10 +94,8 @@ public class KtorMeshClientLoom(
     private val random: Random = Random.Default,
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val weft: Weft<WebSocketDialContext> = { WebSocketDialContext() },
+    private val limits: MeshLimits = MeshLimits(),
 ) : Loom {
-    /** Kept here and not in a seam, since a hub's client gets a new seam at each dial. One for each id it announces. */
-    private val memories = LinkMemories()
-
     override fun capability(): TransportCapability =
         webSocketCapability(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
@@ -133,10 +130,11 @@ public class KtorMeshClientLoom(
                 httpClient.dialHubLink(
                     advertisement.url,
                     HubDialContext(weft(), announced),
-                    memories.of(announced),
+                    announced,
                     dispatcher,
                     random,
                     policy,
+                    limits,
                 )
             }
         }

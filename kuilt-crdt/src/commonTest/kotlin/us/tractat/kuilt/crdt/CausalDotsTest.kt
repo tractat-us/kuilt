@@ -47,7 +47,7 @@ class CausalDotsTest {
         val (a0, opI) = Rga.empty<String>().insertAfter(a, RgaId.HEAD, "I")
         val (a1, _) = a0.removeAt(0)!!
         val stable = VersionVector.of(mapOf(a to opI.id.seq))
-        val (compacted, _) = a1.compact(stableCut = stable, frontierMax = stable, delivered = stable)!!
+        val (compacted, _) = a1.compact(stable)!!
         assertEquals(
             setOf(opI.id.dot),
             compacted.causalDots(),
@@ -68,5 +68,12 @@ class CausalDotsTest {
     fun nonRgaCrdtHasEmptyCausalDots() {
         val counter = GCounter.of(a to 3L, b to 5L)
         assertEquals(emptySet(), counter.causalDots(), "delta-state zoo inherits the empty default")
+    }
+
+    /** Its dots are its own: nobody outside has to know them, as it keeps nothing of what was removed. */
+    @Test
+    fun aDocumentHasEmptyCausalDots() {
+        val doc = JsonCrdt.empty().piece { it.set(a, JsonPath("title"), JsonContent.Value("Dinner")) }
+        assertEquals(emptySet(), doc.causalDots())
     }
 }

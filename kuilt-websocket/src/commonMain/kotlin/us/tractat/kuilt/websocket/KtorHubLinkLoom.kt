@@ -28,8 +28,7 @@ import us.tractat.kuilt.core.fabric.Claim
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
-import us.tractat.kuilt.core.fabric.LinkMemories
-import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 
@@ -95,11 +94,9 @@ import kotlin.random.Random
  * persona's proof; a hub from before personas attests the bare key at the upgrade, and only the graph
  * frame going first, ahead of the Hello, keeps the link off its roster.
  *
- * **Keep one loom for as long as you dial.** It remembers how often each id it announces has let the hub go. A hub that has one
- * mesh for all who dial it, such as `hostedMesh` or `hostedOverlay` in `:kuilt-gossip`, needs that number to see that your new link is
- * later than the dead one it may still hold. With a new loom for each dial, such a hub may never let you back in by
- * dialling alone ([us.tractat.kuilt.core.fabric.LinkMemory]). A [us.tractat.kuilt.core.MuxServerLoom] does not need
- * the number: it writes to the link it last heard you on, so your new one takes over with its first frame.
+ * **A dial after a lost link is let in,** though the hub may not have noticed the loss yet. The new link says that this end has no
+ * other, and a hub that has one mesh for all who dial it takes it in place of the dead one. A [us.tractat.kuilt.core.MuxServerLoom] writes
+ * to the link it last heard you on, so there the new one takes over with its first frame. Nothing is remembered from one dial to the next.
  *
  * **Cancelling a dial** is as for [KtorMeshClientLoom]: the upgrade is [ownedWebSocketSession]'s, and
  * a dial cancelled after the upgrade closes its link before the cancellation reaches the caller.
@@ -117,6 +114,7 @@ import kotlin.random.Random
  * @param derivedIds how far a persona's derived id reaches over this loom: [DerivedIdScope.PerRoom],
  *   the default, or [DerivedIdScope.PerHub] naming this loom's hub by its URL. See "One id per
  *   persona per hub" above.
+ * @param limits how long this end waits for the hub, and how much it holds for it.
  * @throws IllegalArgumentException when [derivedIds] names a hub by no URL a proof could be made out to.
  * @see KtorMeshClientLoom the same spoke under one fixed peer id.
  * @sample us.tractat.kuilt.websocket.samplePersonaHubDial
@@ -129,11 +127,9 @@ public class KtorHubLinkLoom(
     private val policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     private val keyedHub: Boolean = false,
     derivedIds: DerivedIdScope = DerivedIdScope.PerRoom,
+    private val limits: MeshLimits = MeshLimits(),
 ) : Loom {
     private val derivedIdScope: DerivedIdScope = hubIdScope(derivedIds)
-
-    /** Kept here and not in a seam, since a hub's client gets a new seam at each dial. One for each id it announces. */
-    private val memories = LinkMemories()
 
     /**
      * A relay and data link, available by construction, whose ids are keyed
@@ -181,7 +177,7 @@ public class KtorHubLinkLoom(
                 val chosen = rendezvous.selfId
                 if (chosen != null) requireOwnKey(chosen, dial)
                 val announced = chosen?.let(dial::announcing) ?: dial
-                httpClient.dialHubLink(advertisement.url, announced, memories.of(announced.peerId), dispatcher, random, policy)
+                httpClient.dialHubLink(advertisement.url, announced, announced.peerId, dispatcher, random, policy, limits)
             }
         }
 }
@@ -210,29 +206,31 @@ private suspend fun requireOwnKey(chosen: PeerId, dial: HubDialContext) {
 internal suspend fun HttpClient.dialHubLink(
     url: String,
     dial: HubDialContext,
-    memory: LinkMemory,
+    selfId: PeerId,
     dispatcher: CoroutineDispatcher,
     random: Random,
     policy: DeliveryPolicy,
+    limits: MeshLimits,
 ): Seam {
     val session = ownedWebSocketSession(dial.dialContext.dialUrl(url, dial.peerId)) {
         dial.dialContext.headers.forEach { (key, value) -> header(key, value) }
     }
-    return session.meshWithHub(dial.firstFrame, memory, dispatcher, random, policy)
+    return session.meshWithHub(dial.firstFrame, selfId, dispatcher, random, policy, limits)
 }
 
 /** [dialHubLink] from the upgrade on: [firstFrame] if there is one, and the mesh. Ends this session if it fails. */
 internal suspend fun DefaultWebSocketSession.meshWithHub(
     firstFrame: ByteArray?,
-    memory: LinkMemory,
+    selfId: PeerId,
     dispatcher: CoroutineDispatcher,
     random: Random,
     policy: DeliveryPolicy,
+    limits: MeshLimits,
 ): Seam {
     val connection = SaysWhyItEnded(this, WebSocketConnection(this))
     try {
         if (firstFrame != null) connection.send(firstFrame)
-        return peerMesh(memory, connections = listOf(connection), dispatcher = dispatcher, random = random, policy = policy)
+        return peerMesh(selfId, connections = listOf(connection), dispatcher = dispatcher, random = random, policy = policy, limits = limits)
     } catch (failure: Throwable) {
         // Shielded so the link closes when `failure` is this caller's own cancellation. The mesh cuts
         // the link on its own failures already, and a close after that is a no-op.

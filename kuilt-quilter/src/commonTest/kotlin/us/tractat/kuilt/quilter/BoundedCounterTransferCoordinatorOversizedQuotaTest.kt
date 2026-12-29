@@ -24,6 +24,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -162,10 +163,10 @@ class BoundedCounterTransferCoordinatorOversizedQuotaTest {
      * of a third of that, so it hands the excess to A and B until its own quota fits again.
      */
     @Test
-    fun theEqualizerDrainsAPeerHoldingPastLongMaxValue() {
+    fun theEqualizerDrainsAPeerHoldingPastLongMaxValue(): TestResult {
         val scheduler = TestCoroutineScheduler()
         val dispatcher = StandardTestDispatcher(scheduler)
-        runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
+        return runTest(dispatcher, timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
             val rawA = loom.host(Pattern("eq-oversized"))
             val rawB = loom.join(InMemoryTag("b"))

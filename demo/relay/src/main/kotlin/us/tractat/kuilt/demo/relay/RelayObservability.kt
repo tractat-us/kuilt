@@ -35,7 +35,7 @@ import kotlin.time.Clock
 //    and its lines never reach the capture buffer. Lazy defers construction past the
 //    install, so every relay line is captured. (This bit us once: an eager top-level
 //    val initialises at class-load, before installRelayObservability's body runs.)
-private val appLog by lazy { KotlinLogging.logger("patchwork.relay") }
+internal val appLog by lazy { KotlinLogging.logger("patchwork.relay") }
 
 /** The relay's telemetry key names — the numbers a puller reads off the metric tap. */
 private object RelayMetrics {

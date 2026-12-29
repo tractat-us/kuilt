@@ -228,6 +228,9 @@ internal class ManagedSeam(
         relayJob.value = job
     }
 
+    /** The seam in use answers. After a [swap] it starts again. */
+    override fun arrivedFrom(peer: PeerId): Long? = if (peer in peers.value) lock.withLock { current }?.arrivedFrom(peer) else null
+
     /** The seam in use answers. With none there is nothing to confirm: sends made without a link were dropped. */
     override suspend fun flush(timeout: Duration): FlushOutcome =
         lock.withLock { current }?.flush(timeout) ?: FlushOutcome.Failed(IllegalStateException("$selfId has no link"))

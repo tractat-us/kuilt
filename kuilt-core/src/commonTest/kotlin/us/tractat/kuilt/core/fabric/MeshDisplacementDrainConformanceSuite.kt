@@ -142,7 +142,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
      */
     @Test
     fun aDisplacedLinksTailSurvivesAnAbruptClose(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
-        val mesh = hubMesh(LinkMemory(SELF), emptyList(), StandardTestDispatcher(testScheduler), Random(0))
+        val mesh = hubMesh(SELF, emptyList(), StandardTestDispatcher(testScheduler), Random(0))
 
         val received = mutableListOf<Swatch>()
         backgroundScope.launch { mesh.incoming.collect { received += it } }
@@ -224,7 +224,7 @@ internal abstract class MeshDisplacementDrainConformanceSuite {
 
         val displacements = mutableListOf<MeshDisplacement>()
         val mesh = async {
-            hubMesh(LinkMemory(SELF), listOf(loserEnd, winnerEnd), dispatcher, Random(0), onDisplacement = { displacements += it })
+            hubMesh(SELF, listOf(loserEnd, winnerEnd), dispatcher, Random(0), onEvent = { if (it is MeshDisplacement) displacements += it })
         }.await()
         check(loserReplied.isCompleted && winnerReplied.isCompleted) {
             "harness: a far end never saw the mesh's handshake preamble"

@@ -33,6 +33,9 @@ abstract class CompactionKeepsPlacesTest<S : Quilted<S>, Op : Any> {
     /** The ids that a compaction names, and the id of any other op. */
     protected abstract fun idsOf(op: Op): Set<Any>
 
+    /** The compaction [op] as two, each with a part of its elements, or as it is if it names one. */
+    protected abstract fun split(op: Op, random: Random): List<Op>
+
     protected val a: ReplicaId = ReplicaId("a")
     protected val b: ReplicaId = ReplicaId("b")
     protected val c: ReplicaId = ReplicaId("c")
@@ -151,6 +154,67 @@ abstract class CompactionKeepsPlacesTest<S : Quilted<S>, Op : Any> {
         assertEnoughNamed(named)
     }
 
+    /**
+     * Two members and a phone. The phone writes while nobody hears it, and leaves for good. The members clean up without
+     * it, twice, and may get each clean-up in two parts. What the phone wrote arrives anywhere in between (#4829).
+     */
+    @Test
+    fun `the last writes of a phone that left stand where they would without a clean-up`() {
+        var collected = 0
+        repeat(HISTORIES * 4) { seed ->
+            val random = Random(seed)
+            var shared = empty
+            repeat(6) { shared = shared.insert(listOf(a, b, c).random(random), random.nextInt(read(shared).size + 1), it) }
+
+            // The phone removes elements, and types beside those that the members are about to collect.
+            val late = mutableListOf<Op>()
+            var phone = shared
+            repeat(1 + random.nextInt(5)) { step ->
+                val size = read(phone).size
+                val (next, op) = if (size > 0 && random.nextInt(3) == 0) removeAt(phone, random.nextInt(size))
+                else insertAt(phone, c, random.nextInt(size + 1), 100 + step)
+                phone = next
+                late += op
+            }
+            late.shuffle(random)
+
+            val members = MutableList(2) { shared }
+            var kept = shared
+            val waiting = List(2) { mutableListOf<Op>() }
+            fun send(op: Op) = waiting.forEach { it += op }
+            fun arrive(at: Int) {
+                members[at] = apply(members[at], waiting[at].removeAt(random.nextInt(waiting[at].size)))
+            }
+            repeat(2) { round ->
+                repeat(3) { step ->
+                    val copy = members[0]
+                    val size = read(copy).size
+                    val op = if (size > 0 && random.nextBoolean()) removeAt(copy, random.nextInt(size)).second
+                    else insertAt(copy, a, random.nextInt(size + 1), 10 * (round + 1) + step).second
+                    members[0] = apply(copy, op)
+                    members[1] = apply(members[1], op)
+                    kept = apply(kept, op)
+                }
+                // Both members have all of this, and neither has all of the phone's.
+                val cut = VersionVector.of(mapOf(a to Long.MAX_VALUE, b to Long.MAX_VALUE, c to shared.causalDots().count { it.replica == c }.toLong()))
+                compact(members[0], cut)?.let { (_, cleanUp) ->
+                    collected++
+                    split(cleanUp, random).forEach(::send)
+                }
+                repeat(random.nextInt(3)) {
+                    if (late.isNotEmpty()) late.removeAt(0).let { send(it); kept = apply(kept, it) }
+                }
+                repeat(random.nextInt(4)) { waiting.indices.random(random).let { if (waiting[it].isNotEmpty()) arrive(it) } }
+            }
+            late.forEach { send(it); kept = apply(kept, it) }
+            waiting.indices.forEach { at -> while (waiting[at].isNotEmpty()) arrive(at) }
+
+            val copies = members + decode(members[1]) + members[0].piece(phone) + phone.piece(members[1])
+            copies.forEachIndexed { i, copy -> assertEquals(read(kept), read(copy), "seed $seed, copy $i") }
+        }
+        assertTrue(collected > HISTORIES * 4, "only $collected clean-ups, so little was tested")
+    }
+
     /** Whether the insert [op] names one of [ids] as its parent, its predecessor or its right origin. */
     protected abstract fun namesAnyOf(op: Op, ids: Set<Any>): Boolean
 
@@ -219,9 +283,13 @@ class FugueCompactionKeepsPlacesTest : CompactionKeepsPlacesTest<Fugue<Int>, Fug
     override fun insertAt(s: Fugue<Int>, who: ReplicaId, at: Int, value: Int): Pair<Fugue<Int>, FugueOp<Int>> = s.insertAt(who, at, value)
     override fun removeAt(s: Fugue<Int>, at: Int): Pair<Fugue<Int>, FugueOp<Int>> = s.removeAt(at) ?: error("nothing at $at")
     override fun compact(s: Fugue<Int>, stableCut: VersionVector): Pair<Fugue<Int>, FugueOp<Int>>? =
-        s.compact(stableCut, VersionVector.EMPTY, VersionVector.EMPTY)
+        s.compact(stableCut)
     override fun apply(s: Fugue<Int>, op: FugueOp<Int>): Fugue<Int> = s.apply(op)
     override fun read(s: Fugue<Int>): List<Int> = s.toList()
+    override fun split(op: FugueOp<Int>, random: Random): List<FugueOp<Int>> {
+        val places = (op as FugueOp.Compact).positions.entries.map { it.toPair() }.sortedBy { it.first }.shuffled(random)
+        return places.chunked(maxOf(1, (places.size + 1) / 2)).map { FugueOp.Compact(it.toMap()) }
+    }
     override fun idsOf(op: FugueOp<Int>): Set<Any> = if (op is FugueOp.Compact) op.positions.keys else setOf(op.id)
     override fun namesAnyOf(op: FugueOp<Int>, ids: Set<Any>): Boolean =
         op is FugueOp.Insert && listOfNotNull(op.parent, op.rightOrigin).any { it in ids }
@@ -289,9 +357,13 @@ class RgaCompactionKeepsPlacesTest : CompactionKeepsPlacesTest<Rga<Int>, RgaOp<I
     override fun insertAt(s: Rga<Int>, who: ReplicaId, at: Int, value: Int): Pair<Rga<Int>, RgaOp<Int>> = s.insertAt(who, at, value)
     override fun removeAt(s: Rga<Int>, at: Int): Pair<Rga<Int>, RgaOp<Int>> = s.removeAt(at) ?: error("nothing at $at")
     override fun compact(s: Rga<Int>, stableCut: VersionVector): Pair<Rga<Int>, RgaOp<Int>>? =
-        s.compact(stableCut, VersionVector.EMPTY, VersionVector.EMPTY)
+        s.compact(stableCut)
     override fun apply(s: Rga<Int>, op: RgaOp<Int>): Rga<Int> = s.apply(op)
     override fun read(s: Rga<Int>): List<Int> = s.toList()
+    override fun split(op: RgaOp<Int>, random: Random): List<RgaOp<Int>> {
+        val places = (op as RgaOp.Compact).positions.entries.map { it.toPair() }.sortedBy { it.first }.shuffled(random)
+        return places.chunked(maxOf(1, (places.size + 1) / 2)).map { RgaOp.Compact(it.toMap()) }
+    }
     override fun idsOf(op: RgaOp<Int>): Set<Any> = when (op) {
         is RgaOp.Insert -> setOf(op.id)
         is RgaOp.Remove -> setOf(op.id)

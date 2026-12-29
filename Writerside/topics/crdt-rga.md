@@ -20,8 +20,13 @@ For long-running sequences (e.g. a chat log), the `RgaGcCoordinator` + `WindowPo
 
 ```kotlin
 // see RgaWindowByCountIntegrationTest.byCountDropsLeadingPrefixAndWindowRenders
-val coordinator = RgaGcCoordinator(seam, WindowPolicy.byCount(100))
-coordinator.start()
+val coordinator = RgaGcCoordinator(
+    state = quilter.state,
+    cutFrontier = quilter.cutFrontier,
+    applyCompaction = { patch -> quilter.apply(patch) },
+    windowPolicy = WindowPolicy.byCount(100),
+    scope = scope,
+)
 // WindowPolicy trims the leading visible prefix beyond 100 elements;
 // a late joiner receives the windowed FullState and never materialises the dropped prefix.
 ```
@@ -31,7 +36,7 @@ of its own with `Rga.dropWindow` leaves nothing, since one number for each autho
 
 ## Causal stability and GC
 
-Tombstones accumulate over time. `RgaGcCoordinator` implements a distributed garbage-collection protocol: once a tombstone is *causally stable* (every peer has seen the remove op), the coordinator emits a `Compact` patch that takes the element's value and its tombstone out of the op-log.
+Tombstones accumulate over time. `RgaGcCoordinator` implements a distributed garbage-collection protocol: once a removed element is *causally stable* (every peer that is here has had it), the coordinator emits a `Compact` patch that takes the element's value and its tombstone out of the op-log.
 
 The element's place stays for good, in 2 to 15 bytes, so the elements that are left never move. The log is therefore much smaller than without it, but it has no upper limit: it
 grows a little with every element there ever was.

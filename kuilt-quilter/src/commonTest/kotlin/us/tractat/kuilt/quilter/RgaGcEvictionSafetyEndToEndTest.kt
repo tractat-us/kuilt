@@ -1,24 +1,14 @@
 /**
  * End-to-end eviction-safety proof for RGA GC over the **live replicator stack** (#270).
  *
- * The model probes (`RgaCompactEvictionSafeBarrierTest`, `QuilterStableCutTest`) pin the
- * #275 refusal at the predicate / matrix-clock level. This test runs the *whole* stack — real
- * [Quilter]s + [RgaGcCoordinator]s over [ControllableLoom] — and proves the one property
- * that matters: a concurrent `Insert(J, after=I)` whose tombstoned predecessor `I` is a GC
- * candidate is **never orphaned**, even across a held partition and the eviction of `J`'s author.
+ * This test runs the *whole* stack — real [Quilter]s + [RgaGcCoordinator]s over [ControllableLoom] — and proves
+ * that a concurrent `Insert(J, after=I)` whose tombstoned predecessor `I` is collected
+ * is **never orphaned**, even across a held partition and the eviction of `J`'s author.
  *
- * ## The ControllableLoom limitation (and how the test works around it)
+ * A write that arrives only after the clean-up is `CompactionKeepsPlacesTest`'s, in `:kuilt-crdt`, and
+ * [CleanUpAfterAPeerLeftTest]'s.
  *
- * The ideal #275 split is "the compactor learns `(c, seq(J))` exists via *gossip* but has not
- * delivered J's *delta*". [ControllableLoom.holdDelivery] holds a peer's **whole inbound FIFO**
- * keyed by *recipient* — holding the compactor partitions it from *every* sender, so it cannot
- * receive a live peer's gossip-ahead either, and a peer that has not delivered a dot cannot learn
- * the dot exists. The gossip-but-not-delta split is therefore **not expressible end-to-end** on
- * this control surface; it is covered at the predicate/matrix level by the model probes
- * (`RgaCompactEvictionSafeBarrierTest` §6.2, `QuilterStableCutTest`).
- *
- * What the FIFO *can* express end-to-end is a **delivered successor** under a genuine partition +
- * author eviction: A inserts I; C mints `J = Insert(J, after=I)` and A/B **deliver** it; A then
+ * Here it is a **delivered successor**, under a genuine partition and author eviction: A inserts I; C mints `J = Insert(J, after=I)` and A/B **deliver** it; A then
  * tombstones I and compacts it, although J stands after it. C is then **held off and evicted**
  * (`seam.close()`); J lives on A and B and is never orphaned. Releasing C and converging leaves every
  * replica agreeing with J present. This proves on the live stack that J keeps its place when I goes
@@ -68,7 +58,6 @@ class RgaGcEvictionSafetyEndToEndTest {
         RgaGcCoordinator(
             state = replicator.state,
             cutFrontier = replicator.cutFrontier,
-            delivered = replicator.deliveredLocal,
             applyCompaction = { patch -> replicator.apply(patch) },
             scope = scope,
         )
@@ -108,7 +97,7 @@ class RgaGcEvictionSafetyEndToEndTest {
         // Partition C: it will not receive A's Remove(I) (or the later eviction's effects).
         loom.holdDelivery(peerC)
 
-        // A tombstones I, which J stands after. Every live peer has I, and A has all there is, so the real
+        // A tombstones I, which J stands after. Every live peer has I, so the real
         // Rga.compact collects I — driven entirely by live delivery — and J hangs from the place it leaves.
         val remI = afterI.removeAt(0)!!.second
         repA.applyOp(remI)

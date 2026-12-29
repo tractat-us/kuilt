@@ -15,8 +15,8 @@ import kotlin.test.assertTrue
  * in the tests could be edited by mistake.
  *
  * The builds are `roomPeerBuilds` in `examples/build.gradle.kts`, and every one of them is run here. The floor is not
- * released yet, so for now the only one that shares a room is this build, with itself. How to add a release, and what
- * one may change, is in `docs/architecture/session.md`.
+ * released yet, so for now the only one that shares a room is this build, with itself. How to run another, and what
+ * one may change, is in `docs/architecture/session.md`. What the members share is in [ReleasedBuildDataTest].
  */
 class ReleasedBuildRoomTest {
     @TestFactory
@@ -88,11 +88,8 @@ class ReleasedBuildRoomTest {
         guestOptions: List<String> = emptyList(),
         whileAway: (ann: RoomPeerProcess, bob: RoomPeerProcess) -> Unit = { _, _ -> },
     ) {
-        val ann = host("ann", host, "fabric=mesh", *hostOptions.toTypedArray())
-        val carol = guest("carol", host, of = ann, "fabric=mesh")
-        val bob = guest("bob", guest, of = ann, "fabric=mesh", *guestOptions.toTypedArray())
+        val (ann, bob, carol) = roomOfThree(host, guest, hostOptions, guestOptions)
         val everybody = listOf(ann, bob, carol)
-        everybody.forEach { peer -> peer.until("everybody else") { peer.roster == everybody.minus(peer).ids() } }
         talk(bob, carol, ann, "before")
 
         bob.tell("cut")
@@ -116,8 +113,6 @@ class ReleasedBuildRoomTest {
         logged(UNREADABLE) >= 2 -> "he cannot read what the host answers"
         else -> null
     }
-
-    private fun List<RoomPeerProcess>.ids(): Set<String> = map { it.id }.toSet()
 
     /** The guest and the third member hear each other, and the host hears both. */
     private fun talk(bob: RoomPeerProcess, carol: RoomPeerProcess, ann: RoomPeerProcess, moment: String) {

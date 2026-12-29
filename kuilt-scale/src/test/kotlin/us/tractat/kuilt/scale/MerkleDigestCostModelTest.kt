@@ -162,8 +162,8 @@ class MerkleDigestCostModelTest {
     }
 
     /**
-     * The sender id is part of the frame, so it is a parameter rather than a constant: [Quilter]
-     * defaults `replica` to `ReplicaId(seam.selfId.value)`, and [buildInMemoryMesh] names peers
+     * The sender id is part of the frame, so it is a parameter rather than a constant: each [Quilter]
+     * of the metered mesh writes under its peer's id, and [buildInMemoryMesh] names peers
      * `peer-N` — three CBOR bytes shorter than this suite's own [replica]. Pricing the grounding
      * check in (B) against the wrong sender id is a 3-byte error that looks like negative framing
      * overhead.
@@ -260,6 +260,7 @@ class MerkleDigestCostModelTest {
         val quilters = gossips.map { gossip ->
             Quilter(
                 seam = gossip,
+                replica = ReplicaId(gossip.selfId.value),
                 initial = state,
                 valueSerializer = GSet.serializer(String.serializer()),
                 scope = backgroundScope,

@@ -16,13 +16,15 @@ import us.tractat.kuilt.conformance.DeadLink
 import us.tractat.kuilt.conformance.DeadLinkRig
 import us.tractat.kuilt.conformance.MeshConformanceSuite
 import us.tractat.kuilt.conformance.MeshReturn
+import us.tractat.kuilt.conformance.RedialInDoubt
 import us.tractat.kuilt.conformance.StallRig
 import us.tractat.kuilt.conformance.StalledMember
 import us.tractat.kuilt.conformance.meshDeadLinkPair
+import us.tractat.kuilt.conformance.meshStrangers
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -67,7 +69,7 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
             links[i] += tcpConnection(atI, Dispatchers.IO)
             links[j] += tcpConnection(atJ, Dispatchers.IO)
         }
-        links.mapIndexed { i, ends -> async { peerMesh(LinkMemory(PeerId("peer-$i")), ends, Dispatchers.IO, Random(i), stallBound = STALL_BOUND) } }.awaitAll()
+        links.mapIndexed { i, ends -> async { peerMesh(PeerId("peer-$i"), ends, Dispatchers.IO, Random(i), limits = MeshLimits(stallBound = STALL_BOUND)) } }.awaitAll()
     }
 
     /** The end that dialed, whose receive buffer is fixed, and the end that accepted. One at a time, since the next one accepted is taken to be this one. */
@@ -94,11 +96,16 @@ class TcpMeshConformanceTest : MeshConformanceSuite() {
     }
 
     override fun deadLink(): DeadLink = DeadLink.LetsThePeerBack(
-        DeadLinkRig(MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, context = Dispatchers.IO) { favours, comesBack ->
-            meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) {
-                val (dialed, accepted) = socketPair()
-                tcpConnection(dialed, Dispatchers.IO) to tcpConnection(accepted, Dispatchers.IO)
-            }
+        DeadLinkRig(
+            MeshReturn.entries.toSet(), step = 2.seconds, patience = 6.seconds, inDoubt = RedialInDoubt.Wins, context = Dispatchers.IO,
+            strangers = { favours -> meshStrangers(favours, drainBound = 100.milliseconds) { linkPair() } },
+        ) { favours, comesBack ->
+            meshDeadLinkPair(favours, comesBack, drainBound = 100.milliseconds) { linkPair() }
         },
     )
+
+    private suspend fun linkPair(): Pair<Connection, Connection> {
+        val (dialed, accepted) = socketPair()
+        return tcpConnection(dialed, Dispatchers.IO) to tcpConnection(accepted, Dispatchers.IO)
+    }
 }

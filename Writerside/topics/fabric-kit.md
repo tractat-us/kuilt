@@ -12,7 +12,7 @@ Three pieces, two of them topology builders:
 
 - **`Connection`** — the SPI one duplex link implements.
 - **`identified()`** — one `Connection` → a 2-peer `Seam`.
-- **`meshSeam()`** — N `Connection`s → one fully-connected N-peer `Seam`.
+- **`peerMesh()`** — N `Connection`s → one fully-connected N-peer `Seam`.
 
 See [Composing a Seam](composing-a-seam.md) for how these sit alongside
 `CompositeLoom` (multipath) and `MuxSeam` (channel splitting) on the
@@ -76,24 +76,22 @@ and delivery from the remote, proven by the contract test:
 (`connectionPair()` is a test helper that returns the two ends of an in-memory `Connection`;
 production supplies a real link.)
 
-## `meshSeam()` — an N-peer mesh
+## `peerMesh()` — an N-peer mesh
 
-Given one `Connection` to each prospective peer, `meshSeam()` weaves them into a single
+Given one `Connection` to each prospective peer, `peerMesh()` weaves them into a single
 fully-connected N-peer `Seam`. Unlike `identified()` it does **not** need you to
 name the remotes: it greets the far end of each link to learn the remote `PeerId`. Two
 peers that dial each other at the same moment end up on the same single link with no
 coordination.
 
 ```kotlin
-val memory = LinkMemory(me) // keep it for as long as you dial
-val mesh: Mesh = meshSeam(memory, connections = listOf(connectionToB, connectionToC), dispatcher)
+val mesh: Mesh = peerMesh(me, connections = listOf(connectionToB, connectionToC), dispatcher)
 ```
 
-`LinkMemory` holds this peer's id and how often it has let a peer go. Say your phone's link dies and
-you dial again. The other end may still hold the old link, and that count tells it which one is new. So
-keep the memory in your `Loom`, and do not make one for each dial.
+Say your phone's link dies and you dial again. The other end may still
+hold the old link. Your new one says that you have no other, so both ends take it. You keep nothing from one dial to the next.
 
-`meshSeam()` suspends until every greeting completes, then returns a `Mesh` (a
+`peerMesh()` suspends until every greeting completes, then returns a `Mesh` (a
 `Seam` plus `addLink`). Each peer's roster includes itself and every reachable
 remote:
 
@@ -115,7 +113,12 @@ subclassing `MeshConformanceSuite`.)
 A peer that errors or disconnects is dropped from `peers` and the mesh keeps
 running — it stays `Woven` until you call `close()`. A peer that dials in *after*
 construction is admitted live with `Mesh.addLink(connection)`, which runs the same
-greeting and dedup before adding it to the roster.
+greeting and dedup before adding it to the roster. It answers what became of the link:
+in use, a duplicate, or turned away and for how long.
+
+If you doubt the link to a peer that `peers` still lists, because your app has come back
+to the front, say, dial it again with `addLink(connection, redialOf = peer)`. Then the new
+link wins at both ends, and the peer never leaves `peers`.
 
 ## Beyond two topologies
 

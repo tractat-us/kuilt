@@ -92,7 +92,7 @@ class WarpLogRecordExporterSegmentTest {
             val (tombstoned, _) = requireNotNull(full.removeAt(rest.size)) { "expected a record to tombstone" }
             val delivered = VersionVector.of(tombstoned.causalDots().associate { it.replica to it.seq })
             val (compacted, _) = requireNotNull(
-                tombstoned.compact(stableCut = delivered, frontierMax = delivered, delivered = delivered),
+                tombstoned.compact(delivered),
             ) { "expected the barrier to admit a compaction" }
             return CompactedFixture(blob = cbor.encodeToByteArray(serializer, compacted), laggingPeer = full)
         }

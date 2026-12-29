@@ -6,6 +6,21 @@
 
 { src="../../kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt" include-symbol="sampleQuilterSetup" }
 
+## The id a replica writes under
+
+A CRDT names each write by who made it and by a count. The count starts from what the replica holds, so two
+replicas that start empty under one id give their first writes the same names. Merging them then keeps one write
+of the two, or neither, and nothing reports it.
+
+So `Quilter` writes under a new id each time you make one, `freshReplicaId(seam.selfId)`. Don't pass
+`ReplicaId(seam.selfId.value)`: a peer often has the same id each time its app starts, and one that acts as a
+persona always does. Read the id from `replicator.replica` when a write asks for one.
+
+Pass an id of your own only if the app stores the state and restores it before it writes. That is worth doing
+where a peer starts often and the data lives for years, because every id that has written stays in the data. For a
+set, a counter or an `Rga` that is about 64 bytes for each start that wrote. An `ORMap` keeps one whole value for each
+key and each start that wrote it, so for a map store the state and pass one id.
+
 ## Two-peer GCounter convergence
 
 { src="../../kuilt-quilter/src/commonTest/kotlin/us/tractat/kuilt/quilter/QuilterTest.kt" include-symbol="twoPeerGCounterConverges" }
@@ -15,6 +30,16 @@
 When a peer joins after others have accumulated state, `Quilter` sends a `FullState` message rather than replaying the delta history. The late joiner converges in one round-trip:
 
 { src="../../kuilt-quilter/src/commonTest/kotlin/us/tractat/kuilt/quilter/QuilterTest.kt" include-symbol="lateJoinerReceivesFullState" }
+
+## When a write is too large
+
+Each write goes out as one message, and a connection limits how large a message may be. A write over that limit throws `WriteTooLarge`, with the size and the limit in it. Nothing has changed then: your copy is as it was, and the next write goes out as usual. Make the change in smaller writes, or keep a photo or a file somewhere else and share only its name.
+
+The limit can fall when somebody joins over a connection that carries less. A write from just before can then miss a peer, and that peer gets none of your later writes either. The same happens to a newcomer when the whole shared state has grown over the limit. `Quilter` logs a warning for both. So keep the state well under the limit of the smallest connection you expect.
+
+While nobody is connected, `Quilter` keeps the last limit it knew. A write that is too large for it is refused offline too. Before the first peer has joined there is no limit yet.
+
+The last limit also stays when the peers that are left have none to tell, as over a WebSocket. Suppose the guest with the smallest limit leaves. Writes over that limit are still refused, until a connection tells a new one or you make a new `Quilter`.
 
 ## Multiplexing multiple replicators over one Seam
 
@@ -68,7 +93,9 @@ It waits until every write has been handed to the connection, then closes. Keep 
 
 ## Wire protocol
 
-`Quilter` serialises messages with CBOR by default (via `Cbor` from `kotlinx-serialization`). Messages are `QuiltMessage`:
+`Quilter` writes its messages as CBOR. The state in a message is written by your `binaryFormat`. The default is `Cbor { alwaysUseByteString = true }`, so a `ByteArray` in the state takes its own size and a few bytes. Give a `Cbor` of your own the same setting: without it, such an array takes up to twice the space. All peers need the same settings.
+
+A message is a `QuiltMessage`:
 
 - `Delta(seq, patch)` — an incremental update.
 - `FullState(state)` — the complete current state, sent to new peers, as a retry on gap
@@ -108,6 +135,7 @@ Local writes go on, and the other peers still read them.
 
 **The values you store are your side of this.** kuilt cannot tell whether an older version of your
 app can read a value that a newer one writes. If it cannot, it drops everything that peer writes from
-then on, and logs one warning. So keep to values every installed version can read, or put new
-facts under a new key.
+then on, and logs one warning. So keep to values every installed version can read, and put a new kind
+of value in a second `Quilter`. [When people in a room run different versions of your app](https://github.com/tractat-us/kuilt/blob/main/docs/usage.md#when-people-in-a-room-run-different-versions-of-your-app)
+says what else to watch for, and what each way costs.
 

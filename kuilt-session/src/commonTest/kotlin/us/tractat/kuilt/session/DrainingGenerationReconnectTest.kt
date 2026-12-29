@@ -33,7 +33,6 @@ import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
@@ -384,7 +383,7 @@ class DrainingGenerationReconnectTest {
                 val (serverConn, clientConn) = connectionPair()
                 source.offer(serverConn)
                 latestLink = serverConn to clientConn
-                val spoke = peerMesh(LinkMemory(clientId), listOf(clientConn), dispatcher, Random(dials.toLong()))
+                val spoke = peerMesh(clientId, listOf(clientConn), dispatcher, Random(dials.toLong()))
                 if (dials > 1) return spoke
                 firstLink = serverConn to clientConn
                 return DrainingSeam(spoke, backgroundScope).also { first = it }
@@ -509,5 +508,6 @@ private class DrainingSeam(
 
     override suspend fun close(reason: CloseReason): Unit = delegate.close(reason)
 
+    override fun arrivedFrom(peer: PeerId): Long? = null
     override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 }

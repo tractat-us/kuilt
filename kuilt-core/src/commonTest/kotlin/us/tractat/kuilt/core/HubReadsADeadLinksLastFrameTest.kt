@@ -3,13 +3,13 @@
 package us.tractat.kuilt.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -43,7 +43,7 @@ class HubReadsADeadLinksLastFrameTest {
         suspend fun dial(): Pair<Seam, NamedMux> {
             val (hubs, mine) = connectionPair()
             source.offer(hubs)
-            val base = peerMesh(LinkMemory(phone), listOf(mine), dispatcher, Random(1))
+            val base = peerMesh(phone, listOf(mine), dispatcher, Random(1))
             return base to NamedMux(base, backgroundScope)
         }
 
@@ -91,16 +91,16 @@ class HubReadsADeadLinksLastFrameTest {
         )
     }
 
-    /** The hub tells a link the room's id before it registers it, and that can wait on the link. */
+    /** The hub tells a link the room's id before it registers it, and the link can die in between. */
     @Test
     fun aLinkThatDiesWhileItIsToldTheRoomsIdDoesNotTakeThePlace(): TestResult = test {
         for (announcementFails in listOf(false, true)) {
             val hub = RoomHubSeam("table", server, RoomAuthorizer.AllowAll)
             val read = hub.read(this)
             val old = Link()
-            old.wire = SpokeWire.ReadsRoomIds {
+            old.wire = SpokeWire.ReadsRoomIds { _, _ ->
                 old.lost = true
-                if (announcementFails) error("the link is dead")
+                !announcementFails
             }
             val new = Link()
             hub.hears("back", on = new)
@@ -114,6 +114,37 @@ class HubReadsADeadLinksLastFrameTest {
         }
     }
 
+    /** The hub has asked whether the link lives, and it dies before the member is listed. The end of the id's wait came too early to find anybody. */
+    @Test
+    fun aLinkThatDiesJustBeforeItsMemberIsListedDoesNotStay(): TestResult = test {
+        val hub = RoomHubSeam("table", server, RoomAuthorizer.AllowAll)
+        val read = hub.read(this)
+        var waitIsOver = {}
+        var answeredAlive = 0
+        val link = object : OutboundSender {
+            override suspend fun send(payload: ByteArray) = Unit
+            override val wire: SpokeWire = SpokeWire.ReadsRoomIds { _, onOver ->
+                waitIsOver = onOver
+                true
+            }
+            override val lost: Boolean
+                get() {
+                    if (answeredAlive > 0) return true
+                    // "Alive", and then it dies: what a second thread does.
+                    answeredAlive++
+                    waitIsOver()
+                    return false
+                }
+        }
+        hub.hears("hello", on = link)
+        runCurrent()
+        assertAll(
+            { assertEquals(1, answeredAlive, "rig") },
+            { assertEquals(setOf(server), hub.peers.value) },
+            { assertEquals(listOf("hello"), read) },
+        )
+    }
+
     /** Somebody else can take the free id while the dead link is told the room's. The late frame is then not theirs. */
     @Test
     fun aDeadLinksFrameIsNotCreditedToWhoeverTookTheIdMeanwhile(): TestResult = test {
@@ -121,9 +152,10 @@ class HubReadsADeadLinksLastFrameTest {
         val read = hub.read(this)
         val next = Link()
         val old = Link()
-        old.wire = SpokeWire.ReadsRoomIds {
+        old.wire = SpokeWire.ReadsRoomIds { _, _ ->
             old.lost = true
-            hub.hears("mine now", on = next, principal = Principal("mallory"))
+            backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { hub.hears("mine now", on = next, principal = Principal("mallory")) }
+            true
         }
         hub.hears("late", on = old, principal = Principal("alice"))
         runCurrent()
@@ -144,7 +176,7 @@ class HubReadsADeadLinksLastFrameTest {
             onClose = {},
         )
         val read = hub.read(this)
-        val updated = Link().also { it.wire = SpokeWire.ReadsRoomIds { } }
+        val updated = Link().also { it.wire = SpokeWire.ReadsRoomIds { _, _ -> true } }
         val old = Link(lost = true)
         hub.hears("back", on = updated)
         repeat(2) { hub.hears("late", on = old) }

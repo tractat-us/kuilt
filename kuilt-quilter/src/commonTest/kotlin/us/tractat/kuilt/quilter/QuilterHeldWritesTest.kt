@@ -6,6 +6,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -181,9 +182,9 @@ class QuilterHeldWritesTest {
 
     /** `apply` hands its caller what the consumer's selector throws. A send has no caller to hand it to. */
     @Test
-    fun `a delta target selector that throws as held writes are released ends nothing`() {
+    fun `a delta target selector that throws as held writes are released ends nothing`(): TestResult {
         var broken = false
-        test(deltaTargets = { if (broken) error("selector") else it }) { rig ->
+        return test(deltaTargets = { if (broken) error("selector") else it }) { rig ->
             writeUntilHeld(rig)
             broken = true
             rig.seam.endAll()

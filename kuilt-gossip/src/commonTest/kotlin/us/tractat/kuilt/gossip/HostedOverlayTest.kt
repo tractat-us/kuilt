@@ -1,18 +1,25 @@
+@file:OptIn(ExperimentalCoroutinesApi::class, CoreInternalApi::class)
+
 package us.tractat.kuilt.gossip
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.fabric.LinkAdmission
-import us.tractat.kuilt.core.fabric.LinkMemory
+import us.tractat.kuilt.core.fabric.LinkTime
+import us.tractat.kuilt.core.fabric.MeshLimits
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.withPrincipal
+import us.tractat.kuilt.test.fabric.HoldableConnection
 import us.tractat.kuilt.test.fabric.InMemoryConnectionSource
 import us.tractat.kuilt.test.fabric.connectionPair
 import kotlin.coroutines.ContinuationInterceptor
@@ -22,6 +29,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class HostedOverlayTest {
@@ -39,7 +47,7 @@ class HostedOverlayTest {
         // A client connects after the hub is already running.
         val (hubEnd, clientEnd) = connectionPair()
         val clientBuild = backgroundScope.async {
-            GossipSeam(peerMesh(LinkMemory(PeerId("client-0")), listOf(clientEnd), dispatcher), Random(1L), clock)
+            GossipSeam(peerMesh(PeerId("client-0"), listOf(clientEnd), dispatcher), Random(1L), clock)
                 .also { it.start(backgroundScope) }
         }
         source.offer(hubEnd)            // pump accepts → addLink on the running hub
@@ -77,7 +85,7 @@ class HostedOverlayTest {
         // Now offer a healthy spoke — the pump must still be alive to accept it.
         val (goodHubEnd, goodClientEnd) = connectionPair()
         val goodClientBuild = backgroundScope.async {
-            GossipSeam(peerMesh(LinkMemory(PeerId("client-good")), listOf(goodClientEnd), dispatcher), Random(2L), clock)
+            GossipSeam(peerMesh(PeerId("client-good"), listOf(goodClientEnd), dispatcher), Random(2L), clock)
                 .also { it.start(backgroundScope) }
         }
         source.offer(goodHubEnd)
@@ -85,6 +93,30 @@ class HostedOverlayTest {
 
         hub.peers.first { PeerId("client-good") in it }
         assertTrue(PeerId("client-good") in hub.peers.value)
+    }
+
+    /** A spoke whose socket takes nothing is let go when the host's own limit says, and not after the default 10 s. */
+    @Test
+    fun theHubsLimitsReachItsMesh() = runTest(StandardTestDispatcher()) {
+        val dispatcher = coroutineContext[ContinuationInterceptor]!!
+        val source = InMemoryConnectionSource()
+        val hub = backgroundScope.hostedOverlay(
+            PeerId("hub"), source, dispatcher + LinkTime(testScheduler.timeSource), Random(0L), { Instant.fromEpochMilliseconds(0) },
+            limits = MeshLimits(stallBound = 3.seconds),
+        )
+        val (hubEnd, clientEnd) = connectionPair()
+        val client = backgroundScope.async { peerMesh(PeerId("client"), listOf(clientEnd), dispatcher) }
+        val socket = HoldableConnection(hubEnd)
+        source.offer(socket)
+        client.await()
+        hub.peers.first { PeerId("client") in it }
+
+        socket.hold()
+        hub.broadcast(byteArrayOf(1))
+        advanceTimeBy(2.seconds)
+        val before = hub.peers.value
+        advanceTimeBy(2.seconds)
+        assertEquals(setOf(PeerId("hub"), PeerId("client")) to setOf(PeerId("hub")), before to hub.peers.value)
     }
 
     /**
@@ -108,7 +140,7 @@ class HostedOverlayTest {
         // pump logs one drop and keeps accepting.
         val (badHubEnd, badClientEnd) = connectionPair()
         val badClientBuild = backgroundScope.async {
-            runCatchingCancellable { peerMesh(LinkMemory(PeerId("client-bad")), listOf(badClientEnd), dispatcher, Random(1L)) }
+            runCatchingCancellable { peerMesh(PeerId("client-bad"), listOf(badClientEnd), dispatcher, Random(1L)) }
         }
         source.offer(badHubEnd)
         assertTrue(badClientBuild.await().isFailure, "the spoke is told that it was not let in")
@@ -118,7 +150,7 @@ class HostedOverlayTest {
         // An attested spoke joins, and its principal is observable on the hub's roster.
         val (goodHubEnd, goodClientEnd) = connectionPair()
         val goodClientBuild = backgroundScope.async {
-            GossipSeam(peerMesh(LinkMemory(PeerId("client-good")), listOf(goodClientEnd), dispatcher, Random(2L)), Random(3L), clock)
+            GossipSeam(peerMesh(PeerId("client-good"), listOf(goodClientEnd), dispatcher, Random(2L)), Random(3L), clock)
                 .also { it.start(backgroundScope) }
         }
         source.offer(goodHubEnd.withPrincipal(Principal("user-good")))

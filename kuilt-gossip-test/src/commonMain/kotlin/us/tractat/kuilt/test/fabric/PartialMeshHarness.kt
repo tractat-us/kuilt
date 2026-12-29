@@ -8,7 +8,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.fabric.Connection
-import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.Mesh
 import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.gossip.FullFanout
@@ -141,7 +140,7 @@ public suspend fun CoroutineScope.inMemoryGossipMeshOf(
     val seeds = List(shape.size) { random.nextLong() to random.nextLong() }
     val bases = coroutineScope {
         (0 until shape.size).map { i ->
-            async { peerMesh(LinkMemory(PeerId("device-$i")), connections[i], dispatcher, Random(seeds[i].first)) }
+            async { peerMesh(PeerId("device-$i"), connections[i], dispatcher, Random(seeds[i].first)) }
         }.awaitAll()
     }
     val seams = bases.mapIndexed { i, base ->

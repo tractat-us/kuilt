@@ -28,7 +28,7 @@ abstract fun interface us.tractat.kuilt.quilter/WindowPolicy { // us.tractat.kui
 }
 
 final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/FugueGcCoordinator : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/FugueGcCoordinator|null[0]
-    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Fugue<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/VersionVector>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Fugue<#A>>, kotlin/Unit>, kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/FugueGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Fugue<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.VersionVector>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Fugue<1:0>>,kotlin.Unit>;kotlinx.coroutines.CoroutineScope){}[0]
+    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Fugue<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Fugue<#A>>, kotlin/Unit>, kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/FugueGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Fugue<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Fugue<1:0>>,kotlin.Unit>;kotlinx.coroutines.CoroutineScope){}[0]
 }
 
 final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/MovableTreeGcCoordinator : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/MovableTreeGcCoordinator|null[0]
@@ -36,7 +36,7 @@ final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/MovableTreeGcCoordinator 
 }
 
 final class <#A: kotlin/Any?> us.tractat.kuilt.quilter/RgaGcCoordinator : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/RgaGcCoordinator|null[0]
-    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Rga<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/VersionVector>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Rga<#A>>, kotlin/Unit>, us.tractat.kuilt.quilter/WindowPolicy = ..., kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/RgaGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Rga<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.VersionVector>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Rga<1:0>>,kotlin.Unit>;us.tractat.kuilt.quilter.WindowPolicy;kotlinx.coroutines.CoroutineScope){}[0]
+    constructor <init>(kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.crdt/Rga<#A>>, kotlinx.coroutines.flow/StateFlow<us.tractat.kuilt.quilter/CutFrontier>, kotlin/Function1<us.tractat.kuilt.crdt/Patch<us.tractat.kuilt.crdt/Rga<#A>>, kotlin/Unit>, us.tractat.kuilt.quilter/WindowPolicy = ..., kotlinx.coroutines/CoroutineScope) // us.tractat.kuilt.quilter/RgaGcCoordinator.<init>|<init>(kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.crdt.Rga<1:0>>;kotlinx.coroutines.flow.StateFlow<us.tractat.kuilt.quilter.CutFrontier>;kotlin.Function1<us.tractat.kuilt.crdt.Patch<us.tractat.kuilt.crdt.Rga<1:0>>,kotlin.Unit>;us.tractat.kuilt.quilter.WindowPolicy;kotlinx.coroutines.CoroutineScope){}[0]
 }
 
 final class <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.quilter/Quilter : us.tractat.kuilt.core/ScopedCloseable { // us.tractat.kuilt.quilter/Quilter|null[0]
@@ -177,6 +177,15 @@ final class us.tractat.kuilt.quilter/QuilterConfig { // us.tractat.kuilt.quilter
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.quilter/QuilterConfig.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.quilter/QuilterConfig.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.quilter/QuilterConfig.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.quilter/WriteTooLarge : kotlin/IllegalArgumentException { // us.tractat.kuilt.quilter/WriteTooLarge|null[0]
+    constructor <init>(kotlin/Int, kotlin/Int) // us.tractat.kuilt.quilter/WriteTooLarge.<init>|<init>(kotlin.Int;kotlin.Int){}[0]
+
+    final val frameBytes // us.tractat.kuilt.quilter/WriteTooLarge.frameBytes|{}frameBytes[0]
+        final fun <get-frameBytes>(): kotlin/Int // us.tractat.kuilt.quilter/WriteTooLarge.frameBytes.<get-frameBytes>|<get-frameBytes>(){}[0]
+    final val limitBytes // us.tractat.kuilt.quilter/WriteTooLarge.limitBytes|{}limitBytes[0]
+        final fun <get-limitBytes>(): kotlin/Int // us.tractat.kuilt.quilter/WriteTooLarge.limitBytes.<get-limitBytes>|<get-limitBytes>(){}[0]
 }
 
 sealed class us.tractat.kuilt.quilter/BoundedCounterCoordMessage { // us.tractat.kuilt.quilter/BoundedCounterCoordMessage|null[0]
@@ -420,3 +429,4 @@ sealed class us.tractat.kuilt.quilter/QuiltMessage { // us.tractat.kuilt.quilter
 final fun <#A: us.tractat.kuilt.crdt/Quilted<#A>> us.tractat.kuilt.quilter/Quilter(us.tractat.kuilt.core/Seam, #A, kotlinx.serialization/KSerializer<#A>, kotlinx.coroutines/CoroutineScope, us.tractat.kuilt.crdt/ReplicaId = ..., us.tractat.kuilt.quilter/QuilterConfig = ..., us.tractat.kuilt.quilter/MonotonicMillis = ..., kotlinx.serialization/BinaryFormat = ..., kotlin/Function1<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>, kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> = ..., kotlin.random/Random = ...): us.tractat.kuilt.quilter/Quilter<#A> // us.tractat.kuilt.quilter/Quilter|Quilter(us.tractat.kuilt.core.Seam;0:0;kotlinx.serialization.KSerializer<0:0>;kotlinx.coroutines.CoroutineScope;us.tractat.kuilt.crdt.ReplicaId;us.tractat.kuilt.quilter.QuilterConfig;us.tractat.kuilt.quilter.MonotonicMillis;kotlinx.serialization.BinaryFormat;kotlin.Function1<kotlin.collections.Set<us.tractat.kuilt.core.PeerId>,kotlin.collections.Set<us.tractat.kuilt.core.PeerId>>;kotlin.random.Random){0§<us.tractat.kuilt.crdt.Quilted<0:0>>}[0]
 final fun us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines/CoroutineScope, kotlin/String, kotlin/String, us.tractat.kuilt.quilter/MonotonicMillis) // us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher|checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines.CoroutineScope;kotlin.String;kotlin.String;us.tractat.kuilt.quilter.MonotonicMillis){}[0]
 final fun us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines/CoroutineScope, kotlin/String, kotlin/String, us.tractat.kuilt.quilter/MonotonicMillis, kotlin/String, kotlin.random/Random) // us.tractat.kuilt.quilter/checkReplicationTimeUnderTestDispatcher|checkReplicationTimeUnderTestDispatcher(kotlinx.coroutines.CoroutineScope;kotlin.String;kotlin.String;us.tractat.kuilt.quilter.MonotonicMillis;kotlin.String;kotlin.random.Random){}[0]
+final fun us.tractat.kuilt.quilter/freshReplicaId(us.tractat.kuilt.core/PeerId): us.tractat.kuilt.crdt/ReplicaId // us.tractat.kuilt.quilter/freshReplicaId|freshReplicaId(us.tractat.kuilt.core.PeerId){}[0]

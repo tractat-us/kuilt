@@ -268,18 +268,16 @@ ticket-in-query is the honest ceiling there.
 ### Dialling a hub again
 
 A client of a hub (`KtorMeshClientLoom`, or `KtorHubLinkLoom` for a persona) gets a new `Seam` with each `join`.
-**Keep one loom, and join from it each time.** Say your phone sleeps and its socket dies. The hub may not have noticed, and still
-holds the dead link when you dial. What then lets you back in depends on the hub:
+Say your phone sleeps and its socket dies. The hub may not have noticed, and still
+holds the dead link when you dial. You are back in at the first dial all the same, also with a new loom or after your app has started again.
+In [two rare cases](extending-fabrics.md#n-peer-cluster-meshseam) a hub with one mesh for everybody takes a second dial.
 
 - **`MuxServerLoom` writes to the link it last heard you on,** so your new one takes over as soon as your room says its
   first word there. It holds an id only
   against someone signed in as somebody else.
 - **`hostedMesh` and `hostedOverlay` have one mesh for everybody,** and both ends have to choose the same link of the two.
-  Your loom remembers how often it has let the hub go and says so on each new link, so the hub sees which link
-  is the later one. An app that makes a new loom for each dial has nothing to say, and may never get back in by
-  dialling alone. An app that has just started again is back at its second dial at the latest.
-
-A `MuxClientLoom` over either of them keeps its base loom, so it is enough to keep the `MuxClientLoom`.
+  Your new link says that you have no other, so the hub takes it. Where it still keeps the dead one, your `Seam` ends after about 2 s, or
+  the `join` throws. Join again, as after any loss. Mostly that is after you gave up a dial and dialled again at once.
 
 ## mDNS discovery (`kuilt-mdns`, JVM/Android)
 
@@ -346,7 +344,7 @@ composite straight into the layers above:
 ```kotlin
 // Same wiring as any other Seam — Raft/CRDT never know there are two transports.
 val replicator = Quilter(
-    replica = ReplicaId(seam.selfId.value),
+    replica = freshReplicaId(seam.selfId),
     seam = seam,
     initial = GCounter.ZERO,
     stateSerializer = GCounter.serializer(),
@@ -473,35 +471,27 @@ propagates any `Quilted<S>` over a `Seam` with no application-level merge
 calls. For collaborative JSON documents, use `JsonCrdt`:
 
 ```kotlin
-// A leaf write starts from the register just read, so it replaces what this peer has seen.
-// Only a key nobody has written yet starts from an empty register.
-fun JsonCrdt.text(key: String, value: String): JsonNode.Leaf {
-    val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
-    return JsonNode.Leaf(current.set(replica, JsonValue.Str(value)))
+// Write by path. All that the block writes goes on the wire as one change, whatever else the document holds.
+val venues = JsonPath("venues")
+quilter.mutate {
+    it.edit(replica) {
+        insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value("Café")))
+        set(JsonPath("title"), JsonContent.Value("Dinner"))
+    }
 }
 
-// set/remove return a Patch carrying the one key they touched — that is what goes
-// on the wire, whatever else the document holds.
-quilter.mutate { it.set("title", it.text("title", "Hello")) }
+// Outside a replicator, absorb the change to hold the resulting document:
+val doc = JsonCrdt.empty().piece { it.edit(replica) { set(JsonPath("title"), JsonContent.Value("Hello")) } }
 
-// Outside a replicator, absorb the patch to hold the resulting document:
-val doc = JsonCrdt.empty(replica).piece { it.set("title", it.text("title", "Hello")) }
-
-// After deserialization, set the replica id before mutating. Reuse an earlier id only
-// if `bytes` holds every write ever made under it and nobody else is writing as it
-// (the `ReplicaId` KDoc states the rule); otherwise use a fresh one.
+// Each edit says who makes it. Reuse an earlier id only if `bytes` holds every write ever made
+// under it and nobody else is writing as it (the `ReplicaId` KDoc states the rule).
 val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
-    .withReplica(ReplicaId("my-peer"))
 ```
 
-A leaf built from `MVRegister.empty()` on a key that already has a value can be hidden for good
-behind a peer that saw this writer's earlier value, and cannot resolve a conflict
-([#4113](https://github.com/tractat-us/kuilt/issues/4113)); write from the register just read.
-See the `JsonCrdt` and `JsonNode` KDoc for conflict-resolution semantics and
-the cross-type precedence rule (`Object > Array > Leaf`). A write nested inside an
-existing object still rebuilds that object, so its frame is the size of the
-subtree — [#2469](https://github.com/tractat-us/kuilt/issues/2469) tracks a
-path-addressed edit.
+Two values written to one place at once are both kept, until one more write settles it. `set` throws `ElementGoneException`
+if somebody has removed the list element on its path. The `JsonCrdt` KDoc has the rest.
+
+The format of a `JsonCrdt` is not final yet. Until it is, all members of a room that share one must run the same kuilt version, and a stored document may be refused by the next one.
 
 For live presence and awareness (cursors, typing indicators, per-peer ephemeral
 state), use `EphemeralMap` with `EphemeralMapTracker`. For who is nearby in a lobby, where
@@ -737,6 +727,82 @@ behind the truth gets, and a clean boot does not rule one out.
 
 See `docs/architecture.md#server-cluster-topology` for the topology design and
 safety rationale.
+
+## When people in a room run different versions of your app
+
+Ann updates your app on Monday, and Bob in a month. In between they still open the same room. From kuilt 0.8 on, a room
+lets both in, and what they share goes on being shared. A build from before 0.8 is refused by name, with
+`RejectCode.ProtocolMismatch`.
+
+kuilt takes care of its own messages. **What your app puts into them is up to you,** because kuilt carries it without
+reading it.
+
+### What not to change until everybody has updated
+
+| Don't | What it costs |
+|---|---|
+| write a value that an older version of your app cannot read | One such value is enough. Bob's phone cannot use the change that holds it, nor anything else that its author writes after it. It cannot catch up from a whole copy either, as the value is in there too. |
+| add a field to a value that you share, or a word to its enum | The same: by default Bob's phone refuses a field that it does not know. Set to skip it, his phone keeps the value without the field, and hands that on. The two copies then never agree again. In a list the entry even disappears from the phones that *have* updated. |
+| change the settings of the `binaryFormat` that you give a `Quilter` | The same data gets other bytes. The phones take each other for out of step, and send whole copies back and forth for as long as both are there. |
+
+Your app sees none of this as an error. **The log shows only the first kind:** one warning on Bob's phone for each person
+whose data it cannot read. The room cannot clean up either until he updates or leaves. It drops what was deleted only when every
+member says that it has caught up, and his phone never does. A skipped field and changed settings leave no trace in the log.
+
+### What to do instead
+
+- **Put something new beside the old, never inside it.** It may go under a new key if the key is plain text, and the value is of a
+  type that Bob's version already reads. His version must also ignore a key that it does not know. Anything of a new shape goes in a second `Quilter`, on a channel of its own.
+- **Know what that second `Quilter` costs while Bob is there.** His phone never opens its channel, but he counts as somebody who still has
+  to catch up. So the others keep every change in memory, and clean up nothing in it. That ends when Bob updates or leaves.
+- **Release the reading first, and the writing later.** The version that can read a new value goes out some weeks before the first
+  one that writes it. If it opens the new channel too, the second `Quilter` costs nothing extra.
+- **Let each phone say which version it runs,** in the shared data. kuilt does not tell your app what the others run. Then
+  the app can wait with the new thing until everybody there knows it. Somebody with an old version can still come in later.
+
+### Tell people when it is time to update
+
+A later kuilt may one day write something that today's cannot follow. It then says so, and `peersAhead` names who
+sent it:
+
+<!-- verbatim from kuilt-quilter/src/commonSamples/kotlin/us/tractat/kuilt/quilter/QuilterSamples.kt#sampleQuilterPeersAhead -->
+```kotlin
+backgroundScope.launch {
+    tally.peersAhead.collect { ahead ->
+        if (ahead.isNotEmpty()) notices += "Update this app to see what ${ahead.size} player(s) add"
+    }
+}
+```
+
+What such a person writes may be missing here until the app is updated. Then it all arrives. `peersAhead` is only about
+kuilt's version. If one version of *your* app cannot read what another wrote, nobody is listed.
+
+### What a phone has stored
+
+A newer build reads what a build since 0.8 has stored. The other way round does not work: an older build may refuse
+what a newer one wrote. So keep an app that was set back to an old version from opening the new files, or let it start afresh.
+
+A stored `JsonCrdt` is the exception, and kuilt cannot convert one. An app can
+[carry its content over](architecture/json-document.md#what-an-app-has-stored).
+
+### Where everybody needs the same build
+
+The promise above does not cover these. If a room uses one, all in it run the same version of kuilt:
+
+- **`JsonCrdt`,** until its format is final;
+- **card dealing, fair-share scheduling, reading another device's log, and warp:** `:kuilt-deal`, `:kuilt-heddle`,
+  `:kuilt-otel-tap` and `:kuilt-warp`;
+- **an agreed order of moves:** `:kuilt-raft`, and `:kuilt-game` and `:kuilt-cluster` on top of it. See
+  [its module page](../kuilt-raft/module.md#every-peer-in-a-group-runs-the-same-version).
+
+To keep versions apart, put a number where the phones look for each other:
+
+- On the local network that is the `serviceType`, such as `_myapp2._tcp` in place of `_myapp._tcp`. The name that people see on a room keeps
+  nobody apart.
+- A WebSocket room has no such name. Put the number in the address that the phones dial, such as `wss://example.com/v2/room`.
+
+What a later kuilt may change, and why, is in
+[`architecture/session.md`](architecture/session.md#the-version-range-at-admission).
 
 ## Consuming kuilt from Swift
 
