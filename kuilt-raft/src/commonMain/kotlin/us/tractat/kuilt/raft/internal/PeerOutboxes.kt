@@ -27,8 +27,10 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.raft.PeerOutboxes")
  * **What waits stays small.** Of most kinds only the newest message is kept, in the place of the one before: see
  * [onlyNewestCounts]. To Raft, the one it replaces is a lost message, and Raft sends again. So a peer that does not
  * read costs at most one message of each of those kinds, the batches of entries, and every [RaftMessage.Forward] and
- * [RaftMessage.ForwardResponse], which are not sent again. The batches together hold at most [LARGEST_WINDOW_BYTES], or one entry
- * that is larger: the engine sends no more until the peer answers, and takes back what waits when it begins again.
+ * [RaftMessage.ForwardResponse], which are not sent again. The batches together hold at most [LARGEST_WINDOW_BYTES] of entries, or
+ * one entry that is larger: the engine sends no more until the peer answers, and takes back what waits when it begins again.
+ * The messages around them add about 80 bytes each. That counts when each holds one small entry: with commands of 16 bytes,
+ * 1784 KiB waited.
  *
  * **After the engine closes**, what waits is still sent, as it was before the close. Cancelling [scope] ends it all.
  *
