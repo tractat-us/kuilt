@@ -246,7 +246,13 @@ internal class RoutingEnvelope(
     val payload: ByteArray,
 ) {
     internal companion object {
-        private val cbor = BoundedCbor(Cbor { ignoreUnknownKeys = true })
+        /** Writes [payload] as a byte string, for the reason on `RaftRelay`'s codec. A build from before #2747 reads none of these frames. */
+        internal val cbor = BoundedCbor(
+            Cbor {
+                ignoreUnknownKeys = true
+                alwaysUseByteString = true
+            },
+        )
 
         fun encode(envelope: RoutingEnvelope): ByteArray = cbor.encodeToByteArray(envelope)
 
