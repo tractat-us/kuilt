@@ -37,6 +37,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
+// not wire vectors: frames for a far end, whose bytes are vectors in LinkWireVectorsTest
+
 private val ANN = PeerId("ann")
 private val BOB = PeerId("bob")
 private val BOTH = setOf(Paced, Replaceable)

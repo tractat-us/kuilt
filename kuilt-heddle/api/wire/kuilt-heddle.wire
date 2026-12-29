@@ -1,0 +1,62 @@
+// The wire and stored formats of :kuilt-heddle, read from its serializers. The build checks this file.
+// After a change that is meant: ./gradlew :kuilt-heddle:updateWireFormats
+// By hand are only the comments in front of a type, and its first word:
+//   fixed: may not change
+//   growing: may gain optional fields: an older reader skips them, or never gets to read them
+//   open: may also gain kinds: an older reader drops those
+//   outside: is not covered by the floor
+//   unmarked: is new, and somebody has to choose one of the other marks
+
+outside us.tractat.kuilt.heddle.ControlCommand = one of
+  us.tractat.kuilt.heddle.ControlCommand.Activate = fields
+    edge: us.tractat.kuilt.heddle.AttachmentId
+  us.tractat.kuilt.heddle.ControlCommand.Close = fields
+    edge: us.tractat.kuilt.heddle.AttachmentId
+  us.tractat.kuilt.heddle.ControlCommand.Depart = fields
+    replica: us.tractat.kuilt.crdt.ReplicaId
+  us.tractat.kuilt.heddle.ControlCommand.Enroll = fields
+    replica: us.tractat.kuilt.crdt.ReplicaId
+  us.tractat.kuilt.heddle.ControlCommand.Mint = fields
+    root: us.tractat.kuilt.heddle.GroupId
+    holder: us.tractat.kuilt.crdt.ReplicaId
+    amount: Long
+  us.tractat.kuilt.heddle.ControlCommand.Prepare = fields
+    record: us.tractat.kuilt.heddle.AttachmentRecord
+  us.tractat.kuilt.heddle.ControlCommand.Quiesce = fields
+    edge: us.tractat.kuilt.heddle.AttachmentId
+  us.tractat.kuilt.heddle.ControlCommand.QuiesceAck = fields
+    edge: us.tractat.kuilt.heddle.AttachmentId
+    replica: us.tractat.kuilt.crdt.ReplicaId
+    finals: us.tractat.kuilt.heddle.SlotFinals
+  us.tractat.kuilt.heddle.ControlCommand.Reconcile = fields
+    child: us.tractat.kuilt.heddle.GroupId
+  us.tractat.kuilt.heddle.ControlCommand.Retire = fields
+    edge: us.tractat.kuilt.heddle.AttachmentId
+    witness: us.tractat.kuilt.heddle.EntitlementLedger? (optional)
+
+outside us.tractat.kuilt.heddle.ControlEnvelope = fields
+  requestKey: String
+  command: us.tractat.kuilt.heddle.ControlCommand
+  proposer: us.tractat.kuilt.crdt.ReplicaId
+
+outside us.tractat.kuilt.heddle.DemandBoard = fields
+  perEdge: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Demand> (optional)
+
+outside us.tractat.kuilt.heddle.ReplicatedLedgerSerializer = fields
+  records: map<us.tractat.kuilt.heddle.AttachmentId, list<us.tractat.kuilt.heddle.AttachmentRecord>>
+  minted: map<us.tractat.kuilt.heddle.MintId, us.tractat.kuilt.heddle.MintRecord>
+  issued: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  returned: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  leafSpent: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  rollupSpent: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter>
+  transfers: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>>
+  lifecycle: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Lifecycle> (optional)
+  issuedRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  leafRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  leafRelocOut: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  rollupRelocIn: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  rollupRelocOut: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.crdt.GCounter> (optional)
+  gauges: map<us.tractat.kuilt.heddle.AttachmentId, us.tractat.kuilt.heddle.Gauge> (optional)
+  transferRelocIn: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional)
+  transferRelocOut: map<us.tractat.kuilt.heddle.PathKey, map<us.tractat.kuilt.crdt.ReplicaId, us.tractat.kuilt.crdt.GCounter>> (optional)
+  forgotten: us.tractat.kuilt.heddle.ForgottenEdges (optional)

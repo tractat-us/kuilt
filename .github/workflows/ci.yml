@@ -354,6 +354,11 @@ jobs:
           ) &
           echo "JSTACK_PID=$!" >> "$GITHUB_ENV"
 
+      # `verifyWireFormats`, in the build below, compares every wire format with those of each release from the
+      # floor on (#4572). This checkout has no tags.
+      - name: Fetch the releases to compare wire formats with
+        run: .github/scripts/fetch-releases.sh
+
       - name: Build, lint, JVM/Android tests + coverage
         # Two coordinated levers keep peak memory inside the 16 GB runner.
         #

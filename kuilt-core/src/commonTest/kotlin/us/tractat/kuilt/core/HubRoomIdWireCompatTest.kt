@@ -7,6 +7,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * Pins the **wire additivity** of the hub's control frames (protocol 16, #3954), in the shape of
  * `RejectCodeWireCompatTest`. Two directions matter:
@@ -64,6 +66,7 @@ class HubRoomIdWireCompatTest {
 
     @Test
     fun `the control frame bytes are fixed`() {
+        // wire vectors: the control frames of a hub
         assertAll(
             { assertEquals("000101", HubControl.encode(HubControl.Hello.THIS_BUILD).hex(), "both ends' HELLO at 16") },
             { assertEquals("0001", HubControl.encode(HubControl.Hello(emptySet())).hex(), "a HELLO that claims nothing") },
@@ -74,6 +77,7 @@ class HubRoomIdWireCompatTest {
                 )
             },
         )
+        // not wire vectors: made up for a test, or broken on purpose
     }
 
     @Test
@@ -105,6 +109,7 @@ class HubRoomIdWireCompatTest {
     fun `a hello from a later build is read for the bits this one knows`() {
         val readsRoomIds = HubControl.Hello(setOf(HubCapability.ROOM_IDS))
         val claimsNothing = HubControl.Hello(emptySet())
+        // wire vectors: a HELLO of a later hub
         val cases = mapOf(
             "v17: unknown bits in the first byte and two more bytes" to ("0001ffff07" to readsRoomIds),
             "an unknown bit alone" to ("000102" to claimsNothing),
@@ -112,6 +117,7 @@ class HubRoomIdWireCompatTest {
             "a missing body byte reads as zero" to ("0001" to claimsNothing),
             "a zero byte" to ("000100" to claimsNothing),
         )
+        // not wire vectors: made up for a test, or broken on purpose
         assertAll(
             *cases.map { (case, expected) ->
                 { assertEquals(expected.second, HubControl.decode(Swatch(expected.first.hexToBytes())), case) }
@@ -162,7 +168,9 @@ class HubRoomIdWireCompatTest {
     private fun ByteArray.hex(): String = joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
 
     private companion object {
+        // wire vectors: a room frame of a hub
         /** `NamedFrame.encode("table-7", [1, 2])`: `[0x07]["table-7"][0x01 0x02]`. */
         const val GOLDEN_ROOM_FRAME = "077461626c652d370102"
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

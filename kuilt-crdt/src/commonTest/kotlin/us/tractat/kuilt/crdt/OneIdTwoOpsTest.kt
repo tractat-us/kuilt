@@ -8,6 +8,8 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+// not wire vectors: states that no build writes, with one id twice
+
 /**
  * Ops that disagree about one id read as one list, whatever order they arrive in (#4743).
  *

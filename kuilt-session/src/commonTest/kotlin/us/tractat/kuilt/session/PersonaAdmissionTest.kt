@@ -53,6 +53,8 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import us.tractat.kuilt.session.admit.ProtocolVersion
 
+// not wire vectors: frames of builds from before the floor, which this one refuses
+
 /**
  * A joiner admitted as a persona (personas Task 5.2): it signs the persona into its version-2 proof,
  * shows beside it the statements that make its key one of the persona's keys now, and every member
