@@ -235,7 +235,7 @@ A document has an encoding of its own, written by hand (`DocumentSerializer`; `P
 
 The order is fixed, so equal documents have equal bytes. Golden vectors hold them, on every target. Reading refuses what no document can hold: a name the history does not have, a name in two places, an empty place,
 a position with no hops, a wrong order, a number left over. A text or a device name with half a surrogate pair is refused when somebody writes it, since each target would send something else for it.
-**Bytes in a message that are not UTF-8** still read as another text on each target. That is for the CBOR reader to refuse, for all of kuilt, and it does not yet.
+Text in a message whose bytes are not UTF-8 would read as another one on each target too. Refusing that is up to the CBOR reader, for all of kuilt (#4812).
 
 **Two things are read in more than one form, and written again in the one form:** runs that are cut in another way, and a field that comes twice. The document is the same, so nothing is lost or doubled.
 Every NaN is written as the usual one.
@@ -278,8 +278,8 @@ The greatest depth at which all of these worked on one stack: write, merge, remo
 
 So 100 leaves a factor of two. The two JVM rows were measured in a review, before there was an encoder. iOS, Android and release builds were not measured.
 
-**A device's name has at most 256 bytes** of UTF-8, wherever it stands: in the history, in a dot or in a hop. A document names each device once, but every sort of a list compares names. A device with a longer name
-is refused when it writes.
+**A device's name has 1 to 256 bytes** of UTF-8, wherever it stands: in the history, in a dot or in a hop. A document names each device once, but every sort of a list compares names. A device with a longer name,
+or with none, is refused when it writes.
 
 **A position has at most 512 hops.** Hops cost a message its size, and a list its time to compare. A list gets there only if hundreds of elements each go right beside the last one:
 
@@ -326,7 +326,9 @@ A phone may get such a message twice, and merge the two. On macOS arm64, a relea
 | elements with the same 512 hops | 69 MB | 182 MB | 232 MB | 1.1 s |
 | dots in the history | 163 MB | 377 MB | 594 MB | 1.5 s |
 
-- How large a message may be at all is not decided here. That is for whoever receives it.
+**The history costs so much because each dot in it is kept by itself,** not because of its bytes. Keeping ranges in memory would mend it later, with no change to the bytes (#4813). A shorter run would make every honest remove larger, for good.
+
+How large a message may be at all is not decided here. That is for whoever receives it.
 
 `ORMap` and `CausalMap` keep their bytes. `Quilter` does not change.
 

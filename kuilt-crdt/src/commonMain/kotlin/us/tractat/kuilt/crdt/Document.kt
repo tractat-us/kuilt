@@ -107,6 +107,7 @@ internal const val MAX_AUTHOR_BYTES: Int = 256
 
 /** Refuses a name that others could not read back as it is, or that is longer than [MAX_AUTHOR_BYTES]. */
 internal fun requireAuthor(author: ReplicaId) {
+    require(author.value.isNotEmpty()) { "a device in a document needs a name, and two without one would take each other's writes for their own" }
     // Each character takes a byte at least. So a very long name is refused before it is turned into bytes.
     val bytes = if (author.value.length > MAX_AUTHOR_BYTES) author.value.length else author.value.encodeToByteArray().size
     require(bytes <= MAX_AUTHOR_BYTES) { "the name of a device has at least $bytes bytes, where $MAX_AUTHOR_BYTES is the most in a document" }

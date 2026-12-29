@@ -983,6 +983,28 @@ public final class us/tractat/kuilt/crdt/JsonValue$Companion {
 	public final fun serializer ()Lkotlinx/serialization/KSerializer;
 }
 
+public final class us/tractat/kuilt/crdt/JsonValue$Newer : us/tractat/kuilt/crdt/JsonValue {
+	public static final field Companion Lus/tractat/kuilt/crdt/JsonValue$Newer$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class us/tractat/kuilt/crdt/JsonValue$Newer$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Newer$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lus/tractat/kuilt/crdt/JsonValue$Newer;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lus/tractat/kuilt/crdt/JsonValue$Newer;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class us/tractat/kuilt/crdt/JsonValue$Newer$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
 public final class us/tractat/kuilt/crdt/JsonValue$Null : us/tractat/kuilt/crdt/JsonValue {
 	public static final field INSTANCE Lus/tractat/kuilt/crdt/JsonValue$Null;
 	public fun equals (Ljava/lang/Object;)Z

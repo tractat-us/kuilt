@@ -341,9 +341,9 @@ class DocumentSerializerTest {
         )
     }
 
-    /** Half a character in a name would come back as another name, and two such names as one. A long one makes a message slow to read. */
+    /** Half a character in a name would come back as another name, and two such names as one. An empty name is no name, and a long one makes a message slow to read. */
     @Test
-    fun aNameThatIsNoTextOrTooLongIsRefusedInWritingAndInReading() {
+    fun aNameThatIsEmptyOrNoTextOrTooLongIsRefusedInWritingAndInReading() {
         fun refusedToWrite(name: String) {
             val who = ReplicaId(name)
             val list = start.piece { it.set(ann, path("p"), JsonContent.List(listOf(text("a")))) }
@@ -355,8 +355,8 @@ class DocumentSerializerTest {
         fun refusedToRead(name: String) = assertFailsWith<IllegalArgumentException> { Json.decodeFromString(DocumentSerializer, json(name)) }
         val most = "é".repeat(MAX_AUTHOR_BYTES / 2)
         assertAll(
-            { listOf("a\uD83D", "\uDE00", most + "x", "x".repeat(MAX_AUTHOR_BYTES + 1), "é".repeat(MAX_AUTHOR_BYTES)).forEach(::refusedToWrite) },
-            { listOf("a\\uD83D", "\\uDE00", most + "x", "x".repeat(MAX_AUTHOR_BYTES + 1), "é".repeat(MAX_AUTHOR_BYTES)).forEach(::refusedToRead) },
+            { listOf("", "a\uD83D", "\uDE00", most + "x", "x".repeat(MAX_AUTHOR_BYTES + 1), "é".repeat(MAX_AUTHOR_BYTES)).forEach(::refusedToWrite) },
+            { listOf("", "a\\uD83D", "\\uDE00", most + "x", "x".repeat(MAX_AUTHOR_BYTES + 1), "é".repeat(MAX_AUTHOR_BYTES)).forEach(::refusedToRead) },
             { start.set(ReplicaId(most), path("p"), text("x")).delta.let { assertEquals(it, read(written(it))) } },
             { start.set(ReplicaId("\uD83D\uDE00"), path("p"), text("x")).delta.let { assertEquals(it, read(written(it))) } },
         )
