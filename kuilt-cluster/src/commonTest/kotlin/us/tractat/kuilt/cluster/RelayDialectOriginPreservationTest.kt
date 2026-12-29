@@ -53,7 +53,6 @@ class RelayDialectOriginPreservationTest {
             val clientTransport = playerRelayTransport(
                 inner = NoPeerRaftTransport(clientId),
                 relayChannel = clientSpoke,
-                voters = { setOf(voterA) },
                 scope = backgroundScope,
             )
             val clientReceived = mutableListOf<RaftEnvelope>()

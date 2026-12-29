@@ -94,7 +94,9 @@ import kotlin.test.assertEquals
  * v33 (#4572) changes what the two ends of a mesh link say to choose between two links. The two cannot read each other there, and the floor
  * moves up with it.
  *
- * v34 (#4572) changes how a link of the Apple mesh opens. The two do not meet there, and over every other link they let each other in, so the
+ * v34 (#4899) adds a field to a Raft voter's answer. A v33 member neither sends nor needs it, so it stays admitted.
+ *
+ * v35 (#4572) changes how a link of the Apple mesh opens. The two do not meet there, and over every other link they let each other in, so the
  * floor stays.
  *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
@@ -102,11 +104,11 @@ import kotlin.test.assertEquals
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 34 and admits a joiner from 33 on`() {
+    fun `the version line is 35 and admits nothing older than 33`() {
         assertAll(
-            { assertEquals(34, ProtocolVersion.CURRENT) },
+            { assertEquals(35, ProtocolVersion.CURRENT) },
             { assertEquals(33, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(33, 34), ProtocolVersion.SUPPORTED) },
+            { assertEquals(VersionRange(33, 35), ProtocolVersion.SUPPORTED) },
         )
     }
 }

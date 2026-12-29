@@ -107,7 +107,9 @@ internal class BootstrapConfigValidationTest {
     )
 
     private fun assertArmed(o: Observed) = assertAll(
-        { assertEquals(o.termBefore, o.termAfter, "forged frame refused (gate armed)") },
+        // Below the forged term, and not "unmoved": a node that refuses a leader asks its voters whom they follow (#4899), and
+        // their answers may bring it to the term that they are in.
+        { assertTrue(o.termAfter < o.termBefore + 9L, "forged frame refused (gate armed), and the term is ${o.termAfter}") },
         { assertNotEquals(attacker, o.leader, "attacker not installed") },
         { assertEquals(1, o.refusals.size, "rig fired: exactly one refusal of the attacker's frame: ${o.refusals}") },
         {

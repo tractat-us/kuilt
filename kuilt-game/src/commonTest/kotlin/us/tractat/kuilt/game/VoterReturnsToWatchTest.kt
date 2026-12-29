@@ -81,7 +81,7 @@ class VoterReturnsToWatchTest {
             val turnedAwayWhileAlone = t.turnedAway
 
             val spectator = spectatingPeer(t.table.loom.join(InMemoryTag("spectator")), seed = 9L)
-            advance(FRAME_TIME)
+            advance(UNTIL_TURNED_AWAY)
 
             assertAll(
                 { assertEquals(setOf(t.table.hostId, t.xavier), whileAlone.voters, "he keeps his seat") },
@@ -92,13 +92,14 @@ class VoterReturnsToWatchTest {
             )
         }
 
-    /** A closed gallery turns him away at once. It does not wait for his seat to come free. */
+    /** A closed gallery turns him away. It does not wait for his seat to come free. */
     @Test
     fun `a closed gallery turns him away while he is still seated`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val t = seated(seatCount = 2, maxSpectators = 0)
             t.oldSeam.close()
             returnToWatch(t)
+            advance(UNTIL_TURNED_AWAY)
 
             assertAll(
                 { assertTrue(t.xavier in t.table.node.membership.value.voters, "rig: he is still seated") },
@@ -170,5 +171,10 @@ class VoterReturnsToWatchTest {
         }
         advance(FRAME_TIME)
         assertTrue(t.oldBoard.replica in t.hostPresence.spectators(), "rig: the host sees him as a spectator")
+    }
+
+    private companion object {
+        /** A closed gallery is an answer once no leader has spoken for an election timeout. */
+        val UNTIL_TURNED_AWAY = fastRaftConfig(seed = 7L).electionTimeoutMax + FRAME_TIME
     }
 }

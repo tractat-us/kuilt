@@ -52,7 +52,7 @@ class RoutedRaftTransportMisWiredRelayTest {
                     initialPeers = setOf(PeerId(player.value), s1, s2),
                 )
                 val inner = MisWiredFakeInner(selfId = player, peers = setOf(player))
-                val t = playerRelayTransport(inner, relay, voters = { setOf(leader) }, scope = backgroundScope)
+                val t = playerRelayTransport(inner, relay, scope = backgroundScope)
 
                 // First relayed send: no single hop → drop, and a one-time WARN naming the peers.
                 t.sendTo(leader, "one".encodeToByteArray())
