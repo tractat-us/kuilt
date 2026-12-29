@@ -27,7 +27,7 @@ private val log = KotlinLogging.logger("us.tractat.kuilt.raft.PeerOutboxes")
  * **What waits stays small.** Of most kinds only the newest message is kept, in the place of the one before: see
  * [onlyNewestCounts]. To Raft, the one it replaces is a lost message, and Raft sends again. So a peer that does not
  * read costs at most one message of each of those kinds, the batches of entries, and every [RaftMessage.Forward] and
- * [RaftMessage.ForwardResponse], which are not sent again. The batches together hold at most [WINDOW_BYTES], or one entry
+ * [RaftMessage.ForwardResponse], which are not sent again. The batches together hold at most [LARGEST_WINDOW_BYTES], or one entry
  * that is larger: the engine sends no more until the peer answers, and takes back what waits when it begins again.
  *
  * **After the engine closes**, what waits is still sent, as it was before the close. Cancelling [scope] ends it all.
@@ -123,7 +123,7 @@ internal class PeerOutboxes(
                 removeAt(older)
                 addLast(message)
             }
-            else -> this[older] = message
+            else -> this[older] = message.withWhatItReplaces(this[older])
         }
     }
 }
@@ -146,6 +146,17 @@ private val RaftMessage.onlyNewestCounts: Boolean
         is RaftMessage.RequestVote,
         is RaftMessage.RequestVoteResponse,
         is RaftMessage.TimeoutNow -> true
+    }
+
+/**
+ * This answer, saying no less than [older], whose place it takes. Without that an [EntryStream] would take its probe for lost.
+ * It is true: within a term a leader only adds to its log, so what matched it still does.
+ */
+private fun RaftMessage.withWhatItReplaces(older: RaftMessage): RaftMessage =
+    if (this is RaftMessage.AppendEntriesResponse && older is RaftMessage.AppendEntriesResponse && success && older.success && term == older.term) {
+        copy(matchIndex = maxOf(matchIndex, older.matchIndex))
+    } else {
+        this
     }
 
 /** This message, apart from the log. The entries can be a view of the engine's log, which changes while this waits. */

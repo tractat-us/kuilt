@@ -63,6 +63,7 @@ import us.tractat.kuilt.raft.Snapshot
 import us.tractat.kuilt.raft.SnapshotMeta
 import us.tractat.kuilt.raft.StepDownReason
 import us.tractat.kuilt.raft.asCommitted
+import kotlin.math.ceil
 import kotlin.time.Duration
 import kotlin.time.TimeSource
 
@@ -877,7 +878,11 @@ internal class RaftEngine(
      * top of this pre-`init` block (its only constructor input is the `bootstrapConfig` parameter, so it can
      * be initialized first without depending on any other field).
      */
-    private val state = RaftState(bootstrapConfig)
+    private val state = RaftState(
+        bootstrapConfig,
+        // Half the shortest election timeout, in heartbeats. Rounded down, an answer would often be late by the phase alone.
+        patience = ceil(raftConfig.electionTimeoutMin / 2 / raftConfig.heartbeatInterval).toInt(),
+    )
 
     init {
         scope.launch {
@@ -2308,7 +2313,10 @@ internal class RaftEngine(
     private suspend fun onHeartbeat() {
         if (_role.value !is RaftRole.Leader) return
         readIndexTracker.bumpRound()   // bump the round counter before sending so ACKs that arrive back reference a round > any pre-send sinceRound
-        otherMembers.forEach { sendHeartbeat(it) }
+        otherMembers.forEach {
+            streamTo(it).heartbeat()
+            sendHeartbeat(it)
+        }
     }
 
     /** Tells [peer] that its leader is there, with entries if it lacks some that are not on their way. */
@@ -2336,7 +2344,7 @@ internal class RaftEngine(
     }
 
     /** A peer that joined after the election has no stream yet. Its first one begins at the start of the log. */
-    private fun streamTo(peer: NodeId): EntryStream = state.streams.getOrPut(peer) { EntryStream(1L, since = newRound()) }
+    private fun streamTo(peer: NodeId): EntryStream = state.streams.getOrPut(peer) { state.newStream(1L, since = newRound()) }
 
     /** Forgets what is on its way to [peer] and begins again at [nextIndex]. */
     private suspend fun restartStream(peer: NodeId, nextIndex: Long) {
