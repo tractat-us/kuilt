@@ -17,6 +17,7 @@ import kotlinx.serialization.Required
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.cbor.Cbor
+import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
@@ -39,29 +40,34 @@ import kotlin.time.Duration.Companion.milliseconds
  * after each change: `list` with the elements an app reads, the number of elements that are still in the log, removed
  * ones too, and `map` with its entries.
  *
- * [mute] is a kind of message that this kuilt never sends, and [mapFormat] is how it writes the map. Both make it into
- * a kuilt that breaks a rule, for a test that has to go red.
+ * [breaks] names the [Broken] rule that makes it into a kuilt that a test has to go red on.
  */
 internal fun dataCommands(
     room: Room,
     scope: CoroutineScope,
-    mute: String?,
-    mapFormat: String?,
+    breaks: String?,
     say: (String, String) -> Unit,
-): Map<String, suspend (String) -> Unit> = SharedData(room, scope, mute, mapFormat, say).commands
+): Map<String, suspend (String) -> Unit> = SharedData(room, scope, breaks?.let(Broken::valueOf), say).commands
+
+/** What a broken kuilt does. */
+private enum class Broken(val mutes: String? = null) {
+    SENDS_NO_ACK(mutes = "ack"),
+    SENDS_NO_DELIVERED(mutes = "delivered"),
+    IGNORES_CLEAN_UPS,
+    WRITES_A_MAP_BACKWARDS,
+    ADDS_A_FIELD_TO_A_MAP,
+}
 
 private class SharedData(
     room: Room,
     private val scope: CoroutineScope,
-    mute: String?,
-    mapFormat: String?,
+    broken: Broken?,
     private val say: (String, String) -> Unit,
 ) {
     private val self = ReplicaId(room.selfId.value)
     private val timestamps = LWWTimestampSource(System::currentTimeMillis)
-    private val strings = String.serializer()
-    private val list = Shared(WatchedSeam(room.channel("list"), mute), Rga.empty(), Rga.wireSerializer(strings))
-    private val map = Shared(WatchedSeam(room.channel("map"), mute), LWWMap.empty(), mapSerializer(mapFormat))
+    private val list = Shared(WatchedSeam(room.channel("list"), broken?.mutes), Rga.empty(), listSerializer(broken))
+    private val map = Shared(WatchedSeam(room.channel("map"), broken?.mutes), LWWMap.empty(), mapSerializer(broken))
 
     /** One [Quilter], and what it sends. */
     private inner class Shared<S : Quilted<S>>(val seam: WatchedSeam, initial: S, serializer: KSerializer<S>) {
@@ -185,19 +191,25 @@ private class WatchedSeam(private val seam: Seam, private val mute: String?) : S
     }
 }
 
-/** How a kuilt writes the map: as it is, or [backwards][BACKWARDS], or [with a field more][FIELD_MORE]. */
-private fun mapSerializer(format: String?): KSerializer<LWWMap<String, String>> {
-    val real = LWWMap.serializer(String.serializer(), String.serializer())
-    return when (format) {
-        null -> real
-        BACKWARDS -> Rewritten(real, Cells.serializer()) { it.copy(cells = it.cells.entries.reversed().associate { cell -> cell.toPair() }) }
-        FIELD_MORE -> Rewritten(real, CellsAndMore.serializer()) { CellsAndMore(it.cells) }
-        else -> error("no such format of a map: $format")
-    }
+private fun listSerializer(broken: Broken?): KSerializer<Rga<String>> {
+    val real = Rga.wireSerializer(String.serializer())
+    return if (broken == Broken.IGNORES_CLEAN_UPS) WithoutCleanUps(real) else real
 }
 
-private const val BACKWARDS = "backwards"
-private const val FIELD_MORE = "field-more"
+/** Reads a list as [real] does, less what it says of a clean-up. */
+private class WithoutCleanUps(private val real: KSerializer<Rga<String>>) : KSerializer<Rga<String>> by real {
+    override fun deserialize(decoder: Decoder): Rga<String> =
+        real.deserialize(decoder).operations().filterNot { it is RgaOp.Compact }.fold(Rga.empty()) { list, op -> list.apply(op) }
+}
+
+private fun mapSerializer(broken: Broken?): KSerializer<LWWMap<String, String>> {
+    val real = LWWMap.serializer(String.serializer(), String.serializer())
+    return when (broken) {
+        Broken.WRITES_A_MAP_BACKWARDS -> Rewritten(real, Cells.serializer()) { it.copy(cells = it.cells.entries.reversed().associate { cell -> cell.toPair() }) }
+        Broken.ADDS_A_FIELD_TO_A_MAP -> Rewritten(real, CellsAndMore.serializer()) { CellsAndMore(it.cells) }
+        else -> real
+    }
+}
 
 /** An [LWWMap] on the wire. */
 @Serializable

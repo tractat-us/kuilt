@@ -46,7 +46,7 @@ internal class KuiltBuild(val name: String, private val release: String, val sha
  * long: a slow machine makes a test slow and never red. A failure carries what every peer said and logged. [close] ends
  * each process by its own handle, and waits for it.
  */
-internal class RoomPeers(private val limit: Duration = 3.minutes) : AutoCloseable {
+internal class RoomPeers(val limit: Duration = 3.minutes) : AutoCloseable {
     /** One lock for all of them, so that a wait on one peer sees the end of another. */
     val lock = ReentrantLock()
     val changed = lock.newCondition()
@@ -93,7 +93,7 @@ internal class RoomPeers(private val limit: Duration = 3.minutes) : AutoCloseabl
      * Wait until [isSo] of [peer]. It fails at once, with what everybody said, when [peer] is refused or loses its room,
      * when any peer dies, or when [hopeless] says why there is no use in waiting.
      */
-    fun await(peer: RoomPeerProcess, what: String, hopeless: () -> String?, isSo: () -> Boolean) {
+    fun await(peer: RoomPeerProcess, what: String, limit: Duration, hopeless: () -> String?, isSo: () -> Boolean) {
         var left = limit.inWholeNanoseconds
         lock.withLock {
             while (!isSo()) {
@@ -194,7 +194,8 @@ internal class RoomPeerProcess(val id: String, private val process: Process, pri
     }
 
     /** As [RoomPeers.await]. */
-    fun until(what: String, hopeless: () -> String? = { null }, isSo: () -> Boolean) = peers.await(this, what, hopeless, isSo)
+    fun until(what: String, limit: Duration = peers.limit, hopeless: () -> String? = { null }, isSo: () -> Boolean) =
+        peers.await(this, what, limit, hopeless, isSo)
 
     fun transcript(): String = peers.lock.withLock { (listOf("--- $id") + output.takeLast(KEPT_LINES)).joinToString("\n") }
 
