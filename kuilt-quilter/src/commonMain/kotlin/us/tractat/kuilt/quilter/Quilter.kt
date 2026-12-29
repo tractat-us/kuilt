@@ -572,6 +572,9 @@ public class Quilter<S : Quilted<S>>(
     internal val retainedFrontierForTest: VersionVector get() = retainedFrontier
 
     private var nextSeq: Long = 0L
+
+    /** Whether a transform is running, so that a write to this replicator would come from inside it. Under [lock]. */
+    private var transforming = false
     private val pendingDeltas: MutableMap<Long, PendingDelta<S>> = mutableMapOf()
 
     /** What the frames of local writes that are in [Seam.broadcast], or about to be, weigh together (#4452). Under [lock]. */
@@ -981,9 +984,6 @@ public class Quilter<S : Quilted<S>>(
     public fun mutate(transform: (S) -> Patch<S>): Unit = lock.section {
         apply(patchOf(transform))
     }
-
-    /** Whether a transform is running, so that a write to this replicator would come from inside it. Under [lock]. */
-    private var transforming = false
 
     /** What [transform] makes of the state as it is now. A write that [transform] makes itself is refused. Under [lock]. */
     private inline fun <T> patchOf(transform: (S) -> T): T {

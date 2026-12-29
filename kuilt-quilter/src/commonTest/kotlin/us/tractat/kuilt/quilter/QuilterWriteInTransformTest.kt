@@ -86,7 +86,7 @@ class QuilterWriteInTransformTest {
     }
 
     @Test
-    fun `a transform may write another quilter, and writeWithoutPublishing may write twice`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a transform may write another quilter and writeWithoutPublishing may write twice`() = runTest(UnconfinedTestDispatcher()) {
         val tally = quilter(GCounter.ZERO, GCounter.serializer())
         val other = quilter(GCounter.ZERO, GCounter.serializer())
         tally.mutate { state ->
