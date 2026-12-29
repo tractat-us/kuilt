@@ -446,7 +446,9 @@ public interface Seam {
      *   a new start. It never means silence.
      * - **Only a peer with a direct link has one.** Frames that another peer passed on count for the peer that passed them on.
      *
-     * A link that counts this way also lets its far end go once that end stops taking what is sent to it.
+     * **A link that counts this way also has to notice by itself that it is dead,** and let its far end go once that end stops taking what
+     * is sent to it. A room that waits for an answer lets its time stand still while the question is queued on this device. On a dead
+     * link that says nothing, one queued Hello can then take the whole 10 minutes of a return, where a new link might have worked.
      *
      * `null` for [selfId], for a peer that is not in [peers], and on every seam that cannot count this way. Compare two
      * readings, and read nothing else into the size: it counts whatever shares the link, framing included.

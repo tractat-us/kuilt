@@ -51,6 +51,16 @@ public data class HeartbeatConfig(
     /**
      * How long after first becoming unresponsive before the peer is considered lost.
      *
+     * In a room it is how long the host holds the seat of a joiner whose link has died, and how long that joiner tries to come back.
+     *
+     * **On a slow link the joiner tries for longer, and the host does not hold for longer.** The joiner's time starts again while bytes come
+     * from the host at 3 KiB/s or more, and stands still while the joiner's own Hello has yet to leave the device. It ends after 10 minutes, or
+     * after this window if that is longer. Once the host has refused, it runs on. The host counts from when it noticed the loss until it reads the joiner's Hello. So what the app
+     * sends on a new link before its room is back delays the Hello. If that takes longer than this window, the joiner comes back
+     * as a new member. Send what is large only once the room is back.
+     *
+     * With zero or less a joiner doesn't try to come back.
+     *
      * Default: 60 seconds.
      */
     val reconnectWindow: Duration = 60.seconds,
@@ -65,6 +75,9 @@ public data class HeartbeatConfig(
      * far shorter than [reconnectWindow] (60 s), which budgets the whole *multi-attempt* reconnect
      * episode, not one reply. Without this bound an attempt against a host that never replies
      * (host gone, link black-holed, reply lost) would spend the whole window.
+     *
+     * It starts again while bytes come from the host at 3 KiB/s or more, since the answer can be behind a large frame. It stands still while
+     * the Hello has yet to leave the device. Both end once the host has refused, as in [reconnectWindow].
      *
      * Default: 15 seconds.
      */
