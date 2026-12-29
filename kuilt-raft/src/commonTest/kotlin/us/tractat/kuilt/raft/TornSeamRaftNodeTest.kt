@@ -16,13 +16,18 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.encodeToByteArray
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
+import us.tractat.kuilt.core.Loom
+import us.tractat.kuilt.core.MuxClientLoom
 import us.tractat.kuilt.core.MuxSeam
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.core.PeerNotConnected
+import us.tractat.kuilt.core.Rendezvous
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.fabric.identified
+import us.tractat.kuilt.core.tieredSeam
 import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.raft.internal.raftCbor
 import us.tractat.kuilt.test.assertAll
@@ -181,6 +186,68 @@ class TornSeamRaftNodeTest {
         }
     }
 
+    /**
+     * The link of a resumed channel heals while a send waits on the old one (#3048). The refusal comes from the old
+     * link, and `state` already follows the new one.
+     */
+    @Test
+    fun resumedChannelThatHealsUnderTheSend() = raftRunTest {
+        // Safe (#4423): it runs only when the test advances its scheduler, so a throw lands while this test runs and fails it.
+        val muxScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+        lateinit var channels: MuxClientLoom
+        var stateAfterTheHeal: SeamState? = null
+        val links = LinkPerWeave { link ->
+            if (stateAfterTheHeal != null) return@LinkPerWeave
+            link.close()
+            stateAfterTheHeal = channels.join(InMemoryTag(CHANNEL)).state.value
+        }
+        channels = MuxClientLoom(links, Rendezvous.New(Pattern("link")), muxScope) { CHANNEL }
+        val channel = channels.join(InMemoryTag(CHANNEL))
+        val rig = startNode(channel, NodeId(links.remotes.first().selfId.value))
+        try {
+            pastTheElectionTimeout()
+            assertAll(
+                { assertEquals(SeamState.Woven, stateAfterTheHeal, "the rig: the channel must have healed before the refusal") },
+                { assertTrue(links.remotes.size >= 2, "the rig: a heal is a second link") },
+                { assertTrue(rig.seam.refusals.isNotEmpty(), "the rig: the old link must have refused the send") },
+                { assertEquals(emptyList(), rig.escapes, "a refused send must not reach the node's scope") },
+                { assertTrue(rig.job.isActive, "the node's scope must survive") },
+            )
+        } finally {
+            rig.scope.cancel()
+            muxScope.cancel()
+        }
+    }
+
+    /** One tier tears between the union's look at its roster and the send. The union stays woven on the other (#3048). */
+    @Test
+    fun tierThatTearsUnderTheSend() = raftRunTest {
+        // Safe (#4423): it runs only when the test advances its scheduler, so a throw lands while this test runs and fails it.
+        val unionScope = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
+        val localLink = InMemoryLoom()
+        val tier = localLink.host(Pattern("test"))
+        val remote = localLink.join(InMemoryTag("joiner"))
+        val (otherEnd, _) = connectionPair()
+        val otherTier = identified(otherEnd, tier.selfId, PeerId("elsewhere"), StandardTestDispatcher(testScheduler))
+        val tearing = BeforeEachSend(tier) { it.close() }
+        val union = tieredSeam(tearing, otherTier, unionScope)
+        runCurrent()
+        val rig = startNode(union, NodeId(remote.selfId.value))
+        try {
+            pastTheElectionTimeout()
+            assertAll(
+                { assertTrue(tier.state.value is SeamState.Torn, "the rig: the tier must have torn") },
+                { assertEquals(SeamState.Woven, union.state.value, "the rig: the union must live on the other tier") },
+                { assertTrue(rig.seam.refusals.any { it !is PeerNotConnected }, "the rig: the torn tier must have refused") },
+                { assertEquals(emptyList(), rig.escapes, "a refused send must not reach the node's scope") },
+                { assertTrue(rig.job.isActive, "the node's scope must survive") },
+            )
+        } finally {
+            rig.scope.cancel()
+            unionScope.cancel()
+        }
+    }
+
     private fun assertSurvivedBufferedTear(rig: Rig) = assertAll(
         { assertTrue(rig.seam.framesReadAfterTear > 0, "the rig: frames must be read after the tear") },
         { assertEquals(frames, rig.seam.sendsAfterTear, "the engine must answer every queued frame") },
@@ -255,8 +322,31 @@ class TornSeamRaftNodeTest {
         }
     }
 
+    /** Runs [before] ahead of each addressed send of [inner], which is then what refuses it. */
+    private class BeforeEachSend(private val inner: Seam, private val before: suspend (Seam) -> Unit) : Seam by inner {
+        override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
+            before(inner)
+            inner.sendTo(peer, payload)
+        }
+    }
+
+    /** A new link to a new remote for each weave, as a dial gives. [before] runs ahead of each addressed send on one. */
+    private class LinkPerWeave(private val before: suspend (Seam) -> Unit) : Loom {
+        val remotes = mutableListOf<Seam>()
+
+        override fun capability() = InMemoryLoom().capability()
+
+        override suspend fun weave(rendezvous: Rendezvous): Seam {
+            val link = InMemoryLoom()
+            val mine = link.weave(rendezvous)
+            remotes += link.join(InMemoryTag("remote"))
+            return BeforeEachSend(mine, before)
+        }
+    }
+
     private companion object {
         const val RAFT_TAG: Byte = 1
+        const val CHANNEL = "raft"
 
         /** Well past `fastRaftConfig`'s election timeout maximum, and a few re-armings of it. */
         const val PAST_THE_ELECTION_TIMEOUT_MS = 50L
