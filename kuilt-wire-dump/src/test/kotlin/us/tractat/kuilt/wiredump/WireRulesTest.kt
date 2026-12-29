@@ -3,6 +3,7 @@ package us.tractat.kuilt.wiredump
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.ByteString
+import kotlinx.serialization.cbor.CborArray
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,10 +48,12 @@ class WireRulesTest {
 
     @Test
     fun aFixedTypeMayDoNeither() {
-        val says = listOf("T is fixed and has changed.")
         assertEquals(emptyList(), breaks(Ack::class, Ack::class, Mark.Fixed))
-        assertEquals(says, breaks(Ack::class, AckWithOptional::class, Mark.Fixed))
-        assertEquals(says, breaks(Ack::class, AckReordered::class, Mark.Fixed))
+        assertEquals(changed("+ note: String? (optional)"), breaks(Ack::class, AckWithOptional::class, Mark.Fixed))
+        assertEquals(
+            changed("- in the order sender: String, seq: Long (optional)", "+ in the order seq: Long (optional), sender: String"),
+            breaks(Ack::class, AckReordered::class, Mark.Fixed),
+        )
     }
 
     @Test
@@ -120,9 +123,29 @@ class WireRulesTest {
 
     @Serializable enum class SideWithAnother { Left, Right, Both }
 
+    @Serializable enum class SideTurnedRound { Right, Left }
+
     @Test
-    fun anEnumMayNotGainAValue() =
-        assertEquals(listOf("T is fixed and has changed."), breaks(Side::class, SideWithAnother::class, Mark.Fixed))
+    fun anEnumMayNotGainAValueOrBeReordered() {
+        assertEquals(changed("+ Both"), breaks(Side::class, SideWithAnother::class, Mark.Fixed))
+        assertEquals(
+            changed("- in the order Left, Right", "+ in the order Right, Left"),
+            breaks(Side::class, SideTurnedRound::class, Mark.Fixed),
+        )
+    }
+
+    @Test
+    fun aChangeInAKindSaysInWhich() =
+        assertEquals(changed("+ ack: epoch: Int"), breaks(Frame::class, FrameWithARequiredField::class, Mark.Fixed))
+
+    @Serializable @CborArray class AckAsArray(val sender: String, val seq: Long = 0)
+
+    @Test
+    fun anAnnotationOfTheWholeTypeIsPartOfTheFormat() {
+        val growing = listOf("T is written another way: it was plain and is @CborArray.")
+        assertEquals(growing, breaks(Ack::class, AckAsArray::class, Mark.Growing))
+        assertEquals(changed("+ the whole type with @CborArray"), breaks(Ack::class, AckAsArray::class, Mark.Fixed))
+    }
 
     /** Somebody who writes another mark today gets nothing through. */
     @Test
@@ -149,6 +172,9 @@ class WireRulesTest {
         assertEquals(1, wrong(type("k.A", Mark.Growing, "k.Open"), open), "anything around open")
         assertEquals(0, wrong(type("k.A", Mark.Fixed, "k.B{t: Int}"), type("k.B", Mark.Outside)), "written out, so not a reference")
     }
+
+    private fun changed(vararg lines: String) =
+        listOf((listOf("T is fixed and has changed:") + lines).joinToString("\n    "))
 
     private fun breaks(floor: KClass<*>, now: KClass<*>, mark: Mark): List<String> =
         WireRules.breaks(listOf(wireType(floor, mark)), listOf(wireType(now, mark)))

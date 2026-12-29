@@ -29,17 +29,17 @@ internal data class Field(val name: String, val type: String, val optional: Bool
     }
 }
 
-/** What a type is written as. */
+/** What a type is written as. The `notes` are the annotations of the whole type that change its bytes, or nothing. */
 internal sealed interface Shape {
     /** A type with nothing inside that can be named: a value class, a list, a primitive. */
     data class Plain(val text: String) : Shape
 
-    data class Fields(val fields: List<Field>) : Shape
+    data class Fields(val fields: List<Field>, val notes: String = "") : Shape
 
-    data class Enumerated(val values: List<String>) : Shape
+    data class Enumerated(val values: List<String>, val notes: String = "") : Shape
 
     /** A sealed type: what each kind is, under the name that is on the wire. */
-    data class OneOf(val kinds: Map<String, Shape>) : Shape
+    data class OneOf(val kinds: Map<String, Shape>, val notes: String = "") : Shape
 }
 
 /** The [notes] are the comment lines in front of it. Like the [mark], they are written by hand and kept. */
@@ -68,19 +68,21 @@ internal object WireText {
         when (shape) {
             is Shape.Plain -> appendLine("$indent$head = ${shape.text}")
             is Shape.Fields -> {
-                appendLine("$indent$head = $FIELDS")
+                appendLine("$indent$head = ${withNotes(FIELDS, shape.notes)}")
                 shape.fields.forEach { appendLine("$indent$INDENT$it") }
             }
             is Shape.Enumerated -> {
-                appendLine("$indent$head = $ENUM")
+                appendLine("$indent$head = ${withNotes(ENUM, shape.notes)}")
                 shape.values.forEach { appendLine("$indent$INDENT$it") }
             }
             is Shape.OneOf -> {
-                appendLine("$indent$head = $ONE_OF")
+                appendLine("$indent$head = ${withNotes(ONE_OF, shape.notes)}")
                 shape.kinds.forEach { (name, kind) -> appendShape(name, kind, indent + INDENT) }
             }
         }
     }
+
+    private fun withNotes(word: String, notes: String): String = if (notes.isEmpty()) word else "$word $notes"
 
     /** Blank lines part the types. The first part is the head of the file. */
     fun read(text: String): List<WireType> = text.trim().split("\n\n").drop(1).map { part ->
@@ -102,9 +104,11 @@ internal object WireText {
         fun members(): List<String> = buildList {
             while (lines.firstOrNull()?.startsWith(inner) == true) add(lines.removeFirst().drop(inner.length))
         }
-        val shape = when (val what = line.substringAfter(" = ")) {
-            FIELDS -> Shape.Fields(members().map(Field::parse))
-            ENUM -> Shape.Enumerated(members())
+        val text = line.substringAfter(" = ")
+        val notes = text.substringAfter(" @", "").let { if (it.isEmpty()) "" else "@$it" }
+        val shape = when (text.substringBefore(" @")) {
+            FIELDS -> Shape.Fields(members().map(Field::parse), notes)
+            ENUM -> Shape.Enumerated(members(), notes)
             ONE_OF -> Shape.OneOf(
                 buildMap {
                     while (lines.firstOrNull()?.startsWith(inner) == true) {
@@ -112,8 +116,9 @@ internal object WireText {
                         put(kind, kindShape)
                     }
                 },
+                notes,
             )
-            else -> Shape.Plain(what)
+            else -> Shape.Plain(text)
         }
         return name to shape
     }
