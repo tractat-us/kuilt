@@ -28,6 +28,8 @@ abstract interface us.tractat.kuilt.nearby/NearbyApi { // us.tractat.kuilt.nearb
         abstract fun <get-endpointDisconnected>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/EndpointDisconnected> // us.tractat.kuilt.nearby/NearbyApi.endpointDisconnected.<get-endpointDisconnected>|<get-endpointDisconnected>(){}[0]
     abstract val endpointFound // us.tractat.kuilt.nearby/NearbyApi.endpointFound|{}endpointFound[0]
         abstract fun <get-endpointFound>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/EndpointFound> // us.tractat.kuilt.nearby/NearbyApi.endpointFound.<get-endpointFound>|<get-endpointFound>(){}[0]
+    abstract val payloadLost // us.tractat.kuilt.nearby/NearbyApi.payloadLost|{}payloadLost[0]
+        abstract fun <get-payloadLost>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/PayloadLost> // us.tractat.kuilt.nearby/NearbyApi.payloadLost.<get-payloadLost>|<get-payloadLost>(){}[0]
     abstract val payloadReceived // us.tractat.kuilt.nearby/NearbyApi.payloadReceived|{}payloadReceived[0]
         abstract fun <get-payloadReceived>(): kotlinx.coroutines.flow/Flow<us.tractat.kuilt.nearby/PayloadReceived> // us.tractat.kuilt.nearby/NearbyApi.payloadReceived.<get-payloadReceived>|<get-payloadReceived>(){}[0]
     open val radioState // us.tractat.kuilt.nearby/NearbyApi.radioState|{}radioState[0]
@@ -157,6 +159,22 @@ final class us.tractat.kuilt.nearby/NearbyTag : us.tractat.kuilt.core/Tag { // u
     final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nearby/NearbyTag.equals|equals(kotlin.Any?){}[0]
     final fun hashCode(): kotlin/Int // us.tractat.kuilt.nearby/NearbyTag.hashCode|hashCode(){}[0]
     final fun toString(): kotlin/String // us.tractat.kuilt.nearby/NearbyTag.toString|toString(){}[0]
+}
+
+final class us.tractat.kuilt.nearby/PayloadLost { // us.tractat.kuilt.nearby/PayloadLost|null[0]
+    constructor <init>(kotlin/String, kotlin/String) // us.tractat.kuilt.nearby/PayloadLost.<init>|<init>(kotlin.String;kotlin.String){}[0]
+
+    final val endpointId // us.tractat.kuilt.nearby/PayloadLost.endpointId|{}endpointId[0]
+        final fun <get-endpointId>(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.endpointId.<get-endpointId>|<get-endpointId>(){}[0]
+    final val reason // us.tractat.kuilt.nearby/PayloadLost.reason|{}reason[0]
+        final fun <get-reason>(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.reason.<get-reason>|<get-reason>(){}[0]
+
+    final fun component1(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.component1|component1(){}[0]
+    final fun component2(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.component2|component2(){}[0]
+    final fun copy(kotlin/String = ..., kotlin/String = ...): us.tractat.kuilt.nearby/PayloadLost // us.tractat.kuilt.nearby/PayloadLost.copy|copy(kotlin.String;kotlin.String){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.nearby/PayloadLost.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // us.tractat.kuilt.nearby/PayloadLost.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // us.tractat.kuilt.nearby/PayloadLost.toString|toString(){}[0]
 }
 
 final class us.tractat.kuilt.nearby/PayloadReceived { // us.tractat.kuilt.nearby/PayloadReceived|null[0]

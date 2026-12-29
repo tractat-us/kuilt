@@ -64,6 +64,7 @@ public abstract interface class us/tractat/kuilt/nearby/NearbyApi {
 	public abstract fun getConnectionResult ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getEndpointDisconnected ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getEndpointFound ()Lkotlinx/coroutines/flow/Flow;
+	public abstract fun getPayloadLost ()Lkotlinx/coroutines/flow/Flow;
 	public abstract fun getPayloadReceived ()Lkotlinx/coroutines/flow/Flow;
 	public fun getRadioState ()Lkotlinx/coroutines/flow/StateFlow;
 	public abstract fun requestConnection (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -127,6 +128,19 @@ public final class us/tractat/kuilt/nearby/NearbyTag : us/tractat/kuilt/core/Tag
 	public fun getPeerKey ()Ljava/lang/String;
 	public fun getRoomKey ()Ljava/lang/String;
 	public fun getSessionName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class us/tractat/kuilt/nearby/PayloadLost {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lus/tractat/kuilt/nearby/PayloadLost;
+	public static synthetic fun copy$default (Lus/tractat/kuilt/nearby/PayloadLost;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lus/tractat/kuilt/nearby/PayloadLost;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndpointId ()Ljava/lang/String;
+	public final fun getReason ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

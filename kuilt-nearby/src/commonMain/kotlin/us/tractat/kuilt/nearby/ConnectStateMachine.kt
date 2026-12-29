@@ -97,9 +97,9 @@ internal class ConnectStateMachine(
             }
             if (!isLinked) throw ConnectionFailedException(endpoint, "no handshake within $handshakeTimeout")
         } finally {
-            // Joined, because a listener that is past its checks may still be accepting. What it accepts has to be hung up after that, not before.
+            // Joined, because a listener that is past its checks may still claim an endpoint, or be accepting it. That has to be hung up after it, not before.
             withContext(NonCancellable) { jobs.forEach { it.cancelAndJoin() } }
-            if (!isLinked) handshake.abandon()?.close()
+            if (!isLinked) handshake.toHangUpOn()?.close()
         }
     }
 
@@ -191,9 +191,6 @@ internal class ConnectStateMachine(
         private val lock = reentrantLock()
         private var connection: NearbyConnection? = null
 
-        /** Cancelling a listener does not stop one already past its checks, and it must not claim an endpoint that nobody will release. */
-        private var isAbandoned: Boolean = false
-
         /** The radio turned the dial down, so the endpoint is not this handshake's to disconnect. */
         private var isDialRefused: Boolean = false
 
@@ -211,19 +208,14 @@ internal class ConnectStateMachine(
         fun claim(candidate: String): NearbyConnection? =
             lock.withLock {
                 when {
-                    isAbandoned -> null
                     connection != null -> connection?.takeIf { it.endpointId == candidate }
                     mayClaim(candidate) -> dial(candidate)
                     else -> null
                 }
             }
 
-        /** End this handshake. Returns the connection that the caller has to close, if there is one. */
-        fun abandon(): NearbyConnection? =
-            lock.withLock {
-                isAbandoned = true
-                connection.takeUnless { isDialRefused }
-            }
+        /** The connection that a handshake without a link leaves to close, if there is one. Ask once nobody claims any more. */
+        fun toHangUpOn(): NearbyConnection? = lock.withLock { connection.takeUnless { isDialRefused } }
     }
 }
 
