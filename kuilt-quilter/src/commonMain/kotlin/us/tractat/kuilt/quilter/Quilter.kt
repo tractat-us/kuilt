@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.cbor.Cbor
+import us.tractat.kuilt.core.PayloadTooLarge
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.ScopedCloseable
@@ -266,6 +267,9 @@ public fun interface MonotonicMillis {
  *   than the encoded state (#4452): a peer that far behind catches up faster from a snapshot.
  *   A state over [Seam.maxPayloadBytes] could not be sent, so there the deltas are replayed, and
  *   so they are for a requester that could not read our last whole state.
+ * - A write whose frame is over [Seam.maxPayloadBytes] is not carried, and later writes of this replica
+ *   wait behind it at every peer. So does a peer that needs a whole state over that limit. Both are
+ *   logged as warnings, with the size and the limit (#3144).
  *
  * ## Peers on another build
  * Members of a room need not run the same version. A field or a kind of message this build does not
@@ -572,6 +576,9 @@ public class Quilter<S : Quilted<S>>(
     internal val retainedFrontierForTest: VersionVector get() = retainedFrontier
 
     private var nextSeq: Long = 0L
+
+    /** Whether a transform is running, so that a write to this replicator would come from inside it. Under [lock]. */
+    private var transforming = false
     private val pendingDeltas: MutableMap<Long, PendingDelta<S>> = mutableMapOf()
 
     /** What the frames of local writes that are in [Seam.broadcast], or about to be, weigh together (#4452). Under [lock]. */
@@ -642,6 +649,9 @@ public class Quilter<S : Quilted<S>>(
 
     /** Peers already warned about for a state that could not be merged. Dropped on eviction. Under [lock]. */
     private val warnedUnmergeable: MutableSet<PeerId> = mutableSetOf()
+
+    /** The peers whose link refused our whole state for its size, and for whom that is logged. Cleared when one is sent. Under [lock]. */
+    private val warnedStateTooLarge: MutableSet<PeerId> = mutableSetOf()
 
     /** Last-seen time (ms from clock) per peer for eviction tracking. */
     private val lastSeenAt: MutableMap<PeerId, Long> = mutableMapOf()
@@ -921,7 +931,8 @@ public class Quilter<S : Quilted<S>>(
      * Returning therefore says nothing about the frame: a [close] straight after this call cancels
      * it. Use [drainAndClose] to tear down without losing it.
      *
-     * @throws IllegalStateException if this replicator has been [close]d.
+     * @throws IllegalStateException if this replicator has been [close]d, or if this is called from the transform of a
+     *   [mutate] or [mutateOrSkip] on this same replicator.
      */
     @OptIn(QuilterInternalApi::class)
     public fun apply(patch: Patch<S>): Unit =
@@ -935,9 +946,13 @@ public class Quilter<S : Quilted<S>>(
      * that asks first and then calls [apply] can still be refused in between. Here the question is
      * asked once, and a `true` means the patch is in [state]. As with [apply], a close that lands
      * during the call can still cancel the frame.
+     *
+     * @throws IllegalStateException if this is called from the transform of a [mutate] or [mutateOrSkip] on this same
+     *   replicator.
      */
     @QuilterInternalApi
     public fun applyIfOpen(patch: Patch<S>): Boolean = lock.section {
+        refuseInTransform()
         if (closed) return@section false
         truth.state = truth.state.piece(patch)
         lastLocalWriteAt = clock.now()
@@ -960,15 +975,37 @@ public class Quilter<S : Quilted<S>>(
      * bit same-replica counter increments. [transform] must be pure, fast, and
      * non-suspending: it runs inside the locked section (I/O stays outside, as everywhere).
      *
+     * **[transform] must not write this replicator.** A write inside it would start from the same state as the patch that
+     * [transform] returns. Both would name what they add alike, and the merge would then drop both (#4819). So it throws. Make
+     * the second write once this call has returned. If the two have to land as one, make the second patch from the state
+     * with the first already in it, and return the two joined: `Patch(first.delta.piece(second.delta))`.
+     *
      * ```kotlin
      * tally.mutate { it.increment(replica, 3L) }
      * ```
      *
      * @sample us.tractat.kuilt.quilter.sampleQuilterConvenience
-     * @throws IllegalStateException if this replicator has been [close]d.
+     * @throws IllegalStateException if this replicator has been [close]d, or if this is called from the transform of
+     *   another [mutate] or [mutateOrSkip] on this same replicator.
      */
     public fun mutate(transform: (S) -> Patch<S>): Unit = lock.section {
-        apply(transform(truth.state))
+        apply(patchOf(transform))
+    }
+
+    /** What [transform] makes of the state as it is now. A write that [transform] makes itself is refused. Under [lock]. */
+    private inline fun <T> patchOf(transform: (S) -> T): T {
+        refuseInTransform()
+        transforming = true
+        try {
+            return transform(truth.state)
+        } finally {
+            transforming = false
+        }
+    }
+
+    private fun refuseInTransform() = check(!transforming) {
+        "Quilter($replica) was written from inside the transform of a mutate or mutateOrSkip on it. The two writes would delete " +
+            "each other. Write once that call has returned, or put both changes in the one patch that the transform returns."
     }
 
     /**
@@ -1001,8 +1038,8 @@ public class Quilter<S : Quilted<S>>(
      * it published already holds it, in the branch that built the patch.
      *
      * Same contract as [mutate] otherwise: [transform] runs inside the locked section, so it must
-     * be pure, fast, and non-suspending, and it may run against a state newer than any the caller
-     * has read.
+     * be pure, fast, and non-suspending, it must not write this replicator, and it may run against a state newer than any
+     * the caller has read.
      *
      * **A closed replicator throws on *both* branches**, the declining one included, so `false`
      * never has two meanings. That is deliberate and it is reachable: a `Quilter` closes itself
@@ -1016,11 +1053,12 @@ public class Quilter<S : Quilted<S>>(
      *   [transform] declined, in which case nothing changed and no frame was sent.
      * @sample us.tractat.kuilt.quilter.sampleQuilterMutateOrSkip
      * @throws IllegalStateException if this replicator has been [close]d — checked **before**
-     *   [transform] runs, so it fires on the declining path as well as the publishing one.
+     *   [transform] runs, so it fires on the declining path as well as the publishing one. Also if this is called from the
+     *   transform of another [mutate] or [mutateOrSkip] on this same replicator.
      */
     public fun mutateOrSkip(transform: (S) -> Patch<S>?): Boolean = lock.section {
         check(!closed) { "Quilter($replica) is closed" }
-        val patch = transform(truth.state) ?: return@section false
+        val patch = patchOf(transform) ?: return@section false
         apply(patch)
         true
     }
@@ -1369,7 +1407,8 @@ public class Quilter<S : Quilted<S>>(
                     encodeWholeState(plain)
                 }
                 runCatchingCancellable { seam.sendTo(peer, bytes) }
-                    .onFailure { logger.debug { "fullState to $peer failed: ${it.message}" } }
+                    .onSuccess { lock.section { warnedStateTooLarge.remove(peer) } }
+                    .onFailure { logWholeStateNotSent(peer, it) }
                 // The decision to stop and the freeing of the slot are one locked section (#3700).
                 // Split, a request landing between them would mark a slot about to vanish dirty,
                 // and the send it asked for would never be made.
@@ -1520,6 +1559,7 @@ public class Quilter<S : Quilted<S>>(
             unreadableRoots.remove(peer)
             warnedUnreadable.remove(peer)
             warnedUnmergeable.remove(peer)
+            warnedStateTooLarge.remove(peer)
             truth.peersAhead -= peer
             forgetReplicaOf(peer)
             forgetLink(peer)
@@ -1591,6 +1631,7 @@ public class Quilter<S : Quilted<S>>(
         launchAfterRelease(writeSends) {
             try {
                 notePayloadLimit()
+                warnIfTooLarge(seq, frame.size)
                 broadcastOrLog(frame)
                 notePayloadLimit()
             } finally {
@@ -1599,6 +1640,30 @@ public class Quilter<S : Quilted<S>>(
                     if (!closed) releaseHeld()
                 }
             }
+        }
+    }
+
+    /**
+     * Says so when the frame of write [seq] is over what the seam promises to carry. [Seam.broadcast] drops such a frame
+     * without a word. No [QuiltMessage.Resend] brings it back, and a whole state holds it, so that is too large as well. Every
+     * later write of this replica then waits behind it, at every peer (#3144).
+     */
+    private fun warnIfTooLarge(seq: Long, bytes: Int) {
+        val limit = payloadLimit.value?.bytes ?: return
+        if (bytes <= limit) return
+        logger.warn {
+            "[Quilter/$replica] write $seq is $bytes bytes, and the connection promises to carry $limit at most. A peer that does not get it gets none of this replica's later writes."
+        }
+    }
+
+    /** A warning once for each peer when its link refused the whole state for its size, since no later try goes better (#3144). */
+    private fun logWholeStateNotSent(peer: PeerId, failure: Throwable) {
+        if (failure !is PayloadTooLarge || !lock.section { warnedStateTooLarge.add(peer) }) {
+            logger.debug { "fullState to $peer failed: ${failure.message}" }
+            return
+        }
+        logger.warn {
+            "[Quilter/$replica] the whole state is ${failure.payloadBytes} bytes, and the connection to $peer takes ${failure.budgetBytes} at most. If $peer needs it to catch up, it stays behind."
         }
     }
 

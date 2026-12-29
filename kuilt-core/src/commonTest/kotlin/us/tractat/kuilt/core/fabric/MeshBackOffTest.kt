@@ -88,7 +88,7 @@ class MeshBackOffTest {
         hub.assertKeptOutFor(2.minutes, a)
     }
 
-    // ── a peer that came back and read on ──
+    // ── a peer that came back and kept up ──
 
     /** An app that hangs takes what fits in a buffer and stops. This one's network was out. */
     @Test
@@ -116,12 +116,19 @@ class MeshBackOffTest {
         hub.assertKeptOutFor(10.seconds, a)
     }
 
-    /** That a link is open says nothing. Here nothing was sent on it for 20 s, so nobody saw whether the far end reads. */
+    /** Nothing was sent to it, so it owed nothing. Two followers of one Raft leader have such a link. */
     @Test
-    fun aLinkThatWasOnlyOpenHasNotBeenReadOn(): TestResult = test {
+    fun aPeerThatWasSentNothingForTheStallBoundStartsAgain(): TestResult = test {
+        val hub = hub()
+        repeat(4) { hub.stall(a, quietFor = STALL_BOUND) }
+        assertEquals(emptySet(), hub.mesh.refused.value)
+    }
+
+    @Test
+    fun aQuietTimeThatIsShorterDoesNotCount(): TestResult = test {
         val hub = hub()
         hub.stall(a)
-        hub.stall(a, quietFor = 20.seconds)
+        hub.stall(a, quietFor = STALL_BOUND - MARGIN)
         hub.assertKeptOutFor(10.seconds, a)
     }
 
@@ -277,6 +284,19 @@ class MeshBackOffTest {
         repeat(2) { hub.stall(a) }
         hub.mesh.close()
         assertEquals(emptySet<PeerId>(), hub.mesh.refused.value)
+    }
+
+    /** A peer that leaves the set may come back. Whoever tells its user so has to see that the mesh has only ended. */
+    @Test
+    fun aMeshHasEndedBeforeTheSetIsEmptiedForThat(): TestResult = test {
+        val hub = hub()
+        repeat(2) { hub.stall(a) }
+        val asItWasEmptied = mutableListOf<SeamState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.mesh.refused.drop(1).collect { asItWasEmptied += hub.mesh.state.value }
+        }
+        hub.mesh.close()
+        assertIs<SeamState.Torn>(asItWasEmptied.single())
     }
 
     /** The same for one that ends by itself, as its last peer leaves. */

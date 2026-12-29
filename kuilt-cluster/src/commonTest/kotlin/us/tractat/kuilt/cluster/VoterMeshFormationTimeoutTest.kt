@@ -1,11 +1,13 @@
 package us.tractat.kuilt.cluster
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -159,6 +161,35 @@ class VoterMeshFormationTimeoutTest {
                 },
                 { assertEquals(1, abandonedFromLower.closeCalls, "${LOWER.value}→${STALLED.value} close calls") },
                 { assertEquals(1, abandonedFromMiddle.closeCalls, "${MIDDLE.value}→${STALLED.value} close calls") },
+            )
+        }
+
+    /**
+     * An address book sends one voter's dial back to itself. Nobody dials again before all have met, so without a word the
+     * assembly would wait out its whole limit, and name no cause.
+     */
+    @Test
+    fun aDialThatLeadsBackToItsOwnVoterFailsTheFormationAtOnce() =
+        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+            val fabric = InMemoryVoterFabric(VOTERS)
+            val failure = assertFailsWith<IllegalStateException> {
+                backgroundScope.assembleVoterMesh(
+                    voters = VOTERS,
+                    sourceOf = fabric::sourceOf,
+                    dial = { dialer, target -> fabric.dial(dialer, if (dialer == LOWER) PeerId(LOWER.value) else target) },
+                    dispatcher = StandardTestDispatcher(testScheduler),
+                    raftConfig = voterMeshSimConfig(),
+                    random = Random(VOTER_MESH_SIM_SEED),
+                    handshakeTimeout = FORMATION_TIMEOUT * BOUND_HEADROOM,
+                    dialTimeout = FORMATION_TIMEOUT * BOUND_HEADROOM,
+                    formationTimeout = FORMATION_TIMEOUT,
+                    backoffBase = 20.milliseconds,
+                    backoffCap = 200.milliseconds,
+                )
+            }
+            assertAll(
+                { assertFalse(failure is CancellationException, "$failure is not the time limit") },
+                { assertEquals(0, testScheduler.currentTime) },
             )
         }
 
