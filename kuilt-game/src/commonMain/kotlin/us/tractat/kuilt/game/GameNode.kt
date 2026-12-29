@@ -697,11 +697,17 @@ public suspend fun CoroutineScope.gameJoin(
  * `maxSpectators >= 1`. If spectators are disabled (the default) or the cap is already reached,
  * [gameSpectate] throws [SpectatorsClosedException] immediately — never a silent hang.
  *
- * **Permanent role — no promotion.** A spectator's [GameSession.node] role is permanently
- * [RaftRole.Learner]. Unlike [gameJoin]'s learner, which the host promotes to voter on
- * admission, a spectator is never promoted. To play, he closes this session and comes back through
- * [gameJoin], under the same peer id if he likes. Promoting one mid-game, which handing a live
- * game's leadership to a spectator would need, is deferred to #1445.
+ * **No promotion.** A spectator's [GameSession.node] role stays [RaftRole.Learner]. Unlike [gameJoin]'s
+ * learner, he is not promoted to voter on admission. To play, he closes this session and comes back
+ * through [gameJoin], under the same peer id if he likes, and gets a seat if one is open. A player the
+ * host has evicted gets none again in this session once every seat has been taken for the first time.
+ * Promoting a spectator mid-game, which handing a live game's leadership to him would need, is deferred
+ * to #1445. One thing can still seat him: any peer can write his entry on the lobby board (#3080), and
+ * the host believes one that says he plays.
+ *
+ * **Losing his place.** With a `livenessConfig` the host gives a spectator's place away once his link has
+ * been gone for longer than the `reconnectWindow`. If his link comes back later he is let in again when a
+ * place is free. If the gallery is full by then, he gets no more of the game, and nothing tells him.
  *
  * **Coming back to watch after leaving a seat.** A voter who called [GameSession.leave] and returns here
  * under the same peer id gives his seat up first, and is a learner once the host has freed it. Only a
@@ -1077,9 +1083,10 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
  *     [allowSpectators] is `false`.
  *
  * A spectator gives his place up in two ways (#4837): he comes back to play and gets a seat, or his link is gone
- * for longer than [reconnectWindow]. Neither is read off the board alone, which any peer can write (#3080). He tells
- * nobody that he leaves, since [GameSession.leave] does nothing for a spectator. With no [reconnectWindow] nobody
- * decides that he is gone, as for a voter's seat.
+ * for longer than [reconnectWindow]. Only the second goes by his link. The first goes by his entry on the board, which any
+ * peer can write (#3080): while he is connected and a seat is open, a false "present" takes him out of the gallery and
+ * seats him. He tells nobody that he leaves, since [GameSession.leave] does nothing for a spectator. With no
+ * [reconnectWindow] nobody decides that he is gone, as for a voter's seat.
  *
  * A voter who left and came back to watch can still hold his seat (#3684). While the gallery is open he
  * waits, without holding up anyone else or taking a place, until the seat is free. The liveness monitor
@@ -1150,7 +1157,7 @@ private suspend fun freePlacesOfTheGone(seam: Seam, membership: HostMembership, 
                 }
             }
             // The change is made here, so that a link that comes back does not cancel it half way.
-            for (spectator in gone) if (isAway(spectator)) membership.dismissSpectator(spectator)
+            for (spectator in gone) membership.dismissSpectator(spectator) { isAway(spectator) }
         }
     }
 }

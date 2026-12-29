@@ -217,7 +217,8 @@ class GamePresenceRejoinTest {
 
     /**
      * Two live instances under one id. Each takes the other's entry for an old one, and if each answered every such entry
-     * they would write for ever. With as many answers left to each, the one that declared later has the last word.
+     * they would write for ever. With as many answers left to each, the one that declared later has the last word: it had
+     * met the other's entry, so it counted higher, whatever its clock said.
      */
     @Test
     fun `two live instances come to rest and the later one has the last word`() = twoLiveInstances(secondClock = 1.hours)
