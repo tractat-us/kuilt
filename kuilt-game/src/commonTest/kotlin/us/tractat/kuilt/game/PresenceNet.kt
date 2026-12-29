@@ -66,7 +66,7 @@ internal class PresenceNet(
         override val peers = MutableStateFlow(setOf(selfId))
         override val state = MutableStateFlow<SeamState>(SeamState.Woven)
         override val capability = testCapabilityFlow()
-        private val inbox = Channel<Swatch>(Channel.UNLIMITED)
+        private val inbox = Channel<Swatch>(MORE_THAN_EVER_WAITS)
 
         /** Runs once the replicator has a frame, and before any collector of its state: where another thread can get in. */
         var afterFrame: () -> Unit = {}
@@ -89,7 +89,9 @@ internal class PresenceNet(
                 val late = if (maxDelay == Duration.ZERO) 0L else random.nextLong(maxDelay.inWholeMilliseconds)
                 scope.launch {
                     if (late > 0) delay(late.milliseconds)
-                    live[to]?.takeIf { linked(selfId, to) }?.inbox?.trySend(Swatch(payload.copyOf(), selfId))
+                    val inbox = live[to]?.takeIf { linked(selfId, to) }?.inbox ?: return@launch
+                    val taken = inbox.trySend(Swatch(payload.copyOf(), selfId))
+                    check(taken.isSuccess || taken.isClosed) { "rig: ${to.value} reads too slowly" }
                 }
             }
         }
@@ -106,5 +108,9 @@ internal class PresenceNet(
             state.value = SeamState.Torn(CloseReason.Normal)
             inbox.close()
         }
+    }
+
+    private companion object {
+        const val MORE_THAN_EVER_WAITS = 1_024
     }
 }

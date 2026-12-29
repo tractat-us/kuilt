@@ -34,6 +34,7 @@ import kotlin.time.Instant
  * One peer id lives several times, and at the end every board says what the last life declared last (#4828).
  *
  * Random runs against a plain model. The net delays and repeats frames, and the clock of each life is as [Run.nextSkew] says.
+ * On the JVM alone, where they take 5 s: the code is common, and a native test binary takes half a minute.
  */
 class PresenceBoardModelTest {
     private class Run(

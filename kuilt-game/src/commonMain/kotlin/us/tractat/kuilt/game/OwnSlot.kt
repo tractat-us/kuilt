@@ -62,10 +62,11 @@ internal class OwnSlot(private val replica: ReplicaId, private val random: Rando
     fun says(board: EphemeralMap<String>, value: String): Boolean = last?.value == value && board.entries[replica] == last
 
     /**
-     * Put [value] in the slot, above what is there. Its count is [now], or more than the slot's if that is ahead of the clock.
+     * Put [value] in the slot, above what is there. Its count is [now]. If the slot's is not behind that, it is a random step above
+     * the slot's, up to a second.
      *
-     * Then it is a random step more, up to a second. Two runs that both meet one old entry, on boards that are apart, would
-     * otherwise write the same count, and each board would keep its own for good. One of them may be dead by then.
+     * With a step of one, two runs that both meet one old entry, on boards that are apart, would write the same count, and each
+     * board would keep its own for good. One of the two may be dead by then.
      */
     private fun write(board: EphemeralMap<String>, value: String, now: Long, isAnswer: Boolean = false): Patch<EphemeralMap<String>>? {
         val held = board.entries[replica]?.clock ?: 0L

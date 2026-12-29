@@ -243,10 +243,12 @@ class GamePresenceRejoinTest {
             second.declareSpectate()
             advance(SETTLED)
             val settled = everywhere()
+            advance(FRAME_TIME * 10)
+            assertEquals(settled, everywhere(), "they are at rest")
             advance(PAST_ANTI_ENTROPY)
             assertAll(
                 { assertEquals(listOf("spectate", "spectate", "spectate"), settled.map { it?.value }, "the later one") },
-                { assertEquals(settled, everywhere(), "nobody wrote again") },
+                { assertEquals(settled, everywhere(), "and stay so") },
             )
 
             // Neither has an answer left.
