@@ -232,8 +232,9 @@ class HeartbeatPartitionDetectorSlowLinkTest {
 
     /**
      * One end only watches and the other only answers, while a frame goes out, at several rates and sizes, begun at several times between
-     * two looks. Nobody is lost. On one link, where the detector goes by the flush, a frame of about 20 s can end between two looks, which
-     * is seen too late: up to 3 of these 36 give a `Timeout` that is taken back 5 s later.
+     * two looks. Nobody is lost. A frame of about 20 s can end between two looks, which is seen too late, and gives a `Timeout` that is
+     * taken back 5 to 10 s later. These 36 have at most 3 of them, all on a single link. With slower links and other sizes there are
+     * more, also on a mesh: about 30 of 50 at 12 KiB/s and less, and 5 of 50 on a mesh of 20 KiB/s.
      */
     @Test
     fun aPeerThatOnlyAnswersIsKeptWhateverTheRateAndTheMoment() = slowTest {
@@ -257,6 +258,59 @@ class HeartbeatPartitionDetectorSlowLinkTest {
             { assertTrue(seen.getValue("link").size <= 3, "${seen["link"]}") },
             { assertEquals(emptyList(), seen.values.flatten().filter { "Lost" in it }) },
         )
+    }
+
+    /**
+     * The peer only answers, and this end sends one frame after another, or three at once, for 20 minutes. Its answers come late on the
+     * slowest links, so there it is called unresponsive now and then. Nobody is lost, and from 20 KiB/s on nothing is said at all.
+     */
+    @Test
+    fun aHealthyPeerWhileThisEndSendsAllTheTime() = slowTest {
+        val lost = mutableListOf<String>()
+        val said = mutableMapOf<Int, Int>()
+        for (mesh in listOf(false, true)) for (kibPerSecond in listOf(8, 12, 20, 40, 200)) for (seconds in listOf(6, 30, 80)) for (atOnce in listOf(1, 3)) {
+            val net = Net(kibPerSecond * KIB)
+            val (near, far) = if (mesh) net.mesh(this) else net.seams(this)
+            val answers = answerPings(far)
+            val events = watch(near)
+            delay(6.seconds)
+            val senders = List(atOnce) { sendsAllTheTime(near, bytes = minOf(seconds * kibPerSecond, 16_000) * KIB) }
+            delay(20.minutes)
+            if (events.any { "Lost" in it }) lost += "mesh=$mesh, $kibPerSecond KiB/s, $seconds s, $atOnce at once: $events"
+            said[kibPerSecond] = (said[kibPerSecond] ?: 0) + events.size
+            senders.forEach { it.cancel() }
+            answers.cancel()
+            near.close()
+            far.close()
+            delay(1.seconds)
+        }
+        assertAll(
+            { assertEquals(emptyList(), lost) },
+            { assertEquals(mapOf(20 to 0, 40 to 0, 200 to 0), said.filterKeys { it >= 20 }) },
+            { assertTrue(said.getValue(8) > 0, "rig: at 8 KiB/s its answers are late, $said") },
+        )
+    }
+
+    /** Each ping waits behind the next frame. Only the first of them is an excuse, so the 75 s grow by one frame and two looks at most. */
+    @Test
+    fun aSilentPeerIsLostOneFrameLaterWhileThisEndSendsAllTheTime() = slowTest {
+        for (mesh in listOf(false, true)) for (kib in listOf(80, 200, 400)) {
+            val net = Net(bytesPerSecond = 20 * KIB)
+            val (near, far) = if (mesh) net.mesh(this) else net.seams(this)
+            val reads = backgroundScope.launch { far.incoming.collect { } }
+            val began = currentTime.milliseconds
+            val events = watch(near)
+            val sender = sendsAllTheTime(near, kib * KIB)
+            delay(10.minutes)
+            val what = "mesh=$mesh, $kib KiB: ${events.since(began)}"
+            assertEquals(listOf("Timeout", "Lost"), events.map { it.substringAfter(' ') }, what)
+            assertTrue(events.since(began).last().second() <= 75 + kib / 20 + 10, what)
+            sender.cancel()
+            reads.cancel()
+            near.close()
+            far.close()
+            delay(1.seconds)
+        }
     }
 
     // ── over a mesh of two on a slow link ─────────────────────────────────────
@@ -395,6 +449,14 @@ class HeartbeatPartitionDetectorSlowLinkTest {
     private fun TestScope.answerPings(seam: Seam) = backgroundScope.launch {
         seam.incoming.collect {
             if (HeartbeatPartitionDetector.isPingFrame(it)) seam.sendTo(self, HeartbeatPartitionDetector.pongPayload())
+        }
+    }
+
+    /** Begins a frame of [bytes] whenever the last one has left this device. */
+    private fun TestScope.sendsAllTheTime(seam: Seam, bytes: Int) = backgroundScope.launch {
+        while (true) {
+            if (runCatchingCancellable { seam.sendTo(target, ByteArray(bytes)) }.isFailure) awaitCancellation()
+            seam.flush(Duration.INFINITE)
         }
     }
 

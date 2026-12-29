@@ -47,8 +47,8 @@ internal fun areASign(bytes: Long, time: Duration, most: Long = MOST_BYTES_WITHO
 /**
  * For how long in all this end's own full queue may excuse a silent peer: one hour.
  *
- * It is a backstop, and does not bound how long a peer that has gone is kept. The excuse holds only while some link counts what arrives, and
- * such a link lets its far end go by itself after 10 s in which it takes nothing. This is for a peer that goes on taking and says nothing.
+ * It is a backstop for one ping that waits that long, since a ping that has gone out ends the excuse ([Silence]). The excuse holds only
+ * while some link counts what arrives, and such a link lets its far end go by itself after 10 s in which it takes nothing.
  *
  * An hour is what the default queue, a frame of 16 MiB and 4 MiB behind it, needs on the slowest link that is kept, of 6.5 KB/s.
  */
@@ -91,12 +91,19 @@ internal class ArrivingBytes(private val most: Long = MOST_BYTES_WITHOUT_A_FRAME
 /**
  * How long a peer has been silent, without the time in which a ping of ours was still waiting on this device. A peer cannot answer
  * what has not been sent. In milliseconds, on the detector's clock. Used by one coroutine.
+ *
+ * **Only one wait is excused between two signs of life.** Once a ping that waited has gone out, the peer has something to answer. While
+ * this end sends all the time, the next ping waits behind the next frame. If that were an excuse as well, a peer that has died would be
+ * kept for the whole [longestExcuse].
  */
 internal class Silence(private val longestExcuse: Duration = LONGEST_EXCUSE) {
     private var heardAt = Long.MIN_VALUE
     private var lookedAt = Long.MIN_VALUE
     private var excused = 0L
     private var waited = false
+
+    /** A ping that waited has gone out since the last sign of life. */
+    private var asked = false
 
     /**
      * Once a ping has stopped waiting, the silence starts again from there: the ping has only just gone, and its answer is still to come.
@@ -106,14 +113,21 @@ internal class Silence(private val longestExcuse: Duration = LONGEST_EXCUSE) {
      * @param canTell whether the seam can still tell what arrives. If not, the ping may have stopped waiting because its link is gone.
      */
     fun at(now: Long, heardAtNow: Long, pingWaits: Boolean, canTell: Boolean): Long {
-        if (heardAtNow != heardAt) excused = 0
+        val heard = heardAtNow != heardAt
+        if (heard) {
+            excused = 0
+            asked = false
+        }
         heardAt = heardAtNow
         val sinceLook = (now - maxOf(lookedAt, heardAt)).coerceAtLeast(0)
+        val hasJustGone = !asked && !pingWaits && waited && canTell
         val more = when {
+            asked -> 0
             pingWaits -> sinceLook
-            waited && canTell -> now - heardAt - excused
+            hasJustGone -> now - heardAt - excused
             else -> 0
         }
+        if (hasJustGone && !heard) asked = true
         excused = (excused + more).coerceAtMost(longestExcuse.inWholeMilliseconds)
         waited = pingWaits
         lookedAt = now

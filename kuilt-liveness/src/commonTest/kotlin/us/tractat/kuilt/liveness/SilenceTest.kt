@@ -27,6 +27,24 @@ class SilenceTest {
         )
     }
 
+    /** While this end sends all the time, the next ping waits as well. The last one is still unanswered. */
+    @Test
+    fun onlyOneWaitIsExcusedUntilTheNextSignOfLife() {
+        silence.at(now = 0, heardAtNow = 0, pingWaits = false, canTell = true)
+        silence.at(now = 10, heardAtNow = 0, pingWaits = true, canTell = true)
+        val out = silence.at(now = 20, heardAtNow = 0, pingWaits = false, canTell = true)
+        val waitsAgain = listOf(30L, 40L).map { silence.at(now = it, heardAtNow = 0, pingWaits = true, canTell = true) }
+        val outAgain = silence.at(now = 50, heardAtNow = 0, pingWaits = false, canTell = true)
+        silence.at(now = 60, heardAtNow = 55, pingWaits = false, canTell = true)
+        val afterASign = silence.at(now = 70, heardAtNow = 55, pingWaits = true, canTell = true)
+        assertAll(
+            { assertEquals(0, out) },
+            { assertEquals(listOf(10L, 20L), waitsAgain) },
+            { assertEquals(30, outAgain, "nor does the silence start again when the second one gets out") },
+            { assertEquals(5, afterASign, "the 5 before the ping waited") },
+        )
+    }
+
     @Test
     fun theExcuseEnds() {
         silence.at(now = 0, heardAtNow = 0, pingWaits = false, canTell = true)

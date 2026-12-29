@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -58,7 +59,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -138,9 +139,29 @@ class SlowLinkRoomTest {
         }
     }
 
+    /**
+     * The other direction: the host sends all the time in the healthy room, so each ping in the dead one waits behind the next frame. The
+     * pings that got out were read by nobody, and once enough of them lay there the whole link stood still. It took an hour, and may take a
+     * minute longer than with a quiet host, for the one ping that is excused.
+     */
+    @Test
+    fun soItIsWhileTheHostSendsAllTheTimeInTheOtherRoom() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        for ((kibPerSecond, frame) in listOf(50 to 300, 50 to 400, 50 to 550, 50 to 700, 200 to 1024)) {
+            deadRoomBesideAHealthyOne(lostBy = 270, kibPerSecond) { host, _ ->
+                while (true) if (runCatchingCancellable { host.broadcast(ByteArray(frame * KIB)) }.isFailure) awaitCancellation()
+            }
+        }
+    }
+
     /** Two rooms on two channels of one link. The joiner's end of the first stops without a word. The healthy one never says a thing. */
     private fun aDeadRoomBesideAHealthyOne(lostBy: Int, traffic: suspend (Seam) -> Unit = {}) = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val (h, j) = meshes(slowLink(KIB * KIB)).toList().map { MuxSeam(it, backgroundScope) }
+        deadRoomBesideAHealthyOne(lostBy, kibPerSecond = KIB) { _, joiner -> traffic(joiner) }
+    }
+
+    /** [traffic] is given the healthy room's busy channel, at the host and at the joiner. */
+    private suspend fun TestScope.deadRoomBesideAHealthyOne(lostBy: Int, kibPerSecond: Int, traffic: suspend (Seam, Seam) -> Unit) {
+        val ends = meshes(slowLink(kibPerSecond * KIB)).toList()
+        val (h, j) = ends.map { MuxSeam(it, backgroundScope) }
         val dying = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
         val hostOfDead = room(h.channel(1), SessionRole.Host)
         val dead = room(j.channel(1), SessionRole.Joiner, dying)
@@ -150,16 +171,21 @@ class SlowLinkRoomTest {
         joiner.roster.first { it.isNotEmpty() }
         val ofTheDead = losses(hostOfDead)
         val ofTheHealthy = losses(host, joiner)
-        backgroundScope.launch { host.channel("busy").incoming.collect { } }
-        backgroundScope.launch { traffic(joiner.channel("busy")) }
+        val busy = host.channel("busy") to joiner.channel("busy")
+        for (end in busy.toList()) backgroundScope.launch { end.incoming.collect { } }
+        val sending = backgroundScope.launch { traffic(busy.first, busy.second) }
         delay(10.seconds)
         dying.cancel()
-        delay(1.hours)
+        val died = currentTime / 1000
+        delay(90.minutes)
         assertAll(
-            { assertEquals(listOf("Partitioned", "Left"), ofTheDead.map { it.split(' ')[1] }, "$ofTheDead") },
-            { assertTrue(ofTheDead.last().substringBefore('s').toInt() <= 10 + lostBy, "$ofTheDead") },
-            { assertEquals(emptyList(), ofTheHealthy) },
+            { assertEquals(listOf("Partitioned", "Left"), ofTheDead.map { it.split(' ')[1] }, "died at $died s, $ofTheDead") },
+            { assertTrue(ofTheDead.last().substringBefore('s').toInt() - died <= lostBy, "died at $died s, $ofTheDead") },
+            { assertEquals(emptyList(), ofTheHealthy, "died at $died s") },
         )
+        sending.cancel()
+        ends.forEach { it.close() }
+        delay(100.seconds)
     }
 
     /** [over] makes the two seams of the two ends of one link. By default they are the link's own. */

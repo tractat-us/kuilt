@@ -53,10 +53,13 @@ private val logger = KotlinLogging.logger("us.tractat.kuilt.liveness.HeartbeatPa
  * a sign of life, and silence does not count while a ping of ours still waits behind a frame of this end. [HeartbeatConfig.timeout]
  * has the limits.
  *
- * Whether a ping waits, this end sees by its own [Seam.sendTo], which on a mesh, on a hub's room and on a composite returns once the link
- * has taken the frame. A seam that only queues the frame, as one over a single link does, is asked with [Seam.flush]. That is about
- * every peer of the seam, so it is asked only on a seam of two. **A seam of more than two whose `sendTo` returns before its link has
- * the frame gets no such excuse,** and a peer there is judged by its silence while a large frame goes out to it.
+ * Whether a ping waits, this end sees by its own [Seam.sendTo], which on a mesh and on a hub's room returns once the link has taken the
+ * frame. A seam over a single link only queues it, as one that a TCP, WebSocket or WebRTC joiner gets does. Such a seam is asked with
+ * [Seam.flush]. That is about every peer of the seam, so it is asked only on a seam of two. A mux, a composite and a tiered seam are as
+ * good as what is below them.
+ *
+ * **A seam of more than two whose `sendTo` returns before its link has the frame gets no such excuse,** and a peer there is judged by
+ * its silence while a large frame goes out to it. A composite or a tiered seam of more than two over single links is one.
  *
  * **Clock injection:** [clock] is never [kotlin.time.Clock.System] — it is injected by the
  * caller so tests can use a fixed value and [runTest] virtual time controls all delays.
