@@ -149,6 +149,8 @@ goes the same way. The model draws from two nonces, so it shows that nothing bou
   The old link is replaced, so what was unread there can be cut with it, as with any replaced link (`lost:window`).
 - **Both ends dial at once,** each with a drop counted. That takes three links: the old one and two new ones. The two new ones tie, the nonce
   chooses, and both ends choose alike, over a healthy link (`peerDoubtBoth`) and over a dead one (`peerDoubtBothDead`).
+  What is asked there is `Agree`: if any link is alive in the end, both are on it. `OnLive` asks for more than three links can give. Each opens
+  once, so all three can be used up while the pair still forms, before anybody has a dead link to doubt. TLC finds that end in 26 steps.
 - **An end that dials over a healthy link time and again** never settles (`peerDoubtStormOne`), since each new link wins. Without the rule the smallest nonce ends that
   (`peerDoubtStormTieOne`). **So the rule needs its second half: such a dial has a reason, and there is one for each reason.** That cannot come from the mesh. It is
   for the fabric to keep, and `nw-send.md` says how.
@@ -510,7 +512,7 @@ rows, H2 and H3 took about 4 minutes with `JOBS=3` on a loaded 16-core laptop. A
 holds takes several minutes: see `expected.txt`. `TIMEOUT`, in seconds, fences one run, and a run that does
 not finish prints `ERROR`. The 75 `silent…` rows took about 20 minutes with `JOBS=2`, and those 193 rows about 40. With
 the `peer…` rows there were 330. They took 36 minutes with `JOBS=6`, on a machine busy with other work. The `peerDoubt…` rows came after that.
-Those with three links took up to 40 minutes on the same machine.
+Those with three links took up to 50 minutes on the same machine, and need a `TIMEOUT` to match.
 
 The new constants leave the older variants as they were: `mergedTwo`, `f1wireTwo`, `numMarkTwo` and `reviewedCapTwo`
 reach the same number of states as before them. After the first three of the four of #4572, the 40 rows that hold in ten older variants do too. After `Doubt` and `DoubtCounts`, 69 rows of older two-link variants gave the verdicts that they gave before.

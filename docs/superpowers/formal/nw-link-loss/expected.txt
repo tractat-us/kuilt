@@ -460,6 +460,10 @@ peerDoubtBoth NothingLost holds
 peerDoubtBoth Agree holds
 peerDoubtBoth DrainsEnd holds
 peerDoubtBoth NothingHeld holds
+peerDoubtBothDead NoSplit holds
+peerDoubtBothDead NothingLost holds
+peerDoubtBothDead Agree holds
+peerDoubtBothDead NothingHeld holds
 peerDoubtBothTwo NoReorder holds
 peerDoubtBothTwo NoDup holds
 # An end that dials over a healthy link time and again: with the rule it never settles, without it the smallest nonce ends it.
