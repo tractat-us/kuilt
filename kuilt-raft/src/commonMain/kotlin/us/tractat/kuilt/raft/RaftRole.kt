@@ -5,8 +5,14 @@ package us.tractat.kuilt.raft
  *
  * A node listed in [ClusterConfig.learners] is a [Learner]: it receives log
  * replication from the leader, counts toward no quorum, and does not stand for election.
- * A voter that is made a learner keeps its role until that change is committed,
- * and may be elected until then, since the group can need it to finish the change.
+ *
+ * **The exception is a voter that is made a learner.** It keeps its role until it knows
+ * that this change is committed, and may be elected until then, since the group can need
+ * it to finish the change. A node that restarts has forgotten what is committed. So with
+ * that change still in its log it is a [Follower] again until a leader tells it, however
+ * long ago the change was made. If the whole group restarts, it may even be [Leader] for
+ * a moment. The voters do not follow it, so it commits nothing, and steps down.
+ *
  * A learner can still call [RaftNode.propose]; the call forwards to the current
  * leader like any non-leader role, and the committed entry replicates back.
  */
@@ -37,8 +43,8 @@ public sealed interface RaftRole {
     public data object Candidate : RaftRole
 
     /**
-     * This node is a non-voting learner: it receives replicated entries but
-     * never votes and never leads.
+     * This node is a learner: it receives replicated entries, its vote counts
+     * for nothing, and it does not stand for election.
      *
      * Learners appear in [ClusterConfig.learners], not [ClusterConfig.voters].
      * [RaftNode.propose] on a learner forwards the command to the current leader
