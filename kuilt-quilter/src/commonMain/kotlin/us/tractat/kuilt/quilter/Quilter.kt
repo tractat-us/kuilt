@@ -1208,8 +1208,8 @@ public class Quilter<S : Quilted<S>>(
      * seam with a queue it returns once the row is queued, and a peer that is behind would get every row (#4572).
      *
      * **A peer that never reads costs the others time.** The wait ends after [QuilterConfig.antiEntropyInterval], so they get one row for
-     * each interval, for as long as that peer is there. The cut is the minimum over all peers, so it waits for that peer
-     * anyway. Nothing else waits: deltas, acks, resends and [close] go on.
+     * each interval, for as long as that peer is there. (A mesh lets a peer go that takes nothing for ten seconds.) The cut
+     * is the minimum over all peers, so it waits for that peer anyway. Nothing else waits: deltas, acks, resends and [close] go on.
      *
      * A seam that answers [FlushOutcome.Unsupported] does not hold the next row back.
      */
