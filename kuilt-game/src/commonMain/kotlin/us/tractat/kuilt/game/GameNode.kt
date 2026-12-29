@@ -3,6 +3,7 @@
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -11,12 +12,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
@@ -700,7 +703,12 @@ public suspend fun CoroutineScope.gameJoin(
  *
  * **Host opt-in required.** The host must call [gameHost] with `allowSpectators = true` and
  * `maxSpectators >= 1`. If spectators are disabled (the default) or the cap is already reached,
- * [gameSpectate] throws [SpectatorsClosedException] immediately — never a silent hang.
+ * [gameSpectate] throws [SpectatorsClosedException] — never a silent hang. It does so once no leader has
+ * spoken to this peer for `raftConfig.electionTimeoutMax`, since a spectator who comes back to a full
+ * gallery can still have his place in it.
+ *
+ * **Coming back.** A spectator who returns with his old [storage] waits for the host like any other. If the
+ * host is gone, that ends in [SpectateTimeoutException].
  *
  * **No promotion.** A spectator's [GameSession.node] role stays [RaftRole.Learner]. Unlike [gameJoin]'s
  * learner, he is not promoted to voter on admission. To play, he closes this session and comes back
@@ -807,7 +815,7 @@ public suspend fun CoroutineScope.gameSpectate(
         ),
     )
 
-    awaitSpectatorAdmissionOrThrow(node, presence, spectateAdmissionTimeout)
+    awaitSpectatorAdmissionOrThrow(node, presence, self, spectateAdmissionTimeout, raftConfig.electionTimeoutMax)
     return GameSession(node, seam, appMux)
 }
 
@@ -866,39 +874,68 @@ private fun requireSessionPeerSeating(placement: ConsensusPlacement, entryPoint:
 }
 
 /**
- * Races spectator admission against the spectators-closed signal, with a backstop timeout.
+ * Waits for the host's answer to a spectator, with a backstop timeout.
  *
- * Returns normally when the node's [RaftNode.commitIndex] advances past zero — this is the
- * first AppendEntries from the host after the spectator has been added to the cluster config.
- * Throws [SpectatorsClosedException] if [presence] signals spectators-closed.
- * Throws [SpectateTimeoutException] if [timeout] elapses before either signal arrives.
- *
- * **Why `commitIndex > 0` signals admission:** a spectator node starts in a vacuous cluster
- * (`voters = {}`) and receives no AppendEntries until the host's leader commits a membership
- * change that adds the spectator to its learner set. The first replication the spectator
- * receives advances its `commitIndex` beyond zero. Config entries are withheld from
- * `_committed` / `committedFrom()`, so role and committed-log observation are not viable
- * signals here — `commitIndex` is.
+ * Returns normally once a leader has let him in ([spectatorAnswers]). Throws [SpectatorsClosedException] if the gallery
+ * is closed to him. Throws [SpectateTimeoutException] if [timeout] elapses before either.
  */
 private suspend fun awaitSpectatorAdmissionOrThrow(
     node: RaftNode,
     presence: GamePresence,
+    self: NodeId,
     timeout: Duration,
+    leaderSpeaksWithin: Duration,
 ) {
     val admitted = withTimeoutOrNull(timeout) {
-        merge(
-            node.commitIndex.asSpectatorAdmissionFlow(),
-            presence.spectatorsClosed.asSpectatorRejectionFlow(),
-        ).first()
+        spectatorAnswers(node, presence, self, leaderSpeaksWithin).first()
     } ?: throw SpectateTimeoutException()
 
     if (!admitted) throw SpectatorsClosedException()
 }
 
+/** What the host has said to a spectator so far. */
+private enum class SpectatorAnswer { None, Admitted, Closed }
+
+/**
+ * Emits `true` once a leader has let the spectator [self] in, and `false` once the gallery is closed to him.
+ *
+ * **Let in** is a [RaftNode.commitIndex] above zero together with a [RaftNode.leader]. A leader speaks to a node only
+ * once its own config has it, and the node cannot tell a config that names it from the one it was started with. The
+ * leader is asked for because a restored snapshot sets the commit index with no host in sight (#4923).
+ *
+ * **Closed** is a mark for everybody on the board, and it stands while the gallery is full. So a spectator who comes back
+ * can still have his place under it. The mark counts once no leader has spoken to him as a learner for
+ * [leaderSpeaksWithin], in which a leader speaks to everyone in its config. A former voter whose seat is not free yet
+ * hears the leader too, but has no place, so a closed gallery turns him away.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun spectatorAnswers(
+    node: RaftNode,
+    presence: GamePresence,
+    self: NodeId,
+    leaderSpeaksWithin: Duration,
+): Flow<Boolean> =
+    combine(presence.spectatorsClosed, node.commitIndex, node.leader, node.membership) { closed, commitIndex, leader, config ->
+        val heard = commitIndex > 0L && leader != null
+        when {
+            heard && (!closed || self in config.learners) -> SpectatorAnswer.Admitted
+            closed -> SpectatorAnswer.Closed
+            else -> SpectatorAnswer.None
+        }
+    }.distinctUntilChanged().transformLatest { answer ->
+        when (answer) {
+            SpectatorAnswer.None -> Unit
+            SpectatorAnswer.Admitted -> emit(true)
+            SpectatorAnswer.Closed -> {
+                delay(leaderSpeaksWithin)
+                emit(false)
+            }
+        }
+    }
+
 /**
  * Suspends until [predicate] matches an element of this flow, then emits [value] — the shared
- * shape behind [asSpectatorAdmissionFlow], [asSpectatorRejectionFlow], [asAdmissionFlow], and
- * [asRejectionFlow]: each races a "did the thing happen" signal against a timeout via [merge]
+ * shape behind [asAdmissionFlow] and [asRejectionFlow]: each races a "did the thing happen" signal against a timeout via [merge]
  * and [kotlinx.coroutines.flow.first], so they all reduce to "wait for a match, then emit a
  * fixed Boolean".
  */
@@ -907,23 +944,6 @@ private fun <T> Flow<T>.firstMatchThenEmit(value: Boolean, predicate: (T) -> Boo
         first(predicate)
         emit(value)
     }
-
-/**
- * Maps the commit-index flow to a Boolean emission: `true` once the index advances past zero.
- *
- * This is the spectator admission signal: `commitIndex > 0` means the host has committed the
- * membership change that adds this spectator to the cluster learner set and is replicating.
- */
-private fun StateFlow<Long>.asSpectatorAdmissionFlow(): Flow<Boolean> =
-    firstMatchThenEmit(true) { index -> index > 0L }
-
-/**
- * Maps the spectators-closed flow to a Boolean emission: `false` once the signal is `true`.
- *
- * Emits nothing while spectators are still open.
- */
-private fun Flow<Boolean>.asSpectatorRejectionFlow(): Flow<Boolean> =
-    firstMatchThenEmit(false) { closed -> closed }
 
 /**
  * Races admission against roster-full signal, with a backstop timeout.
@@ -956,7 +976,9 @@ private suspend fun awaitAdmissionOrThrow(
  * every node that has not read its storage yet.
  *
  * The config is the latest in the node's log, not the latest committed one, which [RaftNode] does not show. So a
- * promotion that is undone because the host lost its leadership can still pass for a seat.
+ * promotion that is undone because the host lost its leadership can still pass for a seat. So can the old seat of a
+ * player who comes back with an empty log, while the host is seating him again: a long log arrives in several messages,
+ * and after an early one its latest config can be the one that seated him before (#4924).
  */
 private fun RaftNode.asAdmissionFlow(self: NodeId): Flow<Boolean> =
     combine(membership, leader) { config, leader -> leader != null && self in config.voters }
@@ -1103,7 +1125,7 @@ private suspend fun CoroutineScope.admitToReturnPolicy(
  * A voter who left and came back to watch can still hold his seat (#3684). While the gallery is open he
  * waits, without holding up anyone else or taking a place, until the seat is free. The liveness monitor
  * frees it. With no monitor nobody does, so he stays a voter: he follows the game as one, and never
- * enters the gallery. A closed gallery turns him away at once, seated or not.
+ * enters the gallery. A closed gallery turns him away, seated or not.
  *
  * Rejection is REACTIVE, not proactive: the `:sc` signal is only published AFTER a would-be
  * spectator has declared, guaranteeing that its Quilter is already subscribed and will receive
