@@ -71,6 +71,39 @@ class FugueRightOriginUnderSameParentTest {
     }
 
     /**
+     * A right origin that this copy has never had counts as the front of the list. So the element comes after its siblings, though
+     * its higher id would put it first in a tie.
+     */
+    @Test
+    fun `an element whose right origin is missing comes after one typed at the end`() {
+        val list = listOf(rightOfHead(1, rightOrigin = null), rightOfHead(2, rightOrigin = 9))
+        assertReads(listOf(1, 2), list)
+    }
+
+    /** Only a faulty peer names a right origin that is higher than the element. It counts as missing, also when it is there. */
+    @Test
+    fun `an element whose right origin is higher than itself reads as if that were missing`() {
+        val list = listOf(rightOfHead(1, rightOrigin = null), rightOfHead(2, rightOrigin = 9))
+        val named = FugueOp.Insert(id(9), 9, parent = id(1), side = FugueSide.Right, rightOrigin = null)
+        assertReads(listOf(1, 9, 2), list + named)
+    }
+
+    /** [ops] read [expected], whichever comes last, and also when the last one was compacted and is known by its place. */
+    private fun assertReads(expected: List<Int>, ops: List<FugueOp.Insert<Int>>) {
+        assertEquals(expected, ops.fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }.toList())
+        assertEquals(expected, ops.reversed().fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }.toList(), "the other way round")
+        val child = FugueOp.Insert(id(20), 20, parent = id(2), side = FugueSide.Right, rightOrigin = null)
+        val compacted = (ops + child).fold(Fugue.empty<Int>()) { list, op -> list.apply(op) }
+            .apply(FugueOp.Compact(mapOf(id(2) to ops[1].place())))
+        assertEquals(expected.map { if (it == 2) 20 else it }, compacted.toList(), "with 2 compacted and 20 after it")
+    }
+
+    private fun id(n: Int) = FugueId(lamport = n.toLong(), replicaId = ReplicaId("R"), seq = n.toLong())
+
+    private fun rightOfHead(n: Int, rightOrigin: Int?) =
+        FugueOp.Insert(id(n), n, parent = FugueId.HEAD, side = FugueSide.Right, rightOrigin = rightOrigin?.let(::id))
+
+    /**
      * What used to be the honest way in. Four replicas each insert into an empty list, and two more insert after one
      * of those. The compactor removes and compacts the two parents before the children reach it: every
      * replica had delivered the parents, and nothing it had heard told it of the children. Both

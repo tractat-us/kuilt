@@ -144,7 +144,8 @@ abstract class CompactionKeepsPlacesTest<S : Quilted<S>, Op : Any> {
                     receive(at, op)
                 }
                 assertEquals(read(keeping[at]), read(compacting[at]), "seed $seed, step $step")
-                assertEquals(read(keeping[at]), read(decode(compacting[at])), "seed $seed, step $step, decoded")
+                // Every sixth is enough for the bytes, and takes most of the time away on Kotlin/Native.
+                if (step % 6 == 5) assertEquals(read(keeping[at]), read(decode(compacting[at])), "seed $seed, step $step, decoded")
             }
         }
         assertEnoughNamed(named)

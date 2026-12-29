@@ -66,8 +66,6 @@ public enum class FugueSide { Left, Right }
 
 /**
  * Where a [Fugue] element stands: what its [FugueOp.Insert] says about that. It is all that is left of a compacted element.
- *
- * Places are ordered, which decides between two records of one id that disagree (#4743). No honest peer sends those.
  */
 public data class FuguePlace(
     /** The tree node this element is a child of. */
@@ -76,14 +74,10 @@ public data class FuguePlace(
     public val side: FugueSide,
     /** The element that came next when this one was inserted, or `null` at the end of the list and on the left side. */
     public val rightOrigin: FugueId?,
-) : Comparable<FuguePlace> {
-    override fun compareTo(other: FuguePlace): Int {
-        val byParent = parent.compareTo(other.parent)
-        if (byParent != 0) return byParent
-        val bySide = side.compareTo(other.side)
-        return if (bySide != 0) bySide else compareValues(rightOrigin, other.rightOrigin)
-    }
-}
+)
+
+/** Decides between two records of one id that disagree: the higher place wins (#4743). No honest peer sends those. */
+private val placeOrder: Comparator<FuguePlace> = compareBy({ it.parent }, { it.side }, { it.rightOrigin })
 
 /**
  * An operation on a [Fugue] sequence.
@@ -1122,7 +1116,7 @@ public class Fugue<V> private constructor(
 
     public companion object {
         /** Orders two inserts of one id by where they put the element; the higher one places it (#4743). */
-        private val placementOrder: Comparator<FugueOp.Insert<*>> = compareBy { it.place() }
+        private val placementOrder: Comparator<FugueOp.Insert<*>> = compareBy(placeOrder) { it.place() }
 
         /** The empty sequence with no ops. */
         public fun <V> empty(): Fugue<V> = Fugue(
@@ -1199,14 +1193,17 @@ public class Fugue<V> private constructor(
         )
 
         /** All the [FugueOp.Compact]s in [ops] as one, or `null` when they hold no places. */
-        private fun compactionOf(ops: Set<FugueOp<*>>): FugueOp.Compact? =
-            ops.filterIsInstance<FugueOp.Compact>().fold(null as FugueOp.Compact?) { all, next -> all.join(next) }
+        private fun compactionOf(ops: Set<FugueOp<*>>): FugueOp.Compact? {
+            val records = ops.filterIsInstance<FugueOp.Compact>().filter { it.positions.isNotEmpty() }
+            if (records.size < 2) return records.singleOrNull()
+            return FugueOp.Compact(joinPlaces(records.map { it.positions }, placeOrder))
+        }
 
         /** The places of both, or `null` when there are none. The same instance when the other adds nothing. */
         private fun FugueOp.Compact?.join(other: FugueOp.Compact?): FugueOp.Compact? {
             if (other == null || other.positions.isEmpty()) return this
             if (this == null) return other
-            val joined = positions.joinPlaces(other.positions)
+            val joined = positions.joinPlaces(other.positions, placeOrder)
             return if (joined === positions) this else if (joined === other.positions) other else FugueOp.Compact(joined)
         }
     }

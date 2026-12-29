@@ -64,8 +64,8 @@ one right origin. The step is there because the clock grows by two when somebody
 **A run stops at 32 elements** and the next one follows. Each run takes at least four numbers, and lengths are checked before anything is made of them. So a message of 1 MB can ask
 for some five million places at most, and not for a billion. The limit adds 0.03 bytes for each element in the texts below.
 
-**It is a list of numbers and not a string of bytes.** CBOR as `Quilter` uses it writes a byte string as a list of small numbers anyway, which would be larger. In a format that has byte strings, as
-`:kuilt-otel` sets it, they would save up to a quarter. One form for both was worth more.
+**It is a list of numbers and not a string of bytes.** A byte string would be 11 to 15 % smaller in two samples. But the default CBOR writes one only for a property marked
+`@ByteString`, which would put `kotlinx-serialization-cbor` in the main source of `:kuilt-crdt`. And in JSON the record could no longer be read by a person. It was decided on 2026-12-28 that the numbers stay.
 
 ## What it costs
 

@@ -212,15 +212,27 @@ internal fun <Id> Set<Id>.without(ids: Set<Id>): Set<Id> =
     if (ids.isEmpty() || isEmpty()) this else filterTo(mutableSetOf()) { it !in ids }
 
 /**
- * Two records of where compacted elements stand, as one. When they disagree about an id, the higher place wins, whichever
- * came first (#4743). Honest records never disagree: an insert's place is fixed. Returns the one that has all
- * of the other, if there is one.
+ * [records] of where compacted elements stand, as one. When two disagree about an id, the place that is higher by [order] wins,
+ * whichever came first (#4743). Honest records never disagree: an insert's place is fixed.
+ *
+ * It takes time in proportion to what the records hold. A log from before 0.8 has one for each compaction.
  */
-internal fun <Id, P : Comparable<P>> Map<Id, P>.joinPlaces(other: Map<Id, P>): Map<Id, P> {
+internal fun <Id, P> joinPlaces(records: List<Map<Id, P>>, order: Comparator<in P>): Map<Id, P> {
+    val all = LinkedHashMap<Id, P>()
+    for (record in records) {
+        for ((id, place) in record) if (order.isHigher(place, all[id])) all[id] = place
+    }
+    return all
+}
+
+/** [joinPlaces] of two. Returns the one that has all of the other, if there is one. */
+internal fun <Id, P> Map<Id, P>.joinPlaces(other: Map<Id, P>, order: Comparator<in P>): Map<Id, P> {
     val (large, small) = if (size >= other.size) this to other else other to this
-    val changed = small.filter { (id, place) -> large[id].let { it == null || place > it } }
+    val changed = small.filter { (id, place) -> order.isHigher(place, large[id]) }
     return if (changed.isEmpty()) large else large + changed
 }
+
+private fun <P> Comparator<in P>.isHigher(place: P, held: P?): Boolean = held == null || compare(place, held) > 0
 
 /**
  * [this], sorted by [comparator], with every run that [comparator] cannot tell apart sorted by encoding.

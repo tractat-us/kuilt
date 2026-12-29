@@ -1482,12 +1482,12 @@ public class Rga<V> private constructor(
 
         /**
          * A minimal state carrying only a compaction record, for propagation through [piece].
-         * The lamport is `0` deliberately: [piece] takes the elementwise max, so a delta can
-         * never drag a peer's clock backwards.
+         * Its lamport is the one it would decode to, so that a peer counts the same whether the delta was sent or merged
+         * in memory. [piece] takes the higher clock, so a delta can never drag a peer's backwards.
          */
         private fun <V> deltaOf(floor: VersionVector, compactOp: RgaOp.Compact?): Rga<V> {
             val ops: Set<RgaOp<V>> = if (compactOp == null) emptySet() else setOf(compactOp)
-            return Rga(ops, 0L, floor, null)
+            return Rga(ops, RgaSerializer.deriveLamport(ops, floor), floor, null)
         }
 
         /**
@@ -1562,14 +1562,17 @@ public class Rga<V> private constructor(
         )
 
         /** All the [RgaOp.Compact]s in [ops] as one, or `null` when they hold no places. */
-        private fun compactionOf(ops: Set<RgaOp<*>>): RgaOp.Compact? =
-            ops.filterIsInstance<RgaOp.Compact>().fold(null as RgaOp.Compact?) { all, next -> all.join(next) }
+        private fun compactionOf(ops: Set<RgaOp<*>>): RgaOp.Compact? {
+            val records = ops.filterIsInstance<RgaOp.Compact>().filter { it.positions.isNotEmpty() }
+            if (records.size < 2) return records.singleOrNull()
+            return RgaOp.Compact(joinPlaces(records.map { it.positions }, naturalOrder()))
+        }
 
         /** The places of both, or `null` when there are none. The same instance when the other adds nothing. */
         private fun RgaOp.Compact?.join(other: RgaOp.Compact?): RgaOp.Compact? {
             if (other == null || other.positions.isEmpty()) return this
             if (this == null) return other
-            val joined = positions.joinPlaces(other.positions)
+            val joined = positions.joinPlaces(other.positions, naturalOrder())
             return if (joined === positions) this else if (joined === other.positions) other else RgaOp.Compact(joined)
         }
 

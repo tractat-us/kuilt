@@ -1448,7 +1448,7 @@ final class us.tractat.kuilt.crdt/FugueId : kotlin/Comparable<us.tractat.kuilt.c
     }
 }
 
-final class us.tractat.kuilt.crdt/FuguePlace : kotlin/Comparable<us.tractat.kuilt.crdt/FuguePlace> { // us.tractat.kuilt.crdt/FuguePlace|null[0]
+final class us.tractat.kuilt.crdt/FuguePlace { // us.tractat.kuilt.crdt/FuguePlace|null[0]
     constructor <init>(us.tractat.kuilt.crdt/FugueId, us.tractat.kuilt.crdt/FugueSide, us.tractat.kuilt.crdt/FugueId?) // us.tractat.kuilt.crdt/FuguePlace.<init>|<init>(us.tractat.kuilt.crdt.FugueId;us.tractat.kuilt.crdt.FugueSide;us.tractat.kuilt.crdt.FugueId?){}[0]
 
     final val parent // us.tractat.kuilt.crdt/FuguePlace.parent|{}parent[0]
@@ -1458,7 +1458,6 @@ final class us.tractat.kuilt.crdt/FuguePlace : kotlin/Comparable<us.tractat.kuil
     final val side // us.tractat.kuilt.crdt/FuguePlace.side|{}side[0]
         final fun <get-side>(): us.tractat.kuilt.crdt/FugueSide // us.tractat.kuilt.crdt/FuguePlace.side.<get-side>|<get-side>(){}[0]
 
-    final fun compareTo(us.tractat.kuilt.crdt/FuguePlace): kotlin/Int // us.tractat.kuilt.crdt/FuguePlace.compareTo|compareTo(us.tractat.kuilt.crdt.FuguePlace){}[0]
     final fun component1(): us.tractat.kuilt.crdt/FugueId // us.tractat.kuilt.crdt/FuguePlace.component1|component1(){}[0]
     final fun component2(): us.tractat.kuilt.crdt/FugueSide // us.tractat.kuilt.crdt/FuguePlace.component2|component2(){}[0]
     final fun component3(): us.tractat.kuilt.crdt/FugueId? // us.tractat.kuilt.crdt/FuguePlace.component3|component3(){}[0]
