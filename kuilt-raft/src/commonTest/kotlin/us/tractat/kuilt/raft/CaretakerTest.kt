@@ -20,6 +20,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -299,6 +300,93 @@ class CaretakerTest {
         g.sim.awaitTrue("the change is made") { leader.membership.value == ClusterConfig(setOf(n1, n2)) }
         g.sim.awaitCommit(leader.propose(byteArrayOf('b'.code.toByte())).index, on = setOf(n1, n2))
         assertEquals(listOf("aXb", "aXb"), listOf(g.applied(n1), g.applied(n2)))
+        g.sim.checkInvariants()
+    }
+
+    // ── A turn that brought nothing ───────────────────────────────────────────
+
+    /**
+     * `o` has a long entry, and `n1` has it too. `n2` came later over a link with less room, so it answers each heartbeat and never gets that entry.
+     * `n1` is suspended for a moment just when it is told to stand, as a phone can be. Then it is back for good.
+     */
+    @Test
+    fun aVoterThatNeverGetsTheLogDoesNotHoldUpTheOthers() = raftRunTest {
+        val log = listOf(LogEntry(1, 1, ByteArray(3000)), entry(2, 'X', needs = 1))
+        val g = group(listOf(n1, n2, o), logs = mapOf(o to log, n1 to log), onlyOWinsFirst = 1, budget = 1024)
+        g.cutOffWhenAsked(n1, 15.milliseconds)
+        g.sim.awaitTrue("n1 is asked") { g.turns.isNotEmpty() }
+        val asked = testScheduler.currentTime
+        val leader = g.sim.awaitLeader()
+
+        assertAll(
+            { assertEquals(n1, g.idOf(leader)) },
+            { assertTrue(g.turns.size > 1, "the rig: the first turn brought nothing, ${g.turns}") },
+            { assertTrue(testScheduler.currentTime - asked < 50, "asked at $asked, led at ${testScheduler.currentTime}") },
+        )
+        g.sim.checkInvariants()
+    }
+
+    /** The timers of an app. `n2` gets 4 MB at 500 kB/s, so it needs eight seconds and more, and `n1` was away for less than half a second. */
+    @Test
+    fun aSnapshotToOneVoterHoldsUpTheOthersOnlyForAMoment() = raftRunTest {
+        val g = group(listOf(n1, n2, o), up = emptySet(), onlyOWinsFirst = 1, budget = 16 * 1024, timers = RaftConfig(expectVirtualTime = true))
+        g.startWithASnapshot(on = listOf(o, n1), bytes = 4_000_000)
+        g.sim.network.setLinkPace(o, n2, 500_000, window = 64 * 1024)
+        g.cutOffWhenAsked(n1, 400.milliseconds)
+        listOf(n1, n2, o).forEach { g.sim.restart(it) }
+        g.sim.awaitTrue("n1 is asked", within = 5.seconds) { g.turns.isNotEmpty() }
+        val asked = testScheduler.currentTime
+        val leader = g.sim.awaitLeader(within = 20.seconds)
+
+        assertEquals(n1, g.idOf(leader))
+        assertTrue(testScheduler.currentTime - asked in 400..1000, "asked at $asked, led at ${testScheduler.currentTime}")
+    }
+
+    /**
+     * `n1` hears only `o`, so it stands in vain each time, and that ends `o`'s term. In each new term the snapshot for `n2` begins again. It needs longer
+     * than the longest wait between two turns otherwise is, and has to get there all the same.
+     */
+    @Test
+    fun aVoterThatNeedsLongForASnapshotGetsItInTheEnd() = raftRunTest {
+        val ids = listOf(n1, n2, o, o2, o3)
+        val g = group(ids, up = emptySet(), onlyOWinsFirst = Int.MAX_VALUE, budget = 1024)
+        g.startWithASnapshot(on = ids - n2, bytes = 100_000)
+        g.sim.network.setLinkPace(o, n2, 100_000, window = 2048)
+        g.sim.partition(setOf(n1), setOf(n2, o2, o3))
+        ids.forEach { g.sim.restart(it) }
+        val leader = g.sim.awaitLeader(within = 20.seconds)
+
+        assertEquals(n2, g.idOf(leader))
+        assertTrue(g.askedToStand.count { it == n1 } > 4, "the rig: n1 stood again and again, ${g.turns}")
+        g.sim.checkInvariants()
+    }
+
+    /** `n1` can read the log, and only `o` hears it. So nobody can lead. The group stands still, and says so, and does not hold one election after another. */
+    @Test
+    fun aGroupThatNobodyCanLeadStandsStillAndSaysSo() = raftRunTest {
+        val o4 = NodeId("o4")
+        val ids = listOf(n1, o, o2, o3, o4)
+        val g = group(ids, logs = mapOf(o to withX), onlyOWinsFirst = Int.MAX_VALUE)
+        g.sim.partition(setOf(n1), setOf(o2, o3, o4))
+        delay(1000)
+        val before = g.sim.storages.getValue(o).run { term() to entries().size }
+        var says = 0
+        repeat(1000) {
+            delay(1)
+            if (g.sim.nodes.getValue(o2).groupWaitsForUpdate.value) says++
+        }
+        val after = g.sim.storages.getValue(o).run { term() to entries().size }
+
+        assertAll(
+            { assertTrue(g.askedToStand.count { it == n1 } > 4, "the rig: n1 stood in vain") },
+            { assertTrue(after.first - before.first <= 12, "terms $before to $after") },
+            { assertTrue(after.second - before.second <= 6, "entries $before to $after") },
+            { assertTrue(says > 800, "said it in $says of 1000 ms") },
+            { assertNull(g.sim.leader()) },
+        )
+        g.sim.heal()
+        assertEquals(n1, g.idOf(g.sim.awaitLeader()))
+        g.sim.awaitTrue("nobody says so any more") { g.sim.nodes.values.none { it.groupWaitsForUpdate.value } }
         g.sim.checkInvariants()
     }
 
@@ -638,6 +726,25 @@ class CaretakerTest {
 
         var losesToo: (InMemoryRaftNetwork.Sent) -> Boolean = { false }
 
+        /** The first time that [id] is told to stand, nothing goes to it or comes from it for [time]. */
+        fun cutOffWhenAsked(id: NodeId, time: Duration) {
+            var until: Long? = null
+            losesToo = { sent ->
+                val now = test.testScheduler.currentTime
+                if (until == null && sent.to == id && sent.message is RaftMessage.TimeoutNow) {
+                    until = now + time.inWholeMilliseconds
+                    turns += id to now
+                }
+                id in listOf(sent.from, sent.to) && now < (until ?: 0)
+            }
+        }
+
+        /** Each of [on] has nothing but a snapshot that ends with X. */
+        suspend fun startWithASnapshot(on: Collection<NodeId>, bytes: Int) = on.map { sim.storages.getValue(it) }.forEach {
+            it.saveTermAndVotedFor(1, null)
+            it.saveSnapshot(SnapshotMeta(5, 1, config = null, needs = 1), ByteArray(bytes))
+        }
+
         fun loses(sent: InMemoryRaftNetwork.Sent): Boolean {
             onSend(sent)
             if (losesToo(sent)) return true
@@ -667,12 +774,14 @@ class CaretakerTest {
         voters: ClusterConfig = ClusterConfig(ids.toSet()),
         seed: Int = 0,
         onlyOWinsFirst: Int = 0,
+        budget: Int? = null,
+        timers: RaftConfig = fastRaftConfig(),
     ): Group {
         val updated = ids.filter { it.value.startsWith("n") }.toMutableSet()
-        val config = fastRaftConfig().copy(random = kotlin.random.Random(RAFT_TEST_SEED + seed))
+        val config = timers.copy(random = kotlin.random.Random(RAFT_TEST_SEED + seed))
         fun knows(id: NodeId) = if (id in updated) 1 else 0
         lateinit var group: Group
-        val sim = RaftSimulation(ids, this, backgroundScope, knows = ::knows) { id, transport, storage, scope ->
+        val sim = RaftSimulation(ids, this, backgroundScope, budget, knows = ::knows) { id, transport, storage, scope ->
             RaftEngine(voters, transport, storage, config, scope, onMetric = { if (it is RaftMetric.ElectionWon) group.won += id }, knows = knows(id))
         }
         group = Group(sim, this, updated)
