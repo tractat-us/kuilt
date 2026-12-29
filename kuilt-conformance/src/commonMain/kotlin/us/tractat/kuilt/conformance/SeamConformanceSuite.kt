@@ -1283,13 +1283,18 @@ public abstract class SeamConformanceSuite {
         val looms = newLoomPair(this)
         val features = looms.first.capability().features.support.keys.filter { looms.first.has(it) && looms.second.has(it) }
         if (features.none { case in casesOf(it) }) return
-        featurePair(looms, block)
+        featurePair(looms, block = block)
     }
 
     private fun bothWays(host: Seam, joiner: Seam) = listOf(OneWay(host, joiner), OneWay(joiner, host, joinHandshakeFramesAtHost()))
 
-    private suspend fun TestScope.featurePair(looms: Pair<Loom, Loom>, block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit) {
-        wovenPair(Rendezvous.New(Pattern("host")), Rendezvous.Existing(joinTag()), looms) { host, joiner ->
+    private suspend fun TestScope.featurePair(
+        looms: Pair<Loom, Loom>,
+        hosting: Rendezvous = Rendezvous.New(Pattern("host")),
+        joining: Rendezvous = Rendezvous.Existing(joinTag()),
+        block: suspend CoroutineScope.(host: Seam, joiner: Seam) -> Unit,
+    ) {
+        wovenPair(hosting, joining, looms) { host, joiner ->
             withContext(pacedRig().context) { block(host, joiner) }
         }
     }
@@ -1329,12 +1334,15 @@ public abstract class SeamConformanceSuite {
     internal suspend fun runWhatArrivesIsCounted(scope: TestScope) {
         val looms = newLoomPair(scope)
         val pacedHere = listOf(looms.first, looms.second).all { it.capability().features[Paced] is FeatureSupport.Shared }
-        scope.featurePair(looms) { host, joiner -> whatArrivesIsCounted(bothWays(host, joiner), pacedHere) }
+        scope.featurePair(looms, chosenHost, chosenJoiner) { host, joiner -> whatArrivesIsCounted(bothWays(host, joiner), pacedHere) }
     }
 
     /**
      * What [Seam.arrivedFrom] promises, at either end. A seam that cannot tell may say so. But where kuilt itself paces the link it can, and
      * a detector needs it to keep a peer whose large frame is still on its way (#3620).
+     *
+     * Both ends have an id of their own choice, so a seam that asks the one below under its own id for the peer, and not under that seam's,
+     * is caught.
      */
     @Test
     public fun whatArrivesIsCounted(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) { runWhatArrivesIsCounted(this) }
@@ -3449,10 +3457,16 @@ public abstract class SeamConformanceSuite {
     // There is no gap to declare: the rendezvous contract gives a loom no way to decline the id it
     // was given. The last fabric that could not honour it went with its module (#4187).
 
+    private val chosenHost: Rendezvous
+        get() = Rendezvous.New(Pattern("host"), ChosenHostId(CHOSEN_HOST_ID, ChosenHostId.OldClients.TellNothing))
+
+    private val chosenJoiner: Rendezvous
+        get() = Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID)
+
     internal suspend fun runChosenSelfIdIsHonoured(scope: TestScope) {
         scope.wovenPair(
-            Rendezvous.New(Pattern("host"), ChosenHostId(CHOSEN_HOST_ID, ChosenHostId.OldClients.TellNothing)),
-            Rendezvous.Existing(joinTag(CHOSEN_HOST_ID), selfId = CHOSEN_JOINER_ID),
+            chosenHost,
+            chosenJoiner,
         ) { host, joiner ->
             assertAll(
                 { assertEquals(CHOSEN_HOST_ID, host.selfId, "the host must present the id its rendezvous chose") },
