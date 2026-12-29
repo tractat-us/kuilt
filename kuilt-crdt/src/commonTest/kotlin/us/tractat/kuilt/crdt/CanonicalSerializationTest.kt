@@ -187,16 +187,15 @@ class CanonicalSerializationTest {
      * independence (issue #752).
      *
      * **The values are deliberately multi-entry *and split across both replicas* (#1957).**
-     * Each side holds both keys, but contributes a different pair of [GCounter] slots, so the
-     * merge runs [GCounter.piece] — and therefore the `HashMap` build inside `mergeMax` — in
-     * *opposite insertion orders* on the two sides. Two weaker shapes were measured and both
+     * Each side holds both keys, but contributes a different pair of [GSet] members, so the
+     * merge runs [GSet.piece] in *opposite insertion orders* on the two sides. Two weaker shapes were measured and both
      * are vacuous: a single-entry value has exactly one iteration order, and a multi-entry value
      * *shared* by both replicas is worse than it looks — a key only one side holds is joined as
-     * `value.piece(value)`, seeding `mergeMax`'s `HashMap` from the identical source on both
-     * sides. Only divergent slices make the value map's order observable.
+     * `value.piece(value)`, building the set from the identical source on both
+     * sides. Only divergent slices make the value's order observable.
      *
-     * Mutation-checked on `macosArm64`: dropping `@Serializable(with = CanonicalMapSerializer::class)`
-     * from `GCounter.counts` makes this fail with the counter slots reordered. (Neither weaker
+     * Mutation-checked on `macosArm64`: dropping `@Serializable(with = CanonicalSetSerializer::class)`
+     * from `GSet.elements` makes this fail with the members reordered. (Neither weaker
      * shape fails under the same mutation.)
      */
     @Test
@@ -205,16 +204,16 @@ class CanonicalSerializationTest {
         val d = ReplicaId("D")
 
         // Divergent slices of the same two logical values: A knows about {A, C}, B about {B, D}.
-        val alphaFromA = GCounter.of(a to 1L, c to 3L)
-        val alphaFromB = GCounter.of(b to 2L, d to 4L)
-        val betaFromA = GCounter.of(a to 5L, d to 7L)
-        val betaFromB = GCounter.of(b to 6L, c to 8L)
+        val alphaFromA = GSet.of("c", "a")
+        val alphaFromB = GSet.of("d", "b")
+        val betaFromA = GSet.of("d", "a")
+        val betaFromB = GSet.of("c", "b")
 
         // A's view puts "alpha" then "beta"; B's view puts them the other way round.
-        val viewA = ORMap.empty<String, GCounter>()
+        val viewA = ORMap.empty<String, GSet<String>>()
             .piece { it.put(a, "alpha", alphaFromA) }
             .piece { it.put(a, "beta", betaFromA) }
-        val viewB = ORMap.empty<String, GCounter>()
+        val viewB = ORMap.empty<String, GSet<String>>()
             .piece { it.put(b, "beta", betaFromB) }
             .piece { it.put(b, "alpha", alphaFromB) }
 
@@ -224,7 +223,7 @@ class CanonicalSerializationTest {
 
         assertEquals(merged1, merged2)
 
-        val ser = ORMap.serializer(String.serializer(), GCounter.serializer())
+        val ser = ORMap.serializer(String.serializer(), GSet.serializer(String.serializer()))
         val jsonBytes1 = json.encodeToString(ser, merged1)
         val jsonBytes2 = json.encodeToString(ser, merged2)
         assertEquals(jsonBytes1, jsonBytes2, "ORMap JSON must be delivery-order-independent")

@@ -12,10 +12,8 @@ import kotlinx.serialization.builtins.serializer
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
-import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ORMap
-import us.tractat.kuilt.crdt.Patch
-import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.quilter.MonotonicMillis
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
@@ -28,33 +26,36 @@ import kotlin.test.assertTrue
 
 /**
  * Example: a member roster whose values are themselves CRDTs, replicated across two peers using
- * [ORMap]`<String, GCounter>` + [Quilter].
+ * [ORMap]`<String, GSet<String>>` + [Quilter].
  *
  * The outer [ORMap] maintains observed-remove membership (add-wins on the key), while the inner
- * [GCounter] per member accumulates per-replica contributions — for example, a tally of
- * check-ins or action counts attributed to that member. Both layers merge independently and
+ * [GSet] holds the devices that member is here with. Both layers merge independently and
  * correctly under concurrent updates.
  *
  * ## Why ORMap fits
  *
  * - **Add-wins semantics**: a concurrent `put` of a key survives a concurrent `remove` of the same
  *   key — the member is never inadvertently deleted by a stale tombstone.
- * - **Nested value merge**: the `GCounter` values on each side are joined via their own `piece`,
- *   so contributions from both replicas are summed, not overwritten.
+ * - **Nested value merge**: the `GSet` values on each side are joined via their own `piece`,
+ *   so the devices that both replicas name are all kept, not overwritten.
  * - **Safe remove**: a `remove` only tombstones the exact presence tags the remover observed. A
  *   tag minted by a concurrent `put` was not observed and therefore survives.
+ *
+ * A tally per member would not fit. Who leaves and comes back starts counting again, and the new
+ * count could vanish behind the old one, so an [ORMap] takes no counter (see `Restartable`). Keep
+ * a tally in a `GCounter` of its own.
  *
  * ## API surface exercised
  *
  * - [InMemoryLoom] + `host`/`join` for in-process transport
  * - [Quilter] convenience factory with a two-type-param serializer
- * - `apply(Patch(...))` to broadcast `put` and `remove` mutations (ORMap returns new state, not Patch)
- * - [Quilter.state] (`StateFlow<ORMap<String, GCounter>>`) to read the current roster
+ * - [Quilter.mutate] to broadcast the change that `put` and `remove` return
+ * - [Quilter.state] (`StateFlow<ORMap<String, GSet<String>>>`) to read the current roster
  */
 class MemberRosterORMapTest {
 
     private val replicatorCfg = QuilterConfig(expectVirtualTime = true)
-    private val mapSerializer = ORMap.serializer(String.serializer(), GCounter.serializer())
+    private val mapSerializer = ORMap.serializer(String.serializer(), GSet.serializer(String.serializer()))
 
     @Test
     fun `two peers add different members and both appear in the converged roster`() =
@@ -69,11 +70,11 @@ class MemberRosterORMapTest {
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
-            // Alice adds herself with a check-in count of 1.
-            aliceRoster.mutate { it.put(aliceRoster.replica, "alice", GCounter.of(aliceRoster.replica to 1L)) }
+            // Alice adds herself, on her phone.
+            aliceRoster.mutate { it.put(aliceRoster.replica, "alice", GSet.of("phone")) }
 
-            // Bob adds himself with a check-in count of 2.
-            bobRoster.mutate { it.put(bobRoster.replica, "bob", GCounter.of(bobRoster.replica to 2L)) }
+            // Bob adds himself, on his laptop.
+            bobRoster.mutate { it.put(bobRoster.replica, "bob", GSet.of("laptop")) }
 
             delay(10) // advance virtual time so all delta broadcasts deliver
 
@@ -82,16 +83,16 @@ class MemberRosterORMapTest {
             assertTrue("bob" in aliceRoster.state.value.keys)
             assertEquals(aliceRoster.state.value.keys, bobRoster.state.value.keys)
 
-            // The nested GCounter values are also present.
-            assertEquals(1L, aliceRoster.state.value["alice"]?.value)
-            assertEquals(2L, bobRoster.state.value["bob"]?.value)
+            // The nested sets are also present.
+            assertEquals(GSet.of("phone"), bobRoster.state.value["alice"])
+            assertEquals(GSet.of("laptop"), aliceRoster.state.value["bob"])
         }
 
     @Test
-    fun `nested GCounter values from both peers merge when both hold the same key`() =
+    fun `nested values from both peers merge when both hold the same key`() =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
             val loom = InMemoryLoom()
-            val seamAlice = loom.host(Pattern("shared-counter"))
+            val seamAlice = loom.host(Pattern("shared-member"))
             val seamBob = loom.join(InMemoryTag("bob"))
 
             val virtualTime = MonotonicMillis { testScheduler.currentTime }
@@ -100,15 +101,15 @@ class MemberRosterORMapTest {
 
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
-            // Both peers put "shared-task" with their own GCounter slot — these merge via GCounter.piece.
-            aliceRoster.mutate { it.put(aliceRoster.replica, "shared-task", GCounter.of(aliceRoster.replica to 3L)) }
-            bobRoster.mutate { it.put(bobRoster.replica, "shared-task", GCounter.of(bobRoster.replica to 5L)) }
+            // Both peers put "carol", each with the device it sees her on — these merge via GSet.piece.
+            aliceRoster.mutate { it.put(aliceRoster.replica, "carol", GSet.of("tablet")) }
+            bobRoster.mutate { it.put(bobRoster.replica, "carol", GSet.of("laptop")) }
 
             delay(10) // advance virtual time so all delta broadcasts deliver
 
-            // The nested GCounters are joined: 3 (alice) + 5 (bob) = 8.
-            assertEquals(8L, aliceRoster.state.value["shared-task"]?.value)
-            assertEquals(aliceRoster.state.value["shared-task"]?.value, bobRoster.state.value["shared-task"]?.value)
+            // The nested sets are joined.
+            assertEquals(GSet.of("laptop", "tablet"), aliceRoster.state.value["carol"])
+            assertEquals(aliceRoster.state.value["carol"], bobRoster.state.value["carol"])
         }
 
     @Test
@@ -125,7 +126,7 @@ class MemberRosterORMapTest {
             delay(1) // let collectors subscribe under StandardTestDispatcher
 
             // Alice puts "charlie" on her replica.
-            aliceRoster.mutate { it.put(aliceRoster.replica, "charlie", GCounter.of(aliceRoster.replica to 1L)) }
+            aliceRoster.mutate { it.put(aliceRoster.replica, "charlie", GSet.of("phone")) }
 
             delay(10) // let the put propagate to Bob
 
@@ -134,7 +135,7 @@ class MemberRosterORMapTest {
             bobRoster.mutate { it.remove("charlie") }
 
             // Alice concurrently puts "charlie" again with a fresh tag — Bob hasn't seen this tag.
-            aliceRoster.mutate { it.put(aliceRoster.replica, "charlie", GCounter.of(aliceRoster.replica to 2L)) }
+            aliceRoster.mutate { it.put(aliceRoster.replica, "charlie", GSet.of("tablet")) }
 
             delay(10) // advance virtual time so all delta broadcasts deliver
 

@@ -21,6 +21,11 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * disagreeing for good. Passing the restored map to [advancePast] rules that out for every write
  * the map has seen. If the map is not stored, store the last timestamp and pass that.
  *
+ * **Under an [ORMap], store a timestamp as well.** A removed key takes its timestamps along, so the
+ * restored map no longer has them, and an old copy that somebody writes back can beat this
+ * replica's new write. Each time you store the map, store a [next] with it, and pass that to
+ * [advancePast] after a restart. It is above everything this source has returned or been told of.
+ *
  * **The stored map holds other replicas' timestamps too, so one bad one pulls this replica along.** A
  * cell at [Long.MAX_VALUE] makes every later [next] throw, in this run and after each restart, until
  * the cell leaves the map: this replica can then write nothing. If you would not trust every peer's

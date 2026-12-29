@@ -41,10 +41,10 @@ import kotlin.test.assertEquals
  *
  * | site removed | vectors that fail |
  * |---|---|
- * | `GSet.elements` | [GSET] |
+ * | `GSet.elements` | [GSET], [ORMAP], [ORMAP_PUT_DELTA] |
  * | `TwoPhaseSet.added` | [TWO_PHASE_SET] |
  * | `TwoPhaseSet.removed` | [TWO_PHASE_SET] |
- * | `GCounter.counts` | [GCOUNTER], [PNCOUNTER], [ORMAP], [BOUNDED_COUNTER], [ORMAP_PUT_DELTA] |
+ * | `GCounter.counts` | [GCOUNTER], [PNCOUNTER], [BOUNDED_COUNTER] |
  * | `LWWMap.cells` | [LWWMAP] |
  * | `BoundedCounter.transfers` | [BOUNDED_COUNTER] |
  * | `EphemeralMap.entries` | [EPHEMERAL_MAP] |
@@ -114,6 +114,10 @@ import kotlin.test.assertEquals
  * bytes in the repo an older encoder actually produced, and what makes
  * [thePreFloorGoldenStillDecodesToTheSameValue] a receipt rather than a restatement.
  *
+ * **#3126 moved [ORMAP] and [ORMAP_PUT_DELTA] with no change to the encoding.** An `ORMap` takes no
+ * counter any more, so both now hold a `GSet`. The new bytes were derived from the old ones, not
+ * recorded: `counts` became `elements`, and each slot its name. The encoder then had to agree.
+ *
  * **Regenerate only on a deliberate encoding change, and expect every vector to move together**
  * (every vector *but* [RGA_PRE_FLOOR], which is frozen — see its own KDoc). A single vector changing
  * on one target and not another is the exact defect this file exists to catch — investigate, do not
@@ -166,7 +170,7 @@ class CanonicalGoldenVectorTest {
             {
                 assertEquals(
                     ORMAP,
-                    hex(ORMap.serializer(String.serializer(), GCounter.serializer()), orMap()),
+                    hex(ORMap.serializer(String.serializer(), GSet.serializer(String.serializer())), orMap()),
                     "ORMap",
                 )
             },
@@ -228,7 +232,7 @@ class CanonicalGoldenVectorTest {
             {
                 assertEquals(
                     ORMAP_PUT_DELTA,
-                    hex(ORMap.serializer(String.serializer(), GCounter.serializer()), orMapPutDelta()),
+                    hex(ORMap.serializer(String.serializer(), GSet.serializer(String.serializer())), orMapPutDelta()),
                     "ORMap putDelta",
                 )
             },
@@ -311,8 +315,8 @@ class CanonicalGoldenVectorTest {
             { assertEquals(3, lwwMap().entries.size, "LWWMap live entries") },
             { assertEquals(4, orSet().elements.size, "ORSet elements") },
             { assertEquals(2, orMap().keys.size, "ORMap keys") },
-            { assertEquals(4, orMap()["zulu"]?.replicas()?.size, "ORMap nested GCounter slots") },
-            { assertEquals(4, orMap()["alpha"]?.replicas()?.size, "ORMap nested GCounter slots") },
+            { assertEquals(4, orMap()["zulu"]?.elements?.size, "ORMap nested GSet members") },
+            { assertEquals(4, orMap()["alpha"]?.elements?.size, "ORMap nested GSet members") },
             { assertEquals(83L, boundedCounter().quota(zulu), "BoundedCounter zulu row") },
             { assertEquals(49L, boundedCounter().quota(mike), "BoundedCounter mike row") },
             { assertEquals(28L, boundedCounter().quota(alpha), "BoundedCounter alpha row") },
@@ -357,7 +361,7 @@ class CanonicalGoldenVectorTest {
             // puts behind it, which puts both above the first seq and therefore in the cloud.
             { assertEquals(2, orMapPutDelta().wireContext().cloud.size, "ORMap putDelta cloud") },
             { assertEquals(0, orMapPutDelta().wireContext().vv.size, "ORMap putDelta vv") },
-            { assertEquals(4, orMapPutDelta()[shared]?.replicas()?.size, "ORMap putDelta value slots") },
+            { assertEquals(4, orMapPutDelta()[shared]?.elements?.size, "ORMap putDelta value members") },
         )
     }
 
@@ -376,12 +380,12 @@ class CanonicalGoldenVectorTest {
         ).causal.context
 
     /** The [ORMap] mirror of [ORSet.wireContext]. */
-    private fun ORMap<String, GCounter>.wireContext(): DotContext =
+    private fun ORMap<String, GSet<String>>.wireContext(): DotContext =
         cbor.decodeFromByteArray(
             CausalFrame.serializer(
-                DotMap.serializer(String.serializer(), ORMapEntry.serializer(GCounter.serializer())),
+                DotMap.serializer(String.serializer(), ORMapEntry.serializer(GSet.serializer(String.serializer()))),
             ),
-            cbor.encodeToByteArray(ORMap.serializer(String.serializer(), GCounter.serializer()), this),
+            cbor.encodeToByteArray(ORMap.serializer(String.serializer(), GSet.serializer(String.serializer())), this),
         ).causal.context
 
     /** The distinct authors of this log's [RgaOp.Insert]s — a single-replica collapse drops to 1. */
@@ -564,13 +568,12 @@ class CanonicalGoldenVectorTest {
 
     /**
      * The nested-map case. Both replicas hold **both** keys but contribute a *different* pair
-     * of `GCounter` slots for each, so the merge runs `GCounter.piece` — and therefore the
-     * `HashMap` build inside `mergeMax` — in opposite insertion orders on the two sides. A
-     * value both sides held identically would merge as `value.piece(value)` and be vacuous.
+     * of `GSet` members for each, so the merge runs `GSet.piece` in opposite insertion orders
+     * on the two sides. A value both sides held identically would merge as `value.piece(value)` and be vacuous.
      *
      * This is also the vector that pins `ORMapEntrySerializer`. Because both replicas write both
      * keys, each key's entry holds **two contributions** — key `"alpha"` carries `zulu`'s dot and
-     * `alpha`'s, each with its own `GCounter` — and the merge reaches them in insertion order `zulu`
+     * `alpha`'s, each with its own `GSet` — and the merge reaches them in insertion order `zulu`
      * first against a canonical order of `alpha, zulu`.
      *
      * **So "both replicas write both keys" is a requirement, not incidental phrasing** (#2038).
@@ -581,13 +584,13 @@ class CanonicalGoldenVectorTest {
      * Before #2086 this vector pinned `DotSetSerializer` for the same reason, an entry's tags being
      * a `DotSet` back then. It no longer reaches that serializer at all; [orSet] took the job.
      */
-    private fun orMap(): ORMap<String, GCounter> {
-        val viewZulu = ORMap.empty<String, GCounter>()
-            .piece { it.put(zulu, "zulu", GCounter.of(zulu to 1L, mike to 3L)) }
-            .piece { it.put(zulu, "alpha", GCounter.of(zulu to 5L, delta to 7L)) }
-        val viewAlpha = ORMap.empty<String, GCounter>()
-            .piece { it.put(alpha, "alpha", GCounter.of(alpha to 6L, mike to 8L)) }
-            .piece { it.put(alpha, "zulu", GCounter.of(alpha to 2L, delta to 4L)) }
+    private fun orMap(): ORMap<String, GSet<String>> {
+        val viewZulu = ORMap.empty<String, GSet<String>>()
+            .piece { it.put(zulu, "zulu", GSet.of("zulu", "mike")) }
+            .piece { it.put(zulu, "alpha", GSet.of("zulu", "delta")) }
+        val viewAlpha = ORMap.empty<String, GSet<String>>()
+            .piece { it.put(alpha, "alpha", GSet.of("mike", "alpha")) }
+            .piece { it.put(alpha, "zulu", GSet.of("delta", "alpha")) }
         return viewZulu.piece(viewAlpha)
     }
 
@@ -923,26 +926,26 @@ class CanonicalGoldenVectorTest {
      * seqs, then `zulu` puts over it: `vv` = `{zulu:2, delta:1}` and `cloud` = insertion order
      * `mike:3, alpha:2, bravo:4` against a canonical order of `alpha:2, bravo:4, mike:3`.
      *
-     * The supplied value is a four-slot `GCounter` built out of sorted order, so this vector also
-     * pins `GCounter.counts`' canonical sort *inside a delta frame*. It pins one more thing for
+     * The supplied value is a four-member `GSet` built out of sorted order, so this vector also
+     * pins `GSet.elements`' canonical sort *inside a delta frame*. It pins one more thing for
      * free: a put delta ships **the caller's value, not the locally merged one**. Ship the merged
-     * value instead and these bytes change — the frame would carry every replica's slice rather
+     * value instead and these bytes change — the frame would carry `bravo` too rather
      * than the four written here.
      */
-    private fun orMapPutDelta(): ORMap<String, GCounter> {
-        fun view(replica: ReplicaId, priorPuts: Int): ORMap<String, GCounter> =
+    private fun orMapPutDelta(): ORMap<String, GSet<String>> {
+        fun view(replica: ReplicaId, priorPuts: Int): ORMap<String, GSet<String>> =
             (1..priorPuts)
-                .fold(ORMap.empty<String, GCounter>()) { map, n ->
-                    map.piece { it.put(replica, "${replica.value}$n", GCounter.of(replica to n.toLong())) }
+                .fold(ORMap.empty<String, GSet<String>>()) { map, n ->
+                    map.piece { it.put(replica, "${replica.value}$n", GSet.of("${replica.value}$n")) }
                 }
-                .piece { it.put(replica, shared, GCounter.of(replica to 1L)) }
+                .piece { it.put(replica, shared, GSet.of(replica.value)) }
         val converged = view(zulu, priorPuts = 2)
             .piece(view(mike, priorPuts = 2))
             .piece(view(alpha, priorPuts = 1))
             .piece(view(delta, priorPuts = 0))
             .piece(view(bravo, priorPuts = 3))
         return converged
-            .put(zulu, shared, GCounter.of(mike to 8L, alpha to 6L, delta to 4L, zulu to 2L))
+            .put(zulu, shared, GSet.of("mike", "alpha", "delta", "zulu"))
             .delta
     }
 
@@ -995,11 +998,11 @@ class CanonicalGoldenVectorTest {
                 "ffbf677265706c696361647a756c756373657102ffff647a756c759fbf677265706c696361647a756c756373657101ffffff" +
                 "67636f6e74657874bf627676bf65616c70686103647a756c7503ff65636c6f75649fffffffff"
         const val ORMAP =
-            "bf6663617573616cbf6573746f7265bf65616c706861bfbf677265706c69636165616c7068616373657101ffbf66636f756e" +
-                "7473bf65616c70686106646d696b6508ffffbf677265706c696361647a756c756373657102ffbf66636f756e7473bf656465" +
-                "6c746107647a756c7505ffffff647a756c75bfbf677265706c69636165616c7068616373657102ffbf66636f756e7473bf65" +
-                "616c706861026564656c746104ffffbf677265706c696361647a756c756373657101ffbf66636f756e7473bf646d696b6503" +
-                "647a756c7501ffffffff67636f6e74657874bf627676bf65616c70686102647a756c7502ff65636c6f75649fffffffff"
+            "bf6663617573616cbf6573746f7265bf65616c706861bfbf677265706c69636165616c7068616373657101ffbf68656c656d" +
+                "656e74739f65616c706861646d696b65ffffbf677265706c696361647a756c756373657102ffbf68656c656d656e74739f65" +
+                "64656c7461647a756c75ffffff647a756c75bfbf677265706c69636165616c7068616373657102ffbf68656c656d656e7473" +
+                "9f65616c7068616564656c7461ffffbf677265706c696361647a756c756373657101ffbf68656c656d656e74739f646d696b" +
+                "65647a756c75ffffffff67636f6e74657874bf627676bf65616c70686102647a756c7502ff65636c6f75649fffffffff"
         const val BOUNDED_COUNTER =
             "bf67696e697469616cbf66636f756e7473bf65616c7068611819646d696b651832647a756c751864ffff697472616e73" +
                 "66657273bf65616c706861bf66636f756e7473bf6564656c746102ffff646d696b65bf66636f756e7473bf647a756c75" +
@@ -1137,9 +1140,9 @@ class CanonicalGoldenVectorTest {
                 "73657102ffbf677265706c696361646d696b656373657104ffbf677265706c696361647a756c756373657102ffffffff" +
                 "ff"
         const val ORMAP_PUT_DELTA =
-            "bf6663617573616cbf6573746f7265bf66736861726564bfbf677265706c696361647a756c756373657104ffbf66636f756e" +
-                "7473bf65616c706861066564656c746104646d696b6508647a756c7502ffffffff67636f6e74657874bf627676bfff65636c" +
-                "6f75649fbf677265706c696361647a756c756373657103ffbf677265706c696361647a756c756373657104ffffffffff"
+            "bf6663617573616cbf6573746f7265bf66736861726564bfbf677265706c696361647a756c756373657104ffbf68656c656d" +
+                "656e74739f65616c7068616564656c7461646d696b65647a756c75ffffffff67636f6e74657874bf627676bfff65636c6f75" +
+                "649fbf677265706c696361647a756c756373657103ffbf677265706c696361647a756c756373657104ffffffffff"
     }
 }
 

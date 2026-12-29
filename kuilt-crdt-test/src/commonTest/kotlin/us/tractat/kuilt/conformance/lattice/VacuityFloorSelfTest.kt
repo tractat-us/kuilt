@@ -1,6 +1,6 @@
 package us.tractat.kuilt.conformance.lattice
 
-import us.tractat.kuilt.crdt.GCounter
+import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.ORMap
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
@@ -61,7 +61,7 @@ internal class VacuityFloorSelfTest {
      * type the design's controlled experiment ran on, and it is the one whose broken lattice (#2086)
      * the retirement floor was measured against.
      */
-    private fun controlArm(): LatticeLawHarness<ORMap<String, GCounter>> = ORMapConvergenceTest().newHarness()
+    private fun controlArm(): LatticeLawHarness<ORMap<String, GSet<String>>> = ORMapConvergenceTest().newHarness()
 
     /**
      * [controlArm] with every retiring op deleted — the arm that has stopped searching.
@@ -71,7 +71,7 @@ internal class VacuityFloorSelfTest {
      * unspellable here. Deleting the op really does delete the shape, which is exactly what happens
      * to a binding whose retiring op is dropped in a refactor.
      */
-    private fun vacuousArm(): LatticeLawHarness<ORMap<String, GCounter>> {
+    private fun vacuousArm(): LatticeLawHarness<ORMap<String, GSet<String>>> {
         val real = controlArm()
         val asserting = real.alphabet.filter { it.kind == OpKind.ASSERT }
         check(asserting.size < real.alphabet.size) {

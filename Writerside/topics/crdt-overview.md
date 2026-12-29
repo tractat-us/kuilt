@@ -30,7 +30,7 @@ Use replication when you want convergence without a central coordinator. If your
 | Shared status field (surface conflicts) | [`MVRegister`](crdt-mvregister.md) — concurrent writes surface as multiple values; caller resolves |
 | Current level of something (temperature, players online) | [`Gauge`](crdt-gauge.md) — newest observation wins; deterministic tie-break |
 | Online presence / roster (key → last-write value) | [`LWWMap`](crdt-lwwmap.md) — per-key LWWRegister |
-| Presence / roster (key → nested CRDT value) | [`ORMap`](crdt-ormap.md) — add-wins key set; values merge via their own CRDT |
+| Presence / roster (key → a value that merges) | [`ORMap`](crdt-ormap.md) — add-wins key set; values are registers, `LWWMap`s or grow-only sets |
 | Seat or inventory reservation (can't oversell) | [`BoundedCounter`](crdt-bounded-counter.md) — quota-per-replica; total spend can never exceed budget |
 | Collaborative text / ordered list (non-interleaving) | [`Fugue`](crdt-fugue.md) — concurrent runs stay contiguous; maximal non-interleaving proven |
 | Collaborative text / ordered list | [`Rga`](crdt-rga.md) — stable insertion ids; converges to same order everywhere; GC support |
