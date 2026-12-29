@@ -126,6 +126,19 @@ class PausedFanOutOrderConcurrencyTest {
     }
 
     /**
+     * What an app sees of the same thing. The member proves its key again while the host still announces that its link dropped, and the
+     * end of the pause has to come after its beginning. The other way round an app shows a countdown for a member that is there.
+     */
+    @Test
+    fun aPauseIsAnnouncedBeforeTheReturnThatEndsIt() = runConcurrencyStress(cap = 60.seconds) { stage ->
+        withRig(SLOW_POLL) { rig ->
+            rig.parkOn { it is MembershipEvent.Partitioned && it.peerId == MEMBER }
+            rig.admitBystanderAndMember(stage)
+            rig.assertWindowIsAnnouncedBeforeTheReturn(stage)
+        }
+    }
+
+    /**
      * The member proves its key again while its seat is held partitioned, and the hold policy
      * answers `WindowNotYetOpen`, so the Proof restores the seat. That restore ends the pause, and its
      * `Unpaused` must be enqueued inside the section that decided the restore, as `markRecovered`'s
@@ -360,6 +373,22 @@ class PausedFanOutOrderConcurrencyTest {
                             "enqueued after it, a re-detection's Paused can reach the bystander first. Frames naming the member: $naming",
                     )
                 },
+            )
+        }
+
+        /** Lets the member prove its key again while the thread that announces the pause is parked, and then lets that go on. */
+        suspend fun assertWindowIsAnnouncedBeforeTheReturn(stage: StageTracker) {
+            stage.at("announcing thread parked", ::snapshot)
+            parked.await()
+            scope.launch { exchange(MEMBER) }
+            withTimeoutOrNull(PARKED_GRACE) { room.roster.first { roster -> roster.any { it.id == MEMBER && it.liveness is Liveness.Connected } } }
+            release.countDown()
+            stage.at("the member's window and its return are announced", ::snapshot)
+            val seen = events.first { events -> events.any { it is MembershipEvent.WindowOpened } && events.any { it is MembershipEvent.Resumed } }
+            val edges = seen.mapNotNull { event -> event::class.simpleName.takeIf { event is MembershipEvent.WindowOpened || event.peerId() == MEMBER } }
+            assertAll(
+                { assertTrue(releasedInTime, "rig: the parked thread must have been released by the probe, not by its timeout") },
+                { assertEquals(listOf("Joined", "Partitioned", "WindowOpened", "Resumed"), edges) },
             )
         }
 

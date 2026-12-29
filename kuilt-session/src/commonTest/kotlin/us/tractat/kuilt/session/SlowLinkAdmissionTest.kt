@@ -147,12 +147,21 @@ class SlowLinkAdmissionTest {
     /** The host reads the Hello at once, and its answer waits behind the large frame. */
     @Test
     fun aJoinerKeepsItsSeatWhenItComesBackBehindALargeFrameOfTheHost() = slowTable {
-        val (room, lostAt) = losesItsLinkAndThen { launchLarge(from = blobOfHost) }
+        val told = mutableListOf<MembershipEvent>()
+        val (room, lostAt) = losesItsLinkAndThen { room ->
+            test.backgroundScope.launch { room.events.collect { told += it } }
+            launchLarge(from = blobOfHost)
+        }
         delay(150.seconds)
+        val windows = told.filterIsInstance<MembershipEvent.WindowOpened>().map { it.expiresAt }
         assertAll(
             { assertEquals(emptyList(), against(), "nobody is given up") },
             { assertEquals(1, room.roster.value.size, "the joiner is in") },
             { assertTrue(secondsUntil("Resumed", lostAt) in 80..85, "the answer came behind the large frame: $events") },
+            { assertTrue(windows.size > 10, "the room says each time how long it still tries: $told") },
+            { assertEquals(windows.sorted(), windows, "each time is later than the one before") },
+            { assertTrue(told.indexOfLast { it is MembershipEvent.WindowOpened } < told.indexOfFirst { it is MembershipEvent.Resumed }, "$told") },
+            { assertEquals(1, told.count { it is MembershipEvent.Partitioned }, "it is one outage: $told") },
         )
     }
 
@@ -181,7 +190,7 @@ class SlowLinkAdmissionTest {
     }
 
     /** The joiner is in, and its link dies. [then] is what goes on the new one ahead of all else. Returns its room and the second it lost the link. */
-    private suspend fun Table.losesItsLinkAndThen(then: suspend Table.() -> Unit): Pair<SeamRoom, Long> {
+    private suspend fun Table.losesItsLinkAndThen(then: suspend Table.(SeamRoom) -> Unit): Pair<SeamRoom, Long> {
         val room = joinerRoom()
         room.roster.first { it.isNotEmpty() }
         delay(1.seconds)
@@ -189,7 +198,7 @@ class SlowLinkAdmissionTest {
         link.abort()
         blobOfJoiner.peers.first { it.size == 1 }
         blobOfHost.peers.first { it.size == 1 }
-        then()
+        then(room)
         return room to lostAt
     }
 
