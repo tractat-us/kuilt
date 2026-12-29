@@ -5934,7 +5934,32 @@ object UnreturnedRunTestScanner {
             "a/src/commonTest/H.kt" to "private fun test(body: () -> Unit) = runTest { body() }\n",
         ),
         Arm("prose and strings", emptyList(), TEST to "/** `fun t() { runTest { } }` */\nval s = \"runTest { }\" // runTest { }\n"),
-    )
+        Arm(
+            "a call with type arguments",
+            listOf("$TEST:2"),
+            TEST to "fun <S> h(s: S) = runTest { }\nfun t() { h<Q<Int>>(1) }\nfun u() = h<Q<Int>>(1)\n",
+        ),
+        Arm("a name in backticks after type parameters", listOf("$TEST:1"), TEST to "fun <S> `a peer's board`() { runTest { } }\n"),
+    ) + listOf(
+        "nested type parameters" to "private fun <S : Q<S>> h(s: S): TestResult",
+        "a function type as a bound" to "fun <S : (Q<S>) -> Unit> h(s: S)",
+        "a receiver with nested type arguments" to "fun Foo<Bar<X>>.h(n: Int)",
+        "a receiver with a dot in it" to "fun Outer.Inner?.h(n: Int)",
+        "a function as the receiver" to "fun (() -> Unit).h(n: Int)",
+        "a where clause" to "fun <S> h(s: S): TestResult where S : Q<S>",
+        "a where clause over two lines" to "fun <S> h(s: S): TestResult\n    where S : Q<S>,\n          S : Any",
+        "a where clause and no return type" to "fun <S> h(s: S) where S : Any",
+        "a function type with a default" to "fun h(n: Int, body: (Int) -> Map<Int, Int> = { mapOf(it to (1)) })",
+        "an annotation with a call in it" to "@Foo(bar(1), [2]) private fun h(n: Int)",
+        "an annotation with a dot and type arguments" to "@a.Foo<Int>(1) fun h(n: Int)",
+    ).flatMap { (name, head) ->
+        // The `runTest` in a function with this head is returned, and a test that drops a call of it is a hit.
+        val line = head.count { it == '\n' } + 2
+        listOf(
+            Arm("$name, returned", emptyList(), TEST to "$head = runTest { }\nfun t() = h(1)\n"),
+            Arm("$name, dropped", listOf("$TEST:$line"), TEST to "$head = runTest { }\nfun t() { h(1) }\n"),
+        )
+    }
 
     val armCount: Int get() = arms.size
 
