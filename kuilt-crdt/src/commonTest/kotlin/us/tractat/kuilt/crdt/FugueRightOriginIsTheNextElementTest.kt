@@ -25,6 +25,25 @@ class FugueRightOriginIsTheNextElementTest {
         assertEquals(insertP.id, insertM.rightOrigin)
     }
 
+    /**
+     * What a wrong right origin did to the list. `M` and `N` were both typed between `L` and `P`, so the later id
+     * comes first. While `M` named `R`, which `B` had not seen, it claimed the place before `N`.
+     */
+    @Test
+    fun `two inserts at one place sort by id though one author has seen more`() {
+        val b = ReplicaId("B")
+        val shared = Fugue.empty<String>().insertAt(a, 0, "P").first.insertAt(a, 0, "L").first
+        val (listA, insertM) = shared.insertAt(a, 2, "R").first.insertAt(a, 1, "M")
+
+        val clockAhead = listOf("x", "y", "z").fold(shared) { list, value -> list.insertAt(b, 0, value).first }
+        val (listB, insertN) = clockAhead.insertAt(b, 4, "N")
+        check(insertN.id > insertM.id) { "rig: N has to have the later id" }
+
+        val expected = listOf("L", "N", "M", "P", "R")
+        assertEquals(expected, listA.piece(listB).toList().filter { it in expected })
+        assertEquals(expected, listB.piece(listA).toList().filter { it in expected })
+    }
+
     @Test
     fun `the right origin is the next element in any list`() {
         val replicas = listOf(a, ReplicaId("B"), ReplicaId("C"))

@@ -18,12 +18,15 @@ import us.tractat.kuilt.otel.LogRecord
  * offline for an hour has a skewed clock. [rgaId] carries both, minted by the log
  * CRDT rather than read from any clock:
  *
- * - [RgaId.replicaId] — the producing device.
+ * - [RgaId.replicaId] — the log that the producing device wrote. It starts with the `ReplicaId` the
+ *   device's exporter was given, then has a `~` and 16 digits, new for each log the device
+ *   begins. To compare devices, take what comes before the last `~`.
  * - [rgaId] as a whole is the **cross-device total-order key**: [RgaId.compareTo] is
  *   `(lamport, replicaId)`. Sort every record from every device's artifact by [rgaId]
  *   and you get one deterministic merged order; because a single producer's stamps
  *   strictly increase in the order it logged, that producer's own lines stay in
- *   first-in-first-out order for free.
+ *   first-in-first-out order for free. A device that restarts without its earlier log is a new
+ *   producer, and counts from the start: its new lines sort among its earlier ones.
  * - [dot] (`= rgaId.dot`, `(replicaId, seq)`) is the causal handle, kept for
  *   forward-compatibility with happens-before views.
  *

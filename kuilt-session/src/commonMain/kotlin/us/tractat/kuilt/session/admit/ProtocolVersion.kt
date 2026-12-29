@@ -398,6 +398,12 @@ import us.tractat.kuilt.identity.VersionRange
  * both ends offer it they go on as a WebRTC link does. An older build does not offer it and gets the link it knows. The
  * bytes are in `docs/tcp-wire.md`. So [MIN_SUPPORTED] stays, and a v25 and a v26 build let each other in.
  *
+ * ## Version 27 — how a WebSocket link between two peers opens (#4565)
+ *
+ * Nothing in the handshake above changes. `KtorClientLoom` and `KtorServerLoom` now open their link with the same Hello as
+ * `:kuilt-tcp`, where they used to say nothing. A v26 build cannot open that link, at either end, and is refused there
+ * before its Hello is read. Over every other link a v25, a v26 and a v27 build let each other in, so [MIN_SUPPORTED] stays.
+ *
  * ## Version 28 — shared data that can be read across versions (#4572)
  *
  * Nothing in the handshake above changes. What changes is every message of `Quilter`, which keeps shared data equal

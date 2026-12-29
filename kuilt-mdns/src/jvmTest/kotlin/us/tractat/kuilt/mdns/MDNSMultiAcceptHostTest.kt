@@ -2,17 +2,22 @@ package us.tractat.kuilt.mdns
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.websocket.webSocketSession
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
+import io.ktor.websocket.Frame
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Pattern
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.fabric.Hello
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.websocket.KtorClientLoom
@@ -21,6 +26,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.time.Duration.Companion.seconds
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
 /**
@@ -130,5 +137,30 @@ class MDNSMultiAcceptHostTest {
             { assertEquals(1, jmdns.unregisterCount, "close() unregisters the service exactly once") },
             { assertEquals(0, jmdns.closeCount, "close() must NOT close the caller-owned JmDNS instance") },
         )
+    }
+
+    /** Each has said the Hello of a peer that paces its links, and owes the greeting one more word. */
+    @Test
+    fun `joiners that have gone silent do not hold up the next`() = runBlocking {
+        val http = HttpClient(OkHttp) { install(ClientWebSockets) }.also { clients += it }
+        val collecting = launch { host.seams().collect { openSeams += it } }
+        repeat(3) { i ->
+            val silent = http.webSocketSession("ws://127.0.0.1:$port$wsPath")
+            silent.send(Frame.Binary(true, Hello.encode(PeerId("silent-$i")).also { it[FLAGS_LOW_BYTE] = PACED }))
+            if (i == 0) assertNotNull(silent.incoming.receiveCatching().getOrNull(), "rig: the host answered it")
+        }
+        val friend = withTimeoutOrNull(5.seconds) {
+            KtorClientLoom(http, selfPeerId = PeerId("friend")).join(
+                WebSocketAdvertisement("ws://127.0.0.1:$port$wsPath", serverPeerId = host.selfPeerId, sessionName = "joiner"),
+            )
+        }
+        openSeams += assertNotNull(friend, "the friend waits for the joiners before it")
+        collecting.cancel()
+    }
+
+    private companion object {
+        /** The `Hello`'s two bytes of flags come after its magic and its version, and pacing is the lowest bit. */
+        const val FLAGS_LOW_BYTE = 6
+        const val PACED: Byte = 1
     }
 }

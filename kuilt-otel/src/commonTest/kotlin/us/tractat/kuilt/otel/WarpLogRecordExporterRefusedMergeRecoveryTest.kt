@@ -37,7 +37,7 @@ class WarpLogRecordExporterRefusedMergeRecoveryTest {
     )
 
     private fun exporterFor(store: DurableStore, maxRecords: Int = 1_000, segmentOps: Int = 4) =
-        WarpLogRecordExporter(replica = replicaA, store = store, maxRecords = maxRecords, segmentOps = segmentOps)
+        logExporterWritingAs(replica = replicaA, store = store, maxRecords = maxRecords, segmentOps = segmentOps)
 
     private fun foreignLog(author: ReplicaId, firstId: Int, label: String, count: Int = 6): Rga<LogRecord> {
         var rga = Rga.empty<LogRecord>()

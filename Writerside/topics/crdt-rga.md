@@ -34,6 +34,15 @@ Tombstones accumulate over time. `RgaGcCoordinator` implements a distributed gar
 
 See `docs/adr-003-rga-tombstone-gc-history-windowing.md` in the repository for the full design.
 
+## The values you put in
+
+An element must equal its own decoded copy, so its `equals` has to compare content. Data classes, strings and
+numbers do. A `ByteArray` does not: wrap it in a class that compares its bytes.
+
+This matters because two copies of one element can meet with different values, sent by a faulty peer. No rule says which
+is right, and each replica has to answer alike, so none of them shows the element. A value that does not
+equal its own copy looks the same as that, and disappears.
+
 ## Code example
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleRga -->

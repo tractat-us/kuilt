@@ -193,9 +193,8 @@ connections off it:
 ```kotlin
 val server = KtorServerLoom(application, path = "/live", selfPeerId = PeerId("server-1"))
 scope.launch {
-    while (isActive) {
-        val seam = server.nextLink()           // suspends until a client connects
-        handleConnection(seam)
+    server.links().collect { seam ->           // one seam for each client that connects
+        launch { handleConnection(seam) }      // in its own coroutine, so the next client is not kept waiting
     }
 }
 ```
@@ -214,14 +213,25 @@ val seam = client.join(
 )
 ```
 
-The client and server arrive at the same membership view with no in-band
-handshake because the advertisement carries the server's `PeerId`.
+**`join` returns once the server's app has let the client in.** The two ends greet each other first, and the server's half
+of that waits for its app to collect `links()`, or to call `nextLink()` or `host`. `links()` greets every client as it comes, so a
+slow one holds up nobody. `nextLink()` lets one client in, and a loop of it lets them in one after another. While the block you
+collect with is busy, nobody is let in, so hand each seam to a coroutine of its own as above. A client waits 10 s for the whole greeting, and then `join` throws. Put a shorter
+`withTimeout` round `join` if your app cannot wait that long: the socket is closed, and the server never sees that client.
+
+The client refuses a server that is not the one that `serverPeerId` names (`HelloUnexpectedPeerException`). The server takes the
+client's id from the `?peer=` in the URL, which `KtorClientLoom` puts there.
+
+**Both ends need kuilt 0.8 or later.** An older kuilt, or a client that sends its own bytes first, is refused at the
+first message. The server says why in the WebSocket's Close frame and in its log.
+
+A peer that reads slowly keeps its seat. One that has stopped taking anything is let go after about 10 s, and until then a
+`broadcast` to it waits.
 
 A `KtorRoomHost` whose rooms act as a persona presents that persona's own peer
 id, derived from its key and the host's pattern, rather than its `serverPeerId`.
 Advertise `host.advertisedPeerId(actAs)`, which is the derived id for a persona
-and `serverPeerId` for the device: a client told any other id is refused at
-admission, because it signs the id it was told into its proof.
+and `serverPeerId` for the device: a client told any other id refuses the host.
 
 ### Per-dial credentials
 

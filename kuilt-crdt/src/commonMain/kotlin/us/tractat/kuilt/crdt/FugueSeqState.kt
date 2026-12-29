@@ -53,11 +53,12 @@ internal class FugueSeqState(
      * Splice a locally-minted [op] into the tree and sequence.
      *
      * [leftOrigin] is the visible predecessor node ([FugueId.HEAD]'s node for a
-     * prepend) and [index] the visible position the new element takes. The
+     * prepend) and [index] the visible position the new element takes. When its removal is here already
+     * ([removed]), it joins the tree and takes no visible position, as in [from] (#4771). The
      * `check`s pin the sole-child invariant argued in the class KDoc — if either
      * ever fired, the incremental tree would have diverged from `buildTree()`.
      */
-    fun applyLocalInsert(op: FugueOp.Insert<*>, leftOrigin: FugueNode, index: Int) {
+    fun applyLocalInsert(op: FugueOp.Insert<*>, leftOrigin: FugueNode, index: Int, removed: Boolean) {
         val parent = when (op.side) {
             FugueSide.Right -> leftOrigin.also {
                 check(it.rightChildren.isEmpty()) {
@@ -85,7 +86,7 @@ internal class FugueSeqState(
         node.next = leftOrigin.next
         leftOrigin.next = node
         nodes[op.id] = node
-        visible.add(index, op.id)
+        if (!removed) visible.add(index, op.id)
     }
 
     companion object {

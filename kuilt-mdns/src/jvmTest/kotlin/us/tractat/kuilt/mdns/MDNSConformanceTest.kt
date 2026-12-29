@@ -7,11 +7,13 @@ import io.ktor.server.engine.connector
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.netty.NettyApplicationEngine
+import kotlinx.coroutines.Dispatchers // ALLOW-realDispatcher: a real Netty server and a real client, whose sockets need real threads
 import kotlinx.coroutines.runBlocking
 import us.tractat.kuilt.conformance.CapabilityGaps
 import us.tractat.kuilt.conformance.FlushFixture
 import us.tractat.kuilt.conformance.JoinerRosterOrigin
 import us.tractat.kuilt.conformance.ObligationDeclaration
+import us.tractat.kuilt.conformance.PacedRig
 import us.tractat.kuilt.conformance.SeamConformanceSuite
 import us.tractat.kuilt.core.CloseReason
 import us.tractat.kuilt.core.Loom
@@ -25,6 +27,7 @@ import us.tractat.kuilt.core.Tag
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.assertFailsWith
+import kotlin.time.Duration.Companion.seconds
 import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
 
 /**
@@ -204,9 +207,10 @@ class MDNSConformanceTest : SeamConformanceSuite() {
      *
      * Unlike a multi-peer mesh fabric (e.g. `NwSeam`), mDNS's self-dial defense is **not** a
      * seam-level drop: the transport is a per-connection **2-peer WebSocket relay**, so a
-     * self-connection can never reach a live host seam to be dropped there. The defense is a
+     * self-connection can never reach a live host seam to be dropped there. The defense driven here is a
      * fail-fast `require(serverPeerId != selfPeerId)` at [MDNSPeerLinkFactory.weave] (the choke
      * point where both ids are in scope; also exercised directly by [MDNSSelfDiscoveryFilterTest]).
+     * Behind it, the link's greeting refuses the same dial at both ends.
      *
      * We prove it by driving **each** factory to dial its OWN advertisement and asserting the refusal.
      * Because the guard throws before any connection forms, the live seams are untouched — so the
@@ -291,23 +295,25 @@ class MDNSConformanceTest : SeamConformanceSuite() {
     override fun midSessionDeathDeclaration(): ObligationDeclaration = ObligationDeclaration.Proven
 
     /**
-     * #2591/#2605: the joiner's roster is filled before a byte moves, so the joiner arm cannot fail
-     * here — and #2605 triaged whether a real join-path fixture is constructible. It is not, and the
-     * tempting fix is the one that does not work: routing this harness through **real** discovery
-     * would not convert the arm, because the id is *in the record*.
+     * #2591, #2605: a joiner is told the host's id by the record, over real multicast as much as here. It learns it
+     * from the host's Hello all the same, and only then has a roster.
      */
     override fun joinerRosterOrigin(): JoinerRosterOrigin =
-        JoinerRosterOrigin.FilledByConstruction(
-            "a seeded roster, seeded by the FABRIC rather than by this fixture's discovery bypass: " +
-            "MDNSAdvertisement carries a required serverPeerId, MDNSPeerLinkFactory.weave copies it into the " +
-            "WebSocketAdvertisement it dials with, and the resulting seam is LinkSeam-backed, so it opens at " +
-            "setOf(selfId, remoteId). Building the tag by hand rather than by browsing is therefore NOT what " +
-            "makes this arm unfalsifiable - MDNSServiceDiscoverer.toAdvertisement reads the same id out of " +
-            "the record's TXT_KEY_PEER_ID, so a joiner that discovered the host over real multicast would " +
-            "hold it just as early. The joiner learns WHERE its peer is; it is told WHO its peer is. " +
-            "Converting the arm would need an in-band preamble on the WebSocket transport under it, not a " +
-            "different fixture. Triage recorded at https://github.com/tractat-us/kuilt/issues/2605.",
+        JoinerRosterOrigin.TheJoinPath(
+            "the greeting's Hello over a real loopback socket, which the joiner checks against the id in the record. " +
+                "Honest weakness: that exchange is a PRECONDITION of weave() returning, so a join path that stopped " +
+                "recording the peer would wedge the weave rather than red this arm.",
         )
+
+    /**
+     * Half of the fabric's own 10 s, which this module cannot shorten. The slow reader's run takes three of these. That is
+     * longer than the 10 s, so a reader that is let go for being slow still shows, and shorter than `runTest`'s limit.
+     * The stopped reader has three of these to be let go in.
+     */
+    override fun pacedRig(): PacedRig = PacedRig(stallBound = 5.seconds, context = Dispatchers.IO)
+
+    /** The link is paced at both ends, so it publishes what one piece list may carry. */
+    override fun payloadBudgetGap(): String? = null
 
     // ── Private helpers ──────────────────────────────────────────────────────
 

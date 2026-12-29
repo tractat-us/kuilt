@@ -78,6 +78,9 @@ import kotlin.test.assertEquals
  * v26 (#4572) offers to pace a TCP link between two peers. An end that does not offer it still gets a link, so v25
  * stays admitted.
  *
+ * v27 (#4565) changes how a WebSocket link between two peers opens, and nothing else. A v26 peer that comes over any
+ * other link is still read, so v25 and v26 stay admitted.
+ *
  * v28 (#4572) changes how `Quilter` writes shared data. An older member could join and never share any, so it is refused.
  *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).

@@ -6,8 +6,7 @@ import io.ktor.network.sockets.aSocket
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.DeliveryPolicy
 import us.tractat.kuilt.core.FabricAvailability
 import us.tractat.kuilt.core.Loom
@@ -19,13 +18,13 @@ import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
 import us.tractat.kuilt.core.checkNotUnderTestDispatcher
 import us.tractat.kuilt.core.fabric.Claim
-import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.FeatureSupport
 import us.tractat.kuilt.core.fabric.LinkFeatures
 import us.tractat.kuilt.core.fabric.LinkSettings
 import us.tractat.kuilt.core.fabric.Paced
 import us.tractat.kuilt.core.fabric.Replaceable
 import us.tractat.kuilt.core.fabric.greeted
+import us.tractat.kuilt.core.fabric.openOn
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -87,6 +86,7 @@ public class TcpLoom internal constructor(
             },
         )
 
+    @OptIn(CoreInternalApi::class)
     override suspend fun weave(rendezvous: Rendezvous): Seam {
         // The real-IO TCP seam must never be built under a virtual TestDispatcher — its blocking
         // socket reads would never advance under virtual time, deadlocking the test silently. The
@@ -108,31 +108,9 @@ public class TcpLoom internal constructor(
                 aSocket(selector).tcp().connect(address.host, address.port)
             }
         }
-        return open(tcpConnection(socket, ioDispatcher), rendezvous.selfId ?: selfId)
-    }
-
-    /**
-     * On [ioDispatcher], since the greeting's time limit runs on its caller's clock. A test's virtual clock would jump
-     * past it while the socket is still at work.
-     */
-    private suspend fun open(link: Connection, selfId: PeerId): Seam {
-        var opened: Seam? = null
-        return try {
-            withContext(ioDispatcher) {
-                greeted(link, selfId, seamDispatcher, TCP_ROLES, policy, linkSettings).also { opened = it }
-            }
-        } catch (failure: Throwable) {
-            // A caller that is cancelled on the way back never gets the seam, so nobody else can close it. One that is
-            // cancelled before a thread was free has not begun the greeting, which would have cut the link.
-            withContext(NonCancellable) {
-                try {
-                    val seam = opened
-                    if (seam != null) seam.close() else link.abort()
-                } catch (_: Throwable) {
-                    // The failure in hand is the one to report.
-                }
-            }
-            throw failure
+        val link = tcpConnection(socket, ioDispatcher)
+        return link.openOn(ioDispatcher) {
+            greeted(link, rendezvous.selfId ?: selfId, seamDispatcher, TCP_ROLES, policy, linkSettings)
         }
     }
 

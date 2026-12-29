@@ -25,9 +25,8 @@ embeddedServer(Netty, port = 8080) {
     install(WebSockets)
     val server = KtorServerLoom(application, path = "/live", selfPeerId = PeerId("server"))
     scope.launch {
-        while (isActive) {
-            val seam: Seam = server.nextLink()   // suspends until a client connects
-            scope.launch { handle(seam) }
+        server.links().collect { seam: Seam ->   // one seam for each client that connects
+            launch { handle(seam) }
         }
     }
 }.start(wait = true)

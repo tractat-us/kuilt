@@ -19,7 +19,7 @@ import kotlin.test.assertTrue
  * [WarpLogRecordExporter] keeps a refused sealed segment named, so a later start can read it. But
  * the next `RgaId` comes from the log recovery *did* read. When the unread segment holds this
  * replica's newest ids, the first export after that start mints one of them again, and the next
- * clean start's union keeps one record of each pair. The newest ids sit in a sealed segment at
+ * clean start's union shows neither record of the pair (#4743). The newest ids sit in a sealed segment at
  * every roll boundary: right after a roll the active key has never been written.
  *
  * Each arm asserts its rig fired: the read was really refused, the index really named the segment
@@ -39,7 +39,7 @@ class WarpLogRecordExporterUnreadSealedSegmentIdsTest {
     )
 
     /** Room for every record, so nothing is evicted; eight ops to a segment, so 8 exports roll. */
-    private fun exporterFor(store: DurableStore) = WarpLogRecordExporter(
+    private fun exporterFor(store: DurableStore) = logExporterWritingAs(
         replica = replica,
         store = store,
         maxRecords = 100,
@@ -186,7 +186,7 @@ class WarpLogRecordExporterUnreadSealedSegmentIdsTest {
     @Test
     fun everyIndexWrittenCoversTheIdsOfEverySegmentItNamesSealed() = runTest {
         val backing = RecordingStore()
-        val writer = WarpLogRecordExporter(replica, backing, maxRecords = 10, segmentOps = 8)
+        val writer = logExporterWritingAs(replica, backing, maxRecords = 10, segmentOps = 8)
         repeat(30) { writer.export(record(it)) }
         val (peerLog, _) = Rga.empty<LogRecord>().insertAllAfter(ReplicaId("B"), RgaId.HEAD, listOf(record(900)))
         assertEquals(ExportResult.Success, writer.merge(peerLog))

@@ -54,6 +54,12 @@ val log = KotlinLogging.logger("com.example.Checkout")
 log.info { "user checked out" }
 ```
 
+Give each device a name of its own as its `ReplicaId`. The buffer writes under that name plus the
+time it began and a random end, and makes a new one whenever it starts without its earlier log. So
+an app that keeps its buffer in memory, as here, can restart without its new lines being taken for
+its old ones. A server that collects its logs keeps both, up to the server's own `maxRecords`. Past
+that, the lines from the device's earlier run go first.
+
 The same call is used on every platform — JVM, Android, iOS, macOS and the
 browser. `CaptureConfig(minLevel = …)` is the only filter in this first
 milestone: capture keeps **everything** at or above that level, so the one line
@@ -233,6 +239,10 @@ writeStampedLogArtifact(stamped, sink)                 // one file per device, a
 // then, across every device's file:
 val merged = allStamped.sortedBy { it.rgaId }          // one cross-device order; each device's own lines stay in order
 ```
+
+The tag starts with the `ReplicaId` you gave the device. Take what comes before the last `~` to
+group lines by device. A device that lost its buffer starts a new tag and counts from the start, so its
+new lines sort among its earlier ones.
 
 The plain `pull()` and `writeLogArtifact` paths stay unchanged — the tag rides
 *alongside* each record, so a single-device artifact is exactly as before.

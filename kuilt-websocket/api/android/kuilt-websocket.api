@@ -187,6 +187,7 @@ public final class us/tractat/kuilt/websocket/KtorServerLoom : us/tractat/kuilt/
 	public final fun getSelfPeerId-PaHlmAU ()Ljava/lang/String;
 	public fun host (Lus/tractat/kuilt/core/Pattern;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun join (Lus/tractat/kuilt/core/Tag;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun links ()Lkotlinx/coroutines/flow/Flow;
 	public final fun nextLink (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun weave (Lus/tractat/kuilt/core/Rendezvous;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }

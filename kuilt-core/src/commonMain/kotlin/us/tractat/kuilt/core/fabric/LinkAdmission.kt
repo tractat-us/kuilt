@@ -1,5 +1,6 @@
 package us.tractat.kuilt.core.fabric
 
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.PrincipalAttested
@@ -66,12 +67,13 @@ public fun interface LinkAdmission {
  * The message deliberately reports only whether the link was attested — never the [Principal] value
  * itself, which may be sensitive and does not belong in logs.
  */
+@OptIn(CoreInternalApi::class)
 public class LinkRejectedException(
     /** The peer id the rejected link claimed in its Hello. */
     public val remoteId: PeerId,
     /** Whether the rejected link carried a verified principal. */
     public val attested: Boolean,
-) : Exception("link claiming $remoteId rejected by admission policy (attested=$attested)")
+) : Exception("link claiming ${remoteId.forLog()} rejected by admission policy (attested=$attested)")
 
 /**
  * A link did not open. It broke, or the far end said a good Hello and did not let this end in, the time ran out, or the

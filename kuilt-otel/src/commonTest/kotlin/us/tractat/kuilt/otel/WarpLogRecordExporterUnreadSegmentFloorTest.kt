@@ -42,7 +42,7 @@ class WarpLogRecordExporterUnreadSegmentFloorTest {
         observedEpochNanos = 1_700_000_000_000_000_000L,
     )
 
-    private fun exporterFor(store: DurableStore) = WarpLogRecordExporter(
+    private fun exporterFor(store: DurableStore) = logExporterWritingAs(
         replica = replica,
         store = store,
         maxRecords = MAX_RECORDS,
@@ -191,7 +191,7 @@ class WarpLogRecordExporterUnreadSegmentFloorTest {
         val refusing = ReadRefusingStore(backing, StoreKey(segmentKeyForTest(1L)))
         val restarted = exporterFor(refusing)
         restarted.recover()
-        val peer = WarpLogRecordExporter(ReplicaId("B"), RecordingStore(), maxRecords = MAX_RECORDS, segmentOps = SEGMENT_OPS)
+        val peer = logExporterWritingAs(ReplicaId("B"), RecordingStore(), maxRecords = MAX_RECORDS, segmentOps = SEGMENT_OPS)
         assertEquals(ExportResult.Success, peer.merge(restarted.snapshot()))
         repeat(25) { assertEquals(ExportResult.Success, peer.export(record(50_000 + it))) }
         val peerLog = peer.snapshot()
