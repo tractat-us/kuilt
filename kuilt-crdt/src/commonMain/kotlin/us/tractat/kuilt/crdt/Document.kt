@@ -4,11 +4,11 @@ import us.tractat.kuilt.crdt.CausalMap.Change
 import us.tractat.kuilt.crdt.CausalMap.Slot
 
 /**
- * A shared document, written by path. Some friends keep one with a poll in it. Ann deletes the
+ * What is inside a [JsonCrdt], written by path. Some friends keep one with a poll in it. Ann deletes the
  * poll and starts it again, while Bob votes in the old one. Both votes are there afterwards.
  *
  * **One history for the whole document, never reset.** That is what [CausalMap] gives, at every
- * depth. The design is `docs/architecture/json-document.md`, which `JsonCrdt` is to become (#3126).
+ * depth. The design is `docs/architecture/json-document.md`, and #3126 the fault that it ends.
  *
  * **What somebody wrote is there if it reached you, unless a change by somebody whom it had
  * reached also reached you, and that change replaced or removed it.** So a [set] replaces all that
@@ -29,13 +29,12 @@ internal sealed interface PathStep {
 }
 
 /**
- * How deep a [Document] can be. The depth of a place is the number of keys and elements on the path to it, the top-level
- * key included. No place in a document is deeper than this, whether a reader sees it or not.
+ * [JsonCrdt.MAX_DEPTH]. No place in a document is deeper than this, whether a reader sees it or not.
  *
- * It is part of the format, so it can only change with the format's number. Whoever can write a document can so be sure
- * that all others can read and merge it, also a device with little stack. Merging makes nothing deeper.
+ * It can only change with the format's number. A device with little stack can so read and merge what any other writes.
+ * Merging makes nothing deeper.
  */
-internal const val MAX_DEPTH: Int = 100
+internal const val MAX_DEPTH: Int = JsonCrdt.MAX_DEPTH
 
 internal fun requireDepth(depth: Int) {
     require(depth <= MAX_DEPTH) { "a place $depth deep in a document, where $MAX_DEPTH is the most" }
@@ -55,8 +54,9 @@ internal fun requireText(text: String) {
  * Put [content] at [path], in place of all that is there. Objects on the way are made if they are
  * missing, and take the place of a plain value or a list. An element that is changed stays where it is.
  *
- * @throws IllegalArgumentException if [path] is empty, or leads through an element that is not there, or if [content] would
- *   be deeper than [MAX_DEPTH] or has a text with half a surrogate pair in it.
+ * @throws ElementGoneException if [path] leads through an element that is not there, or that an object hides.
+ * @throws IllegalArgumentException if [path] is empty, or if [content] would be deeper than [MAX_DEPTH] or has a text with
+ *   half a surrogate pair in it.
  */
 internal fun Document.set(replica: ReplicaId, path: List<PathStep>, content: JsonContent): Patch<Document> =
     change(replica, path) { Change(build(content, path.size), retired = store.dots) }
@@ -64,16 +64,19 @@ internal fun Document.set(replica: ReplicaId, path: List<PathStep>, content: Jso
 /**
  * Add an element with [content] to the list at [path]. It goes right behind the element at [after], or
  * where that one stood if it is gone by now. Without [after] it goes to the front. The list is made if
- * it is missing, and takes the place of a plain value or an object.
+ * it is missing. It takes the place of a plain value or an object only without [after].
  *
  * A spot between two elements can run full, after some hundreds of elements that were each put right beside the last one.
  * Then nothing is changed, and [ListSpotFullException] says how to go on.
  *
  * @throws ListSpotFullException if the element would need a position of more than [MAX_HOPS] hops.
+ * @throws ElementGoneException as [set] does.
  * @throws IllegalArgumentException as [set] does.
  */
 internal fun Document.insert(replica: ReplicaId, path: List<PathStep>, after: Position?, content: JsonContent): Patch<Document> =
     change(replica, path) {
+        // Whoever names an element had a list on the screen, and must not take away what stands in its place by now.
+        if (after != null && store.shows != Kind.LIST && store.shows != null) throw ElementGoneException(ElementId(after))
         val next = store.order().firstOrNull { after == null || it > after }
         val (position, element) = element(content, path.size + 1, after, next)
         throughList(position, Change(element))
@@ -96,7 +99,17 @@ internal fun Document.remove(replica: ReplicaId, path: List<PathStep>): Patch<Do
  * @throws IllegalArgumentException if [path] is empty.
  */
 internal fun Document.read(path: List<PathStep>): JsonContent? =
-    path.drop(1).fold(this[topKey(path)]) { node, step -> node?.at(step) }?.read()
+    shown(path)?.read()
+
+/** The elements of the list that a reader sees at [path], first to last. There are none if they see something else. */
+internal fun Document.elements(path: List<PathStep>): List<Position> =
+    shown(path)?.takeIf { it.shows == Kind.LIST }?.order().orEmpty()
+
+/** The place at [path], if a reader can get there. What stands under a list that an object hides is held, but not shown. */
+private fun Document.shown(path: List<PathStep>): DocumentNode? =
+    path.drop(1).fold(this[topKey(path)]) { node, step ->
+        node?.takeIf { it.shows == if (step is PathStep.Key) Kind.OBJECT else Kind.LIST }?.at(step)
+    }
 
 /**
  * The most bytes that the name of an author has in UTF-8. It is part of the format, as [MAX_DEPTH] is.
@@ -139,13 +152,15 @@ private fun Slot<DocumentNode>.within(
     edit: Slot<DocumentNode>.() -> Change<DocumentNode>,
 ): Change<DocumentNode> {
     val step = path.firstOrNull() ?: return edit()
-    val inner = narrow(store.at(step) ?: DocumentNode()).within(path.drop(1), edit)
+    // Nobody sees an element under an object, so a write through it would take away an object that everybody sees.
+    val next = store.at(step)?.takeIf { step is PathStep.Key || store.shows == Kind.LIST }
+    val inner = narrow(next ?: DocumentNode()).within(path.drop(1), edit)
     // A remove writes nothing, so it says nothing about the places on the way to it.
     if (inner.store.isBottom) return Change(DocumentNode(), inner.retired)
     return when (step) {
         is PathStep.Key -> throughObject(step.name, inner)
         is PathStep.Element -> {
-            require(step.position in store.elements.entries) { "no element at ${step.position}" }
+            if (next == null) throw ElementGoneException(ElementId(step.position))
             throughList(step.position, inner)
         }
     }
