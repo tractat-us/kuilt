@@ -260,8 +260,8 @@ public fun <S> defaultCriticalShapes(alphabet: List<LatticeOp<S>>): List<List<St
  *
  * **That margin is a property of the binding, not of the floor, and #2158 is the standing record of
  * the difference.** Since #2145 every retiring binding clears the 10% floor on its *exploration*
- * retirement alone — the weakest is `JsonCrdt` at **11.5%** of all steps over seeds `0..63`, where
- * before the leading asserts it was 10.0% and therefore had no margin at all. What has not changed
+ * retirement alone — the weakest is `JsonCrdt` at **12.9%** of all steps over seeds `0..63`. Before
+ * the leading asserts the weakest was at 10.0%, and therefore had no margin at all. What has not changed
  * is the floor's own discriminating power: the shape still contributes ~8.6 points of the 10%, so a
  * *mutant* whose retirement is dead on two of three replicas still clears it (an `ORSet` shaped that
  * way measures 17.0%). Read this floor as evidence about a healthy binding's generator, not as a
@@ -289,8 +289,8 @@ public fun <S> defaultCriticalShapes(alphabet: List<LatticeOp<S>>): List<List<St
  * [LatticeLawHarness.leadEveryReplicaWithAnAssert] removed, and (ii) the same binding with
  * retirement dead off replica 0 — #2158's shape. Where those sit so close to the healthy rate that
  * no ceiling has two points on both sides, the constant targets the one it can separate and the
- * binding's comment says which, with the numbers. Nine of the twelve pin the leading assert; eleven
- * catch #2158's shape; `VacuityBreakdownProbe` (`-Plattice.vacuity.breakdown=true`) re-derives every
+ * binding's comment says which, with the numbers. Nine of the twelve pin the leading assert; all
+ * twelve catch #2158's shape; `VacuityBreakdownProbe` (`-Plattice.vacuity.breakdown=true`) re-derives every
  * figure. `VacuityFloorSelfTest` fails if a ceiling sits nearer the rate of #2158's shape than the
  * healthy rate.
  *

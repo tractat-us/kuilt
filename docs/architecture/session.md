@@ -171,18 +171,35 @@ jar it runs, and the test stops when that is not the one it asked for.
 the floor, and each side refuses the other by name. That runs over a link of two, since a mesh of v0.7.9 cannot link to
 one of today.
 
-**What must fail it.** The test runs both of these hosts too, and passes only when the guest does not come back:
+**They share data too.** `ReleasedBuildDataTest` gives each of the three an `Rga` and an `LWWMap`. All of them write at once, and two lose a delta. The
+guest then cleans up the list, and after it the host, each of them alone. In the end nobody writes for a while. Nobody may then send a whole state
+or a delta, or still keep one. A shared log comes with Raft's `needs`.
+
+**Six broken guests have to fail that test:**
+
+- one writes the map in another order, so whole states go round for ever;
+- one adds a field to the map, and nobody can read it;
+- one never sends `Ack`, so the others keep their deltas;
+- one never sends `Delivered`, so nobody else can clean up;
+- one ignores a clean-up;
+- one repeats a delta for ever.
+
+**What must fail the room.** The test runs both of these hosts too, and passes only when the guest does not come back:
 
 - a host that writes a `ReturnKind` its guest does not know. The guest drops the `Welcome` that takes it back;
 - a host that has let the seat go. It lets the guest in afresh, which no roster shows.
 
-**To add a release,** the floor first:
+**Which build is the old one** is one line, `oldKuilt` in `gradle.properties`. It is empty until the floor is out. Every test then runs that build as
+the host and as the guest, and needs no change. If `MeshOf.kt` or `SharedData.kt` no longer compiles on it, that build gets its own copy.
 
-1. Give it a line in `roomPeerBuilds`, in `examples/build.gradle.kts`, with `sharesARoom = true`.
-2. Give it a `MeshOf.kt` in `src/roomPeer<name>`, which says what that release spells in its own way. Start from the one in
-   `src/roomPeerCurrent`.
+**To try another published build,** pick one whose protocol numbers meet this checkout's. Any other is refused at the door, and one from before the
+floor may not compile.
 
-The tests run every build in that list, so they need no change.
+```bash
+./gradlew :examples:test --tests '*ReleasedBuild*' -PoldKuilt=<version>
+```
+
+A `-dev` version comes from the snapshots. They need a key and are deleted after 30 days, so none is written into the build. `-PoldKuiltRepository=<url>` names another repository, such as a folder.
 
 ## Future
 
@@ -190,7 +207,7 @@ The tests run every build in that list, so they need no change.
 
 **The floor release sets the number.** The change to the `Challenge` stepped `ProtocolVersion` and raised `MIN_SUPPORTED` to
 the same number, since no older build reads it. The floor release raises it once more, to its own number. That number is
-the floor. Later steps leave it alone. The release after it puts the floor's jar in
+the floor. Later steps leave it alone. Once it is out, `oldKuilt` names it, for
 [the test](#the-released-build-in-a-room-with-a-newer-one).
 
 ### The floor covers `Quilter` and Raft too
@@ -333,7 +350,7 @@ change to Raft must also give every message a new tag, as #2160 did, and no fram
 - **A name or a number that goes on the wire or into a store without a serializer has a vector too:** a channel, a store key, a file, a tag, a hash seed. The dump
   below cannot see it, and two builds that differ in one often do not fail but never hear each other. Enforcer: review for a new one.
 - **The released-build test also shares data and a log.**
-  - *Data:* both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
+  - *Data,* which is built: both builds edit an `Rga` and an `LWWMap`, one delta is lost, and one build purges. Once they agree, a round sends no state.
   - *Log:* each build leads in turn, commits, takes a move forwarded by the other, answers a read, hands over, and sends a snapshot. A voter and a learner
     join and leave. A third node takes its log from the older leader. The logs are compared entry by entry, not move by move.
   - *Rigs:* a build that writes a map in another order, one that adds a field to `LogEntry`, and one that no longer sends `Ack`.
@@ -381,13 +398,14 @@ No test sees a rule of Raft that changed without a byte. That stays with review,
   @keddie ruled on 2026-12-28 to leave them out. All members of a room that use one of these run the same build. `usage.md` has to say so.
 - **`Quilter` and Raft without `needs`.** An older end could skip or drop, and never know that it is too old. A build that is out cannot learn it later. @keddie ruled it
   into the floor release on 2026-12-28.
-- **A known fault under the floor.** A key that is removed from a `JsonCrdt` and written again can
-  lose a write (#3126). The fix changes what is written or how it merges, so the floor would keep the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
-  `usage.md` has to say that all members of a room that use it run one build. The ruling named a second one, that compacting a list could swap visible elements (#4750). It
+- **A known fault under the floor.** A key that was removed from a `JsonCrdt` and written again could
+  lose a write (#3126). The fix changes what is written and how it merges, so the floor would have kept the fault. @keddie ruled on 2026-12-28 that it is not covered until it is fixed.
+  **It is fixed, with a format of its own** ([`json-document.md`](json-document.md)). `JsonCrdt` joins the floor with the first release that has it, and is outside until then.
+  Until then all members of a room that use it run one build, and `usage.md` says so. The ruling named a second fault, that compacting a list could swap visible elements (#4750). It
   is fixed before the floor ([`list-compaction.md`](list-compaction.md)).
 - **`ORMap` had the fault of #3126 too and is in the floor now,** as neither its bytes nor its merge changed, and it asks for values that can safely start again
   ([`json-document.md`](json-document.md#ormap-keeps-only-values-that-can-safely-start-again)). A `GSet` is safe in it, and a register or an `LWWMap` is on the terms given there.
-  An `ORMap` of `JsonNode`s compiles, but can lose a write, so it is outside the floor as `JsonCrdt` is. For a type that a consumer marks `Restartable`, the promise is the consumer's.
+  For a type that a consumer marks `Restartable`, the promise is the consumer's.
 - **A spare field in `LogEntry` for entries that an old node may ignore.** An old node could keep such an entry whole, but not act on it, and an entry that some nodes may ignore
   does not need the log. If one is ever needed, a node can say in an optional field that it knows it, and the leader can wait until all have.
 

@@ -57,20 +57,22 @@ import kotlin.test.assertEquals
  * | `DotFunSerializer`'s sort | [MV_REGISTER] |
  * | `LatticeDotFunSerializer`'s sort | [LATTICE_DOT_FUN] |
  * | `DotMapSerializer`'s sort, nested in a `CausalMap` | [CAUSAL_MAP] |
- * | `ORMapEntrySerializer`'s sort | [ORMAP], [JSON_CRDT] |
- * | `DotContextSerializer`'s `vv` sort | [ORSET], [ORMAP], [MV_REGISTER], [DOT_CONTEXT], [JSON_CRDT] |
+ * | `ORMapEntrySerializer`'s sort | [ORMAP] |
+ * | `DotContextSerializer`'s `vv` sort | [ORSET], [ORMAP], [MV_REGISTER], [DOT_CONTEXT] |
  * | `DotContextSerializer`'s `cloud` sort | [DOT_CONTEXT], [ORSET_ADD_DELTA], [ORSET_REMOVE_DELTA] |
  * | `VersionVector.entries` | [VERSION_VECTOR], [RGA_FLOORED] |
- * | `RgaSerializer`'s op sort | [RGA], [RGA_FLOORED], [JSON_CRDT] |
+ * | `RgaSerializer`'s op sort | [RGA], [RGA_FLOORED] |
  * | `FugueSerializer`'s op sort | [FUGUE] |
  * | `Histogram.buckets` | [HISTOGRAM] |
  * | `DDSketch.positive` | [DDSKETCH] |
  * | `DDSketch.negative` | [DDSKETCH] |
  * | `GCounterDouble.counts` | [GCOUNTER_DOUBLE] |
  *
+ * [JsonCrdt] writes itself, with an order of its own, and has its vectors in [DocumentSerializerTest].
+ *
  * The `cloud`, `RgaSerializer` and `FugueSerializer` rows closed #2038: `cloud` is empty in
- * [ORSET], [ORMAP] and [MV_REGISTER], so its sort had no vector at all, and `Rga`, `Fugue` and
- * `JsonCrdt` had no cross-target byte pin of any kind — only same-target delivery-order probes,
+ * [ORSET], [ORMAP] and [MV_REGISTER], so its sort had no vector at all, and `Rga` and `Fugue`
+ * had no cross-target byte pin of any kind — only same-target delivery-order probes,
  * which by construction cannot see two targets disagree.
  * **Adding a type to that family does not inherit a pin from this file — add a vector.**
  *
@@ -96,7 +98,7 @@ import kotlin.test.assertEquals
  *
  * **#2086 moved three vectors and reassigned two rows above; both are deliberate.** An `ORMapEntry`
  * is no longer a `DotSet` of tags beside one value — it maps each tag to the write made under it —
- * so [ORMAP], [ORMAP_PUT_DELTA] and [JSON_CRDT] all encode differently, `ORMapEntrySerializer` is a
+ * so [ORMAP] and [ORMAP_PUT_DELTA] encode differently, `ORMapEntrySerializer` is a
  * new canonicalisation site with its own row, and `ORMap` stops reaching `DotSetSerializer`
  * entirely. That sort would have been left with no vector at all, which is the silent-coverage-loss
  * failure this file exists to prevent, so [orSet] now adds one element concurrently from two
@@ -105,9 +107,9 @@ import kotlin.test.assertEquals
  * has nothing to order. Its cloud is still non-empty — the vacuity guard checks that — but the sort
  * is pinned by the three vectors that remain on the row.
  *
- * **#2127 put `Rga.compactedBelow` on the wire, moving [RGA] and [JSON_CRDT] and adding
+ * **#2127 put `Rga.compactedBelow` on the wire, moving [RGA] and adding
  * [RGA_FLOORED].** The floor is part of `Rga`'s value — `Rga.equals` compares it — so a format
- * that dropped it made `decode(encode(x)) != x` for any windowed state. [RGA] and [JSON_CRDT] each
+ * that dropped it made `decode(encode(x)) != x` for any windowed state. [RGA]
  * gained an empty `compactedBelow`, which pins the field's *presence* and nothing about its
  * contents; [RGA_FLOORED] is the vector that carries a **two-author** floor and therefore puts
  * `VersionVector.entries`' canonical sort on the wire *inside an `Rga`*, where encoding the floor
@@ -241,7 +243,6 @@ class CanonicalGoldenVectorTest {
             { assertEquals(RGA, hex(Rga.wireSerializer(String.serializer()), rga()), "Rga") },
             { assertEquals(RGA_FLOORED, hex(Rga.wireSerializer(String.serializer()), rgaFloored()), "Rga floored") },
             { assertEquals(FUGUE, hex(Fugue.wireSerializer(String.serializer()), fugue()), "Fugue") },
-            { assertEquals(JSON_CRDT, hex(JsonCrdt.serializer(), jsonCrdt()), "JsonCrdt") },
         )
     }
 
@@ -349,9 +350,6 @@ class CanonicalGoldenVectorTest {
             { assertEquals(5, fugue().ops.size, "Fugue ops") },
             { assertEquals(4, fugue().insertAuthors().size, "Fugue insert authors") },
             { assertEquals(1, fugue().tombstoneCount(), "Fugue tombstone") },
-            { assertEquals(2, jsonCrdt().keys.size, "JsonCrdt keys") },
-            { assertEquals(4, jsonCrdt().arrayAt("list").ops.size, "JsonCrdt nested Rga ops") },
-            { assertEquals(2, jsonCrdt().arrayAt("list").insertAuthors().size, "JsonCrdt nested Rga authors") },
             { assertEquals(4, orSetAddDelta().wireContext().cloud.size, "ORSet addDelta cloud") },
             { assertEquals(2, orSetAddDelta().wireContext().vv.size, "ORSet addDelta vv") },
             { assertEquals(setOf(shared), orSetAddDelta().elements, "ORSet addDelta store") },
@@ -403,12 +401,6 @@ class CanonicalGoldenVectorTest {
 
     /** The [Fugue] mirror of [tombstoneCount]. */
     private fun Fugue<*>.tombstoneCount(): Int = ops.count { it is FugueOp.Remove }
-
-    /** The [Rga] behind array-valued key [key] — the nested op-log the [JSON_CRDT] vector reaches. */
-    private fun JsonCrdt.arrayAt(key: String): Rga<JsonNode> {
-        val node = this[key] ?: error("the $key key must be present")
-        return (node as? JsonNode.Array)?.rga ?: error("the $key key must hold an Array")
-    }
 
     /**
      * How far the increment half is *short* of carrying `replica → by`: zero when the slot is
@@ -830,30 +822,6 @@ class CanonicalGoldenVectorTest {
         return fromZulu.piece(slice(mike, "m")).piece(slice(alpha, "a")).piece(slice(delta, "d"))
     }
 
-    /**
-     * The recursive case: a two-key document whose `"list"` key holds a [JsonNode.Array], so this
-     * vector reaches [RgaSerializer]'s op sort *through* [JsonCrdt]'s `ORMap` — the composition that
-     * had no cross-target pin at any level (#2038).
-     *
-     * Both replicas write both keys, following [orMap]'s rule, so the outer `ORMap`'s per-key
-     * `DotSet`s are two-dot and its `DotMap` is multi-entry. The nested `Rga` merges `zulu`'s
-     * two-element slice against `alpha`'s two-element slice **`zulu` first**, against a canonical
-     * order that puts `alpha`'s ops first.
-     */
-    private fun jsonCrdt(): JsonCrdt {
-        fun view(replica: ReplicaId, tag: String): JsonCrdt {
-            val rga = listOf("${tag}1", "${tag}2").fold(Rga.empty<JsonNode>()) { acc, value ->
-                val after = acc.sequence.lastOrNull() ?: RgaId.HEAD
-                acc.insertAfter(replica, after, JsonNode.Leaf(MVRegister.empty<JsonValue>()
-                    .set(replica, JsonValue.Str(value)))).first
-            }
-            return JsonCrdt.empty(replica)
-                .piece { it.set("list", JsonNode.Array(rga)) }
-                .piece { it.set("name", JsonNode.Leaf(MVRegister.empty<JsonValue>().set(replica, JsonValue.Str(tag)))) }
-        }
-        return view(zulu, "z").piece(view(alpha, "a"))
-    }
-
     // ── Delta-shaped frames (#2044) ───────────────────────────────────────────
     //
     // What a delta mutator puts on the wire is a *different shape* from every construction
@@ -1108,31 +1076,6 @@ class CanonicalGoldenVectorTest {
                 "01697265706c6963614964647a756c756373657101ff6176617a6170bf676c616d706f72743b7fffffffffffffff6972" +
                 "65706c6963614964606373657100ff6173655269676874ffbf617401626964bf676c616d706f727401697265706c6963" +
                 "614964647a756c756373657101ffffffff"
-        // not wire vectors: a JSON document is outside the floor until it has its new format
-        const val JSON_CRDT =
-            "bf6663617573616cbf6573746f7265bf646c697374bfbf677265706c69636165616c7068616373657101ffbf61740161" +
-                "61bf636f70739fbf617400626964bf676c616d706f727401697265706c696361496465616c7068616373657101ff6176bf" +
-                "617402616cbf6663617573616cbf6573746f7265bfbf677265706c69636165616c7068616373657101ff9f63737472bf65" +
-                "76616c7565626131ffffff67636f6e74657874bf627676bf65616c70686101ff65636c6f75649fffffffffff6161bf676c" +
-                "616d706f72743b7fffffffffffffff697265706c6963614964606373657100ffffbf617400626964bf676c616d706f7274" +
-                "02697265706c696361496465616c7068616373657102ff6176bf617402616cbf6663617573616cbf6573746f7265bfbf67" +
-                "7265706c69636165616c7068616373657101ff9f63737472bf6576616c7565626132ffffff67636f6e74657874bf627676" +
-                "bf65616c70686101ff65636c6f75649fffffffffff6161bf676c616d706f727401697265706c696361496465616c706861" +
-                "6373657101ffffff6e636f6d70616374656442656c6f77bfffffffbf677265706c696361647a756c756373657101ffbf61" +
-                "74016161bf636f70739fbf617400626964bf676c616d706f727401697265706c6963614964647a756c756373657101ff61" +
-                "76bf617402616cbf6663617573616cbf6573746f7265bfbf677265706c696361647a756c756373657101ff9f63737472bf" +
-                "6576616c7565627a31ffffff67636f6e74657874bf627676bf647a756c7501ff65636c6f75649fffffffffff6161bf676c" +
-                "616d706f72743b7fffffffffffffff697265706c6963614964606373657100ffffbf617400626964bf676c616d706f7274" +
-                "02697265706c6963614964647a756c756373657102ff6176bf617402616cbf6663617573616cbf6573746f7265bfbf6772" +
-                "65706c696361647a756c756373657101ff9f63737472bf6576616c7565627a32ffffff67636f6e74657874bf627676bf64" +
-                "7a756c7501ff65636c6f75649fffffffffff6161bf676c616d706f727401697265706c6963614964647a756c7563736571" +
-                "01ffffff6e636f6d70616374656442656c6f77bfffffffff646e616d65bfbf677265706c69636165616c70686163736571" +
-                "02ffbf617402616cbf6663617573616cbf6573746f7265bfbf677265706c69636165616c7068616373657101ff9f637374" +
-                "72bf6576616c75656161ffffff67636f6e74657874bf627676bf65616c70686101ff65636c6f75649fffffffffffbf6772" +
-                "65706c696361647a756c756373657102ffbf617402616cbf6663617573616cbf6573746f7265bfbf677265706c69636164" +
-                "7a756c756373657101ff9f63737472bf6576616c7565617affffff67636f6e74657874bf627676bf647a756c7501ff6563" +
-                "6c6f75649fffffffffffffff67636f6e74657874bf627676bf65616c70686102647a756c7502ff65636c6f75649fffffff" +
-                "ff"
         // wire vectors: the deltas of the sets
         const val ORSET_ADD_DELTA =
             "bf6663617573616cbf6573746f7265bf667368617265649fbf677265706c696361647a756c756373657103ffffff6763" +

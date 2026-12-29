@@ -116,7 +116,7 @@ hold what identifies it.
 
 A value has to be `Restartable`: `LWWRegister`, `LWWMap` or `GSet`. The compiler refuses a counter or an `ORSet`,
 because one that starts again after a `remove` can lose its new writes to an old copy that somebody writes back. Keep
-those outside the map, or under a key that is never used twice. It does accept `JsonNode`, which is not safe.
+those outside the map, or under a key that is never used twice.
 
 A register or an `LWWMap` in there keeps its writes only if you use one `LWWTimestampSource` for the whole `ORMap`, call
 `advancePast` with each value you merge, and store a `next()` with the map to pass to `advancePast` after a restart. The
@@ -190,38 +190,21 @@ check(settings["theme"] == "sepia")
 **Intent:** a shared **JSON document** — nested objects, arrays and scalars — edited concurrently by several peers and converging without a merge step.
 **Primitive:** `JsonCrdt` (`us.tractat.kuilt.crdt`).
 
-`set`/`remove` return a `Patch` carrying the one key they touched, so editing one field of a
-1,000-field document sends 177 bytes rather than the 127 KB the whole document weighs. A change
-*inside* a nested object is still expressed by rebuilding that object and setting it at the top —
-one key, but that key's value is the whole rebuilt subtree
-([#2469](https://github.com/tractat-us/kuilt/issues/2469)).
-
-**Build each leaf from the register you just read**, `current.register.set(replica, value)`, and
-from `MVRegister.empty()` only for a key nobody has written. A leaf built from an empty register
-mints the writer's first dot again, so a peer that saw the writer's earlier value hides the new one
-for good, and writing again cannot resolve a conflict (#4113). Writing from the register just read
-does both.
+Write by path. `set`, `insert` and `remove` return a `Patch` that holds what was written and the way to it, so a new price in a list
+of a thousand venues sends that price. A list element is named by its `ElementId`, never by an index. Catch
+`ElementGoneException` around a `set` or `insert` through an element: somebody can remove it just before.
 
 <!-- verbatim from kuilt-crdt/src/commonSamples/kotlin/us/tractat/kuilt/crdt/CrdtSamples.kt#sampleJsonCrdt -->
 ```kotlin
-// A leaf write starts from the register this replica just read, so it replaces every value
-// the writer has seen. Only a key nobody has written yet starts from an empty register.
-fun JsonCrdt.text(key: String, writer: ReplicaId, value: String): JsonNode.Leaf {
-    val current = (this[key] as? JsonNode.Leaf)?.register ?: MVRegister.empty()
-    return JsonNode.Leaf(current.set(writer, JsonValue.Str(value)))
-}
+// Ann makes the list, and adds to its end. With null for `after`, a venue goes to the front.
+var byAnn = JsonCrdt.empty().piece { it.set(ann, venues, JsonContent.List(venue("Café", 25))) }
+byAnn = byAnn.piece { it.insert(ann, venues, after = it.elements(venues).lastOrNull(), venue("Park", 0)) }
+var byBob = byAnn
 
-// Two peers have converged on a document with a title and a long body.
-var alpha = JsonCrdt.empty(a)
-    .piece { it.set("title", it.text("title", a, "Draft")) }
-    .piece { it.set("body", it.text("body", a, "a very long document body")) }
-var bravo = alpha.withReplica(b)
-
-// B retitles the document and puts only that key on the wire. The body does not travel —
-// that is the whole saving, and it holds however large the rest of the document gets.
-val retitle = bravo.set("title", bravo.text("title", b, "Final"))
-check(retitle.delta.keys == setOf("title"))
-check(retitle.delta["body"] == null)
+// Bob changes one price. Only that price travels, however long the list is.
+val cafe = byBob.elements(venues).first()
+val price = venues / cafe / "price"
+val cheaper = byBob.set(bob, price, JsonContent.Value(20))
 ```
 
 **Intent:** a **nested** map where one peer removes a key and recreates it while another is still

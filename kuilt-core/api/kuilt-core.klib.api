@@ -135,7 +135,7 @@ abstract interface us.tractat.kuilt.core.fabric/Mesh : us.tractat.kuilt.core/Pri
     abstract val refused // us.tractat.kuilt.core.fabric/Mesh.refused|{}refused[0]
         abstract fun <get-refused>(): kotlinx.coroutines.flow/StateFlow<kotlin.collections/Set<us.tractat.kuilt.core/PeerId>> // us.tractat.kuilt.core.fabric/Mesh.refused.<get-refused>|<get-refused>(){}[0]
 
-    abstract suspend fun addLink(us.tractat.kuilt.core.fabric/Connection) // us.tractat.kuilt.core.fabric/Mesh.addLink|addLink(us.tractat.kuilt.core.fabric.Connection){}[0]
+    abstract suspend fun addLink(us.tractat.kuilt.core.fabric/Connection, us.tractat.kuilt.core/PeerId? = ...): us.tractat.kuilt.core.fabric/AddedLink // us.tractat.kuilt.core.fabric/Mesh.addLink|addLink(us.tractat.kuilt.core.fabric.Connection;us.tractat.kuilt.core.PeerId?){}[0]
 }
 
 abstract interface us.tractat.kuilt.core/Loom { // us.tractat.kuilt.core/Loom|null[0]
@@ -185,6 +185,75 @@ abstract interface us.tractat.kuilt.core/Tag { // us.tractat.kuilt.core/Tag|null
         abstract fun <get-sessionName>(): kotlin/String // us.tractat.kuilt.core/Tag.sessionName.<get-sessionName>|<get-sessionName>(){}[0]
     open val roomKey // us.tractat.kuilt.core/Tag.roomKey|{}roomKey[0]
         open fun <get-roomKey>(): kotlin/String? // us.tractat.kuilt.core/Tag.roomKey.<get-roomKey>|<get-roomKey>(){}[0]
+}
+
+sealed interface us.tractat.kuilt.core.fabric/AddedLink { // us.tractat.kuilt.core.fabric/AddedLink|null[0]
+    final class Duplicate : us.tractat.kuilt.core.fabric/AddedLink { // us.tractat.kuilt.core.fabric/AddedLink.Duplicate|null[0]
+        constructor <init>(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.<init>|<init>(us.tractat.kuilt.core.PeerId){}[0]
+
+        final val peer // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.peer|{}peer[0]
+            final fun <get-peer>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.peer.<get-peer>|<get-peer>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.core/PeerId = ...): us.tractat.kuilt.core.fabric/AddedLink.Duplicate // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.copy|copy(us.tractat.kuilt.core.PeerId){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/AddedLink.Duplicate.toString|toString(){}[0]
+    }
+
+    final class Live : us.tractat.kuilt.core.fabric/AddedLink { // us.tractat.kuilt.core.fabric/AddedLink.Live|null[0]
+        constructor <init>(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.core.fabric/AddedLink.Live.<init>|<init>(us.tractat.kuilt.core.PeerId){}[0]
+
+        final val peer // us.tractat.kuilt.core.fabric/AddedLink.Live.peer|{}peer[0]
+            final fun <get-peer>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Live.peer.<get-peer>|<get-peer>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Live.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.core/PeerId = ...): us.tractat.kuilt.core.fabric/AddedLink.Live // us.tractat.kuilt.core.fabric/AddedLink.Live.copy|copy(us.tractat.kuilt.core.PeerId){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/AddedLink.Live.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/AddedLink.Live.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/AddedLink.Live.toString|toString(){}[0]
+    }
+
+    final class Refused : us.tractat.kuilt.core.fabric/AddedLink { // us.tractat.kuilt.core.fabric/AddedLink.Refused|null[0]
+        constructor <init>(us.tractat.kuilt.core/PeerId, kotlin.time/Duration) // us.tractat.kuilt.core.fabric/AddedLink.Refused.<init>|<init>(us.tractat.kuilt.core.PeerId;kotlin.time.Duration){}[0]
+
+        final val peer // us.tractat.kuilt.core.fabric/AddedLink.Refused.peer|{}peer[0]
+            final fun <get-peer>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Refused.peer.<get-peer>|<get-peer>(){}[0]
+        final val wait // us.tractat.kuilt.core.fabric/AddedLink.Refused.wait|{}wait[0]
+            final fun <get-wait>(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/AddedLink.Refused.wait.<get-wait>|<get-wait>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Refused.component1|component1(){}[0]
+        final fun component2(): kotlin.time/Duration // us.tractat.kuilt.core.fabric/AddedLink.Refused.component2|component2(){}[0]
+        final fun copy(us.tractat.kuilt.core/PeerId = ..., kotlin.time/Duration = ...): us.tractat.kuilt.core.fabric/AddedLink.Refused // us.tractat.kuilt.core.fabric/AddedLink.Refused.copy|copy(us.tractat.kuilt.core.PeerId;kotlin.time.Duration){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/AddedLink.Refused.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/AddedLink.Refused.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/AddedLink.Refused.toString|toString(){}[0]
+    }
+
+    final class Stale : us.tractat.kuilt.core.fabric/AddedLink { // us.tractat.kuilt.core.fabric/AddedLink.Stale|null[0]
+        constructor <init>(us.tractat.kuilt.core/PeerId) // us.tractat.kuilt.core.fabric/AddedLink.Stale.<init>|<init>(us.tractat.kuilt.core.PeerId){}[0]
+
+        final val peer // us.tractat.kuilt.core.fabric/AddedLink.Stale.peer|{}peer[0]
+            final fun <get-peer>(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Stale.peer.<get-peer>|<get-peer>(){}[0]
+
+        final fun component1(): us.tractat.kuilt.core/PeerId // us.tractat.kuilt.core.fabric/AddedLink.Stale.component1|component1(){}[0]
+        final fun copy(us.tractat.kuilt.core/PeerId = ...): us.tractat.kuilt.core.fabric/AddedLink.Stale // us.tractat.kuilt.core.fabric/AddedLink.Stale.copy|copy(us.tractat.kuilt.core.PeerId){}[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/AddedLink.Stale.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/AddedLink.Stale.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/AddedLink.Stale.toString|toString(){}[0]
+    }
+
+    final object Itself : us.tractat.kuilt.core.fabric/AddedLink { // us.tractat.kuilt.core.fabric/AddedLink.Itself|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/AddedLink.Itself.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/AddedLink.Itself.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/AddedLink.Itself.toString|toString(){}[0]
+    }
+
+    final object SeamOver : us.tractat.kuilt.core.fabric/AddedLink { // us.tractat.kuilt.core.fabric/AddedLink.SeamOver|null[0]
+        final fun equals(kotlin/Any?): kotlin/Boolean // us.tractat.kuilt.core.fabric/AddedLink.SeamOver.equals|equals(kotlin.Any?){}[0]
+        final fun hashCode(): kotlin/Int // us.tractat.kuilt.core.fabric/AddedLink.SeamOver.hashCode|hashCode(){}[0]
+        final fun toString(): kotlin/String // us.tractat.kuilt.core.fabric/AddedLink.SeamOver.toString|toString(){}[0]
+    }
 }
 
 sealed interface us.tractat.kuilt.core.fabric/Claim { // us.tractat.kuilt.core.fabric/Claim|null[0]

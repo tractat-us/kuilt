@@ -34,7 +34,7 @@ import kotlin.jvm.JvmInline
  * value, so there is nothing smaller to send. It is **not** true of a collection,
  * however single-celled its per-key merge looks: an `ORSet` add touches one
  * element, an `ORMap` put one key, an `LWWMap` set one cell, a `JsonCrdt` set one
- * document key, and returning the container would put every *other* element on
+ * place, and returning the container would put every *other* element on
  * the wire too. Those four return a [Patch] for exactly that reason, and their
  * deltas are pinned byte-for-byte by the delta-mutator law `X.piece(mᵟ(X)) == m(X)`
  * (#2044, #2111) — unconditionally for `ORSet`, `ORMap` and `JsonCrdt`, and for
@@ -56,7 +56,7 @@ import kotlin.jvm.JvmInline
  * as the family whose whole state is already minimal; the maps were never in it,
  * and that sentence is a large part of why every write shipped O(state) bytes for
  * six months without anyone looking. And a law test is only as good as its
- * reference: `JsonCrdt`'s first one compared the delta path against
+ * reference: the first one for `JsonCrdt`, as it was then, compared the delta path against
  * `root.piece { it.put(…) }`, which *is* `root.piece(root.put(…).delta)` — the same
  * expression — so it asserted `x == x` and pinned nothing (#2111). Point the
  * reference at a second implementation and prove it by mutating the delta path and
@@ -86,7 +86,7 @@ public interface Quilted<S : Quilted<S>> {
      * contributes every dot it recorded, and a [LogOp.Remove] contributes **nothing** — it
      * reuses its target insert's id and mints no dot. Re-emitting a compaction's recorded
      * dots is precisely what keeps the delivered frontier gap-free across GC. Composites
-     * ([JsonCrdt], [LatticeProduct]) union what their children report; every other
+     * (such as [LatticeProduct]) union what their children report; every other
      * delta-state CRDT in the zoo (`GCounter`, `ORSet`, …) does not use this GC path, and
      * the default empty set keeps the capability non-breaking for them — they contribute
      * nothing to any delivered vector.
@@ -131,10 +131,8 @@ public interface Quilted<S : Quilted<S>> {
      *
      * **Aggregated across nesting, wherever [causalDots] is.** Every composite that unions the
      * dots beneath it raises its floor the same way, by elementwise max ([VersionVector.ceilWith])
-     * over the same reachable set: [LatticeProduct] across its two components, and
-     * `JsonNode.Object` / `JsonNode.Array` / `JsonCrdt` across every nested [Rga]. It stays empty
-     * unless something beneath is floored — no shipped path floors a nested `Rga`, but
-     * `Rga.dropWindow` is public, so a consumer can hand one to any of them. A composite left on
+     * over the same reachable set, as [LatticeProduct] does across its two components. It stays empty
+     * unless something beneath is floored. A composite left on
      * the default would then report a frontier missing exactly the dots [causalDots] can no
      * longer re-emit. A new composite that overrides [causalDots] must override this too.
      */
