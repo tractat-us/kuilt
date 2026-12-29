@@ -17,12 +17,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.test.RealThreadTestScope
 import us.tractat.kuilt.test.assertAll
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -69,7 +71,7 @@ class TcpAbortTest {
             { assertNotNull(aborted, "abort waits for nothing") },
             { assertNotNull(failure, "the stuck send ends in a failure") },
             { assertFalse(failure is CancellationException, "and not in a cancellation nobody asked for: $failure") },
-            { assertNotNull(read, "`incoming` ends") },
+            { assertIs<IOException>(read?.exceptionOrNull(), "`incoming` ends, and in a failure: nobody closed the link") },
             { assertNotNull(freed, "the socket is closed, and nothing writes to it any more") },
         )
     }

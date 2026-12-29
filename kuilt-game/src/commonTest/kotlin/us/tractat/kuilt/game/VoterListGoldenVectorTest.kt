@@ -60,6 +60,7 @@ class VoterListGoldenVectorTest {
 
     @Test
     fun everyDeclarationIsItsCommittedText() = runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
+        // wire vectors: what a game declares
         assertAll(
             { assertEquals("host", slotAfter { declareHost() }) },
             { assertEquals("present", slotAfter { declarePresent() }) },
@@ -77,6 +78,7 @@ class VoterListGoldenVectorTest {
                 )
             },
         )
+        // end of wire vectors
     }
 
     private fun TestScope.slotAfter(declare: GamePresence.() -> Unit): String? =
@@ -91,9 +93,11 @@ class VoterListGoldenVectorTest {
     )
 
     private companion object {
+        // wire vectors: the voters of a game
         const val VOTERS = "9f687365727665722d6268706c617965722d31ff"
         const val VOTERS_OTHER_ORDER = "9f68706c617965722d31687365727665722d62ff"
         const val ONE_VOTER = "9f6b706c617965722c203a7363ff"
         const val NO_VOTERS = "9fff"
+        // end of wire vectors
     }
 }

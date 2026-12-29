@@ -60,6 +60,7 @@ import us.tractat.kuilt.core.pumpIn
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration
+import us.tractat.kuilt.core.SeamTorn
 
 /**
  * One ply woven by [CompositeLoom] before `weave()` returns: its [id], the woven [seam], and the
@@ -1388,7 +1389,7 @@ internal class CompositeSeam(
      * each of them, or every ply that could has refused it. The caller is not told of a refusal, as [Seam.broadcast] says.
      */
     override suspend fun broadcast(payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { "seam is Torn" }
+        if (state.value is SeamState.Torn) throw SeamTorn("seam is Torn")
         val call = SendCall()
         val copies = locked { wakes -> links.send(payload, to = null, call, wakes).also { call.seal(wakes) } }
         awaitSettled(call, copies)
@@ -1403,7 +1404,7 @@ internal class CompositeSeam(
      * and the frame was lost (#4518).
      */
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        check(state.value !is SeamState.Torn) { "seam is Torn" }
+        if (state.value is SeamState.Torn) throw SeamTorn("seam is Torn")
         // Checked HERE rather than left to the plies, because this seam rewrites the address: it
         // resolves the caller's LOGICAL peer id through its links to a per-ply transport id, and the
         // composite's own `selfId` is a key no ply ever carries. Delegating would therefore have a
@@ -1418,7 +1419,7 @@ internal class CompositeSeam(
         val recipient = copies.first().second.recipient
         if (recipient.taken) return
         // Closing this seam refuses every copy too, and says nothing about the peer.
-        check(state.value !is SeamState.Torn) { "seam is Torn" }
+        if (state.value is SeamState.Torn) throw SeamTorn("seam is Torn")
         recipient.tooLarge?.let { throw it.lessFraming(PlyFrame.DATA_HEADER_BYTES) }
         throw PeerNotConnected(peer)
     }

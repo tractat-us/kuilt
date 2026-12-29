@@ -37,7 +37,7 @@ private fun gcounterReplicator(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,
     initial = GCounter.ZERO,
-    messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+    stateSerializer = GCounter.serializer(),
     scope = scope,
     config = CFG,
     clock = virtualClock(scope),

@@ -54,7 +54,7 @@ import kotlin.time.Instant
  * #1986 rests on three premises. This suite prices all three, and **two of them are false**:
  *
  * 1. *"A converged `ORSet` node pays the same pointless full-state round today."* — **Stale.**
- *    #1955 shipped `QuiltMessage.RootDigest`, and `Quilter.stateRoot()` hashes `_state.value`
+ *    #1955 shipped a root digest, and `Quilter.stateRoot()` hashes `_state.value`
  *    through the message serializer with no knowledge of `S`. The quiescent win is therefore
  *    **already delivered** for the dot-based types, at zero additional work. Part (E) measures it
  *    on a real `ORSet` mesh.
@@ -148,25 +148,25 @@ class DotCausalDigestCostModelTest {
     private val string = String.serializer()
     private val orSetStoreSerializer = DotMap.serializer(string, DotSet.serializer())
     private val orSetCausalSerializer = Causal.serializer(orSetStoreSerializer)
-    private val orSetCausalFrame = QuiltMessage.serializer(orSetCausalSerializer)
-    private val orSetFrame = QuiltMessage.serializer(ORSet.serializer(string))
+    private val orSetCausalFrame = StateFrames(orSetCausalSerializer)
+    private val orSetFrame = StateFrames(ORSet.serializer(string))
 
     private val lwwSerializer = LWWRegister.serializer(string)
     private val orMapEntrySerializer = ORMapEntry.serializer(lwwSerializer)
     private val orMapStoreSerializer = DotMap.serializer(string, orMapEntrySerializer)
     private val orMapCausalSerializer = Causal.serializer(orMapStoreSerializer)
-    private val orMapCausalFrame = QuiltMessage.serializer(orMapCausalSerializer)
-    private val orMapFrame = QuiltMessage.serializer(ORMap.serializer(string, lwwSerializer))
+    private val orMapCausalFrame = StateFrames(orMapCausalSerializer)
+    private val orMapFrame = StateFrames(ORMap.serializer(string, lwwSerializer))
 
     private val mvSerializer = MVRegister.serializer(string)
-    private val mvFrame = QuiltMessage.serializer(mvSerializer)
-    private val gsetFrame = QuiltMessage.serializer(GSet.serializer(string))
+    private val mvFrame = StateFrames(mvSerializer)
+    private val gsetFrame = StateFrames(GSet.serializer(string))
 
     private fun <T> bytesOf(serializer: KSerializer<T>, value: T): Int =
         Cbor.encodeToByteArray(serializer, value).size
 
-    private fun <S> frameBytes(serializer: KSerializer<QuiltMessage<S>>, state: S, sender: ReplicaId = replica): Int =
-        bytesOf(serializer, QuiltMessage.FullState(sender, state))
+    private fun <S> frameBytes(frames: StateFrames<S>, state: S, sender: ReplicaId = replica): Int =
+        frames.fullState(sender, state).size
 
     /**
      * The causal history of [n] entries spread round-robin over [replicas] replicas.
@@ -420,17 +420,15 @@ class DotCausalDigestCostModelTest {
     // ---- D. the gate frame: a version vector vs the root digest that already ships ------------
 
     /**
-     * The **shipped** converged-round frame, priced from `QuiltMessage.RootDigest` itself rather
-     * than a probe, exactly as [MerkleDigestCostModelTest] does — and flat in *both* state size and
-     * replica count, which is the comparison #1986 turns on.
+     * The shipped converged-round frame of a room with one writer: a root and a vector of one
+     * component. Flat in state size. What a vector adds as the writers grow is [versionVectorBytes],
+     * the comparison #1986 turns on. The digest has carried its vector since #3622.
      */
-    private fun rootDigestBytes(sender: ReplicaId = replica): Int = bytesOf(
-        orSetFrame,
-        QuiltMessage.RootDigest<ORSet<String>>(sender = sender, root = REPRESENTATIVE_ROOT, upThrough = 1L),
-    )
+    private fun rootDigestBytes(sender: ReplicaId = replica): Int =
+        digestFrame(sender, REPRESENTATIVE_ROOT).size
 
     private fun ackBytes(sender: ReplicaId = replica): Int =
-        bytesOf(orSetFrame, QuiltMessage.Ack<ORSet<String>>(acker = sender, sender = sender, seq = 1L))
+        frameOf(QuiltMessage.Ack(acker = sender, sender = sender, seq = 1L)).size
 
     /** A whole converged round on the shipped path: the digest out and the matched peer's ack back. */
     private fun rootDigestRoundBytes(sender: ReplicaId = replica): Int = rootDigestBytes(sender) + ackBytes(sender)
@@ -443,13 +441,12 @@ class DotCausalDigestCostModelTest {
      * needs the whole [DotContext], cloud included, whenever frames can arrive out of order — which
      * on a kuilt fabric they can, by contract. [dotContextExchangeBytes] prices that stricter form.
      */
-    private fun versionVectorBytes(replicas: Int, sender: ReplicaId = replica): Int = bytesOf(
-        orSetFrame,
-        QuiltMessage.Delivered<ORSet<String>>(
+    private fun versionVectorBytes(replicas: Int, sender: ReplicaId = replica): Int = frameOf(
+        QuiltMessage.Delivered(
             sender = sender,
             vector = VersionVector((0 until replicas).associate { replicaId(it) to (it + 1L) * 1_000L }),
         ),
-    )
+    ).size
 
     /** The same exchange carrying a full compacted [DotContext] instead of the dense prefix. */
     private fun dotContextExchangeBytes(replicas: Int): Int =
@@ -461,7 +458,7 @@ class DotCausalDigestCostModelTest {
     @Test
     fun versionVectorExchangeGrowsWithReplicasWhileTheRootDigestDoesNot() {
         println("\n=== #1986 Phase 0 (D): the gate frame — vector vs the digest that already ships ===")
-        println("  RootDigest out (shipped)      : ${rootDigestBytes()} b — flat in entries AND replicas")
+        println("  VectorDigest out, one writer  : ${rootDigestBytes()} b — flat in entries")
         println("  Ack back on a match           : ${ackBytes()} b")
         println("  whole matched round (shipped) : ${rootDigestRoundBytes()} b")
         println("\n  %9s %16s %14s %20s %14s".format(
@@ -602,7 +599,7 @@ class DotCausalDigestCostModelTest {
                 assertTrue(
                     perNodeRound < fullState / 20.0,
                     "a converged ORSet round already costs far less than the state " +
-                        "($perNodeRound b vs $fullState b) — #1955's RootDigest is type-generic",
+                        "($perNodeRound b vs $fullState b) — #1955's digest is type-generic",
                 )
             },
             // The `upThrough = 0` trap: a matched round is digest-out PLUS ack-back. A harness
@@ -696,8 +693,8 @@ class DotCausalDigestCostModelTest {
 
         val contextA = bytesOf(DotContext.serializer(), mirrorA.context)
         val contextB = bytesOf(DotContext.serializer(), mirrorB.context)
-        val stateA = bytesOf(orSetFrame, QuiltMessage.FullState(ReplicaId("A"), a))
-        val stateB = bytesOf(orSetFrame, QuiltMessage.FullState(ReplicaId("A"), b))
+        val stateA = frameBytes(orSetFrame, a, ReplicaId("A"))
+        val stateB = frameBytes(orSetFrame, b, ReplicaId("A"))
 
         println("\n=== #1986 Phase 0 (G): a version-vector gate cannot see an observed remove ===")
         println("  A.elements = ${a.elements}   B.elements = ${b.elements}   ->  DIVERGENT")
@@ -721,7 +718,7 @@ class DotCausalDigestCostModelTest {
                     "contexts must encode identically, so no digest of the vector can distinguish them",
                 )
             },
-            // While the state encodings differ, which is exactly what the shipped RootDigest hashes.
+            // While the state encodings differ, which is exactly what the shipped digest hashes.
             {
                 assertNotEquals(
                     stateA, stateB,

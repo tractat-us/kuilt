@@ -45,7 +45,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 
-private val RGA_MSG_SER = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+private val RGA_MSG_SER = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 
 private fun rgaRep(
     seam: Seam,
@@ -57,7 +57,7 @@ private fun rgaRep(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = Rga.empty(),
-        messageSerializer = RGA_MSG_SER,
+        stateSerializer = RGA_MSG_SER.stateSerializer,
         scope = scope,
         config = config,
         clock = clock,
@@ -71,8 +71,8 @@ private fun Quilter<Rga<String>>.insertHead(value: String) {
 
 /** Crafts a [QuiltMessage.Delivered] claiming [vector] and broadcasts it from [from]. */
 private suspend fun craftDelivered(from: Seam, vector: VersionVector) {
-    val msg = QuiltMessage.Delivered<Rga<String>>(sender = ReplicaId(from.selfId.value), vector = vector)
-    from.broadcast(Cbor.encodeToByteArray(RGA_MSG_SER, msg))
+    val msg = QuiltMessage.Delivered(sender = ReplicaId(from.selfId.value), vector = vector)
+    from.broadcast(RGA_MSG_SER.encode(msg))
 }
 
 private class FakeClock(private var t: Long = 0L) : MonotonicMillis {

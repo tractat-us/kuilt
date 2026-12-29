@@ -1,7 +1,7 @@
 /**
  * End-to-end acceptance tests for `WindowPolicy.byCount(n)` history windowing (#254) over the
  * **live replicator stack** — real [Quilter]s + [RgaGcCoordinator]s, with the un-gated
- * windowing drop relying on reroot-to-HEAD (#254 PART 1).
+ * windowing drop (#254 PART 1), in which what is dropped keeps its place (#4750).
  *
  * Covers the #254 acceptance criteria:
  *  - `byCount(n)` drops the leading visible prefix beyond `n` via a `Compact`; the window renders.
@@ -39,7 +39,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private val WIN_CFG = QuilterConfig(expectVirtualTime = true)
-private val WIN_MSG_SER = QuiltMessage.serializer(Rga.wireSerializer(serializer<Int>()))
+private val WIN_MSG_SER = QuiltCodec(Rga.wireSerializer(serializer<Int>()))
 
 class RgaWindowByCountIntegrationTest {
 
@@ -52,7 +52,7 @@ class RgaWindowByCountIntegrationTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = Rga.empty(),
-            messageSerializer = WIN_MSG_SER,
+            stateSerializer = WIN_MSG_SER.stateSerializer,
             scope = scope,
             config = WIN_CFG,
             clock = virtualClock(scope),
@@ -74,7 +74,7 @@ class RgaWindowByCountIntegrationTest {
 
     /**
      * Asserts no [RgaOp.Insert] in the op-log is *orphaned* — present but unreachable from HEAD.
-     * `toList()` materializes exactly the reachable, non-tombstoned ids; with reroot-to-HEAD every
+     * `toList()` materializes exactly the reachable, non-tombstoned ids; with the places of the dropped ones every
      * surviving Insert is reachable, so the count of live (non-tombstoned) inserts must equal the
      * rendered size. A mismatch would be the #275 failure: a committed op silently unreachable.
      */
@@ -83,7 +83,7 @@ class RgaWindowByCountIntegrationTest {
         assertEquals(
             liveInserts,
             rga.toList().size,
-            "no orphan: every live Insert is reachable from HEAD (reroot keeps the structure sound)",
+            "no orphan: every live Insert is reachable from HEAD (the places keep the structure sound)",
         )
     }
 
@@ -111,7 +111,7 @@ class RgaWindowByCountIntegrationTest {
         (0..5).forEach { repA.append(it); testScheduler.advanceUntilIdle() }
 
         // Window keeps the last 3 visible; the leading prefix {0,1,2} is dropped via Compact.
-        assertEquals(listOf(3, 4, 5), repA.state.value.toList(), "window renders the last 3 via reroot")
+        assertEquals(listOf(3, 4, 5), repA.state.value.toList(), "window renders the last 3")
         assertTrue(repA.state.value.sequence.size == 3, "the dropped prefix is purged from the op-log")
     }
 
@@ -223,7 +223,7 @@ class RgaWindowByCountIntegrationTest {
 
         // Partition B. While held, B mints J = Insert(99, after=element-0) — element-0 is about to be
         // window-dropped on A, and J is invisible to A (held). This is the #275-shaped race, but on
-        // the windowing path, which is reroot-safe-without-gate.
+        // the windowing path, which is safe without a gate.
         loom.holdDelivery(peerB)
         val (_, opJ) = repB.state.value.insertAfter(repB.replica, id0, 99)
         repB.applyOp(opJ)
@@ -238,12 +238,12 @@ class RgaWindowByCountIntegrationTest {
         assertEquals(listOf(2, 3), repA.state.value.toList(), "A windowed to the last 2")
 
         // Release B and converge. J must NOT be lost — its window-dropped predecessor is gone, so it
-        // resurfaces at the window boundary (reroot-to-HEAD) rather than orphaning.
+        // resurfaces at the window boundary (in the place of I) rather than orphaning.
         loom.releaseDelivery(peerB)
         testScheduler.advanceUntilIdle()
 
         // Convergence + no-orphan are the safety property. J's predecessor was *window-dropped*, so
-        // J is old history the count-window is entitled to forget: after reroot-to-HEAD it lands at
+        // J is old history the count-window is entitled to forget: in the place of I it lands at
         // the leading edge and A's byCount(2) convergently re-drops it (broadcasting Compact{J}), so
         // both peers agree J is gone. Crucially J is **never orphaned** — never present-but-unreachable
         // (the #275 failure). Either it renders, or it is cleanly compacted everywhere.
@@ -252,7 +252,7 @@ class RgaWindowByCountIntegrationTest {
         assertNoOrphan(repB.state.value)
     }
 
-    // ---- SAFETY (visible survival): J reroots INSIDE a roomy window and stays visible ----
+    // ---- SAFETY (visible survival): J stands INSIDE a roomy window and stays visible ----
 
     @Test
     fun concurrentInsertResurfacesVisiblyWhenWindowHasRoom() = runTest(UnconfinedTestDispatcher()) {
@@ -261,7 +261,7 @@ class RgaWindowByCountIntegrationTest {
         val seamB = loom.join(InMemoryTag("b"))
         val peerB = PeerId("b")
 
-        // A windows only the leading prefix beyond 4 — generous enough that a rerooted J is retained.
+        // A windows only the leading prefix beyond 4 — generous enough that J is retained.
         val repA = wire(seamA, backgroundScope, WindowPolicy.byCount(4))
         val repB = wire(seamB, backgroundScope, WindowPolicy.never())
         testScheduler.advanceUntilIdle()
@@ -278,7 +278,7 @@ class RgaWindowByCountIntegrationTest {
         testScheduler.advanceUntilIdle()
 
         // A appends just one more (2) so visible = {0,1,2} ≤ 4 — A drops NOTHING yet. Then release B:
-        // J reroots to HEAD and, with the window still having room, stays visible on convergence.
+        // J hangs from the place of I and, with the window still having room, stays visible on convergence.
         repA.append(2)
         testScheduler.advanceUntilIdle()
         loom.releaseDelivery(peerB)

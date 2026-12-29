@@ -46,7 +46,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /** MuxSeam channel tag for the Raft consensus traffic in [gameHost] and [gameJoin]. */
-private const val RAFT_CHANNEL: Byte = 1
+internal const val RAFT_CHANNEL: Byte = 1
 
 /**
  * The single named [us.tractat.kuilt.session.Room] channel view that carries **all** of
@@ -76,12 +76,12 @@ internal const val GAME_ROOM_CHANNEL: String = "kuilt.game"
  * flood plane, so every channel — Raft, presence, app, heartbeat — sits directly on the one mux and
  * the wire layout is byte-identical to the pre-#1370 arrangement.
  */
-private const val BROADCAST_CHANNEL: Byte = 0
+internal const val BROADCAST_CHANNEL: Byte = 0
 
 /**
  * MuxSeam channel tag for the lobby presence traffic in [gameHost].
  */
-private const val PRESENCE_CHANNEL: Byte = 2
+internal const val PRESENCE_CHANNEL: Byte = 2
 
 /**
  * MuxSeam channel tag carrying the application-envelope [NamedMux] in every bootstrap path.
@@ -92,7 +92,7 @@ private const val PRESENCE_CHANNEL: Byte = 2
  * channels (raft/presence/app-envelope); application channels live in the unbounded [NamedMux]
  * name namespace, never on a reserved tag.
  */
-private const val APP_ENVELOPE_CHANNEL: Byte = 3
+internal const val APP_ENVELOPE_CHANNEL: Byte = 3
 
 /**
  * MuxSeam channel tag for heartbeat ping/pong frames used by [HeartbeatPartitionDetector]

@@ -10,7 +10,7 @@ copied from `Fugue.kt` and `Rga.kt`.
 
 ```bash
 python3 compaction_order.py          # 30 s; exits 1 on an unexpected answer
-python3 compaction_order.py --deep   # the proposed rule in larger scopes, about 90 s
+python3 compaction_order.py --deep   # the rule in larger scopes, about 90 s
 python3 compaction_size.py           # what each form costs in bytes, 1 s
 ```
 
@@ -22,14 +22,14 @@ steps, with three replicas, nine inserts and five removes.
 | Rule: what a compacted element leaves | Every history | Random histories that fail |
 |---|---|---|
 | `Fugue`, nothing is compacted | none fails | 0 |
-| `Fugue`, its parent (today) | **fails after 7 steps** | 193 |
+| `Fugue`, its parent (the rule until 2026-12-28) | **fails after 7 steps** | 193 |
 | `Fugue`, its parent and side (first suggested in #4750) | **fails after 7 steps** | 175 |
 | `Fugue`, its parent and side, and it stays in the tree | none fails, 72,996 states | **7** |
-| `Fugue`, its whole place | none fails, 59,116 states | 0 |
+| **`Fugue`, its whole place** (the rule now) | none fails, 59,116 states | 0 |
 | `Fugue`, its whole place, compacted at any time | none fails, 73,015 states | 0 |
 | `Rga`, nothing is compacted | none fails | 0 |
-| `Rga`, its predecessor, and children move up (today) | **fails after 7 steps** | 180 |
-| `Rga`, its predecessor, and it stays in the tree | none fails, 70,995 states | 0 |
+| `Rga`, its predecessor, and children move up (until then) | **fails after 7 steps** | 180 |
+| **`Rga`, its predecessor, and it stays in the tree** (the rule now) | none fails, 70,995 states | 0 |
 
 With `--deep`, "compacted at any time" also holds for 9 steps with two replicas, for both types, and for
 `Fugue` with three replicas and 8 steps (2,804,505 states).
@@ -45,17 +45,17 @@ is compared with the one from the same ops when nothing is thrown away. Of 1,000
 
 | Rule | Causal order | Any order |
 |---|---|---|
-| `Fugue`, its parent (today) | 706 | |
+| `Fugue`, its parent (the old rule) | 706 | |
 | `Fugue`, its parent and side, and it stays in the tree | | 37 |
 | `Fugue`, its whole place | 0 | 0 |
-| `Rga`, its predecessor, and children move up (today) | 614 | |
+| `Rga`, its predecessor, and children move up (the old rule) | 614 | |
 | `Rga`, its predecessor, and it stays in the tree | 0 | 0 |
 
-A replica here counts the compacted ids in its clock. `Fugue.applyCompact` does not do that today. With that switched off, 96 of 1,000 histories with
-the whole place make an insert that names an id no older than its own, which `FugueOp.Insert` refuses. So the design asks for that change too.
+A replica here counts the compacted ids in its clock. `Fugue.applyCompact` did not do that before. With that switched off, 96 of 1,000 histories with
+the whole place make an insert that names an id no older than its own, which `FugueOp.Insert` refuses. So that was changed too.
 
 ## What it leaves out
 
 - **Faulty peers.** Every op here comes from `insertAt`.
-- **`Rga.dropWindow`.** It drops elements that are still visible, and its floor keeps no place for them.
+- **`Rga.dropWindow`.** It drops elements that are still visible, and its floor keeps no place for a device's own.
 - **The Kotlin.** The code is checked by its own tests. This page says only that the rule is right in these scopes.

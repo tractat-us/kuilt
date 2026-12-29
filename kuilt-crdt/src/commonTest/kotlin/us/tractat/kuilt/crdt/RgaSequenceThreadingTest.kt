@@ -313,7 +313,7 @@ class RgaSequenceThreadingTest {
         assertAll(
             { assertNotNull(warm.threadedSequence, "the state under test must be WARM") },
             { assertNull(merged.threadedSequence, "a union reorders arbitrarily") },
-            { assertNull(compacted.threadedSequence, "compaction reroots survivors") },
+            { assertNull(compacted.threadedSequence, "compaction takes elements out") },
             { assertNull(remotelyCompacted.threadedSequence) },
             { assertNull(floored.threadedSequence, "a floor re-roots survivors to HEAD") },
             { assertNull(decoded.threadedSequence, "the wire decode has no cache at all") },

@@ -22,6 +22,7 @@ import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.PeerNotConnected
 import us.tractat.kuilt.core.Principal
 import us.tractat.kuilt.core.SeamState
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.core.withPrincipal
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
@@ -40,7 +41,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * A mesh sends to every link at once, and drops one that does not take a frame in time (#4402).
+ * A mesh sends to every link by itself, and drops one that does not take a frame in time (#4402).
  *
  * The hub has two links. Link A comes first, so a mesh that sent to one after another would reach A before B.
  */
@@ -64,10 +65,9 @@ class MeshSeamStallTest {
         runCurrent()
         assertAll(
             { assertEquals(listOf(1), heardAtOnce, "the other peer hears it with no wait") },
-            { assertTrue(waiting, "a broadcast still ends only once every link has taken the frame, or gone") },
+            { assertFalse(waiting, "the frame has its place in the queue, and the broadcast waits for no more") },
             { assertEquals(setOf(me, a, b), before, "nobody is dropped before the limit") },
             { assertEquals(setOf(me, b), rig.mesh.peers.value, "the stalled peer leaves at the limit") },
-            { assertTrue(sending.isCompleted, "and the broadcast ends") },
             { assertTrue(rig.a.aborts > 0 && rig.a.closes == 0, "cut and not closed: ${rig.a.aborts} aborts, ${rig.a.closes} closes") },
         )
     }
@@ -95,6 +95,7 @@ class MeshSeamStallTest {
         rig.a.onSend = { delay(DEFAULT_MESH_STALL_BOUND - MARGIN) }
         val sending = List(5) { launch { rig.mesh.broadcast(frame(it)) } }
         sending.forEach { it.join() }
+        advanceTimeBy(DEFAULT_MESH_STALL_BOUND * 5)
         assertAll(
             { assertEquals(listOf(0, 1, 2, 3, 4), rig.a.sent, "in the order of the calls") },
             { assertEquals(1, rig.a.mostAtOnce, "one at a time on a link") },
@@ -163,8 +164,7 @@ class MeshSeamStallTest {
         runCurrent()
         rig.mesh.close()
         runCurrent()
-        val failure = assertIs<IllegalStateException>(sending.await())
-        assertFalse(failure is PeerNotConnected, "said the peer was gone: $failure")
+        assertIs<SeamTorn>(sending.await(), "or it says the peer was gone")
     }
 
     /** Whether the write can be withdrawn, or outlives the caller's cancellation until the limit cuts the link. */
@@ -190,17 +190,14 @@ class MeshSeamStallTest {
         }
     }
 
-    /**
-     * What cancelling a broadcast does: a link that took the frame keeps it, one that has it in hand finishes it, one
-     * that had not begun is not sent it, and nobody leaves.
-     */
+    /** A link that has the frame in hand finishes it, one that has not begun is not sent it, and nobody leaves. */
     @Test
-    fun cancellingABroadcastWithdrawsWhatHasNotBegunAndDropsNobody(): TestResult = test {
+    fun aCancelledSendToTakesBackWhatHasNotBegunAndDropsNobody(): TestResult = test {
         val rig = rig()
         val takes = CompletableDeferred<Unit>()
         rig.a.onSend = { takes.await() }
-        val sending = launch { rig.mesh.broadcast(frame(1)) }
-        val behind = launch { rig.mesh.broadcast(frame(2)) }
+        val sending = launch { rig.mesh.sendTo(a, frame(1)) }
+        val behind = launch { rig.mesh.sendTo(a, frame(2)) }
         runCurrent()
         sending.cancel()
         behind.cancel()
@@ -208,11 +205,10 @@ class MeshSeamStallTest {
         val ended = sending.isCompleted && behind.isCompleted
         advanceTimeBy(DEFAULT_MESH_STALL_BOUND - MARGIN)
         takes.complete(Unit)
-        rig.mesh.broadcast(frame(3))
+        rig.mesh.sendTo(a, frame(3))
         assertAll(
-            { assertTrue(ended, "a cancelled broadcast ends at once") },
+            { assertTrue(ended, "a cancelled send ends at once") },
             { assertEquals(listOf(1, 3), rig.a.sent, "the frame in hand goes, the one behind it does not, and the link still works") },
-            { assertEquals(listOf(1, 2, 3), rig.b.sent, "the other link keeps them") },
             { assertEquals(setOf(me, a, b), rig.mesh.peers.value) },
             { assertEquals(0, rig.a.aborts) },
         )
@@ -279,6 +275,7 @@ class MeshSeamStallTest {
         val rig = rig()
         rig.a.onSend = { error("the link is dead") }
         rig.mesh.broadcast(frame(1))
+        runCurrent()
         assertAll(
             { assertEquals(setOf(me, b), rig.mesh.peers.value) },
             { assertEquals(listOf(1), rig.b.sent) },

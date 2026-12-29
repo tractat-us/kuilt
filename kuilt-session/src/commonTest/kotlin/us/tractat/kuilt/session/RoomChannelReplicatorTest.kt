@@ -67,14 +67,13 @@ import us.tractat.kuilt.session.admit.HostAdmission
 class RoomChannelReplicatorTest {
 
     private val replicatorConfig = QuilterConfig(expectVirtualTime = true)
-    private val messageSer = QuiltMessage.serializer(GCounter.serializer())
 
     private fun gcounterReplicator(room: Room, scope: CoroutineScope, clock: MonotonicMillis, random: Random): Quilter<GCounter> =
         Quilter(
             replica = ReplicaId(room.selfId.value),
             seam = room.channel("crdt-test"),
             initial = GCounter.ZERO,
-            messageSerializer = messageSer,
+            stateSerializer = GCounter.serializer(),
             scope = scope,
             config = replicatorConfig,
             clock = clock,
@@ -91,10 +90,10 @@ class RoomChannelReplicatorTest {
      * Strip 3-byte channel framing and decode as [QuiltMessage].
      * Returns null if the bytes are not a recognizable channel-framed replicator message.
      */
-    private fun decodeChannelFrame(payload: ByteArray): QuiltMessage<GCounter>? {
+    private fun decodeChannelFrame(payload: ByteArray): QuiltMessage? {
         if (!RoomChannel.isChannelFrame(payload)) return null
         val inner = payload.copyOfRange(3, payload.size)
-        return runCatchingCancellable { Cbor.decodeFromByteArray(messageSer, inner) }.getOrNull()
+        return runCatchingCancellable { Cbor.decodeFromByteArray(QuiltMessage.serializer(), inner) }.getOrNull()
     }
 
     // ── Convergence ───────────────────────────────────────────────────────────
@@ -215,7 +214,7 @@ class RoomChannelReplicatorTest {
             // None of them should ever reach an unadmitted transport peer.
             assertFalse(
                 replicatorMessages.any { it is QuiltMessage.FullState },
-                "FullState must never be sent to an unadmitted peer: ${replicatorMessages.filterIsInstance<QuiltMessage.FullState<GCounter>>()}",
+                "FullState must never be sent to an unadmitted peer: ${replicatorMessages.filterIsInstance<QuiltMessage.FullState>()}",
             )
             assertFalse(
                 replicatorMessages.any { it is QuiltMessage.Ack },

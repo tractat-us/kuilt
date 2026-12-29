@@ -73,7 +73,7 @@ seam.close()
 ```
 
 > **Flush before you close.** A send that has returned may still be queued on this device, and `close`
-> throws the queue away. Call `seam.flush(timeout)` between a last `sendTo` and `close`.
+> throws the queue away. Call `seam.flush(timeout)` between a last `broadcast` or `sendTo` and `close`.
 
 > **Keep collecting `incoming`.** To the other peers, an app that stops looks like one that has gone
 > away. On `:kuilt-nw` they drop it after about 10 seconds.
@@ -349,7 +349,7 @@ val replicator = Quilter(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,
     initial = GCounter.ZERO,
-    messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+    stateSerializer = GCounter.serializer(),
     scope = coroutineScope,
 )
 ```
@@ -407,8 +407,8 @@ on the same mux. Separate channel names do not isolate backpressure.
 **Closing one channel does not close the others.** `close()` on a channel view
 ends only that view: its `incoming` completes, its `state` becomes `Torn` and its
 `peers` collapses to just your own id, while the underlying `Seam` — and every
-other channel over it — stays live. Send on a closed view and you get an
-`IllegalStateException`, the same as on any torn seam; the shared transport
+other channel over it — stays live. Send on a closed view and you get a
+`SeamTorn`, the same as on any torn seam; the shared transport
 closes only when you call `closeBase()` (or close the underlying `Seam`
 yourself). What the *other end* sees is unchanged, though: a per-channel close is
 local, so a peer holding the same channel name is not told about it.
@@ -473,22 +473,27 @@ propagates any `Quilted<S>` over a `Seam` with no application-level merge
 calls. For collaborative JSON documents, use `JsonCrdt`:
 
 ```kotlin
-// Write by path. What goes on the wire is the change, whatever else the document holds.
+// Write by path. All that the block writes goes on the wire as one change, whatever else the document holds.
 val venues = JsonPath("venues")
 quilter.mutate {
-    it.insert(replica, venues, after = it.elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value("Café")))
+    it.edit(replica) {
+        insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value("Café")))
+        set(JsonPath("title"), JsonContent.Value("Dinner"))
+    }
 }
 
 // Outside a replicator, absorb the change to hold the resulting document:
-val doc = JsonCrdt.empty().piece { it.set(replica, JsonPath("title"), JsonContent.Value("Hello")) }
+val doc = JsonCrdt.empty().piece { it.edit(replica) { set(JsonPath("title"), JsonContent.Value("Hello")) } }
 
-// Each write says who makes it. Reuse an earlier id only if `bytes` holds every write ever made
+// Each edit says who makes it. Reuse an earlier id only if `bytes` holds every write ever made
 // under it and nobody else is writing as it (the `ReplicaId` KDoc states the rule).
 val received: JsonCrdt = cbor.decodeFromByteArray(JsonCrdt.serializer(), bytes)
 ```
 
 Two values written to one place at once are both kept, until one more write settles it. `set` throws `ElementGoneException`
 if somebody has removed the list element on its path. The `JsonCrdt` KDoc has the rest.
+
+The format of a `JsonCrdt` is not final yet. Until it is, all members of a room that share one must run the same kuilt version, and a stored document may be refused by the next one.
 
 For live presence and awareness (cursors, typing indicators, per-peer ephemeral
 state), use `EphemeralMap` with `EphemeralMapTracker`. For who is nearby in a lobby, where

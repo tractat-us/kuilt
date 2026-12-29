@@ -5,11 +5,7 @@ package us.tractat.kuilt.quilter
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.KSerializer
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.cbor.Cbor
-import kotlinx.serialization.encoding.Decoder
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.Pattern
@@ -27,21 +23,20 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-private typealias Msg = QuiltMessage<GSet<String>>
+private typealias Msg = QuiltMessage
 
 private val VALUE_SER = GSet.serializer(String.serializer())
-private val MSG_SER = QuiltMessage.serializer(VALUE_SER)
+private val MSG_SER = QuiltCodec(VALUE_SER)
 
-private fun encodeMsg(msg: Msg): ByteArray = Cbor.encodeToByteArray(MSG_SER, msg)
+private fun encodeMsg(msg: Msg): ByteArray = MSG_SER.encode(msg)
 
-private fun decodeMsg(bytes: ByteArray): Msg = Cbor.decodeFromByteArray(MSG_SER, bytes)
+private fun decodeMsg(bytes: ByteArray): Msg = MSG_SER.decode(bytes)
 
 /**
- * The vector digest (#3622). A [QuiltMessage.RootDigest] says only whether two states differ, so a
+ * The vector digest (#3622). A hash alone says only whether two states differ, so a
  * replica behind a lagging link could not tell a digest that is stale from one that shows something
  * it lacks, and asked for the whole state either way: on bee's rig, at least 1125 of 1207 such
  * states changed nothing. A [QuiltMessage.VectorDigest] also says what its sender has seen of every
@@ -74,12 +69,11 @@ class QuilterVectorDigestTest {
         initial: GSet<String> = GSet.of("x"),
         config: QuilterConfig = quiet,
         deltaTargets: (Set<PeerId>) -> Set<PeerId> = { it },
-        serializer: KSerializer<Msg> = MSG_SER,
     ) = Quilter(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = initial,
-        messageSerializer = serializer,
+        stateSerializer = VALUE_SER,
         scope = backgroundScope,
         config = config,
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -91,15 +85,8 @@ class QuilterVectorDigestTest {
 
     private fun FakeSeam.requests(): Int = directed.count { decodeMsg(it.second) is QuiltMessage.FullStateRequest }
 
-    private fun FakeSeam.resends(): List<QuiltMessage.Resend<GSet<String>>> =
+    private fun FakeSeam.resends(): List<QuiltMessage.Resend> =
         directed.mapNotNull { decodeMsg(it.second) as? QuiltMessage.Resend }
-
-    private fun kindOf(msg: Msg): String = when (msg) {
-        is QuiltMessage.VectorDigest -> "vectorDigest"
-        is QuiltMessage.RootDigest -> "rootDigest"
-        is QuiltMessage.FullState -> "fullState"
-        else -> "other"
-    }
 
     private fun vectorDigest(root: Long, vararg seen: Pair<ReplicaId, Long>): ByteArray =
         encodeMsg(QuiltMessage.VectorDigest(sender = peerReplica, root = root, seen = VersionVector.of(seen.toMap())))
@@ -197,7 +184,7 @@ class QuilterVectorDigestTest {
             val a = quilterOn(seamA, initial = GSet.empty(), config = config)
             val b = quilterOn(seamB, initial = GSet.empty(), config = config)
             testScheduler.runCurrent()
-            testScheduler.advanceTimeBy(3.seconds) // both peers latch each other's vector digests
+            testScheduler.advanceTimeBy(3.seconds)
             testScheduler.runCurrent()
             val markA = seamA.sent.size
             val markB = seamB.sent.size
@@ -269,13 +256,13 @@ class QuilterVectorDigestTest {
             testScheduler.runCurrent()
             // Third's seq 3 arrives through the peer; seqs 1 and 2 never do. The peer holds all three,
             // so states that match mean ours holds 1 and 2 already, here through the same element.
-            seam.deliver(peer, encodeMsg(QuiltMessage.Delta(sender = third, seq = 3L, delta = GSet.of("t3"))))
+            seam.deliver(peer, encodeMsg(MSG_SER.delta(sender = third, seq = 3L, delta = GSet.of("t3"))))
             testScheduler.runCurrent()
             val buffered = quilter.state.value.elements
 
             seam.deliver(peer, vectorDigest(root = quilter.stateRootForTest(), peerReplica to 4L, third to 2L))
             testScheduler.runCurrent()
-            val acks = seam.sentTo(peer).filterIsInstance<QuiltMessage.Ack<GSet<String>>>()
+            val acks = seam.sentTo(peer).filterIsInstance<QuiltMessage.Ack>()
 
             assertAll(
                 { assertEquals(setOf("x"), buffered, "rig: third's seq 3 must be buffered behind a gap") },
@@ -296,14 +283,14 @@ class QuilterVectorDigestTest {
             val config = quiet.copy(antiEntropyInterval = 1.minutes, evictionAfter = 3.minutes)
             quilterOn(seam, config = config)
             testScheduler.runCurrent()
-            seam.deliver(peer, encodeMsg(QuiltMessage.Delta(sender = peerReplica, seq = 1L, delta = GSet.of("p"))))
+            seam.deliver(peer, encodeMsg(MSG_SER.delta(sender = peerReplica, seq = 1L, delta = GSet.of("p"))))
             seam.deliver(peer, vectorDigest(root = 0xBADL, peerReplica to 1L))
             testScheduler.runCurrent()
 
             val early = PeerId("early")
             seam.addPeer(early)
             testScheduler.runCurrent()
-            val announcedBefore = seam.sentTo(early).filterIsInstance<QuiltMessage.VectorDigest<GSet<String>>>().first().seen
+            val announcedBefore = seam.sentTo(early).filterIsInstance<QuiltMessage.VectorDigest>().first().seen
 
             seam.removePeer(peer)
             testScheduler.runCurrent()
@@ -313,88 +300,12 @@ class QuilterVectorDigestTest {
             val late = PeerId("late")
             seam.addPeer(late)
             testScheduler.runCurrent()
-            val announcedAfter = seam.sentTo(late).filterIsInstance<QuiltMessage.VectorDigest<GSet<String>>>().first().seen
+            val announcedAfter = seam.sentTo(late).filterIsInstance<QuiltMessage.VectorDigest>().first().seen
 
             assertAll(
                 { assertEquals(1L, announcedBefore[peerReplica], "rig: the vector must carry the peer before eviction") },
                 { assertEquals(0L, announcedAfter[peerReplica], "eviction prunes it") },
                 { assertTrue(peerReplica !in announcedAfter.entries, "the component is gone, not zeroed") },
-            )
-        }
-
-    /**
-     * The tick sends a peer proven to read vector digests the vector digest alone, and any other
-     * peer the root digest beside it.
-     */
-    @Test
-    fun aProvenPeerGetsTheVectorDigestAloneAndAnUnprovenOneGetsBoth() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
-            val config = quiet.copy(antiEntropyInterval = 1.seconds)
-            val quilter = quilterOn(seam, config = config)
-            testScheduler.runCurrent()
-            val joined = seam.directed.size
-
-            testScheduler.advanceTimeBy(1.seconds + 1.milliseconds)
-            testScheduler.runCurrent()
-            val unproven = seam.directed.drop(joined).map { kindOf(decodeMsg(it.second)) }
-            seam.deliver(peer, vectorDigest(root = quilter.stateRootForTest(), peerReplica to 0L))
-            testScheduler.runCurrent()
-            val latched = seam.directed.size
-
-            testScheduler.advanceTimeBy(1.seconds)
-            testScheduler.runCurrent()
-            val proven = seam.directed.drop(latched).map { kindOf(decodeMsg(it.second)) }
-
-            assertAll(
-                { assertTrue("vectorDigest" in unproven, "an unproven peer gets the vector digest") },
-                { assertTrue("rootDigest" in unproven, "and the root digest it can read") },
-                { assertEquals(listOf("vectorDigest"), proven, "a proven peer, the vector digest alone") },
-            )
-        }
-
-    /**
-     * Mixed versions. An old peer cannot decode a vector digest and never sends one, so it must keep
-     * getting root digests, and converge on them, never waiting on a reply to a frame it dropped.
-     * The old peer is a real Quilter whose decoder rejects the variant, as an older build's does,
-     * and whose seam drops the vector digests its own code would send.
-     */
-    @Test
-    fun anOldPeerConvergesAndIsNeverSentAVectorDigestAlone() =
-        runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            val loom = InMemoryLoom()
-            var dropBroadcasts = false
-            val seamNew = RecordingSeam(loom.host(Pattern("mixed"))) { dropBroadcasts }
-            val seamOld = OldBuildSeam(loom.join(InMemoryTag("old")))
-            val oldDecoder = OldBuildSerializer(MSG_SER)
-            val config = quiet.copy(antiEntropyInterval = 1.seconds)
-            val current = quilterOn(seamNew, initial = GSet.empty(), config = config)
-            val old = quilterOn(seamOld, initial = GSet.empty(), config = config, serializer = oldDecoder)
-            testScheduler.runCurrent()
-            testScheduler.advanceTimeBy(3.seconds)
-            testScheduler.runCurrent()
-
-            dropBroadcasts = true
-            current.apply(Patch(GSet.of("w")))
-            testScheduler.runCurrent()
-            dropBroadcasts = false
-            val lost = old.state.value.elements
-
-            testScheduler.advanceTimeBy(10.seconds)
-            testScheduler.runCurrent()
-            val toOld = seamNew.sent.filter { it.first == seamOld.selfId }.map { decodeMsg(it.second) }
-
-            assertAll(
-                { assertEquals(emptySet(), lost, "rig: the write must have been lost to the old peer") },
-                { assertTrue(oldDecoder.rejected > 0, "rig: the old peer must have failed to decode a vector digest") },
-                { assertEquals(setOf("w"), old.state.value.elements, "the old peer converges") },
-                {
-                    assertEquals(
-                        toOld.count { it is QuiltMessage.VectorDigest },
-                        toOld.count { it is QuiltMessage.RootDigest },
-                        "every vector digest to the old peer has a root digest beside it",
-                    )
-                },
             )
         }
 }
@@ -411,29 +322,5 @@ private class RecordingSeam(private val delegate: Seam, private val dropBroadcas
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
         sent += peer to payload
         delegate.sendTo(peer, payload)
-    }
-}
-
-/** The seam of a build that predates [QuiltMessage.VectorDigest]: it never sends one. */
-private class OldBuildSeam(private val delegate: Seam) : Seam by delegate {
-    override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        if (decodeMsg(payload) is QuiltMessage.VectorDigest) return
-        delegate.sendTo(peer, payload)
-    }
-}
-
-/**
- * The decoder of a build that predates [QuiltMessage.VectorDigest]: the variant is an unknown
- * subclass, so decoding it throws, and the Quilter takes its undecodable-frame path.
- */
-private class OldBuildSerializer(private val current: KSerializer<Msg>) : KSerializer<Msg> by current {
-    var rejected = 0
-        private set
-
-    override fun deserialize(decoder: Decoder): Msg = current.deserialize(decoder).also {
-        if (it is QuiltMessage.VectorDigest) {
-            rejected++
-            throw SerializationException("unknown subclass 'vectorDigest'")
-        }
     }
 }

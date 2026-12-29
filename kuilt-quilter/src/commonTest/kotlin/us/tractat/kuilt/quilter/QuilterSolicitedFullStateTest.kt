@@ -33,14 +33,14 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-private typealias SMsg = QuiltMessage<GSet<String>>
+private typealias SMsg = QuiltMessage
 
 private val S_VALUE_SER = GSet.serializer(String.serializer())
-private val S_MSG_SER = QuiltMessage.serializer(S_VALUE_SER)
+private val S_MSG_SER = QuiltCodec(S_VALUE_SER)
 
-private fun sEncode(msg: SMsg): ByteArray = Cbor.encodeToByteArray(S_MSG_SER, msg)
+private fun sEncode(msg: SMsg): ByteArray = S_MSG_SER.encode(msg)
 
-private fun sDecode(bytes: ByteArray): SMsg = Cbor.decodeFromByteArray(S_MSG_SER, bytes)
+private fun sDecode(bytes: ByteArray): SMsg = S_MSG_SER.decode(bytes)
 
 /**
  * A whole state we asked for that lands behind us (#3629).
@@ -79,7 +79,7 @@ class QuilterSolicitedFullStateTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = initial,
-            messageSerializer = S_MSG_SER,
+            stateSerializer = S_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -94,24 +94,21 @@ class QuilterSolicitedFullStateTest {
     private fun vectorDigest(root: Long, vararg seen: Pair<ReplicaId, Long>): ByteArray =
         sEncode(QuiltMessage.VectorDigest(sender = peerReplica, root = root, seen = VersionVector.of(seen.toMap())))
 
-    private fun rootDigest(root: Long): ByteArray =
-        sEncode(QuiltMessage.RootDigest(sender = peerReplica, root = root, upThrough = 0L))
-
     private fun behindState(): ByteArray =
-        sEncode(QuiltMessage.FullState(sender = peerReplica, state = GSet.of("x"), upThrough = 0L))
+        sEncode(S_MSG_SER.fullState(sender = peerReplica, state = GSet.of("x"), upThrough = 0L))
 
     /**
      * Puts a [QuiltMessage.FullStateRequest] to [peer] in flight: the peer's announcement uses up the
      * first digest on the link, which never holds the bound, we write, and the peer's next digest
      * shows a difference no vector records, which asks at once.
      */
-    private suspend fun TestScope.askThePeer(seam: FakeSeam, quilter: Quilter<GSet<String>>, vectors: Boolean) {
+    private suspend fun TestScope.askThePeer(seam: FakeSeam, quilter: Quilter<GSet<String>>) {
         val matched = quilter.stateRootForTest()
-        seam.deliver(peer, if (vectors) vectorDigest(matched, peerReplica to 0L) else rootDigest(matched))
+        seam.deliver(peer, vectorDigest(matched, peerReplica to 0L))
         testScheduler.runCurrent()
         quilter.apply(Patch(GSet.of("a")))
         testScheduler.runCurrent()
-        seam.deliver(peer, if (vectors) vectorDigest(0xBADL, selfReplica to 1L) else rootDigest(0xBADL))
+        seam.deliver(peer, vectorDigest(0xBADL, selfReplica to 1L))
         testScheduler.runCurrent()
     }
 
@@ -125,7 +122,7 @@ class QuilterSolicitedFullStateTest {
         val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
         val quilter = quilterOn(seam)
         testScheduler.runCurrent()
-        askThePeer(seam, quilter, vectors = true)
+        askThePeer(seam, quilter)
         val asked = seam.requests()
         val mark = seam.directed.size
 
@@ -133,7 +130,7 @@ class QuilterSolicitedFullStateTest {
         testScheduler.runCurrent()
         val answer = seam.framesTo(peer, from = mark)
         val afterAnswer = seam.directed.size
-        seam.deliver(peer, sEncode(QuiltMessage.FullStateRequest<GSet<String>>(requester = peerReplica, sender = selfReplica)))
+        seam.deliver(peer, sEncode(QuiltMessage.FullStateRequest(requester = peerReplica, sender = selfReplica)))
         testScheduler.runCurrent()
         val granted = seam.framesTo(peer, from = afterAnswer)
 
@@ -142,39 +139,7 @@ class QuilterSolicitedFullStateTest {
             { assertEquals(setOf("x", "a"), quilter.state.value.elements, "the behind state changes nothing") },
             { assertEquals(0, answer.count { it is QuiltMessage.FullState }, "no whole state goes back") },
             { assertEquals(1, answer.count { it is QuiltMessage.VectorDigest }, "one vector digest does") },
-            { assertEquals(0, answer.count { it is QuiltMessage.RootDigest }, "a proven peer gets no root digest") },
             { assertEquals(1, granted.count { it is QuiltMessage.FullState }, "the digest armed the grant") },
-        )
-    }
-
-    /**
-     * The same, from a peer that has only ever sent root digests: it gets a root digest beside the
-     * vector digest, as the tick sends it, so a build that drops the vector digest can still answer.
-     */
-    @Test
-    fun aPeerThatSendsOnlyRootDigestsGetsBothDigests() = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer))
-        val quilter = quilterOn(seam)
-        testScheduler.runCurrent()
-        askThePeer(seam, quilter, vectors = false)
-        val asked = seam.requests()
-        val mark = seam.directed.size
-
-        seam.deliver(peer, behindState())
-        testScheduler.runCurrent()
-        val answer = seam.framesTo(peer, from = mark)
-        val afterAnswer = seam.directed.size
-        seam.deliver(peer, sEncode(QuiltMessage.FullStateRequest<GSet<String>>(requester = peerReplica, sender = selfReplica)))
-        testScheduler.runCurrent()
-        val granted = seam.framesTo(peer, from = afterAnswer).filterIsInstance<QuiltMessage.FullState<GSet<String>>>()
-
-        assertAll(
-            { assertEquals(1, asked, "rig: a request must be in flight to the peer") },
-            { assertEquals(0, answer.count { it is QuiltMessage.FullState }, "no whole state goes back") },
-            { assertEquals(1, answer.count { it is QuiltMessage.VectorDigest }, "one vector digest") },
-            { assertEquals(1, answer.count { it is QuiltMessage.RootDigest }, "and one root digest beside it") },
-            { assertEquals(1, granted.size, "the digests armed the grant") },
-            { assertEquals(setOf("x", "a"), granted.singleOrNull()?.state?.elements, "and the peer heals to our state") },
         )
     }
 
@@ -193,17 +158,17 @@ class QuilterSolicitedFullStateTest {
             val seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer, third))
             val quilter = quilterOn(seam)
             testScheduler.runCurrent()
-            askThePeer(seam, quilter, vectors = true)
+            askThePeer(seam, quilter)
             seam.deliver(
                 third,
-                sEncode(QuiltMessage.FullState(sender = ReplicaId(third.value), state = GSet.of("x", "p"), upThrough = 0L)),
+                sEncode(S_MSG_SER.fullState(sender = ReplicaId(third.value), state = GSet.of("x", "p"), upThrough = 0L)),
             )
             testScheduler.runCurrent()
             val mark = seam.directed.size
 
-            seam.deliver(peer, sEncode(QuiltMessage.FullState(sender = peerReplica, state = GSet.of("x", "p"), upThrough = 1L)))
+            seam.deliver(peer, sEncode(S_MSG_SER.fullState(sender = peerReplica, state = GSet.of("x", "p"), upThrough = 1L)))
             testScheduler.runCurrent()
-            val digest = seam.framesTo(peer, from = mark).filterIsInstance<QuiltMessage.VectorDigest<GSet<String>>>()
+            val digest = seam.framesTo(peer, from = mark).filterIsInstance<QuiltMessage.VectorDigest>()
 
             assertAll(
                 { assertEquals(setOf("x", "a", "p"), quilter.state.value.elements, "rig: the peer's state must be behind ours") },
@@ -232,7 +197,7 @@ class QuilterSolicitedFullStateTest {
 
             assertAll(
                 { assertEquals(0, seam.requests(), "rig: no request may be in flight") },
-                { assertEquals(1, answer.count { it is QuiltMessage.FullState }, "one whole state goes back") },
+                { assertEquals(1, answer.count { it is QuiltMessage.StateReply }, "one whole state goes back") },
                 { assertEquals(0, answer.count { it is QuiltMessage.VectorDigest }, "and no digest") },
             )
         }

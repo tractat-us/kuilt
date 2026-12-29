@@ -5,6 +5,7 @@
 
 package us.tractat.kuilt.quilter
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
@@ -22,9 +23,10 @@ import us.tractat.kuilt.crdt.PNCounter
 import us.tractat.kuilt.crdt.Rga
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.RgaId
-import us.tractat.kuilt.crdt.piece
 import us.tractat.kuilt.core.PeerId
+import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.serializer
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -42,7 +44,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Convenience [Quilter] factory + [Quilter.mutate]:
- * pass the value serializer directly; the message serializer is derived internally.
+ * pass the serializer of the state.
  * Replica id defaults to `ReplicaId(seam.selfId.value)`.
  */
 @Suppress("unused")
@@ -54,7 +56,7 @@ internal fun sampleQuilterConvenience() = runTest(
     val seamAlice = loom.host(Pattern("vote-tally"))
     val seamBob = loom.join(InMemoryTag("bob"))
 
-    // No manual QuiltMessage.serializer(...) wrapping needed.
+    // No manual QuiltCodec(...) wrapping needed.
     // Under runTest, read the test's clock and a seeded random, never the real ones.
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
@@ -149,24 +151,24 @@ internal fun sampleQuilterSharedDocument() = runTest(
 
     // Ann adds a venue at the end of the list, and keeps its id to find it again.
     fun addVenue(name: String): ElementId {
-        var added: ElementId? = null
+        lateinit var added: ElementId
         ann.mutate { doc ->
-            val venue = JsonContent.Object("name" to JsonContent.Value(name))
-            doc.insert(ann.replica, venues, after = doc.elements(venues).lastOrNull(), venue)
-                .also { change -> added = change.delta.elements(venues).single() }
+            doc.edit(ann.replica) {
+                added = insert(venues, after = elements(venues).lastOrNull(), JsonContent.Object("name" to JsonContent.Value(name)))
+            }
         }
-        return checkNotNull(added)
+        return added
     }
     val cafe = venues / addVenue("Café")
     addVenue("Park")
     kotlinx.coroutines.delay(10)
 
     // Bob writes a new name and a price as one change, so nobody sees one without the other.
-    // The second write is made on the document that has the first in it.
     bob.mutate { doc ->
-        val name = doc.set(bob.replica, cafe / "name", JsonContent.Value("Café Rosa"))
-        val price = doc.piece(name).set(bob.replica, cafe / "price", JsonContent.Value(20))
-        Patch(name.delta.piece(price.delta))
+        doc.edit(bob.replica) {
+            set(cafe / "name", JsonContent.Value("Café Rosa"))
+            set(cafe / "price", JsonContent.Value(20))
+        }
     }
     kotlinx.coroutines.delay(10)
     val rosa = JsonContent.Object("name" to JsonContent.Value("Café Rosa"), "price" to JsonContent.Value(20))
@@ -175,7 +177,7 @@ internal fun sampleQuilterSharedDocument() = runTest(
     // Bob taps a new price. Says whether the café was still there. Nothing is changed or sent if not.
     fun tapPrice(price: Int): Boolean =
         try {
-            bob.mutate { it.set(bob.replica, cafe / "price", JsonContent.Value(price)) }
+            bob.mutate { doc -> doc.edit(bob.replica) { set(cafe / "price", JsonContent.Value(price)) } }
             true
         } catch (gone: ElementGoneException) {
             false // tell Bob that somebody removed the café
@@ -183,10 +185,49 @@ internal fun sampleQuilterSharedDocument() = runTest(
     assertTrue(tapPrice(18))
 
     // Ann removes it, that reaches Bob, and he taps once more.
-    ann.mutate { it.remove(ann.replica, cafe) }
+    ann.mutate { doc -> doc.edit(ann.replica) { remove(cafe) } }
     kotlinx.coroutines.delay(10)
     assertEquals(false, tapPrice(16))
     assertEquals(ann.state.value, bob.state.value)
+}
+
+// ── A peer on a newer build ──────────────────────────────────────────────────
+
+/**
+ * [Quilter.peersAhead]: tell the user to update when somebody in the room runs a kuilt too new for
+ * this one to follow.
+ *
+ * The newer peer is made up here: it sends a state that says it needs a newer reader. Nothing of it
+ * is applied, and local writes go on.
+ */
+@Suppress("unused")
+internal fun sampleQuilterPeersAhead() = runTest(
+    StandardTestDispatcher(),
+    timeout = TEST_WEDGE_BACKSTOP,
+) {
+    val me = PeerId("alice")
+    val newerPeer = PeerId("bob")
+    val seam = FakeSeam(selfId = me, initialPeers = setOf(me, newerPeer))
+    val tally = Quilter(
+        seam, PNCounter.ZERO, PNCounter.serializer(), backgroundScope,
+        config = QuilterConfig(expectVirtualTime = true),
+        clock = MonotonicMillis { testScheduler.currentTime },
+        random = Random(seed = 1),
+    )
+
+    val notices = mutableListOf<String>()
+    backgroundScope.launch {
+        tally.peersAhead.collect { ahead ->
+            if (ahead.isNotEmpty()) notices += "Update this app to see what ${ahead.size} player(s) add"
+        }
+    }
+
+    val fromANewerBuild = QuiltMessage.FullState(ReplicaId(newerPeer.value), state = byteArrayOf(), needs = Int.MAX_VALUE)
+    seam.deliver(newerPeer, Cbor.encodeToByteArray(QuiltMessage.serializer(), fromANewerBuild))
+    kotlinx.coroutines.delay(1)
+
+    assertEquals(setOf(newerPeer), tally.peersAhead.value)
+    assertEquals(listOf("Update this app to see what 1 player(s) add"), notices)
 }
 
 // ── Quilter teardown ──────────────────────────────────────────────────────────
@@ -250,7 +291,7 @@ internal fun sampleQuilterSetup() = runTest(
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = GCounter.ZERO,
-        messageSerializer = QuiltMessage.serializer(GCounter.serializer()),
+        stateSerializer = GCounter.serializer(),
         scope = backgroundScope,
         config = cfg,
         // Under runTest, read the test's clock and a seeded random, never the real ones.
@@ -285,13 +326,13 @@ internal fun sampleQuilterSessionMetadata() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
-    val msgSer = QuiltMessage.serializer(LWWMap.serializer(PeerId.serializer(), serializer<String>()))
+    val msgSer = QuiltCodec(LWWMap.serializer(PeerId.serializer(), serializer<String>()))
 
     val aliceRep = Quilter(
         replica = ReplicaId(seamAlice.selfId.value),
         seam = seamAlice,
         initial = LWWMap.empty<PeerId, String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,
@@ -301,7 +342,7 @@ internal fun sampleQuilterSessionMetadata() = runTest(
         replica = ReplicaId(seamBob.selfId.value),
         seam = seamBob,
         initial = LWWMap.empty<PeerId, String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,
@@ -343,7 +384,7 @@ internal fun sampleRgaChatReplicator() = runTest(
 
     val cfg = QuilterConfig(expectVirtualTime = true)
     val virtualTime = MonotonicMillis { testScheduler.currentTime }
-    val msgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+    val msgSer = QuiltCodec(Rga.wireSerializer(serializer<String>()))
 
     val alice = ReplicaId(seamAlice.selfId.value)
     val bob = ReplicaId(seamBob.selfId.value)
@@ -352,7 +393,7 @@ internal fun sampleRgaChatReplicator() = runTest(
         replica = alice,
         seam = seamAlice,
         initial = Rga.empty<String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,
@@ -362,7 +403,7 @@ internal fun sampleRgaChatReplicator() = runTest(
         replica = bob,
         seam = seamBob,
         initial = Rga.empty<String>(),
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = cfg,
         clock = virtualTime,

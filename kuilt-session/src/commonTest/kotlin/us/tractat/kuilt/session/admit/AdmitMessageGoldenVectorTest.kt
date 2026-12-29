@@ -15,6 +15,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The committed bytes of every [AdmitMessage], with every field set (#2557), written and read by
  * [AdmitMessage.encode] and [AdmitMessage.decode].
@@ -175,6 +177,7 @@ class AdmitMessageGoldenVectorTest {
         val statement = byteArrayOf(0x00, 0x17, 0x18, 0x7F, 0x80.toByte(), 0xFF.toByte())
         val nonce = ByteArray(AdmitMessage.Hello.JOINER_NONCE_SIZE) { it.toByte() }
 
+        // wire vectors: the messages of an admission
         const val HELLO =
             "619f6568656c6c6fbf6b646973706c61794e616d65634164616973657373696f6e496463732d31686465766963654964" +
                 "63642d316a746172676574526f6f6d66726f6f6d2d376f70726f746f636f6c56657273696f6e16636b65797839646964" +
@@ -218,5 +221,6 @@ class AdmitMessageGoldenVectorTest {
                 "4c6e35775974334d5159654752473565686e50416d786366356d445a70766a72657475726e4b696e6468726573746f72" +
                 "6564ffff"
         const val SHORT_PROOF = "619f6570726f6f66bf6973746174656d656e74460017187f80ffffff"
+        // not wire vectors: made up for a test, or broken on purpose
     }
 }

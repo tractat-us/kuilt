@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import us.tractat.kuilt.core.SeamTorn
 import us.tractat.kuilt.core.fabric.Connection
 import us.tractat.kuilt.core.fabric.LinkMemory
 import us.tractat.kuilt.core.fabric.hubMesh
@@ -29,7 +30,6 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -209,20 +209,12 @@ class RoomHubSeamSendToTest {
         )
     }
 
-    /** With nobody else to write to, the loom has had no turn to tear her link down when the broadcast returns. */
+    /** By hand, since a loom may notice first and take her out of the room itself. */
     @Test
     fun aBroadcastLetsADeadMemberGoAsASendDoes(): TestResult = test {
-        val room = loomRoom()
-        val alice = join(room, ALICE)
-        alice.link.onSend = { error("the link is dead") }
-
-        room.hub.broadcast(frame(1))
-
-        assertAll(
-            { assertEquals(1, alice.link.refused, "rig: the frame reached the dead link") },
-            { assertEquals(setOf(ALICE), room.loom.connectedPeers.value, "rig: the loom has not noticed") },
-            { assertEquals(setOf(SERVER), room.hub.peers.value) },
-        )
+        val hub = hubWith(DyingLink(lost = true))
+        hub.broadcast(frame(1))
+        assertEquals(setOf(SERVER), hub.peers.value)
     }
 
     /** Before #4572 the hub sent to its members in turn, and everyone after a stopped one waited for its link to go. */
@@ -297,8 +289,7 @@ class RoomHubSeamSendToTest {
         hub.close()
         cut.complete(Unit)
         runCurrent()
-        val failure = assertIs<IllegalStateException>(sending.ended)
-        assertFalse(failure is PeerNotConnected, "said the member was gone: $failure")
+        assertIs<SeamTorn>(sending.ended, "or it says the member was gone")
     }
 
     /** She may have had the frame on her old link, so it is not sent again on the new one. */

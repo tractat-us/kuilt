@@ -13,6 +13,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * A persona's first statement, its causal fields, and the strictness of its decode. Every refusal
  * sits beside a control of the same shape that is accepted, so a decoder refusing everything fails.
@@ -229,6 +231,7 @@ class PersonaInceptionTest {
             ContextEntry(EVEN_KEY.replica, 0, StatementHash(ByteArray(32) { 0x33 })),
         )
         val causal = CausalFields.Device(Dot(GENERATOR_KEY.replica, 4), StatementHash(ByteArray(32) { 0x44 }), entries)
+        // wire vectors: the causal fields of a device
         val expected = listOf(
             "01", // device-signed
             GENERATOR_COMPRESSED_HEX + "0000000000000004", // dot
@@ -237,6 +240,7 @@ class PersonaInceptionTest {
             EVEN_POINT_HEX + "0000000000000000" + "33".repeat(32) +
                 GENERATOR_COMPRESSED_HEX + "0000000000000003" + "11".repeat(32),
         )
+        // not wire vectors: made up for a test, or broken on purpose
         assertAll(
             { assertEquals(expected, PersonaStatementCodec.causal(causal).map { it.toHexString() }) },
             { assertEquals(entries.reversed(), causal.context) },
@@ -281,6 +285,7 @@ class PersonaInceptionTest {
             // Computed in Python: the tag, the signer's 33-byte point, then the context.
             {
                 assertEquals(
+                    // wire vectors: the causal fields of a recovery key
                     listOf(
                         "02",
                         "020102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
@@ -290,6 +295,7 @@ class PersonaInceptionTest {
                     encoded.map { it.toHexString() },
                 )
             },
+            // not wire vectors: made up for a test, or broken on purpose
             { assertEquals(EVEN_KEY, decoded.signer) },
             { assertEquals(listOf(entry), decoded.context) },
             { assertEquals(recovery, decoded) },
@@ -340,9 +346,11 @@ class PersonaInceptionTest {
         val context = listOf(ContextEntry(GENERATOR_KEY.replica, 2, StatementHash(ByteArray(32) { 0x11 })))
         fun hashBy(signer: DidKey): String = StatementHash.of(recoveryLayout(CausalFields.Recovery(signer, context))).bytesUnsafe().toHexString()
         assertAll(
+            // wire vectors: two recovery keys, one statement
             // Computed in Python over the layout: tag, version 1, the causal fields, then the body.
             { assertEquals("b534f378e3c1eede7d7f81238cd57ac7b64b8d4a9daaaaa5a4e8189c1ab5997e", hashBy(EVEN_KEY)) },
             { assertEquals("833ae54d4319ea780c3cd6cd260d58bf18620abe91baa7ac6a67497d599ce0ca", hashBy(OTHER_KEY)) },
+            // not wire vectors: made up for a test, or broken on purpose
         )
     }
 
@@ -371,7 +379,9 @@ class PersonaInceptionTest {
     private companion object {
         val SEALING_KEY = PersonaSealingKey(("02" + "5a".repeat(32)).hexToByteArray())
 
+        // wire vectors: the key in the causal fields
         const val EVEN_POINT_HEX: String = "02" + "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+        // not wire vectors: made up for a test, or broken on purpose
         val EVEN_KEY: DidKey = DidKey.ofCompressedPoint(EVEN_POINT_HEX.hexToByteArray())
         /** A statement body after the causal fields, the same in every layout that uses it. */
         val BODY: ByteArray = "c0ffee".hexToByteArray()

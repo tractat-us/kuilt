@@ -26,6 +26,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * The bytes a room derives its peer id over: golden vectors for [PeerIdDerivation.dialled], computed
  * outside kuilt from the layout its KDoc states, and the composition with the identity module's
@@ -40,6 +42,7 @@ class PeerIdDerivationTest {
     @Test
     fun dialledGoldenVectors() {
         assertAll(
+            // wire vectors: what a peer id is derived from
             { assertEquals("0100077461626c652d3700", PeerIdDerivation.dialled(Pattern("table-7"), null).toHexString()) },
             {
                 assertEquals(
@@ -56,6 +59,7 @@ class PeerIdDerivationTest {
                 )
             },
             { assertEquals("020005636166c3a900016800", PeerIdDerivation.dialled(InMemoryTag("café", "h"), null).toHexString(), "UTF-8, counted in bytes") },
+            // not wire vectors: made up for a test, or broken on purpose
         )
     }
 
@@ -66,6 +70,7 @@ class PeerIdDerivationTest {
     @Test
     fun instanceGoldenVectors() {
         assertAll(
+            // wire vectors: the same with an instance
             { assertEquals("0100077461626c652d3700" + "01" + "0005" + "7461622d32", PeerIdDerivation.dialled(Pattern("table-7"), "tab-2").toHexString()) },
             {
                 assertEquals(
@@ -74,6 +79,7 @@ class PeerIdDerivationTest {
                 )
             },
             { assertEquals("0100077461626c652d3700", PeerIdDerivation.dialled(Pattern("table-7"), instance = null).toHexString(), "no instance, no trailer") },
+            // not wire vectors: made up for a test, or broken on purpose
         )
     }
 
@@ -184,6 +190,7 @@ class PeerIdDerivationTest {
     @Test
     fun hubGoldenVectors() {
         assertAll(
+            // wire vectors: the same for a hub
             { assertEquals("03" + "0005" + "6875622d31", PeerIdDerivation.dialled(DerivedIdScope.PerHub("hub-1"), null).toHexString()) },
             {
                 assertEquals(
@@ -197,6 +204,7 @@ class PeerIdDerivationTest {
                     PeerIdDerivation.dialled(DerivedIdScope.PerHub("hub-1"), "tab-2").toHexString(),
                 )
             },
+            // not wire vectors: made up for a test, or broken on purpose
         )
     }
 

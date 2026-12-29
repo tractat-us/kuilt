@@ -176,12 +176,11 @@ class RgaGcCoordinatorTest {
         assertTrue(sink.stateFlow.value.tombstones.contains(opI.id), "I survives")
     }
 
-    // ---- loop-until-stable: chain GC ----
+    // ---- chain GC ----
 
     @Test
-    fun loopsUntilStableForChainedTombstones() = runTest(UnconfinedTestDispatcher()) {
-        // Insert "a", "b" after "a", remove both. First pass GCs "b" (no successor),
-        // second pass GCs "a" (predecessor freed). One cut emission → both gone.
+    fun collectsAChainOfTombstonesInOnePass() = runTest(UnconfinedTestDispatcher()) {
+        // Insert "a", "b" after "a", remove both. "a" goes although "b" stands after it, so both go together.
         val (s0, opA) = Rga.empty<String>().insertAfter(alice, RgaId.HEAD, "a")
         val (s1, opB) = s0.insertAfter(alice, opA.id, "b")
         val (s2, _) = s1.removeAt(0)!! // remove "a"
@@ -206,7 +205,7 @@ class RgaGcCoordinatorTest {
 
         val finalState = sink.stateFlow.value
         assertEquals(emptyList(), finalState.toList())
-        assertTrue(sink.patches.size >= 2, "expected at least 2 compaction passes for chain GC")
+        assertEquals(1, sink.patches.size, "one pass takes the whole chain")
         assertFalse(finalState.tombstones.contains(opA.id), "opA should be GC'd")
         assertFalse(finalState.tombstones.contains(opB.id), "opB should be GC'd")
     }

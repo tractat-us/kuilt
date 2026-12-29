@@ -4,19 +4,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Reroot-to-HEAD materialization (#254 PART 1).
+ * Where an element goes whose predecessor has no value any more.
  *
- * `computeSequence` renders the RGA by walking `after`-pointers from [RgaId.HEAD]. History
- * windowing drops a *leading prefix* of live inserts; in the dominant chat-append pattern the
- * surviving elements chain off their dropped predecessor (`after = previous`), so the first
- * survivor anchors to a now-purged id and the whole window collapses to `[]`.
- *
- * The fix: an [RgaOp.Insert] whose `after` is **neither [RgaId.HEAD] nor a present (non-compacted)
- * Insert id** materializes as a child of [RgaId.HEAD], deterministically ordered with HEAD's other
- * children (descending id). The retained window re-roots at HEAD instead of vanishing.
- *
- * This is **benign for tombstone GC** (a causally-stable GC'd element has no surviving local
- * successor — barrier condition 4 — so nothing ever reroots there) and **essential for windowing**.
+ * History windowing drops a *leading prefix* of live inserts, and in a chat log each element that is left chains off a
+ * dropped one. A [RgaOp.Compact] keeps the place of what it drops, so what is left stands where it stood (#4750).
+ * An element whose predecessor is nowhere, not even as a place, is a child of [RgaId.HEAD], ordered with its other
+ * children by descending id (#254).
  */
 class RgaRerootTest {
 
@@ -79,34 +72,29 @@ class RgaRerootTest {
     }
 
     @Test
-    fun rerootedSiblingsOrderDescendingById() {
-        // Two independent chains rooted at HEAD whose roots get purged: both survivors reroot to
-        // HEAD and must order deterministically (descending id), exactly like native HEAD children.
+    fun childrenOfTwoCompactedRootsStandAsTheirRootsDid() {
+        // Two independent chains rooted at HEAD whose roots get purged.
         val (r0, a) = Rga.empty<String>().insertAfter(p, RgaId.HEAD, "a-root")
-        val (r1, aChild) = r0.insertAfter(p, a.id, "a-child")
+        val (r1, _) = r0.insertAfter(p, a.id, "a-child")
         val (r2, b) = r1.insertAfter(p, RgaId.HEAD, "b-root")
-        val (r3, bChild) = r2.insertAfter(p, b.id, "b-child")
+        val (r3, _) = r2.insertAfter(p, b.id, "b-child")
 
-        // Purge both roots; a-child and b-child reroot to HEAD.
+        // Purge both roots; a-child and b-child stay where their roots stood.
         val windowed = r3.apply(RgaOp.Compact(mapOf(a.id to RgaId.HEAD, b.id to RgaId.HEAD)))
 
-        val expectedFirst = if (aChild.id > bChild.id) "a-child" else "b-child"
-        val expectedSecond = if (aChild.id > bChild.id) "b-child" else "a-child"
         assertEquals(
-            listOf(expectedFirst, expectedSecond),
+            listOf("b-child", "a-child"),
             windowed.toList(),
-            "rerooted orphans order by descending id among HEAD's children",
+            "they stand as their roots did",
         )
     }
 
     /**
-     * Positional reroot (#293): an eviction-orphan reattaches to the nearest surviving ancestor,
-     * not HEAD. Build `[M, I, J]` (I removed, then GC'd). Before this fix J rerooted to HEAD
-     * and sorted above M (`[J, M]`). With positional reroot, `Compact({I→M})` records I's
-     * position; J chain-follows I→M and lands below M → `[M, J]`.
+     * An element stays below what its compacted predecessor stood below (#293). Build `[M, I, J]` (I removed, then GC'd). Hung from HEAD, J would sort
+     * above M (`[J, M]`). `Compact({I→M})` records I's place, J hangs from I, and the list reads `[M, J]`.
      */
     @Test
-    fun evictionOrphanPositionalReroot() {
+    fun aSuccessorOfACompactedElementStaysInPlace() {
         val (r0, opM) = Rga.empty<String>().insertAfter(p, RgaId.HEAD, "M")
         val (r1, opI) = r0.insertAfter(p, opM.id, "I")
         val (r2, opJ) = r1.insertAfter(p, opI.id, "J")
@@ -121,12 +109,12 @@ class RgaRerootTest {
         assertEquals(
             listOf("M", "J"),
             windowed.toList(),
-            "positional reroot: Compact records I.after=M, so J chain-follows I→M and stays below M",
+            "Compact records I.after=M, so J stays below M",
         )
     }
 
     @Test
-    fun chainedGcPassesResolveToNearestSurvivingAncestor() {
+    fun aSuccessorOfTwoCompactedElementsStaysInPlace() {
         // Build M→I→K→J (each element after the previous), then tombstone I and K.
         val (r0, opM) = Rga.empty<String>().insertAfter(p, RgaId.HEAD, "M")
         val (r1, opI) = r0.insertAfter(p, opM.id, "I")
@@ -138,12 +126,12 @@ class RgaRerootTest {
         val t2 = t1.removeAt(1)!!.first  // tombstone K → visible [M, J]
         assertEquals(listOf("M", "J"), t2.toList(), "I and K tombstoned")
 
-        // GC K first (K.after=I, I still present): J.after=K → compactPositions[K]=I (present).
+        // GC K first (K.after=I, I still present).
         val gcK = t2.apply(RgaOp.Compact(mapOf(opK.id to opI.id)))
-        assertEquals(listOf("M", "J"), gcK.toList(), "K GC'd; J reroots to I (nearest present ancestor)")
+        assertEquals(listOf("M", "J"), gcK.toList(), "K GC'd; J hangs from it still")
 
         // GC I second (I.after=M): two-hop chain J→K(compacted,pos=I)→I(compacted,pos=M)→M(present).
         val gcKI = gcK.apply(RgaOp.Compact(mapOf(opI.id to opM.id)))
-        assertEquals(listOf("M", "J"), gcKI.toList(), "two-hop chain: J resolves K→I→M; no reorder")
+        assertEquals(listOf("M", "J"), gcKI.toList(), "J hangs from K, I and M in turn; no reorder")
     }
 }

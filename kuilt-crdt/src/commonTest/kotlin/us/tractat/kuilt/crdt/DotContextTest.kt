@@ -163,6 +163,53 @@ class DotContextTest {
         assertEquals(DotContext.of(Dot(a, 1L), Dot(a, 2L)), merged)
     }
 
+    /** The join of two histories is the history of all their dots, whichever gaps the one fills in the other. */
+    @Test
+    fun pieceIsTheHistoryOfAllTheDots() {
+        val random = Random(4)
+        val replicas = listOf(a, b, ReplicaId("C"))
+        var filled = 0
+        repeat(400) { trial ->
+            fun dots() = List(random.nextInt(0, 60)) { Dot(replicas.random(random), random.nextInt(1, 16).toLong()) }
+            val (left, right) = dots() to dots()
+            val (one, other) = DotContext.witnessing(left) to DotContext.witnessing(right)
+            val both = one.piece(other)
+            if (both.vv.values.sum() > one.vv.mergeMax(other.vv).values.sum()) filled++
+            assertEquals(DotContext.witnessing(left + right), both, "trial $trial: $left and $right")
+        }
+        assertTrue(filled > 200, "vacuous: only $filled of 400 joins filled a gap")
+    }
+
+    /**
+     * Each half is legal alone, and each fills all gaps of the other. A loop over the whole cloud for each
+     * gap that fills takes 100,000 loops here, which is minutes, so this test ends only if there is none.
+     */
+    @Test
+    fun aCloudWhoseGapsAllFillAtOnceIsJoinedInOnePass() {
+        val count = 100_000L
+        val odd = DotContext.witnessing((1..count).map { Dot(a, 2 * it + 1) })
+        val even = DotContext.witnessing((1..count).map { Dot(a, 2 * it) })
+        val first = DotContext.of(Dot(a, 1L))
+        assertAll(
+            { assertEquals(2 * count + 1, odd.piece(even).add(Dot(a, 1L)).vv[a]) },
+            { assertEquals(2 * count + 1, first.piece(odd).piece(even).vv[a]) },
+            { assertEquals(emptySet(), first.piece(even).piece(odd).cloud) },
+        )
+    }
+
+    /** A peer can send a vector that is at its end already (#3417). */
+    @Test
+    fun aHistoryAtTheLastNumberStillJoins() {
+        val last = Dot(a, Long.MAX_VALUE)
+        val atEnd = DotContext.fromParts(mapOf(a to Long.MAX_VALUE), emptySet())
+        val almost = DotContext.fromParts(mapOf(a to Long.MAX_VALUE - 1), emptySet())
+        assertAll(
+            { assertEquals(atEnd, almost.add(last)) },
+            { assertEquals(atEnd, atEnd.add(last)) },
+            { assertEquals(atEnd, atEnd.add(Dot(a, 1L))) },
+        )
+    }
+
     @Test
     fun roundTripsThroughJson() {
         val ctx = DotContext.of(Dot(a, 1L), Dot(a, 2L), Dot(b, 4L))

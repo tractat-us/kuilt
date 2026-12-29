@@ -61,7 +61,7 @@ private const val K = 3        // sparse delta-target size
 private const val M = 20       // number of updates per scenario
 private const val ANTI_ENTROPY_INTERVAL_MS = 50L
 
-private val SCALING_MSG_SER = QuiltMessage.serializer(GCounter.serializer())
+private val SCALING_MSG_SER = QuiltCodec(GCounter.serializer())
 
 /** Result of one scenario run at a given N. */
 private data class ScenarioResult(
@@ -98,7 +98,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioA(n: Int): Scen
         replica = ReplicaId(rawSenderSeam.selfId.value),
         seam = senderSeam,
         initial = GCounter.ZERO,
-        messageSerializer = SCALING_MSG_SER,
+        stateSerializer = SCALING_MSG_SER.stateSerializer,
         scope = backgroundScope,
         config = config,
         random = Random(1),
@@ -110,7 +110,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioA(n: Int): Scen
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = GCounter.ZERO,
-            messageSerializer = SCALING_MSG_SER,
+            stateSerializer = SCALING_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -187,7 +187,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
         replica = ReplicaId(rawSenderSeam.selfId.value),
         seam = senderSeam,
         initial = GCounter.ZERO,
-        messageSerializer = SCALING_MSG_SER,
+        stateSerializer = SCALING_MSG_SER.stateSerializer,
         scope = backgroundScope,
         config = config,
         deltaTargets = { peers -> peers.filterTo(mutableSetOf()) { it in targetIds } },
@@ -200,7 +200,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = GCounter.ZERO,
-            messageSerializer = SCALING_MSG_SER,
+            stateSerializer = SCALING_MSG_SER.stateSerializer,
             scope = backgroundScope,
             config = config,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -212,7 +212,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
         replica = ReplicaId(observerSeam.selfId.value),
         seam = observerSeam,
         initial = GCounter.ZERO,
-        messageSerializer = SCALING_MSG_SER,
+        stateSerializer = SCALING_MSG_SER.stateSerializer,
         scope = backgroundScope,
         config = config,
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -236,7 +236,7 @@ private suspend fun kotlinx.coroutines.test.TestScope.runScenarioB(n: Int): Scen
     }
 
     // Lift the partition. The burst is over, so anti-entropy is the only path left:
-    // RootDigest → FullStateRequest → FullState. 4 rounds * 50ms = 200ms of virtual time.
+    // VectorDigest → FullStateRequest → FullState. 4 rounds * 50ms = 200ms of virtual time.
     observerPartitioned = false
     repeat(4) {
         testScheduler.advanceTimeBy(ANTI_ENTROPY_INTERVAL_MS + 1)

@@ -30,7 +30,6 @@ import us.tractat.kuilt.identity.DeviceKeyStore
 import us.tractat.kuilt.identity.PersonaCache
 import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.NodeId
@@ -436,12 +435,12 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
 
     // Both peers attach a Quilter<Rga<String>> to the "chat" app channel. A test hands each one
     // virtual time and a seeded random; production leaves both defaults.
-    val chatMsgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+    val chatSerializer = Rga.wireSerializer(serializer<String>())
     val aliceChat = Quilter(
         replica = ReplicaId(seamAlice.selfId.value),
         seam = alice.appChannel("chat"),
         initial = Rga.empty(),
-        messageSerializer = chatMsgSer,
+        stateSerializer = chatSerializer,
         scope = backgroundScope,
         config = QuilterConfig(expectVirtualTime = true),
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -451,7 +450,7 @@ internal fun sampleGameChat() = runTest(StandardTestDispatcher(), timeout = TEST
         replica = ReplicaId(seamBob.selfId.value),
         seam = bob.appChannel("chat"),
         initial = Rga.empty(),
-        messageSerializer = chatMsgSer,
+        stateSerializer = chatSerializer,
         scope = backgroundScope,
         config = QuilterConfig(expectVirtualTime = true),
         clock = MonotonicMillis { testScheduler.currentTime },

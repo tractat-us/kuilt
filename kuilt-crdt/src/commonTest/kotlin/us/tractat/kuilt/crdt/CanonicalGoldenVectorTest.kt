@@ -9,6 +9,8 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+// not wire vectors: a JSON document is outside the floor until it has its new format
+
 /**
  * Cross-target encoding pin (issue #1957), following the `HeddlePolicyGoldenVectorTest`
  * and SRA wire byte-parity precedent.
@@ -931,6 +933,7 @@ class CanonicalGoldenVectorTest {
      * See the class KDoc before touching any of them.
      */
     private companion object {
+        // wire vectors: the states of :kuilt-crdt
         const val HISTOGRAM =
             "bf6a626f756e6461726965739ffb0000000000000000fb3ff0000000000000fb4000000000000000fb40080000000000" +
                 "00fb4010000000000000fb4014000000000000fb4018000000000000fb401c000000000000ff676275636b657473bf00" +
@@ -1073,6 +1076,7 @@ class CanonicalGoldenVectorTest {
                 "01697265706c6963614964647a756c756373657101ff6176617a6170bf676c616d706f72743b7fffffffffffffff6972" +
                 "65706c6963614964606373657100ff6173655269676874ffbf617401626964bf676c616d706f727401697265706c6963" +
                 "614964647a756c756373657101ffffffff"
+        // wire vectors: the deltas of the sets
         const val ORSET_ADD_DELTA =
             "bf6663617573616cbf6573746f7265bf667368617265649fbf677265706c696361647a756c756373657103ffffff6763" +
                 "6f6e74657874bf627676bf6564656c746101647a756c7501ff65636c6f75649fbf677265706c69636165616c70686163" +
@@ -1087,6 +1091,7 @@ class CanonicalGoldenVectorTest {
             "bf6663617573616cbf6573746f7265bf66736861726564bfbf677265706c696361647a756c756373657104ffbf68656c656d" +
                 "656e74739f65616c7068616564656c7461646d696b65647a756c75ffffffff67636f6e74657874bf627676bfff65636c6f75" +
                 "649fbf677265706c696361647a756c756373657103ffbf677265706c696361647a756c756373657104ffffffffff"
+        // not wire vectors: a JSON document is outside the floor until it has its new format
     }
 }
 

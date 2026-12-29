@@ -2715,6 +2715,7 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
     open fun incomingEndDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.incomingEndDeclaration|incomingEndDeclaration(){}[0]
     open fun oversizeDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.oversizeDeclaration|oversizeDeclaration(){}[0]
     open fun tearDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.tearDeclaration|tearDeclaration(){}[0]
+    open fun tornSendDeclaration(): us.tractat.kuilt.conformance/ObligationDeclaration // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.tornSendDeclaration|tornSendDeclaration(){}[0]
     open suspend fun wrapBoth(us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlinx.coroutines.test/TestScope): kotlin/Pair<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam> // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.wrapBoth|wrapBoth(us.tractat.kuilt.core.Seam;us.tractat.kuilt.core.Seam;kotlinx.coroutines.test.TestScope){}[0]
 
     // Targets: [apple]
@@ -2725,6 +2726,9 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
 
     // Targets: [apple]
     final fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers|aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers(){}[0]
+
+    // Targets: [apple]
+    final fun aSendAfterATearIsRefusedAsOne() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendAfterATearIsRefusedAsOne|aSendAfterATearIsRefusedAsOne(){}[0]
 
     // Targets: [apple]
     final fun aSendToAnAbsentPeerIsReported() // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendToAnAbsentPeerIsReported|aSendToAnAbsentPeerIsReported(){}[0]
@@ -2758,6 +2762,9 @@ abstract class us.tractat.kuilt.conformance/SingleSeamConformanceSuite { // us.t
 
     // Targets: [wasmJs]
     final fun aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers|aPayloadOverTheBudgetIsRefusedInTheWrappersNumbers(){}[0]
+
+    // Targets: [wasmJs]
+    final fun aSendAfterATearIsRefusedAsOne(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendAfterATearIsRefusedAsOne|aSendAfterATearIsRefusedAsOne(){}[0]
 
     // Targets: [wasmJs]
     final fun aSendToAnAbsentPeerIsReported(): kotlinx.coroutines.test.internal/JsPromiseInterfaceForTesting // us.tractat.kuilt.conformance/SingleSeamConformanceSuite.aSendToAnAbsentPeerIsReported|aSendToAnAbsentPeerIsReported(){}[0]
@@ -3023,10 +3030,12 @@ final class us.tractat.kuilt.conformance/RoomTranscripts { // us.tractat.kuilt.c
 }
 
 final class us.tractat.kuilt.conformance/StallRig { // us.tractat.kuilt.conformance/StallRig|null[0]
-    constructor <init>(kotlin.time/Duration, kotlin.coroutines/CoroutineContext = ..., kotlin/Function0<kotlin/Int> = ..., kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction0<kotlin/Unit> = ...) // us.tractat.kuilt.conformance/StallRig.<init>|<init>(kotlin.time.Duration;kotlin.coroutines.CoroutineContext;kotlin.Function0<kotlin.Int>;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
+    constructor <init>(kotlin.time/Duration, kotlin.coroutines/CoroutineContext = ..., kotlin/Function0<kotlin/Int> = ..., kotlin/Int = ..., kotlin.coroutines/SuspendFunction2<us.tractat.kuilt.core/Seam, us.tractat.kuilt.core/Seam, kotlin/Unit> = ..., kotlin.coroutines/SuspendFunction0<kotlin/Unit> = ...) // us.tractat.kuilt.conformance/StallRig.<init>|<init>(kotlin.time.Duration;kotlin.coroutines.CoroutineContext;kotlin.Function0<kotlin.Int>;kotlin.Int;kotlin.coroutines.SuspendFunction2<us.tractat.kuilt.core.Seam,us.tractat.kuilt.core.Seam,kotlin.Unit>;kotlin.coroutines.SuspendFunction0<kotlin.Unit>){}[0]
 
     final val context // us.tractat.kuilt.conformance/StallRig.context|{}context[0]
         final fun <get-context>(): kotlin.coroutines/CoroutineContext // us.tractat.kuilt.conformance/StallRig.context.<get-context>|<get-context>(){}[0]
+    final val memberTakes // us.tractat.kuilt.conformance/StallRig.memberTakes|{}memberTakes[0]
+        final fun <get-memberTakes>(): kotlin/Int // us.tractat.kuilt.conformance/StallRig.memberTakes.<get-memberTakes>|<get-memberTakes>(){}[0]
     final val patience // us.tractat.kuilt.conformance/StallRig.patience|{}patience[0]
         final fun <get-patience>(): kotlin.time/Duration // us.tractat.kuilt.conformance/StallRig.patience.<get-patience>|<get-patience>(){}[0]
     final val release // us.tractat.kuilt.conformance/StallRig.release|{}release[0]

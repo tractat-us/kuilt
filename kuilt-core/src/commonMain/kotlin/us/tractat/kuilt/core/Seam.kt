@@ -40,7 +40,7 @@ import kotlin.time.Duration
  *   Note it is the one refusal that does **not** depend on the seam's state — a `Woven` seam
  *   raises it — so a caller catching only [PeerNotConnected] does not cover addressed sends on a
  *   seam that publishes a budget.
- * - Either call when [SeamState.Torn]: throws [IllegalStateException]. `Torn` is the only
+ * - Either call when [SeamState.Torn]: throws [SeamTorn]. `Torn` is the only
  *   *state-driven* refusal (it is unconditionally terminal — see [SeamState]); the payload-size
  *   refusal above is orthogonal to state.
  *
@@ -252,7 +252,7 @@ public interface Seam {
      * **Ordering: the [SeamState.Torn] check comes first**, everywhere. State is the coarser
      * precondition — a torn seam cannot carry a frame to anyone, so which peer was named is moot —
      * and it keeps this refusal orthogonal to lifecycle: `sendTo(selfId)` on a live seam is an
-     * [IllegalArgumentException], on a torn one an [IllegalStateException], on every fabric.
+     * [IllegalArgumentException], on a torn one a [SeamTorn], on every fabric.
      *
      * Held by `SeamConformanceSuite.sendToSelfIsRefused` for every fabric, on both
      * ends of a role-split pair. It is ungated deliberately (#2428): the check reads two ids the seam
@@ -288,8 +288,8 @@ public interface Seam {
      *   [PeerNotConnected] for an id [peers] names.
      * @throws PeerNotConnected if [peer] is absent from [peers], or was let go while the frame was still
      *   waiting for it. In the second case the peer may have had the frame (#4519). Reserved for a statement about the
-     *   **addressee** — never about this seam. A [SeamState.Torn] seam owes its caller an
-     *   [IllegalStateException] that is *not* a [PeerNotConnected] (#2448): the tear is a fact about
+     *   **addressee** — never about this seam. A [SeamState.Torn] seam owes its caller a
+     *   [SeamTorn], which is *not* a [PeerNotConnected] (#2448): the tear is a fact about
      *   this seam, and reporting it as an absent peer sends the caller re-resolving the roster and
      *   retrying against a fabric that can no longer carry anything. So the [SeamState.Torn] check
      *   comes ahead of the roster lookup, and `SeamConformanceSuite.sendOnTornSeamThrows` holds every
@@ -298,6 +298,8 @@ public interface Seam {
      *   torn case is only ever exercised with a *remote* addressee, and the self-send obligation
      *   asserts a `Woven` precondition precisely because a torn seam's refusal would satisfy nothing
      *   it asks.)
+     * @throws SeamTorn once this seam is [SeamState.Torn], or if a seam underneath it refused the frame because it is
+     *   torn. [state] may still be live in the second case.
      * @throws PayloadTooLarge if [payload] exceeds [maxPayloadBytes] — the obligation on a seam
      *   that publishes a budget, and what a caller must be ready for. Independent of [state] (a
      *   `Woven` seam raises it), so a `catch (PeerNotConnected)` written against the state-driven
@@ -365,11 +367,11 @@ public interface Seam {
      * The call for "send, then close": without it a frame still queued on this device is lost to the
      * close, and a `delay` only guesses at how long the queue takes.
      *
-     * **Most seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam`, `MeshSeam` and `NwSeam` among
+     * **Some seams answer [FlushOutcome.Unsupported] today**, `RoomHubSeam` and `NwSeam` among
      * them. `NwSeam` first waits until its transport has taken what it had queued. On all of them, deleting a working `delay` just loses the frame sooner, so keep it or
      * an acknowledgement until your fabric answers. What confirms a drain, a list that only grows:
-     * `LinkSeam` over a WebSocket except an OkHttp client, `LinkSeam` over `framed()` (so TCP), and
-     * `InMemoryLoom`. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
+     * a `LinkSeam` or a mesh whose links are WebSockets, except from an OkHttp client, or `framed()` (so TCP), and
+     * `InMemoryLoom`. A mesh waits for the queue of every peer, and one that leaves meanwhile does not count. A seam over other seams, such as `CompositeSeam` or a mux channel, waits for all of them
      * and gives the least certain answer.
      *
      * @sample us.tractat.kuilt.core.flushThenCloseSample

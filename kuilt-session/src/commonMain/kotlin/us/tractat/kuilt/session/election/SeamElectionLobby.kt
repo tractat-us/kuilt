@@ -81,7 +81,7 @@ private class PromotedToHostSignal(val roster: Set<PeerId>) :
  * This lobby answers every heartbeat ping (see [answerPing]), so a peer's detector reads it as alive for
  * as long as it is, whichever role it is in and however long its user takes to act. It goes on after the
  * room opens, until the `Commit` broadcast has ended ([retire]): a room answers only peers it has
- * admitted, and a member watches its host until it has read `Commit`.
+ * admitted, and a member watches its host until it has read `Commit`. That can be a little later ([commitTo]).
  *
  * [actAs] is who this device speaks as, read once from the factory's provider when the lobby is made,
  * before the election decides its role: [start] hosts as it, and [awaitRoom] joins as it.
@@ -433,8 +433,9 @@ internal class SeamElectionLobby(
 
     /**
      * Tell the members of round [agreed] to adopt, now that there is a [room] for them, and then [retire]:
-     * until this broadcast has ended, a member that has not read it is still pinging this lobby. Every
-     * member has acknowledged, so a broadcast that fails or stalls past [commitTimeout] does not undo the
+     * until this broadcast has ended, a member that has not read it is still pinging this lobby. Over a seam that queues for each
+     * peer, a mesh or `:kuilt-nw`, it ends once `Commit` is queued. So a member may ping for a little longer and hear no answer, and
+     * a stall shows here only if its queue is full. Every member has acknowledged, so a broadcast that fails or stalls past [commitTimeout] does not undo the
      * room. It can leave the room without the members it missed, each of which then hears nothing and ends
      * as [ElectionOutcome.Torn] within its heartbeat's limit.
      *

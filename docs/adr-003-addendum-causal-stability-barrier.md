@@ -63,6 +63,11 @@ precisely the knowledge a per-author floor throws away.
 
 ## 3. The barrier (v2 predicate — sound for fixed membership)
 
+> **Condition 4 below no longer holds (2026-12-28, #4750).** A collected element keeps its place, so an element may be
+> collected while others stand after it, and nothing is orphaned. Conditions 1 to 3 are as written. The reasons are in
+> [`architecture/list-compaction.md`](architecture/list-compaction.md). Where later sections say that condition 4 refuses,
+> read that the successor keeps its place.
+
 Purge a tombstoned `I` (dot `(r, sᵢ)`) iff **all** hold:
 
 1. **Tombstoned** — `Remove(I)` is in the log.

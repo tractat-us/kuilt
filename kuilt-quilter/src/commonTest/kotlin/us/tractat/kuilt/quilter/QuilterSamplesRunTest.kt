@@ -34,6 +34,9 @@ class QuilterSamplesRunTest {
     fun quilterSharedDocumentHolds(): TestResult = sampleQuilterSharedDocument()
 
     @Test
+    fun quilterPeersAheadHolds(): TestResult = sampleQuilterPeersAhead()
+
+    @Test
     fun quilterDrainAndCloseHolds(): TestResult = sampleQuilterDrainAndClose()
 
     @Test

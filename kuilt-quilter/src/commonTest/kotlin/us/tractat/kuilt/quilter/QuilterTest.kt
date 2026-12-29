@@ -34,10 +34,10 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
-private fun gcounterSer() = QuiltMessage.serializer(GCounter.serializer())
+private fun gcounterSer() = QuiltCodec(GCounter.serializer())
 
 private fun orSetSer() =
-    QuiltMessage.serializer(ORSet.serializer(kotlinx.serialization.serializer<String>()))
+    QuiltCodec(ORSet.serializer(kotlinx.serialization.serializer<String>()))
 
 /** Default config for replicator tests: suppresses the TestDispatcher guard warning. */
 private val REPLICATOR_TEST_CONFIG = QuilterConfig(expectVirtualTime = true)
@@ -53,7 +53,7 @@ private fun gcounterReplicator(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,
     initial = GCounter.ZERO,
-    messageSerializer = gcounterSer(),
+    stateSerializer = gcounterSer().stateSerializer,
     scope = scope,
     config = config,
     clock = virtualClock(scope),
@@ -102,7 +102,7 @@ class QuilterTest {
             replica = ReplicaId(seam.selfId.value),
             seam = seam,
             initial = ORSet.empty<String>(),
-            messageSerializer = msgSer,
+            stateSerializer = msgSer.stateSerializer,
             scope = backgroundScope,
             config = REPLICATOR_TEST_CONFIG,
             clock = MonotonicMillis { testScheduler.currentTime },
@@ -176,7 +176,7 @@ class QuilterTest {
      * the tick fired. It asserted a value that was true one line earlier, stayed green with
      * the whole anti-entropy reconcile deleted, and pinned nothing.
      *
-     * And post-#1955 the tick ships a [QuiltMessage.RootDigest], not state: two converged
+     * And post-#1955 the tick ships a [QuiltMessage.VectorDigest], not state: two converged
      * peers now agree on the root and **no [QuiltMessage.FullState] is sent at all**. A
      * dominated FullState is only reachable when the two states genuinely differ, so this
      * test must construct that divergence rather than assume it.
@@ -315,10 +315,10 @@ class QuilterTest {
 
 /** Records, decoded, every frame sent to a single peer through it. */
 private class SendLogSeam(private val delegate: Seam) : Seam by delegate {
-    val sentTo = mutableListOf<QuiltMessage<GCounter>>()
+    val sentTo = mutableListOf<QuiltMessage>()
 
     override suspend fun sendTo(peer: PeerId, payload: ByteArray) {
-        sentTo += Cbor.decodeFromByteArray(gcounterSer(), payload)
+        sentTo += gcounterSer().decode(payload)
         delegate.sendTo(peer, payload)
     }
 }

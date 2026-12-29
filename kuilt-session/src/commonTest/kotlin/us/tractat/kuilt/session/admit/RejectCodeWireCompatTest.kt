@@ -22,9 +22,11 @@ import kotlin.test.assertTrue
  */
 class RejectCodeWireCompatTest {
 
+    // wire vectors: a refusal without a code
     /** `AdmitMessage.encode(Reject("resume-rejected"))` as produced before #1572 added the code. */
     private val goldenCodelessReject =
         "619f6672656a656374bf66726561736f6e6f726573756d652d72656a6563746564ffff"
+    // end of wire vectors
 
     @Test
     fun `a reject minted before typed codes decodes with an Unknown code`() {

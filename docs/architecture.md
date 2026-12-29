@@ -119,7 +119,7 @@ consumes and produces** — they line up on the `Connection`↔`Seam` axis:
 |------|-----------|------|
 | `Connection` | — | The point-to-point SPI a transport implements: a duplex, message-framed link between *exactly two* peers. Not a `Seam`. |
 | `identified()` → `LinkSeam` | **Connection → Seam** | One link, both identities known, presented as a 2-peer `Seam` (`broadcast == sendTo(remote)`). |
-| `meshSeam()` → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`; greets each link to learn the remote id. When two links join the same two peers, both ends keep the same one: the later one if either end had let the other go, and otherwise the one with the smaller nonce. A deduplicated loser is **drained, not dropped**: it is read until the remote's in-band goodbye, and the surviving link's frames are held behind that tail, so a simultaneous dial costs no frames and no reordering. A peer that reads slowly stays, and one that has stopped is let go. Admits later joiners via `Mesh.addLink`. |
+| `meshSeam()` → `Mesh` | **Connections → Seam** | *Topology builder.* N point-to-point links woven into one fully-connected N-peer `Seam`; greets each link to learn the remote id. When two links join the same two peers, both ends keep the same one: the later one if either end had let the other go, and otherwise the one with the smaller nonce. A deduplicated loser is **drained, not dropped**: it is read until the remote's in-band goodbye, and the surviving link's frames are held behind that tail, so a simultaneous dial costs no frames and no reordering. A peer that reads slowly stays, and one that has stopped is let go. Each peer has a queue, so a `broadcast` returns once the frame is queued, and a slow peer holds up nobody until its 4 MiB are full. Admits later joiners via `Mesh.addLink`. |
 | `CompositeLoom` → `CompositeSeam` | **Seams → Seam** | *Transport multiplexer.* Several `Seam`s (plies) for the **same** logical session bonded into one multipath `Seam` (see [Multipath](#multipath-one-peer-several-transports)). |
 | `MuxSeam` | **Seam → Seams** | *Channel splitter (byte-tagged).* One `Seam` fanned into up to 256 byte-tagged logical-channel `Seam` views over a single collection. |
 | `NamedMux` | **Seam → Seams** | *Channel splitter (string-keyed).* Unbounded-namespace sibling of `MuxSeam` — frames carry a UTF-8 name prefix (1–255 bytes) instead of a 1-byte tag. Compose by nesting: a `MuxSeam` tag can carry a whole `NamedMux` subtree. |
@@ -622,7 +622,7 @@ See the [session-metadata example](https://tractat-us.github.io/kuilt/guide/crdt
 
 - **One history for the whole document, never reset.** So a key that is removed and written again never reuses the name of an
   earlier change, and nothing written meanwhile is lost.
-- **A write goes by path and returns only the change.** Its size does not depend on what stands beside it.
+- **All writes go through `edit`, by path, and it returns only the change.** Its size does not depend on what stands beside it.
 - **A list element is named by its position,** which never changes and compares with any other on its own. A removed element leaves
   no entry, so there is nothing for `Quilter` to collect, and `causalDots()` stays empty.
 - **Different kinds at one place are all kept.** A reader sees the object, or else the list, or else the values.

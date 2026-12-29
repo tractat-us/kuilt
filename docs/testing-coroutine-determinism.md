@@ -56,7 +56,7 @@ A scope-owning type whose scope **outlives `runTest`** (a `CompositeLoom`/`SeamR
 ```
 <failure message="...UncaughtExceptionsBeforeTest...">
   ...
-  Suppressed: java.lang.IllegalStateException: Seam for PeerId(value=peer-1) is closed
+  Suppressed: us.tractat.kuilt.core.SeamTorn: Seam for PeerId(value=peer-1) is closed
     at us.tractat.kuilt.core.InMemorySeam.broadcast(InMemoryLoom.kt:128)
     at us.tractat.kuilt.core.composite.CompositeSeam$attachPly$2.invokeSuspend(CompositeSeam.kt:154)   ← the real culprit
 ```
@@ -66,7 +66,7 @@ How to read it:
 - The console / Gradle summary only shows `N tests completed, 1 failed` — pull the real message from the report XML (`**/build/test-results/<target>Test/TEST-*.xml`). The `$attachPly$2`-style frame names the exact pump and line.
 - On a **red `main`**, download the *failed attempt's* artifacts — a re-run replaces them, and `gh api .../artifacts/<id>/zip` 404s. Use `gh run download <run-id> --repo <org>/<repo>` for the latest, and `gh api repos/<org>/<repo>/actions/runs/<run-id>/attempts/1 --jq .conclusion` to confirm which attempt failed.
 
-The root-cause class is almost always a **best-effort fabric send on a fabric that tore underneath the sender**. The `Seam` contract throws `IllegalStateException` on a send while `Torn`, and a ply/transport can tear at any time — from a remote disconnect, not just local `close()`. Any internal send a scope-owning type makes that is *not* directly requested by the caller (announces, heartbeats, re-broadcasts) MUST be wrapped:
+The root-cause class is almost always a **best-effort fabric send on a fabric that tore underneath the sender**. The `Seam` contract throws `SeamTorn` on a send while `Torn`, and a ply/transport can tear at any time — from a remote disconnect, not just local `close()`. Any internal send a scope-owning type makes that is *not* directly requested by the caller (announces, heartbeats, re-broadcasts) MUST be wrapped:
 
 ```kotlin
 runCatchingCancellable { seam.broadcast(frame) }   // rethrows cancellation, swallows the torn-ply throw

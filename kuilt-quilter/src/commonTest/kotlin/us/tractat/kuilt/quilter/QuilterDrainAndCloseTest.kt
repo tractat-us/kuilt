@@ -40,7 +40,7 @@ private val SELF = PeerId("self")
 private val OTHER = PeerId("other")
 private val SEND_TIME = 10.milliseconds
 
-private fun messageSerializer() = QuiltMessage.serializer(GCounter.serializer())
+private fun codec() = QuiltCodec(GCounter.serializer())
 
 /**
  * A [Seam] whose [broadcast] **really suspends** before the frame reaches [delegate].
@@ -66,10 +66,10 @@ private class SuspendingSendSeam(
     val handedSeqs: List<Long> get() = handed.map { it.seq }
 
     /** The deltas the seam has actually been handed, in order. */
-    val handed: List<QuiltMessage.Delta<GCounter>>
+    val handed: List<QuiltMessage.Delta>
         get() = delegate.broadcasts.map { frame ->
-            val message = Cbor.decodeFromByteArray(messageSerializer(), frame)
-            assertTrue(message is QuiltMessage.Delta<GCounter>, "a GCounter broadcasts only deltas, got $message")
+            val message = codec().decode(frame)
+            assertTrue(message is QuiltMessage.Delta, "a GCounter broadcasts only deltas, got $message")
             message
         }
 
@@ -92,7 +92,7 @@ private fun counterQuilter(seam: Seam, scope: CoroutineScope) = Quilter(
     replica = ReplicaId(seam.selfId.value),
     seam = seam,
     initial = GCounter.ZERO,
-    messageSerializer = messageSerializer(),
+    stateSerializer = codec().stateSerializer,
     scope = scope,
     config = QuilterConfig(expectVirtualTime = true),
     clock = virtualClock(scope),
@@ -321,13 +321,13 @@ class QuilterDrainAndCloseTest {
         val drain = launch { quilter.drainAndClose() }
         runCurrent()
 
-        val resend = QuiltMessage.Resend<GCounter>(
+        val resend = QuiltMessage.Resend(
             requester = ReplicaId(OTHER.value),
             sender = quilter.replica,
             fromSeq = 1L,
             toSeq = 1L,
         )
-        fake.deliver(OTHER, Cbor.encodeToByteArray(messageSerializer(), resend))
+        fake.deliver(OTHER, codec().encode(resend))
         runCurrent()
         assertEquals(2, seam.entered, "precondition: the retransmission is in flight beside the write")
 
@@ -393,7 +393,7 @@ class QuilterDrainAndCloseTest {
         runCurrent()
 
         assertAll(
-            { assertEquals(writes.toLong(), seam.handed.maxOf { it.delta.value }, "every write was sent") },
+            { assertEquals(writes.toLong(), seam.handed.maxOf { codec().decodeState(it.delta).value }, "every write was sent") },
             { assertEquals(emptyList(), quilter.heldForTest, "none is still held") },
             { assertEquals(emptyList(), quilter.writeSendsForTest, "and none of them is still tracked") },
         )

@@ -17,14 +17,14 @@ import us.tractat.kuilt.crdt.piece
 internal class JsonCrdtConformanceTest : QuiltedConformanceSuite<JsonCrdt>() {
 
     private fun by(replica: String, key: String, content: JsonContent): JsonCrdt =
-        JsonCrdt.empty().piece { it.set(ReplicaId(replica), JsonPath(key), content) }
+        JsonCrdt.empty().piece { it.edit(ReplicaId(replica)) { set(JsonPath(key), content) } }
 
     // One replica writes a key, removes it, and writes it again, each time knowing of the last.
     private val r6 = ReplicaId("R6")
     private val j = JsonPath("j")
     private val jAsserted = by("R6", "j", JsonContent.Value("one"))
-    private val jRetired = jAsserted.piece { it.remove(r6, j) }
-    private val jReAsserted = jRetired.piece { it.set(r6, j, JsonContent.Value("two")) }
+    private val jRetired = jAsserted.piece { it.edit(r6) { remove(j) } }
+    private val jReAsserted = jRetired.piece { it.edit(r6) { set(j, JsonContent.Value("two")) } }
 
     override fun samples(): List<JsonCrdt> = listOf(
         JsonCrdt.empty(),
@@ -32,7 +32,7 @@ internal class JsonCrdtConformanceTest : QuiltedConformanceSuite<JsonCrdt>() {
         by("R3", "k", JsonContent.Object("x" to JsonContent.Value(1))),
         by("R4", "k", JsonContent.List(JsonContent.Value("item"))),
         by("R5", "name", JsonContent.Value("Alice"))
-            .piece { it.set(ReplicaId("R5"), JsonPath("meta") / "active", JsonContent.Value(true)) },
+            .piece { it.edit(ReplicaId("R5")) { set(JsonPath("meta") / "active", JsonContent.Value(true)) } },
         jAsserted,
         jRetired,
         jReAsserted,

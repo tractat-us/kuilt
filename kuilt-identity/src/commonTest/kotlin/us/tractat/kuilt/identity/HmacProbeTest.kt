@@ -7,6 +7,8 @@ import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * HMAC-SHA-256 through this platform's own provider, against RFC 4231's vectors: the probe #3776
  * starts with, run on every target, as slice 0's compressed-point probe was. `ProofNonces` keys its

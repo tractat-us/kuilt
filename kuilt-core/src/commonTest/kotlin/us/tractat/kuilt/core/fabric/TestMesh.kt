@@ -29,10 +29,11 @@ internal suspend fun TestScope.testMesh(
     policy: DeliveryPolicy = DeliveryPolicy.Reliable,
     connections: List<Connection> = emptyList(),
     onDisplacement: (MeshDisplacement) -> Unit = {},
+    maxQueuedBytes: Int = DEFAULT_MESH_MAX_QUEUED_BYTES,
 ): Mesh = buildMesh(
     LinkMemory(PeerId(id)), connections, StandardTestDispatcher(testScheduler), random, policy, LinkAdmission.AcceptAll,
     latchTornWhenDrained = endsWithItsLastPeer, DEFAULT_MESH_DRAIN_BOUND, DEFAULT_MESH_ORDERING_HOLD_CAPACITY, onDisplacement,
-    DEFAULT_MESH_STALL_BOUND, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource,
+    DEFAULT_MESH_STALL_BOUND, onLinkNotOpened = { _, _ -> }, testScheduler.timeSource, maxQueuedBytes,
 ).also { mesh ->
     // Undispatched, so that it is there however early the test ends.
     backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {

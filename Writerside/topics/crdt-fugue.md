@@ -133,9 +133,10 @@ equal its own copy looks the same as that, and disappears.
 | GC / compaction | ✓ via `RgaGcCoordinator` | ✓ via `FugueGcCoordinator` |
 | History windowing (drop the oldest entries) | ✓ via `WindowPolicy` | — |
 
-Both types keep the op-log bounded the same way: once a removal is *causally stable* — every
-peer has seen it — the entry it tombstoned can be dropped for good, and a small record of the
-forgetting is kept so a peer that reconnects later doesn't bring it back.
+Both types keep the op-log small the same way. Once a removal is *causally stable*, which means that every
+peer has seen it, the value it removed is dropped for good. The element's place stays, in a few bytes, so
+that the others never move and a peer that reconnects later doesn't bring it back. So the log still grows a
+little with every element there ever was.
 
 They differ in how far that goes. `Rga` can additionally be told to keep only the last *n*
 entries and forget older ones regardless of age. Fugue has no equivalent, so it shrinks only as
