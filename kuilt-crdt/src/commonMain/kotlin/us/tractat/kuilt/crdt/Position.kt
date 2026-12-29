@@ -113,10 +113,10 @@ internal fun requireHops(hops: Long) {
  * There is no room left at the spot in a list where an element was to go. It takes hundreds of elements that were each put right
  * beside the last one. Nothing was changed.
  *
- * To go on, [set] the whole list again. That gives each element a short position. It also makes each a new element, so
+ * To go on, [JsonCrdt.set] the whole list again. That gives each element a short position. It also makes each a new element, so
  * what somebody else changes meanwhile in an old one will stand beside the new one.
  */
-internal class ListSpotFullException : IllegalStateException(
+public class ListSpotFullException internal constructor() : IllegalStateException(
     "no room for another element at this spot of the list: its position would have more than $MAX_HOPS hops. Set the whole list again " +
         "to make room. Its elements are new ones then, and what others change meanwhile in the old ones stands beside them",
 )

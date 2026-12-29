@@ -54,14 +54,23 @@ internal class DocumentNode(
     /** The elements of the list here, first to last. */
     fun order(): List<Position> = elements.entries.keys.sorted()
 
-    /** What a reader sees: an object before a list before a value, and `null` when nothing is here. */
-    fun read(): JsonContent? = when {
-        objects.dots.isNotEmpty() || fields.entries.isNotEmpty() ->
+    /** The kind that a reader sees: an object before a list before a value, and `null` when nothing is here. */
+    val shows: Kind?
+        get() = when {
+            objects.dots.isNotEmpty() || fields.entries.isNotEmpty() -> Kind.OBJECT
+            lists.dots.isNotEmpty() || elements.entries.isNotEmpty() -> Kind.LIST
+            values.values.isNotEmpty() -> Kind.VALUE
+            else -> null
+        }
+
+    /** What a reader sees here. */
+    fun read(): JsonContent? = when (shows) {
+        Kind.OBJECT ->
             JsonContent.Object(fields.entries.mapValues { (key, node) -> checkNotNull(node.read()) { "an empty place at $key" } })
-        lists.dots.isNotEmpty() || elements.entries.isNotEmpty() ->
+        Kind.LIST ->
             JsonContent.List(order().map { checkNotNull(elements.entries[it]?.read()) { "an empty place at $it" } })
-        values.values.isNotEmpty() -> JsonContent.Value(values.values.values.toSet())
-        else -> null
+        Kind.VALUE -> JsonContent.Value(values.values.values.toSet())
+        null -> null
     }
 
     override fun equals(other: Any?): Boolean =
@@ -70,3 +79,6 @@ internal class DocumentNode(
     override fun hashCode(): Int = parts.hashCode()
     override fun toString(): String = "DocumentNode($values, $objects, $fields, $lists, $elements)"
 }
+
+/** What can stand at a place. */
+internal enum class Kind { VALUE, OBJECT, LIST }
