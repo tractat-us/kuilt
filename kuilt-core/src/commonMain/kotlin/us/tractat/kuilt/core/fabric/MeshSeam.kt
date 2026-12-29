@@ -247,7 +247,7 @@ private class Link(private val formed: FormedLink, replaceable: BothEnds, scope:
  * is disposed of only once the remote's goodbye comes back — so the frames a remote that deduped first
  * had already written are still delivered, ahead of the surviving link's, rather than dying at a close.
  * One case is out of order: a surviving link that opens here before the loser has opened may have had
- * frames delivered by then. This is the same treatment [Mesh.addLink] gives a later duplicate; passing duplicate connections here
+ * frames delivered by then. The loser's come behind them, as one run in their own order ([Seam.incoming]). This is the same treatment [Mesh.addLink] gives a later duplicate; passing duplicate connections here
  * is supported, not merely tolerated.
  *
  * **Per-link failure:** if a link's remote peer disconnects or errors, that peer is removed from
@@ -806,7 +806,7 @@ private class MeshSeam(
     private fun standingWith(peer: PeerId, redialOf: PeerId?): AsOpenWasWritten = lock.withLock {
         val live = links[peer]?.rank
         val lost = lastLost[peer]
-        AsOpenWasWritten(LinkStanding((live ?: lost)?.number ?: 0, trustsNoLink = live == null || peer == redialOf), lost)
+        AsOpenWasWritten(LinkStanding(live?.number ?: lost?.numberOnceLost ?: 0, trustsNoLink = live == null || peer == redialOf), lost)
     }
 
     /** Greet [conn] and make it this seam's. */
@@ -935,7 +935,7 @@ private class MeshSeam(
      *  - **The peer has stalled while the link opened,** and is kept out.
      *  - **The peer was let go while the link opened, and the lost link outranks it.** The far end may not have noticed, and would
      *    keep the lost one. A link on which this end has already said that it lost the other is never compared with that: it outranks it,
-     *    unless a far end has named the highest number there is, and that may not keep the peer out.
+     *    unless the lost one had a number that no honest end names, and that may not keep the peer out.
      */
     private fun refusalOf(link: Link, lostBefore: LinkRank?): AddedLink? = stalledPeers.refusalOf(link.remoteId)
         ?: lastLost[link.remoteId]?.takeIf { it !== lostBefore && link.rank <= it }?.let { AddedLink.Stale(link.remoteId) }
