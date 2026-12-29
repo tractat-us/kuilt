@@ -80,11 +80,22 @@ internal sealed interface SpokeWire {
      */
     data object Legacy : SpokeWire
 
-    /**
-     * A spoke that reads a room's chosen id: [announce] sends it a [HubControl.RoomId] on its link,
-     * encoded afresh for each send.
-     */
-    class ReadsRoomIds(val announce: suspend (HubControl.RoomId) -> Unit) : SpokeWire
+    /** A spoke that reads a room's chosen id. */
+    class ReadsRoomIds(val announce: Announce) : SpokeWire
+
+    /** Tells a spoke a room's id, with a [HubControl.RoomId] on its link. */
+    fun interface Announce {
+        /**
+         * Puts [word] behind what is queued for the link now and returns without waiting for it to go, so the caller can read on (#3620).
+         * What is sent on the link after this returns comes after it.
+         *
+         * @param onOver called once [word] waits for room in the link's queue no longer, because it has some or because the link has gone.
+         *   That may be before this returns. It says nothing about a link that dies later, while the word is in the queue. Of several calls
+         *   for one word that still waits, only the last one's is called.
+         * @return `false` if the link refused it at once, or is closed.
+         */
+        fun announce(word: HubControl.RoomId, onOver: () -> Unit): Boolean
+    }
 }
 
 /**
@@ -410,8 +421,8 @@ public class RoomHubSeam internal constructor(
             // would have. They run again under the registration lock below, since the hub can close
             // and a link can be attested while this one is suspended here.
             if (lock.withLock { refusesLocked(connPeerId, principal) }) return
-            val introduced = introduce(sender)
-            // Asked after the announcement, which waits on the link: the link can die meanwhile, and a dead one can fail it.
+            val introduced = introduce(connPeerId, sender)
+            // Asked after the announcement, which a dead link can refuse. One that dies while the word still waits lets the member go then.
             // Outside [lock], as every answer of a sender's is.
             val deadButReadable = canRead(sender) && sender.lost
             if (!introduced && !deadButReadable) return
@@ -442,6 +453,8 @@ public class RoomHubSeam internal constructor(
                 true
             }
             if (!mayDeliver) return
+            // It can have died since it was asked, and then the end of the announcement found nobody to let go.
+            if (!deadButReadable) letGoIfLost(connPeerId, sender)
         }
         inboundSpool.deliver(frame)
     }
@@ -452,7 +465,7 @@ public class RoomHubSeam internal constructor(
      * the registration critical section.
      */
     private fun refusesLocked(connPeerId: PeerId, principal: Principal?): Boolean {
-        // [deliver] can have been suspended in the authorizer or the announcement while the hub closed.
+        // [deliver] can have been suspended in the authorizer or in a refusal while the hub closed.
         if (state.value is SeamState.Torn) return true
         // THE DISPOSSESSION GUARD (#2357, #3790). An id the host verified on a link that is still
         // live goes to no link attested as anyone else, or as nobody.
@@ -493,18 +506,17 @@ public class RoomHubSeam internal constructor(
      * that ahead of every frame the room sends it. `false` for a spoke this room cannot admit.
      *
      * A spoke that reads a room's id is told it, whatever it is ([roomId] was built and checked when
-     * this hub was). `false` when its link refuses the send: a link already tearing, which the loom
-     * deregisters, so swallowing the failure costs only the registration it was for.
-     * `runCatchingCancellable` rethrows this coroutine's own cancellation, and a link's send is not
-     * one that mints one.
+     * this hub was). That does not wait for the link: a large frame of another room can be ahead of it, and the
+     * loom reads nothing more from this link before [deliver] returns. `false` when the link refuses it at once: a link
+     * already tearing, which the loom deregisters, so it costs only the registration it was for.
      *
      * A spoke that does not ([SpokeWire.Legacy]) is told nothing on the link's control channel, and
      * this is the one place that decides whether it is admitted: only to a room presenting as the id
      * its link knows the hub by. Any other room refuses it, telling it [oldClients] ([refuseOldClient]).
      */
-    private suspend fun introduce(sender: OutboundSender): Boolean = when (val wire = sender.wire) {
+    private suspend fun introduce(connPeerId: PeerId, sender: OutboundSender): Boolean = when (val wire = sender.wire) {
         SpokeWire.Legacy -> canRead(sender) || refuseOldClient(sender)
-        is SpokeWire.ReadsRoomIds -> runCatchingCancellable { wire.announce(roomId) }.isSuccess
+        is SpokeWire.ReadsRoomIds -> wire.announce.announce(roomId) { letGoIfLost(connPeerId, sender) }
     }
 
     /** Whether [sender]'s spoke can tell who this room is: by the room's own id, or because its link knows the hub by it. */
@@ -551,7 +563,8 @@ public class RoomHubSeam internal constructor(
     }
 
     /**
-     * Let [connPeerId]'s link go after a send to it failed, if it is [OutboundSender.lost]. A member who has come back on
+     * Let [connPeerId]'s link go if it is [OutboundSender.lost]. Asked after a send to it failed, once the room's id waits for it no
+     * longer, and once it is registered. A member who has come back on
      * another link meanwhile stays, and one with a later link that is alive moves to it. The link is marked in either case,
      * since it may be about to speak again ([deliver]). The loom's [deregister] follows, and finds nobody to remove.
      */
