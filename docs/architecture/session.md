@@ -229,7 +229,7 @@ it every time, and not once. So the group also has to go on without it: still sh
   copy, and at most 5 bytes in each frame that holds a state. It has to be a real CBOR byte string. By default `Cbor` writes a `ByteArray` as a
   list of numbers, at up to twice the size.
 - **So is a `ByteArray` in the state,** unless the app gives a `binaryFormat` that says otherwise. The default is now `Cbor { alwaysUseByteString = true }`.
-  Of kuilt's own types inside the floor only `HyperLogLog` has one.
+  Of kuilt's own types inside the floor only `HyperLogLog` has one. `TurnSequencer` has the same default for a `ByteArray` in an app's action.
 - **The root is the hash of those state bytes alone.** Today it covers a made-up `FullState`, so a new field there that is always written would
   change every root.
 - **`Quilter`'s constructor takes the state's serializer** in place of one for `QuiltMessage<S>`, as the factory function does now.
