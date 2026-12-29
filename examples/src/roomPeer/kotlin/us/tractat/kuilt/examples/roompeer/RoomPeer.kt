@@ -100,10 +100,10 @@ private class Options(private val given: Map<String, String>) {
     /** `restored:rewoven!` writes the second word wherever this kuilt writes the first, as a later one might. */
     val misspell = given["misspell"]?.let { it.substringBefore(':').encodeToByteArray() to it.substringAfter(':').encodeToByteArray() }
 
-    /** `shared=yes`: this member shares data with the room ([dataCommands]). */
-    val sharesData = given["shared"] == "yes"
+    /** What this member shares with the room, if anything: `data` ([dataCommands]) or a `log` ([logCommands]). */
+    val shares = given["shared"]
 
-    /** The rule of shared data that this member breaks, if any. */
+    /** The rule of what it shares that this member breaks, if any. */
     val breaks = given["breaks"]
 }
 
@@ -152,8 +152,18 @@ private class RoomPeer(private val options: Options, private val scope: Coroutin
         scope.launch(start = CoroutineStart.UNDISPATCHED) { room.incoming.collect { say("heard", it.sender.value, it.payload.decodeToString()) } }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { room.events.collect(::sayEvent) }
         scope.launch { room.roster.collect { members -> say("roster", members.map { it.id.value + it.liveness.mark }.sorted().joinToString(",")) } }
-        val commands = if (options.sharesData) commands + dataCommands(room, scope, options.breaks) { word, text -> say(word, text) } else commands
-        for (line in told) commands.getValue(line.substringBefore(' '))(line.substringAfter(' ', ""))
+        val all = commands + sharing()
+        for (line in told) all.getValue(line.substringBefore(' '))(line.substringAfter(' ', ""))
+    }
+
+    private fun sharing(): Map<String, suspend (String) -> Unit> {
+        val say = { word: String, text: String -> say(word, text) }
+        return when (options.shares) {
+            null -> emptyMap()
+            "data" -> dataCommands(room, scope, options.breaks, say)
+            "log" -> logCommands(room, scope, options.breaks, say)
+            else -> error("nothing is called ${options.shares}")
+        }
     }
 
     private val Liveness.mark get() = if (this is Liveness.Connected) "" else ":away"

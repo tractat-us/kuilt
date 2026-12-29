@@ -38,12 +38,12 @@ dependencies {
 // and that check is what fails there.
 //
 // `src/roomPeer<spelling>` holds what that kuilt spells in its own way: its `MeshOf.kt`. `src/roomPeerSharing` is for
-// the kuilts that share a room and its data.
+// the kuilts that share a room, its data and a log.
 
 /** A kuilt to run room peers on: a [release], or this checkout with none. */
 class RoomPeerBuild(val name: String, val release: String?, val sharesARoom: Boolean, val spelling: String = name)
 
-/** The older kuilt that shares a room and its data with this checkout, if there is one yet: see `gradle.properties`. */
+/** The older kuilt that shares a room, its data and a log with this checkout, if there is one yet: see `gradle.properties`. */
 val oldKuilt: String? = providers.gradleProperty("oldKuilt").orNull?.ifBlank { null }
 
 /**
@@ -84,7 +84,8 @@ roomPeerBuilds.forEach { build ->
         add(peer.compileOnlyConfigurationName, libs.kotlinx.coroutines.core)
         add(peer.compileOnlyConfigurationName, libs.kotlinx.serialization.cbor)
         add(peer.runtimeOnlyConfigurationName, libs.logback)
-        listOf("kuilt-session", "kuilt-stream").forEach { module ->
+        val modules = listOf("kuilt-session", "kuilt-stream") + listOfNotNull("kuilt-raft".takeIf { build.sharesARoom })
+        modules.forEach { module ->
             add(peer.implementationConfigurationName, build.release?.let { "us.tractat.kuilt:$module:$it" } ?: project(":$module"))
         }
     }

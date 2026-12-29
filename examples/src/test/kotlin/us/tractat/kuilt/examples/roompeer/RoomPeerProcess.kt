@@ -112,6 +112,19 @@ internal class RoomPeers(val limit: Duration = 3.minutes) : AutoCloseable {
     override fun close() = peers.forEach { it.stop() }
 }
 
+/** A log as a member says it. */
+internal data class LogHeld(private val said: String) {
+    val snapshot: String = said.substringBefore(' ')
+    val entries: Map<Long, String> = said.substringAfter(' ', "").split(' ').filter { it.isNotEmpty() }
+        .associate { it.substringBefore(':').toLong() to it.substringAfter(':') }
+
+    /** What the snapshot covers. */
+    val floor: Long get() = snapshot.substringBefore(':').toLongOrNull() ?: 0L
+    val end: Long get() = entries.keys.maxOrNull() ?: floor
+
+    override fun toString(): String = said
+}
+
 internal fun List<RoomPeerProcess>.ids(): Set<String> = map { it.id }.toSet()
 
 /** One child process, by the lines it says. */
@@ -153,8 +166,29 @@ internal class RoomPeerProcess(val id: String, private val build: KuiltBuild, pr
     /** What its map holds, as `key=value` in the order of the keys. */
     val map: String? get() = last("map")
 
-    /** Both, for a failure to show. Null for a member that shares no data. */
-    val holds: String? get() = list?.let { "$id holds the list $it and the map $map" }
+    /** Both, or its log, for a failure to show. Null for a member that shares nothing. */
+    val holds: String? get() = list?.let { "$id holds the list $it and the map $map" } ?: log?.let { "$id holds the log $it and the moves $moves" }
+
+    /** What its Raft log holds: the snapshot in words, or `none`, and then each entry as its index and its bytes. */
+    val log: LogHeld? get() = last("log")?.let(::LogHeld)
+
+    /** What its app was given, in order. */
+    val moves: List<String> get() = last("moves").orEmpty().split(',').filter { it.isNotEmpty() }
+
+    /** What its last read showed. */
+    val read: List<String> get() = last("read").orEmpty().split(',').filter { it.isNotEmpty() }
+
+    val committed: Long get() = last("committed")?.toLong() ?: 0L
+
+    val leads: Boolean get() = last("role") == "Leader"
+
+    /** Tells it to do a step of the log, and waits. Returns null once that is done, or why it has to be tried again. */
+    fun does(command: String): String? {
+        val before = said.count { it.startsWith("done ") }
+        tell(command)
+        until("it to $command") { said.count { it.startsWith("done ") } > before }
+        return last("done")?.takeIf { it != "ok" }
+    }
 
     /** What each `rounds` command found. */
     val rounds: List<String> get() = said.filter { it.startsWith("rounds ") }.map { it.removePrefix("rounds ") }

@@ -64,7 +64,7 @@ class ReleasedBuildDataTest {
      * [breaks] a rule may spoil only what Ann does, so her turn is not waited for that long.
      */
     private fun shareData(host: KuiltBuild, guest: KuiltBuild, breaks: String? = null) = RoomPeers().use { peers ->
-        val shared = listOf("shared=yes")
+        val shared = listOf("shared=data")
         val (ann, bob, carol) = peers.roomOfThree(host, guest, shared, shared + listOfNotNull(breaks?.let { "breaks=$it" }), shared)
         val everybody = listOf(ann, bob, carol)
         everybody.forEach { peer -> listOf("kuilt-quilter", "kuilt-crdt").forEach(peer::checkRuns) }

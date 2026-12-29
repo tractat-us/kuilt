@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  *
  * The builds are `roomPeerBuilds` in `examples/build.gradle.kts`, and every one of them is run here. The floor is not
  * released yet, so for now the only one that shares a room is this build, with itself. How to run another, and what
- * one may change, is in `docs/architecture/session.md`. What the members share is in [ReleasedBuildDataTest].
+ * one may change, is in `docs/architecture/session.md`. What the members share is in [ReleasedBuildDataTest] and [ReleasedBuildLogTest].
  */
 class ReleasedBuildRoomTest {
     @TestFactory
