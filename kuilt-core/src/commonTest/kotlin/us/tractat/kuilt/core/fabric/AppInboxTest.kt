@@ -23,11 +23,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 private const val MOST = 10
-private val EXTRA_EVERY = 3.seconds
+private val SIGN_EVERY = 3.seconds
 
 /** The inbox is limited in bytes as well (#4897). Here it holds 10 of them, and a frame is told by its size. */
 class AppInboxTest {
@@ -60,27 +61,48 @@ class AppInboxTest {
         )
     }
 
-    /** It would wait for all five otherwise, and its link would show no progress. */
+    /** Its far end hears of no progress otherwise, since the frame has to wait until the app has read all five. */
     @Test
-    fun aLargeFrameThatHasWaitedGoesInWhileTheAppReadsOn(): TestResult = test {
+    fun whileALargeFrameWaitsItsLinkIsToldThatTheAppGoesOn(): TestResult = test {
         val inbox = inbox()
-        val went = deliverAll(inbox, 2, 2, 2, 2, 2, 50, 51)
+        var signs = 0
+        val went = deliverAll(inbox, 2, 2, 2, 2, 2, 50) { signs++ }
         runCurrent()
         inbox.incoming.first()
-        advanceTimeBy(EXTRA_EVERY)
-        val before = went.size
+        advanceTimeBy(SIGN_EVERY)
+        val before = signs
         runCurrent()
-        val after = went.size
+        val after = signs
         advanceTimeBy(1.minutes)
-        val muchLater = went.size
+        val muchLater = signs
+        inbox.incoming.first()
+        runCurrent()
+        val atOnce = signs
         inbox.incoming.first()
         runCurrent()
         assertAll(
-            { assertEquals(5, before) },
-            { assertEquals(6, after) },
-            { assertEquals(6, muchLater, "one for each that the app takes") },
-            { assertEquals(7, went.size) },
+            { assertEquals(listOf(0, 1), listOf(before, after)) },
+            { assertEquals(1, muchLater, "the app has taken nothing since") },
+            { assertEquals(2, atOnce, "the sign was due") },
+            { assertEquals(2, signs, "there is some time between two of them") },
+            { assertEquals(5, went.size, "the frame itself waits for all that is before it") },
         )
+    }
+
+    /** The timer has ended by then, and the next frame that waits starts it again. */
+    @Test
+    fun aLinkThatWaitsMuchLaterHasSignsToo(): TestResult = test {
+        val inbox = inbox()
+        val signs = mutableListOf<Int>()
+        repeat(2) { round ->
+            deliverAll(inbox, 5, 5, MOST) { signs += round }
+            runCurrent()
+            inbox.incoming.first()
+            advanceTimeBy(SIGN_EVERY + 1.milliseconds)
+            repeat(2) { inbox.incoming.first() }
+            advanceTimeBy(1.minutes)
+        }
+        assertEquals(listOf(0, 1), signs)
     }
 
     @Test
@@ -90,30 +112,32 @@ class AppInboxTest {
         runCurrent()
         // The app takes the first, and hangs on it.
         inbox.deliver(PEER, ByteArray(1))
-        val went = deliverAll(inbox, 5, 5, 50)
+        var signs = 0
+        val went = deliverAll(inbox, 5, 5, 50) { signs++ }
         runCurrent()
-        val mark = inbox.movesSoFar
+        val mark = inbox.progress.takenSoFar
         advanceTimeBy(1.minutes)
         val held = went.toList()
-        val goesOn = inbox.appGoesOnSince(mark)
+        val goesOn = inbox.progress.goesOnSince(mark)
         assertAll(
+            { assertEquals(0, signs) },
             { assertEquals(listOf(5, 5), held) },
             { assertTrue(!goesOn) },
         )
     }
 
-    /** Nothing has gone in, but the app has taken one. Whoever judges by [AppInbox.appGoesOnSince] sees that at once. */
+    /** Nothing has gone in, but the app has taken one. Whoever judges by [AppProgress.goesOnSince] sees that at once. */
     @Test
     fun anAppThatReadsWhileALargeFrameWaitsGoesOn(): TestResult = test {
         val inbox = inbox()
         deliverAll(inbox, 5, 5, 50)
         runCurrent()
-        val mark = inbox.movesSoFar
-        val before = inbox.appGoesOnSince(mark)
+        val mark = inbox.progress.takenSoFar
+        val before = inbox.progress.goesOnSince(mark)
         inbox.incoming.first()
         assertAll(
             { assertTrue(!before) },
-            { assertTrue(inbox.appGoesOnSince(mark)) },
+            { assertTrue(inbox.progress.goesOnSince(mark)) },
         )
     }
 
@@ -132,26 +156,17 @@ class AppInboxTest {
         )
     }
 
-    /** Frames from several links wait. Each has its time from when it came, so they do not add up. */
+    /** Several links wait, and only the first of them is next. */
     @Test
-    fun theWaitOfOneFrameIsNotAddedToThatOfTheNext(): TestResult = test {
+    fun everyLinkThatWaitsHasSigns(): TestResult = test {
         val inbox = inbox()
         repeat(5) { inbox.deliver(PEER, ByteArray(2)) }
-        val went = mutableListOf<Int>()
-        repeat(4) { backgroundScope.launch { inbox.deliver(PeerId("$it"), ByteArray(50 + it)); went += it } }
+        val signs = mutableMapOf<Int, Int>()
+        repeat(4) { backgroundScope.launch { inbox.deliver(PeerId("$it"), ByteArray(50)) { signs[it] = (signs[it] ?: 0) + 1 } } }
         runCurrent()
-        backgroundScope.launch { inbox.incoming.collect { delay(1.seconds) } }
-        advanceTimeBy(EXTRA_EVERY)
-        val before = went.toList()
-        advanceTimeBy(1.seconds)
-        val first = went.size
-        advanceTimeBy(1.seconds)
-        val second = went.size
-        assertAll(
-            { assertEquals(emptyList(), before) },
-            { assertEquals(1, first) },
-            { assertEquals(2, second) },
-        )
+        backgroundScope.launch { inbox.incoming.collect { delay(2_500.milliseconds) } }
+        advanceTimeBy(SIGN_EVERY * 3 + 1.milliseconds)
+        assertEquals((0..3).associateWith { 3 }, signs)
     }
 
     /** A reader that goes away takes at most the frame it was given, and its room is free. */
@@ -185,13 +200,20 @@ class AppInboxTest {
     }
 
     @Test
-    fun aFrameThatDoesNotFitIsRefused(): TestResult = test {
+    fun aFrameThatDoesNotFitIsRefusedAndTheReasonSaysWhichLimitItWas(): TestResult = test {
         val inbox = inbox(Overflow.FAIL)
         inbox.deliver(PEER, ByteArray(5))
-        assertFailsWith<FrameOverflow> { inbox.deliver(PEER, ByteArray(6)) }
+        val bytes = assertFailsWith<FrameOverflow> { inbox.deliver(PEER, ByteArray(6)) }
         inbox.deliver(PEER, ByteArray(5))
         inbox.close()
-        assertEquals(listOf(5, 5), inbox.incoming.toList().map { it.payloadSize })
+        val left = inbox.incoming.toList().map { it.payloadSize }
+        val full = inbox(Overflow.FAIL, capacity = 1).also { it.deliver(PEER, ByteArray(1)) }
+        val frames = assertFailsWith<FrameOverflow> { full.deliver(PEER, ByteArray(1)) }
+        assertAll(
+            { assertEquals("the app has 5 bytes to read, and 6 more are over the limit of 10", bytes.message) },
+            { assertEquals("the app has 1 frames to read, which is the limit", frames.message) },
+            { assertEquals(listOf(5, 5), left) },
+        )
     }
 
     /** The app is ready, and has not run since it was given the first. */
@@ -219,14 +241,21 @@ class AppInboxTest {
         assertEquals(1, inbox.incoming.toList().size)
     }
 
-    private fun inbox(overflow: Overflow = Overflow.SUSPEND, capacity: Int = DeliveryPolicy.DEFAULT_CAPACITY) =
-        AppInbox(DeliveryPolicy(capacity, overflow), MOST, EXTRA_EVERY)
+    /** An app that asks for more frames gets more bytes. */
+    @Test
+    fun theLimitInBytesGoesByTheFrames() = assertEquals(
+        listOf(4L shl 20, 4L shl 20, 64L shl 20, (Int.MAX_VALUE - 1) * 16_384L),
+        listOf(1, DeliveryPolicy.DEFAULT_CAPACITY, 4096, Int.MAX_VALUE - 1).map(::unreadBytesFor),
+    )
+
+    private fun TestScope.inbox(overflow: Overflow = Overflow.SUSPEND, capacity: Int = DeliveryPolicy.DEFAULT_CAPACITY) =
+        AppInbox(DeliveryPolicy(capacity, overflow), MOST.toLong(), AppProgress(backgroundScope, SIGN_EVERY))
 
     /** One after another, as a link's reader does. Returns those that have gone in, as they do. */
-    private fun TestScope.deliverAll(inbox: AppInbox, vararg sizes: Int): List<Int> = mutableListOf<Int>().also { went ->
+    private fun TestScope.deliverAll(inbox: AppInbox, vararg sizes: Int, onAppGoesOn: () -> Unit = {}): List<Int> = mutableListOf<Int>().also { went ->
         backgroundScope.launch {
             for (size in sizes) {
-                inbox.deliver(PEER, ByteArray(size))
+                inbox.deliver(PEER, ByteArray(size), onAppGoesOn)
                 went += size
             }
         }

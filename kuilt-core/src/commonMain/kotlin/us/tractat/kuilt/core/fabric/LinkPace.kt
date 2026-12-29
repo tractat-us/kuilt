@@ -131,6 +131,9 @@ internal class LinkPace(
     private var owedSince: Duration? = null
     private var countedSinceReport: Duration? = null
 
+    /** The next report goes out at once, and whether or not there is something new to say. */
+    private var repeatOwed = false
+
     // The clock.
     private var seen: Duration? = null
     private var elapsed = ZERO
@@ -179,6 +182,7 @@ internal class LinkPace(
     fun offerReport(now: Duration): Long = lock.withLock {
         begin(HandOver.Report(untoldWeight), now)
         countedSinceReport = null
+        repeatOwed = false
         took
     }
 
@@ -246,11 +250,16 @@ internal class LinkPace(
         if (countedSinceReport == null) countedSinceReport = now
     }
 
+    /** This end's app goes on, though it has no room yet for what has arrived. The far end is to hear that ([reportArrived]). */
+    fun repeatReport(): Unit = lock.withLock { repeatOwed = true }
+
     /** How long until a report has to go out: zero for now, null when none is owed or one is going out already. */
     fun reportDueIn(now: Duration): Duration? = lock.withLock {
         val since = owedSince
         when {
-            since == null || handOver is HandOver.Report -> null
+            handOver is HandOver.Report -> null
+            repeatOwed -> ZERO
+            since == null -> null
             untoldWeight >= ownWindow.bytes / REPORTS_PER_WINDOW -> ZERO
             else -> (since + REPORT_DELAY - now).coerceAtLeast(ZERO)
         }

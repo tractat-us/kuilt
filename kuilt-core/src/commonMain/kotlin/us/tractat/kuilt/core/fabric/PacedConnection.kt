@@ -399,6 +399,15 @@ internal class PacedConnection(
         said.first { it }
     }
 
+    /**
+     * The far end's next frame waits for this end's app, and the app goes on taking others. The far end is told so by the last report once more,
+     * and starts its clock again (#4903). There has to be some time between two of these, a third of the stall bound say.
+     */
+    fun appGoesOn() {
+        pace.repeatReport()
+        writerWake.trySend(Unit)
+    }
+
     /** This link may be dead: its far end has [within] to show that it is not ([LinkPace.doubt]). */
     fun doubt(within: Duration) {
         pace.doubt(within, time.now())

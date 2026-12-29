@@ -141,7 +141,7 @@ internal class LinkSeam(
 
     override fun arrivedFrom(peer: PeerId): Long? = if (peer == remoteId && peer in _peers.value) link.arrived else null
 
-    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), extraEvery = link.stallBound / EXTRAS_PER_STALL_BOUND)
+    private val inbox = AppInbox(policy, unreadBytesFor(policy.capacity), AppProgress(scope, link.stallBound / SIGNS_PER_STALL_BOUND))
     override val incoming: Flow<Swatch> = inbox.incoming
 
     /** Guards [outbox]. */
@@ -164,7 +164,7 @@ internal class LinkSeam(
     /** How many frames the link has given. More than [delivered] while one waits for room in the inbox. */
     private val seq = atomic(0L)
 
-    /** How many frames have found room in the inbox. It stands still while the app takes nothing. */
+    /** How many frames have found room in the inbox. */
     private val delivered = atomic(0L)
 
     // Single-shot latch for `conn.close()`: whichever path flips it closes the conn, and completes
@@ -367,9 +367,9 @@ internal class LinkSeam(
                 if (state.value !is SeamState.Torn) {
                     // deliver suspends under SUSPEND-overflow policy — this is intentional: the
                     // readLoop pauses until the consumer drains, propagating backpressure from the
-                    // inbox spool back to the wire. No lock is held here, so suspension is safe.
+                    // inbox back to the wire. No lock is held here, so suspension is safe.
                     seq.incrementAndGet()
-                    inbox.deliver(remoteId, bytes)
+                    inbox.deliver(remoteId, bytes, onAppGoesOn = link::appGoesOn)
                     delivered.incrementAndGet()
                 }
             }
@@ -416,11 +416,13 @@ internal class LinkSeam(
         ).first()
         if (closedFirst) return
         if (!linkEndsAfterAFailedSend()) return endWithout("took no more of what this end sent, and its link did not end")
-        var before = delivered.value
+        // A large frame may wait while the app takes many small ones, and then nothing goes in.
+        fun moves() = delivered.value + inbox.progress.takenSoFar
+        var before = moves()
         var still = 0
         while (still < APP_SLICES) {
             if (withTimeoutOrNull(link.stallBound / APP_SLICES) { awaitTorn() } != null) return
-            val now = delivered.value
+            val now = moves()
             still = if (now == before) still + 1 else 0
             before = now
         }

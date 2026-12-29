@@ -3,7 +3,6 @@ package us.tractat.kuilt.core.fabric
 import kotlinx.atomicfu.locks.reentrantLock
 import kotlinx.atomicfu.locks.withLock
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -11,7 +10,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import us.tractat.kuilt.core.PeerId
 import kotlin.time.Duration
@@ -28,10 +26,9 @@ import kotlin.time.Duration.Companion.milliseconds
  * **The other links' frames are held,** up to [capacity] and [maxBytes] in all, or one larger frame, and go to the app one at a time once their link is
  * first. What arrives meanwhile goes behind them.
  *
- * **When the hold is full a link's reader waits,** and so its far end is told of no progress. A far end cuts a link that
- * shows none for its `stallBound`. So the hold takes one more frame after each [extraEvery], while the app goes on
- * ([AppInbox.awaitAppAfter]). An app that has stopped gets no such frame, and the far end finds out. While the hold is full only because a
- * link is still opening, that is at least every 300 ms: the app is not to blame then, and the far end's `stallBound` may be shorter than ours.
+ * **When the hold is full a link's reader waits,** and its far end is told now and then that the app goes on ([AppProgress.whileWaiting]). While the
+ * hold is full only because a link is still opening, it is told so every 300 ms: the app is not to blame then, and the far end's `stallBound` may be
+ * shorter than ours.
  *
  * **A link that is still opening may have been first.** The far end writes on a link once it has read our `Open` there, and this end learns
  * that only from the far end's `Open`. So as the first frame of a link is here, its frames are held until each link that is open to that doubt
@@ -57,7 +54,6 @@ internal class PeerArrivals<L : Any>(
     private val peer: PeerId,
     private val capacity: Int,
     private val maxBytes: Long,
-    private val extraEvery: Duration,
     private val inbox: AppInbox,
     private val scope: CoroutineScope,
     private val openingWait: Duration = Duration.ZERO,
@@ -164,9 +160,11 @@ internal class PeerArrivals<L : Any>(
         if (isEmpty) onEmpty()
     }
 
-    /** The next frame of [link]. Returns once the app or the hold has it. */
-    suspend fun take(link: L, frame: ByteArray) {
-        var extra = false
+    /**
+     * The next frame of [link]. Returns once the app or the hold has it, and calls [onAppGoesOn] now and then until then. It must not
+     * suspend, block or throw.
+     */
+    suspend fun take(link: L, frame: ByteArray, onAppGoesOn: () -> Unit = {}) {
         while (true) {
             var filled = 0 to 0L
             val toApp = lock.withLock {
@@ -176,7 +174,7 @@ internal class PeerArrivals<L : Any>(
                     // While the link is in line the frame has its place there, and after that nothing older is left.
                     place == null -> true
                     place === line[0] && !emptying -> true
-                    holdHasRoom(frame.size) || extra -> {
+                    holdHasRoom(frame.size) -> {
                         place.held.addLast(frame)
                         held++
                         heldBytes += frame.size
@@ -189,35 +187,19 @@ internal class PeerArrivals<L : Any>(
                     }
                 }
             }
-            if (toApp) return inbox.deliver(peer, frame)
+            if (toApp) return inbox.deliver(peer, frame, onAppGoesOn)
             if (filled.first > 0) onFull(filled.first, filled.second)
-            extra = !roomWithin(link, frame.size)
+            inbox.progress.whileWaiting(onAppGoesOn) { awaitRoom(link, frame.size, onAppGoesOn) }
         }
     }
 
-    /** Wait for room for [size] bytes. Returns false once [extraEvery] has gone by without any, or less if a link is still opening, and the app goes on. */
-    private suspend fun roomWithin(link: L, size: Int): Boolean {
-        val mark = inbox.movesSoFar
-        val short = minOf(extraEvery, EXTRA_WHILE_OPENING)
-        withTimeoutOrNull(short) { awaitRoom(link, size) }?.let { return true }
-        // An older link may be first as this begins, and one that is still opening a moment later.
-        withTimeoutOrNull(extraEvery - short) { changes.first { lock.withLock { hasRoom(link, size) || isOpeningFirst() } } }
-        if (lock.withLock { hasRoom(link, size) }) return true
-        return coroutineScope {
-            val room = launch { awaitRoom(link, size) }
-            val app = launch { inbox.awaitAppAfter(mark) }
-            select {
-                room.onJoin { true }
-                app.onJoin { false }
-            }.also {
-                room.cancel()
-                app.cancel()
-            }
+    private suspend fun awaitRoom(link: L, size: Int, onAppGoesOn: () -> Unit) {
+        while (true) {
+            changes.first { lock.withLock { hasRoom(link, size) || isOpeningFirst() } }
+            if (lock.withLock { hasRoom(link, size) }) return
+            // An older link may have been first as the wait began, and one that is still opening is now.
+            withTimeoutOrNull(SIGN_WHILE_OPENING) { changes.first { lock.withLock { hasRoom(link, size) || !isOpeningFirst() } } } ?: onAppGoesOn()
         }
-    }
-
-    private suspend fun awaitRoom(link: L, size: Int) {
-        changes.first { lock.withLock { hasRoom(link, size) } }
     }
 
     /** MUST be called with [lock] held. */
@@ -288,5 +270,5 @@ internal class PeerArrivals<L : Any>(
  */
 internal const val MAX_WAITED_FOR = 16
 
-/** How often a hold that is full because a link is still opening takes one more frame, at least. */
-private val EXTRA_WHILE_OPENING = 300.milliseconds
+/** How often a far end whose frame waits only for a link that is still opening is told that the app goes on. */
+private val SIGN_WHILE_OPENING = 300.milliseconds

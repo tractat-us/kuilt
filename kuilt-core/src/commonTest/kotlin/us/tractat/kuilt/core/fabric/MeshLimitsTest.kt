@@ -20,7 +20,6 @@ class MeshLimitsTest {
         { assertFailsWith<IllegalArgumentException> { MeshLimits(orderingHoldCapacity = 0) } },
         { assertFailsWith<IllegalArgumentException> { MeshLimits(drainLimit = Duration.ZERO) } },
         { assertFailsWith<IllegalArgumentException> { MeshLimits(pathBound = Duration.ZERO) } },
-        { assertFailsWith<IllegalArgumentException> { MeshLimits(maxUnreadBytes = 0) } },
     )
 
     /** A link's clock could not run on some of them. A `drainBound` with no end is stopped by the `drainLimit`. */
@@ -46,6 +45,5 @@ class MeshLimitsTest {
         { assertNotEquals(MeshLimits(), MeshLimits(orderingHoldCapacity = 1)) },
         { assertNotEquals(MeshLimits(), MeshLimits(drainLimit = 1.seconds)) },
         { assertNotEquals(MeshLimits(), MeshLimits(pathBound = 1.seconds)) },
-        { assertNotEquals(MeshLimits(), MeshLimits(maxUnreadBytes = 1)) },
     )
 }
