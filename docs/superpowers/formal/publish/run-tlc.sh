@@ -44,14 +44,15 @@ if [ "${1:-}" != "--matrix" ]; then
     exit 0
 fi
 
-checks="Deadlock NoLockAtCollector NeverFalls OwnWriteOnReturn AtRest PubIsAState PubWithinCur"
+checks="Deadlock NoLockAtCollector NeverFalls OwnWriteOnReturn AtRest PubIsAState PubWithinCur NoLostStitch"
 checks="$checks WitnessNestedWriteReturns WitnessTwoPublishersRace WitnessRestAfterAllWrites"
 checks="$checks WitnessNoOpWriteReturns WitnessControlCallerResumes"
-printf '%-17s' variant
+checks="$checks WitnessNestedHoldDrains WitnessTwoWriteApply WitnessStitchRacesDisconnect"
+printf '%-19s' variant
 for check in $checks; do printf ' %-9.9s' "$check"; done
 echo
-for variant in ${VARIANTS:-underLock plainSet versionGuard join joinDelta joinDeltaGuarded drainFlag deferred deferredUnderControl}; do
-    row=$(printf '%-17s' "$variant")
+for variant in ${VARIANTS:-underLock plainSet versionGuard join joinDelta joinDeltaGuarded drainFlag deferred deferredUnderControl released releasedEager releasedLeftInLock consumerToday consumerOutside consumerUnder consumerReadsState consumerEager}; do
+    row=$(printf '%-19s' "$variant")
     for check in $checks; do
         cfg="$OUT/$variant-$check.cfg"
         # The variant's constants, then exactly one check.
