@@ -284,6 +284,11 @@ public fun interface MonotonicMillis {
  * back most likely brings the old one. So an app hears of a write that is too large while it is offline, and not when it is
  * too late to change. A new `Quilter` that has not met anybody has no limit yet.
  *
+ * **The last limit also stays when the peers left have none to tell.** Say the guest with the smallest limit goes, and the
+ * links to the others name none, as a WebSocket does. Writes over the old limit are then still refused, until a link tells
+ * a new one or you make a new `Quilter`. The seam says the same, `null`, while a member of a room is reconnecting, and
+ * a write that was accepted then could hold up every later one (#4864).
+ *
  * ## Peers on another build
  * Members of a room need not run the same version. A field or a kind of message this build does not
  * know is skipped. A *state* it cannot take is another matter: it is dropped and not acked, and
@@ -1676,7 +1681,8 @@ public class Quilter<S : Quilted<S>>(
 
     /**
      * Reads [payloadLimit]. A seam that says `null` changes no limit that was read before: most often its last
-     * link is gone, and the next one brings a limit again. Nor is that a first read while nobody is there.
+     * link is gone, and the next one brings a limit again. Peers can be listed all the same, since a room keeps a member
+     * for its reconnect window. Nor is a `null` a first read while nobody is there.
      *
      * A burst can be held before the first read, and is then kept write by write ([fitTogether]), so the first
      * read joins it. A [keep] that saw no limit had [lock], so this waits for it and finds its write.

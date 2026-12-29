@@ -24,6 +24,8 @@ The limit can fall when somebody joins over a connection that carries less. A wr
 
 While nobody is connected, `Quilter` keeps the last limit it knew. A write that is too large for it is refused offline too. Before the first peer has joined there is no limit yet.
 
+The last limit also stays when the peers that are left have none to tell, as over a WebSocket. Suppose the guest with the smallest limit leaves. Writes over that limit are still refused, until a connection tells a new one or you make a new `Quilter`.
+
 ## Multiplexing multiple replicators over one Seam
 
 `Seam.incoming` is single-collection per the kuilt contract. If two replicators tried to collect the same `Seam` independently, one would starve. `MuxSeam` (`kuilt-core`) solves this: it wraps the underlying seam, owns the single collection via `shareIn`, and prefixes frames with a 1-byte channel tag:
