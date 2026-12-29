@@ -83,16 +83,86 @@ class PatientWaitTest {
     }
 
     @Test
-    fun theTimeStandsStillWhileTheOwnQueueWaits() = runTest {
+    fun theTimeStandsStillWhileTheQuestionIsStillHere() = runTest {
         arrived[a] = 0
-        flush = { delay((42.seconds.inWholeMilliseconds - currentTime).coerceAtLeast(0)) }
-        runsOutAt(70.seconds)
+        flush = { delay(42.seconds) }
+        runsOutAt(70.seconds, asksAt = listOf(0.seconds))
+    }
+
+    /** As on a mesh, where a send returns once the link has taken the frame. */
+    @Test
+    fun soItDoesWhileTheSendItselfWaits() = runTest {
+        arrived[a] = 0
+        runsOutAt(70.seconds, asksAt = listOf(0.seconds)) { delay(42.seconds) }
+    }
+
+    /** This end goes on sending, so its queue is never empty. The question has gone after 12 s. */
+    @Test
+    fun whatIsSentAfterTheQuestionIsNoExcuse() = runTest {
+        arrived[a] = 0
+        var flushes = 0
+        flush = {
+            flushes++
+            delay(12.seconds)
+        }
+        runsOutAt(40.seconds, asksAt = listOf(0.seconds))
+        assertEquals(1, flushes, "one flush for one question")
+    }
+
+    /** A joiner says Hello, and later answers the challenge. */
+    @Test
+    fun theTimeStandsStillForEachQuestion() = runTest {
+        arrived[a] = 0
+        flush = { delay(12.seconds) }
+        runsOutAt(50.seconds, asksAt = listOf(0.seconds, 21.seconds))
     }
 
     @Test
-    fun theOwnQueueExcusesNothingWhereTheSeamCannotTellWhatArrives() = runTest {
+    fun aQuestionThatIsSentWhileNobodyWaitsIsOnlySent() = runTest {
         flush = { awaitCancellation() }
-        runsOutAt(30.seconds)
+        val wait = wait()
+        assertEquals("before", wait.asking { "before" })
+        assertEquals("yes", wait.orNull { "yes" })
+        assertEquals("after", wait.asking { "after" })
+        assertEquals(0, currentTime)
+    }
+
+    @Test
+    fun aQuestionThatIsStillHereExcusesNothingWhereTheSeamCannotTellWhatArrives() = runTest {
+        flush = { awaitCancellation() }
+        runsOutAt(30.seconds, asksAt = listOf(0.seconds))
+    }
+
+    /** [a] is not in the list yet when the wait begins, and has sent 40 MiB before. */
+    @Test
+    fun whatAPeerSentBeforeItIsSeenDoesNotCount() = runTest {
+        backgroundScope.launch {
+            delay(2.seconds)
+            comes(a, 200 * KIB, until = 60.seconds, before = 40 * MIB)
+        }
+        runsOutAt(90.seconds)
+    }
+
+    /** Five guests say 700 B/s each, less than a frame on its way would, and none of them is the host. */
+    @Test
+    fun manyWhoSayALittleAreNotOneWhoSends() = runTest {
+        val guests = List(5) { PeerId("guest-$it") }
+        guests.forEach { comes(it, 700, until = 1000.seconds) }
+        runsOutAt(30.seconds, wait = wait(peers = guests.toSet() + a))
+    }
+
+    @Test
+    fun anAnswerAtTheVeryEndIsTaken() = runTest {
+        assertEquals("yes", wait().orNull { delay(30.seconds).let { "yes" } })
+    }
+
+    /** With a longer timeout it doesn't look less often, or it would say late how much time is left. */
+    @Test
+    fun itLooksEvery5SecondsAtLeast() = runTest {
+        comes(a, 4 * KIB, until = 21.seconds)
+        val looks = mutableListOf<Long>()
+        wait(timeout = 90.seconds).orNull(onMoreTime = { looks += currentTime / 1000 }) { awaitCancellation() }
+        assertEquals(listOf(5L, 10L, 15L, 20L), looks)
     }
 
     @Test
@@ -102,10 +172,10 @@ class PatientWaitTest {
     }
 
     @Test
-    fun itEndsAfterTheLongestThoughTheOwnQueueStillWaits() = runTest {
+    fun itEndsAfterTheLongestThoughTheQuestionIsStillHere() = runTest {
         arrived[a] = 0
         flush = { awaitCancellation() }
-        runsOutAt(5.minutes)
+        runsOutAt(5.minutes, asksAt = listOf(0.seconds))
     }
 
     /** 1 MiB a second from two peers together: the 32 MiB are there after 32 s, so the look at 30 s is the last that counts. */
@@ -137,16 +207,29 @@ class PatientWaitTest {
         assertEquals(30_000, cancelled.await())
     }
 
-    private suspend fun TestScope.runsOutAt(end: Duration) {
-        assertNull(wait().orNull { awaitCancellation() })
+    private suspend fun TestScope.runsOutAt(
+        end: Duration,
+        asksAt: List<Duration> = emptyList(),
+        wait: PatientWait = wait(),
+        send: suspend () -> Unit = {},
+    ) {
+        val asking = asksAt.map { at ->
+            launch {
+                delay(at)
+                wait.asking(send)
+            }
+        }
+        assertNull(wait.orNull { awaitCancellation() })
         assertEquals(end.inWholeMilliseconds, currentTime)
+        asking.forEach { it.join() }
     }
 
-    private fun wait() = PatientWait(30.seconds, 5.minutes, { setOf(a, b) }, { arrived[it] }) { flush() }
+    private fun wait(timeout: Duration = 30.seconds, peers: Set<PeerId> = setOf(a, b)) =
+        PatientWait(timeout, 5.minutes, { peers }, { arrived[it] }) { flush() }
 
     /** From now on [bytes] more come from [peer] every second. Half a second beside the looks, so that no look coincides with it. */
-    private fun TestScope.comes(peer: PeerId, bytes: Long, until: Duration) {
-        arrived[peer] = 0
+    private fun TestScope.comes(peer: PeerId, bytes: Long, until: Duration, before: Long = 0) {
+        arrived[peer] = before
         backgroundScope.launch {
             delay(0.5.seconds)
             while (currentTime < until.inWholeMilliseconds) {
