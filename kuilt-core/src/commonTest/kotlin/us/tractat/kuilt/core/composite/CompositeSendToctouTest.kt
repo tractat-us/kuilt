@@ -202,6 +202,7 @@ class CompositeSendToctouTest {
 
         override suspend fun close(reason: CloseReason) = Unit
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 
@@ -227,6 +228,7 @@ class CompositeSendToctouTest {
 
         override suspend fun close(reason: CloseReason) = Unit
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

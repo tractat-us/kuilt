@@ -39,6 +39,7 @@ kotlin {
         commonTest.dependencies {
             implementation(project(":kuilt-test"))
             implementation(project(":kuilt-raft-test"))
+            implementation(project(":kuilt-gossip"))
             implementation(project(":kuilt-crdt-test"))
             implementation(libs.kotlinx.coroutines.test)
         }

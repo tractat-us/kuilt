@@ -714,6 +714,7 @@ class WarpNodeWebSocketTest {
             arms.forEach { arm -> runCatchingCancellable { arm.close(reason) } }
         }
 
+        override fun arrivedFrom(peer: PeerId): Long? = null
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
     }
 }

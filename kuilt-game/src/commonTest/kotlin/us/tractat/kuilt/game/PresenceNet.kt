@@ -100,6 +100,9 @@ internal class PresenceNet(
 
         override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Unsupported
 
+        /** Cannot tell: each frame is handed over whole, so there is never a part of one that has come. */
+        override fun arrivedFrom(peer: PeerId): Long? = null
+
         fun dies() {
             if (live[selfId] === this) {
                 live.remove(selfId)

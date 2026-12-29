@@ -2922,6 +2922,9 @@ internal class NwSeam(
         }
     }
 
+    // It could count in its receive callback. It will once it is on the shared mesh (`docs/architecture/nw-send.md`).
+    override fun arrivedFrom(peer: PeerId): Long? = null
+
     /**
      * Waits until each peer's writer has handed over everything queued for it before this call, and then still
      * answers [FlushOutcome.Unsupported]. The transport has taken the frames, but [NwApi] does not say whether a

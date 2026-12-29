@@ -45,6 +45,22 @@ class MeshReplacedLinkTest {
         )
     }
 
+    /** Its peer is there, and a detector has to see that while the last frame on the old link takes its time (#3620). */
+    @Test
+    fun whatComesOnAReplacedLinkCounts(): TestResult = test {
+        val rig = rig()
+        val peer = (rig.hub.peers.value - rig.hub.selfId).single()
+        val before = checkNotNull(rig.hub.arrivedFrom(peer))
+        backgroundScope.launch { rig.sendInPieces(rig.old, ByteArray(4 * MAX_PIECE_BYTES + 100), every = 3) }
+        advanceTimeBy(4.seconds)
+        runCurrent()
+        val grown = checkNotNull(rig.hub.arrivedFrom(peer)) - before
+        assertAll(
+            { assertEquals(emptyList(), rig.got, "rig: the frame is still on its way") },
+            { assertTrue(grown >= 2L * MAX_PIECE_BYTES, "two pieces have come, and it counted $grown bytes") },
+        )
+    }
+
     @Test
     fun aFarEndThatStopsInTheMiddleOfAFrameIsLetGoAtTheStallBound(): TestResult = test {
         val rig = rig()
