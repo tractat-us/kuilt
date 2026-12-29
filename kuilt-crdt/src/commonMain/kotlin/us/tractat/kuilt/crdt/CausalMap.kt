@@ -270,8 +270,11 @@ public class CausalMap<K, V : DotStore<V>> private constructor(
             require(unwitnessed.isEmpty()) { "a CausalMap stores only dots its context has seen; not witnessed: $unwitnessed" }
             requireOneOccurrencePerDot(store) { "a CausalMap holds each dot at one position only" }
             require(store.canonical() == store) { "a CausalMap holds no bottom store at any depth: $store" }
-            return CausalMap(causal)
+            return checked(causal)
         }
+
+        /** The same from a caller that has made these checks itself, as [PackedDocumentReader] does while it reads. */
+        internal fun <K, V : DotStore<V>> checked(causal: Causal<DotMap<K, V>>): CausalMap<K, V> = CausalMap(causal)
     }
 }
 

@@ -29,25 +29,53 @@ internal sealed interface PathStep {
 }
 
 /**
+ * How deep a [Document] can be. The depth of a place is the number of keys and elements on the path to it, the top-level
+ * key included. No place in a document is deeper than this, whether a reader sees it or not.
+ *
+ * It is part of the format, so it can only change with the format's number. Whoever can write a document can so be sure
+ * that all others can read and merge it, also a device with little stack. Merging makes nothing deeper.
+ */
+internal const val MAX_DEPTH: Int = 100
+
+internal fun requireDepth(depth: Int) {
+    require(depth <= MAX_DEPTH) { "a place $depth deep in a document, where $MAX_DEPTH is the most" }
+}
+
+/** Refuses half of a surrogate pair, which has no UTF-8. One target would write `?` for it, and another U+FFFD. */
+internal fun requireText(text: String) {
+    var index = 0
+    while (index < text.length) {
+        val pair = text[index].isHighSurrogate() && index + 1 < text.length && text[index + 1].isLowSurrogate()
+        require(pair || !text[index].isSurrogate()) { "a text with half a character at $index" }
+        index += if (pair) 2 else 1
+    }
+}
+
+/**
  * Put [content] at [path], in place of all that is there. Objects on the way are made if they are
  * missing, and take the place of a plain value or a list. An element that is changed stays where it is.
  *
- * @throws IllegalArgumentException if [path] is empty, or leads through an element that is not there.
+ * @throws IllegalArgumentException if [path] is empty, or leads through an element that is not there, or if [content] would
+ *   be deeper than [MAX_DEPTH] or has a text with half a surrogate pair in it.
  */
 internal fun Document.set(replica: ReplicaId, path: List<PathStep>, content: JsonContent): Patch<Document> =
-    change(replica, path) { Change(build(content), retired = store.dots) }
+    change(replica, path) { Change(build(content, path.size), retired = store.dots) }
 
 /**
  * Add an element with [content] to the list at [path]. It goes right behind the element at [after], or
  * where that one stood if it is gone by now. Without [after] it goes to the front. The list is made if
  * it is missing, and takes the place of a plain value or an object.
  *
- * @throws IllegalArgumentException if [path] is empty, or leads through an element that is not there.
+ * A spot between two elements can run full, after some hundreds of elements that were each put right beside the last one.
+ * Then nothing is changed, and [ListSpotFullException] says how to go on.
+ *
+ * @throws ListSpotFullException if the element would need a position of more than [MAX_HOPS] hops.
+ * @throws IllegalArgumentException as [set] does.
  */
 internal fun Document.insert(replica: ReplicaId, path: List<PathStep>, after: Position?, content: JsonContent): Patch<Document> =
     change(replica, path) {
         val next = store.order().firstOrNull { after == null || it > after }
-        val (position, element) = element(content, after, next)
+        val (position, element) = element(content, path.size + 1, after, next)
         throughList(position, Change(element))
     }
 
@@ -57,7 +85,7 @@ internal fun Document.insert(replica: ReplicaId, path: List<PathStep>, after: Po
  * The object or list around it stays, also if nothing is left in it. There is one exception: somebody took
  * that object or list away without having seen this part of it, so the part was all that still held it.
  *
- * @throws IllegalArgumentException if [path] is empty.
+ * @throws IllegalArgumentException if [path] is empty, or longer than [MAX_DEPTH].
  */
 internal fun Document.remove(replica: ReplicaId, path: List<PathStep>): Patch<Document> =
     change(replica, path) { Change(DocumentNode(), retired = store.dots) }
@@ -82,7 +110,11 @@ private fun Document.change(
     replica: ReplicaId,
     path: List<PathStep>,
     edit: Slot<DocumentNode>.() -> Change<DocumentNode>,
-): Patch<Document> = apply(replica, topKey(path), DocumentNode()) { slot -> slot.within(path.drop(1), edit) }
+): Patch<Document> {
+    requireDepth(path.size)
+    path.forEach { if (it is PathStep.Key) requireText(it.name) }
+    return apply(replica, topKey(path), DocumentNode()) { slot -> slot.within(path.drop(1), edit) }
+}
 
 /** Runs [edit] at the end of [path], and says on the way back up what the change means for each place it passed. */
 private fun Slot<DocumentNode>.within(
@@ -114,24 +146,44 @@ private fun Slot<DocumentNode>.throughList(position: Position, inner: Change<Doc
     retired = inner.retired + store.lists.dots + store.values.dots + store.objectDots,
 )
 
-private fun Slot<DocumentNode>.build(content: JsonContent): DocumentNode = when (content) {
-    is JsonContent.Value -> DocumentNode(values = DotFun(content.candidates.associateBy { mint() }))
-    is JsonContent.Object ->
-        DocumentNode(objects = DotSet(setOf(mint())), fields = DotMap(content.fields.mapValues { build(it.value) }))
-    is JsonContent.List -> {
-        val elements = LinkedHashMap<Position, DocumentNode>()
-        var last: Position? = null
-        for (each in content.elements) {
-            val (position, element) = element(each, last, null)
-            elements[position] = element
-            last = position
-        }
-        DocumentNode(lists = DotSet(setOf(mint())), elements = DotMap(elements))
+/** [content] as a place that is [depth] deep. Each kind has its own function, so that a level needs little stack. */
+private fun Slot<DocumentNode>.build(content: JsonContent, depth: Int): DocumentNode {
+    requireDepth(depth)
+    return when (content) {
+        is JsonContent.Value -> value(content)
+        is JsonContent.Object -> objectOf(content, depth)
+        is JsonContent.List -> listOf(content, depth)
     }
 }
 
+private fun Slot<DocumentNode>.value(content: JsonContent.Value): DocumentNode {
+    content.candidates.forEach { if (it is JsonValue.Str) requireText(it.value) }
+    return DocumentNode(values = DotFun(content.candidates.associateBy { mint() }))
+}
+
+private fun Slot<DocumentNode>.objectOf(content: JsonContent.Object, depth: Int): DocumentNode {
+    val here = DotSet(setOf(mint()))
+    val fields = LinkedHashMap<String, DocumentNode>()
+    for ((name, each) in content.fields) {
+        requireText(name)
+        fields[name] = build(each, depth + 1)
+    }
+    return DocumentNode(objects = here, fields = DotMap(fields))
+}
+
+private fun Slot<DocumentNode>.listOf(content: JsonContent.List, depth: Int): DocumentNode {
+    val elements = LinkedHashMap<Position, DocumentNode>()
+    var last: Position? = null
+    for (each in content.elements) {
+        val (position, element) = element(each, depth + 1, last, null)
+        elements[position] = element
+        last = position
+    }
+    return DocumentNode(lists = DotSet(setOf(mint())), elements = DotMap(elements))
+}
+
 /** A new element and its position, which is named by the first dot in the element. No other element of this list has that dot. */
-private fun Slot<DocumentNode>.element(content: JsonContent, before: Position?, after: Position?): Pair<Position, DocumentNode> {
-    val element = build(content)
+private fun Slot<DocumentNode>.element(content: JsonContent, depth: Int, before: Position?, after: Position?): Pair<Position, DocumentNode> {
+    val element = build(content, depth)
     return Position.between(before, after, element.dots.min()) to element
 }

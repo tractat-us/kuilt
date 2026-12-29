@@ -7,11 +7,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.cbor.Cbor
 import kotlinx.serialization.json.Json
 import us.tractat.kuilt.crdt.recreate.Alphabets
-import us.tractat.kuilt.crdt.recreate.DocumentUnderTest
-import us.tractat.kuilt.crdt.recreate.Edit
 import us.tractat.kuilt.crdt.recreate.HistorySearch
 import us.tractat.kuilt.crdt.recreate.RandomHistories
-import us.tractat.kuilt.crdt.recreate.StoredDocument
+import us.tractat.kuilt.crdt.recreate.WrittenDocument
 import us.tractat.kuilt.crdt.recreate.clean
 import us.tractat.kuilt.crdt.recreate.cleanAndLong
 import us.tractat.kuilt.test.assertAll
@@ -19,6 +17,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** What a [Document] is written as, and what is refused when somebody sends it (#3126). */
@@ -35,10 +34,10 @@ class DocumentSerializerTest {
 
     /** The four fields as they are, to write what no document would. */
     @Serializable
-    private class Raw(val f: Int = 1, val by: List<String>, val n: LongArray, val s: List<String> = emptyList())
+    private class Raw(val f: Int, val by: List<String>, val n: LongArray, val s: List<String>)
 
     private fun raw(vararg numbers: Long, by: List<String> = listOf("Ann"), texts: List<String> = listOf("p")): ByteArray =
-        Cbor.encodeToByteArray(Raw.serializer(), Raw(by = by, n = numbers, s = texts))
+        Cbor.encodeToByteArray(Raw.serializer(), Raw(f = 1, by, numbers, texts))
 
     private fun refusal(bytes: ByteArray): String = assertFailsWith<IllegalArgumentException> { read(bytes) }.message.orEmpty()
 
@@ -58,16 +57,20 @@ class DocumentSerializerTest {
         return byAnn.piece { it.remove(ann, path("venues") + third) }.piece { it.set(ann, path("poll", "votes", "Bob"), text("Café")) }.piece(byBob)
     }
 
+    /**
+     * A whole document, a change to one, and a remove, on every target. These bytes last: a build that writes others, or cannot
+     * read these, cannot share a document with one that is out. The page says what may be added, and how.
+     */
     @Test
     fun aDocumentIsItsCommittedBytes() {
         val whole = dinner()
         val change = whole.set(bob, path("poll", "open"), value(JsonValue.Bool(false))).delta
         val removal = whole.remove(bob, path("venues")).delta
         assertAll(
-            { assertBothWays("", start) },
-            { assertBothWays("", whole) },
-            { assertBothWays("", change) },
-            { assertBothWays("", removal) },
+            { assertBothWays(EMPTY, start) },
+            { assertBothWays(WHOLE, whole) },
+            { assertBothWays(CHANGE, change) },
+            { assertBothWays(REMOVAL, removal) },
         )
     }
 
@@ -76,6 +79,18 @@ class DocumentSerializerTest {
         { assertEquals(document, read(hex.hexToByteArray())) },
         { assertEquals(hex, written(read(hex.hexToByteArray())).toHexString(), "written again") },
     )
+
+    /** A remove names all that it takes away, as runs. A run is short, so a long list takes several. */
+    @Test
+    fun removingALongListIsASmallMessage() {
+        val long = start.piece { it.set(ann, path("p"), JsonContent.List(List(100) { value(JsonValue.Num(it.toDouble())) })) }
+            .piece { it.set(bob, path("p") + PathStep.Element(checkNotNull(it["p"]).order()[50]), text("x")) }
+        val removal = long.remove(bob, path("p")).delta
+        assertAll(
+            { assertEquals(removal, read(written(removal))) },
+            { assertTrue(written(removal).size < 100, "${written(removal).size} bytes") },
+        )
+    }
 
     @Test
     fun everyNumberComesBackAsItWas() {
@@ -99,33 +114,13 @@ class DocumentSerializerTest {
 
     // ---- Histories, over the bytes ----
 
-    /** A [StoredDocument] of which only bytes travel. It checks each document that passes: what is read is what was written. */
-    private object WrittenDocument : DocumentUnderTest<Document> by StoredDocument {
-        var passed = 0
-
-        override fun act(state: Document, replica: ReplicaId, edit: Edit): Document = sent(StoredDocument.act(state, replica, edit))
-        override fun join(left: Document, right: Document): Document = sent(StoredDocument.join(left, right)).also {
-            assertEquals(hex(it), hex(StoredDocument.join(right, left)), "equal documents have equal bytes")
-        }
-
-        private fun hex(document: Document): String = Cbor.encodeToByteArray(DocumentSerializer, document).toHexString()
-        private fun sent(document: Document): Document {
-            passed++
-            return Cbor.decodeFromByteArray(DocumentSerializer, hex(document).hexToByteArray()).also {
-                assertEquals(document, it)
-                // The reader makes these checks on its own way. Here they are made again as CausalMap does.
-                CausalMap.decoded(it.causal)
-            }
-        }
-    }
-
+    /** Few, as Kotlin/Native is slow at it. `RecreatedKeyDeepSearchTest` has more, on the JVM alone. */
     @Test
     fun historiesKeepThePlainRuleOverTheBytes() {
-        for ((name, alphabet) in Alphabets.all) {
-            clean(name, HistorySearch(WrittenDocument, alphabet, people = 2, length = 3, gaps = true).run())
-        }
-        cleanAndLong("random", RandomHistories(WrittenDocument, people = 3, actions = 14, gaps = true).run(1..20), runs = 20, actions = 14)
-        assertTrue(WrittenDocument.passed > 1000, "only ${WrittenDocument.passed} documents passed")
+        val written = WrittenDocument()
+        clean("kinds", HistorySearch(written, Alphabets.kinds, people = 2, length = 3, gaps = true).run())
+        cleanAndLong("random", RandomHistories(written, people = 3, actions = 14, gaps = true).run(1..5), runs = 5, actions = 14)
+        assertTrue(written.passed > 200, "only ${written.passed} documents passed")
     }
 
     // ---- The limits ----
@@ -156,6 +151,7 @@ class DocumentSerializerTest {
         assertAll(
             { assertEquals(text("x"), read(written(start.set(ann, long, text("x")).delta)).read(long)) },
             { assertFailsWith<IllegalArgumentException> { start.set(ann, long + PathStep.Key("k"), text("x")) } },
+            { assertFailsWith<IllegalArgumentException> { start.remove(ann, long + PathStep.Key("k")) } },
             { read(rawPlace(MAX_DEPTH)) },
             { assertTrue("101 deep" in refusal(rawPlace(MAX_DEPTH + 1)), refusal(rawPlace(MAX_DEPTH + 1))) },
         )
@@ -189,6 +185,13 @@ class DocumentSerializerTest {
             { read(rawPosition(MAX_HOPS)) },
             { assertTrue("513 hops" in refusal(rawPosition(MAX_HOPS + 1)), refusal(rawPosition(MAX_HOPS + 1))) },
         )
+    }
+
+    /** Else a small message could fill the memory of whoever reads it, and sorting such a list would take long. */
+    @Test
+    fun elementsReadTogetherShareTheirHopsInMemory() {
+        val (above, below) = checkNotNull(read(written(twoElements(3)))["p"]).order()
+        assertAll({ assertSame(above.hops[0], below.hops[0]) }, { assertSame(above.hops[1], below.hops[1]) })
     }
 
     /** What the exception says is true: a list that is set again has room. */
@@ -238,14 +241,14 @@ class DocumentSerializerTest {
     /** Its other fields may have another shape, so it is refused before they are read. */
     @Test
     fun aNewerFormatIsRefusedByName() {
-        @Serializable class Newer(val f: Int = 2, val by: Int = 7)
-        val bytes = Cbor.encodeToByteArray(Newer.serializer(), Newer(f = 2))
+        @Serializable class Newer(val f: Int, val by: Int)
+        val bytes = Cbor.encodeToByteArray(Newer.serializer(), Newer(f = 2, by = 7))
         assertTrue("format 2, from a newer kuilt" in refusal(bytes), refusal(bytes))
     }
 
     @Test
     fun aDocumentStartsWithItsFormat() {
-        @Serializable class NoFormat(val by: List<String> = listOf("Ann"))
+        @Serializable class NoFormat(val by: List<String>)
         assertTrue("does not start with a format" in refusal(Cbor.encodeToByteArray(NoFormat.serializer(), NoFormat(listOf("Ann")))))
     }
 
@@ -303,6 +306,8 @@ class DocumentSerializerTest {
             "Bob, who has no part" to raw(1, 0, 0, 0, 1, 0, 1, 0, 1, 0, by = listOf("Ann", "Bob")),
             "authors are not in order" to raw(1, 0, 1, 0, 1, 0, 1, 0, 1, 0, by = listOf("Bob", "Ann")),
             "a negative number" to raw(-1, 0, 1, 0, 1, 0, 1, 0),
+            "9 announced, and only 5 numbers follow" to raw(1, 0, 1, 0, 6, 9, 0, 1, 0, 0, 0),
+            "a position has 600 hops" to raw(3, 0, 1, 0, 9, 0, 1, 1, 0, 600, 1, 0, 1, 1),
             "$max announced" to raw(1, 0, max, 0, 1, 0, 1, 0),
             "$max announced " to raw(1, max, 1, 0, 1, 0, 1, 0),
             "a run of 9 dots, where 8" to raw(0, 1, 0, 8, 0, 0, texts = emptyList()),
@@ -346,5 +351,20 @@ class DocumentSerializerTest {
             assertEquals(document, read(written(document)))
         }
         assertAll({ assertTrue(refused > 1000, "refused $refused") }, { assertTrue(stillRead > 100, "read $stillRead") })
+    }
+
+    private companion object {
+        const val EMPTY =
+            "bf6166016262799fff616e9f00ff61739fffff"
+        const val WHOLE =
+            "bf6166016262799f63416e6e63426f62ff616e9f0d00070002000602000d0107020001002a02000602000a01200100020200" +
+                "2003000120030000090120070002020001260301200901000001002001000000000101002001010000020002030000020304" +
+                "2101010003050100200100000403000101002301010000053b3ffbffffffffffff0001010000010100000305ff61739f6470" +
+                "6f6c6c646f70656e65766f74657363426f6265436166c3a9645061726b6676656e756573ffff"
+        const val CHANGE =
+            "bf6166016262799f63416e6e63426f62ff616e9f000100010a00010502000100030109010001012001ff61739f64706f6c6c" +
+                "646f70656effff"
+        const val REMOVAL =
+            "bf6166016262799f63416e6e63426f62ff616e9f0002020100010200010100010000ff61739fffff"
     }
 }

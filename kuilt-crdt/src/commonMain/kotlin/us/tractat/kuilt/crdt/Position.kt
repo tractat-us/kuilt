@@ -17,10 +17,14 @@ internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Po
 
     init {
         require(hops.isNotEmpty()) { "a position needs at least one hop" }
+        requireHops(hops.size.toLong())
+        require(age >= 1) { "the age of a position starts at 1, and was $age" }
     }
 
     override fun compareTo(other: Position): Int {
         for (index in 0 until minOf(hops.size, other.hops.size)) {
+            // Positions that were read together share their hops, and there may be very many.
+            if (hops[index] === other.hops[index]) continue
             val byHop = hops[index].compareTo(other.hops[index])
             if (byHop != 0) return byHop
         }
@@ -50,6 +54,8 @@ internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Po
          * *A list that grows at an end stays flat, whoever adds to it.* The new element hangs as high up
          * as it fits. If its author has a run of elements there, it goes on with that run, and else it
          * starts one.
+         *
+         * @throws ListSpotFullException if the only spot between the two is more than [MAX_HOPS] hops down.
          */
         fun between(before: Position?, after: Position?, dot: Dot): Position {
             val newest = maxOf(before?.age ?: 0, after?.age ?: 0)
@@ -61,7 +67,7 @@ internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Po
                 .filter { hops[it].left == left }
                 .map { Position(hops.subList(0, it) + if (hops[it].author == dot.replica) hops[it].copy(seq = dot.seq) else start, age) }
                 .firstOrNull { (before == null || before < it) && (after == null || it < after) }
-                ?: Position(hops + start, age)
+                ?: if (hops.size < MAX_HOPS) Position(hops + start, age) else throw ListSpotFullException()
         }
 
         /** Where one neighbour is on the way to the other, only the spot beside the lower one is free. */
@@ -75,13 +81,42 @@ internal data class Position(val hops: List<Hop>, val age: Long) : Comparable<Po
 }
 
 /**
- * One step of a [Position]. A [run] is named by its author and the age of its first element, and grows away
+ * One turn on the way to a [Position]. A [run] is named by its author and the age of its first element, and grows away
  * from where it started. Of several runs at one spot, a newer one starts further from there.
  */
 internal data class Hop(val left: Boolean, val author: ReplicaId, val run: Long, val seq: Long) : Comparable<Hop> {
+    init {
+        requireDotSeq(seq)
+        require(run >= 1) { "a run is named by the age of its first element, which starts at 1, and was $run" }
+    }
+
     override fun compareTo(other: Hop): Int {
         if (left != other.left) return if (left) -1 else 1
         val outwards = compareValuesBy(this, other, Hop::run, Hop::author, Hop::seq)
         return if (left) -outwards else outwards
     }
 }
+
+/**
+ * The most hops in one [Position]. It is part of the format of a [Document], so it can only change with the format's number.
+ *
+ * Elements that share their way cost a sender little and a receiver much, so a small message could otherwise fill
+ * the memory of whoever reads it.
+ */
+internal const val MAX_HOPS: Int = 512
+
+internal fun requireHops(hops: Long) {
+    require(hops <= MAX_HOPS) { "a position has $hops hops, where $MAX_HOPS is the most" }
+}
+
+/**
+ * There is no room left at the spot in a list where an element was to go. It takes hundreds of elements that were each put right
+ * beside the last one. Nothing was changed.
+ *
+ * To go on, [set] the whole list again. That gives each element a short position. It also makes each a new element, so
+ * what somebody else changes meanwhile in an old one will stand beside the new one.
+ */
+internal class ListSpotFullException : IllegalStateException(
+    "no room for another element at this spot of the list: its position would have more than $MAX_HOPS hops. Set the whole list again " +
+        "to make room. Its elements are new ones then, and what others change meanwhile in the old ones stands beside them",
+)
