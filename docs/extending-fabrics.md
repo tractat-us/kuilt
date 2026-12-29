@@ -332,18 +332,32 @@ internal fun tcpConnection(
         /**
          * Takes the read side from the app and reads on. A child of the socket's own job, so that it ends with that.
          * An [abort] fails [reading], which ends it too.
+         *
+         * Not on [ioDispatcher], where the readers of other links can hold every thread for as long as they are open.
+         * This would then never start, and neither would its limits. Nothing in it blocks, so it needs no thread of its own.
          */
         private fun closeOnceTheFarEndHas() {
             if (!draining.compareAndSet(false, true)) return
-            CoroutineScope(socket.socketContext).launch(ioDispatcher) {
+            CoroutineScope(socket.socketContext).launch(Dispatchers.Unconfined) {
                 appReads.stop()
-                withTimeoutOrNull(lateness.time) {
+                withTimeoutOrNull(lateness.total) {
                     // A reset ends the wait as well as the end of the stream does.
-                    runCatchingCancellable { reading.discard(lateness.bytes) }
+                    runCatchingCancellable { reading.discardUntilSilent() }
                 }
                 socket.close()
                 if (withTimeoutOrNull(lateness.unsent) { sending.job.join() } == null) socket.cut()
-            }.invokeOnCompletion { socket.close() } // Not in the coroutine: a dispatcher that is shut down never runs it.
+            }.invokeOnCompletion { socket.close() } // Not in the coroutine: with the socket's job cancelled, that never runs.
+        }
+
+        /** Until the stream ends, or nothing comes for [Lateness.silence], or [Lateness.bytes] have come. */
+        private suspend fun ByteReadChannel.discardUntilSilent() {
+            val scrap = ByteArray(SCRAP_BYTES)
+            var left = lateness.bytes
+            while (left > 0) {
+                val got = withTimeoutOrNull(lateness.silence) { readAvailable(scrap, 0, scrap.size) } ?: return
+                if (got < 0) return
+                left -= got
+            }
         }
 
         // Not [close]: that flushes, which waits for the peer to read. Failing the channels ends a stuck write
@@ -367,7 +381,9 @@ link without waiting for the peer to read.
 `close()` ends this side's stream, and leaves the socket open until the peer closes too. **Do not close a socket while
 the peer may still send.** The peer's next write would reset the connection, and a reset can take away frames that the peer
 had received and not read yet. A paced peer writes a report for what it reads, so this happens to a peer whose app only reads.
-The drain runs in the background, so `close()` returns at once, and it has a limit in time and in bytes.
+The drain runs in the background, so `close()` returns at once, and it has a limit in time and in bytes. Don't run it on
+the dispatcher that your blocking reads use. The readers of other links can hold every thread there, and then neither the
+drain nor its limits ever start.
 (`AppReads` is an `InputStream` over the Ktor channel that a close can stop, since a channel takes one reader at a time.)
 
 For the proprietary-socket case — a plain `java.net.Socket` with no Ktor —
