@@ -96,7 +96,8 @@ private val authorEnd = Regex("~[0-9a-z]{${TIME_DIGITS + RANDOM_DIGITS}}$")
 internal fun freshAuthor(replica: ReplicaId, now: Instant, random: Uuid): ReplicaId {
     val left = TIME_LIMIT - 1 - now.toEpochMilliseconds().coerceIn(0L, TIME_LIMIT - 1)
     val time = left.toString(RADIX).padStart(TIME_DIGITS, '0')
-    val digits = random.toLongs { high, _ -> (high.toULong() % RANDOM_LIMIT).toString(RADIX) }.padStart(RANDOM_DIGITS, '0')
+    // The low 16 bits of the first half hold the fixed version number.
+    val digits = random.toLongs { high, _ -> ((high.toULong() shr 16) % RANDOM_LIMIT).toString(RADIX) }.padStart(RANDOM_DIGITS, '0')
     return ReplicaId("${replica.value}~$time$digits")
 }
 
