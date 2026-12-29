@@ -121,7 +121,8 @@ internal fun tcpConnection(
  * How long a closed link waits for its far end to close too, and for how much from it. Whichever is reached first
  * closes the socket.
  *
- * @property time what the far end's own app may take to read our last frames, with a kuilt that is not paced.
+ * @property time for the far end to read up to our end of the stream. A kuilt sends nothing once it has, so closing the
+ *   socket after that harms nobody, whenever its app has finished.
  * @property bytes one frame of the largest size, which the far end may be in the middle of.
  */
 internal class Lateness(

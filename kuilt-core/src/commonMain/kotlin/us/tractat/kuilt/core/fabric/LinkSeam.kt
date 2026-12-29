@@ -55,8 +55,9 @@ import kotlin.time.Duration
  * [CloseReason.RemoteRequested]; an `incoming` that throws (a stream cut mid-frame, an oversize
  * length prefix) tears it with [CloseReason.Error] carrying that exception, so a consumer can tell
  * the two apart. Either way [conn] is closed at once, without flushing frames still queued for the
- * writer: the peer has gone or been refused, so nothing more is sent. The close happens exactly once across every path, and a [close] that arrives while
- * another path's close is in flight waits for that one rather than closing again.
+ * writer: the peer has gone or been refused, so nothing more is sent. The close happens exactly
+ * once across every path, and a [close] that arrives while another path's close is in flight waits for that one
+ * rather than closing again.
  *
  * **A failed send ends the sending and not the reading (#3111).** The far end may have sent its last and closed,
  * and those frames are still the app's to read. So the seam ends where [Connection.incoming] does, and not before.
@@ -373,7 +374,7 @@ internal class LinkSeam(
                     // whether the stream was cut. What the app sends waits only until the link has ended: from there
                     // on it is dropped, since the app that sends may be the one that has to read.
                     sendsFailed.complete(Unit)
-                    link.streamEnded.join()
+                    awaitEndOfLink()
                     over = true
                 }
             }
@@ -454,10 +455,7 @@ internal class LinkSeam(
     private suspend fun linkEndsAfterAFailedSend(): Boolean {
         repeat(APP_SLICES) {
             val before = seq.value
-            val ended = withTimeoutOrNull(link.stallBound / APP_SLICES) {
-                merge(flow { emit(awaitTorn()) }, flow { emit(link.streamEnded.join()) }).first()
-            }
-            if (ended != null) return true
+            if (withTimeoutOrNull(link.stallBound / APP_SLICES) { awaitEndOfLink() } != null) return true
             if (seq.value == before && delivered.value == before) return false
         }
         return false
@@ -468,6 +466,11 @@ internal class LinkSeam(
     private suspend fun endWithout(why: String) {
         tearDown(CloseReason.Error(IllegalStateException("${remoteId.forLog()} $why", writeFailure.value)))
         closeConnOnce()
+    }
+
+    /** Until the far end's stream has been read to its end, or the seam has ended without that. */
+    private suspend fun awaitEndOfLink() {
+        merge(flow { emit(link.streamEnded.join()) }, flow { awaitTorn(); emit(Unit) }).first()
     }
 
     private suspend fun awaitTorn(): SeamState = state.first { it is SeamState.Torn }
