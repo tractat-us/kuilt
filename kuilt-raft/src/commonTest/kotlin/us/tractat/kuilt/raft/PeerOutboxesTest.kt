@@ -12,6 +12,7 @@ import kotlinx.serialization.decodeFromByteArray
 import us.tractat.kuilt.raft.internal.ForwardOutcome
 import us.tractat.kuilt.raft.internal.PeerOutboxes
 import us.tractat.kuilt.raft.internal.RaftMessage
+import us.tractat.kuilt.raft.internal.SnapshotSender
 import us.tractat.kuilt.raft.internal.raftCbor
 import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
@@ -103,6 +104,28 @@ class PeerOutboxesTest {
         go.complete(Unit)
         runCurrent()
         assertEquals(listOf(0L to 1L, 1L to 1L, 1L to 2L, 0L to 4L), rig.sentTo(ALICE).map { it as RaftMessage.AppendEntries; it.entries.size.toLong() to it.round })
+    }
+
+    /** If a heartbeat came before the chunk it was sent after, its answer would say that the chunk is lost ([SnapshotSender.lost]). */
+    @Test
+    fun aHeartbeatAndItsAnswerStayBehindTheChunkAndTheAnswerTheyCameAfter() = raftRunTest {
+        val chunk = RaftMessage.InstallSnapshot(
+            term = 1L, lastIncludedIndex = 9L, lastIncludedTerm = 1L, offset = 0L, data = byteArrayOf(1), done = true, round = 2L,
+        )
+        val chunkAnswer = RaftMessage.InstallSnapshotResponse(term = 1L, nextOffset = 1L, echoedRound = 2L)
+        fun answer(round: Long) = RaftMessage.AppendEntriesResponse(term = 1L, success = false, echoedRound = round)
+        val rig = Rig(this)
+        val go = listOf(ALICE, BOB).map { rig.stop(it) }
+
+        listOf(heartbeat(1), heartbeat(2), chunk, heartbeat(3), heartbeat(4)).forEach { rig.outboxes.send(ALICE, it) }
+        listOf(answer(1), answer(2), chunkAnswer, answer(3), answer(4)).forEach { rig.outboxes.send(BOB, it) }
+        go.forEach { it.complete(Unit) }
+        runCurrent()
+
+        assertAll(
+            { assertEquals(listOf(1L, 2L, 4L), rig.sentTo(ALICE).map { (it as? RaftMessage.AppendEntries)?.round ?: (it as RaftMessage.InstallSnapshot).round }) },
+            { assertEquals(listOf(answer(1), chunkAnswer, answer(4)), rig.sentTo(BOB)) },
+        )
     }
 
     @Test
