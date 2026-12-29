@@ -254,7 +254,8 @@ public data class ClusterEndpoints(
  * @param loom The [Loom] fabric for connecting to server endpoints.
  * @param clusterEndpoints Endpoint list and rotation policy.
  * @param clientNodeId Stable [NodeId] for this client — must be in [ClusterConfig.learners].
- * @param clusterConfig Full cluster membership (voters + this learner).
+ * @param clusterConfig Full cluster membership (voters + this learner). It must name the voters: the client tells
+ *   its leader from any other client by them.
  * @param raftConfig Raft timing and dedup configuration.
  * @param deviceKeyStore This client's device key store. **Required**: see
  *   [us.tractat.kuilt.session.SeamRoomFactory] for why, and what to pass. Every room the reconnect
@@ -286,9 +287,7 @@ public data class ClusterEndpoints(
  *   one device acting as one persona need two names, or they present one peer id and take each
  *   other's seat. Keep it the same when the process comes back. `null`, the default, names none and
  *   leaves the id as it was. See [us.tractat.kuilt.session.SeamRoomFactory].
- * @throws IllegalArgumentException if [clusterConfig] has no voters and does not name [clientNodeId]
- *   among its learners — the bootstrap shape `raftNode` refuses. A config with the cluster's voters in
- *   it, as documented above, never reaches this.
+ * @throws IllegalArgumentException if [clusterConfig] has no voters.
  */
 public fun CoroutineScope.clusterClient(
     loom: Loom,
@@ -335,16 +334,14 @@ public fun CoroutineScope.clusterClient(
  * transport is a [NoPeerRaftTransport] so every Raft send is forced through the relay: [RoutedRaftTransport]
  * reads an empty inner-peer set as "relay everything."
  *
- * A down-frame is trusted only when its `origin` is a **current voter**, read live from
- * [RaftNode.membership] per frame (see [playerRelayTransport]) — so the relay server need
- * not be a voter and a co-player cannot forge an `AppendEntries` the server forwards down.
+ * The [RaftNode] itself refuses a leader's message whose `origin` is no voter that it knows, unless one that
+ * it knows follows that origin — so the relay server need not be a voter, and a co-player cannot forge an
+ * `AppendEntries` the server forwards down. A node that knows no voters refuses nobody, so a config without any is refused here.
  *
  * ## Startup sequence
  *
  * [ManagedSeam] starts with no backing seam — [broadcast]/[sendTo] drop until the first
- * [ManagedSeam.swap]. The [RaftNode] is constructed immediately (non-suspend); the
- * `voters` provider reads its live membership (falling back to the configured voters until
- * the node reference is assigned, which happens before any frame flows). The reconnect
+ * [ManagedSeam.swap]. The [RaftNode] is constructed immediately (non-suspend). The reconnect
  * loop (launched in [scope]) performs the first `SeamRoomFactory.join()` and swaps in the
  * resulting `room.channel("raft")` seam.
  *
@@ -375,13 +372,11 @@ internal fun buildClusterClient(
     clock: () -> Instant,
     instance: String?,
 ): ClusterClient {
+    require(clusterConfig.voters.isNotEmpty()) {
+        "clusterConfig names no voters. A client needs them to tell the cluster's leader from another client that says it leads."
+    }
     val managedSeam = ManagedSeam(scope = scope, selfId = PeerId(clientNodeId.value))
 
-    // Late-bound so `voters` reads the node's LIVE committed voters per frame. The
-    // transport is constructed before the node, but no frame flows until the reconnect
-    // loop's first swap — by then raftNodeRef is assigned. The clusterConfig fallback
-    // covers only the pre-first-frame window and holds the same voter set anyway.
-    var raftNodeRef: RaftNode? = null
     // A child of its own, drawn before the node runs: a Random is not thread-safe, and the node keeps
     // drawing election timeouts from raftConfig's.
     val joinBackoff = ExponentialBackoff(
@@ -392,7 +387,6 @@ internal fun buildClusterClient(
     val transport = playerRelayTransport(
         inner = NoPeerRaftTransport(clientNodeId),
         relayChannel = managedSeam,
-        voters = { raftNodeRef?.membership?.value?.voters ?: clusterConfig.voters },
         scope = scope,
     )
     val raftNode = scope.raftNode(
@@ -402,7 +396,6 @@ internal fun buildClusterClient(
         raftConfig = raftConfig,
         identity = identity,
     )
-    raftNodeRef = raftNode
 
     // Reconnect loop: join (Room) → swap channel → await tear → leave → rotate → re-join → repeat.
     // A join that throws skips straight to the rotate, after a back-off.

@@ -195,7 +195,6 @@ class ServerClusterE2ETest {
                     transport = playerRelayTransport(
                         inner = NoPeerRaftTransport(clientNodeId),
                         relayChannel = clientSeam,
-                        voters = { setOf(voterId) },
                         scope = clientScope,
                     ),
                     storage = InMemoryRaftStorage(),

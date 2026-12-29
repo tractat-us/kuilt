@@ -194,9 +194,10 @@ class RaftSimulation(
         voteGranted: Boolean,
         proposedTerm: Long,
         round: Long,
+        follows: NodeId? = null,
     ) {
         val bytes = raftCbor.encodeToByteArray<RaftMessage>(
-            RaftMessage.PreVoteResponse(term, voteGranted, proposedTerm, round)
+            RaftMessage.PreVoteResponse(term, voteGranted, proposedTerm, round, follows)
         )
         network.deliver(from = from, to = to, bytes = bytes)
     }

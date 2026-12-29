@@ -19,6 +19,7 @@ import us.tractat.kuilt.raft.NodeId
 import us.tractat.kuilt.raft.RaftEnvelope
 import us.tractat.kuilt.raft.RaftTransport
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
+import us.tractat.kuilt.test.assertAll
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -112,8 +113,7 @@ class RoutedRaftTransportTest {
         val server = peers.getValue("server").selfId
         val inner = FakeInnerTransport(selfId = self, peers = setOf(self)) // leader not a direct peer
         val recording = RecordingSeam(pRelay)
-        // The up-leg forwards regardless of the voter set (validation applies only to down-frames).
-        val t = playerRelayTransport(inner, recording, voters = { setOf(leader) }, scope = backgroundScope)
+        val t = playerRelayTransport(inner, recording, scope = backgroundScope)
         val atServer = collectInto(peers.getValue("server"))
         testScheduler.advanceUntilIdle()
 
@@ -206,78 +206,32 @@ class RoutedRaftTransportTest {
         assertEquals(RaftRelay(pNode, premote, "prop".encodeToByteArray()), RaftRelay.decode(atS2.single().toByteArray()))
     }
 
-    // ── C: player trusts a down-frame only if its origin is a voter ──────────
+    // ── C: a player hands on what its server relays, under the true origin ───
 
+    /**
+     * Whether the origin may lead is for the player's Raft to say, and [PlayerFollowsANewServerTest] has that. The relay cannot
+     * know: a server that became a voter while the player was away looks to it like any stranger (#4899).
+     */
     @Test
-    fun c_playerAcceptsDownFrameWhoseOriginIsAVoterEvenIfTheRelayIsNotAVoter() =
+    fun c_playerHandsOnWhatItsServerRelaysUnderItsTrueOrigin() =
         runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            // R2 pin: the relay server's id is NOT a voter (mirrors ConcurrentAdmissionE2ETest's
-            // non-voter relay id). A down-frame whose true origin IS a voter must still surface —
-            // the old sender-based rule would reject it (sender ∉ core) and the client would hang.
             val (pRelay, peers) = relayLoomWith("player", "server")
             val self = NodeId(pRelay.selfId.value)
             val serverSeam = peers.getValue("server")
-            val voterA = NodeId("voter-a")
-            val inner = FakeInnerTransport(selfId = self, peers = setOf(self))
-            val t = playerRelayTransport(inner, pRelay, voters = { setOf(voterA) }, scope = backgroundScope)
-            val received = collectInto(t)
+            val origins = listOf(NodeId("voter-a"), NodeId("a-server-that-is-new"))
+            val received = collectInto(playerRelayTransport(FakeInnerTransport(selfId = self, peers = setOf(self)), pRelay, scope = backgroundScope))
             testScheduler.advanceUntilIdle()
 
-            serverSeam.sendTo(pRelay.selfId, RaftRelay.encode(RaftRelay(origin = voterA, dest = self, bytes = "append".encodeToByteArray())))
+            for (origin in origins) {
+                serverSeam.sendTo(pRelay.selfId, RaftRelay.encode(RaftRelay(origin = origin, dest = self, bytes = "append".encodeToByteArray())))
+            }
+            serverSeam.sendTo(pRelay.selfId, RaftRelay.encode(RaftRelay(origin = origins[0], dest = NodeId("another"), bytes = "append".encodeToByteArray())))
             testScheduler.advanceUntilIdle()
 
-            assertEquals(listOf(voterA), received.map { it.from }, "a voter-origin down-frame surfaces even when the relay is not a voter")
-            assertContentEquals("append".encodeToByteArray(), received.single().bytes)
-        }
-
-    @Test
-    fun c_playerRejectsDownFrameWhoseOriginIsNotAVoter_strictlyTighter() =
-        runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            // Fellow-spoke pin (proves C strictly tighter than the sender rule): the server relays
-            // down a frame whose origin is a STRANGER learner (∉ voters). Under the old sender-based
-            // rule (sender = server ∈ core) this would surface — a forged AppendEntries the victim's
-            // engine would truncate+append. Under C it must reach no engine.
-            val (pRelay, peers) = relayLoomWith("player", "server")
-            val self = NodeId(pRelay.selfId.value)
-            val serverSeam = peers.getValue("server")
-            val voterA = NodeId("voter-a")
-            val strangerLearner = NodeId("stranger-learner")
-            val inner = FakeInnerTransport(selfId = self, peers = setOf(self))
-            val t = playerRelayTransport(inner, pRelay, voters = { setOf(voterA) }, scope = backgroundScope)
-            val received = collectInto(t)
-            testScheduler.advanceUntilIdle()
-
-            serverSeam.sendTo(pRelay.selfId, RaftRelay.encode(RaftRelay(origin = strangerLearner, dest = self, bytes = "forged".encodeToByteArray())))
-            testScheduler.advanceUntilIdle()
-
-            assertTrue(received.isEmpty(), "a non-voter origin must reach no engine (log-corruption vector closed)")
-        }
-
-    @Test
-    fun c_playerReadsVotersPerFrame_membershipGrowthIsHonoured() =
-        runTest(UnconfinedTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-            // Live-growth: the voters provider is read PER FRAME, never captured at construction.
-            // A frame from v2 is dropped while voters = {v1}; after the set grows to {v1, v2}, the
-            // next v2 frame surfaces — proving the per-frame read.
-            val (pRelay, peers) = relayLoomWith("player", "server")
-            val self = NodeId(pRelay.selfId.value)
-            val serverSeam = peers.getValue("server")
-            val v1 = NodeId("v1")
-            val v2 = NodeId("v2")
-            var voters = setOf(v1)
-            val inner = FakeInnerTransport(selfId = self, peers = setOf(self))
-            val t = playerRelayTransport(inner, pRelay, voters = { voters }, scope = backgroundScope)
-            val received = collectInto(t)
-            testScheduler.advanceUntilIdle()
-
-            serverSeam.sendTo(pRelay.selfId, RaftRelay.encode(RaftRelay(origin = v2, dest = self, bytes = "early".encodeToByteArray())))
-            testScheduler.advanceUntilIdle()
-            assertTrue(received.isEmpty(), "v2 is not yet a voter — dropped")
-
-            voters = setOf(v1, v2)
-            serverSeam.sendTo(pRelay.selfId, RaftRelay.encode(RaftRelay(origin = v2, dest = self, bytes = "grown".encodeToByteArray())))
-            testScheduler.advanceUntilIdle()
-            assertEquals(listOf(v2), received.map { it.from }, "after growth the next v2 frame surfaces — per-frame read")
+            assertAll(
+                { assertEquals(origins, received.map { it.from }, "neither as the relay, nor for another player") },
+                { assertEquals(listOf("append", "append"), received.map { it.bytes.decodeToString() }) },
+            )
         }
 
     // ── G5: origin-spoofing rejected (commit-safety) ─────────────────────────

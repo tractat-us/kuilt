@@ -35,7 +35,7 @@ if [ "${1:-}" = "--matrix" ]; then
 fi
 
 [ $# -eq 3 ] || { echo "usage: run-tlc.sh <variant> <scope> <property> | --matrix" >&2; exit 2; }
-stand=caretaker letsGo=hands caughtUp=TRUE toNewer=TRUE toOne=TRUE round=TRUE late=FALSE noOp=TRUE once=TRUE snap=TRUE forward=TRUE logCheck=TRUE ownTerm=TRUE
+stand=caretaker letsGo=hands caughtUp=TRUE toNewer=TRUE toOne=TRUE round=TRUE late=FALSE noOp=TRUE once=TRUE snap=TRUE forward=TRUE logCheck=TRUE ownTerm=TRUE gate=vouched
 case $1 in
     design) ;;
     neverStands) stand=never ;;
@@ -53,11 +53,12 @@ case $1 in
     forwardSilent) forward=FALSE ;;
     noLogCheck) logCheck=FALSE ;;
     countsOldTerms) ownTerm=FALSE ;;
+    knowsOnlyItsOwn) gate=own ;;
     *) echo "variant: $1" >&2; exit 2 ;;
 esac
 # n1 to n4 know everything, m1 knows less, and o1 to o3 the least.
 nodes="n1, n2, o1" old="o1" mid="" first= next= learners="" cut="" same="n1, n2"
-moves=2 crashes=2 flaps=0 losses=0 compacts=0 changes=0 terms=9 begun=NoNode
+moves=2 crashes=2 flaps=0 losses=0 compacts=0 changes=0 terms=9 begun=NoNode gated=
 case $2 in
     moves) crashes=1 ;;
     crashes) moves=1 ;;
@@ -74,11 +75,14 @@ case $2 in
     learner) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" learners="n2" same="n1" moves=1 crashes=1 ;;
     promotesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, o1, o2" next="n1, n2, o1" learners="n2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
     removesNew) nodes="n1, n2, o1, o2" old="o1, o2" first="n1, n2, o1" next="n1, o1, o2" learners="o2" same="n1" begun=n1 moves=0 changes=1 crashes=1 ;;
+    addsNew) nodes="n1, n2, n3, n4" old="" first="n1, n2, n3" next="n1, n2, n3, n4" learners="n4" same="n2, n3" begun=n1 moves=0 changes=1 crashes=1 terms=4 gated=1 ;;
+    replaces) nodes="n1, n2, n3, n4" old="" first="n1, n2, n3" next="n1, n3, n4" learners="n4" same="n1" begun=n1 moves=0 changes=1 crashes=1 terms=4 gated=1 ;;
     randomFive) nodes="n1, n2, n3, o1, o2" old="o1, o2" same="n1, n2, n3" moves=4 crashes=5 flaps=3 losses=2 compacts=2 terms=40 ;;
     randomFiveOld) nodes="n1, n2, m1, o1, o2" old="o1, o2" mid="m1" same="n1, n2" moves=4 crashes=5 flaps=3 losses=2 compacts=2 terms=40 ;;
     randomChange) nodes="n1, n2, n3, o1, o2, o3" old="o1, o2, o3" first="n1, n2, o1, o2, n3" next="n1, n2, o1, o2, o3" learners="o3" same="n1, n2" moves=4 crashes=5 flaps=3 losses=2 compacts=2 changes=2 terms=40 ;;
     *) echo "scope: $2" >&2; exit 2 ;;
 esac
+[ -n "$gated" ] || gate=anyone
 if [ $begun = NoNode ]; then begunIs="= NoNode"; else begunIs="<- cBegun"; fi
 case $2 in random*) mode="-simulate num=${WALKS:-2000} -depth 600" ;; *) mode="" ;; esac
 # TLC looks for a config beside its spec, and unpacks its modules into java.io.tmpdir. Runs are
@@ -135,6 +139,7 @@ cp "$here/RaftNeeds.tla" "$dir/"
     ForwardSays = $forward
     LogCheck = $logCheck
     OwnTermOnly = $ownTerm
+    Gate = "$gate"
 INVARIANT $3
 CHECK_DEADLOCK FALSE
 CFG

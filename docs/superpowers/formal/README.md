@@ -49,7 +49,8 @@ its own buffer does not (#4546).
 [`link-rank/`](link-rank/README.md) is which of two links between the same two peers is kept, and whether a dial can lose to a dead
 one (#4572).
 [`raft-needs/`](raft-needs/README.md) is what a Raft node may do that is too old for an entry in its own
-log, and why it has to be able to lead (#4572).
+log, and why it has to be able to lead (#4572). It also has how a node that was away learns of a leader that
+its own voter set does not name (#4899).
 
 [`list-compaction/`](list-compaction/README.md) is a Python search over small histories, and in none of these languages. It asks
 whether compacting a list can move the elements that are left (#4750).
