@@ -76,12 +76,12 @@ state, and splits two builds all the same. Merge vectors have to read such a lis
 | When may a leader write one? | Once every voter can read it. A leader hears only whether a voter is too old for the log *so far*. So the release that reads the entry also says in its answers how much it knows, in an optional field ([question 12](#where-the-rules-gave-no-clear-answer)). |
 | So? | **It passes, in two steps.** One release reads the entry and says so. The leader writes it once all voters have said so. |
 
-Learners do not count for that, so a spectator with an old app can be left behind by such an entry. So can a voter that comes in later. The price is an app
+Learners do not count for that, so a spectator with an old app can be left behind by such an entry. The leader makes no learner a voter that cannot read it. The price is an app
 that has to be updated, for an entry that nobody needs in a hurry. `closeSession` in a move of the app's own costs nothing of the kind.
 
 ## Where the rules gave no clear answer
 
-The coordinator of #4572 decided the first ten on 2026-12-29, and @keddie has not ruled on them. The last two are proposals.
+The coordinator of #4572 decided these on 2026-12-29, and @keddie has not ruled on them.
 
 | # | Question | Decided |
 |---|---|---|
@@ -95,7 +95,7 @@ The coordinator of #4572 decided the first ten on 2026-12-29, and @keddie has no
 | 8 | A later `JsonCrdt` in front of an 0.8 member cannot be read, but adds nobody to `peersAhead`, since its `needs` is 0. | #4815 comes before a new format of a document. |
 | 9 | The rule for a new kind says "each sent when it was". May a sender drop the old kind once all who listen know the new one? | Yes, if every member present has said so in a field. One that joins counts as one that has not, and what a member has said counts only until its link ends: it may come back with an older app. The row in `session.md` says it now. |
 | 10 | A rule without bytes, such as an order or a choice of a clean-up: which are there? | Only the merge vectors show one. A type gets a case for each tie that it breaks. |
-| 11 | How does a newer build tell an entry of Raft's own from a move, if `LogEntry` can get no field for it? | *Proposed:* by `needs`. If it is above 0, the `command` begins with a number for the kind of entry. A move has 0, so no move of an app can be taken for one. |
-| 12 | How does a leader know that every voter can read the entry? The answers say only "too old for the log so far". | *Proposed:* an optional number in `AppendEntriesResponse`, the highest `needs` that the voter knows. Absent it is 0. It comes with the first such entry. |
+| 11 | How does a newer build tell an entry of Raft's own from a move, if `LogEntry` can get no field for it? | By `needs`. If it is above 0, the `command` begins with a number for the kind of entry. A move has 0, so no move of an app can be taken for one. A move of an app may need such an entry too one day. It then gets a kind of its own. |
+| 12 | How does a leader know that every voter can read the entry? The answers say only "too old for the log so far". | An optional number in `AppendEntriesResponse`, the highest `needs` that the voter knows. It comes with the first such entry and not in 0.8. Absent it is 0, which is what 0.8 knows, so nothing has to go into the floor for it. The leader also asks a learner for it before it makes that one a voter, since a voter that comes in later could be too old otherwise. |
 
 Questions 2, 3 and 8 are one thing to build: after 0.8, and before the first state with a higher `needs`. An 0.8 member obeys the number already, so it can wait that long.

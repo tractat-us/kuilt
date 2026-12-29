@@ -811,7 +811,7 @@ What such a person writes may be missing here until the app is updated. Then it 
 kuilt's version. If one version of *your* app cannot read what another wrote, nobody is listed.
 
 **A game says it in two ways.** `needsUpdate` is about this phone: from some move on it cannot follow, and it can make none either. `groupWaitsForUpdate` is about the
-others: nobody who is there, and may lead the game, can read all of it. Then the game stands still, and goes on when one of them has updated or
+others. Nobody who is there can lead the game: whoever may do so cannot read all of it, or was asked more than once and did not get enough votes. Then the game stands still, and goes on when one of them has updated or
 somebody with a newer version comes back. No move is lost:
 
 <!-- verbatim from kuilt-raft/src/commonSamples/kotlin/us/tractat/kuilt/raft/RaftSamples.kt#sampleGroupWaitsForUpdate -->
@@ -826,7 +826,7 @@ combine(node.needsUpdate, node.groupWaitsForUpdate) { thisOne, group ->
 ```
 
 `node` is the `node` of your `GameSession`. A host who comes back with a stored game that is too new for the app gets no session. `gameHost` throws `LogNeedsUpdateException`, and the game is still there
-after the update.
+after the update. The others can play on meanwhile if one of them can lead. But only the host's phone gives out seats and takes them away, so nobody joins the game or is removed from it until then.
 
 ### What a phone has stored
 
