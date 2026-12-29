@@ -245,7 +245,8 @@ third (surviving a liar), are in
   `membershipState.voters` is right there. One kind of sender outside that set is let through:
   the leader that a voter *inside* it says it follows (#4899). A node that was away while the voters
   changed asks for that, once in an election timeout, and only while it hears no leader. It then
-  takes messages from that leader alone, in that term alone, and until its own set names it.
+  takes messages from that leader for the rest of that term, and from no other stranger. A voter
+  names only a leader that it hears itself and that is a voter of its own set.
 - **Well-formedness of wire fields.** A term or a snapshot position outside
   `0..2^60`, or a batch whose entry terms exceed the sender's own stated term, is proof
   of a malformed or foreign frame — checkable against the frame plus the recipient's own

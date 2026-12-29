@@ -201,8 +201,9 @@ internal sealed interface RaftMessage {
      *
      * [follows] is the leader of [term] that the sender follows right now, or `null` if it hears none, or leads itself. The
      * asker may be a node whose voter set is too old to name that leader, and this is how it learns whom to listen to (#4899).
-     * A sender says it only of a leader whose own messages it has accepted, never of one that others have named to it. It says it
-     * as well when its app is shown no leader.
+     * A sender says it only of a leader whose own messages it has accepted, and that is a voter of the sender's own set (either half
+     * of a joint one). So it passes on no leader that is outside its own set too, and none that has been removed. It says it as well
+     * when its app is shown no leader.
      */
     @Serializable
     @SerialName("pvr")
