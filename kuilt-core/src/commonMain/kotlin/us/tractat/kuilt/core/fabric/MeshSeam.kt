@@ -106,7 +106,8 @@ public interface Mesh : Seam, PrincipalRoster {
      * ([LinkTraits.path]), one that outlasts the stall bound while something is being sent counts as a peer that stopped. Outages
      * do not add up, since a healthy peer keeps up in between. If they come so close together that it cannot, it may be in here for a while.
      *
-     * A peer is in here before it leaves [peers], so whoever sees it leave can look here first. It is empty once the seam has ended.
+     * A peer is in here before it leaves [peers], so whoever sees it leave can look here first. It is emptied right after the seam has
+     * become [SeamState.Torn], so a peer that leaves it while the seam is woven may come back.
      */
     public val refused: StateFlow<Set<PeerId>>
 
@@ -1255,15 +1256,16 @@ private class MeshSeam(
         outboxes.clear()
         draining.clear()
         arrivals.clear()
-        stalledPeers.clear()
         publishClaims()
         return held
     }
 
-    /** Cancels every [readLoop]. Its `finally` calls [letGo], which finds no link. */
+    /** Cancels every [readLoop]. Its `finally` calls [letGo], which finds no link. The seam has ended by now. */
     private fun stopReading() {
         inbox.close()
         scope.cancel()
+        // After `Torn`, so that whoever sees a peer leave [refused] can tell an end from a peer that may come back.
+        stalledPeers.clear()
     }
 
     /**

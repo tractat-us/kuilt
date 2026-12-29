@@ -286,6 +286,19 @@ class MeshBackOffTest {
         assertEquals(emptySet<PeerId>(), hub.mesh.refused.value)
     }
 
+    /** A peer that leaves the set may come back. Whoever tells its user so has to see that the mesh has only ended. */
+    @Test
+    fun aMeshHasEndedBeforeTheSetIsEmptiedForThat(): TestResult = test {
+        val hub = hub()
+        repeat(2) { hub.stall(a) }
+        val asItWasEmptied = mutableListOf<SeamState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            hub.mesh.refused.drop(1).collect { asItWasEmptied += hub.mesh.state.value }
+        }
+        hub.mesh.close()
+        assertIs<SeamState.Torn>(asItWasEmptied.single())
+    }
+
     /** The same for one that ends by itself, as its last peer leaves. */
     @Test
     fun aPeerMeshThatEndedWithItsLastPeerRefusesNobodyByName(): TestResult = test {
