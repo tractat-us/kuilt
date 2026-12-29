@@ -586,13 +586,15 @@ fun tapPrice(price: Int): Boolean =
 
 **Traps:**
 
-- Two edits made from one and the same document delete each other's writes, without an error. Take the document that `mutate` hands you.
+- Two edits made from one and the same document delete each other's writes, without an error. Take the document that `mutate` hands you, and never call `mutate` inside an `edit`: give a helper the `JsonEditor`.
 - A value that two people wrote at once has more than one of `JsonContent.Value.candidates`. They come in the same order everywhere, so showing the first is safe.
 - An element that one person removes while another changes it comes back with only the changed fields. Write the whole element if your app wants all or nothing.
-- Never reuse a `ReplicaId` after a restart, unless each write was stored before it was sent. The `ReplicaId` KDoc has the rule.
+- Give the `Quilter` a new id at each start: `replica = ReplicaId(freshPeerId().value)`. Its default is the connection's id, which for a persona is the same every time, and an id used again can lose writes everywhere. To keep one id, store each write before you send it: `sampleQuilterStoreThenSend`.
+- One `edit` is one message. Larger than `Seam.maxPayloadBytes`, it is not sent, and it holds up what you write after it.
+- Two phones that each write a default list get every element twice. Let the one that opens the room write it.
 - Keep many small documents as one, with a top-level key for each. `ORMap` does not take a `JsonCrdt`.
 
-The guide is `Writerside/topics/crdt-jsoncrdt.md`: limits, storage, and what a full spot in a list asks for.
+The guide is `Writerside/topics/crdt-jsoncrdt.md`, with a page each on sharing (`crdt-jsoncrdt-sharing.md`) and on storing (`crdt-jsoncrdt-storing.md`).
 
 ## Scaling to many peers
 

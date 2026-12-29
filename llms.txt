@@ -161,6 +161,8 @@ This file is generated from the repository by `.github/scripts/llms-txt.py` — 
 - [Fugue](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/crdt-fugue.md): Sequences
 - [Movable Tree](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/crdt-movabletree.md): Trees
 - [JsonCrdt](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/crdt-jsoncrdt.md): JSON Documents
+- [Share a document between phones](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/crdt-jsoncrdt-sharing.md): JSON Documents
+- [Keep a document across restarts](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/crdt-jsoncrdt-storing.md): JSON Documents
 - [EphemeralMap](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/crdt-ephemeralmap.md): Presence & Activity
 - [Quilter](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/crdt-quilter.md): Live Replication
 - [Bolt](https://raw.githubusercontent.com/tractat-us/kuilt/main/Writerside/topics/bolt.md): Keeping History
