@@ -83,8 +83,7 @@ internal fun tcpConnection(
         // Only the read side is re-dispatched.
         override val incoming: Flow<ByteArray> = framed.incoming.flowOn(ioDispatcher)
 
-        // Ends the write channel, on which Ktor shuts the socket's output once the last byte is out, and takes the
-        // read side from the app.
+        // Ends the write channel, on which Ktor shuts the socket's output once the last byte is out.
         override suspend fun close() {
             try {
                 framed.close()
@@ -93,7 +92,10 @@ internal fun tcpConnection(
             }
         }
 
-        /** A child of the socket's own job, so that it ends with the socket. An [abort] fails [reading], which ends it too. */
+        /**
+         * Takes the read side from the app and reads on. A child of the socket's own job, so that it ends with that.
+         * An [abort] fails [reading], which ends it too.
+         */
         private fun closeOnceTheFarEndHas() {
             if (!draining.compareAndSet(false, true)) return
             CoroutineScope(socket.socketContext).launch(ioDispatcher) {
@@ -147,9 +149,6 @@ private class AppReads(private val channel: ByteReadChannel) : InputStream() {
         -1
     }
 
-    /** Ends a read that is waiting. It may still be on its way out: see [stop]. */
-    override fun close(): Unit = reads.cancel()
-
-    /** Returns once no read is left in [channel], and none can start. */
+    /** Ends a read that is waiting, and returns once none is left in [channel] and none can start. */
     suspend fun stop(): Unit = reads.cancelAndJoin()
 }
