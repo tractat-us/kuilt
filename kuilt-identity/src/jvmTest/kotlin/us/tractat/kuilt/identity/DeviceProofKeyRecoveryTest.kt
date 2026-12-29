@@ -11,6 +11,8 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+// not wire vectors: made up for a test, or broken on purpose
+
 /**
  * Why a device proof signs its own subject (F6, #3990): an ECDSA signature verifies under a second
  * key anyone can compute from the signature and the message. Swapping the subject for an arbitrary

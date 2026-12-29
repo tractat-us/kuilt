@@ -965,11 +965,15 @@ class AndroidKeystoreDeviceKeyStoreTest {
         val me = store.deviceKey().id
         store.keepGrant(Grant.issue(DeviceKey.generate(), me, GrantScope.AnyRoomOfIssuer, T, T + HOUR))
 
+        // wire vectors: the directory of the passes on Android
         val grantsDirectory = File(noBackup, "kuilt-identity-my-app")
+        // end of wire vectors
         val keptAfterReopen = platformStore("my-app", noBackup, keystore, 33, ::fixedClock).grants().size
         val otherApp = platformStore("other-app", noBackup, keystore, 33, ::fixedClock).deviceKey().id
         assertAll(
+            // wire vectors: the name of the device key on Android
             { assertTrue(keystore.holds("kuilt-identity-my-app"), "the key is under alias kuilt-identity-my-app") },
+            // end of wire vectors
             { assertTrue(grantsDirectory.isDirectory, "the grants directory is under the no-backup directory") },
             { assertEquals(1, keptAfterReopen, "and the grant is kept there") },
             { assertNotEquals(me, otherApp, "another appId is another device") },

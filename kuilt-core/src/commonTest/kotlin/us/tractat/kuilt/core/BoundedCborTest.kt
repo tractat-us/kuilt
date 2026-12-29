@@ -23,6 +23,8 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
+// not wire vectors: CBOR that this build has to refuse or read to its end, all made up
+
 /**
  * [BoundedCbor] refuses a false length, and text that is not UTF-8, before the decoder underneath sees a byte. It changes nothing else.
  *

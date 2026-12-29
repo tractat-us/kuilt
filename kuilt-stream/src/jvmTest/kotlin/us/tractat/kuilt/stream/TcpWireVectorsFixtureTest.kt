@@ -5,6 +5,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+// not wire vectors: they are in TcpWireV1Vectors.kt and TcpWireV1PacedVectors.kt
+
 /**
  * Keeps the checked-in golden vectors and the copies the common tests run against identical.
  *

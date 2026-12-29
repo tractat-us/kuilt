@@ -9,6 +9,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
+// not wire vectors: the known answers of an algorithm that kuilt does not define
+
 /**
  * [ExpandedPointCache], the cache in front of [decompress] (#4032). Each arm counts the calls the
  * cache makes to the arithmetic, so a hit is seen as a call not made rather than inferred from an

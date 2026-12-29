@@ -24,6 +24,7 @@ class Murmur3Test {
 
     @Test
     fun emptyInput() {
+        // wire vectors: the hash in the sketches
         // 0x00000000
         assertEquals(0, Murmur3.hash32(byteArrayOf()))
     }

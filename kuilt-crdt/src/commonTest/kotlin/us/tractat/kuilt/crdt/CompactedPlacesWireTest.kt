@@ -35,6 +35,7 @@ class CompactedPlacesWireTest {
 
     // ── What each case looks like ────────────────────────────────────────────
 
+    // wire vectors: the numbers of the places that removed elements keep
     @Test
     fun `an element alone`() = assertAll(
         { assertRga("""["alice"]""", "1, 7,3,1,1", mapOf(rga(7, a, 3) to RgaId.HEAD)) },
@@ -128,6 +129,8 @@ class CompactedPlacesWireTest {
             { assertBytes(FUGUE_COMPACTED, fugues, fugueCompacted) },
         )
     }
+
+    // end of wire vectors
 
     // ── Logs that older builds wrote ─────────────────────────────────────────
 
@@ -247,6 +250,7 @@ class CompactedPlacesWireTest {
     }
 
     private companion object {
+        // wire vectors: a compacted list
         const val RGA_COMPACTED =
             "bf636f70739fbf617400626964bf676c616d706f727403697265706c696361496463626f626373657101ff6176617a6161bf" +
                 "676c616d706f727402697265706c696361496465616c6963656373657102ffffbf61740362706cbf6262799f65616c696365" +
@@ -256,6 +260,7 @@ class CompactedPlacesWireTest {
                 "6d706f727403697265706c696361496463626f626373657101ff6176617a6170bf676c616d706f727402697265706c696361" +
                 "496465616c6963656373657102ff6173655269676874ffffff"
 
+        // not wire vectors: from before the floor
         private const val HEAD = """{"lamport":-9223372036854775808,"replicaId":"","seq":0}"""
         private fun id(n: Int) = """{"lamport":$n,"replicaId":"alice","seq":$n}"""
 

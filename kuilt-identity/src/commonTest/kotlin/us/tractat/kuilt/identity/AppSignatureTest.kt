@@ -44,8 +44,10 @@ class AppSignatureTest {
     fun theSignedBytesAreTheAppTagThenTheMessage() = runTest {
         val key = FixedDeviceKey(GENERATOR_KEY, PLACEHOLDER_SIGNATURE)
         key.signApp("chat", "hi".encodeToByteArray())
+        // wire vectors: what an app's signature covers
         // u16 tag length 8 ‖ "app/chat" ‖ version 1 ‖ the message, untouched.
         assertEquals("0008" + "6170702f63686174" + "01" + "6869", key.signed.single().toHexString())
+        // end of wire vectors
     }
 
     @Test

@@ -27,6 +27,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+// not wire vectors: frames of builds from before the floor, which this one refuses
+
 /**
  * Protocol-version negotiation in the admit handshake (#1569). A host compares a joiner's
  * declared range, [AdmitMessage.Hello.versions], against its own ([ProtocolVersion.SUPPORTED])

@@ -36,6 +36,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+// not wire vectors: they are in TcpWireV1Vectors.kt and TcpWireV1PacedVectors.kt
+
 /**
  * The drift guard for a paced TCP link (`docs/tcp-wire.md`, section 8). It checks kuilt against
  * `kuilt-stream/wire/tcp-wire-v1-paced.vectors.json`, whose hex was written by hand from that page, as

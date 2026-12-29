@@ -46,6 +46,7 @@ import kotlin.test.assertEquals
  */
 class QuilterStateRootGoldenVectorTest {
 
+    // wire vectors: the root of a state
     private val gsetSer = GSet.serializer(String.serializer())
     private val lwwSer = LWWMap.serializer(String.serializer(), String.serializer())
     private val replica = ReplicaId("r0")
@@ -61,6 +62,7 @@ class QuilterStateRootGoldenVectorTest {
     private val lwwVector = LWWMap.empty<String, String>()
         .piece { it.set(replica, 1L, "k1", "v1") }
         .piece { it.set(replica, 2L, "k2", "v2") }
+    // end of wire vectors
 
     /** Mirrors `Quilter.stateRoot()`: the state's own bytes, and nothing around them. */
     private fun <S> rootOf(ser: KSerializer<S>, state: S): Long = fnv1a64(Cbor.encodeToByteArray(ser, state))

@@ -41,6 +41,8 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
+// not wire vectors: frames of builds from before the floor, which this one refuses
+
 /**
  * A joiner too old to read a chosen id, refused by a room hosted as one, is told so and fails at once
  * rather than waiting out its admit deadline (#3954, 5b).
