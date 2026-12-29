@@ -3,6 +3,7 @@
 package us.tractat.kuilt.game
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.BinaryFormat
 import kotlinx.serialization.KSerializer
@@ -86,6 +87,9 @@ public class TurnSequencer<A>(
     format: BinaryFormat = DEFAULT_FORMAT,
 ) {
     private val format: BinaryFormat = if (format is Cbor) BoundedCbor(format) else format
+
+    /** See [RaftNode.needsUpdate]. [events] goes quiet while it is `true`. */
+    internal val needsUpdate: StateFlow<Boolean> get() = node.needsUpdate
 
     /**
      * A hot [Flow] of [TurnEvent]s in index order, emitted on every node in the cluster.
