@@ -31,7 +31,7 @@ class NwGoodbyeArrivesTest {
         const val SERVICE_TYPE = "_kuilt._tcp"
         const val FRAMES = 200
         const val FRAME_BYTES = 1024
-        val A_CHUNK = 200.milliseconds
+        val A_CHUNK = 40.milliseconds
         val CEILING = 20.seconds
         val FAIL_FAST = LoopbackWeaveFailFast("NwGoodbyeArrivesTest")
     }
@@ -61,7 +61,7 @@ class NwGoodbyeArrivesTest {
         val joiner = joins.join(InMemoryTag(sessionName = "host", peerKey = "leaver"))
         val host = hosting.await()
         val heard = mutableListOf<Int>()
-        val reading = async { withTimeoutOrNull(CEILING) { host.incoming.take(FRAMES).onEach { heard += it.payload[0].toUByte().toInt() }.toList() } }
+        val reading = async { withTimeoutOrNull(CEILING) { host.incoming.take(FRAMES).onEach { heard += it.byteAt(0).toUByte().toInt() }.toList() } }
 
         repeat(FRAMES) { joiner.broadcast(ByteArray(FRAME_BYTES).apply { this[0] = it.toByte() }) }
         val flushed = joiner.flush(CEILING)
