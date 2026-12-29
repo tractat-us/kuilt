@@ -497,6 +497,12 @@ import us.tractat.kuilt.identity.VersionRange
  * moves up to 37, and a v36 joiner is refused with [RejectCode.ProtocolMismatch]. Between two servers of a `:kuilt-cluster`
  * nothing checks this number, so they upgrade together.
  *
+ * ## Version 38 — a Raft leader says that it is too old for its log (#4572)
+ *
+ * Nothing in the handshake changes. A leader that is too old for its own log says so in what it sends the others, and whether any of them can take over. An older member
+ * skips both fields. It then shows its app a leader that takes no proposals, until that one has handed over. Nothing is lost by it, so
+ * [MIN_SUPPORTED] stays.
+ *
  * Every later change to what a joiner must send to be admitted, or must read to be admitted on the
  * terms its host meant, bumps this line again.
  *
@@ -508,7 +514,7 @@ import us.tractat.kuilt.identity.VersionRange
  */
 public object ProtocolVersion {
     /** The newest version this build speaks. It goes up with each wire change. */
-    public const val CURRENT: Int = 37
+    public const val CURRENT: Int = 38
 
     /** The oldest version this build speaks. Raising it turns older builds away. */
     public const val MIN_SUPPORTED: Int = 37

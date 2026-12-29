@@ -103,16 +103,18 @@ import kotlin.test.assertEquals
  *
  * v37 (#4572) gives every Raft message a new tag. An older member could join and read none of them, so it is refused.
  *
+ * v38 (#4572) adds two fields to what a Raft leader sends, and an older member may skip both. So the floor stays.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 37 and admits nothing older than 37`() {
+    fun `the version line is 38 and admits nothing older than 37`() {
         assertAll(
-            { assertEquals(37, ProtocolVersion.CURRENT) },
+            { assertEquals(38, ProtocolVersion.CURRENT) },
             { assertEquals(37, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(37, 37), ProtocolVersion.SUPPORTED) },
+            { assertEquals(VersionRange(37, 38), ProtocolVersion.SUPPORTED) },
         )
     }
 }
