@@ -97,14 +97,31 @@ What `2^60` *is* good for is headroom. Terms get incremented, and an unchecked
 increment near `Long.MAX_VALUE` overflows; `2^60` leaves a factor of eight below it.
 That is the ceiling's real remaining job, and it is a good one.
 
+## A device that was away asks first
+
+A device that comes back after the voting members changed holds an old list. If the
+leader is not on it, the device refuses that leader, and only the leader could give it
+the new list. One change of members is enough for that.
+
+So it asks the members that it does know: whom do you follow? If one of them names the
+leader, the device listens to that leader, in that term, until its own list names it
+([#4899](https://github.com/tractat-us/kuilt/issues/4899)). It asks only while it hears no leader. If two members name two different
+leaders for one term, one of them lies. The device stays with the first and logs a warning.
+
+This is not the relaxation that is turned down at the end of this page. That one would
+have trusted a stranger because the device was stuck. This one trusts a member that the
+device trusted before, and that could have led it itself.
+
+What follows is for the device that this does not help: nobody that it knows is left.
+
 ## A jammed device must say so
 
 Two of the ways a device can get stuck refusing frames it needs are, from the inside,
 the same shape. (A third, found later, is at the end of this section — it is the same
 shape too, and needed a report of its own anyway.)
 
-One: it has been away a long time, the set of voting members rotated while it was
-gone, and the frames that would teach it the new set are precisely the frames it
+One: it has been away a long time, every voting member that it knew was replaced while
+it was gone, and the frames that would teach it the new set are precisely the frames it
 refuses — because they come from senders it does not recognise as voters. Two: an
 honest jump lands beyond the bound above, because the cluster really did hold that
 many elections without it. Different causes, one symptom:
@@ -130,8 +147,8 @@ volume to the exact sender the check exists to contain. A once-per-epoch latch c
 that and costs nothing, because the thing it reports does not change until the voter
 set does.
 
-Note what this section does **not** do. The gates themselves are unchanged — nothing
-is relaxed, no frame that was refused is now accepted. Only the silence is fixed.
+Note what this report does **not** do. It relaxes nothing, and no frame is accepted
+because of it. Only the silence is fixed.
 
 ### A third way, and why it needed its own report
 
@@ -170,8 +187,7 @@ A device that has wedged needs a route back into the cluster. The route is:
 **Start it as a genuinely new member — a fresh `NodeId`, empty storage — and admit it
 with an ordinary single-server membership change.**
 
-This is documentation, not code. Nothing in the library needs to detect the wedge and
-self-heal; the operator (or the app's own supervision) does the two steps, and the
+This is documentation, not code. Nothing in the library does it by itself; the operator (or the app's own supervision) does the two steps, and the
 existing membership machinery does the rest.
 
 It is the right route because of what it preserves. A device promises never to vote

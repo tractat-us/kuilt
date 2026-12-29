@@ -242,7 +242,10 @@ third (surviving a liar), are in
   are leader→peer RPCs and only a voter can be leader, so a frame of any of those types
   from a sender outside the voter set the recipient has currently adopted is a forgery
   and is dropped (`RaftEngine.onMessage`, #1383, #1889). The witness is local:
-  `membershipState.voters` is right there.
+  `membershipState.voters` is right there. One kind of sender outside that set is let through:
+  the leader that a voter *inside* it says it follows (#4899). A node that was away while the voters
+  changed asks for that, once in an election timeout, and only while it hears no leader. It then
+  takes messages from that leader alone, in that term alone, and until its own set names it.
 - **Well-formedness of wire fields.** A term or a snapshot position outside
   `0..2^60`, or a batch whose entry terms exceed the sender's own stated term, is proof
   of a malformed or foreign frame — checkable against the frame plus the recipient's own
@@ -424,18 +427,21 @@ exceptions to it. The local witness is local, and it is also possibly out of dat
   entirely and forced an immediate, pre-vote-less election. Both halves closed in #1889 —
   `TimeoutNow` joined the type test, and a `TimeoutNow` ahead of our term is now refused
   rather than adopted.
-- **Too strict, and accepted as such.** The gate keys on the *recipient's* currently-adopted
-  voter set, which may be stale. A node absent across a full rotation of that set cannot
-  accept the current leader's frames at all — and those frames are the only thing that could
-  teach it the new set. This is reproduced, not inferred: a driven run rotates the voter set
-  past an absent node through five legal §6 changes, and it then drops 500 consecutive
-  `AppendEntries` from the sitting leader across two restarts (#1898).
-  The gate is **unchanged** in response. Relaxing it on suspicion of being wedged was
+- **Too strict, and now only where no known voter is left.** The gate keys on the *recipient's*
+  currently-adopted voter set, which may be stale, and the frames of a leader that it does not
+  name are the only thing that could teach the node the new set. If a voter that the node knows
+  follows that leader, it says so, and the frames come in (#4899). A node absent across a *full*
+  rotation of the set knows nobody who could say it, and cannot accept the current leader's
+  frames at all. This is reproduced, not inferred: a driven run rotates the voter set past an
+  absent node through five legal §6 changes, and it then drops 500 consecutive `AppendEntries`
+  from the sitting leader across two restarts (#1898).
+  For such a node the gate is **unchanged**. Relaxing it on suspicion of being wedged was
   considered and rejected, because an honest long absence and a hostile peer produce the same
-  local symptom, so the relaxation would fire for both. What the node gets instead is a name
-  for the state — `RaftMetric.WedgeSuspected` — and a documented route back: a fresh `NodeId`
-  over empty storage, re-admitted by an ordinary §4 change, never a wiped disk under the same
-  id. See [the wedge design doc](../docs/raft-wedge-diagnosis-and-recovery.md).
+  local symptom, so the relaxation would fire for both. A known voter's word is evidence, and
+  suspicion is not. What the node gets instead is a name for the state —
+  `RaftMetric.WedgeSuspected` — and a documented route back: a fresh `NodeId` over empty storage,
+  re-admitted by an ordinary §4 change, never a wiped disk under the same id. See
+  [the wedge design doc](../docs/raft-wedge-diagnosis-and-recovery.md).
 
 ### Out of scope
 

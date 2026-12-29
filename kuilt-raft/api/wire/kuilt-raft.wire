@@ -133,6 +133,7 @@ open us.tractat.kuilt.raft.internal.RaftMessage = one of
     voteGranted: Boolean
     proposedTerm: Long
     round: Long
+    follows: us.tractat.kuilt.raft.NodeId? (optional)
   rv = fields
     term: Long
     lastLogIndex: Long

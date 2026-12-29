@@ -243,8 +243,10 @@ public sealed interface RaftMetric {
      * ### What to do about one
      *
      * Bring the node back as a **genuinely new member — a fresh [NodeId] and empty storage — admitted
-     * by an ordinary single-server membership change.** Nothing in the library self-heals; this is an
-     * operator (or supervisor) action, and the existing membership machinery does the rest.
+     * by an ordinary single-server membership change.** Under [Gate.LeaderAuthority] the node has by then
+     * asked every voter that it knows whom it follows (#4899). It gets in by itself if one of them comes
+     * back and names this sender. Else this is an operator (or supervisor) action, and the existing
+     * membership machinery does the rest.
      *
      * ⚠ **Never wipe storage under the same [NodeId].** It looks like the same fix and it is the
      * opposite of it: the node returns with no memory of a term it already voted in and votes again,
@@ -280,7 +282,7 @@ public sealed interface RaftMetric {
              * only a voter can be leader, so a leader→peer RPC from it is treated as a forgery.
              *
              * On an honest wedge (#1898) [ourVoters] is simply **stale** — this node was absent across
-             * a voter-set rotation, and the frames that would teach it the new set are precisely the
+             * a voter-set rotation, no voter that it knows has vouched for the leader (#4899), and the frames that would teach it the new set are precisely the
              * ones it refuses, because they come from senders the old set does not contain. The stale
              * set is the thing preventing its own repair, and it is persisted, so restarting does not
              * clear it.
