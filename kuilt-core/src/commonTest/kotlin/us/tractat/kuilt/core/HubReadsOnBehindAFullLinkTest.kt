@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, CoreInternalApi::class)
 
 package us.tractat.kuilt.core
 
@@ -9,7 +9,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.fabric.LinkMemory
-import us.tractat.kuilt.core.fabric.hubMesh
+import us.tractat.kuilt.core.fabric.LinkTime
+import us.tractat.kuilt.core.fabric.peerMesh
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
 import us.tractat.kuilt.test.fabric.HoldableConnection
@@ -103,14 +104,15 @@ class HubReadsOnBehindAFullLinkTest {
             old.read.clear()
             got.clear()
             link.hold()
-            old.seam.broadcast(ByteArray(LARGE))
+            // A hub's send returns once the link has the frame.
+            backgroundScope.launch { old.seam.broadcast(ByteArray(LARGE)) }
             runCurrent()
             check(link.parkedSends == 1) { "${link.parkedSends} sends are on the link, and the phone is in ${old.seam.peers.value}" }
         }
     }
 
     private fun table(body: suspend Table.() -> Unit): TestResult = runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) {
-        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatcher = StandardTestDispatcher(testScheduler) + LinkTime(testScheduler.timeSource)
         val source = InMemoryConnectionSource()
         val loom = MuxServerLoom(source, backgroundScope, SERVER, RoomAuthorizer.AllowAll, dispatcher, random = Random(0))
         val old = Room(loom.host(Pattern("old")), this)
@@ -118,7 +120,7 @@ class HubReadsOnBehindAFullLinkTest {
         val (hubs, mine) = connectionPair()
         val link = HoldableConnection(hubs)
         source.offer(link)
-        val phone = hubMesh(LinkMemory(PHONE), listOf(mine), dispatcher, Random(1))
+        val phone = peerMesh(LinkMemory(PHONE), listOf(mine), dispatcher, Random(1))
         val table = Table(this, link, phone, old, new)
         backgroundScope.launch { phone.incoming.collect { table.got += it.named() } }
         phone.broadcast(HubControl.encode(HubControl.Hello.THIS_BUILD))
