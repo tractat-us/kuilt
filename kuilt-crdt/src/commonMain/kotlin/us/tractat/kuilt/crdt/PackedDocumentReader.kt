@@ -111,10 +111,8 @@ internal class PackedDocumentReader(private val packed: PackedDocument) {
     private fun values(kind: Int): Map<Dot, JsonValue> {
         val count = howMany(kind)
         require(kind != SEVERAL || count > 1) { "a count of values, and there are none" }
-        val values = LinkedHashMap<Dot, JsonValue>()
         val rising = Rising<Dot>("the dots of a place")
-        repeat(count) { values[rising.next(dot())] = value() }
-        return values
+        return List(count) { rising.next(dot()) to value() }.toMap()
     }
 
     private fun dots(kind: Int): Set<Dot> {
