@@ -57,6 +57,29 @@ internal class RunsStayWhole<L>(private val type: ListUnderTest<L>, private val 
         return Mixed(seeds.count() * people.size, byRun, byElement, first)
     }
 
+    /**
+     * The same while the three type at once, each beside what they typed last, and hear of each other as they go. Counts
+     * the lists in which a run has something in it. Who starts inside the run of another is left out: that is their wish.
+     */
+    fun playWhileHearing(typing: Typing, seeds: IntRange): Int = seeds.count { seed ->
+        val random = Random(seed)
+        val lists = start(random).toMutableList()
+        val runs = List(people.size) { mutableListOf<Int>() }
+        while (runs.any { it.size < length }) {
+            val person = people.indices.filter { runs[it].size < length }.random(random)
+            if (random.nextBoolean()) lists[person] = type.merge(lists[person], lists[random.nextInt(people.size)])
+            val seen = type.read(lists[person])
+            val last = seen.indexOf(runs[person].lastOrNull())
+            val at = if (last < 0) random.nextInt(seen.size + 1) else if (typing == Typing.FORWARDS) last + 1 else last
+            val splits = at in 1 until seen.size && runs.any { seen[at - 1] in it && seen[at] in it }
+            if (last < 0 && splits) continue
+            runs[person] += next
+            lists[person] = type.insert(lists[person], people[person], at, next++)
+        }
+        val all = type.read(lists.reduce(type::merge))
+        runs.any { run -> all.subList(all.indexOfFirst { it in run }, all.indexOfLast { it in run } + 1).any { it !in run } }
+    }
+
     private fun start(random: Random): List<L> {
         val lists = MutableList(people.size) { type.empty }
         repeat(random.nextInt(14)) {
