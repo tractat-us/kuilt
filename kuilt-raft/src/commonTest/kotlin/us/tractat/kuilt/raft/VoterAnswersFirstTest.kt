@@ -101,16 +101,19 @@ class VoterAnswersFirstTest {
         assertEquals(setOf(a, b, c, d), awaitLeader().membership.value.voters)
     }
 
-    /** d has answered a. That says nothing to b, which leads the next term. */
+    /** d has answered a. That says nothing to b, which leads the next term, nor to a itself in the one after that. */
     @Test
-    fun anAnswerToTheLastLeaderDoesNotCount() = group {
+    fun anAnswerInAnEarlierTermDoesNotCount() = group {
+        val target = ClusterConfig(setOf(a, b, c, d), setOf(e))
         lead(a)
         cutOff(d)
         lead(b)
-        assertRefused(ClusterConfig(setOf(a, b, c, d), setOf(e)), missing = setOf(d))
+        assertRefused(target, missing = setOf(d))
+        lead(a)
+        assertRefused(target, missing = setOf(d))
         heal()
         delay(1.seconds)
-        change(ClusterConfig(setOf(a, b, c, d), setOf(e)))
+        change(target)
     }
 
     /** d refuses what the leader sends, and that comes through. */
