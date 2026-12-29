@@ -57,42 +57,19 @@ A listed peer is nearby and advertising, no more. `peerKey` is the id its seam w
 
 **Intent:** you are writing a fabric, and a remote has just told you who it is — a display name, a handshake payload, a native callback's string. You are about to write `PeerId(bytes.decodeToString())` and `peers.update { it + peer }`, and decide the session is over when `peers == setOf(selfId)`.
 
-**Primitive:** `PeerIdentityRegistry` (`:kuilt-core`). Those bytes are the least trustworthy input a fabric handles, and every path that judged them for itself judged them differently — three times, over #1432, #1466, #1494 and #1821. Key membership by the underlying **device identity** and ask the registry:
+**Primitive:** `fabricMesh`, `peerMesh` or `hubMesh` (`:kuilt-core`). Do not read the id yourself. Give the mesh the bare `Connection`: it greets the far end, reads
+the id, and decides who is in `peers` and when the session is over. `Mesh.addLink` answers what became of the link.
 
-<!-- verbatim from kuilt-core/src/commonMain/kotlin/us/tractat/kuilt/core/PeerIdentityRegistry.kt#bind -->
+It refuses an id that is empty or not UTF-8, and one that is this peer's own. Two links that name one peer become one, and the end of the other never takes that
+peer away. What else an id must be is yours to say, with a `LinkAdmission`:
+
+<!-- condensed from kuilt-nearby/src/commonMain/kotlin/us/tractat/kuilt/nearby/NearbySeam.kt#NoBlankId -->
 ```kotlin
-public fun bind(
-    id: PeerId,
-    token: T,
-): BindResult =
-    lock.withLock {
-        when {
-            id.value.isBlank() -> BindResult.REFUSED_BLANK
-            id == selfId -> BindResult.REFUSED_SELF
-            else ->
-                when (bound[id]) {
-                    null -> {
-                        bound[id] = token
-                        BindResult.BOUND
-                    }
-                    token -> BindResult.ALREADY_BOUND
-                    else -> BindResult.COLLISION
-                }
-        }
-    }
+val noBlankId = LinkAdmission { _, remoteId -> remoteId.value.isNotBlank() }
+val mesh = fabricMesh(selfId, standing, whenEmpty = EmptyRoster.Waits, dispatcher, admission = noBlankId)
 ```
 
-Derive the roster from `registry.peers + selfId`, evict with the identity-scoped `unbind(id, token)` so a drop can only ever remove the device that actually holds the id, and `clear()` at teardown so a post-tear callback cannot recompute the roster from stale bindings.
-
-Three things a bare set gets wrong, each of which has shipped:
-
-- **Two devices on one id merge, then one drop evicts both.** A set has one entry; whoever leaves first takes the other with them. `COLLISION` refuses the newcomer instead, and the incumbent keeps the id.
-- **A peer registers *itself*.** A symmetric advertise+browse fabric is handed its own advertisement, dials it, and the eventual drop of that self-link evicts the peer from its own roster — the #1466 signature. `REFUSED_SELF`.
-- **A blank id is unaddressable and wedges teardown.** `PeerId("")` in the roster makes a `remaining == setOf(selfId)` end-of-session test unsatisfiable forever, so the seam never tears, `incoming` never completes, and the session slot is never freed. `REFUSED_BLANK` — and ask `registry.peers.isEmpty()` rather than comparing a set that peer-supplied strings can pollute.
-
-**Decoding is still yours.** The registry judges an id, not bytes: `ByteArray.decodeToString()` defaults to *lossy*, mapping every malformed sequence to U+FFFD, so two entirely different announcements arrive as the same id and there is nothing left for a collision check to see. Decode with `throwOnInvalidSequence = true` and refuse what does not decode.
-
-**The one thing it cannot do** is un-merge what the layer beneath already merged. If your transport hands up only the id string with no device handle to key by, pass the id as its own token: you still get the refusals and the identity-scoped eviction, but `COLLISION` is unreachable and closing it means changing the layer below. Say so where a reader will hit it, rather than leaving the arm looking covered.
+An id is what the far end says of itself. To tie it to a key, compare it with the connection's principal in the same place.
 
 ### Peers pile up and are never removed
 
