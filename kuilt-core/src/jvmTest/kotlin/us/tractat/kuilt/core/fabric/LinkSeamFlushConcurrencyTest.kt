@@ -37,13 +37,13 @@ import kotlin.time.Duration
  * while `torn` still read open. A CI runner saw it at 3 in 115,223 flushes. A 16-core laptop saw 0 in
  * 24,635,342, until the JVM was held to its efficiency cores (`taskpolicy -c background`), where its own
  * threads get preempted: 26 in 6,369,578. Counting a `Drained` answered with `Torn` written and `torn` still
- * open gave 15 and 9 in the two arms counted, against 15 and 9 violations. A flush now decides by reading
- * `state` last, and the same arms read 0 in 41,393,190. Read a green here with that in mind: without that
- * read, 3,000 rounds on those fast cores usually pass.
+ * open gave 15 and 9 in the two arms counted, against 15 and 9 violations. Once a flush read
+ * `state` last, the same arms read 0 in 41,393,190. Since #4834 the writer reads it too, before it takes the next entry.
+ * Read a green here with that in mind: without either read, 3,000 rounds on those fast cores usually pass.
  *
  * So what `check` runs is `LinkSeamFlushTest`: `aFlushCannotConfirmInsideAnotherPathsTear` forces the
- * window on one thread and reds every time without the read, and `everyPathHasTornBeforeItClosesTheConnection`
- * pins what the read rests on. This one is gated by its name, like every `*ConcurrencyTest`, and runs in
+ * window on one thread and reds every time without both reads, and `everyPathHasTornBeforeItClosesTheConnection`
+ * pins what they rest on. This one is gated by its name, like every `*ConcurrencyTest`, and runs in
  * the `concurrency-probes` job.
  */
 class LinkSeamFlushConcurrencyTest {

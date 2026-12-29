@@ -112,7 +112,7 @@ class DotCausalDigestCostModelTest {
     /** Virtual-time steps used to settle handshakes and first-contact traffic before metering. */
     private val flushSteps = 32
 
-    /** [buildInMemoryMesh] names peers `peer-N`, and [Quilter] defaults its replica to the peer id. */
+    /** [buildInMemoryMesh] names peers `peer-N`, and each [Quilter] here writes under its peer's id. */
     private val meshSender = ReplicaId("peer-0")
 
     private val replica = ReplicaId("replica-0")
@@ -537,6 +537,7 @@ class DotCausalDigestCostModelTest {
         val quilters = gossips.map { gossip ->
             Quilter(
                 seam = gossip,
+                replica = ReplicaId(gossip.selfId.value),
                 initial = state,
                 valueSerializer = ORSet.serializer(string),
                 scope = backgroundScope,
