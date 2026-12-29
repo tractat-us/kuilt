@@ -335,16 +335,13 @@ public fun CoroutineScope.clusterClient(
  * transport is a [NoPeerRaftTransport] so every Raft send is forced through the relay: [RoutedRaftTransport]
  * reads an empty inner-peer set as "relay everything."
  *
- * A down-frame is trusted only when its `origin` is a **current voter**, read live from
- * [RaftNode.membership] per frame (see [playerRelayTransport]) — so the relay server need
- * not be a voter and a co-player cannot forge an `AppendEntries` the server forwards down.
+ * The [RaftNode] itself refuses a leader's message whose `origin` is no voter — so the relay
+ * server need not be a voter, and a co-player cannot forge an `AppendEntries` the server forwards down.
  *
  * ## Startup sequence
  *
  * [ManagedSeam] starts with no backing seam — [broadcast]/[sendTo] drop until the first
- * [ManagedSeam.swap]. The [RaftNode] is constructed immediately (non-suspend); the
- * `voters` provider reads its live membership (falling back to the configured voters until
- * the node reference is assigned, which happens before any frame flows). The reconnect
+ * [ManagedSeam.swap]. The [RaftNode] is constructed immediately (non-suspend). The reconnect
  * loop (launched in [scope]) performs the first `SeamRoomFactory.join()` and swaps in the
  * resulting `room.channel("raft")` seam.
  *
@@ -377,11 +374,6 @@ internal fun buildClusterClient(
 ): ClusterClient {
     val managedSeam = ManagedSeam(scope = scope, selfId = PeerId(clientNodeId.value))
 
-    // Late-bound so `voters` reads the node's LIVE committed voters per frame. The
-    // transport is constructed before the node, but no frame flows until the reconnect
-    // loop's first swap — by then raftNodeRef is assigned. The clusterConfig fallback
-    // covers only the pre-first-frame window and holds the same voter set anyway.
-    var raftNodeRef: RaftNode? = null
     // A child of its own, drawn before the node runs: a Random is not thread-safe, and the node keeps
     // drawing election timeouts from raftConfig's.
     val joinBackoff = ExponentialBackoff(
@@ -392,7 +384,6 @@ internal fun buildClusterClient(
     val transport = playerRelayTransport(
         inner = NoPeerRaftTransport(clientNodeId),
         relayChannel = managedSeam,
-        voters = { raftNodeRef?.membership?.value?.voters ?: clusterConfig.voters },
         scope = scope,
     )
     val raftNode = scope.raftNode(
@@ -402,7 +393,6 @@ internal fun buildClusterClient(
         raftConfig = raftConfig,
         identity = identity,
     )
-    raftNodeRef = raftNode
 
     // Reconnect loop: join (Room) → swap channel → await tear → leave → rotate → re-join → repeat.
     // A join that throws skips straight to the rotate, after a back-off.

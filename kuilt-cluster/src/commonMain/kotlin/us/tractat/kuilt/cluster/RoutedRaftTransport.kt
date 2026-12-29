@@ -87,14 +87,15 @@ internal const val RELAY_HEADER_BUDGET: Int = 256
  *   node is dropped, never re-forwarded onto the core — the loop guard that keeps
  *   the hop bound at one core crossing.
  *
- * **A player** cannot trust the sender: its one peer (the relay server) need not
- * be a voter, and a co-player behind the same server could wrap a forged
- * `AppendEntries` as `RaftRelay(origin = self, dest = victim, …)` that the server
- * forwards down. So a player instead trusts a down-frame only when its **true
- * `origin` is a known voter** — read live via [voters] on every frame so a
- * committed membership growth is honoured. This is strictly tighter than the
- * sender rule and closes that log-corruption vector: the victim's engine does no
- * `from` validation and would otherwise truncate-and-append the forged log.
+ * **A player** checks no origin. Its server has checked it: a co-player behind the same server
+ * speaks under its own name or not at all. Whether the one named may lead is for the player's
+ * Raft to say, as on every other transport. It refuses a leader's message from a node that is no
+ * voter of its own set, unless a voter of that set says that it follows that node.
+ *
+ * This transport had a check of its own, against a voter set that it was given, from the time before
+ * Raft had one. It would drop the messages of a server that became a voter while the player was
+ * away. Raft would never see them, would not ask who leads now, and would never learn of that
+ * server (#4899).
  *
  * ## The spoke→voter reach, and how it is contained (#1383)
  *
@@ -106,10 +107,10 @@ internal const val RELAY_HEADER_BUDGET: Int = 256
  *
  * - **Origin *spoofing* is blocked** in every direction. A spoke cannot claim to
  *   be another node: the first-hop rule ([validFirstHop]) rejects a spoke frame
- *   whose `origin` isn't the sender, and the player-side `origin ∈ voters()` gate
- *   rejects a fellow-spoke's forged down-frame. So no node is ever *impersonated*.
- * - **A voter accepting an *honest-origin* RPC it should never process is blocked
- *   too.** A malicious-but-admitted learner can address a voter with a `RaftRelay`
+ *   whose `origin` isn't the sender, on its way to a voter and to another player alike.
+ *   So no node is ever *impersonated*.
+ * - **A node accepting an *honest-origin* RPC it should never process is blocked
+ *   too.** A malicious-but-admitted learner can address any node with a `RaftRelay`
  *   carrying its own honest `origin` but an `AppendEntries` / `InstallSnapshot` body
  *   — RPC types only a *leader* should originate. `validFirstHop` passes (origin ==
  *   sender) and the frame reaches the engine, so the containment cannot live here at
@@ -156,7 +157,7 @@ internal const val RELAY_HEADER_BUDGET: Int = 256
  *   it reaches its one server. The transport owns its `incoming`.
  * @param core the node ids of the fully-meshed server core — the sender-based
  *   trust boundary for a **server**'s first-hop validation. Unused by a player
- *   (which validates by origin against [voters]); pass the empty set.
+ *   (whose server has validated the origin); pass the empty set.
  * @param isServer whether this endpoint is a core server (may take one core hop)
  *   or a player (always forwards to its one server).
  * @param scope the [CoroutineScope] whose [Job] parents the relay coroutine.
@@ -166,10 +167,6 @@ internal const val RELAY_HEADER_BUDGET: Int = 256
  *   lookup used to pick the core hop for a remote player; ignored by a player
  *   (which always forwards to its one server). Pass
  *   [AttachmentDirectory.lookup]-style function on a server.
- * @param voters for a **player**, the live provider of the current voter node ids
- *   — a down-frame is accepted only when its `origin` is one of these, read
- *   **per frame** so a committed membership growth is picked up (never captured at
- *   construction). Unused by a server; pass `{ emptySet() }`.
  * @param headerBudget the [RaftRelay] envelope allowance subtracted from
  *   [inner]'s frame limit; defaults to [RELAY_HEADER_BUDGET].
  */
@@ -180,7 +177,6 @@ public class RoutedRaftTransport internal constructor(
     private val isServer: Boolean,
     scope: CoroutineScope,
     private val attachment: (NodeId) -> NodeId?,
-    private val voters: () -> Set<NodeId>,
     private val headerBudget: Int = RELAY_HEADER_BUDGET,
 ) : RaftTransport {
 
@@ -399,16 +395,11 @@ public class RoutedRaftTransport internal constructor(
     }
 
     /**
-     * A **player**'s relay handling: trust a down-frame only when its true
-     * [RaftRelay.origin] is a current voter (read live per frame via [voters]),
-     * then hand it to the engine with the origin preserved. A player never routes
-     * for anyone else, so any frame not addressed to itself is dropped.
+     * A **player**'s relay handling: hand a frame for itself to the engine with the
+     * origin preserved. The engine decides who may lead. A player never routes for
+     * anyone else, so any frame not addressed to itself is dropped.
      */
     private suspend fun handlePlayerFrame(relay: RaftRelay) {
-        if (relay.origin !in voters()) {
-            log.debug { "raft-relay: $selfId rejected down-frame from non-voter origin ${relay.origin}" }
-            return
-        }
         if (relay.dest == selfId) {
             inbound.deliver(RaftEnvelope(relay.origin, relay.bytes))
         }
@@ -458,7 +449,6 @@ public fun serverRelayTransport(
         isServer = true,
         scope = scope,
         attachment = attachment,
-        voters = { emptySet() },
     )
 
 /**
@@ -467,30 +457,16 @@ public fun serverRelayTransport(
  * it a learner's reply, handed raw to a follower server, is dropped or answered
  * `NotLeader`, wedging the commit path.
  *
- * A player trusts a down-frame only when its true `origin` is one of the current
- * [voters] — read live per frame, never captured — so the relay server need not be
- * a voter (closing the admission-hang where a non-voter relay id would be
- * rejected) and a co-player cannot forge an `AppendEntries` the server forwards
- * down (closing a log-corruption vector).
- *
- * ## One unsupported edge (unreachable today)
- *
- * A brand-new **voter** that wins an election *before* this client commits the
- * config entry adding it would have its frames rejected ([voters] would not yet
- * list it). This requires dynamic *voter* changes, which nothing does today —
- * `admitLearner` only ever grows *learners*, never voters. It is documented as
- * unsupported and deliberately not engineered around.
+ * It hands on whatever its server relays, under the name of the node that sent it. The player's
+ * Raft decides which of them may lead (#4899).
  *
  * @param inner the player's direct transport (its one peer is its server).
  * @param relayChannel the seam to its server; the transport owns its `incoming`.
- * @param voters the live provider of the current voter node ids — the origin trust
- *   set, read **per frame** so a committed membership growth is honoured.
  * @param scope parents the relay coroutine. **Required.**
  */
 public fun playerRelayTransport(
     inner: RaftTransport,
     relayChannel: Seam,
-    voters: () -> Set<NodeId>,
     scope: CoroutineScope,
 ): RoutedRaftTransport =
     RoutedRaftTransport(
@@ -500,5 +476,4 @@ public fun playerRelayTransport(
         isServer = false,
         scope = scope,
         attachment = { null },
-        voters = voters,
     )

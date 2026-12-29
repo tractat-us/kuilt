@@ -358,5 +358,5 @@ internal fun ConsensusBinding.federatedTransport(
     if (self in core) {
         serverRelayTransport(transport, channel(RAFT_RELAY_CHANNEL), core, scope, attachment)
     } else {
-        playerRelayTransport(transport, channel(RAFT_RELAY_CHANNEL), { core }, scope)
+        playerRelayTransport(transport, channel(RAFT_RELAY_CHANNEL), scope)
     }
