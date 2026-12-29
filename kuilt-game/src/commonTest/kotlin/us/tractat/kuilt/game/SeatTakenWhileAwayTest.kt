@@ -7,14 +7,22 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import us.tractat.kuilt.core.InMemoryLoom
 import us.tractat.kuilt.core.InMemoryTag
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Rendezvous
+import us.tractat.kuilt.core.Seam
+import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.liveness.HeartbeatConfig
 import us.tractat.kuilt.raft.ClusterConfig
 import us.tractat.kuilt.raft.InMemoryRaftStorage
@@ -30,6 +38,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -40,8 +50,18 @@ import kotlin.time.Duration.Companion.seconds
  */
 class SeatTakenWhileAwayTest {
 
+    /** A log of some length goes over it in pieces, and each frame arrives [late]. Many can be on their way at once. */
+    private class Link(seam: Seam, late: Duration, clock: TestCoroutineScheduler) : Seam by seam {
+        override val maxPayloadBytes: Int = 8 * 1024
+        override val incoming: Flow<Swatch> = seam.incoming
+            .map { it to clock.currentTime + late.inWholeMilliseconds }
+            .buffer(Channel.UNLIMITED)
+            .map { (frame, at) -> frame.also { delay(at - clock.currentTime) } }
+    }
+
     private class Player(val id: String, val link: FaultySeam, private val scope: CoroutineScope, private val game: Deferred<GameSession>) {
         val session get() = game.getCompleted()
+        val isIn get() = game.isCompleted && !game.isCancelled
         val node get() = session.node
         val voters get() = node.membership.value.voters.map { it.value }.toSet()
         suspend fun dies() {
@@ -56,15 +76,21 @@ class SeatTakenWhileAwayTest {
 
         suspend fun host(id: String, seats: Int, storage: RaftStorage = InMemoryRaftStorage()) = player(id) { link, n ->
             gameHost(
-                link, peerCount = seats, storage = storage, returnAt = ReturnPolicy.Quorum, raftConfig = raft(n), livenessConfig = LIVENESS,
+                link, peerCount = seats, allowSpectators = true, maxSpectators = 100, storage = storage, returnAt = ReturnPolicy.Quorum, raftConfig = raft(n), livenessConfig = LIVENESS,
                 clock = test.clock(), presenceClock = test.monotonic(), presenceRandom = Random(n),
             )
         }
 
-        suspend fun join(id: String, storage: RaftStorage = InMemoryRaftStorage()) = player(id) { link, n ->
+        suspend fun join(id: String, storage: RaftStorage = InMemoryRaftStorage(), slow: Duration = ZERO) = player(id, slow) { link, n ->
             gameJoin(
                 link, storage = storage, raftConfig = raft(n), joinAdmissionTimeout = 30.seconds,
                 presenceClock = test.monotonic(), presenceRandom = Random(n), presenceWallClock = test.virtualWallClock(),
+            )
+        }
+
+        suspend fun watch(id: String) = player(id) { link, n ->
+            gameSpectate(
+                link, raftConfig = raft(n), presenceClock = test.monotonic(), presenceRandom = Random(n), presenceWallClock = test.virtualWallClock(),
             )
         }
 
@@ -73,11 +99,13 @@ class SeatTakenWhileAwayTest {
             gameNode(link, voterIds = voters.map(::NodeId).toSet(), storage = InMemoryRaftStorage(), raftConfig = raft(n))
         }
 
-        private suspend fun player(id: String, enter: suspend CoroutineScope.(FaultySeam, Long) -> GameSession): Player {
+        /** Everything takes [slow] to reach this player. */
+        private suspend fun player(id: String, slow: Duration = ZERO, enter: suspend CoroutineScope.(FaultySeam, Long) -> GameSession): Player {
             val n = ++seed
             val parent = test.backgroundScope.coroutineContext
             val scope = CoroutineScope(parent + SupervisorJob(parent.job))
-            val link = FaultySeam(loom.weave(Rendezvous.Existing(InMemoryTag(id), selfId = PeerId(id))), scope)
+            val seam = loom.weave(Rendezvous.Existing(InMemoryTag(id), selfId = PeerId(id)))
+            val link = FaultySeam(Link(seam, slow, test.testScheduler), scope)
             return Player(id, link, scope, scope.async { scope.enter(link, n) })
         }
 
@@ -189,6 +217,50 @@ class SeatTakenWhileAwayTest {
         test.advance(1.seconds)
         assertAMoveReaches(by = a, on = listOf(h, a, b))
         assertEquals(setOf("h", "a", "b"), h.voters)
+    }
+
+    /**
+     * Two players on slow links read a long log. Meanwhile somebody comes to watch every 300 ms, and goes again, so by the time
+     * a slow player has answered, the group has changed twice. None of that is about who votes.
+     */
+    @Test
+    fun slowPlayersGetTheirSeatsWhileSpectatorsComeAndGo() = table {
+        val h = host("h", seats = 5)
+        val b = join("b")
+        val c = join("c")
+        test.advance(1.seconds)
+        repeat(40) { h.node.propose(ByteArray(3_000)) }
+        val slow = listOf("d", "e").map { join(it, slow = 800.milliseconds) }
+        val watchers = mutableListOf<Player>()
+        repeat(40) {
+            watchers += watch("s$it")
+            test.advance(300.milliseconds)
+            watchers.last().dies()
+        }
+        assertAll(
+            { assertTrue(watchers.count { it.isIn } > 30, "the rig: they were let in to watch") },
+            { assertEquals(setOf("h", "b", "c", "d", "e"), h.voters) },
+        )
+        assertAMoveReaches(by = h, on = listOf(h, b, c) + slow)
+    }
+
+    /** It takes d two seconds to answer anything. The host seats e first, and asks d again. */
+    @Test
+    fun aPlayerThatNeedsTwoSecondsToAnswerGetsItsSeat() = table {
+        val h = host("h", seats = 4)
+        val b = join("b")
+        test.advance(1.seconds)
+        val d = join("d", slow = 2.seconds)
+        test.advance(100.milliseconds)
+        val e = join("e")
+        test.advance(1.seconds)
+        val soon = h.voters
+        test.advance(5.seconds)
+        assertAll(
+            { assertEquals(setOf("h", "b", "e"), soon, "e did not wait for d") },
+            { assertEquals(setOf("h", "b", "d", "e"), h.voters) },
+        )
+        assertAMoveReaches(by = d, on = listOf(h, b, d, e))
     }
 
     /** a waits as a learner, and learners read the game. With the last seat gone it has nothing to wait for. */
