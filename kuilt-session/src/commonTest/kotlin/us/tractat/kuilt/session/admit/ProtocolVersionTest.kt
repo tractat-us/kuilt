@@ -83,16 +83,18 @@ import kotlin.test.assertEquals
  *
  * v28 (#4572) changes how `Quilter` writes shared data. An older member could join and never share any, so it is refused.
  *
+ * v29 (#4750) changes how a list records what it threw away. An older member could join and lose every compacted list, so it is refused.
+ *
  * A version-less peer predates #1569 and stays locked out, as it has been since v2 (#1994).
  */
 class ProtocolVersionTest {
 
     @Test
-    fun `the version line is 28 and admits nothing older`() {
+    fun `the version line is 29 and admits nothing older`() {
         assertAll(
-            { assertEquals(28, ProtocolVersion.CURRENT) },
-            { assertEquals(28, ProtocolVersion.MIN_SUPPORTED) },
-            { assertEquals(VersionRange(28, 28), ProtocolVersion.SUPPORTED) },
+            { assertEquals(29, ProtocolVersion.CURRENT) },
+            { assertEquals(29, ProtocolVersion.MIN_SUPPORTED) },
+            { assertEquals(VersionRange(29, 29), ProtocolVersion.SUPPORTED) },
         )
     }
 }
