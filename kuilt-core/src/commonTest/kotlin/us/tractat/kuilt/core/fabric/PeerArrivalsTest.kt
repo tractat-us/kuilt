@@ -85,6 +85,46 @@ class PeerArrivalsTest {
         assertEquals(2, rig.arrivals.heldFrames)
     }
 
+    /** Each frame here is 3 bytes with its header (#4897). */
+    @Test
+    fun theHoldIsLimitedInBytesToo(): TestResult = test {
+        val rig = rig(capacity = 256, maxBytes = 10)
+        rig.appTakesOneEvery(Duration.ZERO)
+        rig.arrivals.joinLast("old")
+        rig.arrivals.joinLast("new")
+        backgroundScope.launch { repeat(9) { rig.arrivals.take("new", frame(it)) } }
+        runCurrent()
+        val atOnce = rig.arrivals.heldFrames
+        advanceTimeBy(3_400.milliseconds)
+        val later = rig.arrivals.heldFrames
+        rig.arrivals.leave("old")
+        runCurrent()
+        assertAll(
+            { assertEquals(3, atOnce) },
+            { assertEquals(4, later, "one more for each third of the bound") },
+            { assertEquals(3, rig.full.first(), "it is told that the hold is full") },
+            { assertEquals((0 until 9).toList(), rig.got) },
+        )
+    }
+
+    /** What the hold let go of makes room again, whether the app has it or it went with its link. */
+    @Test
+    fun aFrameLargerThanTheHoldGoesInAlone(): TestResult = test {
+        val rig = rig(capacity = 256, maxBytes = 2)
+        rig.appTakesOneEvery(Duration.ZERO)
+        repeat(3) { round ->
+            rig.arrivals.joinLast("old$round")
+            rig.arrivals.joinLast("new$round")
+            backgroundScope.launch { repeat(2) { rig.arrivals.take("new$round", frame(2 * round + it)) } }
+            runCurrent()
+            assertEquals(1, rig.arrivals.heldFrames)
+            rig.arrivals.leave("old$round")
+            runCurrent()
+            rig.arrivals.leave("new$round")
+        }
+        assertEquals((0 until 6).toList(), rig.got)
+    }
+
     /** What arrives while the hold empties goes behind it, and a full hold is told of once. */
     @Test
     fun framesThatComeWhileTheHoldEmptiesGoBehindIt(): TestResult = test {
@@ -173,10 +213,10 @@ class PeerArrivalsTest {
         }
     }
 
-    private fun TestScope.rig(capacity: Int): Rig {
-        val inbox = AppInbox(DeliveryPolicy(capacity = 1))
+    private fun TestScope.rig(capacity: Int, maxBytes: Int = DEFAULT_MESH_MAX_UNREAD_BYTES): Rig {
+        val inbox = AppInbox(DeliveryPolicy(capacity = 1), maxBytes, 10.seconds / 3, MeshWire.TYPE_BYTES)
         val full = mutableListOf<Int>()
-        return Rig(this, inbox, PeerArrivals(peer, capacity, 10.seconds / 3, inbox, backgroundScope, onFull = { full += it }), full)
+        return Rig(this, inbox, PeerArrivals(peer, capacity, maxBytes, 10.seconds / 3, inbox, backgroundScope, onFull = { frames, _ -> full += frames }), full)
     }
 
     private fun frame(n: Int): ByteArray = MeshWire.encodeData(byteArrayOf(n.toByte(), (n shr 8).toByte()))

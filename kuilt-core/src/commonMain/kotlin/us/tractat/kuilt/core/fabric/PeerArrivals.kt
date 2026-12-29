@@ -25,7 +25,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * app gets the frames of the first link only. **A link leaves the line when its reader is through with it** ([leave]),
  * and not when it is closed or lost: what had arrived on it is still to come.
  *
- * **The other links' frames are held,** up to [capacity] in all, and go to the app one at a time once their link is
+ * **The other links' frames are held,** up to [capacity] and [maxBytes] in all, or one larger frame, and go to the app one at a time once their link is
  * first. What arrives meanwhile goes behind them.
  *
  * **When the hold is full a link's reader waits,** and so its far end is told of no progress. A far end cuts a link that
@@ -47,7 +47,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * Its methods are safe to call from several threads. Each link's frames come from its one reader.
  *
  * @param L the links, compared with `==`.
- * @param onFull called when the hold fills up, with the number of frames in it, and not again until it has been empty. Must not
+ * @param onFull called when the hold fills up, with the frames and the bytes in it, and not again until it has been empty. Must not
  *   suspend or throw.
  * @param openingWait how long the frames of a link wait at most for links that are still opening, from its first frame on.
  * @param onRefused the app's own [us.tractat.kuilt.core.DeliveryPolicy] refused a held frame of this link, with this failure.
@@ -56,11 +56,12 @@ import kotlin.time.Duration.Companion.milliseconds
 internal class PeerArrivals<L : Any>(
     private val peer: PeerId,
     private val capacity: Int,
+    private val maxBytes: Int,
     private val extraEvery: Duration,
     private val inbox: AppInbox,
     private val scope: CoroutineScope,
     private val openingWait: Duration = Duration.ZERO,
-    private val onFull: (held: Int) -> Unit = {},
+    private val onFull: (frames: Int, bytes: Long) -> Unit = { _, _ -> },
     private val onRefused: (link: L, why: Exception) -> Unit = { _, _ -> },
     private val onEmpty: () -> Unit = {},
 ) {
@@ -83,6 +84,7 @@ internal class PeerArrivals<L : Any>(
     // All of these are guarded by [lock].
     private val line = mutableListOf<Place<L>>()
     private var held = 0
+    private var heldBytes = 0L
 
     /** [onFull] was called, and the hold has not been empty since. */
     private var full = false
@@ -166,7 +168,7 @@ internal class PeerArrivals<L : Any>(
     suspend fun take(link: L, frame: ByteArray) {
         var extra = false
         while (true) {
-            var filled = 0
+            var filled = 0 to 0L
             val toApp = lock.withLock {
                 val place = line.firstOrNull { it.link == link }
                 when {
@@ -174,34 +176,35 @@ internal class PeerArrivals<L : Any>(
                     // While the link is in line the frame has its place there, and after that nothing older is left.
                     place == null -> true
                     place === line[0] && !emptying -> true
-                    held < capacity || extra -> {
+                    holdHasRoom(frame.size) || extra -> {
                         place.held.addLast(frame)
                         held++
+                        heldBytes += frame.size
                         return
                     }
                     else -> {
-                        if (!full) filled = held
+                        if (!full) filled = held to heldBytes
                         full = true
                         false
                     }
                 }
             }
             if (toApp) return inbox.deliver(peer, frame)
-            if (filled > 0) onFull(filled)
-            extra = !roomWithin(link)
+            if (filled.first > 0) onFull(filled.first, filled.second)
+            extra = !roomWithin(link, frame.size)
         }
     }
 
-    /** Wait for room. Returns false once [extraEvery] has gone by without any, or less if a link is still opening, and the app goes on. */
-    private suspend fun roomWithin(link: L): Boolean {
-        val mark = inbox.deliveredSoFar
+    /** Wait for room for [size] bytes. Returns false once [extraEvery] has gone by without any, or less if a link is still opening, and the app goes on. */
+    private suspend fun roomWithin(link: L, size: Int): Boolean {
+        val mark = inbox.movesSoFar
         val short = minOf(extraEvery, EXTRA_WHILE_OPENING)
-        withTimeoutOrNull(short) { awaitRoom(link) }?.let { return true }
+        withTimeoutOrNull(short) { awaitRoom(link, size) }?.let { return true }
         // An older link may be first as this begins, and one that is still opening a moment later.
-        withTimeoutOrNull(extraEvery - short) { changes.first { lock.withLock { hasRoom(link) || isOpeningFirst() } } }
-        if (lock.withLock { hasRoom(link) }) return true
+        withTimeoutOrNull(extraEvery - short) { changes.first { lock.withLock { hasRoom(link, size) || isOpeningFirst() } } }
+        if (lock.withLock { hasRoom(link, size) }) return true
         return coroutineScope {
-            val room = launch { awaitRoom(link) }
+            val room = launch { awaitRoom(link, size) }
             val app = launch { inbox.awaitAppAfter(mark) }
             select {
                 room.onJoin { true }
@@ -213,12 +216,15 @@ internal class PeerArrivals<L : Any>(
         }
     }
 
-    private suspend fun awaitRoom(link: L) {
-        changes.first { lock.withLock { hasRoom(link) } }
+    private suspend fun awaitRoom(link: L, size: Int) {
+        changes.first { lock.withLock { hasRoom(link, size) } }
     }
 
     /** MUST be called with [lock] held. */
-    private fun hasRoom(link: L): Boolean = held < capacity || (!emptying && line.firstOrNull()?.link == link)
+    private fun holdHasRoom(size: Int): Boolean = held == 0 || (held < capacity && heldBytes + size <= maxBytes)
+
+    /** MUST be called with [lock] held. */
+    private fun hasRoom(link: L, size: Int): Boolean = holdHasRoom(size) || (!emptying && line.firstOrNull()?.link == link)
 
     /** Whether all that is held waits for a link that is still opening. MUST be called with [lock] held. */
     private fun isOpeningFirst(): Boolean = !emptying && line.firstOrNull()?.let { it.link == null } == true
@@ -245,6 +251,7 @@ internal class PeerArrivals<L : Any>(
                     null
                 } else {
                     held--
+                    heldBytes -= frame.size
                     if (held == 0) full = false
                     changes.update { it + 1 }
                     checkNotNull(first.link) to frame
@@ -269,6 +276,7 @@ internal class PeerArrivals<L : Any>(
     private fun drop(link: L) {
         val place = line.firstOrNull { it.link == link } ?: return
         held -= place.held.size
+        heldBytes -= place.held.sumOf { it.size.toLong() }
         if (held == 0) full = false
         place.held.clear()
     }

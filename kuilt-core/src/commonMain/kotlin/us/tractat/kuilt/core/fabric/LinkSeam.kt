@@ -33,7 +33,6 @@ import us.tractat.kuilt.core.Reach
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.SeamStateGate
-import us.tractat.kuilt.core.Spool
 import us.tractat.kuilt.core.Swatch
 import us.tractat.kuilt.core.TransportCapability
 import us.tractat.kuilt.core.TransportRole
@@ -75,7 +74,7 @@ import us.tractat.kuilt.core.SeamTorn
  * between that and the queue, or while the send waits for room. Then the queue says that the frame is lost, and
  * the caller gets the same [SeamTorn] as from the first check.
  *
- * **Inbox backpressure.** Inbound frames are delivered through a [Spool] whose capacity
+ * **Inbox backpressure.** Inbound frames are delivered through an [AppInbox] whose capacity
  * and overflow behaviour are governed by [policy] (default [DeliveryPolicy.Reliable],
  * capacity [DeliveryPolicy.DEFAULT_CAPACITY], overflow [us.tractat.kuilt.core.Overflow.SUSPEND]).
  *
@@ -87,7 +86,7 @@ import us.tractat.kuilt.core.SeamTorn
  *   `Dispatchers.Default.limitedParallelism(1)`; test callers pass a
  *   `TestCoroutineDispatcher` derived from the test scheduler so that the seam's
  *   read/write loops share the same virtual clock as the test's `withTimeout`.
- * @param policy Governs the inbox [Spool]'s capacity and overflow behaviour.
+ * @param policy Governs the inbox's capacity and overflow behaviour.
  *   Defaults to [DeliveryPolicy.Reliable] (bounded, backpressured, lossless).
  */
 public fun identified(
@@ -143,7 +142,7 @@ internal class LinkSeam(
 
     override fun arrivedFrom(peer: PeerId): Long? = if (peer == remoteId && peer in _peers.value) link.arrived else null
 
-    private val inbox = Spool<Swatch>(policy)
+    private val inbox = AppInbox(policy, DEFAULT_MESH_MAX_UNREAD_BYTES, extraEvery = link.stallBound / EXTRAS_PER_STALL_BOUND)
     override val incoming: Flow<Swatch> = inbox.incoming
 
     /** Guards [outbox]. */
@@ -370,7 +369,8 @@ internal class LinkSeam(
                     // deliver suspends under SUSPEND-overflow policy — this is intentional: the
                     // readLoop pauses until the consumer drains, propagating backpressure from the
                     // inbox spool back to the wire. No lock is held here, so suspension is safe.
-                    inbox.deliver(Swatch(payload = bytes, sender = remoteId, sequence = seq.incrementAndGet()))
+                    seq.incrementAndGet()
+                    inbox.deliver(remoteId, bytes)
                     delivered.incrementAndGet()
                 }
             }

@@ -407,8 +407,21 @@ public val DEFAULT_MESH_STALL_BOUND: Duration = 10.seconds
  */
 public const val DEFAULT_MESH_MAX_QUEUED_BYTES: Int = 4 * 1024 * 1024
 
-/** How often within one stall bound a full hold takes one more frame, so that the far end hears of progress in good time. */
-private const val EXTRAS_PER_STALL_BOUND = 3
+/**
+ * How many bytes wait at most for an app that reads slowly: 4 MiB in the seam's inbox, and as much again in the hold of each peer, where frames
+ * wait while an older link to that peer may still have something ([DEFAULT_MESH_ORDERING_HOLD_CAPACITY]). The limits in frames
+ * count as well, 256 for each. A frame that is larger than the whole limit goes in once nothing else is there.
+ *
+ * **Full, it is as with 256 frames.** The peer's next frame waits and what it sends then waits at its own end. A peer is kept as long as the
+ * app goes on reading, however slowly. One whose frames an app has not read for [DEFAULT_MESH_STALL_BOUND] lets this device go.
+ *
+ * **It can be passed by a little,** so that a far end hears of progress while the app reads slowly: a frame that has waited for a third of
+ * the stall bound goes in though the limit is reached. `docs/architecture/nw-send.md` has the rule (#4897).
+ */
+public const val DEFAULT_MESH_MAX_UNREAD_BYTES: Int = 4 * 1024 * 1024
+
+/** How often within one stall bound a full hold or inbox takes one more frame, so that the far end hears of progress in good time. */
+internal const val EXTRAS_PER_STALL_BOUND = 3
 
 /**
  * How long the frames of a link wait at most for links that are still opening, from its first frame on. Mostly that is one trip through the network, since
@@ -622,7 +635,7 @@ private class MeshSeam(
         var frames: Int = 0
     }
 
-    private val inbox = AppInbox(policy)
+    private val inbox = AppInbox(policy, limits.maxUnreadBytes, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, MeshWire.TYPE_BYTES)
 
     /** For each peer, its links that still have something for the app or may get it, in order. Guarded by [lock]. */
     private val arrivals = mutableMapOf<PeerId, PeerArrivals<Link>>()
@@ -930,8 +943,8 @@ private class MeshSeam(
     /** MUST be called with [lock] held. */
     private fun arrivalsOf(peer: PeerId): PeerArrivals<Link> = arrivals.getOrPut(peer) {
         PeerArrivals(
-            peer, limits.orderingHoldCapacity, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope, OPENING_WAIT,
-            onFull = { held -> tell(MeshDisplacement.OrderingHoldOverflowed(peer, held, limits.orderingHoldCapacity)) },
+            peer, limits.orderingHoldCapacity, limits.maxUnreadBytes, extraEvery = settings.stallBound / EXTRAS_PER_STALL_BOUND, inbox, scope, OPENING_WAIT,
+            onFull = { frames, bytes -> tell(MeshDisplacement.OrderingHoldOverflowed(peer, frames, limits.orderingHoldCapacity, bytes)) },
             onRefused = { link, why -> letGo(link, loss = null, why) },
             onEmpty = {
                 lock.withLock { if (arrivals[peer]?.isEmpty == true) arrivals.remove(peer) }
@@ -1278,7 +1291,7 @@ private class MeshSeam(
     private suspend fun endIfTheAppHasStopped() {
         var still = 0
         while (still < APP_SLICES) {
-            val mark = inbox.deliveredSoFar
+            val mark = inbox.movesSoFar
             delay(settings.stallBound / APP_SLICES)
             if (lock.withLock { links.isNotEmpty() }) return
             still = if (inbox.appGoesOnSince(mark)) 0 else still + 1
