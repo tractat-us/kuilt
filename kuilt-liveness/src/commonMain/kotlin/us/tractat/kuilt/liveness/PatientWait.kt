@@ -39,7 +39,8 @@ import kotlin.time.Duration.Companion.seconds
  * @param longest when the wait ends in any case. At least [timeout].
  * @param peers who may give the answer. It is read again at each look.
  * @param arrivedFrom the seam's [arrivedFrom][us.tractat.kuilt.core.Seam.arrivedFrom].
- * @param flush returns once all that is queued at the call has left this device. It is called once for each question. It covers what
+ * @param flush returns once all that is queued at the call has left this device. It is called once for each question, if the
+ *   seam can tell what arrives. It covers what
  *   goes to other peers too, so a peer that takes nothing can hold the time for the others. A seam that cannot tell returns at once, as
  *   the host's end of a [MuxServerLoom][us.tractat.kuilt.core.MuxServerLoom] does. There the time runs on while the question waits.
  */
@@ -68,11 +69,12 @@ public class PatientWait(
     /**
      * Sends a question with [send]. The time stands still until it has left this device. Outside of [orNull] this only sends.
      *
-     * Hold no lock while you call it, since it calls [flush].
+     * Hold no lock while you call it, since it calls [arrivedFrom] and [flush].
      */
     public suspend fun <T> asking(send: suspend () -> T): T = stillHere {
         val sent = send()
-        waiting.value?.launch(start = CoroutineStart.UNDISPATCHED) { stillHere { runCatchingCancellable { flush() } } }
+        val canTell = peers().any { arrivedFrom(it) != null }
+        if (canTell) waiting.value?.launch(start = CoroutineStart.UNDISPATCHED) { stillHere { runCatchingCancellable { flush() } } }
         sent
     }
 
