@@ -68,10 +68,11 @@ internal class MoveLogCleanUp<V>(front: List<MoveOp<V>>) {
      */
     fun run(maxSteps: Long): Set<Dot> {
         var end = Long.MAX_VALUE
+        val rootMoves = gone.size // One of them can be the last of the front, which stays. So they start no count.
         for (op in ops.indices) {
             if (steps > end) break
             take(op)
-            if (end == Long.MAX_VALUE && gone.isNotEmpty()) end = steps + minOf(maxSteps, Long.MAX_VALUE - 1 - steps)
+            if (end == Long.MAX_VALUE && gone.size > rootMoves) end = steps + minOf(maxSteps, Long.MAX_VALUE - 1 - steps)
         }
         return gone
     }

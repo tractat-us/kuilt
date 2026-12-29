@@ -165,6 +165,22 @@ class MovableTreeCleanUpsTogetherTest {
         )
     }
 
+    /** The last op of the front stays. If it is a move of the root and nothing else had gone, there would seem to be nothing to do. */
+    @Test
+    fun `a move of the root does not end a clean-up before another move has gone`() {
+        val (withA, a) = MovableTree.empty<String>().addNode(r1, parent = ROOT_ID, value = "A")
+        val (withB, b) = withA.addNode(r1, parent = a, value = "B")
+        // The first two moves of A replace none that can go, and take steps.
+        val tree = listOf(a, a, b, b, ROOT_ID).fold(withB) { tree, node -> tree.move(r1, node = node, newParent = ROOT_ID).first }
+        val all = VersionVector.of(mapOf(r1 to 7L))
+        val gone = MoveLogCleanUp(tree.logForTest()).run(maxSteps = 0)
+        assertAll(
+            { assertEquals(Dot(r1, 7L), tree.logForTest().last().dot, "rig: the move of the root is the last") },
+            { assertTrue((gone - Dot(r1, 7L)).isNotEmpty(), "dropped only $gone") },
+            { assertEquals(setOf(Dot(r1, 3L), Dot(r1, 5L)), tree.compact(all, all, all)?.second?.droppedDots, "without a limit") },
+        )
+    }
+
     /**
      * Rooms of three or four that write, hear each other in any order between authors, and clean up at what they know
      * of the others. In half of them the members do not agree on who is here. Then a node can end elsewhere, as with a
