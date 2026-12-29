@@ -95,7 +95,6 @@ class ClusterClientFailoverTest {
             val transport = playerRelayTransport(
                 inner = NoPeerRaftTransport(clientId),
                 relayChannel = managed,
-                voters = { setOf(leader) },
                 scope = backgroundScope,
             )
             managed.swap(clientSeam)

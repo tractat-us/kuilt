@@ -114,7 +114,6 @@ val clientNode = clientScope.raftNode(
     transport = playerRelayTransport(
         inner = NoPeerRaftTransport(clientNodeId),
         relayChannel = clientSeam,
-        voters = { setOf(voterId) },
         scope = clientScope,
     ),
     storage = InMemoryRaftStorage(),

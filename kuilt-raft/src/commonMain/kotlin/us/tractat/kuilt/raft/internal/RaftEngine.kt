@@ -452,6 +452,15 @@ internal class RaftEngine(
     private var leaderAlive = false
     private var leaderLeaseJob: Job? = null
 
+    /** Whom a voter that this node knows named as leader. See [askWhoLeads]. */
+    private val vouchedLeader = VouchedLeader()
+
+    /** Active for as long as [askWhoLeads] must not ask again. */
+    private var askedWhoLeadsJob: Job? = null
+
+    /** The highest term for which [heedVouch] has warned of two leaders. It does not warn of a lower one, or a liar that goes back and forth could fill the log. */
+    private var warnedOfTwoLeadersIn: Long = -1L
+
     // §3.10 Leadership transfer state — leader-only, extracted to LeadershipTransferMachine. It owns the
     // tri-state (target/deferred/auto-timeout-job) as one all-or-none InFlight record. Cleared on
     // becomeLeader (reset) and relinquishToFollower (onLeadershipRelinquished). Declared before `init` per
@@ -1605,15 +1614,14 @@ internal class RaftEngine(
     // ── Role helper ───────────────────────────────────────────────────────────
 
     /**
-     * The non-leader role for this node: [RaftRole.Learner] if the effective membershipState
-     * classifies self as a learner, [RaftRole.Follower] otherwise. Learners replicate the log
-     * but never vote, so they must never be promoted to Follower.
+     * The non-leader role for this node: [RaftRole.Learner] if its configuration makes it a learner and it may not stand for
+     * election, [RaftRole.Follower] otherwise. A learner has no election timer.
      *
-     * Consults [membershipState] (not the static bootstrapConfig) so a node whose role changed
-     * via a config log entry correctly reflects its new classification.
+     * A voter that is made a learner stays a follower until it knows that to be committed (#3405), as a voter that is removed
+     * does: the group may need it to finish the change. See [promotable].
      */
     private val followerRole: RaftRole
-        get() = if (state.membershipState.isLearner(transport.selfId)) RaftRole.Learner else RaftRole.Follower
+        get() = if (state.membershipState.isLearner(transport.selfId) && !promotable) RaftRole.Learner else RaftRole.Follower
 
     /**
      * Whether this node may start an election or keep leading (#3123): false exactly when a configuration
@@ -1639,6 +1647,8 @@ internal class RaftEngine(
      * that names this node is a change involving it that may still need it, so it stays promotable until the
      * node learns that suffix is committed. A win in that window commits the suffix on its own term, and the
      * leader-side check in [advanceCommit] then steps it down.
+     *
+     * **A voter that is made a learner** is in the same place as one that is removed (#3405), and [followerRole] reads this too.
      *
      * A joint configuration counts both sides (§4.3). Votes and appends are answered whatever this says (§4.1).
      */
@@ -2070,10 +2080,66 @@ internal class RaftEngine(
             }
             emitTrace(RaftTraceEvent.PreVoteDenied(nextClock(), transport.selfId, from, m.term, reasons))
         }
-        send(from, RaftMessage.PreVoteResponse(state.currentTerm, grant, m.term, m.round))
+        send(from, RaftMessage.PreVoteResponse(state.currentTerm, grant, m.term, m.round, follows = leaderToVouchFor))
+    }
+
+    /**
+     * The leader that this node follows right now, for a [RaftMessage.PreVoteResponse]. It is [leaderForTerm] and not
+     * `_leader`, which says what the app may be told. It comes only from that leader's own messages, so a node never passes on a
+     * name that it was told by a third one.
+     *
+     * It names only a voter of its own set. Otherwise nodes that all have the set without a removed leader could let it in on
+     * each other's word for ever.
+     */
+    private val leaderToVouchFor: NodeId?
+        get() = leaderForTerm?.takeIf { leaderAlive && it != transport.selfId && it in state.membershipState.voters }
+
+    /**
+     * Ask the voters that this node knows whom they follow (#4899).
+     *
+     * [onMessage] has just refused somebody who says that it leads. It may be a forger, or a leader that was made a voter while
+     * this node was away. Any voter answers a [RaftMessage.PreVote] with the leader that it follows, and [heedVouch] hears that.
+     * This one asks for no vote: it proposes the term that this node is in, so no answer counts towards an election.
+     *
+     * It asks only while it hears no leader, and once in an election timeout, however many messages are refused. A voter in
+     * search of a leader sends as many. A learner, or a node that was removed, sends none, so it has to ask here.
+     */
+    private fun askWhoLeads() {
+        if (leaderAlive || askedWhoLeadsJob?.isActive == true) return
+        askedWhoLeadsJob = scope.launch { delay(raftConfig.electionTimeoutMin) }
+        val question = RaftMessage.PreVote(state.currentTerm, state.lastLogIndex, state.lastLogTerm, preVoteRound)
+        otherVoters.forEach { send(it, question) }
+    }
+
+    /**
+     * A voter may have said whom it follows. Returns `false` if that contradicts what this node holds for the same term.
+     *
+     * Two leaders in one term mean that somebody lies (§5.2). Which one, this node cannot tell, so it keeps the one it has,
+     * reports [RefusalGate.ForgedLeaderForTerm], and warns once for that term. It keeps the name of a voter that it knows as well:
+     * that one is as much the first of two as a stranger is.
+     *
+     * Only a voter of this node's own set can vouch. A term below this node's own counts as well: the leader's message is then
+     * answered with the higher term, as any other late one is, and the group moves on to it.
+     */
+    private suspend fun heedVouch(from: NodeId, m: RaftMessage.PreVoteResponse): Boolean {
+        val leader = m.follows ?: return true
+        if (from !in state.membershipState.voters) return true
+        val pinned = leaderForTerm.takeIf { m.term == state.currentTerm }
+        val agrees = (pinned == null || pinned == leader) && vouchedLeader.take(LeaderForTerm(m.term, leader))
+        if (agrees) return true
+        if (m.term > warnedOfTwoLeadersIn) {
+            warnedOfTwoLeadersIn = m.term
+            logger.warn {
+                "[raft:${transport.selfId}] TWO LEADERS NAMED for term ${m.term} — $from follows $leader, and this node has " +
+                    "heard of another one. A term has one leader, so a member of this group lies. Keeping the first."
+            }
+        }
+        refuseFrame(from, m, RefusalGate.ForgedLeaderForTerm)
+        return false
     }
 
     private suspend fun onPreVoteResponse(from: NodeId, m: RaftMessage.PreVoteResponse) {
+        if (!heedVouch(from, m)) return
         if (m.term > state.currentTerm) { stepDown(m.term, StepDownReason.HigherTermObserved); return }
         if (preVoteTerm == null || m.proposedTerm != preVoteTerm || m.round != preVoteRound) return
         if (m.voteGranted) {
@@ -3079,6 +3145,7 @@ internal class RaftEngine(
         // joint phase. Falls through to log-based or bootstrapConfig when the snapshot carries no config.
         state.snapshotConfig = m.config
         recomputeMembership()
+        reevaluateSelfRole()
         _committed.emit(Committed.Install(Snapshot(m.lastIncludedIndex, bytes)))
         snapshotReceiver.reset()
         debug { "finalizeInstalledSnapshot($from): INSTALLED through=${m.lastIncludedIndex} term=${m.lastIncludedTerm} commit=${state.currentCommitIndex} logTail=${state.log.firstOrNull()?.index}..${state.log.lastOrNull()?.index} membershipState=${state.membershipState}" }
@@ -3420,6 +3487,8 @@ internal class RaftEngine(
             // by `AppendEntriesBatchBoundTest`.
             advanceCommit(minOf(m.leaderCommit, maxOf(lastNewIndex, state.currentCommitIndex)))
         }
+        // Once for the whole message, with the log and the commit index both where it leaves them. See [recomputeMembership].
+        reevaluateSelfRole()
 
         val acceptedMatchIndex = lastNewIndex
         debug { "onAppendEntries($from): ACCEPT prevLogIndex=${m.prevLogIndex} +${m.entries.size} entries → matchIndex=$acceptedMatchIndex commit=${state.currentCommitIndex}" }
@@ -3583,7 +3652,10 @@ internal class RaftEngine(
         // any readIndex() requests that were parked waiting for it.
         readIndexTracker.onNoOpCommitted(state.currentCommitIndex).forEach { it() }
         // Config-commit side effects AFTER commitIndex is bumped — safe to call appendConfigEntry.
-        committedConfigEntry?.let { onConfigCommitted(it) }
+        committedConfigEntry?.let {
+            onConfigCommitted(it)
+            reevaluateSelfRole()
+        }
         // §4.2.2 / §6.4.1: a leader steps down once a configuration excluding it as a voter is committed. This
         // is the ONE step-down site for that condition (#3123). [onConfigCommitted] used to carry a second copy
         // keyed on the window's last config entry; this one reads the condition from live state, so a leader
@@ -4037,8 +4109,7 @@ internal class RaftEngine(
      *
      * Resolution order: highest-index config entry in the live log, else snapshot config, else
      * Simple(bootstrapConfig). This is a deterministic function of (log, snapshot, bootstrap),
-     * plus self-role re-evaluation and a [RaftTraceEvent.ConfigChange] trace event on genuine
-     * transitions. The adopt-on-append and rollback model means there is no separate undo path;
+     * plus a [RaftTraceEvent.ConfigChange] trace event on genuine transitions. The adopt-on-append and rollback model means there is no separate undo path;
      * truncation simply removes entries and recomputing this function produces the correct
      * rolled-back config automatically.
      *
@@ -4046,6 +4117,10 @@ internal class RaftEngine(
      * the config justified by its current log state. Emits [RaftTraceEvent.ConfigChange] on both
      * the leader (via [appendConfigEntry]) and followers (via [onAppendEntries]), covering rollback
      * on truncate as well.
+     *
+     * **It leaves this node's role alone.** The role depends on the commit index too ([followerRole]), so a caller looks at it with
+     * [reevaluateSelfRole] once both have moved. In between, a former voter that gets a whole log at once would be a follower
+     * for a moment, though the log makes it a learner.
      */
     private suspend fun recomputeMembership() {
         val prior = state.membershipState
@@ -4064,7 +4139,6 @@ internal class RaftEngine(
         }
         val changed = newMembership != prior
         state.membershipState = newMembership
-        reevaluateSelfRole()
         if (changed) {
             prunePeerState()
             _membership.value = newMembership.effectiveConfig
@@ -4100,12 +4174,12 @@ internal class RaftEngine(
     }
 
     /**
-     * After recomputing [membershipState], re-evaluate this node's resting role.
+     * Re-evaluate this node's resting role, once the log and the commit index have both moved.
      *
      * A previously-learner node whose new config makes it a voter should leave [RaftRole.Learner]
      * and become election-eligible. A voter node whose new config makes it a learner should enter
-     * [RaftRole.Learner]. Only adjusts the follower/learner resting role — does not disturb an
-     * active [RaftRole.Candidate] or [RaftRole.Leader].
+     * [RaftRole.Learner] once it knows that config to be committed, see [followerRole]. Only adjusts the follower/learner
+     * resting role — does not disturb an active [RaftRole.Candidate] or [RaftRole.Leader].
      */
     private fun reevaluateSelfRole() {
         val current = _role.value
@@ -4115,9 +4189,7 @@ internal class RaftEngine(
             debug { "reevaluateSelfRole: $current → $desired" }
             _role.value = desired
             if (desired is RaftRole.Learner) {
-                // Learners do not participate in elections. This fires on APPEND, before the demotion
-                // commits, so a leader demoted rather than dropped cannot unwedge §4.2.2's Figure 4.6 the
-                // way [promotable] lets a dropped one: tracked by #3405.
+                // Learners do not stand for election.
                 electionJob?.cancel()
                 electionJob = null
             } else {
@@ -4537,7 +4609,7 @@ internal class RaftEngine(
             refuseFrame(from, m, RefusalGate.TimeoutNowSenderNotEstablishedLeader)
             return
         }
-        // A learner never votes and must never start an election.
+        // A learner must never start an election. (It does answer a request for its vote, §4.1.)
         if (_role.value is RaftRole.Learner) {
             debug { "onTimeoutNow: self is a learner — ignoring" }
             refuseFrame(from, m, RefusalGate.TimeoutNowSelfLearner)
@@ -4820,8 +4892,8 @@ internal class RaftEngine(
         // sound. If a new commitment is added downstream of this gate, it is this paragraph's job to
         // ask the same question again.
         // The instant it applies the config entry that seats voters, the gate arms and
-        // every subsequent leader→peer frame is validated. Mirrors RoutedRaftTransport's
-        // player-side `origin ∈ voters()` check (the relay-side half of #1383).
+        // every subsequent leader→peer frame is validated. For a player behind a relay this is the only such
+        // check, since RoutedRaftTransport hands on whatever its server relays (#4899).
         //
         // That carve-out was reasoned about in the ARMING direction only, and the reverse direction
         // disarmed it: a wire config un-seating every voter returned an established node to the
@@ -4842,13 +4914,15 @@ internal class RaftEngine(
         // section also records where this same predicate has failed in BOTH directions — too
         // narrow (#1889, fixed above) and too strict (#1898) — i.e. that the witness being
         // local and the witness being possibly stale are one property, and the cost of the
-        // rule. The too-strict direction is CLOSED-AS-ACCEPTED, not fixed: a node absent
-        // across a voter-set rotation still refuses the current leader's frames forever, and
-        // this drop stays. What #1898 added is the report below, so the state has a name.
+        // rule. The too-strict direction is half closed. A node that was away while the voters
+        // changed asks the voters that it still knows, and lets a leader through that one of them
+        // follows (#4899, [askWhoLeads]). If none of them is left it still refuses the current
+        // leader's frames forever. What #1898 added is the report below, so the state has a name.
         val voters = state.membershipState.voters
-        if (m.isLeaderToPeer && voters.isNotEmpty() && from !in voters) {
+        if (m.isLeaderToPeer && voters.isNotEmpty() && from !in voters && !vouchedLeader.covers(from, wireTerm)) {
             debug { "onMessage: dropped ${m::class.simpleName} from non-voter $from (§5.2 leader-authority gate) membershipState=${state.membershipState}" }
             refuseFrame(from, m, RefusalGate.LeaderAuthority)
+            askWhoLeads()
             return
         }
         // A leader→peer frame that clears both gates AT OR ABOVE our term ends any refusal run: whatever
@@ -4960,17 +5034,19 @@ internal class RaftEngine(
         senderTerm: Long,
         voters: Set<NodeId>,
         gate: RaftMetric.WedgeSuspected.Gate,
-    ): String =
-        "WEDGE SUSPECTED — refused $refusedLeaderFrameRun leader→peer frames in a row at or above our " +
+    ): String {
+        val nobodyVouches = "None of the voters that it knows follows that sender, or none of them answers. If none of them comes back, this node"
+        val cause = if (gate == RaftMetric.WedgeSuspected.Gate.LeaderAuthority) nobodyVouches else "This node"
+        return "WEDGE SUSPECTED — refused $refusedLeaderFrameRun leader→peer frames in a row at or above our " +
             "own term (threshold $WEDGE_SUSPECTED_RUN), accepting none and committing nothing in " +
             "between (latest: ${m::class.simpleName} from $from at term=$senderTerm; " +
             "currentTerm=${state.currentTerm}, commitIndex=${_commitIndex.value}, voters=$voters, " +
-            "gate=$gate). This node can no longer be caught up in place, and nothing recovers on its " +
-            "own. Bring it back as a NEW member — a fresh NodeId over EMPTY storage — admitted by an " +
+            "gate=$gate). $cause cannot be caught up in place. Bring it back as a NEW member — a fresh NodeId over EMPTY storage — admitted by an " +
             "ordinary single-server membership change. Do NOT wipe storage under the same NodeId: it " +
             "returns having forgotten a term it already voted in and votes again, which is a §5.2 " +
             "Election Safety violation (two leaders in one term). See " +
             "docs/raft-wedge-diagnosis-and-recovery.md (#1898)."
+    }
 
     private suspend fun onValidatedMessage(from: NodeId, m: RaftMessage) = when (m) {
         is RaftMessage.RequestVote             -> onRequestVote(from, m)

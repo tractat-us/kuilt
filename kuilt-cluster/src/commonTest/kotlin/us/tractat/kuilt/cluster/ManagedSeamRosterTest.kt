@@ -181,7 +181,6 @@ class ManagedSeamRosterTest {
             val transport = playerRelayTransport(
                 inner = NoPeerRaftTransport(clientNode),
                 relayChannel = managed,
-                voters = { setOf(leader) },
                 scope = backgroundScope,
             )
             val first = backingSeam(relay)

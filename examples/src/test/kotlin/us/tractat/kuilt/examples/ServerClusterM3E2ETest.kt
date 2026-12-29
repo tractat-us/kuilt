@@ -219,7 +219,6 @@ class ServerClusterM3E2ETest {
                     transport = playerRelayTransport(
                         inner = NoPeerRaftTransport(clientNodeId),
                         relayChannel = clientSeam,
-                        voters = { setOf(alignedVoterId, voterId2, voterId3) },
                         scope = clientScope,
                     ),
                     storage = InMemoryRaftStorage(),
