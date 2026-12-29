@@ -10,6 +10,7 @@ import us.tractat.kuilt.core.PrincipalRoster
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.SeamState
 import us.tractat.kuilt.core.TransportCapability
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.core.raceCollapse
 import kotlin.time.Duration
 
@@ -36,6 +37,9 @@ internal class SendOnlySeam(private val wire: Seam) {
     suspend fun sendTo(peer: PeerId, payload: ByteArray): Unit = wire.sendTo(peer, payload)
 
     suspend fun flush(timeout: Duration): FlushOutcome = wire.flush(timeout)
+
+    /** [Seam.flushFromThisDevice] over this seam. */
+    suspend fun flushFromThisDevice(timeout: Duration): FlushOutcome = wire.flushFromThisDevice(timeout)
 
     fun arrivedFrom(peer: PeerId): Long? = wire.arrivedFrom(peer)
 

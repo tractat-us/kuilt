@@ -831,8 +831,9 @@ A caller who sends a last frame and closes can lose it, because `close` waits fo
 nothing. It calls `flush(timeout)` in between, and your link's `traits.flush` says what
 a returning `send` means.
 
-Say `Flush.No` with the reason until you know better. The caller then gets
-`FlushOutcome.Unsupported`: it is honest, and it costs the caller nothing but a fallback.
+Say `Flush.No` with the reason until you know better. On a paced link, which every link of a
+mesh is, `flush` then waits until the far end has reported what it read, and says `Drained`.
+On any other the caller gets `FlushOutcome.Unsupported`: it is honest, and it costs the caller nothing but a fallback.
 Otherwise say `Flush.Confirms { timeout -> … }`, which answers this way:
 
 - `send` returns only once the frame is handed over, such as after a sink flush or
@@ -898,7 +899,7 @@ closed under the link does, as when an app is killed or a proxy restarts. So wat
 
 `KtorMeshClientLoom`, `KtorHubLinkLoom` and `MuxServerLoom` take `limits` and have no `onEvent` yet. Nor have `hostedMesh` and `hostedOverlay`, which log
 each event at debug. A server that expects many slow clients may want a smaller queue, since it can hold
-`maxQueuedBytes` for each of them. If your transport watches its path, `pathBound` is how long one outage may last.
+`maxQueuedBytes` for each of them. What waits for your own app is limited by the `DeliveryPolicy`, in frames and in bytes. If your transport watches its path, `pathBound` is how long one outage may last.
 
 For a dump when something is wrong, `Mesh.links()` says of each link who is at the far end, how many frames went each way, whether another
 link has replaced it, and whether its path is there.

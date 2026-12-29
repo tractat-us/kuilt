@@ -357,7 +357,7 @@ public suspend fun flushThenLeaveSample(
 ): Boolean {
     room.sendTo(member, lastFrame)
     val outcome = room.flush(2.seconds)
-    // Most rooms answer Unsupported today, at once. Keep your delay or an ack until your fabric answers.
+    // Some rooms answer Unsupported today, at once. Keep your delay or an ack until your fabric answers.
     if (outcome == FlushOutcome.Unsupported) delay(delayYouHadBefore)
     room.leave()
     return when (outcome) {

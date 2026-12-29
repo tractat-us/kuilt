@@ -507,8 +507,9 @@ A send that returned has only been accepted. The frame may still be queued on
 this device, and a close right after it can throw it away. `Seam.flush` is how a
 caller waits for that queue to pass what it already sent.
 
-A fabric that cannot tell answers `FlushOutcome.Unsupported`. A `Connection` says
-in its `LinkTraits` whether it can answer, and a no carries its reason. That answer proves nothing and claims
+A `Connection` says in its `LinkTraits` whether it can answer, and a no carries its reason.
+On a paced link the far end's reports of what it has read answer instead. Where nothing can
+tell, `flush` answers `FlushOutcome.Unsupported`. That answer proves nothing and claims
 nothing, so a caller knows to fall back on an acknowledgement of its own. A
 fabric confirms a drain by implementing `flush` and picking a `FlushFixture` arm
 in its harness, and the suite checks the arm against what the seam says.
