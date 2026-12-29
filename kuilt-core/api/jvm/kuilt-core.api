@@ -407,33 +407,6 @@ public final class us/tractat/kuilt/core/PeerIdKt {
 	public static final fun freshPeerId ()Ljava/lang/String;
 }
 
-public final class us/tractat/kuilt/core/PeerIdentityRegistry {
-	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun bind-t5-yf_A (Ljava/lang/String;Ljava/lang/Object;)Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public final fun clear ()V
-	public final fun getPeers ()Ljava/util/Set;
-	public final fun holderOf-ngToHgY (Ljava/lang/String;)Ljava/lang/Object;
-	public final fun idHeldBy-tx2eHEg (Ljava/lang/Object;)Ljava/lang/String;
-	public final fun unbind-t5-yf_A (Ljava/lang/String;Ljava/lang/Object;)Z
-}
-
-public final class us/tractat/kuilt/core/PeerIdentityRegistry$BindResult : java/lang/Enum {
-	public static final field ALREADY_BOUND Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field BOUND Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field COLLISION Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field REFUSED_BLANK Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static final field REFUSED_SELF Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public static fun valueOf (Ljava/lang/String;)Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-	public static fun values ()[Lus/tractat/kuilt/core/PeerIdentityRegistry$BindResult;
-}
-
-public final class us/tractat/kuilt/core/PeerIdentityRejectedException : java/lang/Exception {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
-	public final fun getEndpoint ()Ljava/lang/String;
-	public final fun getReason ()Ljava/lang/String;
-}
-
 public final class us/tractat/kuilt/core/PeerNotConnected : java/lang/IllegalStateException {
 	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getPeer-PaHlmAU ()Ljava/lang/String;
