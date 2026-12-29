@@ -190,7 +190,8 @@ or a delta, or still keep one. A shared log comes with Raft's `needs`.
 - a host that has let the seat go. It lets the guest in afresh, which no roster shows.
 
 **Which build is the old one** is one line, `oldKuilt` in `gradle.properties`. It is empty until the floor is out. Every test then runs that build as
-the host and as the guest, and needs no change. If `MeshOf.kt` or `SharedData.kt` no longer compiles on it, that build gets its own copy.
+the host and as the guest, and needs no change. No release after the floor goes out while it is empty: the `maven-central` job
+of `publish.yml` refuses it. If `MeshOf.kt` or `SharedData.kt` no longer compiles on it, that build gets its own copy.
 
 **To try another published build,** pick one whose protocol numbers meet this checkout's. Any other is refused at the door, and one from before the
 floor may not compile.
