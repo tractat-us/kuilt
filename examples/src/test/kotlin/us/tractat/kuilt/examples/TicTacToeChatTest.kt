@@ -27,7 +27,6 @@ import us.tractat.kuilt.game.TurnEvent
 import us.tractat.kuilt.game.TurnSequencer
 import us.tractat.kuilt.game.gameNode
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import us.tractat.kuilt.raft.LeadershipLostException
@@ -70,7 +69,7 @@ class TicTacToeChatTest {
     )
 
     private val chatCfg = QuilterConfig(expectVirtualTime = true)
-    private val chatMsgSer = QuiltMessage.serializer(Rga.wireSerializer(serializer<String>()))
+    private val chatSerializer = Rga.wireSerializer(serializer<String>())
 
     private fun winner(board: Map<Move, Mark>): Mark? {
         val lines = listOf(
@@ -134,7 +133,7 @@ class TicTacToeChatTest {
                 replica = ReplicaId(seamAlice.selfId.value),
                 seam = aliceSession.appChannel("chat"),
                 initial = Rga.empty(),
-                messageSerializer = chatMsgSer,
+                stateSerializer = chatSerializer,
                 scope = backgroundScope,
                 config = chatCfg,
                 clock = virtualTime,
@@ -144,7 +143,7 @@ class TicTacToeChatTest {
                 replica = ReplicaId(seamBob.selfId.value),
                 seam = bobSession.appChannel("chat"),
                 initial = Rga.empty(),
-                messageSerializer = chatMsgSer,
+                stateSerializer = chatSerializer,
                 scope = backgroundScope,
                 config = chatCfg,
                 clock = virtualTime,

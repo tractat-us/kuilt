@@ -2,35 +2,35 @@
 
 package us.tractat.kuilt.quilter
 
-import kotlinx.serialization.cbor.Cbor
 import us.tractat.kuilt.crdt.Dot
 import us.tractat.kuilt.crdt.GCounter
 import us.tractat.kuilt.crdt.ReplicaId
 import us.tractat.kuilt.crdt.VersionVector
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
 class QuiltMessageTest {
 
     private val a = ReplicaId("A")
-    private val msgSerializer = QuiltMessage.serializer(GCounter.serializer())
+    private val codec = QuiltCodec(GCounter.serializer())
 
     @Test
     fun deltaRoundTripsThroughCbor() {
-        val msg = QuiltMessage.Delta(sender = a, seq = 7L, delta = GCounter.of(a to 3L))
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes)
+        val msg = codec.delta(sender = a, seq = 7L, delta = GCounter.of(a to 3L))
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes)
         assertEquals(msg.sender, (decoded as QuiltMessage.Delta).sender)
         assertEquals(msg.seq, decoded.seq)
-        assertEquals(msg.delta, decoded.delta)
+        assertContentEquals(msg.delta, decoded.delta)
     }
 
     @Test
     fun ackRoundTripsThroughCbor() {
-        val msg = QuiltMessage.Ack<GCounter>(acker = a, sender = ReplicaId("B"), seq = 3L)
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes)
+        val msg = QuiltMessage.Ack(acker = a, sender = ReplicaId("B"), seq = 3L)
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes)
         assertEquals(msg.acker, (decoded as QuiltMessage.Ack).acker)
         assertEquals(msg.sender, decoded.sender)
         assertEquals(msg.seq, decoded.seq)
@@ -38,35 +38,35 @@ class QuiltMessageTest {
 
     @Test
     fun fullStateRoundTripsThroughCbor() {
-        val msg = QuiltMessage.FullState(sender = a, state = GCounter.of(a to 5L), upThrough = 7L)
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes)
+        val msg = codec.fullState(sender = a, state = GCounter.of(a to 5L), upThrough = 7L)
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes)
         assertEquals(msg.sender, (decoded as QuiltMessage.FullState).sender)
-        assertEquals(msg.state, decoded.state)
+        assertContentEquals(msg.state, decoded.state)
         assertEquals(msg.upThrough, decoded.upThrough)
     }
 
     @Test
     fun stateReplyRoundTripsThroughCbor() {
-        val msg = QuiltMessage.StateReply(sender = a, state = GCounter.of(a to 5L), upThrough = 7L)
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes)
+        val msg = codec.stateReply(sender = a, state = GCounter.of(a to 5L), upThrough = 7L)
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes)
         assertEquals(msg.sender, (decoded as QuiltMessage.StateReply).sender)
-        assertEquals(msg.state, decoded.state)
+        assertContentEquals(msg.state, decoded.state)
         assertEquals(msg.upThrough, decoded.upThrough)
     }
 
     @Test
     fun resendRoundTripsThroughCbor() {
         val b = ReplicaId("B")
-        val msg = QuiltMessage.Resend<GCounter>(
+        val msg = QuiltMessage.Resend(
             requester = a,
             sender = b,
             fromSeq = 3L,
             toSeq = 5L,
         )
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes)
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes)
         val resend = decoded as QuiltMessage.Resend
         assertEquals(msg.requester, resend.requester)
         assertEquals(msg.sender, resend.sender)
@@ -75,20 +75,20 @@ class QuiltMessageTest {
     }
 
     @Test
-    fun rootDigestRoundTripsThroughCbor() {
-        val msg = QuiltMessage.RootDigest<GCounter>(sender = a, root = -0x0123456789ABCDEFL, upThrough = 9L)
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes) as QuiltMessage.RootDigest
+    fun vectorDigestRoundTripsThroughCbor() {
+        val msg = QuiltMessage.VectorDigest(sender = a, root = -0x0123456789ABCDEFL, seen = VersionVector.of(mapOf(a to 9L)))
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes) as QuiltMessage.VectorDigest
         assertEquals(msg.sender, decoded.sender)
         assertEquals(msg.root, decoded.root)
-        assertEquals(msg.upThrough, decoded.upThrough)
+        assertEquals(msg.seen, decoded.seen)
     }
 
     @Test
     fun fullStateRequestRoundTripsThroughCbor() {
-        val msg = QuiltMessage.FullStateRequest<GCounter>(requester = a, sender = ReplicaId("B"))
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes) as QuiltMessage.FullStateRequest
+        val msg = QuiltMessage.FullStateRequest(requester = a, sender = ReplicaId("B"))
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes) as QuiltMessage.FullStateRequest
         assertEquals(msg.requester, decoded.requester)
         assertEquals(msg.sender, decoded.sender)
     }
@@ -99,8 +99,8 @@ class QuiltMessageTest {
      *
      * This is the wire-path half of `CanonicalSerializationTest.versionVectorIsMergeOrderIndependent`
      * and it is not redundant with it. That test encodes through `VersionVector.serializer()`
-     * directly; this one goes through the *shipped* path — `QuiltMessage.serializer(…)` + [Cbor],
-     * exactly what `Quilter.encode` calls — so it proves the fix reaches the enclosing sealed-class
+     * directly; this one goes through the *shipped* path — [QuiltCodec.encode], which a [Quilter]
+     * writes every frame with — so it proves the fix reaches the enclosing sealed-class
      * serializer rather than only the standalone one. #1978 shipped an `@Serializable(with = …)`
      * annotation that a hand-written enclosing `KSerializer` ignored, fixing nothing on the wire;
      * this assertion is what makes that failure mode visible here.
@@ -115,7 +115,7 @@ class QuiltMessageTest {
         val mike = VersionVector.of(mapOf(ReplicaId("mike") to 7L))
 
         fun frame(vector: VersionVector): List<Byte> =
-            Cbor.encodeToByteArray(msgSerializer, QuiltMessage.Delivered(sender = a, vector = vector)).toList()
+            codec.encode(QuiltMessage.Delivered(sender = a, vector = vector)).toList()
 
         val alphaFirst = alpha.ceilWith(zulu).ceilWith(mike)
         val mikeFirst = mike.ceilWith(zulu).ceilWith(alpha)
@@ -153,10 +153,10 @@ class QuiltMessageTest {
         val mike = ReplicaId("mike")
         val dots = listOf(Dot(alpha, 1L), Dot(zulu, 1L), Dot(mike, 1L), Dot(zulu, 2L))
 
-        fun frame(order: List<Dot>): List<Byte> = Cbor.encodeToByteArray(
-            msgSerializer,
-            QuiltMessage.Delivered(sender = a, vector = contiguousFrontier(LinkedHashSet(order), VersionVector.EMPTY)),
-        ).toList()
+        fun frame(order: List<Dot>): List<Byte> =
+            codec.encode(
+                QuiltMessage.Delivered(sender = a, vector = contiguousFrontier(LinkedHashSet(order), VersionVector.EMPTY)),
+            ).toList()
 
         val arrivalOrder = contiguousFrontier(LinkedHashSet(dots), VersionVector.EMPTY)
         val reverseOrder = contiguousFrontier(LinkedHashSet(dots.reversed()), VersionVector.EMPTY)
@@ -178,12 +178,12 @@ class QuiltMessageTest {
     @Test
     fun deliveredRoundTripsThroughCbor() {
         val b = ReplicaId("B")
-        val msg = QuiltMessage.Delivered<GCounter>(
+        val msg = QuiltMessage.Delivered(
             sender = a,
             vector = VersionVector.of(mapOf(a to 4L, b to 2L)),
         )
-        val bytes = Cbor.encodeToByteArray(msgSerializer, msg)
-        val decoded = Cbor.decodeFromByteArray(msgSerializer, bytes) as QuiltMessage.Delivered
+        val bytes = codec.encode(msg)
+        val decoded = codec.decode(bytes) as QuiltMessage.Delivered
         assertEquals(msg.sender, decoded.sender)
         assertEquals(msg.vector, decoded.vector)
     }

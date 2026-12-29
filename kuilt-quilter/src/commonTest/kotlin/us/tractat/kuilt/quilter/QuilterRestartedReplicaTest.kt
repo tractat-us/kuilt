@@ -31,11 +31,11 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-private val MSG_SER = QuiltMessage.serializer(GSet.serializer(String.serializer()))
+private val MSG_SER = QuiltCodec(GSet.serializer(String.serializer()))
 
-private fun encodeMsg(msg: QuiltMessage<GSet<String>>): ByteArray = Cbor.encodeToByteArray(MSG_SER, msg)
+private fun encodeMsg(msg: QuiltMessage): ByteArray = MSG_SER.encode(msg)
 
-private fun decodeMsg(bytes: ByteArray): QuiltMessage<GSet<String>> = Cbor.decodeFromByteArray(MSG_SER, bytes)
+private fun decodeMsg(bytes: ByteArray): QuiltMessage = MSG_SER.decode(bytes)
 
 /**
  * A new [Quilter] under a [ReplicaId] an earlier one used numbers its deltas from 1 again (#3692).
@@ -61,7 +61,7 @@ class QuilterRestartedReplicaTest {
         replica = replica,
         seam = seam,
         initial = GSet.empty(),
-        messageSerializer = MSG_SER,
+        stateSerializer = MSG_SER.stateSerializer,
         scope = scope,
         config = quiet,
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -70,7 +70,7 @@ class QuilterRestartedReplicaTest {
 
     /** Counts what [delegate] sends, so a test can tell a settled pair from one still talking. */
     private class CountingSeam(private val delegate: Seam) : Seam by delegate {
-        val sent = mutableListOf<QuiltMessage<GSet<String>>>()
+        val sent = mutableListOf<QuiltMessage>()
 
         override suspend fun broadcast(payload: ByteArray) {
             sent += decodeMsg(payload)
@@ -93,7 +93,7 @@ class QuilterRestartedReplicaTest {
     }
 
     private fun delta(seq: Long, element: String): ByteArray =
-        encodeMsg(QuiltMessage.Delta(sender = reused, seq = seq, delta = GSet.of(element)))
+        encodeMsg(MSG_SER.delta(sender = reused, seq = seq, delta = GSet.of(element)))
 
     /** Delivers each frame and lets its answer leave, since acks that wait together are sent as one. */
     private suspend fun TestScope.deliverEach(seam: FakeSeam, frames: Iterable<ByteArray>) = frames.forEach {
@@ -101,12 +101,12 @@ class QuilterRestartedReplicaTest {
         settle()
     }
 
-    private fun FakeSeam.received(): List<QuiltMessage<GSet<String>>> = directed.map { decodeMsg(it.second) }
+    private fun FakeSeam.received(): List<QuiltMessage> = directed.map { decodeMsg(it.second) }
 
-    private fun List<QuiltMessage<GSet<String>>>.acks(): List<Long> =
+    private fun List<QuiltMessage>.acks(): List<Long> =
         mapNotNull { (it as? QuiltMessage.Ack)?.seq }
 
-    private fun List<QuiltMessage<GSet<String>>>.resends(): List<LongRange> =
+    private fun List<QuiltMessage>.resends(): List<LongRange> =
         mapNotNull { msg -> (msg as? QuiltMessage.Resend)?.let { it.fromSeq..it.toSeq } }
 
     @Test

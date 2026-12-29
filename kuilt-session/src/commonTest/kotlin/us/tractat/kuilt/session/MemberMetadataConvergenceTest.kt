@@ -21,7 +21,6 @@ import us.tractat.kuilt.identity.RevocationList
 import us.tractat.kuilt.identity.test.fakeKeyStore
 import us.tractat.kuilt.identity.test.fakePersonaCache
 import us.tractat.kuilt.quilter.MonotonicMillis
-import us.tractat.kuilt.quilter.QuiltMessage
 import us.tractat.kuilt.quilter.Quilter
 import us.tractat.kuilt.quilter.QuilterConfig
 import kotlin.random.Random
@@ -64,7 +63,7 @@ class MemberMetadataConvergenceTest {
         replica = ReplicaId(room.selfId.value),
         seam = room.channel("member-metadata"),
         initial = LWWMap.empty(),
-        messageSerializer = QuiltMessage.serializer(LWWMap.serializer(PeerId.serializer(), String.serializer())),
+        stateSerializer = LWWMap.serializer(PeerId.serializer(), String.serializer()),
         scope = scope,
         config = replicatorConfig,
         clock = clock,

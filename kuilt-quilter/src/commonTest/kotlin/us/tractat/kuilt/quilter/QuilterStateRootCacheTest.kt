@@ -22,23 +22,23 @@ import kotlin.test.assertEquals
 /**
  * [Quilter]'s state root is computed once per state value, not once per digest (#3617).
  *
- * Computing a root encodes the whole state inside the synthetic `FullState` framing whose sender
- * is [ReplicaId.Bottom]. [CountingFormat] counts exactly those encodes, so the assertions count
- * root computations rather than inferring them from timing or allocation.
+ * Computing a root encodes the whole state. [CountingFormat] counts the state's encodes, so the
+ * assertions count root computations rather than inferring them from timing or allocation. A whole
+ * state sent encodes it too, so the first-contact one is counted before the digests on trial.
  */
 class QuilterStateRootCacheTest {
-    private val msgSer = QuiltMessage.serializer(GSet.serializer(String.serializer()))
+    private val msgSer = QuiltCodec(GSet.serializer(String.serializer()))
     private val self = PeerId("self")
     private val peer = PeerId("peer-1")
 
     private class CountingFormat(private val delegate: BinaryFormat = Cbor) : BinaryFormat {
-        var rootEncodes = 0
+        var stateEncodes = 0
             private set
 
         override val serializersModule: SerializersModule get() = delegate.serializersModule
 
         override fun <T> encodeToByteArray(serializer: SerializationStrategy<T>, value: T): ByteArray {
-            if (value is QuiltMessage.FullState<*> && value.sender == ReplicaId.Bottom) rootEncodes++
+            stateEncodes++
             return delegate.encodeToByteArray(serializer, value)
         }
 
@@ -47,11 +47,11 @@ class QuilterStateRootCacheTest {
     }
 
     private fun rootDigest(root: Long): ByteArray =
-        Cbor.encodeToByteArray(msgSer, QuiltMessage.RootDigest(sender = ReplicaId(peer.value), root = root, upThrough = 0L))
+        msgSer.encode(QuiltMessage.VectorDigest(sender = ReplicaId(peer.value), root = root, seen = SEEN_ELSEWHERE))
 
-    /** The root an uncached computation gives: the production framing, written out independently. */
+    /** The root an uncached computation gives: the hash of the state's bytes, written out independently. */
     private fun rootOf(state: GSet<String>): Long =
-        fnv1a64(Cbor.encodeToByteArray(msgSer, QuiltMessage.FullState(ReplicaId.Bottom, state, upThrough = 0L)))
+        fnv1a64(Cbor.encodeToByteArray(msgSer.stateSerializer, state))
 
     @Test
     fun `digests sent and received at one state encode the root once`() =
@@ -62,7 +62,7 @@ class QuilterStateRootCacheTest {
                 replica = ReplicaId(self.value),
                 seam = seam,
                 initial = GSet.of("a", "b"),
-                messageSerializer = msgSer,
+                stateSerializer = msgSer.stateSerializer,
                 scope = backgroundScope,
                 config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
                 binaryFormat = format,
@@ -71,15 +71,18 @@ class QuilterStateRootCacheTest {
             )
             testScheduler.runCurrent()
 
-            quilter.sendRootDigestForTest(peer)
-            quilter.sendRootDigestForTest(peer)
+            val firstContact = format.stateEncodes
+            quilter.sendDigestForTest(peer)
+            quilter.sendDigestForTest(peer)
             seam.deliver(peer, rootDigest(rootOf(GSet.of("a", "b"))))
             seam.deliver(peer, rootDigest(rootOf(GSet.of("other"))))
             testScheduler.runCurrent()
 
-            // Counted from construction: the first-contact digest to `peer` also asks for the root,
-            // so without the cache this is five or more, one per digest.
-            assertEquals(1, format.rootEncodes, "root encodes across every digest at one state")
+            assertAll(
+                { assertEquals(2, firstContact, "first contact encodes the state for its digest and for the whole state") },
+                // Without the cache this is four more, one for each digest.
+                { assertEquals(firstContact, format.stateEncodes, "encodes across every digest at one state") },
+            )
         }
 
     @Test
@@ -90,7 +93,7 @@ class QuilterStateRootCacheTest {
                 replica = ReplicaId(self.value),
                 seam = FakeSeam(selfId = self, initialPeers = setOf(self, peer)),
                 initial = GSet.of("a"),
-                messageSerializer = msgSer,
+                stateSerializer = msgSer.stateSerializer,
                 scope = backgroundScope,
                 config = QuilterConfig(expectVirtualTime = true, fullStateRetryLimit = 0),
                 binaryFormat = format,

@@ -26,6 +26,7 @@ import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.crdt.GSet
 import us.tractat.kuilt.crdt.Patch
 import us.tractat.kuilt.crdt.ReplicaId
+import us.tractat.kuilt.crdt.VersionVector
 import us.tractat.kuilt.test.FakeSeam
 import us.tractat.kuilt.test.TEST_WEDGE_BACKSTOP
 import us.tractat.kuilt.test.assertAll
@@ -59,7 +60,7 @@ import kotlin.time.Duration.Companion.seconds
 class QuilterFullStateBoundTest {
 
     private val valueSer = GSet.serializer(String.serializer())
-    private val msgSer = QuiltMessage.serializer(valueSer)
+    private val msgSer = QuiltCodec(valueSer)
     private val self = PeerId("self")
     private val selfReplica = ReplicaId(self.value)
     private val peers = listOf(PeerId("peer-1"), PeerId("peer-2"), PeerId("peer-3"))
@@ -73,22 +74,22 @@ class QuilterFullStateBoundTest {
         staleDigestSkipLimit = 3,
     )
 
-    private fun encode(msg: QuiltMessage<GSet<String>>): ByteArray = Cbor.encodeToByteArray(msgSer, msg)
+    private fun encode(msg: QuiltMessage): ByteArray = msgSer.encode(msg)
 
-    private fun decoded(bytes: ByteArray): QuiltMessage<GSet<String>> = Cbor.decodeFromByteArray(msgSer, bytes)
+    private fun decoded(bytes: ByteArray): QuiltMessage = msgSer.decode(bytes)
 
-    private fun isWholeState(bytes: ByteArray): Boolean = decoded(bytes) is QuiltMessage.FullState
+    private fun isWholeState(bytes: ByteArray): Boolean = decoded(bytes).carriesWholeState()
 
-    /** A digest whose root cannot be ours, so it always mismatches. */
+    /** A digest whose root cannot be ours, so it always mismatches, and which only a whole state can answer. */
     private fun mismatchedDigest(from: PeerId): ByteArray =
-        encode(QuiltMessage.RootDigest(sender = ReplicaId(from.value), root = 0xDEADBEEFL, upThrough = 0L))
+        encode(QuiltMessage.VectorDigest(sender = ReplicaId(from.value), root = 0xDEADBEEFL, seen = SEEN_ELSEWHERE))
 
     private fun requestsSent(seam: FakeSeam): Int =
         seam.directed.count { decoded(it.second) is QuiltMessage.FullStateRequest }
 
     private fun wholeStatesTo(seam: FakeSeam, to: PeerId): List<GSet<String>> =
         seam.directed.filter { it.first == to }
-            .mapNotNull { (decoded(it.second) as? QuiltMessage.FullState)?.state }
+            .map { decoded(it.second) }.filter { it.carriesWholeState() }.mapNotNull { msgSer.stateIn(it) }
 
     private fun TestScope.quilterOn(
         seam: Seam,
@@ -99,7 +100,7 @@ class QuilterFullStateBoundTest {
         replica = ReplicaId(seam.selfId.value),
         seam = seam,
         initial = initial,
-        messageSerializer = msgSer,
+        stateSerializer = msgSer.stateSerializer,
         scope = backgroundScope,
         config = config,
         clock = MonotonicMillis { testScheduler.currentTime },
@@ -111,7 +112,7 @@ class QuilterFullStateBoundTest {
     private suspend fun TestScope.announce(seam: FakeSeam, quilter: Quilter<GSet<String>>, from: PeerId) {
         seam.deliver(
             from,
-            encode(QuiltMessage.RootDigest(ReplicaId(from.value), root = quilter.stateRootForTest(), upThrough = 0L)),
+            encode(QuiltMessage.VectorDigest(ReplicaId(from.value), root = quilter.stateRootForTest(), seen = VersionVector.EMPTY)),
         )
         testScheduler.runCurrent()
     }
@@ -192,7 +193,7 @@ class QuilterFullStateBoundTest {
 
             seam.deliver(peer, mismatchedDigest(peer))
             testScheduler.runCurrent()
-            val reply = QuiltMessage.FullState(sender = ReplicaId(peer.value), state = GSet.of("y"), upThrough = 0L)
+            val reply = msgSer.fullState(sender = ReplicaId(peer.value), state = GSet.of("y"), upThrough = 0L)
             seam.deliver(peer, encode(reply))
             testScheduler.runCurrent()
             seam.deliver(peer, mismatchedDigest(peer))
@@ -220,7 +221,7 @@ class QuilterFullStateBoundTest {
 
             repeat(5) { i ->
                 quilter.apply(Patch(GSet.of("w$i")))
-                quilter.sendRootDigestForTest(peer) // the grant a real tick would arm
+                quilter.sendDigestForTest(peer) // the grant a real tick would arm
                 seam.deliver(peer, encode(QuiltMessage.FullStateRequest(ReplicaId(peer.value), selfReplica)))
                 testScheduler.runCurrent()
             }
@@ -266,7 +267,7 @@ class QuilterFullStateBoundTest {
             val stillKnown = peer in quilter.knownPeersForTest
 
             // The rejoined peer's own first contact: an empty state, behind ours.
-            val behind = QuiltMessage.FullState(sender = ReplicaId(peer.value), state = GSet.empty<String>(), upThrough = 0L)
+            val behind = msgSer.fullState(sender = ReplicaId(peer.value), state = GSet.empty<String>(), upThrough = 0L)
             fake.deliver(peer, encode(behind))
             testScheduler.runCurrent()
 
@@ -414,9 +415,9 @@ class QuilterFullStateBoundTest {
         }
 
     /**
-     * Eviction frees a slot that the departure could not. The tick keeps a departed but not yet
-     * evicted peer in its draw, and an unproven peer is pushed the whole state, so a send to the
-     * dead link can claim the slot *after* the departure freed it. Only the eviction then frees it,
+     * Eviction frees a slot that the departure could not. A frame the peer sent
+     * before it left can still arrive afterwards, and a behind state is answered with ours, so a send
+     * to the dead link can claim the slot *after* the departure freed it. Only the eviction then frees it,
      * and the peer's later first contact needs it free.
      */
     @Test
@@ -428,15 +429,15 @@ class QuilterFullStateBoundTest {
             val ticking = config.copy(antiEntropyInterval = 1.minutes, evictionAfter = 3.minutes)
             val quilter = quilterOn(seam, config = ticking)
             testScheduler.runCurrent()
-            // Seen at t = 0 but never sends a digest, so it stays unproven and the tick pushes it state.
-            fake.deliver(peer, encode(QuiltMessage.Ack(acker = ReplicaId(peer.value), sender = selfReplica, seq = 0L)))
-            testScheduler.runCurrent()
 
             fake.removePeer(peer)
             testScheduler.runCurrent()
+            val freedByTheDeparture = peer !in quilter.fullStateSlotsForTest
+            fake.deliver(peer, encode(msgSer.fullState(sender = ReplicaId(peer.value), state = GSet.empty())))
+            testScheduler.runCurrent()
             testScheduler.advanceTimeBy(ticking.antiEntropyInterval * 2.5) // ticks at 1 and 2 min
             testScheduler.runCurrent()
-            val heldByTheTick = peer in quilter.fullStateSlotsForTest
+            val heldByTheAnswer = peer in quilter.fullStateSlotsForTest
 
             testScheduler.advanceTimeBy(ticking.antiEntropyInterval) // tick at 3 min evicts
             testScheduler.runCurrent()
@@ -447,7 +448,8 @@ class QuilterFullStateBoundTest {
             testScheduler.runCurrent()
 
             assertAll(
-                { assertTrue(heldByTheTick, "rig: the tick must have claimed the slot after the departure freed it") },
+                { assertTrue(freedByTheDeparture, "rig: the departure must have freed the slot") },
+                { assertTrue(heldByTheAnswer, "rig: the answer to the late frame must have claimed it again") },
                 { assertTrue(evicted, "rig: the peer must have been evicted") },
                 {
                     assertEquals(
@@ -502,7 +504,7 @@ class QuilterFullStateBoundTest {
                 replica = ReplicaId(fake.selfId.value),
                 seam = fake,
                 initial = GSet.of("x"),
-                messageSerializer = msgSer,
+                stateSerializer = msgSer.stateSerializer,
                 scope = senderScope,
                 config = config,
                 clock = MonotonicMillis { testScheduler.currentTime },
@@ -584,14 +586,14 @@ private class HoldingSeam(
     }
 }
 
-/** Cbor, except that the first whole-state frame it is asked to encode once [armed] throws. */
+/** Cbor, except that the first state it is asked to encode once [armed] throws. */
 private class FailsOnceOnWholeState(private val delegate: BinaryFormat = Cbor) : BinaryFormat by delegate {
     var armed = false
     var failures = 0
         private set
 
     override fun <T> encodeToByteArray(serializer: SerializationStrategy<T>, value: T): ByteArray {
-        if (armed && failures == 0 && (value is QuiltMessage.FullState<*> || value is QuiltMessage.StateReply<*>)) {
+        if (armed && failures == 0) {
             failures++
             error("rigged: the armed whole-state encode fails")
         }
