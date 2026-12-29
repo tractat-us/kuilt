@@ -11,7 +11,7 @@ Rows pair `;`-separated groups in order.
 |a 4-byte length prefix, a reassembly loop over a socket|`framed()` → `greeted()`|`fabrics.md#your-own-transport`|
 |that, over plain TCP|`TcpLoom.host`/`.join`|`fabrics.md#plain-tcp-is-already-assembled`|
 |looping a frame back to yourself, a `peers.forEach { sendTo(it, …) }` fan-out|`broadcast`; `sendTo(selfId, …)` throws|`fabrics.md#sending-to-yourself`|
-|a hard-coded chunk size, a `FrameTooLargeException`|`Room`/`Seam.maxPayloadBytes`, then `PayloadTooLarge`/`WriteTooLarge`|`fabrics.md#payload-limits`|
+|a hard-coded chunk size, a `FrameTooLargeException`|64 KiB, or `Room`/`Seam.maxPayloadBytes` if less, then `PayloadTooLarge`/`WriteTooLarge`|`fabrics.md#payload-limits`|
 |a `try` inside `onEach { … }.launchIn(scope)`, a pump that dies silently|`Flow.pumpIn` (`PumpFailure.ITEM`/`UPSTREAM`, `PumpVerdict`)|`fabrics.md#long-lived-pumps`|
 |`collectLatest`, `mapLatest` before `pumpIn`, work the next item should cancel|`Flow.pumpLatestIn`|`fabrics.md#when-the-next-item-should-cancel-the-last-ones-work`|
 |a `MutableStateFlow<SeamState>` or a `closed` flag|`SeamStateGate`|`fabrics.md#a-seams-terminal-state`|

@@ -29,17 +29,17 @@ class NewestPerAuthorMeshTest {
     fun aFullMeshOfTwentyChecksEachEntryOncePerDevice() =
         meshTest {
             val lobby = lobby(MeshShape.full(20))
-            repeat(3) { round ->
+            repeat(ROUNDS) { round ->
                 lobby.mesh.seams.indices.forEach { lobby.publish(it, round + 1) }
                 advanceTimeBy(5.seconds)
             }
             val everyone = lobby.mesh.seams.indices
             assertAll(
-                { assertEquals(everyone.map { 3 * 19 }, everyone.map { lobby.checks[it].size }, "one check an entry") },
-                { assertEquals(everyone.map { 3 * 19 }, everyone.map { lobby.delivered[it].toSet().size }, "all heard") },
-                { assertEquals(everyone.map { 3 * 19 }, everyone.map { lobby.delivered[it].size }, "once each") },
+                { assertEquals(everyone.map { ROUNDS * 19 }, everyone.map { lobby.checks[it].size }, "one check an entry") },
+                { assertEquals(everyone.map { ROUNDS * 19 }, everyone.map { lobby.delivered[it].toSet().size }, "all heard") },
+                { assertEquals(everyone.map { ROUNDS * 19 }, everyone.map { lobby.delivered[it].size }, "once each") },
                 // One copy from the author, and one from each of the 18 others that heard it.
-                { assertEquals(everyone.map { 3 * 19 * 19 }, everyone.map { lobby.reads[it] }, "rig: 19 copies each") },
+                { assertEquals(everyone.map { ROUNDS * 19 * 19 }, everyone.map { lobby.reads[it] }, "rig: 19 copies each") },
             )
         }
 
@@ -119,4 +119,9 @@ class NewestPerAuthorMeshTest {
 
     private fun meshTest(body: suspend TestScope.() -> Unit) =
         runTest(StandardTestDispatcher(), timeout = TEST_WEDGE_BACKSTOP) { body() }
+
+    private companion object {
+        /** An entry, and a newer one by the same author. A third shows nothing more, and is slow on Apple targets (#4703). */
+        const val ROUNDS = 2
+    }
 }

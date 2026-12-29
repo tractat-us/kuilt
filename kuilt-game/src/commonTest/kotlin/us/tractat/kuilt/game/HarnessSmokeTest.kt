@@ -62,6 +62,17 @@ internal fun fastRaftConfig(seed: Long): RaftConfig = RaftConfig(
 )
 
 /**
+ * [fastRaftConfig] with timers ten times as long, for a test that runs for seconds of virtual time and is not about
+ * elections. At a heartbeat every 2 ms, nearly all of such a test's work is heartbeats, and on Apple targets that alone
+ * took it past its limit (#4703).
+ */
+internal fun calmRaftConfig(seed: Long): RaftConfig = fastRaftConfig(seed).copy(
+    electionTimeoutMin = 50.milliseconds,
+    electionTimeoutMax = 100.milliseconds,
+    heartbeatInterval = 20.milliseconds,
+)
+
+/**
  * A fixed, inert clock for [gameHost] callers that don't exercise liveness monitoring. `gameHost`
  * requires a `clock` (the wall-clock default was dropped so virtual-time callers can't silently
  * fall through to the system clock), but it is read only when `livenessConfig != null`; these

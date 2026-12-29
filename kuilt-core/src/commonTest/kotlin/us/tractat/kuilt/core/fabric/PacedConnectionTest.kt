@@ -128,18 +128,46 @@ class PacedConnectionTest {
         )
     }
 
-    /** A transport with a small limit gets smaller pieces, and the caller is told the limit of the whole. */
+    /** A transport with small messages has smaller pieces, and the frame may be as large as on any other (#3144). */
     @Test
-    fun aSmallTransportLimitMakesSmallerPieces(): TestResult = link(maxFrameBytes = 100) { near, far ->
-        launch { near.link.send(ByteArray(100)) }
+    fun aSmallTransportLimitMakesSmallerPiecesAndNotSmallerFrames(): TestResult = link(maxFrameBytes = 100) { near, far ->
+        launch { near.link.send(ByteArray(250)) }
         runCurrent()
         val pieces = far.pieces()
-        val tooLarge = runCatchingCancellable { near.link.send(ByteArray(101)) }.exceptionOrNull()
+        val tooLarge = runCatchingCancellable { near.link.send(ByteArray(DEFAULT_PACED_FRAME_BYTES + 1)) }.exceptionOrNull()
         assertAll(
-            { assertEquals(100, near.link.traits.sends.bytesOrNull) },
-            { assertEquals(listOf(99 to true, 1 to false), pieces.map { it.payload.size to it.more }) },
-            { assertTrue(far.frames.all { it.size <= 100 }) },
+            { assertEquals(DEFAULT_PACED_FRAME_BYTES, near.link.traits.sends.bytesOrNull) },
+            { assertEquals(listOf(99 to true, 99 to true, 52 to false), pieces.map { it.payload.size to it.more }) },
+            { assertEquals(100, far.frames.maxOf { it.size }, "no message is over the transport's limit") },
             { assertIs<IllegalArgumentException>(tooLarge) },
+        )
+    }
+
+    /** What the far end takes in limits the whole frame, and this end's transport each message. */
+    @Test
+    fun theTwoLimitsHoldForDifferentThings(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val (nearRaw, farRaw) = steppedConnectionPair(1024 * KIB, maxFrameBytes = 1_000)
+        val near = Near(this, nearRaw, farTakes = 5_000).link
+        val far = Far(farRaw).also { it.collectIn(this) }
+        near.send(ByteArray(5_000))
+        runCurrent()
+        val tooLarge = runCatchingCancellable { near.send(ByteArray(5_001)) }.exceptionOrNull()
+        assertAll(
+            { assertEquals(5_000, near.traits.sends.bytesOrNull) },
+            { assertEquals(listOf(5_000), far.wholeFrames()) },
+            { assertEquals(1_000, far.frames.maxOf { it.size }) },
+            { assertIs<IllegalArgumentException>(tooLarge) },
+        )
+    }
+
+    /** A transport that takes more than the usual limit in one message says so, and keeps it. */
+    @Test
+    fun aTransportWithLargerMessagesCarriesLargerFrames(): TestResult = runTest(timeout = TEST_WEDGE_BACKSTOP) {
+        val large = DEFAULT_PACED_FRAME_BYTES + 1
+        val (nearRaw, _) = steppedConnectionPair(ROOM, maxFrameBytes = large)
+        assertAll(
+            { assertEquals(large, Near(this, nearRaw, farTakes = Int.MAX_VALUE).link.traits.sends.bytesOrNull) },
+            { assertEquals(DEFAULT_PACED_FRAME_BYTES, Near(this, nearRaw).link.traits.sends.bytesOrNull, "the far end takes in less") },
         )
     }
 

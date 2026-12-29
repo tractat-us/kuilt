@@ -2,7 +2,9 @@
 
 package us.tractat.kuilt.raft
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import us.tractat.kuilt.raft.internal.RaftMessage
 import us.tractat.kuilt.test.assertAll
 import kotlin.random.Random
 import kotlin.test.Test
@@ -94,6 +96,32 @@ class ForwardOnlyCommitClampTest {
         expectVirtualTime = true,
         random = Random(RAFT_TEST_SEED),
     )
+
+    /**
+     * A heartbeat without entries vouches for the log up to its `prevLogIndex` and for nothing behind it. This follower has a
+     * tail of an older term there, and must not commit it, whatever the leader has committed.
+     */
+    @Test
+    fun aHeartbeatCommitsNothingBehindTheEntryItNames() = raftRunTest {
+        val sim = raftSim(this, backgroundScope, n = 2, config = holdConfig)
+        val (followerId, leaderId) = sim.nodeIds
+        val log = (1L..5L).map { LogEntry(index = it, term = 1L, command = byteArrayOf(it.toByte())) }
+        sim.deliverAppendEntries(to = followerId, from = leaderId, term = 1L, entries = log, leaderCommit = 1L)
+        sim.awaitCommit(1L, on = listOf(followerId))
+
+        sim.network.recording = true
+        sim.deliverAppendEntries(to = followerId, from = leaderId, term = 2L, prevLogIndex = 3L, prevLogTerm = 1L, leaderCommit = 5L, round = 9L)
+        sim.awaitCommit(3L, on = listOf(followerId))
+        delay(3.seconds)
+
+        val answer = sim.network.sent.mapNotNull { it.message as? RaftMessage.AppendEntriesResponse }.single()
+        val entries = sim.storages.getValue(followerId).entries(1L)
+        assertAll(
+            { assertEquals(5, entries.size, "rig: the old tail is still there") },
+            { assertEquals(3L, sim.nodes.getValue(followerId).commitIndex.value) },
+            { assertEquals(3L, answer.matchIndex, "and it claims no more") },
+        )
+    }
 
     @Test
     fun batchEndingBelowTheCommittedPrefix_cannotRegressCommitIndex() = raftRunTest {
