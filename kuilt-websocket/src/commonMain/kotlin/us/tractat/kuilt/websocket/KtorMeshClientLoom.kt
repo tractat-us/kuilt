@@ -101,6 +101,7 @@ public class KtorMeshClientLoom(
             roles = setOf(TransportRole.ServerRelay, TransportRole.Data),
             watchesPath = Claim.No("a mesh does not follow its links' paths"),
             features = LinkFeatures.of { FeatureSupport.Shared },
+            confirmsFlush = Claim.Yes,
         )
 
     /**

@@ -283,7 +283,7 @@ before this part.
   for the older one's tail too. The mesh does all of this since #4572, step 2, and nw had the last part before.
 - **`close` throws the queues away, and `flush` waits for them.** `Seam.close` must not wait. So an app that
   broadcasts and closes has to call `flush` in between, as on nw today. A mesh's `flush` says `Drained` where every link's transport can
-  tell, as TCP can. A peer that goes meanwhile does not count against the answer (ruled 2026-12-28): it took its frames with it, and a close after
+  tell, as TCP can, or the far end's reports do (#4908). A peer that goes meanwhile does not count against the answer (ruled 2026-12-28): it took its frames with it, and a close after
   that loses none. So a hub with nobody left says `Drained`. A torn seam says `Failed`. nw follows when it moves.
 - **A frame too large for the link that is live when its turn comes** is skipped, and `sendTo` throws `PayloadTooLarge`. The peer stays.
 

@@ -13,10 +13,13 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import us.tractat.kuilt.core.CoreInternalApi
 import us.tractat.kuilt.core.FlushOutcome
 import us.tractat.kuilt.core.PeerId
 import us.tractat.kuilt.core.Seam
 import us.tractat.kuilt.core.Swatch
+import us.tractat.kuilt.core.asksOnlyThisDevice
+import us.tractat.kuilt.core.flushFromThisDevice
 import us.tractat.kuilt.core.runCatchingCancellable
 import us.tractat.kuilt.liveness.HeartbeatPartitionDetector
 import us.tractat.kuilt.test.FakeSeam
@@ -35,7 +38,7 @@ import kotlin.time.Instant
  * A neighbour whose sends hang holds up only itself (#4482): relayed frames and this device's own,
  * under both relay policies. A and C are well throughout, and B's relay frames go to `onSend`.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, CoreInternalApi::class)
 class GossipHungRelayTest {
     private val self = PeerId("self")
     private val a = PeerId("a")
@@ -238,6 +241,15 @@ class GossipHungRelayTest {
 
     // ── Rig ───────────────────────────────────────────────────────────────────
 
+    @Test
+    fun aFlushThatAsksOnlyThisDeviceArrivesAsOne() = hungRelayTest {
+        val rig = rig(RelayPolicy.InOrder)
+        rig.sends.hangs = false
+        rig.seam.flushFromThisDevice(Duration.INFINITE)
+        rig.seam.flush(Duration.INFINITE)
+        assertEquals(listOf(true, false), rig.sends.onlyThisDevice)
+    }
+
     private class Rig(
         val base: FakeSeam,
         val sends: RelaySends,
@@ -278,7 +290,13 @@ class GossipHungRelayTest {
             base.sendTo(peer, payload)
         }
 
-        override suspend fun flush(timeout: Duration): FlushOutcome = FlushOutcome.Drained
+        /** Of each flush, whether it asked for no more ([asksOnlyThisDevice]). */
+        val onlyThisDevice = mutableListOf<Boolean>()
+
+        override suspend fun flush(timeout: Duration): FlushOutcome {
+            onlyThisDevice += asksOnlyThisDevice()
+            return FlushOutcome.Drained
+        }
     }
 
     private fun TestScope.rig(
